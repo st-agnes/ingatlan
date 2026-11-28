@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFile} from 'node:fs/promises';
-import {inspectColdStartTarget,runColdStart,analyzeColdStartEvidence,sanitizeStartupDiagnostic,sanitizeStartupSystemEvent,parseColdStartArguments,coldStartMarkdown} from '../scripts/gcp/cold-start-dev.mjs';
+import {inspectColdStartTarget,runColdStart,analyzeColdStartEvidence,sanitizeStartupDiagnostic,sanitizeStartupSystemEvent,parseColdStartArguments,coldStartMarkdown,googleCloudFailure,readColdStartLogs,collectSavedColdStart} from '../scripts/gcp/cold-start-dev.mjs';
 
 const config={projectId:'ingatlan-513620',projectNumber:'120611818277',region:'europe-west1',
  serviceName:'otthonra-api-dev',registry:'otthonra-dev',sqlInstance:'otthonra-mysql-dev',
@@ -38,7 +38,7 @@ function logFixture(probeNonce=nonce,started=Date.parse('2026-11-28T22:00:00Z'))
  ]};
 }
 
-function harness({requestError=false,logsError=false,mutationError=false,evidence='cold',changeTraffic=false}={}){
+function harness({requestError=false,logsError=false,preflightError=false,mutationError=false,evidence='cold',changeTraffic=false}={}){
  let clock=Date.parse('2026-11-28T22:00:00Z'), requestStart=clock,probeNonce,fetches=0,describes=0;
  const state=serviceFixture(),updates=[],writes=[],filters=[];
  const hooks={config,
@@ -66,7 +66,7 @@ function harness({requestError=false,logsError=false,mutationError=false,evidenc
    return {status:200,health:{status:'ready',deployment:'test'}};
   },
   readLogs:async(_config,filter)=>{
-   filters.push(filter);if(logsError)throw new Error('Controlled logs permission failure');
+   filters.push(filter);if((logsError&&fetches>0)||(preflightError&&fetches===0))throw new Error('Controlled logs permission failure');
    const records=logFixture(probeNonce,requestStart);
    if(evidence==='warm')records.instanceRows=[];
    return filter.includes('labels.instanceId=')?records.instanceRows:records.requestRows;
@@ -235,11 +235,166 @@ test('a successful earlier restoration cannot hide a failed final verification',
 
 test('explicit mode is required and all actual network and gcloud operations remain bounded',async()=>{
  assert.equal(parseColdStartArguments(['--inspect']).mode,'inspect');
+ assert.equal(parseColdStartArguments(['--collect']).mode,'collect');
  assert.equal(parseColdStartArguments(['--config','private-config.json','--run']).configPath,'private-config.json');
- for(const args of [[],['--run','--inspect'],['--config'],['--url','https://elsewhere.invalid']])assert.throws(()=>parseColdStartArguments(args));
+ for(const args of [[],['--run','--inspect'],['--run','--collect'],['--collect','--inspect'],['--config'],['--url','https://elsewhere.invalid']])assert.throws(()=>parseColdStartArguments(args));
  const source=await readFile(new URL('../scripts/gcp/cold-start-dev.mjs',import.meta.url),'utf8');
  assert.match(source,/redirect:'error'/);assert.match(source,/AbortSignal\.timeout\(55000\)/);
  assert.match(source,/if\(report\.failure\|\|report\.restore\.failure\|\|!report\.completed/);
  assert.doesNotMatch(source,/remove-tags|clear-tags|update-traffic|sql.*instances.*stop|set-iam-policy|secrets.*versions.*access/);
  assert.doesNotMatch(source,/console\.(?:log|error)\([^\n]*(?:service\)|config\)|snapshot\)|error\.stack)/);
+});
+
+test('logging failures are checked before any service mutation or HTTP probe',async()=>{
+ const h=harness({preflightError:true});
+ await assert.rejects(runColdStart(h.hooks));
+ assert.equal(h.fetches,0);assert.deepEqual(h.updates,[]);
+ assert.equal(h.state.metadata.annotations['run.googleapis.com/scalingMode'],undefined);
+});
+
+test('Google CLI errors retain actionable categories and exit codes without raw output, arguments or secrets',()=>{
+ const cases=[
+  [{code:1,stderr:`ERROR: (gcloud.logging.read) PERMISSION_DENIED: Permission logging.logEntries.list denied for ${privateMarker}`},'permission'],
+  [{code:1,stderr:`ERROR: UNAUTHENTICATED ${privateMarker}`},'authentication'],
+  [{code:2,stderr:`ERROR: (gcloud.logging.read) unrecognized arguments: ${privateMarker}`},'syntax'],
+  [{code:'ETIMEDOUT',killed:true,signal:'SIGTERM',stderr:privateMarker},'timeout'],
+  [{code:'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',stdout:privateMarker,stderr:privateMarker},'output_limit'],
+  [{code:1,stderr:`ERROR: UNAVAILABLE: connection refused ${privateMarker}`},'network'],
+  [{code:1,stderr:`ERROR: RESOURCE_EXHAUSTED: quota ${privateMarker}`},'quota'],
+  [{code:1,stderr:`ERROR: NOT_FOUND: ${privateMarker}`},'not_found'],
+  [{code:1,stderr:privateMarker,message:privateMarker},'failed']
+ ];
+ for(const [input,category] of cases){
+  const error=googleCloudFailure(input,['logging','read',privateMarker]);
+  assert.ok(error instanceof Error);assert.equal(error.category,category);
+  assert.doesNotMatch(error.message,new RegExp(privateMarker));
+  assert.doesNotMatch(JSON.stringify(error),new RegExp(privateMarker));
+  if(Number.isInteger(input.code)&&input.code>=0&&input.code<=255)assert.equal(error.exitCode,input.code);
+  else assert.equal(error.exitCode,undefined);
+ }
+ const unknown=googleCloudFailure({code:99999,stderr:privateMarker},['logging','read',privateMarker]);
+ assert.equal(unknown.exitCode,undefined);
+});
+
+test('Cloud Logging reads use a bounded projected JSON command without a silently ignored freshness limit',async()=>{
+ const filter=`resource.type="cloud_run_revision" AND timestamp>="2026-11-28T22:00:00.000Z" AND timestamp<="2026-11-28T22:01:00.000Z"`;
+ let captured;
+ const rows=await readColdStartLogs(config,filter,{execute:async(file,args,options)=>{captured={file,args,options};return {stdout:'[]'};}});
+ assert.deepEqual(rows,[]);assert.equal(captured.file,'gcloud');
+ assert.deepEqual(captured.args.slice(0,3),['logging','read',filter]);
+ assert.ok(!captured.args.some(arg=>arg.startsWith('--freshness')),'explicit absolute timestamps constrain ascending reads');
+ const format=captured.args.find(arg=>arg.startsWith('--format='));
+ assert.ok(format?.startsWith('--format=json('),'only required log fields are projected');
+ assert.ok(format.includes('timestamp'));assert.ok(format.includes('instanceId'));
+ assert.ok(captured.options.timeout>0&&captured.options.timeout<=60000);
+ assert.ok(captured.options.maxBuffer>0&&captured.options.maxBuffer<=4*1024*1024);
+ assert.ok(captured.args.includes(config.projectId)||captured.args.includes('--project='+config.projectId));
+ const limit=captured.args.find(arg=>arg.startsWith('--limit='));
+ assert.ok(limit&&Number(limit.slice('--limit='.length))<=1000);
+});
+
+function savedColdStart(){
+ const start='2026-11-28T22:00:00.000Z',target=inspectColdStartTarget(config,serviceFixture());
+ return {
+  report:{schemaVersion:1,startedAt:'2026-11-28T21:59:48.000Z',finishedAt:'2026-11-28T22:00:22.000Z',target,
+   completed:false,coldConfirmed:false,request:{nonce,startedAt:start,status:200,ready:true,clientElapsedMs:21000},
+   restore:{automatic:true,revisionUnchanged:true,trafficUnchanged:true,minInstancesUnchanged:true,maxInstancesUnchanged:true},
+   failure:'A naplólekérdezés nem sikerült.'},
+  snapshot:{capturedAt:'2026-11-28T21:59:48.000Z',target:clone(target)}
+ };
+}
+function collectionHarness({logsError=false,evidence='cold'}={}){
+ const saved=savedColdStart(),input=clone(saved),filters=[],writes=[];
+ return {saved,input,filters,writes,hooks:{config,report:input.report,snapshot:input.snapshot,
+  now:()=>new Date('2026-11-29T03:00:00Z'),sleep:async()=>{},
+  readLogs:async(_config,filter)=>{
+   filters.push(filter);if(logsError)throw new Error(privateMarker);
+   const logs=logFixture();if(evidence==='warm')logs.instanceRows=[];
+   return filter.includes('labels.instanceId=')?logs.instanceRows:logs.requestRows;
+  },
+  writeReport:async(report,snapshot)=>{writes.push({report:clone(report),snapshot:clone(snapshot)});},
+  describeService:async()=>assert.fail('collection must not describe or mutate the current service'),
+  updateScaling:async()=>assert.fail('collection must not update scaling'),
+  fetchResponse:async()=>assert.fail('collection must not send another HTTP probe')
+ }};
+}
+
+test('saved cold-start collection recovers original measured logs hours later without a second HTTP request or restart',async()=>{
+ const h=collectionHarness(),report=await collectSavedColdStart(h.hooks);
+ assert.equal(report.completed,true);assert.equal(report.coldConfirmed,true);
+ assert.equal(report.evidence.serverLatencyMs,21000);assert.equal(report.failure,undefined);
+ assert.deepEqual(report.request,h.saved.report.request,'request timing and identity remain the original measurement');
+ assert.deepEqual(report.restore,h.saved.report.restore,'collection does not claim a new restoration');
+ assert.deepEqual(report.previousFailures,[{category:'failed'}],'prior failures retain only a safe classification');
+ assert.equal(h.filters.length,2);assert.ok(h.writes.length>=1);
+ for(const filter of h.filters){
+  assert.ok(filter.includes(revision));assert.match(filter,/timestamp\s*>=/);assert.match(filter,/timestamp\s*<=/);
+  assert.ok(filter.includes('2026-11-28T21:59:55.000Z'));
+  assert.ok(filter.includes('2026-11-28T22:01:21.000Z'));
+  assert.doesNotMatch(filter,/2026-11-29/,'collection uses the saved request interval, never wall-clock freshness');
+ }
+ assert.doesNotMatch(JSON.stringify(h.writes),new RegExp(privateMarker));
+});
+
+test('saved collection rejects wrong targets, changed snapshots and incomplete request identity before reading logs',async()=>{
+ for(const change of [
+  saved=>saved.report.schemaVersion=2,
+  saved=>saved.report.target.projectId='production-project-123',
+  saved=>saved.report.target.serviceName='otthonra-api-prod',
+  saved=>saved.report.target.origin='https://other.example.invalid',
+  saved=>saved.report.target.revisionName='other-service-revision',
+  saved=>saved.snapshot.target.revisionName='otthonra-api-dev-another',
+  saved=>saved.report.request.nonce='invalid probe identity',
+  saved=>delete saved.report.request.startedAt,
+  saved=>saved.report.request.clientElapsedMs=-1,
+  saved=>saved.report.request.clientElapsedMs=60001
+ ]){
+  const h=collectionHarness();change(h.input);
+  await assert.rejects(collectSavedColdStart(h.hooks));assert.equal(h.filters.length,0);
+ }
+});
+
+test('saved collection never upgrades missing startup evidence to a successful cold proof',async()=>{
+ const h=collectionHarness({evidence:'warm'}),report=await collectSavedColdStart(h.hooks);
+ assert.equal(report.completed,true);assert.equal(report.coldConfirmed,false);
+ assert.equal(report.evidence.coldConfirmed,false);
+ assert.deepEqual(report.request,h.saved.report.request);assert.deepEqual(report.restore,h.saved.report.restore);
+ assert.match(coldStartMarkdown(report),/NEM IGAZOLT/);
+});
+
+test('failed saved log collection persists recoverable measurement and safe failure without raw stderr',async()=>{
+ const h=collectionHarness({logsError:true});
+ await assert.rejects(collectSavedColdStart(h.hooks));
+ assert.ok(h.writes.length>=1);
+ const report=h.writes.at(-1).report;
+ assert.deepEqual(report.request,h.saved.report.request);assert.deepEqual(report.restore,h.saved.report.restore);
+ assert.equal(report.coldConfirmed,false);assert.ok(report.failure);
+ assert.doesNotMatch(JSON.stringify(h.writes),new RegExp(privateMarker));
+});
+
+test('saved collection whitelists recovered fields and bounded failure history instead of trusting saved free text',async()=>{
+ const h=collectionHarness();
+ h.input.report.failure=privateMarker;h.input.report.failureCategory='permission';
+ h.input.report.privateValue=privateMarker;h.input.report.request.privateValue=privateMarker;
+ h.input.report.target.privateValue=privateMarker;h.input.report.restore.privateValue=privateMarker;
+ h.input.snapshot.privateValue=privateMarker;h.input.snapshot.target.privateValue=privateMarker;
+ h.input.report.previousFailures=Array.from({length:200},()=>({category:'permission',message:privateMarker}));
+ const report=await collectSavedColdStart(h.hooks);
+ assert.equal(report.coldConfirmed,true);assert.equal(report.failure,undefined);
+ assert.ok(report.previousFailures.length>0&&report.previousFailures.length<=32,'failure history stays bounded');
+ for(const previous of report.previousFailures)assert.deepEqual(Object.keys(previous),['category']);
+ assert.ok(report.previousFailures.some(previous=>previous.category==='permission'));
+ assert.equal(report.request.privateValue,undefined);assert.equal(report.target.privateValue,undefined);
+ assert.equal(report.restore.privateValue,undefined);assert.equal(report.privateValue,undefined);
+ assert.doesNotMatch(JSON.stringify(h.writes),new RegExp(privateMarker));
+});
+
+test('Cloud Logging refuses an unbounded filter before invoking Google CLI',async()=>{
+ let calls=0;
+ for(const filter of [
+  'resource.type="cloud_run_revision"',
+  'resource.type="cloud_run_revision" AND timestamp>="2026-11-28T22:00:00.000Z"',
+  'resource.type="cloud_run_revision" AND timestamp<="2026-11-28T22:01:00.000Z"'
+ ])await assert.rejects(readColdStartLogs(config,filter,{execute:async()=>{calls++;return {stdout:'[]'};}}));
+ assert.equal(calls,0);
 });

@@ -1,7 +1,7 @@
 /** Bounded same-revision cold-start probe for the existing Otthonra TEST service. */
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {mkdir,writeFile} from 'node:fs/promises';
+import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {randomBytes} from 'node:crypto';
@@ -64,9 +64,25 @@ export function inspectColdStartTarget(input,service){
  return target;
 }
 
-async function gcloud(args,timeout=30000){
- try{return (await execute('gcloud',args,{timeout,maxBuffer:2*1024*1024})).stdout;}
- catch{throw new ColdStartError(`A Google Cloud művelet nem sikerült (${args.slice(0,3).join(' ')}). A nyers kimenetet a titokvédelem miatt nem írjuk ki.`);}
+export function googleCloudFailure(error,args){
+ const operation=args[0]==='logging'?'logging read':args.slice(0,3).join(' ');
+ const stderr=typeof error?.stderr==='string'?error.stderr.slice(0,16384):'';
+ let category='failed',reason='a parancs hibával tért vissza';
+ if(error?.code==='ERR_CHILD_PROCESS_STDIO_MAXBUFFER'){category='output_limit';reason='a válasz meghaladta a megengedett kimenetméretet';}
+ else if(error?.killed||error?.code==='ETIMEDOUT'){category='timeout';reason='a parancs elérte az időkorlátot';}
+ else if(error?.code==='ENOENT'){category='not_found';reason='a gcloud parancs nem található';}
+ else if(/UNAUTHENTICATED|invalid_grant|reauthentication|active account|auth login|invalid authentication credentials/i.test(stderr)){category='authentication';reason='Google-bejelentkezés szükséges';}
+ else if(/PERMISSION_DENIED|permission denied|does not have permission|not have.*permission|logging\.logEntries\.list/i.test(stderr)){category='permission';reason='a fióknak nincs megfelelő jogosultsága';}
+ else if(/INVALID_ARGUMENT|unrecognized arguments|invalid filter|syntax error|parse error/i.test(stderr)){category='syntax';reason='a Google elutasította a parancs vagy a lekérdezés formátumát';}
+ else if(/RESOURCE_EXHAUSTED|quota exceeded|rate limit|too many requests/i.test(stderr)){category='quota';reason='a Google kérési korlátot jelzett';}
+ else if(/NOT_FOUND|not found/i.test(stderr)){category='not_found';reason='a Google nem találta a kért erőforrást';}
+ else if(/connection refused|connection reset|timed out|deadline exceeded|unavailable|name resolution|network is unreachable/i.test(stderr)){category='network';reason='hálózati vagy Google-szolgáltatási hiba történt';}
+ const exitCode=Number.isInteger(error?.code)&&error.code>=0&&error.code<=255?error.code:null;
+ return Object.assign(new ColdStartError(`A Google Cloud művelet nem sikerült (${operation}): ${reason} [${category}${exitCode===null?'':', kilépési kód: '+exitCode}].`),{category,...(exitCode===null?{}:{exitCode})});
+}
+async function gcloud(args,timeout=30000,runner=execute){
+ try{return (await runner('gcloud',args,{timeout,maxBuffer:2*1024*1024})).stdout;}
+ catch(error){throw googleCloudFailure(error,args);}
 }
 const selectors=config=>['--project',config.projectId,'--region',config.region];
 async function describeService(config){
@@ -75,11 +91,16 @@ async function describeService(config){
 async function updateScaling(config,value){
  await gcloud(['run','services','update',config.serviceName,...selectors(config),'--scaling='+value,'--quiet'],60000);
 }
-async function readLogs(config,filter){
- const rows=JSON.parse(await gcloud(['logging','read',filter,'--project',config.projectId,'--freshness=10m','--limit=250','--order=asc','--format=json'],20000));
+export async function readColdStartLogs(input,filter,{execute:runner=execute,limit=500}={}){
+ const config=fixedConfig(input);
+ // --freshness is ignored with ASC ordering. Callers must supply an absolute, bounded window.
+ if(!/timestamp>=/.test(filter)||!/timestamp<=/.test(filter)||![1,500].includes(limit))throw new ColdStartError('A naplólekérdezéshez rögzített kezdő és záró időpont kell.');
+ const fields='timestamp,logName,resource,labels.instanceId,httpRequest.requestMethod,httpRequest.requestUrl,httpRequest.status,httpRequest.latency,textPayload,jsonPayload';
+ const rows=JSON.parse(await gcloud(['logging','read',filter,'--project',config.projectId,'--limit='+limit,'--order=asc','--format=json('+fields+')','--quiet'],20000,runner));
  if(!Array.isArray(rows))throw new ColdStartError('A naplólekérdezés értékelhetetlen választ adott.');
  return rows;
 }
+const readLogs=readColdStartLogs;
 async function fetchResponse(url,{signal}={}){
  const response=await fetch(url,{method:'GET',redirect:'error',cache:'no-store',headers:{Accept:'application/json'},signal});
  if(Number(response.headers.get('content-length')??0)>65536)throw new ColdStartError('A készenléti válasz túl nagy.');
@@ -91,6 +112,40 @@ async function fetchResponse(url,{signal}={}){
 const quote=value=>JSON.stringify(value);
 function revisionFilter(config,revision){
  return `resource.type="cloud_run_revision" AND resource.labels.service_name=${quote(config.serviceName)} AND resource.labels.location=${quote(config.region)} AND resource.labels.revision_name=${quote(revision)}`;
+}
+function timeWindow(start,end){return `timestamp>=${quote(new Date(start).toISOString())} AND timestamp<=${quote(new Date(end).toISOString())}`;}
+function measuredWindow(request){
+ const start=Date.parse(request?.startedAt),duration=request?.clientElapsedMs;
+ if(!Number.isFinite(start)||!Number.isFinite(duration)||duration<0||duration>60000)
+  throw new ColdStartError('Nincs teljes, érvényes mentett kérési időintervallum.');
+ return timeWindow(start-5000,start+duration+60000);
+}
+function recordFailure(report,error){
+ report.failure=publicFailure(error);
+ report.failureCategory=error?.category??'failed';
+ if(Number.isInteger(error?.exitCode))report.failureExitCode=error.exitCode;
+}
+async function collectEvidence({config,report,logs,sleep,signal,onEvent}){
+ const target=report.target,nonce=report.request.nonce;
+ const common=revisionFilter(config,target.revisionName)+' AND '+measuredWindow(report.request);
+ const requestFilter=common+` AND log_id("run.googleapis.com/requests") AND httpRequest.requestUrl:${quote('otthonra_cold_probe='+nonce)}`;
+ let requestRows=[],instanceRows=[];
+ for(let attempt=0;attempt<16;attempt++){
+  if(signal?.aborted)throw new ColdStartError('A naplólekérdezést megszakították. A mentett mérés megmaradt.');
+  onEvent(attempt===0?'A mért kérés naplóit keressük a rögzített időintervallumban.':`Várunk a naplók beérkezésére (${attempt+1}/16).`);
+  requestRows=await logs(config,requestFilter);
+  const requestRow=requestRows.find(row=>matchingRequest(row,target,nonce)),instanceId=requestRow?.labels?.instanceId;
+  if(typeof instanceId==='string'&&/^[A-Za-z0-9_-]{8,256}$/.test(instanceId)){
+   // Exclude unrelated SQL/HTTP/application logs before transferring any payload.
+   const events='(log_id("run.googleapis.com/varlog/system") OR labels.container_name="cloud-sql-proxy" OR jsonPayload.diagnostic="otthonra-startup-v1" OR textPayload:"otthonra-startup-v1")';
+   instanceRows=await logs(config,common+` AND labels.instanceId=${quote(instanceId)} AND ${events}`);
+   report.evidence=analyzeColdStartEvidence({target,nonce,requestRows,instanceRows});
+   if(report.evidence.coldConfirmed)break;
+  }
+  if(attempt<15)await sleep(2000);
+ }
+ report.evidence??=analyzeColdStartEvidence({target,nonce,requestRows,instanceRows});
+ report.coldConfirmed=report.evidence.coldConfirmed;report.completed=true;
 }
 function belongsTo(row,target){
  const labels=row.resource?.labels??{};
@@ -170,6 +225,7 @@ export function coldStartMarkdown(report){
   '',`Kérés HTTP-állapota: ${report.request?.status??'nincs válasz'}; kliensoldali teljes idő: ${report.request?.clientElapsedMs??'ismeretlen'} ms; Cloud Run által mért idő: ${report.evidence?.serverLatencyMs??'ismeretlen'} ms.`,
   '',`Automatikus skálázás visszaállítva: **${report.restore?.automatic===true?'igen':'NEM IGAZOLT'}**. Revízió változatlan: ${report.restore?.revisionUnchanged===true?'igen':'nem igazolt'}; forgalmi útvonalak/címkék változatlanok: ${report.restore?.trafficUnchanged===true?'igen':'nem igazolt'}.`,
   '', '## Platform és SQL proxy','', '| Időpont (UTC) | Esemény |','| --- | --- |'];
+ if(report.collection?.readOnly)lines.splice(7,0,'Ez a jelentés a korábbi mérés naplóinak utólagos, csak olvasó összegyűjtésével készült. Új HTTP-kérést nem küldtünk, a skálázást nem módosítottuk és annak jelenlegi állapotát nem ellenőriztük újra.','');
  for(const row of report.evidence?.systemEvents??[])lines.push(`| ${row.timestamp} | ${row.event}${row.attempts?' ('+row.attempts+' próbálkozás)':''} |`);
  lines.push('', '## API indulási fázisok','', '| Fázis | Esemény | Folyamat kezdete óta | Fázis időtartama | CPU-idő | Kezelt memória |','| --- | --- | ---: | ---: | ---: | ---: |');
  for(const row of report.evidence?.diagnostics??[])lines.push(`| ${row.phase} | ${row.event} | ${row.elapsedMs??'—'} ms | ${row.durationMs??'—'} ms | ${row.cpuDurationMs??'—'} ms | ${row.managedMemoryBytes==null?'—':(row.managedMemoryBytes/1048576).toFixed(1)+' MiB'} |`);
@@ -186,6 +242,40 @@ async function saveReport(report,snapshot){
  await writeFile(resolve(output,'snapshot.json'),JSON.stringify(snapshot,null,2)+'\n',{mode:0o600});
  await writeFile(resolve(output,'report.json'),JSON.stringify(report,null,2)+'\n',{mode:0o600});
  await writeFile(resolve(output,'report.md'),coldStartMarkdown(report),{mode:0o600});
+}
+
+/** Recover only the existing measurement. Never scales, deploys, or sends another HTTP request. */
+export async function collectSavedColdStart({config:input,report:saved,snapshot:previousSnapshot,readLogs:logs=readLogs,
+ sleep=delay,now=()=>new Date(),writeReport=saveReport,signal,onEvent=()=>{}}){
+ const config=fixedConfig(input),source=saved?.target,previous=previousSnapshot?.target;
+ const origin=`https://${config.serviceName}-${config.projectNumber}.${config.region}.run.app`;
+ const required={projectId:config.projectId,projectNumber:config.projectNumber,region:config.region,serviceName:config.serviceName,origin};
+ if(saved?.schemaVersion!==1||Object.entries(required).some(([key,value])=>source?.[key]!==value||previous?.[key]!==value)
+  ||!safeRevision(source?.revisionName)||previous.revisionName!==source.revisionName
+  ||!/^[a-f0-9]{24}$/.test(saved?.request?.nonce??'')||!validDate(saved?.request?.startedAt)
+  ||!validDate(saved?.startedAt)||!validDate(previousSnapshot?.capturedAt))
+  throw new ColdStartError('A mentett mérés vagy a pillanatkép nem érvényes, illetve nem ehhez a tesztszolgáltatáshoz tartozik.');
+ measuredWindow(saved.request);
+ // The saved file is untrusted input too: retain only the technical fields needed for collection.
+ const target={...required,revisionName:source.revisionName};
+ const snapshot={capturedAt:previousSnapshot.capturedAt,target};
+ const request={nonce:saved.request.nonce,startedAt:saved.request.startedAt,
+  status:Number.isInteger(saved.request.status)&&saved.request.status>=100&&saved.request.status<=599?saved.request.status:null,
+  ready:saved.request.ready===true,clientElapsedMs:saved.request.clientElapsedMs};
+ if(saved.request.error)request.error='A mért készenléti kérés hibázott vagy elérte az 55 másodperces határt.';
+ const restore=Object.fromEntries(['automatic','revisionUnchanged','trafficUnchanged','minInstancesUnchanged','maxInstancesUnchanged'].map(key=>[key,saved.restore?.[key]===true]));
+ if(saved.restore?.failure)restore.failure='Az automatikus skálázás visszaállítása vagy annak ellenőrzése nem sikerült.';
+ const categories=new Set(['timeout','output_limit','permission','authentication','syntax','network','failed','quota','not_found']);
+ const category=value=>categories.has(value)?value:'failed';
+ const previousFailures=(Array.isArray(saved.previousFailures)?saved.previousFailures:[]).slice(-15).map(item=>({category:category(item?.category)}));
+ if(saved.failure)previousFailures.push({category:category(saved.failureCategory)});
+ const report={schemaVersion:1,startedAt:saved.startedAt,target,completed:false,coldConfirmed:false,request,restore,previousFailures,
+  collection:{startedAt:now().toISOString(),readOnly:true}};
+ try{
+  onEvent('Csak a korábban mért kérés naplóit kérjük le. Az API-t és a skálázást nem módosítjuk.');
+  await collectEvidence({config,report,logs,sleep,signal,onEvent});return report;
+ }catch(error){recordFailure(report,error);throw error;}
+ finally{report.finishedAt=now().toISOString();report.collection.finishedAt=report.finishedAt;await writeReport(report,snapshot);}
 }
 
 export async function runColdStart({config:input,describeService:describe=describeService,updateScaling:update=updateScaling,readLogs:logs=readLogs,
@@ -216,7 +306,10 @@ export async function runColdStart({config:input,describeService:describe=descri
    failure:'Az automatikus skálázás visszaállítása vagy annak ellenőrzése nem sikerült.'};throw lastError;
  };
  try{
-  interrupted();await writeReport(report,snapshot);onEvent('A cél ellenőrizve. A tesztszolgáltatást rövid időre leállítjuk.');
+  interrupted();await writeReport(report,snapshot);
+  onEvent('A naplólekérés elérhetőségét ellenőrizzük; a szolgáltatás még változatlan.');
+  const checkTime=now().getTime();await logs(config,revisionFilter(config,target.revisionName)+' AND '+timeWindow(checkTime-60000,checkTime),{limit:1});
+  interrupted();onEvent('A cél és a naplólekérés ellenőrizve. A tesztszolgáltatást rövid időre leállítjuk.');
   mutated=true;restoreCommandNeeded=true;await update(config,'0');
   const disabled=await stable();if(disabled.scalingMode!=='manual'||String(disabled.manualInstanceCount??'')!=='0')
    throw new ColdStartError('A szolgáltatás kézi, 0 példányos állapota nem igazolt.');
@@ -230,22 +323,9 @@ export async function runColdStart({config:input,describeService:describe=descri
    report.request.status=response.status;report.request.ready=response.status===200&&response.health?.status==='ready'&&response.health?.deployment==='test';
   }catch{report.request.status=null;report.request.ready=false;report.request.error='A mért készenléti kérés hibázott vagy elérte az 55 másodperces határt.';}
   report.request.clientElapsedMs=Math.round((monotonic()-start)*1000)/1000;
-  interrupted();
-  const requestFilter=revisionFilter(config,target.revisionName)+` AND httpRequest.requestUrl:${quote('otthonra_cold_probe='+nonce)}`;
-  let requestRows=[],instanceRows=[];
-  for(let attempt=0;attempt<16;attempt++){
-   interrupted();requestRows=await logs(config,requestFilter);
-   const requestRow=requestRows.find(row=>matchingRequest(row,target,nonce)),instanceId=requestRow?.labels?.instanceId;
-   if(typeof instanceId==='string'&&/^[A-Za-z0-9_-]{8,256}$/.test(instanceId)){
-    instanceRows=await logs(config,revisionFilter(config,target.revisionName)+` AND labels.instanceId=${quote(instanceId)}`);
-    const evidence=analyzeColdStartEvidence({target,nonce,requestRows,instanceRows});report.evidence=evidence;
-    if(evidence.coldConfirmed)break;
-   }
-   if(attempt<15)await sleep(2000);
-  }
-  report.evidence??=analyzeColdStartEvidence({target,nonce,requestRows,instanceRows});
-  report.coldConfirmed=report.evidence.coldConfirmed;report.completed=true;return report;
- }catch(error){report.failure=publicFailure(error);throw error;}
+  await writeReport(report,snapshot);interrupted();
+  await collectEvidence({config,report,logs,sleep,signal,onEvent});return report;
+ }catch(error){recordFailure(report,error);throw error;}
  finally{
   if(mutated){try{await restore();}catch{report.failure??='A mérés után a normál skálázás visszaállítása nem igazolt.';}}
   report.finishedAt=now().toISOString();await writeReport(report,snapshot);
@@ -257,10 +337,10 @@ export function parseColdStartArguments(args){
  for(let index=0;index<args.length;index++){
   const value=args[index];
   if(value==='--config'){if(!args[index+1]||args[index+1].startsWith('--'))throw new ColdStartError('A --config után fájlnév kell.');configPath=args[++index];}
-  else if(value==='--run'||value==='--inspect'){if(mode)throw new ColdStartError('Válassz egy módot: --inspect vagy --run.');mode=value.slice(2);}
-  else throw new ColdStartError('Használat: node scripts/gcp/cold-start-dev.mjs [--config FILE] --inspect | --run');
+  else if(value==='--run'||value==='--inspect'||value==='--collect'){if(mode)throw new ColdStartError('Válassz egy módot: --inspect, --run vagy --collect.');mode=value.slice(2);}
+  else throw new ColdStartError('Használat: node scripts/gcp/cold-start-dev.mjs [--config FILE] --inspect | --run | --collect');
  }
- if(!mode)throw new ColdStartError('A mód kötelező: --inspect csak olvas; --run rövid időre leállítja a TESZT API-t.');
+ if(!mode)throw new ColdStartError('A mód kötelező: --inspect ellenőriz, --collect a mentett mérés naplóit gyűjti, --run rövid időre leállítja a TESZT API-t.');
  return {mode,configPath};
 }
 
@@ -275,7 +355,15 @@ async function main(){
  }
  const stop=new AbortController(),handlers=[];
  for(const name of ['SIGINT','SIGTERM','SIGHUP']){const handler=()=>stop.abort();handlers.push([name,handler]);process.once(name,handler);}
- try{const report=await runColdStart({config,signal:stop.signal,onEvent:message=>console.log(message)});
+ try{
+  const options={config,signal:stop.signal,onEvent:message=>console.log(message)};
+  let report;
+  if(args.mode==='collect'){
+   let saved,snapshot;
+   try{saved=JSON.parse(await readFile(resolve('.local/gcp/cold-start/report.json'),'utf8'));snapshot=JSON.parse(await readFile(resolve('.local/gcp/cold-start/snapshot.json'),'utf8'));}
+   catch{throw new ColdStartError('Nem olvasható a .local/gcp/cold-start/report.json vagy snapshot.json. A --collect módhoz egy már elindított mérés mentése kell.');}
+   report=await collectSavedColdStart({...options,report:saved,snapshot});
+  }else report=await runColdStart(options);
   console.log(`Kérés: ${report.request.status??'nincs válasz'}; ${report.request.clientElapsedMs} ms. Hidegindítás: ${report.coldConfirmed?'IGAZOLT':'NEM IGAZOLT'}.`);
   console.log('Jelentés: .local/gcp/cold-start/report.md és report.json');
   console.log('Megnyitás: cloudshell edit .local/gcp/cold-start/report.md');
@@ -285,5 +373,5 @@ async function main(){
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
- main().catch(error=>{console.error(publicFailure(error));process.exitCode=1;});
+ main().catch(error=>{console.error(publicFailure(error));console.error('Ha a mérés már elindult, az addigi eredmény itt maradt: .local/gcp/cold-start/report.json');process.exitCode=1;});
 }

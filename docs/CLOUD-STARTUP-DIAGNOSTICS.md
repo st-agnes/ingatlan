@@ -12,10 +12,10 @@ Egy új diagnosztikai revízió telepítése a meglévő TEST-szabály szerint e
 
 ## Cloud Shell: rövid előkészítés
 
-A meglévő Cloud Shell-tárolóban válts az előkészített ágra. A következő parancs csak tiszta, előreléptethető helyi ággal működik; helyi módosítást vagy eltérő történetet nem ír felül:
+A meglévő Cloud Shell-tárolóban töltsd le az előkészített ág legfrissebb változatát. A következő parancs nem ír át helyi ágat vagy helyi módosítást; ütközés esetén megáll. A `.local` könyvtárban levő korábbi mérés és konfiguráció megmarad:
 
 ```sh
-cd ~/ingatlan-cloud-test && git fetch origin && git switch codex/google-cloud-test && git pull --ff-only
+cd ~/ingatlan-cloud-test && git fetch origin codex/google-cloud-test && git switch --detach FETCH_HEAD
 ```
 
 Ellenőrizd, hogy a `.local/gcp/dev-config.json` a korábban előkészített tesztprojekt konfigurációja. Nem kell API-kulcsot bemásolni vagy JSON-t szerkeszteni.
@@ -38,12 +38,38 @@ node scripts/gcp/cold-start-dev.mjs --run
 
 A script:
 
-1. Ellenőrzi a rögzített tesztcélt, és elmenti a skálázás/revízió/forgalmi címkék szűkített pillanatképét. Környezeti változókat és titkokat nem ment.
+1. Ellenőrzi a rögzített tesztcélt és egy rövid, időben korlátozott naplólekérés elérhetőségét, majd elmenti a skálázás/revízió/forgalmi címkék szűkített pillanatképét. Környezeti változókat és titkokat nem ment. Ha a naplóolvasás nem működik, még a szolgáltatás leállítása előtt megáll.
 2. Kézi skálázással 0 példányra állítja a szolgáltatást, majd tíz másodperc nyugalmi időt hagy. Ez a várakozás önmagában nem igazol hidegindítást.
 3. Visszaállítja az automatikus skálázást, ellenőrzi a változatlan célrevíziót és forgalmi útvonalakat. Nem töröl Firebase-címkét, nem írja át a forgalmi megosztást, nem módosít adatbázist és nem hoz létre új revíziót.
 4. Egyetlen, egyedi mérési azonosítóval ellátott, olvasó `GET /api/health` kérést küld a közvetlen Cloud Run szolgáltatási címre, legfeljebb 55 másodperces időkerettel. Nem próbál bejelentkezni, és nem ismétel meg automatikusan POST-műveletet.
 5. Legfeljebb kb. 30 másodpercnyi további várakozással megkeresi a kérés naplóját, az ahhoz tartozó példányt és az indulási jelölőket. A Google Cloud naplólekérdezések saját, véges időkorlátja ehhez hozzáadódhat.
 6. A normál automatikus skálázást a hibakezelési ágban is visszaállítja, és elkészíti a jelentést.
+
+A naplólekérdezések mindig a mért kéréshez tartozó, rögzített kezdő/záró időpontot használják, nem az aktuális időhöz képest számított frissességet. Ez azért is szükséges, mert a Google CLI `--freshness` beállítása `--order=asc` mellett nem érvényesül ([hivatalos referencia](https://docs.cloud.google.com/sdk/gcloud/reference/logging/read)). A példány naplóiból csak az indulási jelölőket, rendszereseményeket és a SQL proxy eseményeit kérjük le. A Google parancshibáinál az időkorlát, kimenetméret, jogosultság, bejelentkezés, formátum, hálózat, kvóta vagy hiányzó erőforrás kategóriája és a számszerű kilépési kód jelenik meg; nyers hibaüzenet nem kerül a jelentésbe.
+
+## Ha a mérés utáni naplólekérdezés hibázott
+
+Nem kell új deploy, és nem kell újra leállítani az API-t. Ha a HTTP-mérés már megtörtént, annak ideje és egyedi azonosítója a mentett jelentésben megmarad. A frissített helyi script ezekhez a korábbi naplókhoz tér vissza, akkor is, ha közben hosszabb idő telt el:
+
+```sh
+cd ~/ingatlan-cloud-test && git fetch origin codex/google-cloud-test && git switch --detach FETCH_HEAD
+```
+
+```sh
+cd ~/ingatlan-cloud-test && node scripts/gcp/cold-start-dev.mjs --collect
+```
+
+A `--collect` kizárólag Cloud Logging olvasást végez: nem indít új HTTP-mérést, nem módosítja a skálázást, nem deployol és nem állítja vissza a tesztadatokat. A mérés eredeti készenléti HTTP-eredményét, időtartamát és visszaállítási állapotát megtartja; utóbbit nem ellenőrzi újra a jelenlegi szolgáltatáson. A korábbi hibákból csak a kategória marad meg. Hibás vagy hiányos mentett cél/azonosító/időintervallum esetén naplólekérés előtt megáll. Hiányos napló továbbra sem számít igazolt hidegindításnak.
+
+```sh
+cloudshell download ~/ingatlan-cloud-test/.local/gcp/cold-start/report.json
+```
+
+Ha maga a naplóhozzáférés hibázik, ez az egyetlen, csak olvasó parancs siker esetén kizárólag egy időpontot, hiba esetén a Google CLI hibaüzenetét mutatja (nem ír ki alkalmazásnapló-tartalmat):
+
+```sh
+gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="otthonra-api-dev"' --project=ingatlan-513620 --freshness=30m --limit=1 --order=desc --format='value(timestamp)'
+```
 
 **IGAZOLT HIDEGINDÍTÁS** csak akkor jelenik meg, ha a mért HTTP-kérés, az új példány `AUTOSCALING` rendszereseménye és ugyanazon folyamat indulási jelölői összekapcsolhatók. A már korábban kész példány, egy másik revízió, pusztán az új beállítás vagy hiányzó/későn érkező napló nem számít sikeres bizonyítéknak. A kis időbélyeg-eltérésekre 250 ms toleranciát engedünk; a `host.started` jelölőnek a mért kérés kezdete után kell lennie.
 
