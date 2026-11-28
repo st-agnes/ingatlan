@@ -33,8 +33,11 @@ public static class StreetCatalog
         return new GZipStream(stream, CompressionMode.Decompress);
     }
 
-    private static Catalogue Load()
+    private static Catalogue Load() => StartupDiagnostics.Process.Measure("catalog.streets.load", LoadCore);
+
+    private static Catalogue LoadCore()
     {
+        using var parsingTiming = StartupDiagnostics.Process.BeginPhase("catalog.streets.parse");
         // Do not call LocationCatalog here: its public Get also resolves streets.
         using var cityStream = typeof(StreetCatalog).Assembly.GetManifestResourceStream("Otthonra.Api.Settlements.json")
             ?? throw new InvalidOperationException("The embedded municipality catalogue is missing.");
@@ -79,6 +82,9 @@ public static class StreetCatalog
         if (version is null || streets.Count != expectedCount)
             throw new InvalidOperationException("The postal street catalogue is incomplete.");
 
+        parsingTiming.Complete();
+        using var indexingTiming = StartupDiagnostics.Process.BeginPhase("catalog.streets.index");
+
         var byName = new Dictionary<string, List<PostalStreet>>(StringComparer.Ordinal);
         var rows = new SearchRow[streets.Count];
         var nameFirst = new List<PrefixRow>(streets.Count * 3);
@@ -113,6 +119,9 @@ public static class StreetCatalog
             }
             foreach (var postal in street.PostalCodes) cityFirst.Add(new PrefixRow(postal + " " + rows[index].Name, index));
         }
+        var finalizedStreets = streets.ToArray();
+        var finalizedNames = byName.ToDictionary(x => x.Key, x => x.Value.ToArray(), StringComparer.Ordinal);
+        indexingTiming.Complete();
         static PrefixRow[] Sorted(List<PrefixRow> rows)
         {
             rows.Sort(static (left, right) => {
@@ -121,8 +130,9 @@ public static class StreetCatalog
             });
             return rows.ToArray();
         }
-        return new Catalogue(streets.ToArray(), byId, byName.ToDictionary(x => x.Key, x => x.Value.ToArray(), StringComparer.Ordinal),
-            cities, rows, Sorted(nameFirst), Sorted(cityFirst), version);
+        var sorted = StartupDiagnostics.Process.Measure("catalog.streets.sort", () => (NameFirst: Sorted(nameFirst), CityFirst: Sorted(cityFirst)));
+        return new Catalogue(finalizedStreets, byId, finalizedNames,
+            cities, rows, sorted.NameFirst, sorted.CityFirst, version);
     }
 
     internal static void ValidateHeader(JsonElement header)

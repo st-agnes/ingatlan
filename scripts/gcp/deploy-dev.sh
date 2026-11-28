@@ -9,12 +9,14 @@ cd "$repo_root"
 config_path='.local/gcp/dev-config.json'
 image_digest=''
 google_geocoding=false
+startup_diagnostics=false
 while (($#)); do
   case "$1" in
     --config) config_path="${2:?Missing config path}"; shift 2 ;;
     --image) image_digest="${2:?Missing image digest}"; shift 2 ;;
     --google-geocoding) google_geocoding=true; shift ;;
-    *) echo 'Usage: bash scripts/gcp/deploy-dev.sh [--config FILE] [--image REGISTRY_IMAGE@sha256:DIGEST] [--google-geocoding]' >&2; exit 2 ;;
+    --startup-diagnostics) startup_diagnostics=true; shift ;;
+    *) echo 'Usage: bash scripts/gcp/deploy-dev.sh [--config FILE] [--image REGISTRY_IMAGE@sha256:DIGEST] [--google-geocoding] [--startup-diagnostics]' >&2; exit 2 ;;
   esac
 done
 for tool in node gcloud; do command -v "$tool" >/dev/null || { echo "$tool is required." >&2; exit 1; }; done
@@ -84,7 +86,7 @@ web_origin="https://$site_id.web.app"
 # Secret Manager's latest value is resolved at instance startup. Force a new
 # revision even when a config-only repair leaves the image digest unchanged.
 revision_suffix="dev-$(date -u +%Y%m%d%H%M%S)-$RANDOM"
-node scripts/gcp/prepare-run.mjs "$deployment_tmp/config.json" "$deployment_tmp/service.json" "$image_digest" "$revision_suffix" "$deployment_tmp/cloud-run.json"
+node scripts/gcp/prepare-run.mjs "$deployment_tmp/config.json" "$deployment_tmp/service.json" "$image_digest" "$revision_suffix" "$deployment_tmp/cloud-run.json" "$startup_diagnostics"
 gcloud run services replace "$deployment_tmp/cloud-run.json" \
   --project "$project_id" --region "$region" --quiet
 

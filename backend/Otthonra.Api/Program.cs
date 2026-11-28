@@ -9,7 +9,10 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Otthonra.Api;
 
-var builder = WebApplication.CreateBuilder(args);
+var startupDiagnostics = StartupDiagnostics.Process;
+startupDiagnostics.Mark("process.main-enter");
+var builder = startupDiagnostics.Measure("host.create-builder", () => WebApplication.CreateBuilder(args));
+using var serviceConfigurationTiming = startupDiagnostics.BeginPhase("host.configure-services");
 var development = builder.Environment.IsDevelopment();
 var deployment = DeploymentSettings.From(builder.Configuration, builder.Environment.EnvironmentName);
 var connection = builder.Configuration.GetConnectionString("MySql") ?? (development ? "Server=localhost;Port=3306;Database=otthonra;User=otthonra;Password=local-only-change-me" : throw new InvalidOperationException("ConnectionStrings__MySql is required."));
@@ -43,7 +46,27 @@ builder.Services.AddRateLimiter(o =>
         context.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = propertyWriteLimit, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 });
-var app = builder.Build();
+serviceConfigurationTiming.Complete();
+var app = startupDiagnostics.Measure("host.build", () => builder.Build());
+app.Lifetime.ApplicationStarted.Register(() => startupDiagnostics.Mark("host.started"));
+app.Lifetime.ApplicationStopping.Register(() => startupDiagnostics.Mark("host.stopping"));
+app.Lifetime.ApplicationStopped.Register(() => startupDiagnostics.Mark("host.stopped"));
+var diagnosticRequestCount = 0;
+app.Use(async (context, next) =>
+{
+    // Only the first sixteen requests in an explicitly instrumented process.
+    // Classify routes into fixed names; never log a URI, query, body or identity.
+    if (!startupDiagnostics.Enabled || Volatile.Read(ref diagnosticRequestCount) >= 16
+        || Interlocked.Increment(ref diagnosticRequestCount) > 16)
+    {
+        await next();
+        return;
+    }
+    var phase = string.Equals(context.Request.Path.Value, "/api/health", StringComparison.OrdinalIgnoreCase) ? "request.health"
+        : string.Equals(context.Request.Path.Value, "/api/auth/login", StringComparison.OrdinalIgnoreCase) ? "request.login"
+        : "request.other";
+    await startupDiagnostics.MeasureAsync(phase, () => next());
+});
 app.Use(async (context, next) =>
 {
     context.Response.Headers["X-Content-Type-Options"] = "nosniff";
@@ -62,22 +85,26 @@ app.UseAuthorization();
 string? testDataVersion = null;
 if (builder.Configuration.GetValue<bool>("Database:Initialize"))
 {
+    using var databaseInitializationTiming = startupDiagnostics.BeginPhase("database.initialize");
     await using var scope = app.Services.CreateAsyncScope();
     var db = scope.ServiceProvider.GetRequiredService<AppDb>();
-    await db.Database.EnsureCreatedAsync();
-    await MatchingGeography.EnsureSchemaAsync(db);
-    await SchemaUpgrade.ApplyAsync(db);
-    await NeighborhoodData.InitializeAsync(db);
-    await MatchingGeography.InitializeAsync(db);
-    await StreetData.InitializeAsync(db);
+    await startupDiagnostics.MeasureAsync("database.ensure-created", () => db.Database.EnsureCreatedAsync());
+    await startupDiagnostics.MeasureAsync("database.matching-schema", () => MatchingGeography.EnsureSchemaAsync(db));
+    await startupDiagnostics.MeasureAsync("database.schema-upgrade", () => SchemaUpgrade.ApplyAsync(db));
+    await startupDiagnostics.MeasureAsync("database.neighborhoods", () => NeighborhoodData.InitializeAsync(db));
+    await startupDiagnostics.MeasureAsync("database.matching-geography", () => MatchingGeography.InitializeAsync(db));
+    await startupDiagnostics.MeasureAsync("database.streets", () => StreetData.InitializeAsync(db));
     if (deployment.IsTest && builder.Configuration.GetValue<bool>("Database:SeedTestFixtures"))
     {
-        await TestDataSeed.RunAsync(db, deployment, builder.Configuration["K_REVISION"]);
+        await startupDiagnostics.MeasureAsync("database.test-fixtures", () => TestDataSeed.RunAsync(db, deployment, builder.Configuration["K_REVISION"]));
         testDataVersion = TestDataSeed.CatalogVersion;
     }
-    else if (development && builder.Configuration.GetValue<bool>("Database:SeedDemo")) await Seed.Run(db);
-    await ActivityNotificationBackfill.RunAsync(db, deployment.IsTest ? builder.Configuration["K_REVISION"] ?? TestDataSeed.CatalogVersion : "existing");
+    else if (development && builder.Configuration.GetValue<bool>("Database:SeedDemo"))
+        await startupDiagnostics.MeasureAsync("database.demo-seed", () => Seed.Run(db));
+    await startupDiagnostics.MeasureAsync("database.notifications", () => ActivityNotificationBackfill.RunAsync(db, deployment.IsTest ? builder.Configuration["K_REVISION"] ?? TestDataSeed.CatalogVersion : "existing"));
+    databaseInitializationTiming.Complete();
 }
+using var endpointMappingTiming = startupDiagnostics.BeginPhase("host.map-endpoints");
 app.MapLikeRefunds();
 app.MapPublicLanding();
 app.MapPublicListings();
@@ -409,6 +436,8 @@ if (deployment.AllowDemoTopup)
     });
 }
 app.MapPayments();
+endpointMappingTiming.Complete();
+startupDiagnostics.Mark("host.starting");
 app.Run();
 
 static async Task AssignNeighborhoods(AppDb db, Property property, CancellationToken cancellationToken)

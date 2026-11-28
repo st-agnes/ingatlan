@@ -100,12 +100,12 @@ test('the Actions deploy command uses the checked default without changing GCP_D
   try {
     await mkdir(join(root, 'scripts/gcp'), {recursive: true});
     await writeFile(join(root, 'scripts/gcp/deploy-dev.sh'), 'printf "%s\\n" "$@" > observed-args\n');
-    for (const enabled of ['true', 'false']) {
+    for (const enabled of ['true', 'false']) for (const diagnostic of ['true', 'false']) {
       const result = spawnSync('bash', ['-e', '-c', command], {cwd: root, encoding: 'utf8', timeout: 5000,
-        env: {...process.env, USE_GOOGLE_GEOCODING: enabled, GCP_DEV_CONFIG: JSON.stringify(config)}});
+        env: {...process.env, USE_GOOGLE_GEOCODING: enabled, ENABLE_STARTUP_DIAGNOSTICS: diagnostic, GCP_DEV_CONFIG: JSON.stringify(config)}});
       assert.equal(result.status, 0, result.stderr);
       assert.deepEqual((await readFile(join(root, 'observed-args'), 'utf8')).trim().split('\n'),
-        ['--config', '.local/gcp/dev-config.json', ...(enabled === 'true' ? ['--google-geocoding'] : [])]);
+        ['--config', '.local/gcp/dev-config.json', ...(enabled === 'true' ? ['--google-geocoding'] : []), ...(diagnostic === 'true' ? ['--startup-diagnostics'] : [])]);
     }
   } finally { await rm(root, {recursive: true, force: true}); }
 });
@@ -171,6 +171,19 @@ test('only secret references enter the API environment and runtime permissions r
   assert.equal(env.Geocoding__Google__ApiKey, undefined);
   assert.equal(env.Geocoding__EnableTestGeocoder, undefined);
   assert.equal(value.status, undefined);
+});
+
+test('startup timings are an explicit API-only opt-in and preserve existing resource limits and secret references', () => {
+  const plain = buildCloudRunService(input);
+  const diagnostic = buildCloudRunService({...input, startupDiagnostics: true});
+  assert.equal(plain.spec.template.spec.containers[0].env.some(item => item.name === 'OTTHONRA_STARTUP_DIAGNOSTICS'), false);
+  const api = diagnostic.spec.template.spec.containers[0];
+  assert.deepEqual(api.env.filter(item => item.name === 'OTTHONRA_STARTUP_DIAGNOSTICS'), [{name:'OTTHONRA_STARTUP_DIAGNOSTICS',value:'true'}]);
+  assert.deepEqual(api.env.filter(item => item.name !== 'OTTHONRA_STARTUP_DIAGNOSTICS'), plain.spec.template.spec.containers[0].env);
+  assert.deepEqual(api.resources, plain.spec.template.spec.containers[0].resources);
+  assert.deepEqual(diagnostic.spec.template.spec.containers[1], plain.spec.template.spec.containers[1]);
+  assert.deepEqual(diagnostic.spec.traffic, plain.spec.traffic);
+  assert.throws(() => buildCloudRunService({...input, startupDiagnostics:'true'}), /explicit boolean/);
 });
 
 test('Google geocoding is opt-in and binds only a server-side Secret Manager reference', () => {

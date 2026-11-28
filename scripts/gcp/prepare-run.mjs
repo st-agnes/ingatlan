@@ -32,8 +32,9 @@ function existingTraffic(config, existing) {
   return result;
 }
 
-export function buildCloudRunService({config, existingService, imageDigest, revisionSuffix}) {
+export function buildCloudRunService({config, existingService, imageDigest, revisionSuffix, startupDiagnostics = false}) {
   config = validateDevConfig(config);
+  if (typeof startupDiagnostics !== 'boolean') throw new Error('Startup diagnostics must be an explicit boolean.');
   const expectedImage = `${config.region}-docker.pkg.dev/${config.projectId}/${config.registry}/otthonra-api@sha256:`;
   if (typeof imageDigest !== 'string' || !imageDigest.startsWith(expectedImage)
       || !/^[0-9a-f]{64}$/.test(imageDigest.slice(expectedImage.length))) {
@@ -76,6 +77,7 @@ export function buildCloudRunService({config, existingService, imageDigest, revi
                 literal('Scheduler__Audience', `https://${config.serviceName}-${config.projectNumber}.${config.region}.run.app`),
                 literal('Scheduler__ServiceAccountEmail', `otthonra-refunds-dev@${config.projectId}.iam.gserviceaccount.com`),
                 literal('Credits__EnableDemoTopup', 'true'), literal('Cors__Origins__0', `https://${config.siteId}.web.app`),
+                ...(startupDiagnostics ? [literal('OTTHONRA_STARTUP_DIAGNOSTICS', 'true')] : []),
                 secret('ConnectionStrings__MySql', config.mysqlSecret), secret('Jwt__Key', config.jwtSecret),
                 ...(config.googleGeocodingSecret ? [secret('Geocoding__Google__ApiKey', config.googleGeocodingSecret)] : [])
               ],
@@ -97,11 +99,12 @@ export function buildCloudRunService({config, existingService, imageDigest, revi
 }
 
 async function main() {
-  const [configPath, servicePath, imageDigest, revisionSuffix, output] = process.argv.slice(2);
-  if (!output || process.argv.length !== 7) throw new Error('Usage: node prepare-run.mjs CONFIG EXISTING_SERVICE IMAGE_DIGEST REVISION_SUFFIX OUTPUT');
+  const [configPath, servicePath, imageDigest, revisionSuffix, output, diagnostics = 'false'] = process.argv.slice(2);
+  if (!output || ![7, 8].includes(process.argv.length) || !['true', 'false'].includes(diagnostics))
+    throw new Error('Usage: node prepare-run.mjs CONFIG EXISTING_SERVICE IMAGE_DIGEST REVISION_SUFFIX OUTPUT [true|false]');
   const config = await readDevConfig(configPath);
   const existingService = JSON.parse(await readFile(servicePath, 'utf8'));
-  const service = buildCloudRunService({config, existingService, imageDigest, revisionSuffix});
+  const service = buildCloudRunService({config, existingService, imageDigest, revisionSuffix, startupDiagnostics: diagnostics === 'true'});
   await writeFile(output, JSON.stringify(service, null, 2) + '\n', {mode: 0o600});
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

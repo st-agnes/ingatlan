@@ -115,6 +115,7 @@ jobs:
           node tests/gcp-verification.test.mjs
           node tests/gcp-ci-validation.test.mjs
           node tests/gcp-run-config.test.mjs
+          node tests/cloud-start-diagnostics.test.mjs
           node tests/gcp-bootstrap.test.mjs
           node tests/gcp-mysql.test.mjs
           node tests/gcp-firebase.test.mjs
@@ -290,6 +291,7 @@ jobs:
           --health-timeout=5s
           --health-retries=30
     env:
+      OTTHONRA_STARTUP_DIAGNOSTICS: 'true'
       DOTNET_NOLOGO: "true"
       DOTNET_CLI_TELEMETRY_OPTOUT: "true"
       ASPNETCORE_ENVIRONMENT: Production
@@ -346,6 +348,8 @@ jobs:
           node backend/startup-seed-smoke.mjs http://127.0.0.1:3000 --reset
           python3 backend/startup-seed-store.py "${{ job.services.mysql.id }}" reset
           python3 backend/street-store-smoke.py "${{ job.services.mysql.id }}" verify
+      - name: Verify enabled timings from the actual API after native MySQL restarts
+        run: node backend/startup-diagnostics-smoke.mjs
       - name: Show postal integration startup logs on failure
         if: failure()
         run: tail -n 80 .local/dev.log 2>/dev/null || true

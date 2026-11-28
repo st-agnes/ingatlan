@@ -1,0 +1,72 @@
+# Cloud Run indulási diagnosztika merge nélkül
+
+Ez az átmeneti diagnosztika a meglévő **TESZT** szolgáltatásra vonatkozik: `ingatlan-513620` projekt, `europe-west1` régió, `otthonra-api-dev` szolgáltatás. Nem hoz létre új Cloud SQL-t, szolgáltatásfiókot, domaint vagy kulcsot. A diagnosztikai változtatásokat nem kell a `main` ágba mergelni.
+
+A diagnosztikai backend `OTTHONRA_STARTUP_DIAGNOSTICS=true` mellett egyetlen JSON-sorban naplózza az indulási fázisok kezdetét/végét, az eltelt és CPU-időt, valamint a memória állapotát. Nem írja ki a konfigurációt, jelszót, kapcsolati karakterláncot, hirdetési adatokat vagy a kivételek szabad szöveges üzenetét. A diagnosztika nélkül a szokásos alkalmazásviselkedés marad érvényes.
+
+## A diagnosztikai verzió telepítése
+
+Az erre előkészített kód a GitHubon külön ágon marad. A meglévő OIDC-engedélyezés a `main` és a `codex/google-cloud-test` ágra korlátozott; a vizsgálat miatt nem kell ezt bővíteni. Az előkészített, CI-vel ellenőrzött diagnosztikai commit a `codex/google-cloud-test` ágról telepíthető a meglévő **Deploy Google Cloud test** folyamattal. A futtatás előtt ennek a pontos commitnak a **Build and integration tests** ellenőrzése legyen zöld. A `main` változatlan marad.
+
+Egy új diagnosztikai revízió telepítése a meglévő TEST-szabály szerint egyszer visszaállíthatja a tesztadatokat. A lent végrehajtott ismételt hidegindítás viszont **ugyanazt a revíziót** használja, nem új deploy: a tartós revíziójelölő miatt nem tölti újra a tesztadatokat. Az éles környezetet ez az eljárás nem érinti.
+
+## Cloud Shell: rövid előkészítés
+
+A meglévő Cloud Shell-tárolóban válts az előkészített ágra. A következő parancs csak tiszta, előreléptethető helyi ággal működik; helyi módosítást vagy eltérő történetet nem ír felül:
+
+```sh
+cd ~/ingatlan-cloud-test && git fetch origin && git switch codex/google-cloud-test && git pull --ff-only
+```
+
+Ellenőrizd, hogy a `.local/gcp/dev-config.json` a korábban előkészített tesztprojekt konfigurációja. Nem kell API-kulcsot bemásolni vagy JSON-t szerkeszteni.
+
+Az opcionális, csak olvasó ellenőrzés:
+
+```sh
+node scripts/gcp/cold-start-dev.mjs --inspect
+```
+
+Ez nem küld API-kérést, nem melegíti fel a backendet és nem módosít felhőbeállítást. Csak az elvárt tulajdonosi címkékkel, bekapcsolt diagnosztikával, automatikus skálázással, nulla minimum példánnyal és egyetlen, 100%-os, kész legújabb célrevízióval engedi a vizsgálatot.
+
+## A hidegindítási mérés
+
+Előtte zárd be az Otthonra böngészőfüleit, és a mérés alatt ne fusson másik deploy vagy felhasználói teszt. Más felhasználó, monitorozó vagy ütemezett API-kérés előre felmelegítheti a példányt; a script ezeket nem kapcsolja ki. A TESZT API rövid időre elérhetetlenné válik.
+
+```sh
+node scripts/gcp/cold-start-dev.mjs --run
+```
+
+A script:
+
+1. Ellenőrzi a rögzített tesztcélt, és elmenti a skálázás/revízió/forgalmi címkék szűkített pillanatképét. Környezeti változókat és titkokat nem ment.
+2. Kézi skálázással 0 példányra állítja a szolgáltatást, majd tíz másodperc nyugalmi időt hagy. Ez a várakozás önmagában nem igazol hidegindítást.
+3. Visszaállítja az automatikus skálázást, ellenőrzi a változatlan célrevíziót és forgalmi útvonalakat. Nem töröl Firebase-címkét, nem írja át a forgalmi megosztást, nem módosít adatbázist és nem hoz létre új revíziót.
+4. Egyetlen, egyedi mérési azonosítóval ellátott, olvasó `GET /api/health` kérést küld a közvetlen Cloud Run szolgáltatási címre, legfeljebb 55 másodperces időkerettel. Nem próbál bejelentkezni, és nem ismétel meg automatikusan POST-műveletet.
+5. Legfeljebb kb. 30 másodpercnyi további várakozással megkeresi a kérés naplóját, az ahhoz tartozó példányt és az indulási jelölőket. A Google Cloud naplólekérdezések saját, véges időkorlátja ehhez hozzáadódhat.
+6. A normál automatikus skálázást a hibakezelési ágban is visszaállítja, és elkészíti a jelentést.
+
+**IGAZOLT HIDEGINDÍTÁS** csak akkor jelenik meg, ha a mért HTTP-kérés, az új példány `AUTOSCALING` rendszereseménye és ugyanazon folyamat indulási jelölői összekapcsolhatók. A már korábban kész példány, egy másik revízió, pusztán az új beállítás vagy hiányzó/későn érkező napló nem számít sikeres bizonyítéknak. A kis időbélyeg-eltérésekre 250 ms toleranciát engedünk; a `host.started` jelölőnek a mért kérés kezdete után kell lennie.
+
+## A jelentés megnyitása tableten is
+
+Nem kell a terminál szövegét kijelölni. A fájlt nyisd meg az editorban:
+
+```sh
+cloudshell edit .local/gcp/cold-start/report.md
+```
+
+Az olvasható jelentés mellett a `.local/gcp/cold-start/report.json` csatolható további elemzéshez. A `snapshot.json` csak a fenti szűkített technikai pillanatképet tartalmazza. Ezek a fájlok figyelmen kívül hagyott helyi könyvtárban maradnak, nem kerülnek Gitbe. A következő mérés a legutóbbi jelentést felülírja; megőrzéshez töltsd le előtte.
+
+A jelentés a platform/proxy eseményeket és az API belső fázisait külön mutatja. A beágyazott fázisok időtartama átfed, nem adható össze. A CPU-idő folyamat-szintű változás, a kumulatív allokáció pedig nem egyidejű RAM-fogyasztás. A nulla minimumra állítás és a szolgáltatási cím mérése nem reprodukálja a Firebase Hosting teljes kérési útját vagy a jelenlegi böngésző 20 másodperces timeoutját.
+
+## Korlátok és visszaállítás
+
+A Firebase `pinTag` egy konkrét revízióra rögzíti a weboldalt. A csak címke miatt aktív, normál forgalmat nem kapó más revíziókat a szolgáltatás nullára állítása nem feltétlenül állítja le. Ez a script ezért a közvetlen szolgáltatási cím ellenőrzött, 100%-os célrevízióját méri, a többi címet és címkét megőrzi. Ha a weboldal másik revízióra van rögzítve, ez külön, későbbi útvonalmérés.
+
+A Ctrl+C, SIGTERM és SIGHUP megszakítást kezeljük, és megkíséreljük a visszaállítást. A Cloud Shell kényszerített leállítása, `kill -9`, hálózati vagy jogosultsági hiba mellett nincs szoftveres garancia a takarításra. Ha a jelentés szerint a visszaállítás nem igazolt, az eredeti normál skálázás helyreállítására szolgáló egyetlen parancs:
+
+```sh
+gcloud run services update otthonra-api-dev --project=ingatlan-513620 --region=europe-west1 --scaling=auto
+```
+
+A diagnosztikai kód eltávolításához a szokásos **Deploy Google Cloud test** folyamatot a `main` ágról lehet lefuttatni. Ezzel visszakerül a normál backend és a hozzá illő Hosting-verzió; a diagnosztikai ágat továbbra sem kell mergelni. Ez ismét új TEST-telepítés, így az adat-visszaállítás szokásos szabálya érvényes.

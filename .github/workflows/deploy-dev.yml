@@ -110,7 +110,10 @@ jobs:
       - name: Build and deploy the test API and frontend
         env:
           USE_GOOGLE_GEOCODING: ${{ inputs.use_google_geocoding }}
+          # Temporary diagnostic branch: deployment opts in explicitly; main is unchanged.
+          ENABLE_STARTUP_DIAGNOSTICS: 'true'
         run: |
           deploy_args=(--config .local/gcp/dev-config.json)
           if [[ "$USE_GOOGLE_GEOCODING" == 'true' ]]; then deploy_args+=(--google-geocoding); fi
+          if [[ "${ENABLE_STARTUP_DIAGNOSTICS:-false}" == 'true' ]]; then deploy_args+=(--startup-diagnostics); fi
           bash scripts/gcp/deploy-dev.sh "${deploy_args[@]}"
