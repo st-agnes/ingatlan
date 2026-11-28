@@ -28,6 +28,12 @@ node scripts/gcp/cold-start-dev.mjs --inspect
 
 Ez nem küld API-kérést, nem melegíti fel a backendet és nem módosít felhőbeállítást. Csak az elvárt tulajdonosi címkékkel, bekapcsolt diagnosztikával, automatikus skálázással, nulla minimum példánnyal és egyetlen, 100%-os, kész legújabb célrevízióval engedi a vizsgálatot.
 
+Az ellenőrzés a `.local/gcp/cold-start/inspection.json` fájlba is elmenti a jelenlegi, szűkített vezérlési állapotot: szolgáltatás/revízió, szolgáltatás- és revíziószintű minimum/maximum, skálázási mód, generáció, feldolgozott generáció és a Ready állapot. Környezeti változót, titkot, szabad szöveges hibát nem ment. A korábbi `report.json` és `snapshot.json` változatlan marad.
+
+```sh
+cloudshell download ~/ingatlan-cloud-test/.local/gcp/cold-start/inspection.json
+```
+
 ## A hidegindítási mérés
 
 Előtte zárd be az Otthonra böngészőfüleit, és a mérés alatt ne fusson másik deploy vagy felhasználói teszt. Más felhasználó, monitorozó vagy ütemezett API-kérés előre felmelegítheti a példányt; a script ezeket nem kapcsolja ki. A TESZT API rövid időre elérhetetlenné válik.
@@ -40,7 +46,7 @@ A script:
 
 1. Ellenőrzi a rögzített tesztcélt és egy rövid, időben korlátozott naplólekérés elérhetőségét, majd elmenti a skálázás/revízió/forgalmi címkék szűkített pillanatképét. Környezeti változókat és titkokat nem ment. Ha a naplóolvasás nem működik, még a szolgáltatás leállítása előtt megáll.
 2. Kézi skálázással 0 példányra állítja a szolgáltatást, majd tíz másodperc nyugalmi időt hagy. Ez a várakozás önmagában nem igazol hidegindítást.
-3. Visszaállítja az automatikus skálázást, ellenőrzi a változatlan célrevíziót és forgalmi útvonalakat. Nem töröl Firebase-címkét, nem írja át a forgalmi megosztást, nem módosít adatbázist és nem hoz létre új revíziót.
+3. Visszaállítja az automatikus skálázást, majd véges, kizárólag metaadatot olvasó ellenőrzéssel megvárja a szolgáltatás aktuális generációjának elkészültét (`observedGeneration == generation`, `Ready=True`). Ellenőrzi a változatlan célrevíziót, forgalmi útvonalakat és minimum/maximum korlátokat is. Ha bármelyik eltér vagy a módosítás még nem készült el, nem küldi el a mért HTTP-kérést. Nem töröl Firebase-címkét, nem írja át a forgalmi megosztást, nem módosít adatbázist és nem hoz létre új revíziót.
 4. Egyetlen, egyedi mérési azonosítóval ellátott, olvasó `GET /api/health` kérést küld a közvetlen Cloud Run szolgáltatási címre, legfeljebb 55 másodperces időkerettel. Nem próbál bejelentkezni, és nem ismétel meg automatikusan POST-műveletet.
 5. Legfeljebb kb. 30 másodpercnyi további várakozással megkeresi a kérés naplóját, az ahhoz tartozó példányt és az indulási jelölőket. A Google Cloud naplólekérdezések saját, véges időkorlátja ehhez hozzáadódhat.
 6. A normál automatikus skálázást a hibakezelési ágban is visszaállítja, és elkészíti a jelentést.
@@ -60,6 +66,14 @@ cd ~/ingatlan-cloud-test && node scripts/gcp/cold-start-dev.mjs --collect
 ```
 
 A `--collect` kizárólag Cloud Logging olvasást végez: nem indít új HTTP-mérést, nem módosítja a skálázást, nem deployol és nem állítja vissza a tesztadatokat. A mérés eredeti készenléti HTTP-eredményét, időtartamát és visszaállítási állapotát megtartja; utóbbit nem ellenőrzi újra a jelenlegi szolgáltatáson. A korábbi hibákból csak a kategória marad meg. Hibás vagy hiányos mentett cél/azonosító/időintervallum esetén naplólekérés előtt megáll. Hiányos napló továbbra sem számít igazolt hidegindításnak.
+
+### HTTP 500 vagy eltérő példányszám-korlát a jelentésben
+
+Egy gyors HTTP 500 önmagában nem API-indulási idő. Ha a mért kérés nem található meg a naplóban, nincs hozzárendelhető példányazonosító sem: az üres indulási listák ilyenkor nem bizonyítják, hogy egyáltalán nem indult példány. A `completed=true` kizárólag a naplógyűjtés befejezését jelöli, nem a HTTP-mérés sikerét; ehhez a `request.ready` és a hidegindítási bizonyíték is szükséges.
+
+Ha bármelyik visszaállítási invariáns hamis — például `maxInstancesUnchanged=false` —, először a fenti `--inspect` paranccsal készíts aktuális, csak olvasó állapotképet. A diagnosztikai telepítő jelenleg szolgáltatás- és revíziószinten is 2 maximális példányt állít be. Eltérő riportból konkrét előtte/utána értékek nélkül nem következtetünk az eltérés okára, és nem írunk át automatikusan korlátot vagy revíziót. A `--inspect` nem javítja át a konfigurációt és nem írja felül a korábbi mérést. Új `--run` előtt tisztázni kell az eltérést.
+
+A frissített mérés elmenti a szűkített előtte/utána állapotot is; az utólagos gyűjtés megtartja az érvényes, engedélyezett technikai mezőket. Korábbi, ilyen mezők nélküli riporthoz nem találunk ki hiányzó értékeket. A szolgáltatás generációjának és Ready állapotának ellenőrzése a [Cloud Run v1 referencia](https://docs.cloud.google.com/run/docs/reference/rest/v1/namespaces.services) szerint történik; a kész régi revízió neve önmagában nem jelzi egy későbbi szolgáltatásmódosítás befejeződését.
 
 ```sh
 cloudshell download ~/ingatlan-cloud-test/.local/gcp/cold-start/report.json

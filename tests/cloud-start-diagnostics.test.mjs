@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFile} from 'node:fs/promises';
-import {inspectColdStartTarget,runColdStart,analyzeColdStartEvidence,sanitizeStartupDiagnostic,sanitizeStartupSystemEvent,parseColdStartArguments,coldStartMarkdown,googleCloudFailure,readColdStartLogs,collectSavedColdStart} from '../scripts/gcp/cold-start-dev.mjs';
+import {inspectColdStartTarget,inspectColdStartMetadata,runColdStart,analyzeColdStartEvidence,sanitizeStartupDiagnostic,sanitizeStartupSystemEvent,parseColdStartArguments,coldStartMarkdown,googleCloudFailure,readColdStartLogs,collectSavedColdStart} from '../scripts/gcp/cold-start-dev.mjs';
 
 const config={projectId:'ingatlan-513620',projectNumber:'120611818277',region:'europe-west1',
  serviceName:'otthonra-api-dev',registry:'otthonra-dev',sqlInstance:'otthonra-mysql-dev',
@@ -17,12 +17,12 @@ const clone=value=>structuredClone(value);
 const iso=milliseconds=>new Date(milliseconds).toISOString();
 
 function serviceFixture(){return {
- metadata:{name:config.serviceName,namespace:config.projectNumber,labels:{app:'otthonra',environment:'dev','managed-by':'otthonra-bootstrap','cloud.googleapis.com/location':config.region},
+ metadata:{name:config.serviceName,namespace:config.projectNumber,generation:1,labels:{app:'otthonra',environment:'dev','managed-by':'otthonra-bootstrap','cloud.googleapis.com/location':config.region},
   annotations:{'run.googleapis.com/minScale':'0'}},
  spec:{template:{metadata:{annotations:{'autoscaling.knative.dev/minScale':'0','autoscaling.knative.dev/maxScale':'2'}},
   spec:{containers:[{name:'api',env:[{name:'OTTHONRA_STARTUP_DIAGNOSTICS',value:'true'},{name:'Jwt__Key',value:privateMarker}]}]}},
   traffic:[{latestRevision:true,percent:100},{revisionName:revision,percent:0,tag:'fh-retained'}]},
- status:{url:origin,latestReadyRevisionName:revision,latestCreatedRevisionName:revision,
+ status:{url:origin,latestReadyRevisionName:revision,latestCreatedRevisionName:revision,observedGeneration:1,conditions:[{type:'Ready',status:'True'}],
   traffic:[{revisionName:revision,percent:100},{revisionName:revision,percent:0,tag:'fh-retained',url:'https://fh-retained---example.run.app'}]}
 };}
 function resource(){return {type:'cloud_run_revision',labels:{project_id:config.projectId,service_name:config.serviceName,location:config.region,revision_name:revision}};}
@@ -44,7 +44,7 @@ function harness({requestError=false,logsError=false,preflightError=false,mutati
  const hooks={config,
   describeService:async()=>{describes++;return clone(state);},
   updateScaling:async(_config,value)=>{
-   updates.push(value);clock+=100;
+   updates.push(value);clock+=100;state.metadata.generation++;state.status.observedGeneration=state.metadata.generation;
    if(value==='0'){
     state.metadata.annotations['run.googleapis.com/scalingMode']='manual';
     state.metadata.annotations['run.googleapis.com/manualInstanceCount']='0';
@@ -149,7 +149,8 @@ test('the complete probe stops once, restores before one read and preserves rout
  assert.equal(report.completed,true);assert.equal(report.coldConfirmed,true);assert.equal(report.request.ready,true);
  assert.equal(report.request.clientElapsedMs,21000);assert.equal(h.fetches,1);
  assert.deepEqual(h.updates,['0','auto']);assert.deepEqual(h.state.status.traffic,before);
- assert.deepEqual(report.restore,{automatic:true,revisionUnchanged:true,trafficUnchanged:true,minInstancesUnchanged:true,maxInstancesUnchanged:true});
+ for(const key of ['automatic','revisionUnchanged','trafficUnchanged','minInstancesUnchanged','maxInstancesUnchanged','controlPlaneReady'])assert.equal(report.restore[key],true);
+ assert.equal(report.restore.before.serviceMaxInstances,null);assert.equal(report.restore.after.revisionMaxInstances,'2');
  assert.ok(h.writes.length>=2);assert.doesNotMatch(JSON.stringify(h.writes),new RegExp(privateMarker));
  assert.match(coldStartMarkdown(report),/IGAZOLT HIDEGINDÍTÁS/);
 });
@@ -397,4 +398,133 @@ test('Cloud Logging refuses an unbounded filter before invoking Google CLI',asyn
   'resource.type="cloud_run_revision" AND timestamp<="2026-11-28T22:01:00.000Z"'
  ])await assert.rejects(readColdStartLogs(config,filter,{execute:async()=>{calls++;return {stdout:'[]'};}}));
  assert.equal(calls,0);
+});
+
+test('a pending automatic-scaling generation is reconciled before the single measured HTTP request',async()=>{
+ const h=harness(),update=h.hooks.updateScaling,describe=h.hooks.describeService,request=h.hooks.fetchResponse;
+ let pending=false,reads=0;
+ h.hooks.updateScaling=async(...args)=>{
+  await update(...args);
+  if(args[1]==='auto'){
+   pending=true;h.state.status.observedGeneration=h.state.metadata.generation-1;
+   h.state.status.conditions=[{type:'Ready',status:'Unknown',message:privateMarker}];
+  }
+ };
+ h.hooks.describeService=async(...args)=>{
+  if(pending){reads++;if(reads===3){h.state.status.observedGeneration=h.state.metadata.generation;h.state.status.conditions=[{type:'Ready',status:'True'}];pending=false;}}
+  return describe(...args);
+ };
+ h.hooks.fetchResponse=async(...args)=>{
+  assert.ok(reads>=3,'generation must be observed after queued control-plane reconciliation');
+  assert.equal(h.state.status.observedGeneration,h.state.metadata.generation);
+  assert.equal(h.state.status.conditions[0].status,'True');
+  return request(...args);
+ };
+ const report=await runColdStart(h.hooks);
+ assert.equal(h.fetches,1);assert.equal(report.coldConfirmed,true);assert.equal(report.restore.controlPlaneReady,true);
+ assert.deepEqual(h.updates,['0','auto']);assert.doesNotMatch(JSON.stringify(h.writes),new RegExp(privateMarker));
+});
+
+test('changed minimum or maximum instance limits after auto restoration prevent the measured request',async()=>{
+ for(const {scope,key,value,field,original} of [
+  {scope:'service',key:'run.googleapis.com/maxScale',value:'3',field:'serviceMaxInstances',original:null},
+  {scope:'revision',key:'autoscaling.knative.dev/maxScale',value:'3',field:'revisionMaxInstances',original:'2'},
+  {scope:'service',key:'run.googleapis.com/minScale',value:'1',field:'serviceMinInstances',original:'0'},
+  {scope:'revision',key:'autoscaling.knative.dev/minScale',value:'1',field:'revisionMinInstances',original:'0'}
+ ]){
+  const h=harness(),update=h.hooks.updateScaling;
+  h.hooks.updateScaling=async(...args)=>{
+   await update(...args);
+   if(args[1]==='auto'){
+    const annotations=scope==='service'?h.state.metadata.annotations:h.state.spec.template.metadata.annotations;
+    annotations[key]=value;
+   }
+  };
+  await assert.rejects(runColdStart(h.hooks));
+  assert.equal(h.fetches,0,'never send a request with changed scaling limits');
+  assert.equal(h.state.metadata.annotations['run.googleapis.com/scalingMode'],'automatic');
+  const final=h.writes.at(-1).report;
+  assert.ok(final.failure);assert.equal(final.restore.before[field],original);assert.equal(final.restore.after[field],value);
+  assert.equal(final.restore[key.includes('minScale')?'minInstancesUnchanged':'maxInstancesUnchanged'],false);
+  assert.doesNotMatch(JSON.stringify(h.writes),new RegExp(privateMarker));
+ }
+});
+
+test('automatic mode alone never passes a missing, stale or failed readiness condition',async()=>{
+ for(const mode of ['missing','stale','failed']){
+  const h=harness(),update=h.hooks.updateScaling;
+  h.hooks.updateScaling=async(...args)=>{
+   await update(...args);
+   if(args[1]==='auto'){
+    if(mode==='missing')delete h.state.status.conditions;
+    else if(mode==='stale'){h.state.status.observedGeneration=h.state.metadata.generation-1;h.state.status.conditions=[{type:'Ready',status:'Unknown'}];}
+    else h.state.status.conditions=[{type:'Ready',status:'False',message:privateMarker}];
+   }
+  };
+  await assert.rejects(runColdStart(h.hooks));assert.equal(h.fetches,0);
+  assert.equal(h.state.metadata.annotations['run.googleapis.com/scalingMode'],'automatic');
+  assert.equal(h.writes.at(-1).report.restore.controlPlaneReady,false);
+  assert.doesNotMatch(JSON.stringify(h.writes),new RegExp(privateMarker));
+ }
+});
+
+test('safe control-plane inspection reports actual limits and readiness without private configuration',()=>{
+ const source=serviceFixture();source.metadata.annotations['run.googleapis.com/maxScale']='4';
+ source.status.conditions[0].message=privateMarker;source.status.privateValue=privateMarker;
+ const state=inspectColdStartMetadata(config,source);
+ assert.equal(state.serviceMaxInstances,'4');assert.equal(state.revisionMaxInstances,'2');
+ assert.equal(state.serviceMinInstances,'0');assert.equal(state.revisionMinInstances,'0');
+ assert.equal(state.generation,'1');assert.equal(state.observedGeneration,'1');assert.equal(state.readyStatus,'True');assert.equal(state.reconciled,true);
+ assert.doesNotMatch(JSON.stringify(state),new RegExp(privateMarker));
+ const pending=clone(source);pending.metadata.generation=2;pending.status.conditions[0].status='Unknown';
+ const pendingState=inspectColdStartMetadata(config,pending);assert.equal(pendingState.reconciled,false);assert.equal(pendingState.readyStatus,'Unknown');
+ delete pending.status.conditions;assert.equal(inspectColdStartMetadata(config,pending).readyStatus,'Missing');
+});
+
+test('saved collection retains safe original scaling snapshots without claiming to recheck current readiness',async()=>{
+ const h=collectionHarness(),before=inspectColdStartMetadata(config,serviceFixture());
+ const changed=serviceFixture();changed.metadata.annotations['run.googleapis.com/maxScale']='3';
+ const after=inspectColdStartMetadata(config,changed);
+ h.input.report.restore={...h.input.report.restore,maxInstancesUnchanged:false,controlPlaneReady:true,before,after};
+ h.input.report.restore.before.privateValue=privateMarker;h.input.report.restore.after.privateValue=privateMarker;
+ const report=await collectSavedColdStart(h.hooks),written=h.writes.at(-1);
+ assert.equal(report.restore.maxInstancesUnchanged,false);assert.equal(report.restore.controlPlaneReady,true);
+ assert.equal(report.restore.before.serviceMaxInstances,null);assert.equal(report.restore.after.serviceMaxInstances,'3');
+ assert.equal(report.restore.before.limitsValid,true);assert.equal(report.restore.after.limitsValid,true);
+ assert.equal(report.target.revisionMaxInstances,'2');assert.equal(written.snapshot.target.revisionMaxInstances,'2');
+ assert.equal(report.target.trafficSignature,h.saved.report.target.trafficSignature);
+ assert.equal(written.snapshot.target.trafficSignature,h.saved.snapshot.target.trafficSignature);
+ assert.equal(report.collection.readOnly,true);assert.doesNotMatch(JSON.stringify(h.writes),new RegExp(privateMarker));
+});
+
+test('a newly created revision cannot hide behind the old ready revision during automatic restoration',async()=>{
+ const h=harness(),update=h.hooks.updateScaling;
+ h.hooks.updateScaling=async(...args)=>{
+  await update(...args);
+  if(args[1]==='auto')h.state.status.latestCreatedRevisionName='otthonra-api-dev-concurrent-new-revision';
+ };
+ await assert.rejects(runColdStart(h.hooks));
+ assert.equal(h.fetches,0,'do not measure while a different revision is being created');
+ assert.equal(h.state.status.latestReadyRevisionName,revision);
+ assert.equal(h.state.metadata.annotations['run.googleapis.com/scalingMode'],'automatic');
+ assert.equal(h.writes.at(-1).report.restore.revisionUnchanged,false);
+});
+
+test('equivalent numeric and string instance limits are stable across Google metadata normalization',async()=>{
+ const h=harness(),update=h.hooks.updateScaling;
+ h.state.metadata.annotations['run.googleapis.com/maxScale']=2;
+ h.state.spec.template.metadata.annotations['autoscaling.knative.dev/maxScale']=2;
+ h.hooks.updateScaling=async(...args)=>{
+  await update(...args);
+  if(args[1]==='auto'){
+   h.state.metadata.annotations['run.googleapis.com/maxScale']='2';
+   h.state.spec.template.metadata.annotations['autoscaling.knative.dev/maxScale']='2';
+  }
+ };
+ const report=await runColdStart(h.hooks);
+ assert.equal(h.fetches,1);assert.equal(report.coldConfirmed,true);
+ assert.equal(report.restore.maxInstancesUnchanged,true);
+ assert.equal(report.restore.before.serviceMaxInstances,'2');assert.equal(report.restore.after.serviceMaxInstances,'2');
+ assert.equal(report.restore.before.revisionMaxInstances,'2');assert.equal(report.restore.after.revisionMaxInstances,'2');
+ assert.deepEqual(h.updates,['0','auto']);
 });

@@ -37,10 +37,66 @@ function ownedMetadata(config,service){
  return metadata;
 }
 
+const integerText=value=>typeof value==='number'&&Number.isSafeInteger(value)&&value>=0?String(value):typeof value==='string'&&/^(?:0|[1-9][0-9]{0,14})$/.test(value)?value:null;
+const conditionStatus=value=>['True','False','Unknown'].includes(value)?value:'Missing';
+const controlKeys=['serviceMinInstances','revisionMinInstances','serviceMaxInstances','revisionMaxInstances','manualInstanceCount','generation','observedGeneration'];
+const identity=config=>({projectId:config.projectId,projectNumber:config.projectNumber,region:config.region,serviceName:config.serviceName});
+function validMaximumAnnotations(service){
+ const annotations=service.metadata?.annotations??{},revision=service.spec?.template?.metadata?.annotations??{};
+ return [[annotations,'run.googleapis.com/maxScale'],[revision,'autoscaling.knative.dev/maxScale']].every(([values,key])=>!Object.hasOwn(values,key)||integerText(values[key])!==null);
+}
+
+/** Control-plane metadata only: never includes environment, secrets or condition messages. */
+export function inspectColdStartMetadata(input,service){
+ const config=fixedConfig(input),metadata=ownedMetadata(config,service),annotations=metadata.annotations??{},templateAnnotations=service.spec?.template?.metadata?.annotations??{};
+ const generation=integerText(metadata.generation),observedGeneration=integerText(service.status?.observedGeneration);
+ const readyStatus=conditionStatus(service.status?.conditions?.find(item=>item.type==='Ready')?.status);
+ return {...identity(config),revisionName:safeRevision(service.status?.latestReadyRevisionName)?service.status.latestReadyRevisionName:null,
+  latestCreatedRevisionName:safeRevision(service.status?.latestCreatedRevisionName)?service.status.latestCreatedRevisionName:null,
+  scalingMode:['automatic','manual'].includes(annotations['run.googleapis.com/scalingMode']??'automatic')?annotations['run.googleapis.com/scalingMode']??'automatic':'unknown',
+  manualInstanceCount:integerText(annotations['run.googleapis.com/manualInstanceCount']),
+  serviceMinInstances:integerText(annotations['run.googleapis.com/minScale']),revisionMinInstances:integerText(templateAnnotations['autoscaling.knative.dev/minScale']),
+  serviceMaxInstances:integerText(annotations['run.googleapis.com/maxScale']),revisionMaxInstances:integerText(templateAnnotations['autoscaling.knative.dev/maxScale']),
+  generation,observedGeneration,readyStatus,limitsValid:validMaximumAnnotations(service),reconciled:generation!==null&&generation===observedGeneration&&readyStatus==='True'};
+}
+
+function savedControlMetadata(config,value){
+ if(!value||Object.entries(identity(config)).some(([key,expected])=>value[key]!==expected))return null;
+ const result={...identity(config),revisionName:safeRevision(value.revisionName)?value.revisionName:null,
+  latestCreatedRevisionName:safeRevision(value.latestCreatedRevisionName)?value.latestCreatedRevisionName:null,
+  scalingMode:['automatic','manual','unknown'].includes(value.scalingMode)?value.scalingMode:'unknown'};
+ for(const key of controlKeys)result[key]=integerText(value[key]);
+ if(typeof value.limitsValid==='boolean')result.limitsValid=value.limitsValid;
+ result.readyStatus=conditionStatus(value.readyStatus);
+ if(typeof value.limitsValid==='boolean')result.limitsValid=value.limitsValid;
+ result.reconciled=result.generation!==null&&result.generation===result.observedGeneration&&result.readyStatus==='True';
+ return result;
+}
+
+function savedTargetMetadata(required,source){
+ const result={...required,revisionName:source.revisionName};
+ if(Number.isSafeInteger(source.minInstances)&&source.minInstances>=0&&source.minInstances<=1000000)result.minInstances=source.minInstances;
+ if(['automatic','manual'].includes(source.scalingMode))result.scalingMode=source.scalingMode;
+ for(const key of ['manualInstanceCount','maxInstances','revisionMaxInstances']){
+  if(Object.hasOwn(source,key)&&(source[key]===null||integerText(source[key])!==null))result[key]=source[key]===null?null:integerText(source[key]);
+ }
+ if(Number.isSafeInteger(source.tagCount)&&source.tagCount>=0&&source.tagCount<=1000)result.tagCount=source.tagCount;
+ if(typeof source.trafficSignature==='string'&&source.trafficSignature.length<=131072){
+  try{
+   const rows=JSON.parse(source.trafficSignature),keys=['revisionName','tag','percent','latestRevision'];
+   if(Array.isArray(rows)&&rows.length<=1000&&rows.every(row=>row&&typeof row==='object'&&Object.keys(row).every(key=>keys.includes(key))
+    &&(row.revisionName===null||safeRevision(row.revisionName))&&(row.tag===null||typeof row.tag==='string'&&/^[a-z][a-z0-9-]{0,62}$/.test(row.tag))
+    &&Number.isInteger(row.percent)&&row.percent>=0&&row.percent<=100&&typeof row.latestRevision==='boolean'))result.trafficSignature=source.trafficSignature;
+  }catch{}
+ }
+ return result;
+}
+
 function describeTarget(config,service){
  const metadata=ownedMetadata(config,service),annotations=metadata.annotations??{},template=service?.spec?.template;
  const active=(service.status?.traffic??[]).filter(item=>Number(item.percent??0)>0);
  const revisionName=service.status?.latestReadyRevisionName;
+ if(!validMaximumAnnotations(service))throw new ColdStartError('A szolgáltatás vagy a revízió maximális példányszámának formátuma nem értelmezhető. Ellenőrizd a --inspect jelentést.');
  if(active.length!==1||active[0].percent!==100||active[0].revisionName!==revisionName||!safeRevision(revisionName)
   ||service.status?.latestCreatedRevisionName&&service.status.latestCreatedRevisionName!==revisionName)
   throw new ColdStartError('A méréshez egyetlen, 100% forgalmat kapó, kész legújabb revízió kell. Folyamatban levő deploy vagy megosztott forgalom nem mérhető.');
@@ -257,13 +313,16 @@ export async function collectSavedColdStart({config:input,report:saved,snapshot:
   throw new ColdStartError('A mentett mérés vagy a pillanatkép nem érvényes, illetve nem ehhez a tesztszolgáltatáshoz tartozik.');
  measuredWindow(saved.request);
  // The saved file is untrusted input too: retain only the technical fields needed for collection.
- const target={...required,revisionName:source.revisionName};
- const snapshot={capturedAt:previousSnapshot.capturedAt,target};
+ const target=savedTargetMetadata(required,source);
+ const snapshot={capturedAt:previousSnapshot.capturedAt,target:savedTargetMetadata(required,previous)};
+ const originalControl=savedControlMetadata(config,previousSnapshot.controlPlane);if(originalControl)snapshot.controlPlane=originalControl;
  const request={nonce:saved.request.nonce,startedAt:saved.request.startedAt,
   status:Number.isInteger(saved.request.status)&&saved.request.status>=100&&saved.request.status<=599?saved.request.status:null,
   ready:saved.request.ready===true,clientElapsedMs:saved.request.clientElapsedMs};
  if(saved.request.error)request.error='A mért készenléti kérés hibázott vagy elérte az 55 másodperces határt.';
  const restore=Object.fromEntries(['automatic','revisionUnchanged','trafficUnchanged','minInstancesUnchanged','maxInstancesUnchanged'].map(key=>[key,saved.restore?.[key]===true]));
+ if(typeof saved.restore?.controlPlaneReady==='boolean')restore.controlPlaneReady=saved.restore.controlPlaneReady;
+ for(const key of ['before','after']){const state=savedControlMetadata(config,saved.restore?.[key]);if(state)restore[key]=state;}
  if(saved.restore?.failure)restore.failure='Az automatikus skálázás visszaállítása vagy annak ellenőrzése nem sikerült.';
  const categories=new Set(['timeout','output_limit','permission','authentication','syntax','network','failed','quota','not_found']);
  const category=value=>categories.has(value)?value:'failed';
@@ -280,30 +339,51 @@ export async function collectSavedColdStart({config:input,report:saved,snapshot:
 
 export async function runColdStart({config:input,describeService:describe=describeService,updateScaling:update=updateScaling,readLogs:logs=readLogs,
  fetchResponse:request=fetchResponse,sleep=delay,now=()=>new Date(),monotonic=()=>performance.now(),writeReport=saveReport,signal,onEvent=()=>{}}){
- const config=fixedConfig(input),service=await describe(config),target=inspectColdStartTarget(config,service);
- const snapshot={capturedAt:now().toISOString(),target};
+ const config=fixedConfig(input),service=await describe(config),target=inspectColdStartTarget(config,service),before=inspectColdStartMetadata(config,service);
+ if(!before.reconciled)throw new ColdStartError('A szolgáltatás legutóbbi konfigurációja még nem igazoltan kész. Előbb futtasd a csak olvasó --inspect ellenőrzést.');
+ const snapshot={capturedAt:now().toISOString(),target,controlPlane:before};
  const nonce=randomBytes(12).toString('hex');
- const report={schemaVersion:1,startedAt:now().toISOString(),target,completed:false,coldConfirmed:false,request:{nonce},restore:{automatic:false,revisionUnchanged:false,trafficUnchanged:false}};
+ const report={schemaVersion:1,startedAt:now().toISOString(),target,completed:false,coldConfirmed:false,request:{nonce},restore:{automatic:false,revisionUnchanged:false,trafficUnchanged:false,controlPlaneReady:false,before}};
  let mutated=false,restoreCommandNeeded=false;
  const interrupted=()=>{if(signal?.aborted)throw new ColdStartError('A mérés megszakítását kérték; az automatikus skálázást visszaállítjuk.');};
  const stable=async()=>{const current=describeTarget(config,await describe(config));if(current.revisionName!==target.revisionName||current.trafficSignature!==target.trafficSignature)
   throw new ColdStartError('A revízió vagy a forgalmi útvonal mérés közben megváltozott; az eredmény nem használható.');return current;};
+ const captureRestore=after=>{
+  const afterMetadata=ownedMetadata(config,after),control=inspectColdStartMetadata(config,after);
+  report.restore={automatic:(afterMetadata.annotations?.['run.googleapis.com/scalingMode']??'automatic')==='automatic',
+   revisionUnchanged:after.status?.latestReadyRevisionName===target.revisionName&&after.status?.latestCreatedRevisionName===target.revisionName,
+   trafficUnchanged:routeSignature(after)===target.trafficSignature,
+   minInstancesUnchanged:Number(afterMetadata.annotations?.['run.googleapis.com/minScale']??0)===0&&Number(after.spec?.template?.metadata?.annotations?.['autoscaling.knative.dev/minScale']??0)===0,
+   maxInstancesUnchanged:control.limitsValid&&control.serviceMaxInstances===before.serviceMaxInstances&&control.revisionMaxInstances===before.revisionMaxInstances,
+   controlPlaneReady:control.reconciled,before,after:control};
+ };
  const restore=async()=>{
   let lastError;
   for(let attempt=0;attempt<3;attempt++){
    try{const current=await describe(config),metadata=ownedMetadata(config,current);
     if(restoreCommandNeeded||(metadata.annotations?.['run.googleapis.com/scalingMode']??'automatic')!=='automatic')await update(config,'auto');
-    const after=await describe(config),afterMetadata=ownedMetadata(config,after);
-    report.restore={automatic:(afterMetadata.annotations?.['run.googleapis.com/scalingMode']??'automatic')==='automatic',
-     revisionUnchanged:after.status?.latestReadyRevisionName===target.revisionName,trafficUnchanged:routeSignature(after)===target.trafficSignature,
-     minInstancesUnchanged:Number(afterMetadata.annotations?.['run.googleapis.com/minScale']??0)===0&&Number(after.spec?.template?.metadata?.annotations?.['autoscaling.knative.dev/minScale']??0)===0,
-     maxInstancesUnchanged:(afterMetadata.annotations?.['run.googleapis.com/maxScale']??null)===target.maxInstances&&(after.spec?.template?.metadata?.annotations?.['autoscaling.knative.dev/maxScale']??null)===target.revisionMaxInstances};
+    captureRestore(await describe(config));
     if(!report.restore.automatic)throw new ColdStartError('Az automatikus skálázás visszaállítása nem igazolt.');
     restoreCommandNeeded=false;return;
    }catch(error){lastError=error;if(attempt<2)await sleep(2000);}
   }
-  report.restore={automatic:false,revisionUnchanged:false,trafficUnchanged:false,minInstancesUnchanged:false,maxInstancesUnchanged:false,
+  report.restore={automatic:false,revisionUnchanged:false,trafficUnchanged:false,minInstancesUnchanged:false,maxInstancesUnchanged:false,controlPlaneReady:false,
+   before,...(report.restore.after?{after:report.restore.after}:{}),
    failure:'Az automatikus skálázás visszaállítása vagy annak ellenőrzése nem sikerült.'};throw lastError;
+ };
+ const waitForControlPlane=async()=>{
+  for(let attempt=0;attempt<12;attempt++){
+   interrupted();
+   if(!report.restore.automatic||!report.restore.revisionUnchanged||!report.restore.trafficUnchanged||!report.restore.minInstancesUnchanged||!report.restore.maxInstancesUnchanged)
+    throw new ColdStartError('A visszaállított skálázás, példányszámkorlát, revízió vagy forgalmi útvonal eltér az eredetitől. Nem küldtünk mért HTTP-kérést; ellenőrizd a --inspect jelentést.');
+   if(report.restore.controlPlaneReady)return;
+   const state=report.restore.after;
+   if(state?.generation!==null&&state?.generation===state?.observedGeneration&&state?.readyStatus==='False')
+    throw new ColdStartError('A Google Cloud vezérlősíkja a módosítást feldolgozta, de a szolgáltatás Ready állapota False. Nem küldtünk mért HTTP-kérést.');
+   if(attempt===11)throw new ColdStartError('A szolgáltatás vezérlősíkjának készültsége nem igazolt a korlátos várakozás végéig. Nem küldtünk mért HTTP-kérést.');
+   onEvent(`A konfiguráció feldolgozására várunk (${attempt+1}/12); nem küldünk API-kérést.`);
+   await sleep(2000);captureRestore(await describe(config));
+  }
  };
  try{
   interrupted();await writeReport(report,snapshot);
@@ -315,7 +395,7 @@ export async function runColdStart({config:input,describeService:describe=descri
    throw new ColdStartError('A szolgáltatás kézi, 0 példányos állapota nem igazolt.');
   onEvent('Kézi skálázás: 0. Tíz másodperc nyugalmi várakozás; ez még nem hidegindítási bizonyíték.');
   for(let index=0;index<10;index++){interrupted();await sleep(1000);}
-  interrupted();await restore();await stable();interrupted();
+  interrupted();await restore();await waitForControlPlane();interrupted();
   onEvent('Az automatikus skálázás visszaállt. Most küldjük az egyetlen mért készenléti kérést.');
   report.request.startedAt=now().toISOString();const start=monotonic();
   const requestSignal=signal?AbortSignal.any([signal,AbortSignal.timeout(55000)]):AbortSignal.timeout(55000);
@@ -349,8 +429,12 @@ async function main(){
  try{config=fixedConfig(await readDevConfig(args.configPath));}
  catch{throw new ColdStartError('A tesztkonfiguráció nem olvasható vagy érvénytelen. Ellenőrizd a .local/gcp/dev-config.json fájlt.');}
  if(args.mode==='inspect'){
-  const target=inspectColdStartTarget(config,await describeService(config));
-  console.log(`Ellenőrzött cél: ${target.serviceName}; revízió: ${target.revisionName}; automatikus skálázás, minimum 0.`);
+  const state=inspectColdStartMetadata(config,await describeService(config));
+  const output=resolve('.local/gcp/cold-start');await mkdir(output,{recursive:true,mode:0o700});
+  await writeFile(resolve(output,'inspection.json'),JSON.stringify({schemaVersion:1,capturedAt:new Date().toISOString(),readOnly:true,controlPlane:state},null,2)+'\n',{mode:0o600});
+  const show=value=>value===null?'nincs megadva':value;
+  console.log(`Cél: ${state.serviceName}; revízió: ${state.revisionName??'nincs kész revízió'}; skálázás: ${state.scalingMode}; szolgáltatás min/max: ${show(state.serviceMinInstances)}/${show(state.serviceMaxInstances)}; revízió min/max: ${show(state.revisionMinInstances)}/${show(state.revisionMaxInstances)}; generáció: ${show(state.generation)}; feldolgozott: ${show(state.observedGeneration)}; Ready: ${state.readyStatus}.`);
+  console.log('Állapotjelentés: .local/gcp/cold-start/inspection.json (a korábbi mérést nem írja felül).');
   console.log('Ez az ellenőrzés nem küldött API-kérést és nem módosított felhőbeállítást.');return;
  }
  const stop=new AbortController(),handlers=[];
@@ -368,7 +452,8 @@ async function main(){
   console.log('Jelentés: .local/gcp/cold-start/report.md és report.json');
   console.log('Megnyitás: cloudshell edit .local/gcp/cold-start/report.md');
   if(report.failure||report.restore.failure||!report.completed||!report.coldConfirmed||!report.request.ready||!report.restore.automatic
-   ||!report.restore.revisionUnchanged||!report.restore.trafficUnchanged||!report.restore.minInstancesUnchanged||!report.restore.maxInstancesUnchanged)process.exitCode=1;
+   ||!report.restore.revisionUnchanged||!report.restore.trafficUnchanged||!report.restore.minInstancesUnchanged||!report.restore.maxInstancesUnchanged
+   ||report.restore.controlPlaneReady===false)process.exitCode=1;
  }finally{for(const [name,handler] of handlers)process.removeListener(name,handler);}
 }
 
