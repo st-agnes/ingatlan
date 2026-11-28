@@ -68,7 +68,6 @@ function savedControlMetadata(config,value){
  for(const key of controlKeys)result[key]=integerText(value[key]);
  if(typeof value.limitsValid==='boolean')result.limitsValid=value.limitsValid;
  result.readyStatus=conditionStatus(value.readyStatus);
- if(typeof value.limitsValid==='boolean')result.limitsValid=value.limitsValid;
  result.reconciled=result.generation!==null&&result.generation===result.observedGeneration&&result.readyStatus==='True';
  return result;
 }
@@ -144,9 +143,63 @@ const selectors=config=>['--project',config.projectId,'--region',config.region];
 async function describeService(config){
  return JSON.parse(await gcloud(['run','services','describe',config.serviceName,...selectors(config),'--format=json','--quiet']));
 }
-async function updateScaling(config,value){
- await gcloud(['run','services','update',config.serviceName,...selectors(config),'--scaling='+value,'--quiet'],60000);
+/** Change only the two scaling-mode fields; avoid CLI replacement of the remaining service configuration. */
+export async function updateColdStartScaling(input,value,{execute:runner=execute,fetch:request=fetch,sleep=delay,monotonic=()=>performance.now()}={}){
+ const config=fixedConfig(input);
+ if(!['0','auto'].includes(value))throw new ColdStartError('Csak 0 példány vagy automatikus skálázás választható a méréshez.');
+ const started=monotonic();
+ const remaining=()=>{
+  const result=60000-(monotonic()-started);
+  if(!Number.isFinite(result)||result<=0)throw new ColdStartError('A skálázási művelet elérte a 60 másodperces időkorlátot.');
+  return Math.max(1,Math.floor(result));
+ };
+ const token=(await gcloud(['auth','print-access-token','--quiet'],Math.min(15000,remaining()),runner)).trim();
+ if(token.length>16384||!/^[-A-Za-z0-9._~+/]+={0,}$/.test(token))throw new ColdStartError('A Google hozzáférési tokenje hiányzik vagy nem értelmezhető; nem küldtünk skálázási kérést.');
+ const service=`projects/${config.projectId}/locations/${config.region}/services/${config.serviceName}`;
+ const operationPattern=new RegExp(`^projects/(?:${config.projectId}|${config.projectNumber})/locations/${config.region}/operations/[A-Za-z0-9_-]{1,128}$`);
+ const call=async(url,method,body)=>{
+  let response;
+  try{response=await request(url,{method,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(remaining()),
+   headers:{Accept:'application/json','Content-Type':'application/json',Authorization:'Bearer '+token},...(body?{body:JSON.stringify(body)}:{})});}
+  catch(error){if(error instanceof ColdStartError)throw error;throw new ColdStartError('A Google skálázási REST-kérése hálózati hibával vagy időtúllépéssel megszakadt.');}
+  if(!response.ok)throw new ColdStartError(`A Google elutasította a skálázási REST-műveletet (HTTP ${Number.isInteger(response.status)?response.status:'ismeretlen'}).`);
+  if(Number(response.headers.get('content-length')??0)>65536)throw new ColdStartError('A Google skálázási válasza meghaladta a megengedett méretet.');
+  const reader=response.body?.getReader();
+  if(!reader)throw new ColdStartError('A Google skálázási válasza üres vagy nem értelmezhető.');
+  let bytes=0,text='',result;
+  try{
+   const decoder=new TextDecoder();
+   while(true){
+    remaining();const chunk=await reader.read();if(chunk.done)break;
+    bytes+=chunk.value.byteLength;
+    if(bytes>65536){await reader.cancel();throw new ColdStartError('A Google skálázási válasza meghaladta a megengedett méretet.');}
+    text+=decoder.decode(chunk.value,{stream:true});
+   }
+   text+=decoder.decode();result=JSON.parse(text);
+  }catch(error){if(error instanceof ColdStartError)throw error;throw new ColdStartError('A Google skálázási válasza hibás vagy az olvasása megszakadt.');}
+  finally{reader.releaseLock();}
+  if(!result||typeof result!=='object'||Array.isArray(result)||!operationPattern.test(result.name??'')
+   ||result.done!==undefined&&typeof result.done!=='boolean')throw new ColdStartError('A Google másik célhoz tartozó vagy nem értelmezhető skálázási műveletet adott vissza.');
+  return result;
+ };
+ const scaling=value==='0'?{scalingMode:'MANUAL',manualInstanceCount:0}:{scalingMode:'AUTOMATIC',manualInstanceCount:null};
+ let operation=await call(`https://run.googleapis.com/v2/${service}?updateMask=scaling.scalingMode,scaling.manualInstanceCount`,'PATCH',{scaling});
+ const operationName=operation.name;
+ for(let poll=0;poll<30;poll++){
+  remaining();
+  if(operation.name!==operationName)throw new ColdStartError('A Google skálázási műveletének azonosítója váratlanul megváltozott.');
+  if(operation.error){
+   const code=operation.error.code;
+   throw new ColdStartError(`A Google skálázási művelete hibával lezárult${Number.isInteger(code)&&code>=0&&code<=16?' (hibakód: '+code+')':''}.`);
+  }
+  if(operation.done===true)return {operationName,done:true};
+  if(poll===29)break;
+  await sleep(Math.min(2000,remaining()));
+  operation=await call('https://run.googleapis.com/v2/'+operationName,'GET');
+ }
+ throw new ColdStartError('A skálázási művelet nem fejeződött be a korlátos várakozás alatt.');
 }
+const updateScaling=updateColdStartScaling;
 export async function readColdStartLogs(input,filter,{execute:runner=execute,limit=500}={}){
  const config=fixedConfig(input);
  // --freshness is ignored with ASC ordering. Callers must supply an absolute, bounded window.

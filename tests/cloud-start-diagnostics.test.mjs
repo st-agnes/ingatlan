@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFile} from 'node:fs/promises';
-import {inspectColdStartTarget,inspectColdStartMetadata,runColdStart,analyzeColdStartEvidence,sanitizeStartupDiagnostic,sanitizeStartupSystemEvent,parseColdStartArguments,coldStartMarkdown,googleCloudFailure,readColdStartLogs,collectSavedColdStart} from '../scripts/gcp/cold-start-dev.mjs';
+import {inspectColdStartTarget,inspectColdStartMetadata,updateColdStartScaling,runColdStart,analyzeColdStartEvidence,sanitizeStartupDiagnostic,sanitizeStartupSystemEvent,parseColdStartArguments,coldStartMarkdown,googleCloudFailure,readColdStartLogs,collectSavedColdStart} from '../scripts/gcp/cold-start-dev.mjs';
 
 const config={projectId:'ingatlan-513620',projectNumber:'120611818277',region:'europe-west1',
  serviceName:'otthonra-api-dev',registry:'otthonra-dev',sqlInstance:'otthonra-mysql-dev',
@@ -527,4 +527,87 @@ test('equivalent numeric and string instance limits are stable across Google met
  assert.equal(report.restore.before.serviceMaxInstances,'2');assert.equal(report.restore.after.serviceMaxInstances,'2');
  assert.equal(report.restore.before.revisionMaxInstances,'2');assert.equal(report.restore.after.revisionMaxInstances,'2');
  assert.deepEqual(h.updates,['0','auto']);
+});
+
+const scalingServiceUrl=`https://run.googleapis.com/v2/projects/${config.projectId}/locations/${config.region}/services/${config.serviceName}`;
+const operationName=project=>`projects/${project}/locations/${config.region}/operations/scaling-test_123`;
+const operationReply=body=>new Response(JSON.stringify(body),{status:200,headers:{'Content-Type':'application/json'}});
+function scalingCredentials(calls){return async(file,args,options)=>{
+ calls.push({file,args,options});return {stdout:`ya29.${privateMarker}\n`};
+};}
+
+test('REST scaling changes patch only the two service scaling fields and preserve all other configuration',async()=>{
+ for(const value of ['0','auto']){
+  const auth=[],requests=[];
+  const result=await updateColdStartScaling(config,value,{execute:scalingCredentials(auth),sleep:async()=>{},fetch:async(url,options)=>{
+   requests.push({url:String(url),options});return operationReply({name:operationName(config.projectId),done:true,response:{privateValue:privateMarker}});
+  }});
+  assert.equal(auth.length,1);assert.equal(auth[0].file,'gcloud');assert.deepEqual(auth[0].args.slice(0,2),['auth','print-access-token']);
+  assert.ok(auth[0].options.timeout>0&&auth[0].options.timeout<=15000);
+  assert.equal(requests.length,1);const {url,options}=requests[0],parsed=new URL(url);
+  assert.equal(parsed.origin+parsed.pathname,scalingServiceUrl);
+  assert.equal(parsed.searchParams.get('updateMask'),'scaling.scalingMode,scaling.manualInstanceCount');
+  assert.deepEqual([...parsed.searchParams.keys()],['updateMask']);
+  assert.equal(options.method,'PATCH');assert.equal(options.redirect,'error');assert.equal(options.cache,'no-store');
+  assert.ok(options.signal instanceof AbortSignal);
+  assert.equal(new Headers(options.headers).get('Authorization'),`Bearer ya29.${privateMarker}`);
+  assert.deepEqual(JSON.parse(options.body),{scaling:{scalingMode:value==='0'?'MANUAL':'AUTOMATIC',manualInstanceCount:value==='0'?0:null}});
+  assert.doesNotMatch(options.body,/minInstance|maxInstance|traffic|template|launchStage/);
+  assert.doesNotMatch(JSON.stringify(result??null),new RegExp(privateMarker));
+ }
+ let calls=0;
+ for(const value of ['1','manual','',null,0])await assert.rejects(updateColdStartScaling(config,value,{execute:async()=>{calls++;assert.fail('invalid mode cannot request credentials');},fetch:async()=>{calls++;assert.fail('invalid mode cannot patch service');}}));
+ assert.equal(calls,0);
+});
+
+test('REST scaling waits for the exact owned operation with project ID or number without additional authentication',async()=>{
+ for(const project of [config.projectId,config.projectNumber]){
+  const auth=[],requests=[],waits=[],name=operationName(project);
+  await updateColdStartScaling(config,'auto',{execute:scalingCredentials(auth),sleep:async milliseconds=>{waits.push(milliseconds);},fetch:async(url,options)=>{
+   requests.push({url:String(url),options});return operationReply({name,done:requests.length===3});
+  }});
+  assert.equal(auth.length,1);assert.equal(requests.length,3);
+  assert.equal(requests[0].options.method,'PATCH');
+  for(const request of requests.slice(1)){
+   assert.equal(request.url,'https://run.googleapis.com/v2/'+name);assert.equal(request.options.method,'GET');
+   assert.equal(request.options.redirect,'error');assert.ok(request.options.signal instanceof AbortSignal);
+   assert.equal(new Headers(request.options.headers).get('Authorization'),`Bearer ya29.${privateMarker}`);
+  }
+  assert.ok(waits.length>0&&waits.every(milliseconds=>milliseconds>0&&milliseconds<=5000));
+ }
+});
+
+test('REST scaling rejects foreign operations, HTTP failures, operation failures and transport redirects without secret output',async()=>{
+ for(const scenario of ['foreign-project','foreign-region','foreign-url','operation-error','http-error','redirect-error','changed-operation']){
+  const auth=[],requests=[];
+  await assert.rejects(updateColdStartScaling(config,'0',{execute:scalingCredentials(auth),sleep:async()=>{},fetch:async(url,options)=>{
+   requests.push({url:String(url),options});
+   if(scenario==='http-error')return new Response(JSON.stringify({error:{code:403,message:privateMarker}}),{status:403});
+   if(scenario==='redirect-error')throw new Error(`redirect rejected ${privateMarker}`);
+   const name=scenario==='foreign-project'?operationName('other-project-123'):scenario==='foreign-region'?operationName(config.projectId).replace('europe-west1','us-central1'):
+    scenario==='foreign-url'?'https://other.example.invalid/'+operationName(config.projectId):scenario==='changed-operation'&&requests.length>1?operationName(config.projectId)+'-changed':operationName(config.projectId);
+   return operationReply({name,done:scenario!=='changed-operation'||requests.length>1,...(scenario==='operation-error'?{error:{code:7,message:privateMarker}}:{})});
+  }}),error=>{
+   assert.ok(error instanceof Error);assert.doesNotMatch(error.message,new RegExp(privateMarker));assert.doesNotMatch(JSON.stringify(error),new RegExp(privateMarker));return true;
+  });
+  assert.equal(auth.length,1);
+  assert.ok(requests.length<=2);
+  assert.ok(requests.every(request=>request.url.startsWith('https://run.googleapis.com/v2/projects/'+config.projectId+'/')||request.url.startsWith('https://run.googleapis.com/v2/projects/'+config.projectNumber+'/')));
+  if(['foreign-project','foreign-region','foreign-url'].includes(scenario))assert.equal(requests.length,1,'never poll an unowned operation');
+ }
+});
+
+test('REST scaling bounds pending operations and never returns raw Google errors or credentials',async()=>{
+ const auth=[],requests=[];let elapsed=0;
+ await assert.rejects(updateColdStartScaling(config,'auto',{execute:scalingCredentials(auth),monotonic:()=>elapsed,sleep:async milliseconds=>{elapsed+=milliseconds;},fetch:async(url,options)=>{
+  requests.push({url:String(url),options});elapsed+=1000;return operationReply({name:operationName(config.projectId),done:false});
+ }}),error=>{assert.doesNotMatch(error.message,new RegExp(privateMarker));return true;});
+ assert.equal(auth.length,1);assert.ok(requests.length>1&&requests.length<=61);assert.ok(elapsed<=65000);
+ assert.ok(requests.every(request=>request.options.signal instanceof AbortSignal&&request.options.redirect==='error'));
+ const stdoutFailure={code:1,stdout:privateMarker,stderr:privateMarker,message:privateMarker};
+ let fetches=0;
+ await assert.rejects(updateColdStartScaling(config,'0',{execute:async()=>{throw stdoutFailure;},fetch:async()=>{fetches++;assert.fail('missing credentials cannot patch service');}}),error=>{
+  assert.doesNotMatch(error.message,new RegExp(privateMarker));assert.doesNotMatch(JSON.stringify(error),new RegExp(privateMarker));return true;
+ });
+ assert.equal(fetches,0);
 });

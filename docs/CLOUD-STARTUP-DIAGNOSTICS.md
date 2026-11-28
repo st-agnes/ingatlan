@@ -45,13 +45,15 @@ node scripts/gcp/cold-start-dev.mjs --run
 A script:
 
 1. Ellenőrzi a rögzített tesztcélt és egy rövid, időben korlátozott naplólekérés elérhetőségét, majd elmenti a skálázás/revízió/forgalmi címkék szűkített pillanatképét. Környezeti változókat és titkokat nem ment. Ha a naplóolvasás nem működik, még a szolgáltatás leállítása előtt megáll.
-2. Kézi skálázással 0 példányra állítja a szolgáltatást, majd tíz másodperc nyugalmi időt hagy. Ez a várakozás önmagában nem igazol hidegindítást.
+2. A Cloud Run Admin API részmezős PATCH kérésével kizárólag a `scaling.scalingMode` és `scaling.manualInstanceCount` mezőt módosítja: kézi skálázással 0 példányra állítja a szolgáltatást, majd tíz másodperc nyugalmi időt hagy. Ez a várakozás önmagában nem igazol hidegindítást. A minimum/maximum, template, forgalmi útvonalak és címkék nem részei a módosítási maszknak.
 3. Visszaállítja az automatikus skálázást, majd véges, kizárólag metaadatot olvasó ellenőrzéssel megvárja a szolgáltatás aktuális generációjának elkészültét (`observedGeneration == generation`, `Ready=True`). Ellenőrzi a változatlan célrevíziót, forgalmi útvonalakat és minimum/maximum korlátokat is. Ha bármelyik eltér vagy a módosítás még nem készült el, nem küldi el a mért HTTP-kérést. Nem töröl Firebase-címkét, nem írja át a forgalmi megosztást, nem módosít adatbázist és nem hoz létre új revíziót.
 4. Egyetlen, egyedi mérési azonosítóval ellátott, olvasó `GET /api/health` kérést küld a közvetlen Cloud Run szolgáltatási címre, legfeljebb 55 másodperces időkerettel. Nem próbál bejelentkezni, és nem ismétel meg automatikusan POST-műveletet.
 5. Legfeljebb kb. 30 másodpercnyi további várakozással megkeresi a kérés naplóját, az ahhoz tartozó példányt és az indulási jelölőket. A Google Cloud naplólekérdezések saját, véges időkorlátja ehhez hozzáadódhat.
 6. A normál automatikus skálázást a hibakezelési ágban is visszaállítja, és elkészíti a jelentést.
 
 A naplólekérdezések mindig a mért kéréshez tartozó, rögzített kezdő/záró időpontot használják, nem az aktuális időhöz képest számított frissességet. Ez azért is szükséges, mert a Google CLI `--freshness` beállítása `--order=asc` mellett nem érvényesül ([hivatalos referencia](https://docs.cloud.google.com/sdk/gcloud/reference/logging/read)). A példány naplóiból csak az indulási jelölőket, rendszereseményeket és a SQL proxy eseményeit kérjük le. A Google parancshibáinál az időkorlát, kimenetméret, jogosultság, bejelentkezés, formátum, hálózat, kvóta vagy hiányzó erőforrás kategóriája és a számszerű kilépési kód jelenik meg; nyers hibaüzenet nem kerül a jelentésbe.
+
+A skálázási PATCH a Cloud Shellben már bejelentkezett Google-fiók rövid életű hozzáférési tokenjét használja, kizárólag memóriában. Nem írja fájlba, nem jeleníti meg, nem hoz létre kulcsot vagy új jogosultságot. A tokenkérést, a PATCH választ és a kizárólag ugyanahhoz a projekthez/régióhoz tartozó művelet ellenőrzését közös, legfeljebb 60 másodperces keret korlátozza. Átirányítást nem követ. A részmezős módosítás a [Cloud Run manual scaling útmutatót](https://docs.cloud.google.com/run/docs/configuring/services/manual-scaling) és a [v2 PATCH referencia](https://docs.cloud.google.com/run/docs/reference/rest/v2/projects.locations.services/patch) szerinti updateMask működést követi. A teljes szolgáltatást újraíró CLI-skálázási frissítés nem része a normál mérésnek.
 
 ## Ha a mérés utáni naplólekérdezés hibázott
 
@@ -74,6 +76,16 @@ Egy gyors HTTP 500 önmagában nem API-indulási idő. Ha a mért kérés nem ta
 Ha bármelyik visszaállítási invariáns hamis — például `maxInstancesUnchanged=false` —, először a fenti `--inspect` paranccsal készíts aktuális, csak olvasó állapotképet. A diagnosztikai telepítő jelenleg szolgáltatás- és revíziószinten is 2 maximális példányt állít be. Eltérő riportból konkrét előtte/utána értékek nélkül nem következtetünk az eltérés okára, és nem írunk át automatikusan korlátot vagy revíziót. A `--inspect` nem javítja át a konfigurációt és nem írja felül a korábbi mérést. Új `--run` előtt tisztázni kell az eltérést.
 
 A frissített mérés elmenti a szűkített előtte/utána állapotot is; az utólagos gyűjtés megtartja az érvényes, engedélyezett technikai mezőket. Korábbi, ilyen mezők nélküli riporthoz nem találunk ki hiányzó értékeket. A szolgáltatás generációjának és Ready állapotának ellenőrzése a [Cloud Run v1 referencia](https://docs.cloud.google.com/run/docs/reference/rest/v1/namespaces.services) szerint történik; a kész régi revízió neve önmagában nem jelzi egy későbbi szolgáltatásmódosítás befejeződését.
+
+Ha az aktuális állapotkép a korábbi mérés után szolgáltatásszinten 10-et, revíziószinten 2-t mutat, miközben a kívánt tesztbeállítás 2/2, a szolgáltatási korlát új revízió nélkül visszaállítható:
+
+```sh
+gcloud run services update otthonra-api-dev --project=ingatlan-513620 --region=europe-west1 --min=0 --max=2
+```
+
+A `--max` szolgáltatásszintű beállítás; itt nem a revíziót módosító `--max-instances` zászlót használjuk ([CLI referencia](https://docs.cloud.google.com/sdk/gcloud/reference/run/services/update)). Ez önmagában nem deploy és nem állítja vissza a tesztadatokat. A 10-es szolgáltatási és 2-es revíziós maximum együtt a forgalmat kapó revíziónál továbbra is legfeljebb 2-t jelent; a kisebb korlát érvényesül ([Google magyarázat](https://docs.cloud.google.com/run/docs/configuring/max-instances)). Az állapotkép nem bizonyítja, hogy mi állította át a szolgáltatási korlátot, vagy hogy ez okozta a korábbi gyors HTTP 500-at.
+
+Az ismert beállítás helyreállítása és a frissített script letöltése után lehet új `--run` mérést indítani. A script megőrzi az induláskor olvasott korlátokat, és azok eltérése továbbra is leállítja a mérést. Új API-deploy és `main` merge ehhez sem kell.
 
 ```sh
 cloudshell download ~/ingatlan-cloud-test/.local/gcp/cold-start/report.json
@@ -106,7 +118,7 @@ A Firebase `pinTag` egy konkrét revízióra rögzíti a weboldalt. A csak címk
 A Ctrl+C, SIGTERM és SIGHUP megszakítást kezeljük, és megkíséreljük a visszaállítást. A Cloud Shell kényszerített leállítása, `kill -9`, hálózati vagy jogosultsági hiba mellett nincs szoftveres garancia a takarításra. Ha a jelentés szerint a visszaállítás nem igazolt, az eredeti normál skálázás helyreállítására szolgáló egyetlen parancs:
 
 ```sh
-gcloud run services update otthonra-api-dev --project=ingatlan-513620 --region=europe-west1 --scaling=auto
+gcloud run services update otthonra-api-dev --project=ingatlan-513620 --region=europe-west1 --scaling=auto --min=0 --max=2
 ```
 
 A diagnosztikai kód eltávolításához a szokásos **Deploy Google Cloud test** folyamatot a `main` ágról lehet lefuttatni. Ezzel visszakerül a normál backend és a hozzá illő Hosting-verzió; a diagnosztikai ágat továbbra sem kell mergelni. Ez ismét új TEST-telepítés, így az adat-visszaállítás szokásos szabálya érvényes.
