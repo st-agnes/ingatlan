@@ -7,8 +7,9 @@ using Microsoft.EntityFrameworkCore;
 namespace Otthonra.Api;
 
 /// <summary>
-/// Additive upgrade for databases created by the initial release's EnsureCreated.
-/// Each DDL step is independently repeatable; existing rows are never recreated.
+/// Repeatable upgrades for databases created by the initial release's EnsureCreated.
+/// Retired storage is dropped only after its replacement has been populated.
+/// Discarding incompatible application data requires an explicit TEST-only caller flag.
 /// </summary>
 public static class SchemaUpgrade
 {
@@ -31,11 +32,12 @@ public static class SchemaUpgrade
     public const string PublicListingsVersion = "20261124-public-listings-and-energy";
     public const string PublicBudgetVersion = "20261124-search-public-budget";
     public const string CanonicalLocationKeysVersion = "20261126-binary-canonical-location-keys";
+    public const string SingleSourceLocationsVersion = "20261129-single-source-location-storage";
+    public const string DisposableResetPendingVersion = "20261129-location-reseed-pending";
     private static readonly (string Table, string Column, string Definition)[] Additions =
     [
         ("Properties", "LocationId", "varchar(255) NOT NULL DEFAULT ''"),
         ("Properties", "LotArea", "decimal(18,2) NULL"),
-        ("SearchRequests", "LocationIdsJson", "longtext NULL"),
         ("Properties", "ConstructionAge", "varchar(255) NOT NULL DEFAULT ''"),
         ("Properties", "View", "varchar(255) NOT NULL DEFAULT ''"),
         ("Properties", "CeilingHeight", "varchar(255) NOT NULL DEFAULT ''"),
@@ -53,7 +55,6 @@ public static class SchemaUpgrade
         ("SearchRequests", "FloorsJson", "longtext NULL"),
         ("Properties", "WholeRooms", "int NULL"),
         ("Properties", "HalfRooms", "int NULL"),
-        ("Properties", "SecondaryHeatingType", "varchar(255) NOT NULL DEFAULT ''"),
         ("Properties", "ParkingTypesJson", "longtext NULL"),
         ("SearchRequests", "HeatingTypesJson", "longtext NULL"),
         ("Users", "AccountType", "varchar(20) NOT NULL DEFAULT 'private'"),
@@ -66,14 +67,11 @@ public static class SchemaUpgrade
         ("Properties", "Street", "varchar(180) NOT NULL DEFAULT ''"),
         ("Properties", "HouseNumber", "varchar(32) NOT NULL DEFAULT ''"),
         ("Properties", "PostalCode", "varchar(4) NOT NULL DEFAULT ''"),
-        ("Properties", "Latitude", "double NULL"),
-        ("Properties", "Longitude", "double NULL"),
         ("Properties", "GeocodedAt", "datetime(6) NULL"),
         ("Properties", "GeocodingProvider", "varchar(255) NOT NULL DEFAULT ''"),
         ("Properties", "GeocodingPlaceId", "varchar(255) NOT NULL DEFAULT ''"),
         ("Properties", "GeocodingQuality", "varchar(40) NOT NULL DEFAULT ''"),
         ("Properties", "GeocodingAddressKey", "varchar(64) NOT NULL DEFAULT ''"),
-        ("Properties", "NeighborhoodIdsJson", "longtext NULL"),
         ("Properties", "StreetId", "varchar(64) CHARACTER SET ascii COLLATE ascii_bin NULL"),
         ("Properties", "CreationRequestId", "char(36) COLLATE ascii_general_ci NULL"),
         ("Properties", "CreationRequestHash", "varchar(64) CHARACTER SET ascii COLLATE ascii_bin NULL"),
@@ -82,12 +80,10 @@ public static class SchemaUpgrade
         ("Properties", "BuildingFloors", "int NULL"),
         ("Properties", "FloorIsUpperRange", "tinyint(1) NOT NULL DEFAULT FALSE"),
         ("Properties", "PrivateGarden", "tinyint(1) NULL"),
-        ("Properties", "SharedGarden", "tinyint(1) NULL"),
         ("SearchRequests", "ExcludeTopFloor", "tinyint(1) NOT NULL DEFAULT FALSE"),
         ("SearchRequests", "ExcludeGroundFloorAndBelow", "tinyint(1) NOT NULL DEFAULT FALSE"),
         ("SearchRequests", "AirConditioning", "tinyint(1) NOT NULL DEFAULT FALSE"),
         ("SearchRequests", "PrivateGarden", "tinyint(1) NOT NULL DEFAULT FALSE"),
-        ("SearchRequests", "SharedGarden", "tinyint(1) NOT NULL DEFAULT FALSE"),
         ("Properties", "HideStreet", "tinyint(1) NOT NULL DEFAULT TRUE"),
         ("Properties", "HideHouseNumber", "tinyint(1) NOT NULL DEFAULT TRUE"),
         ("Properties", "IsAttic", "tinyint(1) NULL"),
@@ -100,7 +96,7 @@ public static class SchemaUpgrade
         ("SearchRequests", "PublicMaxPrice", "decimal(18,2) NULL")
     ];
 
-    public static async Task ApplyAsync(AppDb db, CancellationToken cancellationToken = default)
+    public static async Task ApplyAsync(AppDb db, CancellationToken cancellationToken = default, bool discardUnlocatedProperties = false)
     {
         var connection = db.Database.GetDbConnection();
         var openedHere = connection.State != ConnectionState.Open;
@@ -120,6 +116,9 @@ public static class SchemaUpgrade
                 if (!exists)
                     await Execute(connection, $"ALTER TABLE `{addition.Table}` ADD COLUMN `{addition.Column}` {addition.Definition}", cancellationToken);
             }
+            // Must precede any EF backfill: the current model reads Position
+            // directly and no longer maps the two legacy scalar columns.
+            await UpgradePropertyPositions(db, connection, discardUnlocatedProperties, cancellationToken);
             // Upgrade the former integer column without replacing rows. A decimal
             // represents raised ground (0.5) while retaining exact legacy floors.
             var floorType = Convert.ToString(await Scalar(connection,
@@ -142,6 +141,7 @@ public static class SchemaUpgrade
                 CREATE TABLE IF NOT EXISTS `SearchLocations` (
                     `SearchRequestId` char(36) COLLATE ascii_general_ci NOT NULL,
                     `LocationId` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+                    `SortOrder` INT NOT NULL DEFAULT 0,
                     CONSTRAINT `PK_SearchLocations` PRIMARY KEY (`SearchRequestId`, `LocationId`),
                     KEY `IX_SearchLocations_LocationId_SearchRequestId` (`LocationId`, `SearchRequestId`),
                     CONSTRAINT `FK_SearchLocations_SearchRequests_SearchRequestId` FOREIGN KEY (`SearchRequestId`)
@@ -161,6 +161,7 @@ public static class SchemaUpgrade
                 if (keyCollation != "utf8mb4_bin")
                     await Execute(connection, $"ALTER TABLE `{table}` MODIFY COLUMN `LocationId` {definition}", cancellationToken);
             }
+            await EnsureColumn(connection, "SearchLocations", "SortOrder", "INT NOT NULL DEFAULT 0", cancellationToken);
             await SearchLocationIndex.BackfillAsync(db, cancellationToken);
             await Execute(connection, """
                 CREATE TABLE IF NOT EXISTS `PropertyNeighborhoods` (
@@ -172,6 +173,7 @@ public static class SchemaUpgrade
                         REFERENCES `Properties` (`Id`) ON DELETE RESTRICT
                 ) CHARACTER SET=utf8mb4
                 """, cancellationToken);
+            await PropertyNeighborhoodIndex.BackfillAsync(db, cancellationToken);
             // EnsureCreated does not add tables once a database contains user
             // tables. Keep the new report table additive for those installations.
             // Guid columns match Pomelo's char(36)/ASCII mapping and user keys.
@@ -320,6 +322,18 @@ public static class SchemaUpgrade
                 await Execute(connection, "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`, `AppliedAt`) VALUES (@version, UTC_TIMESTAMP(6))",
                     cancellationToken, ("version", ContinuousFeedbackVersion));
             }
+            // The indexed relationship rows and spatial point are now the only
+            // stored representations. Old request DTO fields can remain readable
+            // without keeping duplicate columns in MySQL.
+            foreach (var (table, column) in new[] {
+                ("Properties", "Latitude"), ("Properties", "Longitude"),
+                ("Properties", "NeighborhoodIdsJson"), ("SearchRequests", "LocationIdsJson"),
+                ("Properties", "SecondaryHeatingType"), ("Properties", "SharedGarden"),
+                ("SearchRequests", "SharedGarden") })
+                if (await HasColumn(connection, table, column, cancellationToken))
+                    await Execute(connection, $"ALTER TABLE `{table}` DROP COLUMN `{column}`", cancellationToken);
+            await Execute(connection, "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`, `AppliedAt`) VALUES (@version, UTC_TIMESTAMP(6))",
+                cancellationToken, ("version", SingleSourceLocationsVersion));
         }
         finally
         {
@@ -329,6 +343,84 @@ public static class SchemaUpgrade
             }
             finally { if (openedHere) await db.Database.CloseConnectionAsync(); }
         }
+    }
+
+    private static async Task<bool> HasColumn(DbConnection connection, string table, string column, CancellationToken cancellationToken) =>
+        Convert.ToInt32(await Scalar(connection,
+            "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=@table AND COLUMN_NAME=@column",
+            cancellationToken, ("table", table), ("column", column))) != 0;
+
+    private static async Task UpgradePropertyPositions(AppDb db, DbConnection connection, bool discardUnlocatedProperties, CancellationToken cancellationToken)
+    {
+        // Nullable only during conversion; the completed schema never keeps a
+        // geometry-free property or a sentinel/fabricated coordinate.
+        if (!await HasColumn(connection, "Properties", "Position", cancellationToken))
+            await Execute(connection, "ALTER TABLE `Properties` ADD COLUMN `Position` POINT NULL SRID 4326", cancellationToken);
+        if (await HasColumn(connection, "Properties", "Latitude", cancellationToken)
+            && await HasColumn(connection, "Properties", "Longitude", cancellationToken))
+            await Execute(connection, """
+                UPDATE `Properties`
+                SET `Position`=ST_GeomFromText(CONCAT('POINT(',`Longitude`,' ',`Latitude`,')'),4326,'axis-order=long-lat')
+                WHERE `Position` IS NULL AND `Latitude` BETWEEN -90 AND 90 AND `Longitude` > -180 AND `Longitude` <= 180
+                """, cancellationToken);
+        var hasPointTable = Convert.ToInt32(await Scalar(connection,
+            "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='MatchingPropertyPoints'", cancellationToken)) != 0;
+        if (hasPointTable)
+            await Execute(connection, """
+                UPDATE `Properties` p JOIN `MatchingPropertyPoints` old_point ON old_point.`PropertyId`=p.`Id`
+                SET p.`Position`=old_point.`Position` WHERE p.`Position` IS NULL
+                """, cancellationToken);
+        var missing = Convert.ToInt64(await Scalar(connection,
+            "SELECT COUNT(*) FROM `Properties` WHERE `Position` IS NULL OR ST_SRID(`Position`)<>4326 OR ST_IsEmpty(`Position`)", cancellationToken));
+        if (missing > 0)
+        {
+            if (!discardUnlocatedProperties)
+                throw new InvalidOperationException("Property position migration requires verified coordinates for every existing property. Repair the unlocated records before retrying; no application data was discarded.");
+            // Only the explicitly disposable TEST initializer can reach this
+            // branch. Foreign keys remain enabled, deletion follows the model's
+            // dependency order and native catalogues/seed history are retained.
+            db.ChangeTracker.Clear();
+            await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
+            foreach (var table in TestDataSeed.DeletionOrder(db.Model))
+            {
+                await using var exists = connection.CreateCommand(); exists.Transaction = transaction;
+                exists.CommandText = "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=@table";
+                var parameter = exists.CreateParameter(); parameter.ParameterName = "@table"; parameter.Value = table; exists.Parameters.Add(parameter);
+                if (Convert.ToInt32(await exists.ExecuteScalarAsync(cancellationToken)) == 0) continue;
+                await using var deletion = connection.CreateCommand(); deletion.Transaction = transaction; deletion.CommandTimeout = 120;
+                deletion.CommandText = "DELETE FROM `" + table.Replace("`", "``") + "`";
+                await deletion.ExecuteNonQueryAsync(cancellationToken);
+            }
+            // A durable handoff to the fixture initializer prevents an already
+            // recorded revision from leaving this intentionally emptied TEST
+            // database unseeded after a retry or interrupted migration.
+            await using (var marker = connection.CreateCommand())
+            {
+                marker.Transaction = transaction;
+                marker.CommandText = "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`,`AppliedAt`) VALUES (@version,UTC_TIMESTAMP(6))";
+                var parameter = marker.CreateParameter(); parameter.ParameterName = "@version";
+                parameter.Value = DisposableResetPendingVersion; marker.Parameters.Add(parameter);
+                await marker.ExecuteNonQueryAsync(cancellationToken);
+            }
+            await transaction.CommitAsync(cancellationToken);
+        }
+        var nullable = Convert.ToString(await Scalar(connection,
+            "SELECT IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND COLUMN_NAME='Position'", cancellationToken));
+        var restrictedSrid = Convert.ToString(await Scalar(connection,
+            "SELECT SRS_ID FROM information_schema.ST_GEOMETRY_COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND COLUMN_NAME='Position'", cancellationToken));
+        if (nullable != "NO" || restrictedSrid != "4326")
+        {
+            // The optimizer requires an SRID-restricted spatial column; having
+            // 4326-valued rows alone does not make its R-tree usable. Rebuilding
+            // our owned index also makes retries safe after a partial old schema.
+            var indexed = Convert.ToInt32(await Scalar(connection,
+                "SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND INDEX_NAME='SX_Properties_Position'", cancellationToken)) != 0;
+            if (indexed) await Execute(connection, "DROP INDEX `SX_Properties_Position` ON `Properties`", cancellationToken);
+            await Execute(connection, "ALTER TABLE `Properties` MODIFY COLUMN `Position` POINT NOT NULL SRID 4326", cancellationToken);
+        }
+        await EnsureIndex(connection, "Properties", "SX_Properties_Position",
+            "CREATE SPATIAL INDEX `SX_Properties_Position` ON `Properties` (`Position`)", cancellationToken);
+        if (hasPointTable) await Execute(connection, "DROP TABLE `MatchingPropertyPoints`", cancellationToken);
     }
 
     private static async Task BackfillPublicKeys(DbConnection connection, string table, string kind, CancellationToken cancellationToken)

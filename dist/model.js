@@ -888,6 +888,7 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
         }
         const entity=withLocations({...existing,...incoming,id:existing?.id||uid(kind==='property'?'p':'s'),ownerId:s.userId,title,type:String(data.type??existing?.type??'Lakás'),archived:existing?.archived??false,createdAt:existing?.createdAt||now()},kind,true);
         Object.assign(entity,kind==='property'?normalizePropertyAttributes(entity,{strict:true,previous:existing}):normalizeSearchAttributes(entity,{strict:true}));
+        delete entity.secondaryHeatingType; delete entity.sharedGarden;
         if(kind==='property'){
           for(const field of ['price','area','rooms']){entity[field]=numeric(entity[field],NaN);if(!Number.isFinite(entity[field])||entity[field]<=0||(field==='rooms'&&entity[field]>1000))throw new Error('Az ár, az alapterület és a szobaszám legyen pozitív szám.');}
           entity.district=String(entity.district||'').trim();entity.neighborhood=String(entity.neighborhood||'');

@@ -13,7 +13,7 @@ namespace Otthonra.Api;
 /// <summary>
 /// Original search boundaries and indexed property positions for distance ranking.
 /// These native tables are intentionally outside the disposable application data
-/// model. Property points are removed by their parent's cascading foreign key.
+/// model. Property positions live directly on the application property row.
 /// No provider lookup, display approximation or fixture point is used here.
 /// </summary>
 public static class MatchingGeography
@@ -22,12 +22,11 @@ public static class MatchingGeography
     public const int ExpectedAreaCount = 3155 + NeighborhoodCatalog.ExpectedCount + 23;
     public const string IdentityCollation = "utf8mb4_bin";
     public const string CityLabelCollation = "utf8mb4_0900_as_ci";
-    private const string Policy = "20261126-matching-geography-v2-binary-identities";
-    private const string PointPolicy = "20261126-matching-property-points-v1";
+    private const string Policy = "20261129-matching-geography-v3-single-boundaries";
+    private const string PointPolicy = "20261129-properties-position-v1";
     private const int BatchRows = 40;
     private const int BatchBytes = 768 * 1024;
-    private sealed record AreaRow(Location Location, double West, double South, double East, double North, string? Geometry, string? NeighborhoodId);
-    private sealed record PointChange(Guid Id, double? Latitude, double? Longitude, bool Deleted);
+    private sealed record AreaRow(Location Location, double West, double South, double East, double North, string Geometry);
 
     /// <summary>Create before any application SaveChanges/backfill can run.</summary>
     public static async Task EnsureSchemaAsync(AppDb db, CancellationToken cancellationToken = default)
@@ -72,15 +71,6 @@ public static class MatchingGeography
                 ) ENGINE=InnoDB CHARACTER SET utf8mb4 COLLATE {collation}
                 """, cancellationToken);
             await RepairIdentityCollations(connection, cancellationToken);
-            await Execute(connection, null, """
-                CREATE TABLE IF NOT EXISTS `MatchingPropertyPoints` (
-                    `PropertyId` CHAR(36) COLLATE ascii_general_ci NOT NULL PRIMARY KEY,
-                    `Position` POINT NOT NULL SRID 4326,
-                    SPATIAL INDEX `SX_MatchingPropertyPoints_Position` (`Position`),
-                    CONSTRAINT `FK_MatchingPropertyPoints_Property` FOREIGN KEY (`PropertyId`)
-                        REFERENCES `Properties` (`Id`) ON DELETE CASCADE
-                ) ENGINE=InnoDB CHARACTER SET ascii
-                """, cancellationToken);
             await Execute(connection, null, """
                 CREATE TABLE IF NOT EXISTS `__OtthonraMatchingGeography` (
                     `Id` TINYINT NOT NULL PRIMARY KEY,
@@ -161,9 +151,8 @@ public static class MatchingGeography
             {
                 await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
                 await Execute(connection, transaction, "DELETE FROM `MatchingLocationMembers`", cancellationToken);
-                await Execute(connection, transaction, "DELETE FROM `MatchingLocationAreas`", cancellationToken);
+                await Execute(connection, transaction, "DELETE FROM `MatchingLocationAreas` WHERE `Kind`<>'neighborhood'", cancellationToken);
                 await ImportMunicipalities(connection, transaction, cancellationToken);
-                await ImportNeighborhoods(connection, transaction, cancellationToken);
                 foreach (var district in LocationCatalog.All.Where(location => location.Kind == "district").OrderBy(location => location.Id, StringComparer.Ordinal))
                 {
                     var neighborhood = NeighborhoodCatalog.All.Single(area => area.City == "Budapest" && area.Name == district.District + " kerület");
@@ -185,12 +174,9 @@ public static class MatchingGeography
             }
             else await VerifyCounts(connection, null, members.Count, cancellationToken);
 
-            var pointVersion = Convert.ToString(await Scalar(connection, null, "SELECT `PointsVersion` FROM `__OtthonraMatchingGeography` WHERE `Id`=1", cancellationToken));
-            if (pointVersion != PointPolicy)
-            {
-                await BackfillPoints(db, cancellationToken);
-                await Execute(connection, null, "UPDATE `__OtthonraMatchingGeography` SET `PointsVersion`=@version WHERE `Id`=1", cancellationToken, ("version", PointPolicy));
-            }
+            // A schema contract marker only: points are now mandatory, mapped
+            // directly on Properties and need no startup synchronization pass.
+            await Execute(connection, null, "UPDATE `__OtthonraMatchingGeography` SET `PointsVersion`=@version WHERE `Id`=1", cancellationToken, ("version", PointPolicy));
         }
         finally
         {
@@ -209,86 +195,11 @@ public static class MatchingGeography
             : new[] { location.Id }).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
     }
 
-    /// <summary>Wrap the actual EF save, inside the other relationship writers.</summary>
-    public static async Task<int> SaveAsync(AppDb db, Func<Task<int>> save, CancellationToken cancellationToken)
-    {
-        if (db.Database.ProviderName != "Pomelo.EntityFrameworkCore.MySql") return await save().ConfigureAwait(false);
-        db.ChangeTracker.DetectChanges();
-        var changes = db.ChangeTracker.Entries<Property>()
-            .Where(entry => entry.State is EntityState.Added or EntityState.Deleted
-                || entry.State == EntityState.Modified && (entry.Property(nameof(Property.Latitude)).IsModified || entry.Property(nameof(Property.Longitude)).IsModified))
-            .Select(entry => new PointChange(entry.Entity.Id, entry.Entity.Latitude, entry.Entity.Longitude, entry.State == EntityState.Deleted)).ToArray();
-        if (changes.Length == 0) return await save().ConfigureAwait(false);
-        IDbContextTransaction? owned = null;
-        try
-        {
-            if (db.Database.CurrentTransaction is null)
-                owned = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken).ConfigureAwait(false);
-            var result = await save().ConfigureAwait(false);
-            await WritePoints(db.Database.GetDbConnection(), db.Database.CurrentTransaction!.GetDbTransaction(), changes, cancellationToken).ConfigureAwait(false);
-            if (owned is not null) await owned.CommitAsync(cancellationToken).ConfigureAwait(false);
-            return result;
-        }
-        finally { if (owned is not null) await owned.DisposeAsync().ConfigureAwait(false); }
-    }
+    /// <summary>Compatibility entry point; mapped Properties.Position is saved by EF itself.</summary>
+    public static Task<int> SaveAsync(AppDb db, Func<Task<int>> save, CancellationToken cancellationToken) => save();
 
     private static bool ValidPoint(double? latitude, double? longitude) => latitude is { } lat && longitude is { } lon
         && double.IsFinite(lat) && double.IsFinite(lon) && lat is >= -90 and <= 90 && lon is > -180 and <= 180;
-
-    private static async Task WritePoints(DbConnection connection, DbTransaction transaction, IEnumerable<PointChange> changes, CancellationToken cancellationToken)
-    {
-        foreach (var batch in changes.Chunk(100))
-        {
-            var positions = batch.Where(change => !change.Deleted && ValidPoint(change.Latitude, change.Longitude)).ToArray();
-            var deleted = batch.Where(change => change.Deleted || !ValidPoint(change.Latitude, change.Longitude)).ToArray();
-            if (deleted.Length > 0)
-            {
-                await using var command = connection.CreateCommand(); command.Transaction = transaction; command.CommandTimeout = 120;
-                for (var index = 0; index < deleted.Length; index++) Parameter(command, "id" + index, deleted[index].Id.ToString("D"));
-                command.CommandText = "DELETE FROM `MatchingPropertyPoints` WHERE `PropertyId` IN (" + string.Join(',', deleted.Select((_, index) => "@id" + index)) + ")";
-                await command.ExecuteNonQueryAsync(cancellationToken);
-            }
-            if (positions.Length > 0)
-            {
-                await using var command = connection.CreateCommand(); command.Transaction = transaction; command.CommandTimeout = 120;
-                var values = new List<string>();
-                for (var index = 0; index < positions.Length; index++)
-                {
-                    var position = positions[index];
-                    Parameter(command, "id" + index, position.Id.ToString("D"));
-                    Parameter(command, "point" + index, FormattableString.Invariant($"POINT({position.Longitude!.Value:R} {position.Latitude!.Value:R})"));
-                    values.Add($"(@id{index},ST_GeomFromText(@point{index},4326,'axis-order=long-lat'))");
-                }
-                command.CommandText = "INSERT INTO `MatchingPropertyPoints` (`PropertyId`,`Position`) VALUES " + string.Join(',', values)
-                    + " ON DUPLICATE KEY UPDATE `Position`=VALUES(`Position`)";
-                await command.ExecuteNonQueryAsync(cancellationToken);
-            }
-        }
-    }
-
-    private static async Task BackfillPoints(AppDb db, CancellationToken cancellationToken)
-    {
-        string? after = null;
-        while (true)
-        {
-            await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
-            var connection = db.Database.GetDbConnection();
-            var changes = new List<PointChange>(100);
-            await using (var command = connection.CreateCommand())
-            {
-                command.Transaction = transaction.GetDbTransaction(); command.CommandTimeout = 120;
-                command.CommandText = "SELECT `Id`,`Latitude`,`Longitude` FROM `Properties` "
-                    + (after is null ? "" : "WHERE `Id`>@after ") + "ORDER BY `Id` LIMIT 100 FOR UPDATE";
-                if (after is not null) Parameter(command, "after", after);
-                await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-                while (await reader.ReadAsync(cancellationToken)) changes.Add(new(reader.GetGuid(0), reader.IsDBNull(1) ? null : reader.GetDouble(1), reader.IsDBNull(2) ? null : reader.GetDouble(2), false));
-            }
-            await WritePoints(connection, transaction.GetDbTransaction(), changes, cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
-            if (changes.Count == 0) return;
-            after = changes[^1].Id.ToString("D");
-        }
-    }
 
     private static List<(string Selection, string Area)> BuildMembers()
     {
@@ -332,7 +243,7 @@ public static class MatchingGeography
         var batch = new List<AreaRow>(); var bytes = 0;
         foreach (var (id, value) in selected.OrderBy(row => row.Key, StringComparer.Ordinal))
         {
-            var row = Row(LocationCatalog.Get(id)!, value.Geometry, neighborhoodId: null);
+            var row = Row(LocationCatalog.Get(id)!, value.Geometry);
             var size = Encoding.UTF8.GetByteCount(row.Geometry!);
             if (size > BatchBytes) throw new InvalidOperationException("A municipality boundary exceeds the bounded import payload.");
             if (batch.Count > 0 && (batch.Count >= BatchRows || bytes + size > BatchBytes))
@@ -342,24 +253,28 @@ public static class MatchingGeography
         if (batch.Count > 0) await ImportBatch(connection, transaction, batch, cancellationToken);
     }
 
-    private static async Task ImportNeighborhoods(DbConnection connection, DbTransaction transaction, CancellationToken cancellationToken)
+    internal static async Task ImportNeighborhoods(DbConnection connection, DbTransaction transaction, CancellationToken cancellationToken)
     {
         using var stream = NeighborhoodCatalog.OpenRuntimeStream();
-        var header = false; var seen = new HashSet<string>(StringComparer.Ordinal); var batch = new List<AreaRow>();
+        var header = false; var seen = new HashSet<string>(StringComparer.Ordinal); var batch = new List<AreaRow>(); var bytes = 0;
         await foreach (var element in JsonSerializer.DeserializeAsyncEnumerable<JsonElement>(stream, cancellationToken: cancellationToken))
         {
             if (!header) { NeighborhoodCatalog.ValidateHeader(element); header = true; continue; }
             var id = element.GetProperty("id").GetString()!;
             var location = LocationCatalog.Get(id);
             if (location is not { Kind: "neighborhood" } || !seen.Add(id)) throw new InvalidOperationException("A neighborhood matching identity is invalid or repeated.");
-            batch.Add(Row(location, element.GetProperty("geometry"), id));
-            if (batch.Count >= BatchRows) { await ImportBatch(connection, transaction, batch, cancellationToken); batch.Clear(); }
+            var row = Row(location, element.GetProperty("geometry"));
+            var size = Encoding.UTF8.GetByteCount(row.Geometry);
+            if (size > BatchBytes) throw new InvalidOperationException("A neighborhood boundary exceeds the bounded import payload.");
+            if (batch.Count > 0 && (batch.Count >= BatchRows || bytes + size > BatchBytes))
+            { await ImportBatch(connection, transaction, batch, cancellationToken); batch.Clear(); bytes = 0; }
+            batch.Add(row); bytes += size;
         }
         if (batch.Count > 0) await ImportBatch(connection, transaction, batch, cancellationToken);
         if (!header || seen.Count != NeighborhoodCatalog.ExpectedCount) throw new InvalidOperationException("The matching neighborhood dataset is incomplete.");
     }
 
-    private static AreaRow Row(Location location, JsonElement geometry, string? neighborhoodId)
+    private static AreaRow Row(Location location, JsonElement geometry)
     {
         var west = double.PositiveInfinity; var south = double.PositiveInfinity;
         var east = double.NegativeInfinity; var north = double.NegativeInfinity;
@@ -391,7 +306,7 @@ public static class MatchingGeography
         var longitudeMargin = maximumLatitude >= 89d ? 180d : latitudeMargin / Math.Cos(maximumLatitude * Math.PI / 180d);
         west = Math.Max(-180d, west - longitudeMargin); east = Math.Min(180d, east + longitudeMargin);
         south = Math.Max(-90d, south - latitudeMargin); north = Math.Min(90d, north + latitudeMargin);
-        return new(location, west, south, east, north, neighborhoodId is null ? geometry.GetRawText() : null, neighborhoodId);
+        return new(location, west, south, east, north, geometry.GetRawText());
     }
 
     private static IEnumerable<JsonElement> Polygons(JsonElement geometry) => geometry.GetProperty("type").GetString() switch
@@ -429,13 +344,12 @@ public static class MatchingGeography
             foreach (var (name, value) in new (string, object)[] { ("id", row.Location.Id), ("city", row.Location.City),
                 ("district", (object?)row.Location.District ?? DBNull.Value), ("kind", row.Location.Kind),
                 ("west", row.West), ("south", row.South), ("east", row.East), ("north", row.North) }) Parameter(command, name + suffix, value);
-            var boundary = row.NeighborhoodId is null ? $"ST_GeomFromGeoJSON(@geometry{suffix},1,4326)" : "source.`Boundary`";
-            if (row.NeighborhoodId is null) Parameter(command, "geometry" + suffix, row.Geometry!);
-            else Parameter(command, "source" + suffix, row.NeighborhoodId);
-            rows.Add($"SELECT @id{suffix},@city{suffix},@district{suffix},@kind{suffix},@west{suffix},@south{suffix},@east{suffix},@north{suffix},{boundary}"
-                + (row.NeighborhoodId is null ? "" : $" FROM `NeighborhoodSearchAreas` source WHERE source.`Id`=@source{suffix}"));
+            Parameter(command, "geometry" + suffix, row.Geometry);
+            rows.Add($"(@id{suffix},@city{suffix},@district{suffix},@kind{suffix},@west{suffix},@south{suffix},@east{suffix},@north{suffix},ST_GeomFromGeoJSON(@geometry{suffix},1,4326))");
         }
-        command.CommandText = "INSERT INTO `MatchingLocationAreas` (`Id`,`City`,`District`,`Kind`,`West`,`South`,`East`,`North`,`Boundary`) " + string.Join(" UNION ALL ", rows);
+        command.CommandText = "INSERT INTO `MatchingLocationAreas` (`Id`,`City`,`District`,`Kind`,`West`,`South`,`East`,`North`,`Boundary`) VALUES "
+            + string.Join(',', rows)
+            + " ON DUPLICATE KEY UPDATE `City`=VALUES(`City`),`District`=VALUES(`District`),`Kind`=VALUES(`Kind`),`West`=VALUES(`West`),`South`=VALUES(`South`),`East`=VALUES(`East`),`North`=VALUES(`North`),`Boundary`=VALUES(`Boundary`)";
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 

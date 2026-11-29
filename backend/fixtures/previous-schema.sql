@@ -1,9 +1,27 @@
--- CI ONLY: simulate the initial release in the disposable otthonra_ci database.
+-- CI ONLY: simulate initial-release business fields with the earlier scalar
+-- coordinate representation in the disposable otthonra_ci database. Every real
+-- point and canonical location selection is preserved so the upgrade can enforce
+-- the new required spatial column and relation-only membership storage.
 -- No application deployment executes this file.
+ALTER TABLE `Properties`
+  ADD COLUMN `Latitude` DOUBLE NULL,
+  ADD COLUMN `Longitude` DOUBLE NULL;
+UPDATE `Properties` SET `Latitude`=ST_Latitude(`Position`), `Longitude`=ST_Longitude(`Position`);
+ALTER TABLE `Properties` DROP INDEX `SX_Properties_Position`, DROP COLUMN `Position`;
 DROP TABLE IF EXISTS `MatchingPropertyPoints`;
 DROP TABLE IF EXISTS `MatchingLocationMembers`;
 DROP TABLE IF EXISTS `MatchingLocationAreas`;
 DROP TABLE IF EXISTS `__OtthonraMatchingGeography`;
+DROP TABLE IF EXISTS `__OtthonraNeighborhoodDataset`;
+DROP TABLE IF EXISTS `__OtthonraNeighborhoodMembership`;
+SET SESSION group_concat_max_len=1048576;
+ALTER TABLE `SearchRequests` ADD COLUMN `LocationIdsJson` LONGTEXT NULL;
+UPDATE `SearchRequests` s SET `LocationIdsJson`=(
+  SELECT CONCAT('[',GROUP_CONCAT(JSON_QUOTE(l.`LocationId`) ORDER BY l.`SortOrder` SEPARATOR ','),']')
+  FROM `SearchLocations` l WHERE l.`SearchRequestId`=s.`Id`);
+ALTER TABLE `Properties` ADD COLUMN `NeighborhoodIdsJson` LONGTEXT NULL;
+UPDATE `Properties` p SET `NeighborhoodIdsJson`=COALESCE((
+  SELECT JSON_ARRAYAGG(n.`NeighborhoodId`) FROM `PropertyNeighborhoods` n WHERE n.`PropertyId`=p.`Id`),'[]');
 DROP TABLE IF EXISTS `SearchLocations`;
 DROP TABLE IF EXISTS `PropertyNeighborhoods`;
 ALTER TABLE `Properties` DROP INDEX `IX_Properties_PublicListingKey`;
@@ -38,16 +56,16 @@ ALTER TABLE `SearchRequests` DROP INDEX `IX_SearchRequests_OwnerId_CreationReque
   DROP COLUMN `CreationRequestId`, DROP COLUMN `CreationRequestHash`;
 ALTER TABLE `Properties`
   DROP COLUMN `Street`, DROP COLUMN `StreetId`, DROP COLUMN `HouseNumber`, DROP COLUMN `PostalCode`,
-  DROP COLUMN `Latitude`, DROP COLUMN `Longitude`, DROP COLUMN `GeocodedAt`,
+  DROP COLUMN `GeocodedAt`,
   DROP COLUMN `GeocodingProvider`, DROP COLUMN `GeocodingPlaceId`,
-  DROP COLUMN `GeocodingQuality`, DROP COLUMN `GeocodingAddressKey`, DROP COLUMN `NeighborhoodIdsJson`,
+  DROP COLUMN `GeocodingQuality`, DROP COLUMN `GeocodingAddressKey`,
   DROP COLUMN `LocationId`, DROP COLUMN `LotArea`,
   DROP COLUMN `ConstructionAge`, DROP COLUMN `View`, DROP COLUMN `CeilingHeight`,
   DROP COLUMN `HeatingType`, DROP COLUMN `Insulated`, DROP COLUMN `EnergyRating`,
   DROP COLUMN `AirConditioning`, DROP COLUMN `SolarPanels`, DROP COLUMN `ParkingType`,
   DROP COLUMN `WholeRooms`, DROP COLUMN `HalfRooms`,
-  DROP COLUMN `SecondaryHeatingType`, DROP COLUMN `ParkingTypesJson`,
-  DROP COLUMN `BuildingFloors`, DROP COLUMN `PrivateGarden`, DROP COLUMN `SharedGarden`,
+  DROP COLUMN `ParkingTypesJson`,
+  DROP COLUMN `BuildingFloors`, DROP COLUMN `PrivateGarden`,
   DROP COLUMN `FloorIsUpperRange`, DROP COLUMN `PublicListingKey`,
   DROP COLUMN `HideStreet`, DROP COLUMN `HideHouseNumber`, DROP COLUMN `IsAttic`, DROP COLUMN `EnergyRatingScheme`;
 ALTER TABLE `Properties` MODIFY COLUMN `Floor` int NULL;
@@ -56,10 +74,10 @@ ALTER TABLE `Properties` MODIFY COLUMN `Floor` int NULL;
 UPDATE `Properties` SET `Balcony` = 0 WHERE `Balcony` IS NULL;
 ALTER TABLE `Properties` MODIFY COLUMN `Balcony` tinyint(1) NOT NULL;
 ALTER TABLE `SearchRequests`
-  DROP COLUMN `LocationIdsJson`, DROP COLUMN `ConditionsJson`, DROP COLUMN `BuildingsJson`,
+  DROP COLUMN `ConditionsJson`, DROP COLUMN `BuildingsJson`,
   DROP COLUMN `ConstructionAgesJson`, DROP COLUMN `ViewsJson`, DROP COLUMN `CeilingHeight`, DROP COLUMN `FloorsJson`,
   DROP COLUMN `HeatingTypesJson`, DROP COLUMN `ExcludeTopFloor`, DROP COLUMN `ExcludeGroundFloorAndBelow`,
-  DROP COLUMN `AirConditioning`, DROP COLUMN `PrivateGarden`, DROP COLUMN `SharedGarden`,
+  DROP COLUMN `AirConditioning`, DROP COLUMN `PrivateGarden`,
   DROP COLUMN `PublicListingKey`, DROP COLUMN `AtticPreference`, DROP COLUMN `MinEnergyRating`, DROP COLUMN `PublicMaxPrice`;
 DELETE FROM `__OtthonraSchemaVersions`
-  WHERE `Version` IN ('20261102-locations-and-lot-area', '20261105-property-attributes', '20261106-seller-form-details', '20261107-account-types-and-reports', '20261107-interactions-and-report-reasons', '20261108-public-landing-and-like-refunds', '20261110-ranked-recommendation-indexes', '20261110-seller-feedback-and-insights', '20261111-continuous-seller-feedback', '20261116-neighborhood-address-search', '20261118-postal-street-search', '20261118-idempotent-entity-creation', '20261119-account-activity-notifications', '20261123-floor-and-garden-amenities', '20261124-raised-and-upper-floor-range', '20261124-public-listings-and-energy', '20261124-search-public-budget', '20261126-binary-canonical-location-keys');
+  WHERE `Version` IN ('20261102-locations-and-lot-area', '20261105-property-attributes', '20261106-seller-form-details', '20261107-account-types-and-reports', '20261107-interactions-and-report-reasons', '20261108-public-landing-and-like-refunds', '20261110-ranked-recommendation-indexes', '20261110-seller-feedback-and-insights', '20261111-continuous-seller-feedback', '20261116-neighborhood-address-search', '20261118-postal-street-search', '20261118-idempotent-entity-creation', '20261119-account-activity-notifications', '20261123-floor-and-garden-amenities', '20261124-raised-and-upper-floor-range', '20261124-public-listings-and-energy', '20261124-search-public-budget', '20261126-binary-canonical-location-keys', '20261129-single-source-location-storage');

@@ -139,12 +139,12 @@ test('legacy room totals derive only exact half steps and retain an existing exp
 test('heating selections share canonical options and filter primary heating without confusing unknown with none',()=>{
  assert.equal(HEATING_OPTIONS.length,13);assert.ok(HEATING_OPTIONS.includes('Nincs fűtés'));
  const value=normalizePropertyAttributes({heatingType:'hőszivattyú',secondaryHeatingType:'klíma'},{strict:true});
- assert.equal(value.heatingType,'Hőszivattyú');assert.equal(value.secondaryHeatingType,'klíma');
+ assert.equal(value.heatingType,'Hőszivattyú');assert.equal(Object.hasOwn(value,'secondaryHeatingType'),false);
  const old={heatingType:'Hőszivattyú és padlófűtés'};
  assert.equal(normalizePropertyAttributes(old).heatingType,old.heatingType);
  assert.equal(normalizePropertyAttributes(old,{strict:true,previous:old}).heatingType,old.heatingType);
  assert.throws(()=>normalizePropertyAttributes(old,{strict:true}),/Érvénytelen/);
- assert.throws(()=>normalizePropertyAttributes({secondaryHeatingType:'Régi egyedi'},{strict:true,allowLegacyUnknown:true}),/Érvénytelen/);
+ assert.equal(Object.hasOwn(normalizePropertyAttributes({secondaryHeatingType:'Régi egyedi'},{strict:true}),'secondaryHeatingType'),false);
  assert.deepEqual(normalizeSearchAttributes({heatingTypes:['klíma','Klíma','Hőszivattyú']},{strict:true}).heatingTypes,['Fűtő klíma','Hőszivattyú']);
  assert.equal(attributesCompatible(value,{heatingTypes:['Hőszivattyú','Nincs fűtés']}),true);
  assert.equal(attributesCompatible(value,{heatingTypes:['Klíma']}),false,'supplementary heating does not satisfy a primary-heating filter');
@@ -179,7 +179,7 @@ test('house saves clear irrelevant floor constraints while old rows remain reada
 
 test('building height is optional, bounded and consistent with a known property floor',()=>{
  const p=normalizePropertyAttributes({type:'Lakás',floor:'0',buildingFloors:'0',privateGarden:false,sharedGarden:'true'},{strict:true});
- assert.equal(p.floor,0);assert.equal(p.buildingFloors,0);assert.equal(p.privateGarden,false);assert.equal(p.sharedGarden,null);
+ assert.equal(p.floor,0);assert.equal(p.buildingFloors,0);assert.equal(p.privateGarden,false);assert.equal(Object.hasOwn(p,'sharedGarden'),false);
  for(const buildingFloors of [true,-1,1.5,201,'invalid'])assert.throws(()=>normalizePropertyAttributes({type:'Lakás',buildingFloors},{strict:true}),/épület/);
  assert.throws(()=>normalizePropertyAttributes({type:'Lakás',floor:3,buildingFloors:2},{strict:true}),/magasabb/);
  assert.equal(normalizePropertyAttributes({type:'Lakás',floor:3},{strict:true}).buildingFloors,null);
@@ -189,18 +189,18 @@ test('building height is optional, bounded and consistent with a known property 
 
 test('search amenities retain a private garden and ignore the retired shared garden option',()=>{
  const empty=normalizeSearchAttributes({type:'Lakás'});
- for(const key of ['excludeTopFloor','excludeGroundFloorAndBelow','airConditioning','privateGarden','sharedGarden'])assert.equal(empty[key],false,key);
+ for(const key of ['excludeTopFloor','excludeGroundFloorAndBelow','airConditioning','privateGarden'])assert.equal(empty[key],false,key);assert.equal(Object.hasOwn(empty,'sharedGarden'),false);
  const p=normalizePropertyAttributes({type:'Lakás',privateGarden:true,sharedGarden:false});
  assert.equal(attributesCompatible(p,{type:'Lakás',privateGarden:true}),true);
  assert.equal(attributesCompatible(p,{type:'Lakás',sharedGarden:true}),true);
- assert.equal(normalizeSearchAttributes({type:'Lakás',sharedGarden:true},{strict:true}).sharedGarden,false);
- assert.equal(normalizePropertyAttributes({type:'Lakás',sharedGarden:true},{strict:true}).sharedGarden,null);
+ assert.equal(Object.hasOwn(normalizeSearchAttributes({type:'Lakás',sharedGarden:true},{strict:true}),'sharedGarden'),false);
+ assert.equal(Object.hasOwn(normalizePropertyAttributes({type:'Lakás',sharedGarden:true},{strict:true}),'sharedGarden'),false);
  assert.equal(attributesCompatible({type:'Lakás'},{type:'Lakás',privateGarden:true}),false);
  for(const type of ['Ház','Telek','Iroda']){
   const property=normalizePropertyAttributes({type,privateGarden:true,sharedGarden:false});
-  assert.deepEqual([property.privateGarden,property.sharedGarden],[null,null]);
+  assert.deepEqual([property.privateGarden,property.sharedGarden],[null,undefined]);
   const search=normalizeSearchAttributes({type,privateGarden:true,sharedGarden:true,airConditioning:true,excludeTopFloor:true,excludeGroundFloorAndBelow:true});
-  assert.deepEqual([search.privateGarden,search.sharedGarden],[false,false]);assert.equal(search.airConditioning,true);
+  assert.deepEqual([search.privateGarden,search.sharedGarden],[false,undefined]);assert.equal(search.airConditioning,true);
   if(type==='Ház')assert.deepEqual([search.excludeTopFloor,search.excludeGroundFloorAndBelow],[false,false]);
  }
 });
@@ -230,13 +230,13 @@ test('raised ground and grouped upper floors preserve exact legacy values and to
  assert.equal(normalizePropertyAttributes({type:'Ház',floor:9,floorIsUpperRange:true},{strict:true}).floorIsUpperRange,false);
 });
 
-test('accepted heating aliases merge overlapping gas names and keep retired secondary metadata unchanged',()=>{
+test('accepted heating aliases merge overlapping gas names and discard retired secondary metadata',()=>{
  assert.equal(HEATING_OPTIONS.length,13);assert.ok(HEATING_OPTIONS.includes('Pelletkazán'));
  for(const value of ['Gázkazán','Gázcirkó','gázkazán / cirkó'])assert.equal(normalizeHeating(value,{strict:true}),'Gázkazán / cirkó');
  assert.equal(normalizeHeating('Klíma',{strict:true}),'Fűtő klíma');
  assert.equal(normalizeHeating('Vegyes tüzelésű kazán',{strict:true}),'Fa- / vegyes tüzelésű kazán');
  assert.equal(normalizeHeating('Cserépkályha',{strict:true}),'Kályha / cserépkályha');
- assert.equal(normalizePropertyAttributes({secondaryHeatingType:'Klíma'},{strict:true}).secondaryHeatingType,'Klíma');
+ assert.equal(Object.hasOwn(normalizePropertyAttributes({secondaryHeatingType:'Klíma'},{strict:true}),'secondaryHeatingType'),false);
 });
 
 test('seller privacy defaults preserve hidden legacy addresses and nullable amenities distinguish absent from unknown',()=>{

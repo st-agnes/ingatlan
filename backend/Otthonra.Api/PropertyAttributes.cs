@@ -133,13 +133,6 @@ public static class PropertyAttributes
         property.View = Choice(input.View, Views, "kilátás");
         property.CeilingHeight = Choice(input.CeilingHeight, CeilingHeights, "belmagasság");
         property.HeatingType = ChoicePreservingLegacy(input.HeatingType, property.HeatingType, HeatingTypes, "fűtéstípus");
-        // Retired in current editors; a missing field must not erase stored legacy metadata.
-        if (input.SecondaryHeatingType is not null)
-        {
-            var retired = Rules.PublicText(input.SecondaryHeatingType, 100);
-            if (retired != property.SecondaryHeatingType) Choice(retired, HeatingTypes, "kiegészítő fűtés");
-            property.SecondaryHeatingType = retired;
-        }
         EnergyCertificates.Apply(property, input);
         var parking = ParkingSelections(property, input);
         property.ParkingTypesJson = JsonSerializer.Serialize(parking);

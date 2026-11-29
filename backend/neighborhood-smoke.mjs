@@ -32,9 +32,10 @@ function sql(statement) {
 function dataset() {
   const row = sql('SELECT SourceSha256,FeatureCount,ImportedAt FROM __OtthonraNeighborhoodDataset WHERE Id=1').split('\t');
   assert.equal(row[0],neighborhoodDataset.sourceSha256); assert.equal(Number(row[1]),4308); assert.ok(row[2]);
-  assert.equal(Number(sql('SELECT COUNT(*) FROM NeighborhoodSearchAreas')),4308);
-  assert.equal(Number(sql('SELECT COUNT(DISTINCT Id) FROM NeighborhoodSearchAreas')),4308);
-  assert.equal(Number(sql('SELECT COUNT(*) FROM NeighborhoodSearchAreas WHERE ST_SRID(Boundary)<>4326')),0);
+  assert.equal(Number(sql("SELECT COUNT(*) FROM MatchingLocationAreas WHERE Kind='neighborhood'")),4308);
+  assert.equal(Number(sql("SELECT COUNT(DISTINCT Id) FROM MatchingLocationAreas WHERE Kind='neighborhood'")),4308);
+  assert.equal(Number(sql("SELECT COUNT(*) FROM MatchingLocationAreas WHERE Kind='neighborhood' AND ST_SRID(Boundary)<>4326")),0);
+  assert.equal(sql("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='NeighborhoodSearchAreas'"),'0','One canonical boundary table must replace the former duplicate');
   return row;
 }
 function membershipMarker() {
@@ -45,15 +46,18 @@ function propertyLinks(property) {
   assert.match(property.id,/^[a-f0-9-]{36}$/);
   const actual=sql(`SELECT NeighborhoodId FROM PropertyNeighborhoods WHERE PropertyId='${property.id}' ORDER BY NeighborhoodId`);
   assert.deepEqual(actual ? actual.split('\n') : [],[...property.neighborhoodIds].sort(), 'Indexed links must match the point-derived saved membership');
+  const [longitude,latitude]=sql(`SELECT ST_Longitude(Position),ST_Latitude(Position) FROM Properties WHERE Id='${property.id}'`).split('\t').map(Number);
+  assert.ok(Math.abs(longitude-property.addressDetails.longitude)<1e-10,'EF point roundtrip must preserve longitude as X');
+  assert.ok(Math.abs(latitude-property.addressDetails.latitude)<1e-10,'EF point roundtrip must preserve latitude as Y');
 }
 function geocodeSignature(id) {
   assert.match(id,/^[a-f0-9-]{36}$/);
-  return sql(`SELECT SHA2(CONCAT_WS('|',Street,HouseNumber,PostalCode,Latitude,Longitude,GeocodedAt,GeocodingProvider,GeocodingPlaceId,GeocodingQuality,GeocodingAddressKey),256) FROM Properties WHERE Id='${id}'`);
+  return sql(`SELECT SHA2(CONCAT_WS('|',Street,HouseNumber,PostalCode,HEX(ST_AsWKB(Position)),GeocodedAt,GeocodingProvider,GeocodingPlaceId,GeocodingQuality,GeocodingAddressKey),256) FROM Properties WHERE Id='${id}'`);
 }
 function privateCard(card) {
   assert.equal(card.property.address,''); assert.equal(card.property.addressDetails ?? null,null);
   const serialized=JSON.stringify(card.property);
-  for(const key of ['latitude','longitude','postalCode','geocodingAddressKey','geocodingPlaceId']) {
+  for(const key of ['latitude','longitude','position','coordinates','postalCode','geocodingAddressKey','geocodingPlaceId']) {
     assert.equal(serialized.includes('"'+key+'"'),false,`${key} is owner-only`);
   }
   assert.equal(card.property.street,'');assert.equal(card.property.houseNumber,'');
@@ -112,7 +116,7 @@ async function geometryChecks() {
   const classify=point=>{
     assert.ok(point.every(Number.isFinite));
     const wkt=`ST_GeomFromText('POINT(${point[0]} ${point[1]})',4326,'axis-order=long-lat')`;
-    return sql(`SELECT MBRIntersects(Boundary,${wkt}),ST_Intersects(Boundary,${wkt}),ST_Contains(Boundary,${wkt}) FROM NeighborhoodSearchAreas WHERE Id='${holeCase.id}'`).split('\t').map(Number);
+    return sql(`SELECT MBRIntersects(Boundary,${wkt}),ST_Intersects(Boundary,${wkt}),ST_Contains(Boundary,${wkt}) FROM MatchingLocationAreas WHERE Kind='neighborhood' AND Id='${holeCase.id}'`).split('\t').map(Number);
   };
   assert.deepEqual(classify(holeCase.point),[1,0,0],'A hole is outside the polygon even when its bounding box contains the point');
   assert.deepEqual(classify(holeCase.boundary),[1,1,0],'Boundary points belong under the application ST_Intersects policy');
@@ -121,7 +125,6 @@ async function geometryChecks() {
 if(mode==='--stale') {
   const fixture=JSON.parse(await readFile(fixturePath,'utf8'));assert.match(fixture.edited.id,/^[a-f0-9-]{36}$/);
   sql(`START TRANSACTION;
-    UPDATE Properties SET NeighborhoodIdsJson='["${scenario.venkertId}"]' WHERE Id='${fixture.edited.id}';
     DELETE FROM PropertyNeighborhoods WHERE PropertyId='${fixture.edited.id}';
     INSERT INTO PropertyNeighborhoods(PropertyId,NeighborhoodId) VALUES ('${fixture.edited.id}','${scenario.venkertId}');
     UPDATE __OtthonraNeighborhoodMembership SET SourceSha256='${'0'.repeat(64)}' WHERE Id=1;

@@ -102,6 +102,6 @@ public class PublicListingConnectionsTests
         if (limit.Groups[1].Value.StartsWith('@')) Assert.Contains("SET " + limit.Groups[1].Value + " = 1;", sql);
         Assert.Contains("ORDER BY", sql); Assert.Contains("INNER JOIN", sql);
         Assert.Contains(kind == "property" ? "`PropertyId`" : "`SearchRequestId`", sql);
-        foreach (var field in new[] { "Latitude", "Longitude", "MaxPrice", "PublicMaxPrice", "Messages", "ActiveEntityId", "ActiveKind", "Street", "PasswordHash" }) Assert.DoesNotContain(field, sql);
+        foreach (var field in new[] { "Latitude", "Longitude", "Position", "MaxPrice", "PublicMaxPrice", "Messages", "ActiveEntityId", "ActiveKind", "Street", "PasswordHash" }) Assert.DoesNotContain(field, sql);
     }
 }

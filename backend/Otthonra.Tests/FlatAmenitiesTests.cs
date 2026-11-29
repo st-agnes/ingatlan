@@ -27,6 +27,9 @@ public class FlatAmenitiesTests
     private static JsonElement Field(object value, string name) => JsonSerializer.SerializeToElement(value)
         .EnumerateObject().Single(field => field.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Value;
 
+    private static void AssertMissing(object value, string name) => Assert.DoesNotContain(
+        JsonSerializer.SerializeToElement(value).EnumerateObject(), field => field.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+
     [Theory]
     [InlineData(null, null)]
     [InlineData(0, 0)]
@@ -59,7 +62,7 @@ public class FlatAmenitiesTests
         foreach (bool? value in new bool?[] { null, false, true })
         {
             Rules.Apply(p, PropertyInput() with { BuildingFloors = 5, PrivateGarden = value, SharedGarden = value });
-            Assert.Equal(value, p.PrivateGarden); Assert.Null(p.SharedGarden);
+            Assert.Equal(value, p.PrivateGarden);
             Assert.Equal(5, Field(Dto.Property(p), "buildingFloors").GetInt32());
             foreach (var name in new[] { "privateGarden" })
             {
@@ -67,7 +70,7 @@ public class FlatAmenitiesTests
                 if (value.HasValue) Assert.Equal(value.Value, field.GetBoolean());
                 else Assert.Equal(JsonValueKind.Null, field.ValueKind);
             }
-            Assert.Equal(JsonValueKind.Null, Field(Dto.Property(p), "sharedGarden").ValueKind);
+            AssertMissing(Dto.Property(p), "sharedGarden");
         }
     }
 
@@ -77,17 +80,17 @@ public class FlatAmenitiesTests
     [InlineData("Iroda")]
     public void NonFlatSavesClearGardenFieldsAndHousesAlsoClearFloorRestrictions(string type)
     {
-        var p = new Property { PrivateGarden = true, SharedGarden = true, BuildingFloors = 5 };
+        var p = new Property { PrivateGarden = true, BuildingFloors = 5 };
         var house = type == "Ház";
         Rules.Apply(p, PropertyInput() with { Type = type, LotArea = 600, Floor = house ? -100 : 2,
             BuildingFloors = house ? 999 : 5, PrivateGarden = true, SharedGarden = true, AirConditioning = true });
-        Assert.Null(p.PrivateGarden); Assert.Null(p.SharedGarden); Assert.True(p.AirConditioning);
+        Assert.Null(p.PrivateGarden); Assert.True(p.AirConditioning);
         if (house) { Assert.Null(p.Floor); Assert.Null(p.BuildingFloors); }
         else Assert.Equal(5, p.BuildingFloors);
         var q = new SearchRequest();
         Rules.Apply(q, SearchInput() with { Type = type, PrivateGarden = true, SharedGarden = true,
             ExcludeTopFloor = true, ExcludeGroundFloorAndBelow = true, AirConditioning = true });
-        Assert.False(q.PrivateGarden); Assert.False(q.SharedGarden); Assert.True(q.AirConditioning);
+        Assert.False(q.PrivateGarden); Assert.True(q.AirConditioning);
         Assert.Equal(!house, q.ExcludeTopFloor); Assert.Equal(!house, q.ExcludeGroundFloorAndBelow);
     }
 
@@ -163,18 +166,17 @@ public class FlatAmenitiesTests
         var p = Home(); var q = Wanted(); q.MaxPrice = 100_000_000m;
         q.AirConditioning = true; Assert.Equal(82, Match(p, q).Score); // round(100 * exp(-sqrt(0.04))).
         q.AirConditioning = false; q.PrivateGarden = true; Assert.Equal(82, Match(p, q).Score);
-        q.PrivateGarden = false; q.SharedGarden = true; Assert.Equal(100, Match(p, q).Score);
+        q.PrivateGarden = false; Assert.Equal(100, Match(p, q).Score);
         q.AirConditioning = q.PrivateGarden = true;
         p.AirConditioning = p.PrivateGarden = true;
         Assert.True(Match(p, q).IsExact);
-        p.SharedGarden = true; Assert.True(Match(p, q).IsExact);
     }
 
     [Fact]
     public void LegacyHouseFloorAndGardenFlagsAreIgnoredWhileAirConditioningStillApplies()
     {
         var p = Home(); var q = Wanted(); p.Type = q.Type = "Ház";
-        q.ExcludeTopFloor = q.ExcludeGroundFloorAndBelow = q.PrivateGarden = q.SharedGarden = true;
+        q.ExcludeTopFloor = q.ExcludeGroundFloorAndBelow = q.PrivateGarden = true;
         Assert.True(Match(p, q).IsExact);
         var clean = Wanted(); clean.Type = "Ház";
         Assert.Equal(MatchingRanking.Specificity(clean), MatchingRanking.Specificity(q));
@@ -191,10 +193,10 @@ public class FlatAmenitiesTests
     public void CompiledSearchSnapshotsTheNewFlagsAndSpecificityIncreasesForSelectedRequirements()
     {
         var p = Home(); var q = Wanted(); var broad = MatchingRanking.Specificity(q);
-        q.AirConditioning = q.PrivateGarden = q.SharedGarden = q.ExcludeTopFloor = q.ExcludeGroundFloorAndBelow = true;
+        q.AirConditioning = q.PrivateGarden = q.ExcludeTopFloor = q.ExcludeGroundFloorAndBelow = true;
         var compiled = MatchingRanking.Prepare(q);
         Assert.True(compiled.Specificity > broad);
-        q.AirConditioning = q.PrivateGarden = q.SharedGarden = q.ExcludeTopFloor = q.ExcludeGroundFloorAndBelow = false;
+        q.AirConditioning = q.PrivateGarden = q.ExcludeTopFloor = q.ExcludeGroundFloorAndBelow = false;
         Assert.True(Match(p, q).IsExact);
         Assert.False(MatchingRanking.Evaluate(p, compiled).IsExact);
     }
@@ -204,26 +206,25 @@ public class FlatAmenitiesTests
     [InlineData(null)]
     [InlineData(false)]
     [InlineData(true)]
-    public void LegacySharedGardenMetadataCannotAffectCompatibilityRankingSpecificityOrPublicDtos(bool? available)
+    public void LegacySharedGardenInputsCannotReintroduceRetiredStorageOrPublicMetadata(bool? available)
     {
-        var p = Home(); p.SharedGarden = available;
-        var q = Wanted(); q.SharedGarden = true;
-        var clean = Wanted();
+        var p = Home();
+        Rules.Apply(p, PropertyInput() with { SharedGarden = available });
+        var q = Wanted();
+        Rules.Apply(q, SearchInput() with { SharedGarden = available == true });
+        var clean = new SearchRequest(); Rules.Apply(clean, SearchInput());
         Assert.True(PropertyAttributes.Compatible(p, q));
         Assert.True(Match(p, q).IsExact); Assert.Equal(100, Match(p, q).Score);
         Assert.Equal(MatchingRanking.Specificity(clean), MatchingRanking.Specificity(q));
-        Assert.False(MatchingRanking.Prepare(q).Source.SharedGarden);
         Assert.DoesNotContain(Match(p, q).MatchDetails, detail => detail.Key == "sharedGarden");
         Assert.DoesNotContain(Match(p, q).Reasons, reason => reason.Contains("Közös kert", StringComparison.Ordinal));
-        var value = MatchingRanking.ValueForMoney(p);
-        p.SharedGarden = available == true ? false : true;
-        Assert.Equal(value, MatchingRanking.ValueForMoney(p));
-        Assert.Equal(JsonValueKind.Null, Field(Dto.Property(p), "sharedGarden").ValueKind);
-        Assert.Equal(JsonValueKind.Null, Field(Dto.Property(p, own: true), "sharedGarden").ValueKind);
-        Assert.False(Field(Dto.Search(q), "sharedGarden").GetBoolean());
-        Assert.True(q.SharedGarden); // Reading old rows never performs a destructive data rewrite.
-        Rules.Apply(q, SearchInput() with { SharedGarden = true });
-        Assert.False(q.SharedGarden);
+        AssertMissing(Dto.Property(p), "sharedGarden");
+        AssertMissing(Dto.Property(p, own: true), "sharedGarden");
+        AssertMissing(Dto.Search(q), "sharedGarden");
+        using var db = new AppDb(new DbContextOptionsBuilder<AppDb>().UseMySql(
+            "Server=localhost;Database=model_only;User=test;Password=test", new MySqlServerVersion(new Version(8, 0, 36))).Options);
+        Assert.Null(db.Model.FindEntityType(typeof(Property))!.FindProperty("SharedGarden"));
+        Assert.Null(db.Model.FindEntityType(typeof(SearchRequest))!.FindProperty("SharedGarden"));
     }
 
     [Fact]
@@ -257,7 +258,7 @@ public class FlatAmenitiesTests
             EntityCreation.RequestHash(p with { SharedGarden = false }));
         var home = new Property(); var wanted = new SearchRequest();
         Rules.Apply(home, p); Rules.Apply(wanted, q);
-        Assert.Null(home.SharedGarden); Assert.False(wanted.SharedGarden);
+        AssertMissing(Dto.Property(home), "sharedGarden"); AssertMissing(Dto.Search(wanted), "sharedGarden");
         Assert.True(p.SharedGarden); Assert.True(q.SharedGarden);
         EntityCreation.VerifyReplay(propertyHash, EntityCreation.RequestHash(p));
         EntityCreation.VerifyReplay(searchHash, EntityCreation.RequestHash(q));
@@ -269,40 +270,40 @@ public class FlatAmenitiesTests
         using var db = new AppDb(new DbContextOptionsBuilder<AppDb>().UseMySql(
             "Server=localhost;Database=model_only;User=test;Password=test", new MySqlServerVersion(new Version(8, 0, 36))).Options);
         var property = db.Model.FindEntityType(typeof(Property))!; var search = db.Model.FindEntityType(typeof(SearchRequest))!;
-        foreach (var name in new[] { "BuildingFloors", "PrivateGarden", "SharedGarden" }) Assert.True(property.FindProperty(name)!.IsNullable);
-        foreach (var name in new[] { "ExcludeTopFloor", "ExcludeGroundFloorAndBelow", "AirConditioning", "PrivateGarden", "SharedGarden" })
+        foreach (var name in new[] { "BuildingFloors", "PrivateGarden" }) Assert.True(property.FindProperty(name)!.IsNullable);
+        foreach (var name in new[] { "ExcludeTopFloor", "ExcludeGroundFloorAndBelow", "AirConditioning", "PrivateGarden" })
         {
             Assert.False(search.FindProperty(name)!.IsNullable);
             Assert.Equal(false, search.FindProperty(name)!.GetDefaultValue());
         }
-        var p = new Property(); Assert.Null(p.BuildingFloors); Assert.Null(p.PrivateGarden); Assert.Null(p.SharedGarden);
+        var p = new Property(); Assert.Null(p.BuildingFloors); Assert.Null(p.PrivateGarden); Assert.Null(property.FindProperty("SharedGarden"));
         var q = new SearchRequest(); Assert.False(q.ExcludeTopFloor); Assert.False(q.ExcludeGroundFloorAndBelow);
-        Assert.False(q.AirConditioning); Assert.False(q.PrivateGarden); Assert.False(q.SharedGarden);
+        Assert.False(q.AirConditioning); Assert.False(q.PrivateGarden); Assert.Null(search.FindProperty("SharedGarden"));
         Rules.Apply(q, SearchInput() with { ExcludeTopFloor = true, ExcludeGroundFloorAndBelow = true,
             AirConditioning = true, PrivateGarden = true, SharedGarden = true });
         foreach (var name in new[] { "excludeTopFloor", "excludeGroundFloorAndBelow", "airConditioning", "privateGarden" })
             Assert.True(Field(Dto.Search(q), name).GetBoolean());
-        Assert.False(q.SharedGarden); Assert.False(Field(Dto.Search(q), "sharedGarden").GetBoolean());
+        AssertMissing(Dto.Search(q), "sharedGarden");
     }
 
     [Fact]
     public void PublicLandingPrefillsCarryOnlyApplicableNewAmenitiesAndFloorFacts()
     {
         var p = Home(); p.Floor = 2; p.BuildingFloors = 5; p.AirConditioning = true;
-        p.PrivateGarden = false; p.SharedGarden = true;
+        p.PrivateGarden = false;
         var propertySeed = PublicLanding.PropertyTeaser(p, AccountTypes.Private)!.Value.Teaser.Prefill!;
         Assert.Equal(5, propertySeed.BuildingFloors); Assert.True(propertySeed.AirConditioning);
-        Assert.False(propertySeed.PrivateGarden); Assert.Null(propertySeed.SharedGarden);
+        Assert.False(propertySeed.PrivateGarden); AssertMissing(propertySeed, "sharedGarden");
         var q = Wanted(); q.ExcludeTopFloor = q.ExcludeGroundFloorAndBelow = true;
-        q.AirConditioning = q.PrivateGarden = q.SharedGarden = true;
+        q.AirConditioning = q.PrivateGarden = true;
         var searchSeed = PublicLanding.SearchTeaser(q, AccountTypes.Private)!.Value.Teaser.Prefill!;
         Assert.True(searchSeed.ExcludeTopFloor); Assert.True(searchSeed.ExcludeGroundFloorAndBelow);
-        Assert.True(searchSeed.AirConditioning); Assert.True(searchSeed.PrivateGarden); Assert.False(searchSeed.SharedGarden);
+        Assert.True(searchSeed.AirConditioning); Assert.True(searchSeed.PrivateGarden); AssertMissing(searchSeed, "sharedGarden");
         p.Type = q.Type = "Ház";
         propertySeed = PublicLanding.PropertyTeaser(p, AccountTypes.Private)!.Value.Teaser.Prefill!;
         searchSeed = PublicLanding.SearchTeaser(q, AccountTypes.Private)!.Value.Teaser.Prefill!;
-        Assert.Null(propertySeed.BuildingFloors); Assert.Null(propertySeed.PrivateGarden); Assert.Null(propertySeed.SharedGarden);
+        Assert.Null(propertySeed.BuildingFloors); Assert.Null(propertySeed.PrivateGarden); AssertMissing(propertySeed, "sharedGarden");
         Assert.False(searchSeed.ExcludeTopFloor); Assert.False(searchSeed.ExcludeGroundFloorAndBelow);
-        Assert.False(searchSeed.PrivateGarden); Assert.False(searchSeed.SharedGarden); Assert.True(searchSeed.AirConditioning);
+        Assert.False(searchSeed.PrivateGarden); AssertMissing(searchSeed, "sharedGarden"); Assert.True(searchSeed.AirConditioning);
     }
 }

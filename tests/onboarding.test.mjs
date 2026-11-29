@@ -417,7 +417,7 @@ test('new floor and garden fields survive draft reload and completed payload fre
 test('teaser amenities seed only known positive requirements and never infer a building height or exclusion preference',()=>{
  const property={prefill:{type:'Lakás',locations:[city],floor:2,buildingFloors:5,airConditioning:true,privateGarden:false,sharedGarden:true,excludeTopFloor:true}};
  const q=prefillFromTeaser('search',property);
- assert.deepEqual([q.excludeTopFloor,q.excludeGroundFloorAndBelow,q.airConditioning,q.privateGarden,q.sharedGarden],[false,false,true,false,false]);
+ assert.deepEqual([q.excludeTopFloor,q.excludeGroundFloorAndBelow,q.airConditioning,q.privateGarden,q.sharedGarden],[false,false,true,false,undefined]);
  assert.equal('buildingFloors' in q,false);assert.deepEqual(q.floors,[2]);
  const p=prefillFromTeaser('property',{prefill:{type:'Lakás',locations:[city],excludeTopFloor:true,excludeGroundFloorAndBelow:true,airConditioning:true,privateGarden:true,sharedGarden:false}});
  assert.equal(p.airConditioning,true);assert.equal(p.privateGarden,true);assert.equal('sharedGarden' in p,false);assert.equal('buildingFloors' in p,false);assert.equal('floor' in p,false);
@@ -425,13 +425,13 @@ test('teaser amenities seed only known positive requirements and never infer a b
 
 test('public prefills bound building heights, keep false distinct from unknown and discard inapplicable gardens',()=>{
  const p=sanitizeTeaserPrefill('property',{type:'Lakás',locations:[city],floor:0,buildingFloors:0,privateGarden:false,sharedGarden:true,airConditioning:null,addressDetails:{street:'private'}});
- assert.deepEqual([p.buildingFloors,p.privateGarden,p.sharedGarden,p.airConditioning],[0,false,null,null]);assert.equal('addressDetails' in p,false);
+ assert.deepEqual([p.buildingFloors,p.privateGarden,p.sharedGarden,p.airConditioning],[0,false,undefined,null]);assert.equal('addressDetails' in p,false);assert.equal(Object.hasOwn(p,'sharedGarden'),false);
  for(const buildingFloors of [-1,1.5,201,true])assert.equal(sanitizeTeaserPrefill('property',{type:'Lakás',buildingFloors}).buildingFloors,null);
  assert.equal(sanitizeTeaserPrefill('property',{type:'Lakás',floor:3,buildingFloors:2}).buildingFloors,null);
  const house=sanitizeTeaserPrefill('property',{type:'Ház',floor:2,buildingFloors:3,privateGarden:true,sharedGarden:true,airConditioning:true});
- assert.deepEqual([house.floor,house.buildingFloors,house.privateGarden,house.sharedGarden,house.airConditioning],[null,null,null,null,true]);
+ assert.deepEqual([house.floor,house.buildingFloors,house.privateGarden,house.sharedGarden,house.airConditioning],[null,null,null,undefined,true]);
  const h=sanitizeTeaserPrefill('search',{type:'Ház',excludeTopFloor:true,excludeGroundFloorAndBelow:true,privateGarden:true,sharedGarden:true,airConditioning:true});
- assert.deepEqual([h.excludeTopFloor,h.excludeGroundFloorAndBelow,h.privateGarden,h.sharedGarden,h.airConditioning],[false,false,false,false,true]);
+ assert.deepEqual([h.excludeTopFloor,h.excludeGroundFloorAndBelow,h.privateGarden,h.sharedGarden,h.airConditioning],[false,false,false,undefined,true]);
 });
 
 

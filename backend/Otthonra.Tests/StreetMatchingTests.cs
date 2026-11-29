@@ -109,7 +109,7 @@ public sealed class StreetMatchingTests
     }
 
     [Fact]
-    public void SameStreetNameInAnotherMunicipalityAndAnOutOfScopeIdRemainExcluded()
+    public void SameStreetNamesHaveDistinctMunicipalityIdentitiesAndWrongAssociationsAreRejectedBeforeSave()
     {
         var pair = StreetCatalog.All.Where(street => !string.IsNullOrWhiteSpace(street.StreetName))
             .GroupBy(street => street.StreetName, StringComparer.Ordinal)
@@ -119,13 +119,14 @@ public sealed class StreetMatchingTests
         var otherTown = Home(pair[1]);
         Assert.False(LocationCatalog.Matches(otherTown, search));
         Assert.False(Evaluate(otherTown, search).Eligible);
-        otherTown.StreetId = pair[0].Id;
-        Assert.False(LocationCatalog.Matches(otherTown, search));
-        Assert.False(Evaluate(otherTown, search).Eligible);
+        Assert.NotEqual(pair[0].Id, pair[1].Id);
+        Assert.Equal(400, Assert.Throws<ApiException>(() =>
+            StreetCatalog.ResolveProperty(otherTown, pair[0].Id)).Status);
+        Assert.Equal(pair[1].Id, otherTown.StreetId);
     }
 
     [Fact]
-    public void KnownBudapestDistrictsMustAgreeWhileAnUnspecifiedLegacyDistrictDoesNotEraseAStoredIdentity()
+    public void BudapestStreetDistrictIsValidatedBeforeSaveWhileStoredIdentityCanBeReadDirectly()
     {
         var street = Streets.First(value => value.City == "Budapest" && value.District is not null);
         var search = Wanted(street.Id);
@@ -138,8 +139,8 @@ public sealed class StreetMatchingTests
         var wrongDistrict = LocationCatalog.All.First(value => value.Kind == "district" && value.District != street.District);
         property.LocationId = wrongDistrict.Id;
         property.District = wrongDistrict.District!;
-        Assert.False(Evaluate(property, search).Eligible);
-        Assert.False(LocationCatalog.Matches(property, search));
+        Assert.Equal(400, Assert.Throws<ApiException>(() =>
+            StreetCatalog.ResolveProperty(property, street.Id)).Status);
     }
 
     [Fact]
@@ -241,6 +242,9 @@ public sealed class StreetMatchingTests
         Assert.Contains(street.Id, Assert.IsType<string>(query.Parameters["exactStreets"]));
         Assert.Contains("`StreetId`", sql[sql.IndexOf("WHERE", StringComparison.Ordinal)..]);
         Assert.DoesNotContain("'" + street.City + "'", sql);
+        Assert.DoesNotContain("StreetCatalog", sql);
+        Assert.DoesNotContain("street.`City`", sql);
+        Assert.Contains("NOT p.`HideStreet` AND p.`StreetId`", sql);
         Assert.Contains("NOT EXISTS", sql);
         Assert.Contains("AccountType", sql);
         Assert.Contains("LIMIT 50", sql);
@@ -268,7 +272,7 @@ public sealed class StreetMatchingTests
     }
 
     [Fact]
-    public void SellerSqlReusesTheLocationIndexForExactStreetSearchesAndDropsOutOfScopeIdentities()
+    public void SellerSqlReusesTheLocationIndexAndVerifiedStoredStreetWithoutCatalogReadJoins()
     {
         using var db = Context();
         var street = Street;
@@ -288,10 +292,12 @@ public sealed class StreetMatchingTests
         property.StreetId = null;
         Assert.DoesNotContain(street.Id, Assert.IsType<string>(RecommendationSql.Build(user, property: property).Parameters["acceptedLocations"]));
         property.StreetId = street.Id;
-        property.LocationId = LocationCatalog.All.First(value => value.Kind == "city" && value.City != street.City).Id;
+        property.HideStreet = true;
         Assert.DoesNotContain(street.Id, Assert.IsType<string>(RecommendationSql.Build(user, property: property).Parameters["acceptedLocations"]));
-        property.StreetId = UnknownStreet;
-        Assert.DoesNotContain(UnknownStreet, Assert.IsType<string>(RecommendationSql.Build(user, property: property).Parameters["acceptedLocations"]));
+        property.HideStreet = false;
+        Assert.Contains(street.Id, Assert.IsType<string>(RecommendationSql.Build(user, property: property).Parameters["acceptedLocations"]));
+        Assert.DoesNotContain("StreetCatalog", sql);
+        Assert.Equal(400, Assert.Throws<ApiException>(() => StreetCatalog.ResolveProperty(property, UnknownStreet)).Status);
         Assert.Equal(ConnectionState.Closed, db.Database.GetDbConnection().State);
     }
 

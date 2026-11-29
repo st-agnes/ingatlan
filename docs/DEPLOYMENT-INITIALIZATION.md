@@ -46,3 +46,11 @@ A Job tárolt konfigurációja nem tart fenn folyamatosan futó példányt. A v�
 A helyi fejlesztői környezet meglévő automatikus inicializálása megmarad. A telepítési módot külön teszteljük: konfiguráció- és verzióhibák, sikertelen előkészítés, párhuzamos futások, ismétlés, régi telepítések, valamint csak SELECT-joggal induló API is szerepel a MySQL 8.0/8.4 ellenőrzéseiben. A Google Cloud saját jogosultságait és hálózati útvonalát a tényleges tesztdeploy ellenőrzi.
 
 Az indulás várhatóan rövidebb lesz, de az új teljes Cloud Run-időt külön mérésből kell megállapítani.
+
+## Egyszerűsített helyszínséma
+
+A `20261129-single-source-location-storage` migráció a régi érvényes koordinátákat átemeli a kötelező, térben indexelt `Properties.Position` oszlopba. A kapcsolati JSON-listákat — a keresett helyek sorrendjével együtt — indexelt kapcsolótáblákba viszi, majd megszünteti a régi koordináta-/JSON-oszlopokat, elavult mezőket és a felesleges SQL-katalógusokat. A poligonok egyetlen tárolási helye `MatchingLocationAreas`.
+
+Koordinátára nem konvertálható régi rekordoknál az explicit, tesztadatfeltöltést engedélyező TEST környezet eldobhatja az alkalmazásadatokat és újratölti az ellenőrzött példakészletet. A törlés és az újratöltési kötelezettség jelölése egy tranzakció; az újratöltés sikeréig a jelölés megmarad. A régi seedelőzmények nem vesznek el. Normál produkcióban ilyen állapotnál a migráció adateldobás helyett javítást kérő hibával megáll.
+
+Ez oszlopokat és táblákat eltávolító migráció. Az első frissítés közben a régi API-revízió már nem kompatibilis a megváltozott sémával; a tesztoldalon a váltás alatt átmeneti hiba lehetséges. Visszaállításhoz nem elég egy régi API-képet kiválasztani. Új kulcs, bootstrap vagy cloud erőforrás ehhez a változtatáshoz nem szükséges.

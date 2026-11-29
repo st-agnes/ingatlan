@@ -163,8 +163,8 @@ function propertyFromApi(value, own = false) {
     lotArea: numeric(value.lotArea ?? value.lotAreaSqm ?? null), floor: numeric(value.floor), floorIsUpperRange:value.floorIsUpperRange, buildingFloors:numeric(value.buildingFloors), condition: value.condition || '', building: value.building || value.buildingMaterial || '',
     balcony: value.balcony??value.hasBalcony??null, elevator: !!(value.elevator ?? value.hasElevator),
     constructionAge:value.constructionAge, view:value.view, ceilingHeight:value.ceilingHeight,
-    heatingType:value.heatingType, secondaryHeatingType:value.secondaryHeatingType, insulated:value.insulated, energyRating:value.energyRating,energyRatingScheme:value.energyRatingScheme,isAttic:value.isAttic,
-    airConditioning:value.airConditioning, privateGarden:value.privateGarden, sharedGarden:value.sharedGarden, solarPanels:value.solarPanels, parkingType:value.parkingType, parkingTypes:value.parkingTypes,
+    heatingType:value.heatingType, insulated:value.insulated, energyRating:value.energyRating,energyRatingScheme:value.energyRatingScheme,isAttic:value.isAttic,
+    airConditioning:value.airConditioning, privateGarden:value.privateGarden, solarPanels:value.solarPanels, parkingType:value.parkingType, parkingTypes:value.parkingTypes,
     images: clone(value.images || value.imageUrls || []), archived: !!(value.archived ?? value.isArchived)
   });
 }
@@ -189,7 +189,7 @@ function searchFromApi(value,own=false) {
     buildings:value.buildings ?? (value.building ? [value.building] : []),
     constructionAges:value.constructionAges, views:value.views, ceilingHeight:value.ceilingHeight, floors:value.floors, heatingTypes:value.heatingTypes,
     excludeTopFloor:value.excludeTopFloor, excludeGroundFloorAndBelow:value.excludeGroundFloorAndBelow,atticPreference:value.atticPreference,minEnergyRating:value.minEnergyRating,
-    airConditioning:value.airConditioning, privateGarden:value.privateGarden, sharedGarden:value.sharedGarden,
+    airConditioning:value.airConditioning, privateGarden:value.privateGarden,
     archived: !!(value.archived ?? value.isArchived)
   });
   search.searchSpecificity = Number(value.searchSpecificity ?? searchSpecificity(search));
@@ -240,8 +240,8 @@ function propertyToApi(value, updating = false) {
     type, price: Math.round(price * MILLION), area, rooms, wholeRooms:countsSupplied ? attributes.wholeRooms : null, halfRooms:countsSupplied ? attributes.halfRooms : null, lotArea, floor, floorIsUpperRange:attributes.floorIsUpperRange, buildingFloors:attributes.buildingFloors,
     condition:attributes.condition, building:attributes.building,
     constructionAge:attributes.constructionAge, view:attributes.view, ceilingHeight:attributes.ceilingHeight,
-    heatingType:attributes.heatingType, secondaryHeatingType:attributes.secondaryHeatingType, insulated:attributes.insulated, energyRating:attributes.energyRating,
-    airConditioning:attributes.airConditioning, privateGarden:attributes.privateGarden, sharedGarden:attributes.sharedGarden,
+    heatingType:attributes.heatingType, insulated:attributes.insulated, energyRating:attributes.energyRating,
+    airConditioning:attributes.airConditioning, privateGarden:attributes.privateGarden,
     solarPanels:attributes.solarPanels, parkingType:attributes.parkingType, parkingTypes:attributes.parkingTypes,
     ...(Object.hasOwn(value,'hideStreet')?{hideStreet:attributes.hideStreet}:{}),...(Object.hasOwn(value,'hideHouseNumber')?{hideHouseNumber:attributes.hideHouseNumber}:{}),
     ...(Object.hasOwn(value,'isAttic')?{isAttic:attributes.isAttic}:{}),...(Object.hasOwn(value,'energyRatingScheme')?{energyRatingScheme:attributes.energyRatingScheme}:{}),
@@ -268,7 +268,7 @@ function searchToApi(value) {
     conditions:attributes.conditions, buildings:attributes.buildings, constructionAges:attributes.constructionAges,
     views:attributes.views, ceilingHeight:attributes.ceilingHeight, floors:attributes.floors, heatingTypes:attributes.heatingTypes,
     excludeTopFloor:attributes.excludeTopFloor, excludeGroundFloorAndBelow:attributes.excludeGroundFloorAndBelow,
-    airConditioning:attributes.airConditioning, privateGarden:attributes.privateGarden, sharedGarden:attributes.sharedGarden,
+    airConditioning:attributes.airConditioning, privateGarden:attributes.privateGarden,
     ...(Object.hasOwn(value,'atticPreference')?{atticPreference:attributes.atticPreference}:{}),...(Object.hasOwn(value,'minEnergyRating')?{minEnergyRating:attributes.minEnergyRating}:{}),
     balcony: value.type === 'Ház' ? false : inputBoolean(value.balcony), elevator: value.type === 'Ház' ? false : inputBoolean(value.elevator), moveIn: inputText(value.moveIn), financing: inputText(value.financing), archived: inputBoolean(value.archived)
   };

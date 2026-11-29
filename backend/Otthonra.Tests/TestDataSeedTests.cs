@@ -272,7 +272,7 @@ public class TestDataSeedTests
         Assert.DoesNotContain("__OtthonraStreetAssociation", order);
         Assert.DoesNotContain("MatchingLocationAreas", order); Assert.DoesNotContain("MatchingLocationMembers", order);
         Assert.DoesNotContain("__OtthonraMatchingGeography", order);
-        Assert.DoesNotContain("MatchingPropertyPoints", order); // Native child points follow Properties via ON DELETE CASCADE.
+        Assert.DoesNotContain("MatchingPropertyPoints", order); // Points now belong to the Properties row itself.
         foreach (var entity in db.Model.GetEntityTypes())
         foreach (var foreignKey in entity.GetForeignKeys())
             Assert.True(order.IndexOf(entity.GetTableName()!) < order.IndexOf(foreignKey.PrincipalEntityType.GetTableName()!),

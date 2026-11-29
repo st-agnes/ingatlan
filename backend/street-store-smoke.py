@@ -1,4 +1,4 @@
-"""Postal catalog/import and indexed association checks in disposable CI MySQL only.
+"""Packaged postal catalogue and indexed association checks in disposable CI MySQL only.
 
 record/verify are read-only database checks. stale deliberately clears one
 association and its version in the disposable service; after an API restart,
@@ -16,7 +16,8 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 STATE = ROOT / '.local/street-store-fixture.json'
 PHASES = ('record', 'verify', 'stale', 'rebuilt')
-FIELDS = ('id', 'city', 'district', 'name', 'type', 'streetName', 'label', 'postalCodes', 'aliases')
+ROMANS = ('I.', 'II.', 'III.', 'IV.', 'V.', 'VI.', 'VII.', 'VIII.', 'IX.', 'X.', 'XI.', 'XII.',
+          'XIII.', 'XIV.', 'XV.', 'XVI.', 'XVII.', 'XVIII.', 'XIX.', 'XX.', 'XXI.', 'XXII.', 'XXIII.')
 STREET_INDEX = 'IX_Properties_Archived_Type_StreetId'
 
 
@@ -36,7 +37,7 @@ def source_catalog():
             row = json.loads(line.rstrip(',\r\n'))
             identifier = row['id']
             assert re.fullmatch(r'street:[a-f0-9]{24}', identifier) and identifier not in expected
-            expected[identifier] = digest([row[field] for field in FIELDS])
+            expected[identifier] = row
     assert len(expected) == header['count'] > 100000, 'The full reviewed postal catalog is required.'
     assert header['stats']['unmappedSourceRows'] == 0 and header['stats']['coveredMunicipalities'] == 3155
     return header, expected
@@ -59,31 +60,42 @@ def query(container, statement, stage='postal query'):
 
 
 def markers(container, header):
-    dataset = query(container, 'SELECT DatasetVersion,StreetCount,ImportedAt FROM __OtthonraStreetDataset WHERE Id=1', 'dataset marker').split('\t')
-    association = query(container, 'SELECT DatasetVersion,ReclassifiedAt FROM __OtthonraStreetAssociation WHERE Id=1', 'association marker').split('\t')
-    assert len(dataset) == 3 and dataset[0] == header['datasetVersion'] and int(dataset[1]) == header['count'] and dataset[2]
-    assert len(association) == 2 and association[0] == header['datasetVersion'] and association[1]
-    assert query(container, 'SELECT (SELECT COUNT(*) FROM __OtthonraStreetDataset),(SELECT COUNT(*) FROM __OtthonraStreetAssociation)') == '1\t1'
-    return {'dataset': dataset, 'association': association}
+    association = query(container, 'SELECT DatasetVersion,PolicyVersion,ReclassifiedAt FROM __OtthonraStreetAssociation WHERE Id=1', 'association marker').split('\t')
+    assert len(association) == 3 and association[0] == header['datasetVersion'] \
+        and association[1] == '20261129-validated-street-associations-v1' and association[2]
+    assert query(container, 'SELECT COUNT(*) FROM __OtthonraStreetAssociation') == '1'
+    return {'association': association}
 
 
 def catalog(container, expected):
-    # Stream the source file, retaining only one digest per identity. Read native
-    # JSON values back so every imported field, including aliases/postcodes, is
-    # checked against the reviewed source rather than only checking a row count.
-    native = query(container, 'SELECT JSON_ARRAY(Id,City,District,Name,Type,StreetName,Label,PostalCodes,Aliases) FROM StreetCatalog ORDER BY Id', 'catalog metadata')
-    seen = set()
+    # The complete reviewed catalogue is packaged with the API, not copied into
+    # MySQL. Existing associations must nevertheless resolve to that same source.
+    assert query(container, "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() "
+                 "AND TABLE_NAME IN ('StreetCatalog','__OtthonraStreetDataset')") == '0', \
+        'Postal display/search metadata must not be duplicated in SQL.'
+    native = query(container, "SELECT JSON_OBJECT('streetId',StreetId,'city',City,'district',District,'postalCode',PostalCode,'locationId',LocationId) "
+                   "FROM Properties WHERE StreetId IS NOT NULL ORDER BY Id", 'association catalogue scope')
     for line in native.splitlines():
         row = json.loads(line)
-        identifier = row[0]
-        assert identifier in expected and identifier not in seen, 'Native catalog has an unknown or duplicate identity.'
-        assert digest(row) == expected[identifier], 'Native catalog metadata differs from the reviewed source.'
-        seen.add(identifier)
-    assert seen == expected.keys(), 'The native postal catalog is incomplete.'
+        street = expected.get(row['streetId'])
+        assert street is not None, 'An associated property refers to an unknown packaged postal identity.'
+        assert row['city'] == street['city'], 'An association escaped its canonical municipality.'
+        if row['district']:
+            assert row['district'] == street['district'], 'An association escaped its canonical Budapest district.'
+        if row['postalCode']:
+            assert row['postalCode'] in street['postalCodes'], 'An association escaped its postal scope.'
+        if row['locationId'].startswith('city:'):
+            assert row['locationId'] == 'city:' + street['city']
+        elif row['locationId'].startswith('district:Budapest:'):
+            roman = street['district']
+            assert street['city'] == 'Budapest' and roman in ROMANS
+            assert row['locationId'] == 'district:Budapest:' + str(ROMANS.index(roman) + 1)
+        else:
+            raise AssertionError('An associated property has no canonical municipality/district identity.')
 
 
 def definitions(container, table):
-    assert table in ('Properties', 'SearchLocations', 'StreetCatalog')
+    assert table in ('Properties', 'SearchLocations')
     rows = query(container, "SELECT INDEX_NAME,COLUMN_NAME,SEQ_IN_INDEX FROM information_schema.STATISTICS "
                  f"WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='{table}' ORDER BY INDEX_NAME,SEQ_IN_INDEX", 'index definition')
     indexes = {}
@@ -109,24 +121,9 @@ def indexed_associations(container, expected):
     assert indexes.get(STREET_INDEX) == ['Archived', 'Type', 'StreetId'], 'Missing or incorrectly ordered property street index.'
     reverse = 'IX_SearchLocations_LocationId_SearchRequestId'
     assert definitions(container, 'SearchLocations').get(reverse) == ['LocationId', 'SearchRequestId']
-    assert definitions(container, 'StreetCatalog').get('IX_StreetCatalog_CityDistrict') == ['City', 'District']
     column = query(container, "SELECT DATA_TYPE,IS_NULLABLE,CHARACTER_MAXIMUM_LENGTH,CHARACTER_SET_NAME,COLLATION_NAME "
                    "FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND COLUMN_NAME='StreetId'").split('\t')
     assert column == ['varchar', 'YES', '64', 'ascii', 'ascii_bin'], 'Property street association must remain nullable and case-exact.'
-    unknown = query(container, 'SELECT COUNT(*) FROM Properties p LEFT JOIN StreetCatalog s ON s.Id=p.StreetId WHERE p.StreetId IS NOT NULL AND s.Id IS NULL')
-    assert unknown == '0', 'An associated property refers to an unknown postal identity.'
-    mismatch = query(container, """
-        SELECT COUNT(*) FROM Properties p JOIN StreetCatalog s ON s.Id=p.StreetId
-        WHERE CAST(p.City AS BINARY)<>CAST(s.City AS BINARY)
-          OR (p.District<>'' AND (s.District IS NULL OR CAST(p.District AS BINARY)<>CAST(s.District AS BINARY)))
-          OR (p.PostalCode<>'' AND NOT JSON_CONTAINS(s.PostalCodes,JSON_QUOTE(p.PostalCode)))
-          OR (p.LocationId LIKE 'city:%' AND CAST(p.LocationId AS BINARY)<>CAST(CONCAT('city:',s.City) AS BINARY))
-          OR (p.LocationId LIKE 'district:Budapest:%' AND
-             (s.City<>'Budapest' OR s.District IS NULL OR CAST(p.LocationId AS BINARY)<>CAST(CONCAT('district:Budapest:',
-              FIELD(s.District,'I.','II.','III.','IV.','V.','VI.','VII.','VIII.','IX.','X.','XI.','XII.',
-                    'XIII.','XIV.','XV.','XVI.','XVII.','XVIII.','XIX.','XX.','XXI.','XXII.','XXIII.')) AS BINARY)))
-        """, 'association scope')
-    assert mismatch == '0', 'An association escaped its canonical city, district or postal scope.'
     sample = next(iter(expected))
     assert re.fullmatch(r'street:[a-f0-9]{24}', sample)
     observed = []
@@ -148,8 +145,8 @@ def indexed_associations(container, expected):
 def protected_signature(container, identifier):
     assert re.fullmatch(r'[a-f0-9-]{36}', identifier)
     columns = ('City', 'District', 'LocationId', 'Neighborhood', 'Address', 'Street', 'HouseNumber', 'PostalCode',
-               'Latitude', 'Longitude', 'GeocodedAt', 'GeocodingProvider', 'GeocodingPlaceId', 'GeocodingQuality',
-               'GeocodingAddressKey', 'NeighborhoodIdsJson')
+               'HEX(ST_AsWKB(Position))', 'GeocodedAt', 'GeocodingProvider', 'GeocodingPlaceId', 'GeocodingQuality',
+               'GeocodingAddressKey')
     address = query(container, 'SELECT SHA2(CAST(JSON_ARRAY(' + ','.join(columns) + ") AS CHAR),256) FROM Properties WHERE Id='" + identifier + "'")
     links = query(container, "SELECT NeighborhoodId FROM PropertyNeighborhoods WHERE PropertyId='" + identifier + "' ORDER BY NeighborhoodId")
     assert re.fullmatch(r'[a-f0-9]{64}', address), 'The stale association fixture disappeared.'
@@ -188,7 +185,6 @@ def main():
         save({'markers': current})
     else:
         state = json.loads(STATE.read_text(encoding='utf-8'))
-        assert current['dataset'] == state['markers']['dataset'], 'Restart or fixture reset reimported the unchanged postal catalog.'
         if phase == 'rebuilt':
             stale = state['stale']
             actual = query(container, "SELECT StreetId FROM Properties WHERE Id='" + stale['id'] + "'")
@@ -200,7 +196,7 @@ def main():
             save(state)
         else:
             assert current == state['markers'], 'A current catalog/association version must preserve import and backfill timestamps.'
-    print(f'Postal MySQL {phase} passed: {header["count"]} exact source rows, preserved catalog/version markers, scoped nullable associations and covering street indexes.')
+    print(f'Postal MySQL {phase} passed: {header["count"]} packaged source identities, no SQL catalogue, preserved association marker, scoped nullable associations and covering street indexes.')
     print('Observed MySQL exact street access paths: ' + json.dumps(observed, ensure_ascii=False))
 
 

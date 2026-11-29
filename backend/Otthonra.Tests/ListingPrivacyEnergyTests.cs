@@ -178,9 +178,12 @@ public sealed class ListingPrivacyEnergyTests
         var (p, s) = Pair(); Rules.Apply(p, Input() with { HeatingType = old, SecondaryHeatingType = "Klíma" });
         Rules.Apply(s, Wanted() with { HeatingTypes = [old] });
         Assert.Equal(current, p.HeatingType); Assert.Equal(current, Assert.Single(Dto.Strings(s.HeatingTypesJson)));
-        Assert.Equal("Klíma", p.SecondaryHeatingType); Assert.True(Rules.Compatible(p, s));
-        var value = MatchingRanking.ValueForMoney(p); p.SecondaryHeatingType = "";
+        Assert.True(Rules.Compatible(p, s));
+        var value = MatchingRanking.ValueForMoney(p);
+        Rules.Apply(p, Input() with { HeatingType = current, SecondaryHeatingType = "Kandalló" });
         Assert.Equal(value, MatchingRanking.ValueForMoney(p));
+        Assert.DoesNotContain(Json(Dto.Property(p)).EnumerateObject(),
+            field => field.Name.Equals("secondaryHeatingType", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]

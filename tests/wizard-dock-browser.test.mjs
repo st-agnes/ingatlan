@@ -251,7 +251,7 @@ async function verifyCriteriaSummary(page,interact,kind,viewport){
  if(kind==='property'){await page.locator('.modal').evaluate(element=>element.scrollTo({top:0,behavior:'instant'}));await mkdir(screenshots,{recursive:true});await page.screenshot({path:resolve(screenshots,`form-refinements-pricing-${viewport.name}.png`)});}
  await editorStep(page,5,interact);await page.locator('#f-description').fill(`Összesítőből szerkesztve ${kind} ${viewport.name}`);await editorSave(page,interact);await page.locator('#entity-form').waitFor({state:'detached'});
  const after=await state(page),saved=after[kind==='property'?'properties':'searches'].find(item=>item.id===id);assert.equal(saved.description,`Összesítőből szerkesztve ${kind} ${viewport.name}`);assert.deepEqual(after.active,before.active);assert.equal(after.credits,before.credits);
- if(kind==='property')assert.equal(saved.secondaryHeatingType,before.properties.find(item=>item.id===id).secondaryHeatingType,'Removing retired supplementary heating from the summary/editor must preserve the old stored value');
+ if(kind==='property')assert.equal(Object.hasOwn(saved,'secondaryHeatingType'),false,'Retired supplementary heating is absent from saved profiles');
  assert.equal(kind==='property'?saved.address:saved.financing,kind==='property'?'Teszt utca 12.':'Teszt saját forrás és hitel','Uneditable legacy values shown in the overview must survive unrelated edits');
  if(kind==='search'){
   const staleEdit=await openSummary(page,interact,kind,id);

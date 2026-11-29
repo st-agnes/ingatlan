@@ -35,7 +35,7 @@ function noPrivateFields(value,path=[]){
    if(item){const image=new URL(item);assert.equal(image.protocol,'https:');assert.equal(image.username,'');assert.equal(image.password,'');assert.ok(!/\s/.test(item));}
    continue;
   }
-  assert.ok(!['ownerId','userId','name','email','phone','contact','address','description','passwordHash','images','image','imageUrl','propertyId','searchRequestId','searchId','creationRequestId','creationRequestHash','creationRequestHashVersion','publicListingKey','addressDetails','latitude','longitude','geocodedAt','geocodingProvider','geocodingPlaceId','geocodingAddressKey'].includes(key),`Public teaser leaked ${key}`);
+  assert.ok(!['ownerId','userId','name','email','phone','contact','address','description','passwordHash','images','image','imageUrl','propertyId','searchRequestId','searchId','creationRequestId','creationRequestHash','creationRequestHashVersion','publicListingKey','addressDetails','latitude','longitude','position','coordinates','geocodedAt','geocodingProvider','geocodingPlaceId','geocodingAddressKey'].includes(key),`Public teaser leaked ${key}`);
   noPrivateFields(item,[...path,key]);
  }
 }

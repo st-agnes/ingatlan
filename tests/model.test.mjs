@@ -302,11 +302,12 @@ test('house saves require positive plot area and clear hidden property and searc
 test('heating and parking data persist while new invalid options or negative measurements leave state untouched',()=>{
  const storage=store(),m=createModel(storage),base={title:'Kényelmes lakás',locationId:'city:Debrecen',type:'Lakás',price:60,area:70,wholeRooms:2,halfRooms:1,heatingType:'Hőszivattyú',secondaryHeatingType:'Klíma',parkingTypes:['Garázs','Udvari beálló','Garázs']};
  const p=m.saveEntity('property',{...exactAddress,...base}),again=createModel(storage),loaded=again.getState().properties.find(item=>item.id===p.id);
- assert.deepEqual([loaded.heatingType,loaded.secondaryHeatingType,loaded.parkingTypes],['Hőszivattyú','Klíma',['Garázs','Udvari beálló']]);
+ assert.deepEqual([loaded.heatingType,loaded.secondaryHeatingType,loaded.parkingTypes],['Hőszivattyú',undefined,['Garázs','Udvari beálló']]);
+ for(const field of ['secondaryHeatingType','sharedGarden'])assert.equal(Object.hasOwn(loaded,field),false,field);
  const oldClient=again.saveEntity('property',{...exactAddress,parkingType:loaded.parkingType},p.id);assert.deepEqual(oldClient.parkingTypes,loaded.parkingTypes);
  const changed=again.saveEntity('property',{...exactAddress,parkingType:'Utcai parkolás'},p.id);assert.deepEqual(changed.parkingTypes,['Utcai parkolás']);
  const before=again.getState();
- for(const changes of [{price:-1},{area:-1},{wholeRooms:-1},{halfRooms:-1},{rooms:-1,wholeRooms:null,halfRooms:null},{heatingType:'Új kitalált fűtés'},{secondaryHeatingType:'Más'},{parkingTypes:['Más']}])assert.throws(()=>again.saveEntity('property',{...exactAddress,...base,...changes}));
+ for(const changes of [{price:-1},{area:-1},{wholeRooms:-1},{halfRooms:-1},{rooms:-1,wholeRooms:null,halfRooms:null},{heatingType:'Új kitalált fűtés'},{parkingTypes:['Más']}])assert.throws(()=>again.saveEntity('property',{...exactAddress,...base,...changes}));
  for(const key of ['minPrice','maxPrice','minArea','maxArea','minRooms','maxRooms'])assert.throws(()=>again.saveEntity('search',{title:'Hibás keresés',locationIds:['city:Debrecen'],[key]:-1}));
  assert.deepEqual(again.getState(),before);
  const q=again.saveEntity('search',{title:'Fűtésre szűrt keresés',locationIds:['city:Debrecen'],heatingTypes:['Hőszivattyú','Klíma','Hőszivattyú']});
@@ -861,13 +862,13 @@ test('new building and garden fields persist across demo reload and clear only w
  const q=m.saveEntity('search',{title:'Kerti lakás keresése',locationIds:['city:Debrecen'],type:'Lakás',excludeTopFloor:true,excludeGroundFloorAndBelow:true,airConditioning:true,privateGarden:true,sharedGarden:false});
  let again=createModel(storage),state=again.getState();
  const saved=state.properties.find(x=>x.id===p.id),search=state.searches.find(x=>x.id===q.id);
- assert.deepEqual([saved.floor,saved.buildingFloors,saved.privateGarden,saved.sharedGarden,saved.airConditioning],[2,4,false,null,true]);
- assert.deepEqual([search.excludeTopFloor,search.excludeGroundFloorAndBelow,search.airConditioning,search.privateGarden,search.sharedGarden],[true,true,true,true,false]);
+ assert.deepEqual([saved.floor,saved.buildingFloors,saved.privateGarden,saved.sharedGarden,saved.airConditioning],[2,4,false,undefined,true]);
+ assert.deepEqual([search.excludeTopFloor,search.excludeGroundFloorAndBelow,search.airConditioning,search.privateGarden,search.sharedGarden],[true,true,true,true,undefined]);
  const before=again.getState();assert.throws(()=>again.saveEntity('property',{...exactAddress,...saved,buildingFloors:1},p.id),/magasabb/);assert.deepEqual(again.getState(),before);
  const house=again.saveEntity('property',{...exactAddress,...saved,type:'Ház',lotArea:400},p.id);
- assert.deepEqual([house.floor,house.buildingFloors,house.privateGarden,house.sharedGarden],[null,null,null,null]);
+ assert.deepEqual([house.floor,house.buildingFloors,house.privateGarden,house.sharedGarden],[null,null,null,undefined]);
  const houseSearch=again.saveEntity('search',{...search,type:'Ház'},q.id);
- assert.deepEqual([houseSearch.excludeTopFloor,houseSearch.excludeGroundFloorAndBelow,houseSearch.airConditioning,houseSearch.privateGarden,houseSearch.sharedGarden],[false,false,true,false,false]);
+ assert.deepEqual([houseSearch.excludeTopFloor,houseSearch.excludeGroundFloorAndBelow,houseSearch.airConditioning,houseSearch.privateGarden,houseSearch.sharedGarden],[false,false,true,false,undefined]);
 });
 
 test('new demo floor and amenity requirements govern exact feeds and retain the existing partial-consent gate',()=>{

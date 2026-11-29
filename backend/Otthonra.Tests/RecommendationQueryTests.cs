@@ -81,7 +81,9 @@ public class RecommendationQueryTests
         Assert.DoesNotContain("ST_Distance(", availability.Text);
         Assert.Contains("SELECT 1 FROM ranked LIMIT 1", availability.Text);
         Assert.Contains("ST_Distance(", partial.Text);
-        Assert.Contains("MatchingPropertyPoints", partial.Text);
+        Assert.Contains("p.`Position`", partial.Text);
+        Assert.DoesNotContain("MatchingPropertyPoints", partial.Text);
+        Assert.DoesNotContain("StreetCatalog", partial.Text);
         Assert.Contains("MatchingLocationAreas", partial.Text);
         Assert.Contains("DistanceSquared", partial.Text);
         Assert.Contains("POW(", partial.Text);

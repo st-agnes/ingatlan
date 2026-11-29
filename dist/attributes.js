@@ -122,14 +122,15 @@ function parkingSelections(value, {strict, previous, allowLegacyUnknown}) {
   if (strict && result.some(item=>!item)) throw new Error('Érvénytelen parkolóhely-választás.');
   return [...new Set(result.filter(Boolean))];
 }
-/** Retired supplementary heating stays readable without silently rewriting old metadata. */
-function retiredHeating(value,strict,previous) {
-  const raw=optionalText(value,80,strict);
-  normalizeHeating(raw,{strict,allowUnknown:!!previous&&raw===text(previous.secondaryHeatingType)});
-  return raw;
+function activeAttributes(value) {
+  const result={...value};
+  delete result.secondaryHeatingType;
+  delete result.sharedGarden;
+  return result;
 }
 /** Normalize without mutating the entity; unknown old labels survive reads. */
 export function normalizePropertyAttributes(value = {}, {strict = false, previous, allowLegacyUnknown = false} = {}) {
+  value=activeAttributes(value);
   const legacyOptions = field => ({strict,allowUnknown:allowLegacyUnknown || (!!previous && text(value[field]) === text(previous[field]))});
   const parkingTypes = parkingSelections(value,{strict,previous,allowLegacyUnknown});
   const house = normalized(value.type) === 'haz', apartment = normalized(value.type) === 'lakas';
@@ -155,9 +156,7 @@ export function normalizePropertyAttributes(value = {}, {strict = false, previou
     hideStreet,hideHouseNumber,isAttic:house ? null : nullableBoolean(value.isAttic,strict),
     balcony:strict && house ? null : nullableBoolean(value.balcony==='on'?true:value.balcony,strict),
     privateGarden:apartment ? nullableBoolean(value.privateGarden,strict) : null,
-    sharedGarden:null, // Retained wire field; the shared-garden option is retired.
     heatingType:normalizeHeating(optionalText(value.heatingType,80,strict),legacyOptions('heatingType')),
-    secondaryHeatingType:retiredHeating(value.secondaryHeatingType,strict,previous),
     energyRating:energyRatingScheme==='2023'?energyCode(energyRating):energyRating,energyRatingScheme:energyRating?energyRatingScheme:'',
     parkingTypes, parkingType:parkingTypes.join(', '),
     insulated:nullableBoolean(value.insulated,strict),
@@ -166,6 +165,7 @@ export function normalizePropertyAttributes(value = {}, {strict = false, previou
   };
 }
 export function normalizeSearchAttributes(value = {}, {strict = false} = {}) {
+  value=activeAttributes(value);
   const legacy = (plural,singular) => Object.hasOwn(value,plural) ? value[plural] : value[singular] && !['barmilyen','mindegy','osszes'].includes(normalized(value[singular])) ? [value[singular]] : [];
   const floors = (strict && value.type === 'Ház') || value.floors == null || value.floors === '' ? [] : value.floors;
   if (strict && !Array.isArray(floors)) throw new Error('Az emeleteket listaként add meg.');
@@ -192,7 +192,6 @@ export function normalizeSearchAttributes(value = {}, {strict = false} = {}) {
     excludeGroundFloorAndBelow:normalized(value.type) === 'haz' ? false : nullableBoolean(value.excludeGroundFloorAndBelow,strict) === true,
     airConditioning:nullableBoolean(value.airConditioning,strict) === true,
     privateGarden:normalized(value.type) === 'lakas' && nullableBoolean(value.privateGarden,strict) === true,
-    sharedGarden:false,
     ...(strict && value.type === 'Ház' ? {balcony:false,elevator:false} : {})
   };
 }

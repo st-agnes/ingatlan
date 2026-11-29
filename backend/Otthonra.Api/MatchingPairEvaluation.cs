@@ -64,19 +64,17 @@ public static class MatchingPairEvaluation
                     Parameter(command, "search" + index, batch[index].Search.Id.ToString("D"));
                     requested.Add($"SELECT @property{index} AS PropertyId,@search{index} AS SearchRequestId");
                 }
-                // The same maintained point index is authoritative for feeds
-                // and actions; a missing point never creates an action-only
-                // nearby candidate. All geometry stays on the server.
+                // Feed selection and direct decisions share the required point
+                // on the property row. All geometry stays on the server.
                 command.CommandText = """
                     WITH requested AS (
                     """ + string.Join(" UNION ALL ", requested) + """
                     )
                     SELECT requested.PropertyId,requested.SearchRequestId,
-                        MIN(ST_Distance(pp.`Position`,area.`Boundary`))/1000.0 AS DistanceKm
+                        MIN(ST_Distance(p.`Position`,area.`Boundary`))/1000.0 AS DistanceKm
                     FROM requested
                     JOIN `Properties` p ON p.`Id`=requested.PropertyId AND p.`Archived`=0
                     JOIN `SearchRequests` s ON s.`Id`=requested.SearchRequestId AND s.`Archived`=0
-                    JOIN `MatchingPropertyPoints` pp ON pp.`PropertyId`=p.`Id`
                     JOIN `SearchLocations` location ON location.`SearchRequestId`=s.`Id`
                     JOIN `MatchingLocationMembers` lm ON lm.`SelectionId`=location.`LocationId` COLLATE utf8mb4_bin
                     JOIN `MatchingLocationAreas` area ON area.`Id`=lm.`AreaId`
@@ -96,8 +94,8 @@ public static class MatchingPairEvaluation
                     var key = (item.Property.Id, item.Search.Id);
                     if (distances.TryGetValue(key, out var distance))
                         results[key] = MatchingRanking.Evaluate(item.Property, item.Prepared, includeReasons, locationDistanceKm: distance);
-                    // Missing point/target rows retain the scorer's ineligible
-                    // result; a nearby result is never invented from a city name.
+                    // Missing target rows retain the scorer's ineligible result;
+                    // a nearby result is never invented from a city name.
                 }
             }
         }

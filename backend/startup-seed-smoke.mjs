@@ -50,8 +50,8 @@ async function seededLanding(){
  const searchKeys=['href','key','sourceKey','title','type','locations','minPrice','maxPrice','minArea','maxArea','minRooms','maxRooms','ownerAccountType','ownerFirstName','prefill'].sort();
  const propertyKeys=['href','image','key','sourceKey','title','type','location','price','area','wholeRooms','halfRooms','rooms','lotArea','ownerAccountType','ownerFirstName','prefill'].sort();
  const prefillKeys={
-  search:['locations','type','minPrice','maxPrice','minArea','maxArea','minRooms','maxRooms','conditions','buildings','constructionAges','views','ceilingHeight','floors','heatingTypes','balcony','elevator','excludeTopFloor','excludeGroundFloorAndBelow','airConditioning','privateGarden','sharedGarden','atticPreference','minEnergyRating'].sort(),
-  property:['locations','type','price','area','rooms','wholeRooms','halfRooms','lotArea','condition','building','constructionAge','view','ceilingHeight','floor','heatingType','balcony','elevator','buildingFloors','floorIsUpperRange','airConditioning','privateGarden','sharedGarden','isAttic','energyRating','energyRatingScheme'].sort()
+  search:['locations','type','minPrice','maxPrice','minArea','maxArea','minRooms','maxRooms','conditions','buildings','constructionAges','views','ceilingHeight','floors','heatingTypes','balcony','elevator','excludeTopFloor','excludeGroundFloorAndBelow','airConditioning','privateGarden','atticPreference','minEnergyRating'].sort(),
+  property:['locations','type','price','area','rooms','wholeRooms','halfRooms','lotArea','condition','building','constructionAge','view','ceilingHeight','floor','heatingType','balcony','elevator','buildingFloors','floorIsUpperRange','airConditioning','privateGarden','isAttic','energyRating','energyRatingScheme'].sort()
  };
  const energyRatings=['I','H','G','F','E','D','C','B','A','A+','A++','A+++'];
  const sampleSignature=rows=>rows.map(({key,sourceKey,href,...visible})=>JSON.stringify(visible)).sort().join('\n');
@@ -74,26 +74,26 @@ async function seededLanding(){
     assert.deepEqual(Object.keys(row).sort(),keys,'Public fixtures must expose only safe teaser fields');
     assert.deepEqual(Object.keys(row.prefill).sort(),prefillKeys[kind],'Nested onboarding seeds must retain their explicit public allowlist');
     if(kind==='search'){
-     assert.equal(row.prefill.sharedGarden,false,'The removed shared-garden criterion must never be advertised');
+     assert.equal(Object.hasOwn(row.prefill,'sharedGarden'),false,'The removed shared-garden criterion must be absent');
      assert.ok(['','only','exclude'].includes(row.prefill.atticPreference),'Public attic criteria must use the canonical optional choice');
      assert.ok(row.prefill.minEnergyRating===''||energyRatings.includes(row.prefill.minEnergyRating),'Public minimum energy criteria use the current Hungarian scale');
      if(row.type==='Ház')assert.equal(row.prefill.atticPreference,'');
-     for(const field of ['excludeTopFloor','excludeGroundFloorAndBelow','airConditioning','privateGarden','sharedGarden'])assert.equal(typeof row.prefill[field],'boolean',`Public search ${field} must be a boolean`);
+     for(const field of ['excludeTopFloor','excludeGroundFloorAndBelow','airConditioning','privateGarden'])assert.equal(typeof row.prefill[field],'boolean',`Public search ${field} must be a boolean`);
      if(row.type==='Ház')for(const field of ['excludeTopFloor','excludeGroundFloorAndBelow'])assert.equal(row.prefill[field],false,'House seeds must not include apartment floor restrictions');
-     if(row.type!=='Lakás')for(const field of ['privateGarden','sharedGarden'])assert.equal(row.prefill[field],false,'Garden criteria belong only to apartment seeds');
+     if(row.type!=='Lakás')for(const field of ['privateGarden'])assert.equal(row.prefill[field],false,'Garden criteria belong only to apartment seeds');
     }else{
-     assert.equal(row.prefill.sharedGarden,null,'The removed shared-garden metadata must stay neutral');
+     assert.equal(Object.hasOwn(row.prefill,'sharedGarden'),false,'The removed shared-garden metadata must be absent');
      assert.equal(typeof row.prefill.floorIsUpperRange,'boolean','Floor range metadata must remain explicit and public');
      if(row.prefill.floorIsUpperRange)assert.equal(row.prefill.floor,9);
      if(row.type==='Ház')assert.equal(row.prefill.floorIsUpperRange,false);
      assert.ok(row.prefill.buildingFloors===null||Number.isInteger(row.prefill.buildingFloors)&&row.prefill.buildingFloors>=0&&row.prefill.buildingFloors<=200,'Public building floor count must be null or a bounded integer');
-     for(const field of ['balcony','airConditioning','privateGarden','sharedGarden','isAttic'])assert.ok(row.prefill[field]===null||typeof row.prefill[field]==='boolean',`Public property ${field} must preserve boolean versus unknown`);
+     for(const field of ['balcony','airConditioning','privateGarden','isAttic'])assert.ok(row.prefill[field]===null||typeof row.prefill[field]==='boolean',`Public property ${field} must preserve boolean versus unknown`);
      if(row.type==='Ház'){assert.equal(row.prefill.buildingFloors,null,'House seeds must not include an apartment building floor count');assert.equal(row.prefill.balcony,null);assert.equal(row.prefill.isAttic,null);}
      assert.ok(['','2023'].includes(row.prefill.energyRatingScheme));
      if(row.prefill.energyRatingScheme==='2023')assert.ok(energyRatings.includes(row.prefill.energyRating));else assert.equal(row.prefill.energyRating,'','Unknown legacy schemes must not masquerade as a current energy grade');
      assert.equal(typeof row.image,'string');
      if(row.image){const image=new URL(row.image);assert.equal(image.protocol,'https:');assert.equal(image.username,'');assert.equal(image.password,'');}
-     if(row.type!=='Lakás')for(const field of ['privateGarden','sharedGarden'])assert.equal(row.prefill[field],null,'Garden metadata belongs only to apartment seeds');
+     if(row.type!=='Lakás')for(const field of ['privateGarden'])assert.equal(row.prefill[field],null,'Garden metadata belongs only to apartment seeds');
     }
     assert.ok(row.prefill.locations.length>0&&row.prefill.locations.length<=(kind==='property'?1:50));
     for(const location of row.prefill.locations){
@@ -181,7 +181,7 @@ async function seededActivity(f,rows){
   const pending=notices.items.find(item=>item.kind==='incoming_like'&&item.target?.entityId===row.entities.active.id);assert.ok(pending);
   const context=await api('/notifications/'+pending.id+'/context',{token});assert.equal(context.available,true);assert.equal(context.canActivate,true);assert.equal(context.target.entityId,row.entities.active.id);assert.equal(context.item.myDecision,null);
   const raw=JSON.stringify(context);for(const user of DEMO_USERS){assert.ok(!raw.includes(user.email));assert.ok(!raw.includes(user.phone));}
-  assert.doesNotMatch(raw,/"(?:latitude|longitude|geocodingPlaceId|provider)"\s*:/i);
+  assert.doesNotMatch(raw,/"(?:latitude|longitude|position|coordinates|geocodingPlaceId|provider)"\s*:/i);
   const inactive=notices.items.find(item=>item.target?.entityId&&item.target.entityId!==row.entities.active.id);assert.ok(inactive,'Activity on an inactive profile must remain visible');
   const other=await api('/notifications/'+inactive.id+'/context',{token});assert.equal(other.available,true);assert.equal(other.canActivate,true);assert.equal(other.target.entityId,inactive.target.entityId);
   for(const [kind,fixtureKey,count] of secondaryInboxes[key]){
@@ -223,7 +223,7 @@ async function seededNeighborhoods(f,rows){
   assert.equal(card.property.street,street);assert.equal(card.property.houseNumber,houseNumber);
   assert.equal(card.property.address,[street,houseNumber].filter(Boolean).join(' '));
   assert.equal(card.property.addressDetails??null,null);
-  for(const key of ['latitude','longitude','geocodedAt','geocodingProvider','geocodingPlaceId','geocodingAddressKey'])assert.equal(Object.hasOwn(card.property,key),false,'Street visibility never authorizes exposing internal geocoding metadata');
+  for(const key of ['latitude','longitude','position','coordinates','geocodedAt','geocodingProvider','geocodingPlaceId','geocodingAddressKey'])assert.equal(Object.hasOwn(card.property,key),false,'Street visibility never authorizes exposing internal geocoding metadata');
  }
  await select('marton','search',mixed.id);page=await api('/feed?includeApproximate=true',{token:f.tokens.marton});
  for(const property of [venkert,nearby])assert.ok(page.items.some(item=>item.propertyId===property.id),'The deployed mixed search must accept the quarter or the separate town');

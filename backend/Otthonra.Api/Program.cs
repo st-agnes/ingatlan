@@ -110,7 +110,7 @@ if (databaseDeployment is null && builder.Configuration.GetValue<bool>("Database
     var db = scope.ServiceProvider.GetRequiredService<AppDb>();
     await db.Database.EnsureCreatedAsync();
     await MatchingGeography.EnsureSchemaAsync(db);
-    await SchemaUpgrade.ApplyAsync(db);
+    await SchemaUpgrade.ApplyAsync(db, discardUnlocatedProperties: deployment.IsTest && builder.Configuration.GetValue<bool>("Database:SeedTestFixtures"));
     await NeighborhoodData.InitializeAsync(db);
     await MatchingGeography.InitializeAsync(db);
     await StreetData.InitializeAsync(db);
@@ -266,9 +266,9 @@ api.MapPut("/properties/{id:guid}", async (Guid id, PropertyInput input, AppDb d
     // editor changed the row while this request was waiting on the provider.
     foreach (var field in new[] { nameof(Property.Street), nameof(Property.StreetId), nameof(Property.HouseNumber), nameof(Property.PostalCode),
         nameof(Property.City), nameof(Property.District), nameof(Property.LocationId), nameof(Property.Address),
-        nameof(Property.Latitude), nameof(Property.Longitude), nameof(Property.GeocodedAt), nameof(Property.GeocodingProvider),
+        nameof(Property.Position), nameof(Property.GeocodedAt), nameof(Property.GeocodingProvider),
         nameof(Property.GeocodingPlaceId), nameof(Property.GeocodingQuality), nameof(Property.GeocodingAddressKey),
-        nameof(Property.NeighborhoodIdsJson), nameof(Property.Neighborhood) }) db.Entry(p).Property(field).IsModified = true;
+        nameof(Property.Neighborhood) }) db.Entry(p).Property(field).IsModified = true;
     await ClearArchivedActive(db, uid, p.Id, p.Archived); await db.SaveChangesAsync(cancellationToken);
     var owner = await CurrentUser(db, principal); return Results.Ok(Dto.Property(p, true, owner.AccountType, owner.Name));
 }).RequireRateLimiting("property-write");

@@ -8,7 +8,7 @@ A .NET 8 generátor ellenőrzi a forrás verzióját és a 123 354 közterülete
 
 Az API új példánya ezt a kész állományt olvassa be. Az utcák feldolgozását, a keresési kulcsok előállítását és teljes rendezését nem ismétli meg. A beolvasás és az adatszerkezetek elhelyezése továbbra is igényel időt és memóriát. A keresés memóriában marad, így a gépelésenkénti javaslatokhoz nem adódik új adatbázis-hálózati kérés.
 
-A nyers postai állomány az egyszeri, verziózott MySQL-import forrása marad. A keresési azonosítók, települések, kerületek, rövidítések, címfeloldás, találati sorrend és API-válaszok nem változnak. Az új index nem adatbázis-sémafrissítés, és nem módosítja a városrészeket, geokódolást, párosítást vagy a tesztadatok feltöltési szabályát.
+A postai katalógust nem másoljuk MySQL-be. A telepítő a csomagolt katalógussal egyszer, verziózottan ellenőrzi és szükség esetén javítja az ingatlanok utcaazonosítóit; a keresési SQL közvetlenül az ellenőrzött azonosítókkal dolgozik. A keresési azonosítók, települések, kerületek, rövidítések, címfeloldás, találati sorrend és API-válaszok nem változnak. Az index előállítása és a helyszínséma egyszerűsítése külön lépés; az aktuális tárolást a [helyszínséma leírása](LOCATION-STORAGE.md) részletezi.
 
 ## Indulási ellenőrzés
 

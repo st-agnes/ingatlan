@@ -50,7 +50,7 @@ public sealed class CompiledSearch
             ExcludeGroundFloorAndBelow = !House && input.ExcludeGroundFloorAndBelow,
             AirConditioning = input.AirConditioning,
             PrivateGarden = Flat && input.PrivateGarden,
-            SharedGarden = false, AtticPreference = House ? "" : input.AtticPreference, MinEnergyRating = input.MinEnergyRating
+            AtticPreference = House ? "" : input.AtticPreference, MinEnergyRating = input.MinEnergyRating
         };
         Cities = cities; DistrictIds = districtIds; NeighborhoodIds = neighborhoodIds; StreetIds = streetIds;
         Conditions = Dto.Strings(input.ConditionsJson).Select(PropertyAttributes.NormalizeCondition).ToHashSet(StringComparer.Ordinal);
@@ -138,17 +138,11 @@ public static class MatchingRanking
         return prepared;
     }
 
-    // Known municipalities and districts must agree. Identity-only legacy
-    // backfills can keep an unspecified district; free text alone never
-    // establishes membership in an exact street.
-    internal static string? VerifiedStreetId(Property property, Location? location = null)
-    {
-        if (property.HideStreet) return null;
-        location ??= LocationCatalog.ForProperty(property);
-        var street = LocationCatalog.Get(property.StreetId);
-        return location is not null && street?.Kind == "street" && street.City == location.City
-            && (street.District is null || location.District is null || street.District == location.District) ? street.Id : null;
-    }
+    // Address writes and catalogue migrations validate the street/municipality
+    // association once. Matching trusts that stored identity and only applies
+    // the owner's visibility choice; it does not revalidate the catalogue pair.
+    internal static string? VerifiedStreetId(Property property, Location? location = null) =>
+        property.HideStreet || string.IsNullOrWhiteSpace(property.StreetId) ? null : property.StreetId;
 
     public static bool BaseEligible(Property property, CompiledSearch search)
     {
