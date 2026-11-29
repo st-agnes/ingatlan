@@ -200,14 +200,14 @@ try{
  // Fail a real seed INSERT after initialization has begun. The transactional
  // reset must roll back and no successful deployment receipt may be published.
  const c=settings('ci-deployment-c',2000);
- query("CREATE TRIGGER ci_deployment_seed_failure BEFORE INSERT ON Users FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='CI initialization fault'");
+ query("CREATE TRIGGER ci_deployment_seed_failure BEFORE INSERT ON Users FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='CI initialization fault'",{admin:true});
  try{
   await initialize(c,{success:false});
   assert.equal(query("SELECT COUNT(*) FROM __OtthonraDeploymentInitializations WHERE DeploymentId='ci-deployment-c'"),'0');
   assert.equal(query("SELECT COUNT(*) FROM __OtthonraTestSeeds WHERE RevisionId='ci-deployment-c'"),'0');
   assert.equal(sentinel(),'ci newer deployment sentinel\t776','A failed fixture reset must preserve the previous deployment data.');
   assert.equal(receipts(),bReceipt);assert.equal(artifacts(),bArtifacts);
- }finally{query('DROP TRIGGER ci_deployment_seed_failure');}
+ }finally{query('DROP TRIGGER ci_deployment_seed_failure',{admin:true});}
  await initialize(c);
  assert.equal(query("SELECT COUNT(*) FROM __OtthonraDeploymentInitializations WHERE DeploymentId='ci-deployment-c'"),'1');
  assert.equal(query("SELECT COUNT(*) FROM __OtthonraTestSeeds WHERE RevisionId='ci-deployment-c'"),'1');
