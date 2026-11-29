@@ -46,7 +46,9 @@ public sealed class LocationRelationshipConcurrencyTests
                 var stale = await editorA.SearchRequests.SingleAsync(row => row.Id == search.Id, ct);
                 Assert.Equal(originalPlaces, Dto.Strings(stale.LocationIdsJson));
                 var current = await editorB.SearchRequests.SingleAsync(row => row.Id == search.Id, ct);
-                current.LocationIdsJson = JsonSerializer.Serialize(new[] { "city:Debrecen", "city:Pécs" });
+                current.LocationIdsJson = JsonSerializer.Serialize(new[] { "district:Budapest:5", "district:Budapest:9" });
+                current.City = "Budapest";
+                current.DistrictsJson = JsonSerializer.Serialize(new[] { "V.", "IX." });
                 current.Title = "Másik szerkesztő címe";
                 await editorB.SaveChangesAsync(ct);
 
@@ -58,6 +60,8 @@ public sealed class LocationRelationshipConcurrencyTests
                 var restored = await verify.SearchRequests.AsNoTracking().SingleAsync(row => row.Id == search.Id, ct);
                 Assert.Equal(originalPlaces, Dto.Strings(restored.LocationIdsJson));
                 Assert.Equal("Másik szerkesztő címe", restored.Title);
+                Assert.Equal("Szeged", restored.City);
+                Assert.Empty(Dto.Strings(restored.DistrictsJson));
                 var links = await verify.SearchLocations.AsNoTracking().Where(row => row.SearchRequestId == search.Id)
                     .OrderBy(row => row.SortOrder).ToListAsync(ct);
                 Assert.Equal(originalPlaces, links.Select(row => row.LocationId));

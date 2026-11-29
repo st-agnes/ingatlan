@@ -27,6 +27,6 @@ Mentéskor a pontot a `MatchingLocationAreas.Kind='neighborhood'` poligonokhoz s
 
 ## Olvasási teljesítmény
 
-A kapcsolatok betöltése indexelt, közös lekérdezésekben történik, N+1 kérdéssorozat nélkül. A több kapcsolati lista nem képez egymással kartéziánus szorzatot. A landing mintaválasztó minimális, natív scalar streamet és indexelt kapcsolati aggregációt használ, a teljes hirdetésállomány EF-beli pufferelése nélkül. A felhasználó által megadott helyszínsorrend a `SearchLocations.SortOrder` alapján megmarad.
+A kapcsolatok betöltése indexelt, közös lekérdezésekben történik, N+1 kérdéssorozat nélkül. A több kapcsolati lista nem képez egymással kartéziánus szorzatot. A landing mintaválasztó minimális, natív scalar streamet és indexelt kapcsolati aggregációt használ, a teljes hirdetésállomány EF-beli pufferelése nélkül. A felhasználó által megadott helyszínsorrend a `SearchLocations.SortOrder` alapján megmarad. A megőrzött `SearchRequests.City` és `SearchRequests.DistrictsJson` névmetaadat ugyanabból a kiválasztásból, a kapcsolatokkal egy tranzakcióban frissül; párhuzamos szerkesztésnél sem maradhat egy korábbi lista metaadata.
 
 A séma átállításának és a koordinátahiányos régi TEST adatok kezelésének részletei: [telepítési inicializálás](DEPLOYMENT-INITIALIZATION.md).

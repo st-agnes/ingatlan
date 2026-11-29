@@ -136,6 +136,22 @@ public static class SearchLocationIndex
         foreach (var search in pending)
         {
             var selected = intended[search.Entity.Id];
+            var locations = selected.Select(LocationCatalog.Get).OfType<Location>().ToArray();
+            if (search.State != EntityState.Deleted && locations.Length > 0 && locations.Length == selected.Length)
+            {
+                search.Entity.City = locations[0].City;
+                var sameCity = locations.Where(location => location.City == search.Entity.City).ToArray();
+                search.Entity.DistrictsJson = JsonSerializer.Serialize(sameCity.Any(location => location.District is null)
+                    ? Array.Empty<string>() : sameCity.Select(location => location.District!).Distinct().ToArray());
+                if (search.State != EntityState.Added)
+                {
+                    // These values belong to the complete selected-place value.
+                    // An older editor may restore its original first place after
+                    // a newer edit, even though EF sees no local scalar change.
+                    search.Property(value => value.City).IsModified = true;
+                    search.Property(value => value.DistrictsJson).IsModified = true;
+                }
+            }
             var positions = selected.Select((id, index) => (id, index)).ToDictionary(item => item.id, item => item.index, StringComparer.Ordinal);
             var expected = positions.Keys.ToHashSet(StringComparer.Ordinal);
             var retained = new HashSet<string>(StringComparer.Ordinal);
