@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFile} from 'node:fs/promises';
-import {inspectColdStartTarget,inspectColdStartMetadata,coldStartRunnerInfo,updateColdStartScaling,runColdStart,analyzeColdStartEvidence,sanitizeStartupDiagnostic,sanitizeStartupSystemEvent,parseColdStartArguments,coldStartMarkdown,googleCloudFailure,readColdStartLogs,collectSavedColdStart} from '../scripts/gcp/cold-start-dev.mjs';
+import {inspectColdStartTarget,inspectColdStartMetadata,coldStartRunnerInfo,fetchColdStartResponse,updateColdStartScaling,runColdStart,analyzeColdStartEvidence,sanitizeStartupDiagnostic,sanitizeStartupSystemEvent,parseColdStartArguments,coldStartMarkdown,googleCloudFailure,readColdStartLogs,collectSavedColdStart} from '../scripts/gcp/cold-start-dev.mjs';
 
 const config={projectId:'ingatlan-513620',projectNumber:'120611818277',region:'europe-west1',
  serviceName:'otthonra-api-dev',registry:'otthonra-dev',sqlInstance:'otthonra-mysql-dev',
@@ -692,7 +692,7 @@ test('a missing explicit original service maximum prevents the whole probe befor
 test('code fingerprints and post-zero metadata survive read-only collection through a safe optional whitelist',async()=>{
  const h=collectionHarness(),runner=await coldStartRunnerInfo(),zero=serviceFixture();
  assert.match(runner.scriptSha256,/^[a-f0-9]{64}$/);
- assert.equal(runner.runnerVersion,'20261129-scaling-restore-limits-v1');
+ assert.equal(runner.runnerVersion,'20261129-cold-http-response-v2');
  assert.equal(runner.scalingTransport,'cloud-run-v2-rest-explicit-restore-limits');
  zero.metadata.annotations['run.googleapis.com/scalingMode']='manual';zero.metadata.annotations['run.googleapis.com/manualInstanceCount']='0';
  zero.metadata.annotations['run.googleapis.com/maxScale']='10';
@@ -756,4 +756,66 @@ test('a denied bounds-only correction is attempted once and preserves truthful f
  assert.equal(report.restore.before.serviceMaxInstances,'2');assert.equal(report.restore.after.serviceMaxInstances,'10');
  assert.equal(report.restore.limitsRepairAttempted,true);
  assert.doesNotMatch(JSON.stringify(h.writes),new RegExp(privateMarker));
+});
+
+test('the measured cold GET captures a bounded public HTTP 500 reply with only selected safe headers',async()=>{
+ const controller=new AbortController(),url=`${origin}/api/health?otthonra_cold_probe=${nonce}`,trace='d'.repeat(32)+'/123;o=1';
+ let calls=0;
+ const result=await fetchColdStartResponse(url,{signal:controller.signal,fetch:async(actual,options)=>{
+  calls++;assert.equal(actual,url);assert.equal(options.method,'GET');assert.equal(options.redirect,'error');assert.equal(options.cache,'no-store');
+  assert.equal(options.signal,controller.signal);assert.equal(new Headers(options.headers).get('Authorization'),null);
+  return new Response('Public upstream unavailable',{status:500,headers:{Server:'Google Frontend','Content-Type':'text/plain','X-Cloud-Trace-Context':trace,Authorization:privateMarker,'Set-Cookie':privateMarker,'X-Unrelated':privateMarker}});
+ }});
+ assert.equal(calls,1);assert.equal(result.status,500);assert.deepEqual(result.health,{status:null,deployment:null});
+ assert.equal(result.responseInfo.status,500);assert.equal(result.responseInfo.bodyPreview,'Public upstream unavailable');
+ assert.equal(result.responseInfo.bodyBytes,Buffer.byteLength('Public upstream unavailable'));
+ assert.deepEqual(result.responseInfo.headers,{server:'Google Frontend',contentType:'text/plain',cloudTrace:trace});
+ assert.doesNotMatch(JSON.stringify(result),new RegExp(privateMarker));
+});
+
+test('cold response health parsing uses the full bounded body while the UTF-8 preview stays within 2 KiB',async()=>{
+ const body=JSON.stringify({padding1:'á'.repeat(3000),status:'ready',deployment:'test'});
+ const result=await fetchColdStartResponse(`${origin}/api/health`,{fetch:async()=>new Response(body,{status:200,headers:{'Content-Type':'application/json'}})});
+ assert.deepEqual(result.health,{status:'ready',deployment:'test'});assert.equal(result.responseInfo.bodyBytes,Buffer.byteLength(body));
+ assert.ok(Buffer.byteLength(result.responseInfo.bodyPreview)<=2048);assert.ok(!result.responseInfo.bodyPreview.includes('\uFFFD'));
+ assert.ok(result.responseInfo.bodyPreview.length<body.length);
+ for(const declared of [false,true]){
+  let calls=0;
+  await assert.rejects(fetchColdStartResponse(`${origin}/api/health`,{fetch:async()=>{
+   calls++;return new Response('x'.repeat(65537),{status:500,headers:declared?{'Content-Length':'65537'}:{}});
+  }}));
+  assert.equal(calls,1,'body overflow never retries the measured HTTP operation');
+ }
+});
+
+test('a measured redirect or transport failure is propagated once without extra GETs or raw response logging',async()=>{
+ let calls=0;
+ const failure=new TypeError(privateMarker);
+ await assert.rejects(fetchColdStartResponse(`${origin}/api/health`,{fetch:async(url,options)=>{
+  calls++;assert.equal(options.redirect,'error');throw failure;
+ }}));
+ assert.equal(calls,1);
+ const h=harness(),base=h.hooks.fetchResponse;
+ h.hooks.fetchResponse=async(...args)=>{
+  const response=await base(...args);response.responseInfo={status:200,headers:{server:'Google Frontend',contentType:'application/json'},bodyBytes:Buffer.byteLength('{"status":"ready","deployment":"test"}'),bodyPreview:'{"status":"ready","deployment":"test"}'};
+  return response;
+ };
+ const report=await runColdStart(h.hooks);
+ assert.equal(h.fetches,1);assert.equal(report.request.status,200);assert.equal(report.request.httpResponse.status,200);
+ assert.equal(report.request.httpResponse.headers.server,'Google Frontend');
+});
+
+test('read-only collection retains an optional bounded HTTP reply and strips unknown headers and fields',async()=>{
+ const h=collectionHarness(),trace='e'.repeat(32)+'/234;o=1';
+ h.input.report.request.status=500;h.input.report.request.ready=false;
+ h.input.report.request.httpResponse={status:500,headers:{server:'Google Frontend',contentType:'text/html',cloudTrace:trace,Authorization:privateMarker,'set-cookie':privateMarker},bodyBytes:100,bodyPreview:'Public upstream error',privateValue:privateMarker};
+ const report=await collectSavedColdStart(h.hooks);
+ assert.equal(report.request.status,500);assert.equal(report.request.ready,false);
+ assert.deepEqual(report.request.httpResponse,{status:500,headers:{server:'Google Frontend',contentType:'text/html',cloudTrace:trace},bodyBytes:100,bodyPreview:'Public upstream error'});
+ assert.doesNotMatch(JSON.stringify(h.writes),new RegExp(privateMarker));
+ const large=collectionHarness();large.input.report.request.httpResponse={status:500,headers:{server:'Google Frontend'},bodyBytes:64000,bodyPreview:'😀'.repeat(2000)};
+ const limited=await collectSavedColdStart(large.hooks);
+ assert.ok(Buffer.byteLength(limited.request.httpResponse?.bodyPreview??'')<=2048);
+ const old=collectionHarness(),oldReport=await collectSavedColdStart(old.hooks);
+ assert.equal(oldReport.request.httpResponse,undefined,'old measurements do not gain an invented HTTP response');
 });

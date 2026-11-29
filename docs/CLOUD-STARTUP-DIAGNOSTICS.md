@@ -47,7 +47,7 @@ A script:
 1. Ellenőrzi a rögzített tesztcélt és egy rövid, időben korlátozott naplólekérés elérhetőségét, majd elmenti a skálázás/revízió/forgalmi címkék szűkített pillanatképét. Környezeti változókat és titkokat nem ment. Ha a naplóolvasás nem működik, még a szolgáltatás leállítása előtt megáll.
 2. A Cloud Run Admin API részmezős PATCH kérésével kizárólag a `scaling.scalingMode` és `scaling.manualInstanceCount` mezőt módosítja: kézi skálázással 0 példányra állítja a szolgáltatást, majd tíz másodperc nyugalmi időt hagy. Ez a várakozás önmagában nem igazol hidegindítást. A nullázás utáni szűkített állapotot külön elmenti, hogy a közben megváltozó korlátok is láthatók legyenek.
 3. Az automatikus mód visszaállításának ugyanabban a PATCH kérésében az **eredetileg rögzített szolgáltatási minimumot és maximumot** is kifejezetten visszaírja. Ehhez a maszk négy mezőt tartalmaz: `scaling.scalingMode`, `scaling.manualInstanceCount`, `scaling.minInstanceCount`, `scaling.maxInstanceCount`. Nem feltételezi, hogy a kihagyott mezők egy módváltás során változatlanok maradnak. Ha az automatikus mód után kizárólag a szolgáltatási korlátok térnek el, miközben a revízió, forgalmi útvonalak és revíziós korlátok változatlanok, legfeljebb egyszer megismétli a korlátok helyreállítását külön, csak a minimum/maximum mezőt tartalmazó PATCH-csel. Utána véges, kizárólag metaadatot olvasó ellenőrzéssel megvárja az aktuális generáció kész állapotát (`observedGeneration == generation`, `Ready=True`). Minden eredeti invariáns továbbra is kötelező: sikertelen helyreállítás esetén nem küldi el a mért HTTP-kérést. Nem töröl Firebase-címkét, nem módosít adatbázist és nem hoz létre új revíziót.
-4. Egyetlen, egyedi mérési azonosítóval ellátott, olvasó `GET /api/health` kérést küld a közvetlen Cloud Run szolgáltatási címre, legfeljebb 55 másodperces időkerettel. Nem próbál bejelentkezni, és nem ismétel meg automatikusan POST-műveletet.
+4. Egyetlen, egyedi mérési azonosítóval ellátott, olvasó `GET /api/health` kérést küld a közvetlen Cloud Run szolgáltatási címre, legfeljebb 55 másodperces időkerettel. A jelentés `request.httpResponse` mezőjében megőrzi a nyilvános válasz állapotát, méretét, néhány kiválasztott fejlécét és az első legfeljebb 2 KiB szövegét, a hibaválasznál is. A teljes olvasás legfeljebb 64 KiB; a készenlét ellenőrzése ebből a teljes, korlátozott JSON-ból történik. Nem küld hitelesítést, nem próbál bejelentkezni, és nem ismétli meg a mért kérést.
 5. Legfeljebb kb. 30 másodpercnyi további várakozással megkeresi a kérés naplóját, az ahhoz tartozó példányt és az indulási jelölőket. A Google Cloud naplólekérdezések saját, véges időkorlátja ehhez hozzáadódhat.
 6. A normál automatikus skálázást a hibakezelési ágban is visszaállítja, és elkészíti a jelentést.
 
@@ -75,6 +75,16 @@ cloudshell download ~/ingatlan-cloud-test/.local/gcp/cold-start/http-check.json
 
 Eltérő kliensválasz esetén először a kliens hálózati útját kell tisztázni. Ha mindkettő már kész API-t ér el, ez csak a normál elérhetőséget igazolja: a korábbi hidegindítás ideje vagy az eredeti gyors HTTP 500 oka ebből önmagában nem állapítható meg.
 
+### A már megtörtént API-indítások fázisideje
+
+Ha a diagnosztikai backend már fut, a korábbi indulási jelölők újabb leállítás nélkül is lekérhetők. Az alábbi, csak olvasó parancs a 2026. november 28-án telepített diagnosztikai revízióra vonatkozik; későbbi telepítésnél a revíziót és az időhatárt az aktuális diagnosztikai telepítéshez kell igazítani. A saját könyvtárba mentett fájl a Cloud Shellből tableten is letölthető:
+
+```sh
+gcloud logging read 'resource.labels.service_name="otthonra-api-dev" AND resource.labels.revision_name="otthonra-api-dev-dev-20261128214555-28549" AND timestamp>="2026-11-28T21:45:00Z" AND (jsonPayload.diagnostic="otthonra-startup-v1" OR textPayload:"otthonra-startup-v1" OR log_id("run.googleapis.com/varlog/system"))' --project=ingatlan-513620 --limit=2000 --order=desc --format=json > ~/otthonra-api-indulasok-20261129.json && cloudshell download ~/otthonra-api-indulasok-20261129.json
+```
+
+A JSON-ot példányazonosító és diagnosztikai `runId` szerint kell csoportosítani. Csak teljes kezdő/végjelölővel rendelkező fázist értékeljünk; a legutóbbi 2000 sorra korlátozás régebbi indítást félbevághat. A telepítéskori első feltöltést külön kell kezelni az azonos revízió későbbi hidegindításaitól. Ez a lekérés nem változtat skálázást, nem melegíti fel az API-t és nem igényel új deployt vagy merge-et. A hiányzó jelölőkből nem következtetünk indulási időre.
+
 ### A korábbi mérési naplók folytatása
 
 Nem kell új deploy, és nem kell újra leállítani az API-t. Ha a HTTP-mérés már megtörtént, annak ideje és egyedi azonosítója a mentett jelentésben megmarad. A frissített helyi script ezekhez a korábbi naplókhoz tér vissza, akkor is, ha közben hosszabb idő telt el:
@@ -87,7 +97,7 @@ cd ~/ingatlan-cloud-test && git fetch origin codex/google-cloud-test && git swit
 cd ~/ingatlan-cloud-test && node scripts/gcp/cold-start-dev.mjs --collect
 ```
 
-A `--collect` kizárólag Cloud Logging olvasást végez: nem indít új HTTP-mérést, nem módosítja a skálázást, nem deployol és nem állítja vissza a tesztadatokat. A mérés eredeti készenléti HTTP-eredményét, időtartamát és visszaállítási állapotát megtartja; utóbbit nem ellenőrzi újra a jelenlegi szolgáltatáson. A korábbi hibákból csak a kategória marad meg. Hibás vagy hiányos mentett cél/azonosító/időintervallum esetén naplólekérés előtt megáll. Hiányos napló továbbra sem számít igazolt hidegindításnak.
+A `--collect` kizárólag Cloud Logging olvasást végez: nem indít új HTTP-mérést, nem módosítja a skálázást, nem deployol és nem állítja vissza a tesztadatokat. A mérés eredeti készenléti HTTP-eredményét, időtartamát és visszaállítási állapotát megtartja; utóbbit nem ellenőrzi újra a jelenlegi szolgáltatáson. Ha az eredeti mérés már rögzítette a nyilvános HTTP-választ, annak korlátozott adatait is megőrzi; régi riporthoz nem talál ki utólag válaszszöveget. A korábbi hibákból csak a kategória marad meg. Hibás vagy hiányos mentett cél/azonosító/időintervallum esetén naplólekérés előtt megáll. Hiányos napló továbbra sem számít igazolt hidegindításnak.
 
 ### HTTP 500 vagy eltérő példányszám-korlát a jelentésben
 

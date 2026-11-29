@@ -11,7 +11,7 @@ import {readDevConfig,validateDevConfig} from './prepare-site.mjs';
 const execute=promisify(execFile);
 const resourceLabels={app:'otthonra',environment:'dev','managed-by':'otthonra-bootstrap'};
 const DIAGNOSTIC='otthonra-startup-v1';
-const runnerMetadata=Object.freeze({runnerVersion:'20261129-scaling-restore-limits-v1',scalingTransport:'cloud-run-v2-rest-explicit-restore-limits',
+const runnerMetadata=Object.freeze({runnerVersion:'20261129-cold-http-response-v2',scalingTransport:'cloud-run-v2-rest-explicit-restore-limits',
  scriptSha256:createHash('sha256').update(await readFile(fileURLToPath(import.meta.url))).digest('hex')});
 export const coldStartRunnerInfo=()=>({...runnerMetadata});
 function savedRunnerInfo(value){
@@ -228,13 +228,42 @@ export async function readColdStartLogs(input,filter,{execute:runner=execute,lim
  return rows;
 }
 const readLogs=readColdStartLogs;
-async function fetchResponse(url,{signal}={}){
- const response=await fetch(url,{method:'GET',redirect:'error',cache:'no-store',headers:{Accept:'application/json'},signal});
- if(Number(response.headers.get('content-length')??0)>65536)throw new ColdStartError('A készenléti válasz túl nagy.');
- const raw=await response.text();if(raw.length>65536)throw new ColdStartError('A készenléti válasz túl nagy.');
- let parsed=null;try{parsed=JSON.parse(raw);}catch{}
- return {status:response.status,health:{status:parsed?.status??null,deployment:parsed?.deployment??null}};
+function publicBodyPreview(value){
+ return new TextDecoder().decode(Buffer.from(value,'utf8').subarray(0,2048),{stream:true});
 }
+function safeHttpResponse(value,expectedStatus){
+ if(!value||!Number.isInteger(value.status)||value.status<100||value.status>599||value.status!==expectedStatus)return null;
+ const result={status:value.status,headers:{}};
+ for(const key of ['server','contentType']){
+  const text=value.headers?.[key];if(typeof text==='string'&&/^[\x20-\x7e]{1,160}$/.test(text))result.headers[key]=text;
+ }
+ const trace=value.headers?.cloudTrace;
+ if(typeof trace==='string'&&/^[a-f0-9]{32}(?:\/[0-9]{1,20})?(?:;o=[01])?$/.test(trace))result.headers.cloudTrace=trace;
+ if(Number.isInteger(value.bodyBytes)&&value.bodyBytes>=0&&value.bodyBytes<=65536)result.bodyBytes=value.bodyBytes;
+ if(typeof value.bodyPreview==='string')result.bodyPreview=publicBodyPreview(value.bodyPreview);
+ return result;
+}
+/** Capture only the unauthenticated public health response from the one measured request. */
+export async function fetchColdStartResponse(url,{signal,fetch:fetcher=fetch}={}){
+ let target;try{target=new URL(url);}catch{throw new ColdStartError('A készenléti mérés címe nem értelmezhető.');}
+ if(target.origin!=='https://otthonra-api-dev-120611818277.europe-west1.run.app'||target.pathname!=='/api/health'||target.username||target.password)
+  throw new ColdStartError('Kizárólag a rögzített teszt API publikus készenléti válasza rögzíthető.');
+ const response=await fetcher(url,{method:'GET',redirect:'error',cache:'no-store',headers:{Accept:'application/json'},signal:signal??AbortSignal.timeout(55000)});
+ if(Number(response.headers.get('content-length')??0)>65536)throw new ColdStartError('A készenléti válasz túl nagy.');
+ const chunks=[],reader=response.body?.getReader();let bytes=0;
+ if(reader)try{
+  while(true){const chunk=await reader.read();if(chunk.done)break;bytes+=chunk.value.byteLength;
+   if(bytes>65536){await reader.cancel();throw new ColdStartError('A készenléti válasz túl nagy.');}
+   chunks.push(Buffer.from(chunk.value));
+  }
+ }finally{reader.releaseLock();}
+ const raw=Buffer.concat(chunks).toString('utf8');
+ let parsed=null;try{parsed=JSON.parse(raw);}catch{}
+ const responseInfo=safeHttpResponse({status:response.status,headers:{server:response.headers.get('server'),contentType:response.headers.get('content-type'),
+  cloudTrace:response.headers.get('x-cloud-trace-context')},bodyBytes:bytes,bodyPreview:raw},response.status);
+ return {status:response.status,health:{status:parsed?.status??null,deployment:parsed?.deployment??null},responseInfo};
+}
+const fetchResponse=fetchColdStartResponse;
 
 const quote=value=>JSON.stringify(value);
 function revisionFilter(config,revision){
@@ -360,6 +389,7 @@ export function coldStartMarkdown(report){
   'A nullára állított skálázási beállítás és a várakozás önmagában nem bizonyítja, hogy minden korábbi példány megszűnt. A fenti minősítés a tényleges kéréshez kapcsolt új példány naplóira épül. Más, csak címkézett revíziók tovább futhatnak, de ezt a közvetlen szolgáltatási kérést a rögzített 100%-os célrevízió kapja.');
  lines.push('', 'A beágyazott fázisok ideje átfed: ezeket nem szabad összeadni. A CPU-idő az egész API-folyamat változása, nem kizárólag az adott feladaté. A kumulatív allokáció nem egyidejű RAM-használat. A process.main-enter előtti platform/proxy/végrehajtókörnyezet-idő csak a külön rendszereseményekből látszik.');
  if(report.failure)lines.push('',`**A mérés megszakadt:** ${report.failure}`);
+ if(report.request?.httpResponse)lines.push('',`A publikus HTTP-válasz állapota: ${report.request.httpResponse.status}; mérete: ${report.request.httpResponse.bodyBytes??'ismeretlen'} bájt. A kiválasztott fejlécek és a legfeljebb 2 KiB-os válaszrészlet a JSON-jelentésben szerepel.`);
  if(report.restore?.failure)lines.push('', '**A visszaállítás nem igazolt. Ellenőrizd a szolgáltatást, majd szükség esetén állítsd vissza az automatikus skálázást a dokumentált paranccsal.**');
  return lines.join('\n')+'\n';
 }
@@ -392,6 +422,7 @@ export async function collectSavedColdStart({config:input,report:saved,snapshot:
   status:Number.isInteger(saved.request.status)&&saved.request.status>=100&&saved.request.status<=599?saved.request.status:null,
   ready:saved.request.ready===true,clientElapsedMs:saved.request.clientElapsedMs};
  if(saved.request.error)request.error='A mért készenléti kérés hibázott vagy elérte az 55 másodperces határt.';
+ const originalHttp=safeHttpResponse(saved.request.httpResponse,request.status);if(originalHttp)request.httpResponse=originalHttp;
  const restore=Object.fromEntries(['automatic','revisionUnchanged','trafficUnchanged','minInstancesUnchanged','maxInstancesUnchanged'].map(key=>[key,saved.restore?.[key]===true]));
  if(typeof saved.restore?.controlPlaneReady==='boolean')restore.controlPlaneReady=saved.restore.controlPlaneReady;
  for(const key of ['before','after','afterModeSwitch']){const state=savedControlMetadata(config,saved.restore?.[key]);if(state)restore[key]=state;}
@@ -494,6 +525,7 @@ export async function runColdStart({config:input,describeService:describe=descri
   const requestSignal=signal?AbortSignal.any([signal,AbortSignal.timeout(55000)]):AbortSignal.timeout(55000);
   try{const response=await request(`${target.origin}/api/health?otthonra_cold_probe=${nonce}`,{signal:requestSignal});
    report.request.status=response.status;report.request.ready=response.status===200&&response.health?.status==='ready'&&response.health?.deployment==='test';
+   const info=safeHttpResponse(response.responseInfo,response.status);if(info)report.request.httpResponse=info;
   }catch{report.request.status=null;report.request.ready=false;report.request.error='A mért készenléti kérés hibázott vagy elérte az 55 másodperces határt.';}
   report.request.clientElapsedMs=Math.round((monotonic()-start)*1000)/1000;
   await writeReport(report,snapshot);interrupted();
