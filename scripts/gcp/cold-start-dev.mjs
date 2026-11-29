@@ -4,13 +4,21 @@ import {promisify} from 'node:util';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
-import {randomBytes} from 'node:crypto';
+import {createHash,randomBytes} from 'node:crypto';
 import {performance} from 'node:perf_hooks';
 import {readDevConfig,validateDevConfig} from './prepare-site.mjs';
 
 const execute=promisify(execFile);
 const resourceLabels={app:'otthonra',environment:'dev','managed-by':'otthonra-bootstrap'};
 const DIAGNOSTIC='otthonra-startup-v1';
+const runnerMetadata=Object.freeze({runnerVersion:'20261129-scaling-restore-limits-v1',scalingTransport:'cloud-run-v2-rest-explicit-restore-limits',
+ scriptSha256:createHash('sha256').update(await readFile(fileURLToPath(import.meta.url))).digest('hex')});
+export const coldStartRunnerInfo=()=>({...runnerMetadata});
+function savedRunnerInfo(value){
+ if(!value||typeof value.runnerVersion!=='string'||value.runnerVersion.length>80||!/^\d{8}-[a-z0-9]+(?:-[a-z0-9]+){1,12}$/.test(value.runnerVersion)
+  ||typeof value.scalingTransport!=='string'||!/^cloud-run-v2-rest-[a-z0-9-]{1,64}$/.test(value.scalingTransport)||!/^[a-f0-9]{64}$/.test(value.scriptSha256??''))return null;
+ return {runnerVersion:value.runnerVersion,scalingTransport:value.scalingTransport,scriptSha256:value.scriptSha256};
+}
 class ColdStartError extends Error {}
 const publicFailure=error=>error instanceof ColdStartError?error.message:'A mérés egy műveleti hibával megszakadt; az érzékeny hibaszöveget nem mentettük el.';
 const delay=milliseconds=>new Promise(resolve=>setTimeout(resolve,milliseconds));
@@ -44,6 +52,13 @@ const identity=config=>({projectId:config.projectId,projectNumber:config.project
 function validMaximumAnnotations(service){
  const annotations=service.metadata?.annotations??{},revision=service.spec?.template?.metadata?.annotations??{};
  return [[annotations,'run.googleapis.com/maxScale'],[revision,'autoscaling.knative.dev/maxScale']].every(([values,key])=>!Object.hasOwn(values,key)||integerText(values[key])!==null);
+}
+function normalizedRestoreLimits(value){
+ const minimum=value?.serviceMinInstances,maximum=integerText(value?.serviceMaxInstances);
+ if(!value||!Object.hasOwn(value,'serviceMinInstances')||minimum!==null&&integerText(minimum)!=='0'
+  ||maximum===null||Number(maximum)<1||Number(maximum)>2147483647)
+  throw new ColdStartError('Az eredeti skálázási korlátok nem állíthatók vissza biztonságosan: 0 minimum és kifejezetten megadott pozitív maximum szükséges.');
+ return {minInstanceCount:0,maxInstanceCount:Number(maximum)};
 }
 
 /** Control-plane metadata only: never includes environment, secrets or condition messages. */
@@ -143,10 +158,12 @@ const selectors=config=>['--project',config.projectId,'--region',config.region];
 async function describeService(config){
  return JSON.parse(await gcloud(['run','services','describe',config.serviceName,...selectors(config),'--format=json','--quiet']));
 }
-/** Change only the two scaling-mode fields; avoid CLI replacement of the remaining service configuration. */
-export async function updateColdStartScaling(input,value,{execute:runner=execute,fetch:request=fetch,sleep=delay,monotonic=()=>performance.now()}={}){
+/** Restore captured auto-scaling bounds explicitly when leaving manual mode; never update revision or traffic fields. */
+export async function updateColdStartScaling(input,value,{restoreLimits,limitsOnly=false,execute:runner=execute,fetch:request=fetch,sleep=delay,monotonic=()=>performance.now()}={}){
  const config=fixedConfig(input);
  if(!['0','auto'].includes(value))throw new ColdStartError('Csak 0 példány vagy automatikus skálázás választható a méréshez.');
+ if(typeof limitsOnly!=='boolean'||limitsOnly&&value!=='auto')throw new ColdStartError('A külön korlát-visszaállítás csak automatikus skálázás mellett használható.');
+ const limits=value==='auto'?normalizedRestoreLimits(restoreLimits):null;
  const started=monotonic();
  const remaining=()=>{
   const result=60000-(monotonic()-started);
@@ -182,8 +199,9 @@ export async function updateColdStartScaling(input,value,{execute:runner=execute
    ||result.done!==undefined&&typeof result.done!=='boolean')throw new ColdStartError('A Google másik célhoz tartozó vagy nem értelmezhető skálázási műveletet adott vissza.');
   return result;
  };
- const scaling=value==='0'?{scalingMode:'MANUAL',manualInstanceCount:0}:{scalingMode:'AUTOMATIC',manualInstanceCount:null};
- let operation=await call(`https://run.googleapis.com/v2/${service}?updateMask=scaling.scalingMode,scaling.manualInstanceCount`,'PATCH',{scaling});
+ const scaling=limitsOnly?limits:value==='0'?{scalingMode:'MANUAL',manualInstanceCount:0}:{scalingMode:'AUTOMATIC',manualInstanceCount:null,...limits};
+ const mask=limitsOnly?'scaling.minInstanceCount,scaling.maxInstanceCount':'scaling.scalingMode,scaling.manualInstanceCount'+(value==='auto'?',scaling.minInstanceCount,scaling.maxInstanceCount':'');
+ let operation=await call(`https://run.googleapis.com/v2/${service}?updateMask=${mask}`,'PATCH',{scaling});
  const operationName=operation.name;
  for(let poll=0;poll<30;poll++){
   remaining();
@@ -369,20 +387,24 @@ export async function collectSavedColdStart({config:input,report:saved,snapshot:
  const target=savedTargetMetadata(required,source);
  const snapshot={capturedAt:previousSnapshot.capturedAt,target:savedTargetMetadata(required,previous)};
  const originalControl=savedControlMetadata(config,previousSnapshot.controlPlane);if(originalControl)snapshot.controlPlane=originalControl;
+ const originalSnapshotRunner=savedRunnerInfo(previousSnapshot.runner);if(originalSnapshotRunner)snapshot.runner=originalSnapshotRunner;
  const request={nonce:saved.request.nonce,startedAt:saved.request.startedAt,
   status:Number.isInteger(saved.request.status)&&saved.request.status>=100&&saved.request.status<=599?saved.request.status:null,
   ready:saved.request.ready===true,clientElapsedMs:saved.request.clientElapsedMs};
  if(saved.request.error)request.error='A mért készenléti kérés hibázott vagy elérte az 55 másodperces határt.';
  const restore=Object.fromEntries(['automatic','revisionUnchanged','trafficUnchanged','minInstancesUnchanged','maxInstancesUnchanged'].map(key=>[key,saved.restore?.[key]===true]));
  if(typeof saved.restore?.controlPlaneReady==='boolean')restore.controlPlaneReady=saved.restore.controlPlaneReady;
- for(const key of ['before','after']){const state=savedControlMetadata(config,saved.restore?.[key]);if(state)restore[key]=state;}
+ for(const key of ['before','after','afterModeSwitch']){const state=savedControlMetadata(config,saved.restore?.[key]);if(state)restore[key]=state;}
+ if(typeof saved.restore?.limitsRepairAttempted==='boolean')restore.limitsRepairAttempted=saved.restore.limitsRepairAttempted;
  if(saved.restore?.failure)restore.failure='Az automatikus skálázás visszaállítása vagy annak ellenőrzése nem sikerült.';
  const categories=new Set(['timeout','output_limit','permission','authentication','syntax','network','failed','quota','not_found']);
  const category=value=>categories.has(value)?value:'failed';
  const previousFailures=(Array.isArray(saved.previousFailures)?saved.previousFailures:[]).slice(-15).map(item=>({category:category(item?.category)}));
  if(saved.failure)previousFailures.push({category:category(saved.failureCategory)});
  const report={schemaVersion:1,startedAt:saved.startedAt,target,completed:false,coldConfirmed:false,request,restore,previousFailures,
-  collection:{startedAt:now().toISOString(),readOnly:true}};
+  collection:{startedAt:now().toISOString(),readOnly:true,runner:coldStartRunnerInfo()}};
+ const originalRunner=savedRunnerInfo(saved.runner);if(originalRunner)report.runner=originalRunner;
+ const zero=savedControlMetadata(config,saved.transitionZero);if(zero)report.transitionZero=zero;
  try{
   onEvent('Csak a korábban mért kérés naplóit kérjük le. Az API-t és a skálázást nem módosítjuk.');
   await collectEvidence({config,report,logs,sleep,signal,onEvent});return report;
@@ -394,12 +416,14 @@ export async function runColdStart({config:input,describeService:describe=descri
  fetchResponse:request=fetchResponse,sleep=delay,now=()=>new Date(),monotonic=()=>performance.now(),writeReport=saveReport,signal,onEvent=()=>{}}){
  const config=fixedConfig(input),service=await describe(config),target=inspectColdStartTarget(config,service),before=inspectColdStartMetadata(config,service);
  if(!before.reconciled)throw new ColdStartError('A szolgáltatás legutóbbi konfigurációja még nem igazoltan kész. Előbb futtasd a csak olvasó --inspect ellenőrzést.');
- const snapshot={capturedAt:now().toISOString(),target,controlPlane:before};
+ const restoreLimits=Object.freeze({serviceMinInstances:before.serviceMinInstances,serviceMaxInstances:before.serviceMaxInstances});
+ normalizedRestoreLimits(restoreLimits);
+ const snapshot={capturedAt:now().toISOString(),target,controlPlane:before,runner:coldStartRunnerInfo()};
  const nonce=randomBytes(12).toString('hex');
- const report={schemaVersion:1,startedAt:now().toISOString(),target,completed:false,coldConfirmed:false,request:{nonce},restore:{automatic:false,revisionUnchanged:false,trafficUnchanged:false,controlPlaneReady:false,before}};
- let mutated=false,restoreCommandNeeded=false;
+ const report={schemaVersion:1,startedAt:now().toISOString(),target,runner:coldStartRunnerInfo(),completed:false,coldConfirmed:false,request:{nonce},restore:{automatic:false,revisionUnchanged:false,trafficUnchanged:false,controlPlaneReady:false,before}};
+ let mutated=false,restoreCommandNeeded=false,limitsRepairAttempted=false,afterModeSwitch=null,limitsRepairFailure=null;
  const interrupted=()=>{if(signal?.aborted)throw new ColdStartError('A mérés megszakítását kérték; az automatikus skálázást visszaállítjuk.');};
- const stable=async()=>{const current=describeTarget(config,await describe(config));if(current.revisionName!==target.revisionName||current.trafficSignature!==target.trafficSignature)
+ const stable=async()=>{const observed=await describe(config);report.transitionZero=inspectColdStartMetadata(config,observed);const current=describeTarget(config,observed);if(current.revisionName!==target.revisionName||current.trafficSignature!==target.trafficSignature)
   throw new ColdStartError('A revízió vagy a forgalmi útvonal mérés közben megváltozott; az eredmény nem használható.');return current;};
  const captureRestore=after=>{
   const afterMetadata=ownedMetadata(config,after),control=inspectColdStartMetadata(config,after);
@@ -408,20 +432,36 @@ export async function runColdStart({config:input,describeService:describe=descri
    trafficUnchanged:routeSignature(after)===target.trafficSignature,
    minInstancesUnchanged:Number(afterMetadata.annotations?.['run.googleapis.com/minScale']??0)===0&&Number(after.spec?.template?.metadata?.annotations?.['autoscaling.knative.dev/minScale']??0)===0,
    maxInstancesUnchanged:control.limitsValid&&control.serviceMaxInstances===before.serviceMaxInstances&&control.revisionMaxInstances===before.revisionMaxInstances,
-   controlPlaneReady:control.reconciled,before,after:control};
+   controlPlaneReady:control.reconciled,before,after:control,limitsRepairAttempted,...(afterModeSwitch?{afterModeSwitch}:{})};
  };
  const restore=async()=>{
   let lastError;
   for(let attempt=0;attempt<3;attempt++){
    try{const current=await describe(config),metadata=ownedMetadata(config,current);
-    if(restoreCommandNeeded||(metadata.annotations?.['run.googleapis.com/scalingMode']??'automatic')!=='automatic')await update(config,'auto');
-    captureRestore(await describe(config));
+    if(restoreCommandNeeded||(metadata.annotations?.['run.googleapis.com/scalingMode']??'automatic')!=='automatic')await update(config,'auto',{restoreLimits});
+    const restored=await describe(config);captureRestore(restored);
     if(!report.restore.automatic)throw new ColdStartError('Az automatikus skálázás visszaállítása nem igazolt.');
-    restoreCommandNeeded=false;return;
-   }catch(error){lastError=error;if(attempt<2)await sleep(2000);}
+    restoreCommandNeeded=false;
+    const control=report.restore.after;
+    const revisionBoundsSame=control.revisionMinInstances===before.revisionMinInstances&&control.revisionMaxInstances===before.revisionMaxInstances;
+    const serviceBoundsSame=Number(control.serviceMinInstances??0)===Number(before.serviceMinInstances??0)&&control.serviceMaxInstances===before.serviceMaxInstances;
+    if(!afterModeSwitch){afterModeSwitch=control;report.restore.afterModeSwitch=control;}
+    if(!limitsRepairAttempted&&report.restore.revisionUnchanged&&report.restore.trafficUnchanged&&revisionBoundsSame&&control.limitsValid&&!serviceBoundsSame){
+     limitsRepairAttempted=true;report.restore.limitsRepairAttempted=true;
+     try{await update(config,'auto',{restoreLimits,limitsOnly:true});}
+     catch(error){limitsRepairFailure=error;throw error;}
+     captureRestore(await describe(config));
+    }
+    if(limitsRepairFailure)throw limitsRepairFailure;
+    return;
+   }catch(error){
+    lastError=error;
+    if(limitsRepairFailure){report.restore.failure='A skálázási korlátok egyszeri visszaállítása hibázott; új mért kérést nem küldünk.';throw error;}
+    if(attempt<2)await sleep(2000);
+   }
   }
   report.restore={automatic:false,revisionUnchanged:false,trafficUnchanged:false,minInstancesUnchanged:false,maxInstancesUnchanged:false,controlPlaneReady:false,
-   before,...(report.restore.after?{after:report.restore.after}:{}),
+   before,...(report.restore.after?{after:report.restore.after}:{}),limitsRepairAttempted,...(afterModeSwitch?{afterModeSwitch}:{}),
    failure:'Az automatikus skálázás visszaállítása vagy annak ellenőrzése nem sikerült.'};throw lastError;
  };
  const waitForControlPlane=async()=>{
@@ -443,7 +483,7 @@ export async function runColdStart({config:input,describeService:describe=descri
   onEvent('A naplólekérés elérhetőségét ellenőrizzük; a szolgáltatás még változatlan.');
   const checkTime=now().getTime();await logs(config,revisionFilter(config,target.revisionName)+' AND '+timeWindow(checkTime-60000,checkTime),{limit:1});
   interrupted();onEvent('A cél és a naplólekérés ellenőrizve. A tesztszolgáltatást rövid időre leállítjuk.');
-  mutated=true;restoreCommandNeeded=true;await update(config,'0');
+  mutated=true;restoreCommandNeeded=true;await update(config,'0',{restoreLimits});
   const disabled=await stable();if(disabled.scalingMode!=='manual'||String(disabled.manualInstanceCount??'')!=='0')
    throw new ColdStartError('A szolgáltatás kézi, 0 példányos állapota nem igazolt.');
   onEvent('Kézi skálázás: 0. Tíz másodperc nyugalmi várakozás; ez még nem hidegindítási bizonyíték.');
@@ -484,7 +524,7 @@ async function main(){
  if(args.mode==='inspect'){
   const state=inspectColdStartMetadata(config,await describeService(config));
   const output=resolve('.local/gcp/cold-start');await mkdir(output,{recursive:true,mode:0o700});
-  await writeFile(resolve(output,'inspection.json'),JSON.stringify({schemaVersion:1,capturedAt:new Date().toISOString(),readOnly:true,controlPlane:state},null,2)+'\n',{mode:0o600});
+  await writeFile(resolve(output,'inspection.json'),JSON.stringify({schemaVersion:1,capturedAt:new Date().toISOString(),readOnly:true,runner:coldStartRunnerInfo(),controlPlane:state},null,2)+'\n',{mode:0o600});
   const show=value=>value===null?'nincs megadva':value;
   console.log(`Cél: ${state.serviceName}; revízió: ${state.revisionName??'nincs kész revízió'}; skálázás: ${state.scalingMode}; szolgáltatás min/max: ${show(state.serviceMinInstances)}/${show(state.serviceMaxInstances)}; revízió min/max: ${show(state.revisionMinInstances)}/${show(state.revisionMaxInstances)}; generáció: ${show(state.generation)}; feldolgozott: ${show(state.observedGeneration)}; Ready: ${state.readyStatus}.`);
   console.log('Állapotjelentés: .local/gcp/cold-start/inspection.json (a korábbi mérést nem írja felül).');

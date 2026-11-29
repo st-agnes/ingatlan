@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFile} from 'node:fs/promises';
-import {inspectColdStartTarget,inspectColdStartMetadata,updateColdStartScaling,runColdStart,analyzeColdStartEvidence,sanitizeStartupDiagnostic,sanitizeStartupSystemEvent,parseColdStartArguments,coldStartMarkdown,googleCloudFailure,readColdStartLogs,collectSavedColdStart} from '../scripts/gcp/cold-start-dev.mjs';
+import {inspectColdStartTarget,inspectColdStartMetadata,coldStartRunnerInfo,updateColdStartScaling,runColdStart,analyzeColdStartEvidence,sanitizeStartupDiagnostic,sanitizeStartupSystemEvent,parseColdStartArguments,coldStartMarkdown,googleCloudFailure,readColdStartLogs,collectSavedColdStart} from '../scripts/gcp/cold-start-dev.mjs';
 
 const config={projectId:'ingatlan-513620',projectNumber:'120611818277',region:'europe-west1',
  serviceName:'otthonra-api-dev',registry:'otthonra-dev',sqlInstance:'otthonra-mysql-dev',
@@ -18,7 +18,7 @@ const iso=milliseconds=>new Date(milliseconds).toISOString();
 
 function serviceFixture(){return {
  metadata:{name:config.serviceName,namespace:config.projectNumber,generation:1,labels:{app:'otthonra',environment:'dev','managed-by':'otthonra-bootstrap','cloud.googleapis.com/location':config.region},
-  annotations:{'run.googleapis.com/minScale':'0'}},
+  annotations:{'run.googleapis.com/minScale':'0','run.googleapis.com/maxScale':'2'}},
  spec:{template:{metadata:{annotations:{'autoscaling.knative.dev/minScale':'0','autoscaling.knative.dev/maxScale':'2'}},
   spec:{containers:[{name:'api',env:[{name:'OTTHONRA_STARTUP_DIAGNOSTICS',value:'true'},{name:'Jwt__Key',value:privateMarker}]}]}},
   traffic:[{latestRevision:true,percent:100},{revisionName:revision,percent:0,tag:'fh-retained'}]},
@@ -150,7 +150,7 @@ test('the complete probe stops once, restores before one read and preserves rout
  assert.equal(report.request.clientElapsedMs,21000);assert.equal(h.fetches,1);
  assert.deepEqual(h.updates,['0','auto']);assert.deepEqual(h.state.status.traffic,before);
  for(const key of ['automatic','revisionUnchanged','trafficUnchanged','minInstancesUnchanged','maxInstancesUnchanged','controlPlaneReady'])assert.equal(report.restore[key],true);
- assert.equal(report.restore.before.serviceMaxInstances,null);assert.equal(report.restore.after.revisionMaxInstances,'2');
+ assert.equal(report.restore.before.serviceMaxInstances,'2');assert.equal(report.restore.after.revisionMaxInstances,'2');
  assert.ok(h.writes.length>=2);assert.doesNotMatch(JSON.stringify(h.writes),new RegExp(privateMarker));
  assert.match(coldStartMarkdown(report),/IGAZOLT HIDEGINDÍTÁS/);
 });
@@ -427,7 +427,7 @@ test('a pending automatic-scaling generation is reconciled before the single mea
 
 test('changed minimum or maximum instance limits after auto restoration prevent the measured request',async()=>{
  for(const {scope,key,value,field,original} of [
-  {scope:'service',key:'run.googleapis.com/maxScale',value:'3',field:'serviceMaxInstances',original:null},
+  {scope:'service',key:'run.googleapis.com/maxScale',value:'3',field:'serviceMaxInstances',original:'2'},
   {scope:'revision',key:'autoscaling.knative.dev/maxScale',value:'3',field:'revisionMaxInstances',original:'2'},
   {scope:'service',key:'run.googleapis.com/minScale',value:'1',field:'serviceMinInstances',original:'0'},
   {scope:'revision',key:'autoscaling.knative.dev/minScale',value:'1',field:'revisionMinInstances',original:'0'}
@@ -489,7 +489,7 @@ test('saved collection retains safe original scaling snapshots without claiming 
  h.input.report.restore.before.privateValue=privateMarker;h.input.report.restore.after.privateValue=privateMarker;
  const report=await collectSavedColdStart(h.hooks),written=h.writes.at(-1);
  assert.equal(report.restore.maxInstancesUnchanged,false);assert.equal(report.restore.controlPlaneReady,true);
- assert.equal(report.restore.before.serviceMaxInstances,null);assert.equal(report.restore.after.serviceMaxInstances,'3');
+ assert.equal(report.restore.before.serviceMaxInstances,'2');assert.equal(report.restore.after.serviceMaxInstances,'3');
  assert.equal(report.restore.before.limitsValid,true);assert.equal(report.restore.after.limitsValid,true);
  assert.equal(report.target.revisionMaxInstances,'2');assert.equal(written.snapshot.target.revisionMaxInstances,'2');
  assert.equal(report.target.trafficSignature,h.saved.report.target.trafficSignature);
@@ -531,39 +531,41 @@ test('equivalent numeric and string instance limits are stable across Google met
 
 const scalingServiceUrl=`https://run.googleapis.com/v2/projects/${config.projectId}/locations/${config.region}/services/${config.serviceName}`;
 const operationName=project=>`projects/${project}/locations/${config.region}/operations/scaling-test_123`;
+const restoreScalingLimits=()=>Object.freeze({serviceMinInstances:'0',serviceMaxInstances:'2'});
 const operationReply=body=>new Response(JSON.stringify(body),{status:200,headers:{'Content-Type':'application/json'}});
 function scalingCredentials(calls){return async(file,args,options)=>{
  calls.push({file,args,options});return {stdout:`ya29.${privateMarker}\n`};
 };}
 
-test('REST scaling changes patch only the two service scaling fields and preserve all other configuration',async()=>{
+test('REST scaling restores captured automatic limits and preserves all unrelated configuration',async()=>{
  for(const value of ['0','auto']){
   const auth=[],requests=[];
-  const result=await updateColdStartScaling(config,value,{execute:scalingCredentials(auth),sleep:async()=>{},fetch:async(url,options)=>{
+  const result=await updateColdStartScaling(config,value,{restoreLimits:restoreScalingLimits(),execute:scalingCredentials(auth),sleep:async()=>{},fetch:async(url,options)=>{
    requests.push({url:String(url),options});return operationReply({name:operationName(config.projectId),done:true,response:{privateValue:privateMarker}});
   }});
   assert.equal(auth.length,1);assert.equal(auth[0].file,'gcloud');assert.deepEqual(auth[0].args.slice(0,2),['auth','print-access-token']);
   assert.ok(auth[0].options.timeout>0&&auth[0].options.timeout<=15000);
   assert.equal(requests.length,1);const {url,options}=requests[0],parsed=new URL(url);
   assert.equal(parsed.origin+parsed.pathname,scalingServiceUrl);
-  assert.equal(parsed.searchParams.get('updateMask'),'scaling.scalingMode,scaling.manualInstanceCount');
+  assert.equal(parsed.searchParams.get('updateMask'),value==='0'?'scaling.scalingMode,scaling.manualInstanceCount':'scaling.scalingMode,scaling.manualInstanceCount,scaling.minInstanceCount,scaling.maxInstanceCount');
   assert.deepEqual([...parsed.searchParams.keys()],['updateMask']);
   assert.equal(options.method,'PATCH');assert.equal(options.redirect,'error');assert.equal(options.cache,'no-store');
   assert.ok(options.signal instanceof AbortSignal);
   assert.equal(new Headers(options.headers).get('Authorization'),`Bearer ya29.${privateMarker}`);
-  assert.deepEqual(JSON.parse(options.body),{scaling:{scalingMode:value==='0'?'MANUAL':'AUTOMATIC',manualInstanceCount:value==='0'?0:null}});
-  assert.doesNotMatch(options.body,/minInstance|maxInstance|traffic|template|launchStage/);
+  assert.deepEqual(JSON.parse(options.body),{scaling:value==='0'?{scalingMode:'MANUAL',manualInstanceCount:0}:{scalingMode:'AUTOMATIC',manualInstanceCount:null,minInstanceCount:0,maxInstanceCount:2}});
+  assert.doesNotMatch(options.body,/traffic|template|launchStage/);
+  if(value==='0')assert.doesNotMatch(options.body,/minInstance|maxInstance/);
   assert.doesNotMatch(JSON.stringify(result??null),new RegExp(privateMarker));
  }
  let calls=0;
- for(const value of ['1','manual','',null,0])await assert.rejects(updateColdStartScaling(config,value,{execute:async()=>{calls++;assert.fail('invalid mode cannot request credentials');},fetch:async()=>{calls++;assert.fail('invalid mode cannot patch service');}}));
+ for(const value of ['1','manual','',null,0])await assert.rejects(updateColdStartScaling(config,value,{restoreLimits:restoreScalingLimits(),execute:async()=>{calls++;assert.fail('invalid mode cannot request credentials');},fetch:async()=>{calls++;assert.fail('invalid mode cannot patch service');}}));
  assert.equal(calls,0);
 });
 
 test('REST scaling waits for the exact owned operation with project ID or number without additional authentication',async()=>{
  for(const project of [config.projectId,config.projectNumber]){
   const auth=[],requests=[],waits=[],name=operationName(project);
-  await updateColdStartScaling(config,'auto',{execute:scalingCredentials(auth),sleep:async milliseconds=>{waits.push(milliseconds);},fetch:async(url,options)=>{
+  await updateColdStartScaling(config,'auto',{restoreLimits:restoreScalingLimits(),execute:scalingCredentials(auth),sleep:async milliseconds=>{waits.push(milliseconds);},fetch:async(url,options)=>{
    requests.push({url:String(url),options});return operationReply({name,done:requests.length===3});
   }});
   assert.equal(auth.length,1);assert.equal(requests.length,3);
@@ -599,7 +601,7 @@ test('REST scaling rejects foreign operations, HTTP failures, operation failures
 
 test('REST scaling bounds pending operations and never returns raw Google errors or credentials',async()=>{
  const auth=[],requests=[];let elapsed=0;
- await assert.rejects(updateColdStartScaling(config,'auto',{execute:scalingCredentials(auth),monotonic:()=>elapsed,sleep:async milliseconds=>{elapsed+=milliseconds;},fetch:async(url,options)=>{
+ await assert.rejects(updateColdStartScaling(config,'auto',{restoreLimits:restoreScalingLimits(),execute:scalingCredentials(auth),monotonic:()=>elapsed,sleep:async milliseconds=>{elapsed+=milliseconds;},fetch:async(url,options)=>{
   requests.push({url:String(url),options});elapsed+=1000;return operationReply({name:operationName(config.projectId),done:false});
  }}),error=>{assert.doesNotMatch(error.message,new RegExp(privateMarker));return true;});
  assert.equal(auth.length,1);assert.ok(requests.length>1&&requests.length<=61);assert.ok(elapsed<=65000);
@@ -610,4 +612,148 @@ test('REST scaling bounds pending operations and never returns raw Google errors
   assert.doesNotMatch(error.message,new RegExp(privateMarker));assert.doesNotMatch(JSON.stringify(error),new RegExp(privateMarker));return true;
  });
  assert.equal(fetches,0);
+});
+
+test('manual-mode server defaults are corrected by restoring the original captured caps before exactly one probe',async()=>{
+ const h=harness(),baseUpdate=h.hooks.updateScaling,patches=[],auth=[];
+ h.hooks.updateScaling=async(input,value,options)=>{
+  assert.equal(Object.isFrozen(options?.restoreLimits),true,'capture immutable original limits before any mutation');
+  assert.deepEqual(options.restoreLimits,{serviceMinInstances:'0',serviceMaxInstances:'2'});
+  await updateColdStartScaling(input,value,{...options,execute:scalingCredentials(auth),sleep:async()=>{},fetch:async(url,request)=>{
+   const scaling=JSON.parse(request.body).scaling;patches.push(scaling);
+   if(scaling.scalingMode==='MANUAL')h.state.metadata.annotations['run.googleapis.com/maxScale']='10';
+   else{
+    assert.equal(h.state.metadata.annotations['run.googleapis.com/maxScale'],'10');
+    h.state.metadata.annotations['run.googleapis.com/minScale']=String(scaling.minInstanceCount);
+    h.state.metadata.annotations['run.googleapis.com/maxScale']=String(scaling.maxInstanceCount);
+   }
+   return operationReply({name:operationName(config.projectId),done:true});
+  }});
+  await baseUpdate(input,value,options);
+ };
+ const report=await runColdStart(h.hooks);
+ assert.equal(h.fetches,1);assert.equal(report.coldConfirmed,true);assert.equal(report.restore.maxInstancesUnchanged,true);
+ assert.deepEqual(patches,[{scalingMode:'MANUAL',manualInstanceCount:0},{scalingMode:'AUTOMATIC',manualInstanceCount:null,minInstanceCount:0,maxInstanceCount:2}]);
+ assert.equal(report.restore.before.serviceMaxInstances,'2');assert.equal(report.transitionZero.serviceMaxInstances,'10');assert.equal(report.restore.after.serviceMaxInstances,'2');
+ assert.equal(h.state.spec.template.metadata.annotations['autoscaling.knative.dev/maxScale'],'2');
+ assert.deepEqual(h.updates,['0','auto']);assert.equal(auth.length,2);
+ assert.doesNotMatch(JSON.stringify(h.writes),new RegExp(privateMarker));
+});
+
+test('an uncertain manual-zero response still restores the captured original caps instead of the changed server default',async()=>{
+ const h=harness(),baseUpdate=h.hooks.updateScaling,patches=[],auth=[];
+ h.hooks.updateScaling=async(input,value,options)=>{
+  assert.equal(Object.isFrozen(options?.restoreLimits),true);
+  assert.equal(options.restoreLimits.serviceMaxInstances,'2');
+  await updateColdStartScaling(input,value,{...options,execute:scalingCredentials(auth),sleep:async()=>{},fetch:async(url,request)=>{
+   const scaling=JSON.parse(request.body).scaling;patches.push(scaling);
+   if(scaling.scalingMode==='MANUAL'){
+    await baseUpdate(input,value,options);h.state.metadata.annotations['run.googleapis.com/maxScale']='10';
+    throw new Error(privateMarker);
+   }
+   h.state.metadata.annotations['run.googleapis.com/minScale']=String(scaling.minInstanceCount);
+   h.state.metadata.annotations['run.googleapis.com/maxScale']=String(scaling.maxInstanceCount);
+   await baseUpdate(input,value,options);
+   return operationReply({name:operationName(config.projectId),done:true});
+  }});
+ };
+ await assert.rejects(runColdStart(h.hooks));
+ assert.equal(h.fetches,0);assert.deepEqual(h.updates,['0','auto']);
+ assert.deepEqual(patches[1],{scalingMode:'AUTOMATIC',manualInstanceCount:null,minInstanceCount:0,maxInstanceCount:2});
+ const report=h.writes.at(-1).report;
+ assert.equal(report.restore.automatic,true);assert.equal(report.restore.maxInstancesUnchanged,true);
+ assert.equal(report.restore.before.serviceMaxInstances,'2');assert.equal(report.restore.after.serviceMaxInstances,'2');
+ assert.doesNotMatch(JSON.stringify(h.writes),new RegExp(privateMarker));
+});
+
+test('missing or invalid captured automatic limits fail before requesting credentials or making a REST call',async()=>{
+ let calls=0;
+ for(const restoreLimits of [undefined,{}, {serviceMinInstances:'0'},{serviceMaxInstances:'2'}, {serviceMinInstances:'0',serviceMaxInstances:null},
+  {serviceMinInstances:'0',serviceMaxInstances:0},{serviceMinInstances:'0',serviceMaxInstances:'-1'},
+  {serviceMinInstances:'0',serviceMaxInstances:2147483648},{serviceMinInstances:'0',serviceMaxInstances:1.5},
+  {serviceMinInstances:'0',serviceMaxInstances:privateMarker},{serviceMinInstances:privateMarker,serviceMaxInstances:'2'},
+  {serviceMinInstances:'1',serviceMaxInstances:'2'}]){
+  await assert.rejects(updateColdStartScaling(config,'auto',{restoreLimits,execute:async()=>{calls++;assert.fail('invalid captured limits cannot request credentials');},fetch:async()=>{calls++;assert.fail('invalid captured limits cannot mutate the cloud');}}),error=>{assert.doesNotMatch(error.message,new RegExp(privateMarker));return true;});
+ }
+ assert.equal(calls,0);
+});
+
+test('a missing explicit original service maximum prevents the whole probe before logs, mutation or HTTP',async()=>{
+ for(const value of [undefined,null,'0','-1',privateMarker]){
+  const h=harness();
+  if(value===undefined)delete h.state.metadata.annotations['run.googleapis.com/maxScale'];
+  else h.state.metadata.annotations['run.googleapis.com/maxScale']=value;
+  await assert.rejects(runColdStart(h.hooks));
+  assert.deepEqual(h.updates,[]);assert.equal(h.fetches,0);assert.equal(h.filters.length,0);
+  assert.doesNotMatch(JSON.stringify(h.writes),new RegExp(privateMarker));
+ }
+});
+
+test('code fingerprints and post-zero metadata survive read-only collection through a safe optional whitelist',async()=>{
+ const h=collectionHarness(),runner=await coldStartRunnerInfo(),zero=serviceFixture();
+ assert.match(runner.scriptSha256,/^[a-f0-9]{64}$/);
+ assert.equal(runner.runnerVersion,'20261129-scaling-restore-limits-v1');
+ assert.equal(runner.scalingTransport,'cloud-run-v2-rest-explicit-restore-limits');
+ zero.metadata.annotations['run.googleapis.com/scalingMode']='manual';zero.metadata.annotations['run.googleapis.com/manualInstanceCount']='0';
+ zero.metadata.annotations['run.googleapis.com/maxScale']='10';
+ h.input.report.runner={...runner,privateValue:privateMarker};h.input.snapshot.runner={...runner,privateValue:privateMarker};
+ h.input.report.transitionZero={...inspectColdStartMetadata(config,zero),privateValue:privateMarker};
+ const report=await collectSavedColdStart(h.hooks),written=h.writes.at(-1);
+ assert.deepEqual(report.runner,runner);assert.deepEqual(written.snapshot.runner,runner);
+ assert.equal(report.transitionZero.serviceMaxInstances,'10');assert.equal(report.transitionZero.scalingMode,'manual');
+ assert.equal(report.collection.readOnly,true);assert.doesNotMatch(JSON.stringify(h.writes),new RegExp(privateMarker));
+ const originalRunner=await coldStartRunnerInfo();assert.deepEqual(originalRunner,runner,'callers cannot alter the runner identity');
+});
+
+test('a server-normalized mode switch permits only one explicit bounds-only repair and never accepts an ignored repair',async()=>{
+ for(const ignored of [false,true]){
+  const h=harness(),baseUpdate=h.hooks.updateScaling,patches=[],auth=[];
+  h.hooks.updateScaling=async(input,value,options)=>{
+   assert.equal(options.restoreLimits.serviceMaxInstances,'2');
+   await updateColdStartScaling(input,value,{...options,execute:scalingCredentials(auth),sleep:async()=>{},fetch:async(url,request)=>{
+    const scaling=JSON.parse(request.body).scaling,mask=new URL(url).searchParams.get('updateMask');patches.push({scaling,mask});
+    if(scaling.scalingMode!==undefined)h.state.metadata.annotations['run.googleapis.com/maxScale']='10';
+    else{
+     assert.deepEqual(scaling,{minInstanceCount:0,maxInstanceCount:2});
+     assert.equal(mask,'scaling.minInstanceCount,scaling.maxInstanceCount');
+     if(!ignored){h.state.metadata.annotations['run.googleapis.com/minScale']='0';h.state.metadata.annotations['run.googleapis.com/maxScale']='2';}
+    }
+    return operationReply({name:operationName(config.projectId),done:true});
+   }});
+   await baseUpdate(input,value,options);
+  };
+  let report;
+  if(ignored){await assert.rejects(runColdStart(h.hooks));report=h.writes.at(-1).report;}
+  else report=await runColdStart(h.hooks);
+  assert.equal(patches.filter(patch=>patch.scaling.scalingMode===undefined).length,1,'the corrective bounds-only mutation is never repeated in cleanup');
+  assert.equal(h.fetches,ignored?0:1);assert.equal(report.restore.maxInstancesUnchanged,!ignored);
+  assert.equal(report.restore.limitsRepairAttempted,true);assert.equal(report.restore.afterModeSwitch.serviceMaxInstances,'10');
+  assert.equal(report.restore.after.serviceMaxInstances,ignored?'10':'2');
+  assert.equal(report.restore.automatic,true);assert.doesNotMatch(JSON.stringify(h.writes),new RegExp(privateMarker));
+ }
+ let calls=0;
+ await assert.rejects(updateColdStartScaling(config,'0',{restoreLimits:restoreScalingLimits(),limitsOnly:true,execute:async()=>{calls++;assert.fail('bounds-only repair cannot select manual mode');},fetch:async()=>{calls++;assert.fail('invalid repair cannot mutate the cloud');}}));
+ assert.equal(calls,0);
+});
+
+test('a denied bounds-only correction is attempted once and preserves truthful failed restoration evidence',async()=>{
+ const h=harness(),baseUpdate=h.hooks.updateScaling,patches=[],auth=[];
+ h.hooks.updateScaling=async(input,value,options)=>{
+  await updateColdStartScaling(input,value,{...options,execute:scalingCredentials(auth),sleep:async()=>{},fetch:async(url,request)=>{
+   const scaling=JSON.parse(request.body).scaling;patches.push(scaling);
+   if(scaling.scalingMode===undefined)return new Response(JSON.stringify({error:{code:403,message:privateMarker}}),{status:403});
+   h.state.metadata.annotations['run.googleapis.com/maxScale']='10';
+   return operationReply({name:operationName(config.projectId),done:true});
+  }});
+  await baseUpdate(input,value,options);
+ };
+ await assert.rejects(runColdStart(h.hooks));
+ assert.equal(patches.filter(scaling=>scaling.scalingMode===undefined).length,1,'permission failure cannot retry the corrective mutation in cleanup');
+ assert.equal(h.fetches,0);assert.deepEqual(h.updates,['0','auto']);
+ const report=h.writes.at(-1).report;
+ assert.ok(report.failure);assert.ok(report.restore.failure);
+ assert.equal(report.restore.automatic,true);assert.equal(report.restore.maxInstancesUnchanged,false);
+ assert.equal(report.restore.before.serviceMaxInstances,'2');assert.equal(report.restore.after.serviceMaxInstances,'10');
+ assert.equal(report.restore.limitsRepairAttempted,true);
+ assert.doesNotMatch(JSON.stringify(h.writes),new RegExp(privateMarker));
 });
