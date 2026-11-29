@@ -12,6 +12,7 @@ namespace Otthonra.Api;
 /// <summary>Versioned, streamed native-MySQL geometry import and point membership.</summary>
 public static class NeighborhoodData
 {
+    public const string UnifiedGeometryVersion = "20261129-unified-neighborhood-geometries";
 
     public static async Task InitializeAsync(AppDb db, CancellationToken cancellationToken = default)
     {
@@ -45,12 +46,17 @@ public static class NeighborhoodData
                     `ReclassifiedAt` DATETIME(6) NOT NULL
                 ) ENGINE=InnoDB
                 """, cancellationToken);
+            await ExecuteAsync(connection, null,
+                "CREATE TABLE IF NOT EXISTS `__OtthonraSchemaVersions` (`Version` varchar(80) NOT NULL PRIMARY KEY, `AppliedAt` datetime(6) NOT NULL)", cancellationToken);
+            var storageReady = Convert.ToInt32(await ScalarAsync(connection, null,
+                "SELECT COUNT(*) FROM `__OtthonraSchemaVersions` WHERE `Version`=@version", cancellationToken,
+                ("version", UnifiedGeometryVersion))) != 0;
             var current = Convert.ToString(await ScalarAsync(connection, null,
                 "SELECT `SourceSha256` FROM `__OtthonraNeighborhoodDataset` WHERE `Id`=1 AND `FeatureCount`=@count", cancellationToken,
                 ("count", NeighborhoodCatalog.ExpectedCount)));
             var importedCount = Convert.ToInt32(await ScalarAsync(connection, null,
                 "SELECT COUNT(*) FROM `MatchingLocationAreas` WHERE `Kind`='neighborhood'", cancellationToken));
-            if (current == version && importedCount == NeighborhoodCatalog.ExpectedCount)
+            if (storageReady && current == version && importedCount == NeighborhoodCatalog.ExpectedCount)
             {
                 await VerifyCountAsync(connection, null, cancellationToken);
             }
@@ -60,6 +66,7 @@ public static class NeighborhoodData
                 // One canonical geometry copy serves both exact membership and
                 // distance ranking. Display names and provenance stay in the
                 // immutable application catalogue rather than duplicate SQL rows.
+                await RemoveRetiredIdentitiesAsync(connection, transaction, cancellationToken);
                 await MatchingGeography.ImportNeighborhoods(connection, transaction, cancellationToken);
                 await VerifyCountAsync(connection, transaction, cancellationToken, validateIds: true);
                 await ExecuteAsync(connection, transaction, """
@@ -67,6 +74,9 @@ public static class NeighborhoodData
                     VALUES (1,@version,@count,UTC_TIMESTAMP(6))
                     ON DUPLICATE KEY UPDATE `SourceSha256`=VALUES(`SourceSha256`),`FeatureCount`=VALUES(`FeatureCount`),`ImportedAt`=VALUES(`ImportedAt`)
                     """, cancellationToken, ("version", version), ("count", NeighborhoodCatalog.ExpectedCount));
+                await ExecuteAsync(connection, transaction,
+                    "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`,`AppliedAt`) VALUES (@version,UTC_TIMESTAMP(6))", cancellationToken,
+                    ("version", UnifiedGeometryVersion));
                 await transaction.CommitAsync(cancellationToken);
             }
             // Import's ADO transaction is disposed before EF starts its bounded
@@ -96,11 +106,18 @@ public static class NeighborhoodData
         }
     }
 
-    private static async Task VerifyCountAsync(DbConnection connection, DbTransaction? transaction, CancellationToken cancellationToken, bool validateIds = false)
+    private static async Task VerifyCountAsync(DbConnection connection, DbTransaction? transaction, CancellationToken cancellationToken, bool validateIds = true)
     {
         var count = Convert.ToInt32(await ScalarAsync(connection, transaction, "SELECT COUNT(*) FROM `MatchingLocationAreas` WHERE `Kind`='neighborhood'", cancellationToken));
         if (count != NeighborhoodCatalog.ExpectedCount)
             throw new InvalidOperationException($"The neighborhood geometry import has {count} rows; expected {NeighborhoodCatalog.ExpectedCount}.");
+        var invalid = Convert.ToInt32(await ScalarAsync(connection, transaction, """
+            SELECT COUNT(*) FROM `MatchingLocationAreas`
+            WHERE `Kind`='neighborhood' AND (ST_SRID(`Boundary`)<>4326
+                OR ST_GeometryType(`Boundary`) NOT IN ('POLYGON','MULTIPOLYGON')
+                OR ST_IsEmpty(`Boundary`) OR NOT ST_IsValid(`Boundary`))
+            """, cancellationToken));
+        if (invalid != 0) throw new InvalidOperationException("The neighborhood geometry import contains invalid geographic polygon boundaries.");
         if (validateIds)
         {
             // A pre-existing different ID with the same unique municipality/
@@ -112,6 +129,30 @@ public static class NeighborhoodData
             while (await reader.ReadAsync(cancellationToken))
                 if (NeighborhoodCatalog.Get(reader.GetString(0)) is null)
                     throw new InvalidOperationException("The neighborhood geometry table contains an unexpected persistent ID.");
+        }
+    }
+
+    private static async Task RemoveRetiredIdentitiesAsync(DbConnection connection, DbTransaction transaction, CancellationToken cancellationToken)
+    {
+        // Upsert preserves every current area and its member references. Only
+        // identities absent from the pinned catalogue can be retired; never
+        // delete/recreate the complete neighborhood set during a reimport.
+        var retired = new List<string>();
+        await using (var command = connection.CreateCommand())
+        {
+            command.Transaction = transaction;
+            command.CommandText = "SELECT `Id` FROM `MatchingLocationAreas` WHERE `Kind`='neighborhood'";
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+                if (NeighborhoodCatalog.Get(reader.GetString(0)) is null) retired.Add(reader.GetString(0));
+        }
+        foreach (var batch in retired.Chunk(100))
+        {
+            await using var command = connection.CreateCommand(); command.Transaction = transaction;
+            for (var index = 0; index < batch.Length; index++) Parameter(command, "id" + index, batch[index]);
+            command.CommandText = "DELETE FROM `MatchingLocationAreas` WHERE `Kind`='neighborhood' AND `Id` IN ("
+                + string.Join(',', Enumerable.Range(0, batch.Length).Select(index => "@id" + index)) + ")";
+            await command.ExecuteNonQueryAsync(cancellationToken);
         }
     }
 

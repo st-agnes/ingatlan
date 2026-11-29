@@ -33,6 +33,7 @@ public static class SchemaUpgrade
     public const string PublicBudgetVersion = "20261124-search-public-budget";
     public const string CanonicalLocationKeysVersion = "20261126-binary-canonical-location-keys";
     public const string SingleSourceLocationsVersion = "20261129-single-source-location-storage";
+    public const string DisposableResetPendingVersion = "20261129-location-reseed-pending";
     private static readonly (string Table, string Column, string Definition)[] Additions =
     [
         ("Properties", "LocationId", "varchar(255) NOT NULL DEFAULT ''"),
@@ -389,6 +390,17 @@ public static class SchemaUpgrade
                 await using var deletion = connection.CreateCommand(); deletion.Transaction = transaction; deletion.CommandTimeout = 120;
                 deletion.CommandText = "DELETE FROM `" + table.Replace("`", "``") + "`";
                 await deletion.ExecuteNonQueryAsync(cancellationToken);
+            }
+            // A durable handoff to the fixture initializer prevents an already
+            // recorded revision from leaving this intentionally emptied TEST
+            // database unseeded after a retry or interrupted migration.
+            await using (var marker = connection.CreateCommand())
+            {
+                marker.Transaction = transaction;
+                marker.CommandText = "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`,`AppliedAt`) VALUES (@version,UTC_TIMESTAMP(6))";
+                var parameter = marker.CreateParameter(); parameter.ParameterName = "@version";
+                parameter.Value = DisposableResetPendingVersion; marker.Parameters.Add(parameter);
+                await marker.ExecuteNonQueryAsync(cancellationToken);
             }
             await transaction.CommitAsync(cancellationToken);
         }

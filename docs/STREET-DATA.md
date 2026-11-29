@@ -146,3 +146,9 @@ Az új, már ellenőrzött forrásból a
 készíti el az archívumot és a származtatott adatokat. Ismeretlen település
 vagy hibás rekord megszakítja az előállítást; ilyen sort nem dobunk el
 csendben, és nem társítunk találgatással egy másik településhez.
+
+## Adat-előkészítés, build és telepítés
+
+A `scripts/import-streets.py` külön, offline adat-előkészítő: a postai neveket a saját településlistára oldja fel, és ismeretlen településnél megáll. Normál build és deploy nem tölti le újra a postai XML-t. CI-ben a `--check` a rögzített forrás egyezőségét ellenőrzi.
+
+A .NET-build a rögzített katalógusból készíti el az API-ba ágyazott keresőindexet. A gépelés közbeni javaslatok ezt használják. SQL-es `StreetCatalog` másolat nincs; telepítéskor csak az ingatlanok `Properties.StreetId` kapcsolatának verziózott ellenőrzése/javítása fut. A `__OtthonraStreetAssociation` az elvégzett ellenőrzés verzióját őrzi. Az új ingatlanok mentése ugyanazzal a katalógussal ellenőrzi az utca és település megfelelőségét.

@@ -54,6 +54,12 @@ public sealed class LocationStorageSchemaTests
         property.Position = new Point(19.05, 47.5) { SRID = 4326 };
         Assert.Equal(19.05, property.Longitude);
         Assert.Equal(47.5, property.Latitude);
+        property.Latitude = 48;
+        Assert.Equal(19.05, property.Position!.X);
+        Assert.Equal(48, property.Position.Y);
+        property.Longitude = 20.05;
+        Assert.Equal(20.05, property.Position!.X);
+        Assert.Equal(48, property.Position.Y);
         property.Position = null;
         Assert.Null(property.Latitude);
         Assert.Null(property.Longitude);
@@ -81,9 +87,9 @@ public sealed class LocationStorageSchemaTests
         Assert.Empty(JsonSerializer.Deserialize<string[]>(property.NeighborhoodIdsJson!)!);
 
         var search = new SearchRequest();
-        search.LocationSelections.Add(new SearchLocation { SearchRequestId = search.Id, LocationId = "city:Szeged" });
-        search.LocationSelections.Add(new SearchLocation { SearchRequestId = search.Id, LocationId = "city:Debrecen" });
-        Assert.Equal(new[] { "city:Debrecen", "city:Szeged" }, JsonSerializer.Deserialize<string[]>(search.LocationIdsJson!));
+        search.LocationSelections.Add(new SearchLocation { SearchRequestId = search.Id, LocationId = "city:Szeged", SortOrder = 0 });
+        search.LocationSelections.Add(new SearchLocation { SearchRequestId = search.Id, LocationId = "city:Debrecen", SortOrder = 1 });
+        Assert.Equal(new[] { "city:Szeged", "city:Debrecen" }, JsonSerializer.Deserialize<string[]>(search.LocationIdsJson!));
         search.LocationSelections.RemoveAll(row => row.LocationId == "city:Debrecen");
         Assert.Equal(new[] { "city:Szeged" }, JsonSerializer.Deserialize<string[]>(search.LocationIdsJson!));
     }

@@ -272,7 +272,10 @@ public static class TestDataSeed
             // deleted by fixture reset. Older revisions therefore cannot wipe
             // a newer revision's sessions when a tagged instance starts again.
             await Execute(db, connection, "CREATE TABLE IF NOT EXISTS `__OtthonraTestSeeds` (`RevisionId` varchar(200) NOT NULL PRIMARY KEY, `Version` varchar(80) NOT NULL, `AppliedAt` datetime(6) NOT NULL) ENGINE=InnoDB", cancellationToken);
-            if (Convert.ToInt32(await Scalar(db, connection,
+            var resetPending = Convert.ToInt32(await Scalar(db, connection,
+                "SELECT COUNT(*) FROM `__OtthonraSchemaVersions` WHERE `Version`=@version", cancellationToken,
+                ("version", SchemaUpgrade.DisposableResetPendingVersion))) > 0;
+            if (!resetPending && Convert.ToInt32(await Scalar(db, connection,
                     "SELECT COUNT(*) FROM `__OtthonraTestSeeds` WHERE `RevisionId` = @revision", cancellationToken, ("revision", revisionKey))) > 0)
                 return false;
             var plan = BuildPlan(catalog); // Validation precedes DELETE.
@@ -293,8 +296,11 @@ public static class TestDataSeed
             db.CreditEntries.AddRange(plan.Credits);
             await db.SaveChangesAsync(cancellationToken);
             await Execute(db, connection,
-                "INSERT INTO `__OtthonraTestSeeds` (`RevisionId`, `Version`, `AppliedAt`) VALUES (@revision, @version, UTC_TIMESTAMP(6))",
+                "INSERT INTO `__OtthonraTestSeeds` (`RevisionId`, `Version`, `AppliedAt`) VALUES (@revision, @version, UTC_TIMESTAMP(6)) ON DUPLICATE KEY UPDATE `Version`=VALUES(`Version`),`AppliedAt`=VALUES(`AppliedAt`)",
                 cancellationToken, ("revision", revisionKey), ("version", plan.Version));
+            if (resetPending) await Execute(db, connection,
+                "DELETE FROM `__OtthonraSchemaVersions` WHERE `Version`=@version", cancellationToken,
+                ("version", SchemaUpgrade.DisposableResetPendingVersion));
             await transaction.CommitAsync(cancellationToken);
             db.ChangeTracker.Clear();
             return true;
