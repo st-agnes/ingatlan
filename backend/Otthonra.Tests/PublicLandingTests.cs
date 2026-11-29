@@ -115,7 +115,7 @@ public class PublicLandingTests
         property.Latitude = 47.5123456789; property.Longitude = 19.123456789;
         property.GeocodingProvider = secret; property.GeocodingPlaceId = secret; property.GeocodingQuality = secret;
         property.Condition = secret; property.Building = secret; property.ConstructionAge = secret; property.View = secret;
-        property.CeilingHeight = secret; property.HeatingType = secret; property.SecondaryHeatingType = secret;
+        property.CeilingHeight = secret; property.HeatingType = secret;
         property.ParkingType = secret; property.EnergyRating = secret; property.NeighborhoodIdsJson = JsonSerializer.Serialize(new[] { secret });
         search.ConditionsJson = JsonSerializer.Serialize(new[] { secret }); search.CeilingHeight = secret;
         search.BuildingsJson = search.ConstructionAgesJson = search.ViewsJson = search.HeatingTypesJson = search.ConditionsJson;

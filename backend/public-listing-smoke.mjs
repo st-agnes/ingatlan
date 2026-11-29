@@ -37,7 +37,7 @@ export async function checkPublicListingRefinements(call,baseProperty){
   const raw=JSON.stringify(item);
   for(const value of [...ids,accounts.buyer.id,accounts.seller.id,accounts.buyer.email,accounts.seller.email,'+36 20 555 0788'])assert.ok(!raw.includes(value),'Anonymous detail must omit private identities and contacts');
   const visit=value=>{if(Array.isArray(value)){value.forEach(visit);return;}if(!value||typeof value!=='object')return;
-   for(const [key,child]of Object.entries(value)){assert.ok(!['ownerId','userId','email','phone','addressDetails','latitude','longitude','geocodingPlaceId','geocodingAddressKey','creationRequestId','creationRequestHash','creationRequestHashVersion'].includes(key),'Anonymous detail exposed '+key);visit(child);}};
+   for(const [key,child]of Object.entries(value)){assert.ok(!['ownerId','userId','email','phone','addressDetails','latitude','longitude','position','coordinates','geocodingPlaceId','geocodingAddressKey','creationRequestId','creationRequestHash','creationRequestHashVersion'].includes(key),'Anonymous detail exposed '+key);visit(child);}};
   visit(item);
  };
  noPrivate(detail,[property.id]);
@@ -180,7 +180,7 @@ async function checkListingBudgetContexts(call,budget){
  assert.equal(sellerContext.item.searchRequest.maxPrice,70_000_000);assert.equal(Object.hasOwn(sellerContext.item.searchRequest,'publicMaxPrice'),false);
  const foreign=JSON.stringify(sellerContext);assert.ok(!foreign.includes('90000000'));assert.ok(!foreign.includes('80000000'));
  for(const context of [buyerContext,sellerContext]){
-  const visit=value=>{if(!value||typeof value!=='object')return;for(const [key,child]of Object.entries(value)){assert.ok(!['latitude','longitude','provider','phone','email','geocodingPlaceId','geocodingAddressKey','streetId'].includes(key),'Detail context leaked '+key);visit(child);}};
+  const visit=value=>{if(!value||typeof value!=='object')return;for(const [key,child]of Object.entries(value)){assert.ok(!['latitude','longitude','position','coordinates','provider','phone','email','geocodingPlaceId','geocodingAddressKey','streetId'].includes(key),'Detail context leaked '+key);visit(child);}};
   visit(context);
  }
  const matched=(await call('/matches',{token:seller})).find(row=>row.id===matchId);assert.ok(matched);
@@ -249,7 +249,7 @@ async function checkListingProfileOptions(call,budget){
   return {active:entities.active,decisions:entities.decisions,ledger};
  };
  const privateFree=value=>{
-  const visit=item=>{if(!item||typeof item!=='object')return;for(const [key,child]of Object.entries(item)){assert.ok(!['ownerId','userId','street','houseNumber','address','addressDetails','latitude','longitude','email','phone','provider','geocodingPlaceId','geocodingAddressKey','creationRequestId','creationRequestHash'].includes(key),'Profile picker leaked '+key);visit(child);}};
+  const visit=item=>{if(!item||typeof item!=='object')return;for(const [key,child]of Object.entries(item)){assert.ok(!['ownerId','userId','street','houseNumber','address','addressDetails','latitude','longitude','position','coordinates','email','phone','provider','geocodingPlaceId','geocodingAddressKey','creationRequestId','creationRequestHash'].includes(key),'Profile picker leaked '+key);visit(child);}};
   visit(value);
  };
  try{

@@ -18,7 +18,7 @@ async function verify(fixture){
   const property=seller.properties.find(x=>x.id===fixture.propertyId),house=seller.properties.find(x=>x.id===fixture.houseId);
   assert.ok(property);assert.ok(house);
   assert.equal(property.rooms,3.5);assert.equal(property.wholeRooms,2);assert.equal(property.halfRooms,3);
-  assert.equal(property.heatingType,'Hőszivattyú');assert.equal(property.secondaryHeatingType,'Kandalló');
+  assert.equal(property.heatingType,'Hőszivattyú');assert.equal(Object.hasOwn(property,'secondaryHeatingType'),false,'Retired heating metadata is absent');
   assert.deepEqual(property.parkingTypes,['Garázs','Udvari beálló']);
   assert.equal(house.lotArea,480);assert.equal(house.floor,null);assert.equal(house.balcony,null);assert.equal(house.elevator,false);
   const buyer=await call('/me/entities',{token:fixture.buyer});
@@ -37,7 +37,7 @@ if(process.argv[3]==='--verify'){
   const account=async name=>(await call('/auth/register',{method:'POST',body:{name:'Seller form '+name,email:`seller-form-${name}-${suffix}@example.test`,password:'SellerFormSmoke2026!',phone:'+36 30 555 0803'}})).accessToken;
   const buyer=await account('buyer'),seller=await account('seller');
   const base={title:'Eladói mezők API-próba',city:'Budapest',district:'XIII.',locationId:'district:Budapest:13',type:'Lakás',price:75000000,area:72,rooms:3.5,wholeRooms:2,halfRooms:3,images:[],balcony:false,elevator:false};
-  const complete={...base,heatingType:'Hőszivattyú',secondaryHeatingType:'Kandalló',parkingTypes:['Garázs','Udvari beálló','Garázs']};
+  const complete={...base,heatingType:'Hőszivattyú',parkingTypes:['Garázs','Udvari beálló','Garázs']};
   let property=await call('/properties',{token:seller,method:'POST',body:complete,status:201});
   assert.deepEqual(property.parkingTypes,['Garázs','Udvari beálló']);
   assert.equal(property.wholeRooms,2);assert.equal(property.halfRooms,3);assert.equal(property.rooms,3.5);
@@ -47,15 +47,15 @@ if(process.argv[3]==='--verify'){
   const olderParkingClient={...noCounts,parkingType:property.parkingType};delete olderParkingClient.parkingTypes;
   property=await call('/properties/'+property.id,{token:seller,method:'PUT',body:olderParkingClient});
   assert.deepEqual(property.parkingTypes,['Garázs','Udvari beálló'],'Legacy compatibility strings must not overwrite the authoritative list');
-  const cleared=await call('/properties/'+property.id,{token:seller,method:'PUT',body:{...complete,heatingType:'',secondaryHeatingType:'',parkingTypes:[]}});
-  assert.equal(cleared.heatingType,'');assert.equal(cleared.secondaryHeatingType,'');assert.deepEqual(cleared.parkingTypes,[]);assert.equal(cleared.parkingType,'');
+  const cleared=await call('/properties/'+property.id,{token:seller,method:'PUT',body:{...complete,heatingType:'',parkingTypes:[]}});
+  assert.equal(cleared.heatingType,'');assert.equal(Object.hasOwn(cleared,'secondaryHeatingType'),false);assert.deepEqual(cleared.parkingTypes,[]);assert.equal(cleared.parkingType,'');
   property=await call('/properties/'+property.id,{token:seller,method:'PUT',body:complete});
   const legacyBody={...base,rooms:2.5,parkingType:'Mélygarázs'};delete legacyBody.wholeRooms;delete legacyBody.halfRooms;
   const legacy=await call('/properties',{token:seller,method:'POST',body:legacyBody,status:201});
   assert.equal(legacy.wholeRooms,2);assert.equal(legacy.halfRooms,1);assert.deepEqual(legacy.parkingTypes,['Mélygarázs']);
   const precise=await call('/properties',{token:seller,method:'POST',body:{...legacyBody,rooms:2.25},status:201});
   assert.equal(precise.rooms,2.25);assert.equal(precise.wholeRooms,null);assert.equal(precise.halfRooms,null,'Old arbitrary decimals must never be silently rounded');
-  for(const change of [{price:-1},{area:-1},{wholeRooms:-1},{halfRooms:-1},{wholeRooms:1.5},{halfRooms:1.5},{rooms:-1},{rooms:9},{wholeRooms:0,halfRooms:0,rooms:0},{wholeRooms:1001},{heatingType:'Ismeretlen'},{secondaryHeatingType:'Ismeretlen'},{parkingTypes:['Ismeretlen']},{parkingTypes:[null]},{parkingTypes:['']}]){
+  for(const change of [{price:-1},{area:-1},{wholeRooms:-1},{halfRooms:-1},{wholeRooms:1.5},{halfRooms:1.5},{rooms:-1},{rooms:9},{wholeRooms:0,halfRooms:0,rooms:0},{wholeRooms:1001},{heatingType:'Ismeretlen'},{parkingTypes:['Ismeretlen']},{parkingTypes:[null]},{parkingTypes:['']}]){
     await call('/properties',{token:seller,method:'POST',body:{...complete,...change},status:400});
   }
   const houseBase={...complete,type:'Ház',floor:2,balcony:true,elevator:true};

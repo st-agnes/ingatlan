@@ -50,7 +50,7 @@ public static class RecommendationSql
             var places = Array("exactPlaces", ids);
             var neighborhoods = Array("exactNeighborhoods", prepared.NeighborhoodIds);
             var streets = Array("exactStreets", prepared.StreetIds);
-            exactLocation = $"COALESCE((place.`Id` IN ({places}) OR EXISTS (SELECT 1 FROM `PropertyNeighborhoods` pn WHERE pn.`PropertyId`=p.`Id` AND pn.`NeighborhoodId` IN ({neighborhoods})) OR (NOT p.`HideStreet` AND street.`Id` IN ({streets}))),0)";
+            exactLocation = $"COALESCE((place.`Id` IN ({places}) OR EXISTS (SELECT 1 FROM `PropertyNeighborhoods` pn WHERE pn.`PropertyId`=p.`Id` AND pn.`NeighborhoodId` IN ({neighborhoods})) OR (NOT p.`HideStreet` AND p.`StreetId` IN ({streets}))),0)";
             parameters["wantedType"]=search!.Type;
             var typeGate=string.IsNullOrEmpty(search.Type)?"":"AND p.`Type`=@wantedType";
             // Each branch can start from an existing location-first index;
@@ -59,7 +59,7 @@ public static class RecommendationSql
             buyerExactBranches.Add($"SELECT p.`Id` FROM `Properties` p WHERE p.`Archived`=0 {typeGate} AND p.`LocationId` IN ({places})");
             buyerExactBranches.Add($"SELECT pn.`PropertyId` AS `Id` FROM `PropertyNeighborhoods` pn WHERE pn.`NeighborhoodId` IN ({neighborhoods})");
             buyerExactBranches.Add($"SELECT p.`Id` FROM `Properties` p WHERE p.`Archived`=0 {typeGate} AND NOT p.`HideStreet` AND p.`StreetId` IN ({streets})");
-            buyerExactBranches.Add($"SELECT p.`Id` FROM `Properties` p JOIN `MatchingLocationAreas` place ON place.`Id`=({PropertyLocationSql()}) COLLATE utf8mb4_bin AND place.`Kind` IN ('city','district') LEFT JOIN `StreetCatalog` street ON street.`Id`=p.`StreetId` AND street.`City` COLLATE utf8mb4_bin=place.`City` COLLATE utf8mb4_bin AND (street.`District` IS NULL OR place.`District` IS NULL OR street.`District` COLLATE utf8mb4_bin=place.`District` COLLATE utf8mb4_bin) WHERE p.`Archived`=0 {typeGate} AND TRIM(COALESCE(p.`LocationId`,''))='' AND {exactLocation}");
+            buyerExactBranches.Add($"SELECT p.`Id` FROM `Properties` p JOIN `MatchingLocationAreas` place ON place.`Id`=({PropertyLocationSql()}) COLLATE utf8mb4_bin AND place.`Kind` IN ('city','district') WHERE p.`Archived`=0 {typeGate} AND TRIM(COALESCE(p.`LocationId`,''))='' AND {exactLocation}");
             var targets = Array("targetAreas", MatchingGeography.SelectedAreaIds(search!));
             geography = $"(SELECT MIN(ST_Distance({PointSql}, a.`Boundary`))/1000.0 FROM `MatchingLocationAreas` a WHERE a.`Id` IN ({targets}))";
             geographicTargetExists=$"EXISTS(SELECT 1 FROM `MatchingLocationAreas` a WHERE a.`Id` IN ({targets}))";
@@ -121,8 +121,8 @@ public static class RecommendationSql
         var oppositeOwner = buyer ? "p.`OwnerId`" : "s.`OwnerId`";
         // Availability has no score threshold: an otherwise valid outside
         // location is partial at every finite distance. Merely proving that a
-        // point and a nonstreet target exist avoids calculating that distance.
-        var outsideGeo=existsOnly?$"CASE WHEN {PointSql} IS NOT NULL AND {geographicTargetExists} THEN 0.0 ELSE NULL END":geography;
+        // required point has a nonstreet target avoids calculating that distance.
+        var outsideGeo=existsOnly?$"CASE WHEN {geographicTargetExists} THEN 0.0 ELSE NULL END":geography;
         var geo = exact ? "0.0" : $"CASE WHEN {exactLocation} THEN 0.0 ELSE {outsideGeo} END";
         var specificity = buyer ? "@specificity" : SpecificitySql(maxPrice, house, flat, conditionMin);
         var extraLocationGate = exact ? $"AND {exactLocation}" : "";
@@ -143,7 +143,7 @@ public static class RecommendationSql
             // selected polygon. Only foreign-location candidates use the box.
             var pointBranches=(boundingBoxesWkt??[]).Select((box,index)=>{
                 parameters["box"+index]=box;
-                return $"SELECT boxpoint.`PropertyId` AS `Id` FROM `MatchingPropertyPoints` boxpoint WHERE MBRIntersects(boxpoint.`Position`,ST_GeomFromText(@box{index},4326,'axis-order=long-lat'))";
+                return $"SELECT boxpoint.`Id` FROM `Properties` boxpoint WHERE boxpoint.`Archived`=0 AND MBRIntersects(boxpoint.`Position`,ST_GeomFromText(@box{index},4326,'axis-order=long-lat'))";
             });
             var branches=buyerExactBranches.Concat(pointBranches).ToList();
             coarseCte=$"""
@@ -179,9 +179,6 @@ public static class RecommendationSql
                 {coarseSearchJoin}
                 JOIN `Users` owner ON owner.`Id`={owner}.`OwnerId`
                 JOIN `MatchingLocationAreas` place ON place.`Id`=({PropertyLocationSql()}) COLLATE utf8mb4_bin AND place.`Kind` IN ('city','district')
-                LEFT JOIN `StreetCatalog` street ON street.`Id`=p.`StreetId` AND street.`City` COLLATE utf8mb4_bin=place.`City` COLLATE utf8mb4_bin
-                    AND (street.`District` IS NULL OR place.`District` IS NULL OR street.`District` COLLATE utf8mb4_bin=place.`District` COLLATE utf8mb4_bin)
-                LEFT JOIN `MatchingPropertyPoints` pp ON pp.`PropertyId`=p.`Id`
                 WHERE p.`Archived`=0 AND s.`Archived`=0 AND p.`OwnerId`<>s.`OwnerId`
                     AND {activeOwner}.`OwnerId`=@userId AND {owner}.`OwnerId`<>@userId AND (s.`Type`='' OR p.`Type`=s.`Type`)
                     AND (NOT @userIsAgent OR owner.`AccountType`<>@agent)
@@ -344,9 +341,9 @@ public static class RecommendationSql
         finally { if(openedHere) await db.Database.CloseConnectionAsync(); }
     }
 
-    // SaveChanges and the bounded startup backfill maintain this verified point
-    // atomically. Use the same source as direct-pair/decision eligibility.
-    private const string PointSql = "pp.`Position`";
+    // The property row owns its required, spatially indexed point. Feeds and
+    // direct-pair/decision eligibility read the same persisted coordinate.
+    private const string PointSql = "p.`Position`";
     private static string Number(decimal value)=>value.ToString(CultureInfo.InvariantCulture);
     private static string Literal(string value)=>"_utf8mb4'"+value.Replace("'","''")+"'";
     private static string Equal(string expression,string value)=>$"TRIM({expression}) COLLATE utf8mb4_0900_ai_ci={Literal(value)} COLLATE utf8mb4_0900_ai_ci";

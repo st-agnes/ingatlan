@@ -12,6 +12,7 @@ public sealed class SearchLocation
 {
     public Guid SearchRequestId { get; set; }
     public string LocationId { get; set; } = "";
+    public int SortOrder { get; set; }
 }
 
 public static class SearchLocationIndex
@@ -32,7 +33,8 @@ public static class SearchLocationIndex
     {
         db.ChangeTracker.DetectChanges();
         return db.ChangeTracker.Entries<SearchRequest>().Where(entry => entry.State is EntityState.Added or EntityState.Deleted
-            || entry.State == EntityState.Modified && new[] { nameof(SearchRequest.LocationIdsJson), nameof(SearchRequest.City), nameof(SearchRequest.DistrictsJson) }
+            || entry.Entity.HasPendingLocationIds
+            || entry.State == EntityState.Modified && new[] { nameof(SearchRequest.City), nameof(SearchRequest.DistrictsJson) }
                 .Any(name => entry.Property(name).IsModified)).ToArray();
     }
 
@@ -65,6 +67,13 @@ public static class SearchLocationIndex
             Apply(db, pending);
             var count = await save().ConfigureAwait(false);
             if (owned is not null) await owned.CommitAsync(cancellationToken).ConfigureAwait(false);
+            foreach (var entry in pending)
+            {
+                entry.Entity.LocationSelections = db.ChangeTracker.Entries<SearchLocation>()
+                    .Where(row => row.Entity.SearchRequestId == entry.Entity.Id && row.State is not (EntityState.Deleted or EntityState.Detached))
+                    .Select(row => row.Entity).OrderBy(row => row.SortOrder).ThenBy(row => row.LocationId, StringComparer.Ordinal).ToList();
+                entry.Entity.AcceptLocationIds();
+            }
             return count;
         }
         finally
@@ -97,41 +106,80 @@ public static class SearchLocationIndex
             .GroupBy(entry => entry.Entity.SearchRequestId).ToDictionary(group => group.Key, group => group.ToArray());
         foreach (var search in pending)
         {
-            var expected = search.State == EntityState.Deleted ? new HashSet<string>(StringComparer.Ordinal)
-                : SelectedIds(search.Entity).ToHashSet(StringComparer.Ordinal);
+            var selected = search.State == EntityState.Deleted ? [] : SelectedIds(search.Entity);
+            var positions = selected.Select((id, index) => (id, index)).ToDictionary(item => item.id, item => item.index, StringComparer.Ordinal);
+            var expected = positions.Keys.ToHashSet(StringComparer.Ordinal);
             var retained = new HashSet<string>(StringComparer.Ordinal);
             foreach (var entry in tracked.GetValueOrDefault(search.Entity.Id) ?? [])
             {
                 if (expected.Contains(entry.Entity.LocationId))
                 {
                     if (entry.State == EntityState.Deleted) entry.State = EntityState.Unchanged;
+                    entry.Entity.SortOrder = positions[entry.Entity.LocationId];
                     retained.Add(entry.Entity.LocationId);
                 }
                 else if (entry.State == EntityState.Added) entry.State = EntityState.Detached;
                 else entry.State = EntityState.Deleted;
             }
             foreach (var id in expected.Except(retained))
-                db.SearchLocations.Add(new SearchLocation { SearchRequestId = search.Entity.Id, LocationId = id });
+                db.SearchLocations.Add(new SearchLocation { SearchRequestId = search.Entity.Id, LocationId = id, SortOrder = positions[id] });
         }
     }
 
-    /// <summary>Idempotent, bounded backfill under SchemaUpgrade's database lock.</summary>
+    /// <summary>Read legacy JSON only during the deployment migration, before its column is dropped.</summary>
     public static async Task BackfillAsync(AppDb db, CancellationToken cancellationToken)
     {
-        while (true)
+        var connection = db.Database.GetDbConnection();
+        var opened = connection.State != ConnectionState.Open;
+        if (opened) await db.Database.OpenConnectionAsync(cancellationToken);
+        try
         {
-            var missing = await db.SearchRequests.AsNoTracking()
-                .Where(search => !db.SearchLocations.Any(location => location.SearchRequestId == search.Id))
-                .OrderBy(search => search.Id).Take(500)
-                .Select(search => new SearchRequest { Id = search.Id, City = search.City,
-                    DistrictsJson = search.DistrictsJson, LocationIdsJson = search.LocationIdsJson })
-                .ToListAsync(cancellationToken);
-            if (missing.Count == 0) return;
-            var rows = missing.SelectMany(search => SelectedIds(search).Select(id =>
-                new SearchLocation { SearchRequestId = search.Id, LocationId = id })).ToArray();
-            db.SearchLocations.AddRange(rows);
-            await db.SaveChangesAsync(cancellationToken);
-            foreach (var row in rows) db.Entry(row).State = EntityState.Detached;
+            await using var probe = connection.CreateCommand();
+            probe.Transaction = db.Database.CurrentTransaction?.GetDbTransaction();
+            probe.CommandText = "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='SearchRequests' AND COLUMN_NAME='LocationIdsJson'";
+            var legacyJson = Convert.ToInt32(await probe.ExecuteScalarAsync(cancellationToken)) != 0;
+            string? after = null;
+            while (true)
+            {
+                var searches = new List<SearchRequest>();
+                await using (var read = connection.CreateCommand())
+                {
+                    read.Transaction = db.Database.CurrentTransaction?.GetDbTransaction();
+                    var json = legacyJson ? "s.`LocationIdsJson`" : "NULL";
+                    var missing = legacyJson ? "" : "AND NOT EXISTS(SELECT 1 FROM `SearchLocations` l WHERE l.`SearchRequestId`=s.`Id`)";
+                    read.CommandText = $"SELECT s.`Id`,s.`City`,s.`DistrictsJson`,{json} FROM `SearchRequests` s WHERE (@after IS NULL OR s.`Id`>@after) {missing} ORDER BY s.`Id` LIMIT 500";
+                    var parameter = read.CreateParameter(); parameter.ParameterName = "@after"; parameter.Value = (object?)after ?? DBNull.Value; read.Parameters.Add(parameter);
+                    await using var reader = await read.ExecuteReaderAsync(cancellationToken);
+                    while (await reader.ReadAsync(cancellationToken)) searches.Add(new SearchRequest {
+                        Id = Guid.Parse(reader.GetString(0)), City = reader.GetString(1), DistrictsJson = reader.GetString(2),
+                        LocationIdsJson = reader.IsDBNull(3) ? null : reader.GetString(3)
+                    });
+                }
+                if (searches.Count == 0) return;
+                var ids = searches.Select(search => search.Id).ToArray();
+                var existing = await db.SearchLocations.Where(row => ids.Contains(row.SearchRequestId)).ToListAsync(cancellationToken);
+                var bySearch = existing.GroupBy(row => row.SearchRequestId).ToDictionary(group => group.Key, group => group.ToDictionary(row => row.LocationId, StringComparer.Ordinal));
+                var written = new List<SearchLocation>(existing);
+                foreach (var search in searches)
+                {
+                    var selected = SelectedIds(search);
+                    var old = bySearch.GetValueOrDefault(search.Id) ?? new Dictionary<string, SearchLocation>(StringComparer.Ordinal);
+                    for (var index = 0; index < selected.Length; index++)
+                    {
+                        if (old.Remove(selected[index], out var row)) row.SortOrder = index;
+                        else
+                        {
+                            row = new SearchLocation { SearchRequestId = search.Id, LocationId = selected[index], SortOrder = index };
+                            db.SearchLocations.Add(row); written.Add(row);
+                        }
+                    }
+                    db.SearchLocations.RemoveRange(old.Values);
+                }
+                await db.SaveChangesAsync(cancellationToken);
+                foreach (var row in written) db.Entry(row).State = EntityState.Detached;
+                after = searches[^1].Id.ToString("D");
+            }
         }
+        finally { if (opened) await db.Database.CloseConnectionAsync(); }
     }
 }

@@ -3,24 +3,22 @@ using System.Data.Common;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 
 namespace Otthonra.Api;
 
-/// <summary>Versioned native postal catalogue; deliberately outside disposable EF application data.</summary>
+/// <summary>Deployment-only street association repair, using the packaged catalogue.</summary>
 public static class StreetData
 {
-    private const int BatchRows = 300;
-    private const int BatchBytes = 768 * 1024;
+    public const string AssociationPolicy = "20261129-validated-street-associations-v1";
 
     public static async Task InitializeAsync(AppDb db, CancellationToken cancellationToken = default)
     {
-        // Validate packaging before consulting a previously completed import.
+        // The build-generated catalogue validates identities against our town list.
+        // SQL stores only property associations; autocomplete uses the embedded index.
         var version = StreetCatalog.DatasetVersion;
-        var count = StreetCatalog.All.Count;
         if (db.Database.CurrentTransaction is not null)
-            throw new InvalidOperationException("Street initialization must run outside an application transaction.");
+            throw new InvalidOperationException("Street association maintenance must run outside an application transaction.");
         var connection = db.Database.GetDbConnection();
         var openedHere = connection.State != ConnectionState.Open;
         if (openedHere) await db.Database.OpenConnectionAsync(cancellationToken);
@@ -29,129 +27,42 @@ public static class StreetData
         try
         {
             acquired = Convert.ToInt32(await ScalarAsync(connection, null, "SELECT GET_LOCK(@name,120)", cancellationToken, ("name", lockName))) == 1;
-            if (!acquired) throw new InvalidOperationException("Could not acquire the postal street dataset import lock.");
-            await ExecuteAsync(connection, null, """
-                CREATE TABLE IF NOT EXISTS `StreetCatalog` (
-                    `Id` VARCHAR(31) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,
-                    `City` VARCHAR(128) NOT NULL,
-                    `District` VARCHAR(8) NULL,
-                    `Name` VARCHAR(255) NOT NULL,
-                    `Type` VARCHAR(128) NOT NULL,
-                    `StreetName` VARCHAR(384) NOT NULL,
-                    `Label` VARCHAR(600) NOT NULL,
-                    `PostalCodes` JSON NOT NULL,
-                    `Aliases` JSON NOT NULL,
-                    KEY `IX_StreetCatalog_CityDistrict` (`City`,`District`)
-                ) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_hungarian_ci
-                """, cancellationToken);
-            await ExecuteAsync(connection, null, """
-                CREATE TABLE IF NOT EXISTS `__OtthonraStreetDataset` (
-                    `Id` TINYINT NOT NULL PRIMARY KEY,
-                    `DatasetVersion` CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-                    `StreetCount` INT NOT NULL,
-                    `ImportedAt` DATETIME(6) NOT NULL
-                ) ENGINE=InnoDB
-                """, cancellationToken);
+            if (!acquired) throw new InvalidOperationException("Could not acquire the street association maintenance lock.");
             await ExecuteAsync(connection, null, """
                 CREATE TABLE IF NOT EXISTS `__OtthonraStreetAssociation` (
                     `Id` TINYINT NOT NULL PRIMARY KEY,
                     `DatasetVersion` CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                    `PolicyVersion` VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
                     `ReclassifiedAt` DATETIME(6) NOT NULL
                 ) ENGINE=InnoDB
                 """, cancellationToken);
-            var current = Convert.ToString(await ScalarAsync(connection, null,
-                "SELECT `DatasetVersion` FROM `__OtthonraStreetDataset` WHERE `Id`=1 AND `StreetCount`=@count", cancellationToken, ("count", count)));
-            if (current != version)
+            var hasPolicy = Convert.ToInt32(await ScalarAsync(connection, null,
+                "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='__OtthonraStreetAssociation' AND COLUMN_NAME='PolicyVersion'", cancellationToken)) > 0;
+            if (!hasPolicy) await ExecuteAsync(connection, null,
+                "ALTER TABLE `__OtthonraStreetAssociation` ADD COLUMN `PolicyVersion` VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT ''", cancellationToken);
+            var current = Convert.ToInt32(await ScalarAsync(connection, null,
+                "SELECT COUNT(*) FROM `__OtthonraStreetAssociation` WHERE `Id`=1 AND `DatasetVersion`=@version AND `PolicyVersion`=@policy",
+                cancellationToken, ("version", version), ("policy", AssociationPolicy))) == 1;
+            if (!current)
             {
-                // Catalogue rows and the successful version marker commit
-                // together. Readers never see a partly replaced source version.
-                await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
-                await ExecuteAsync(connection, transaction, "DELETE FROM `StreetCatalog`", cancellationToken);
-                var seen = new HashSet<string>(StringComparer.Ordinal);
-                var batch = new List<PostalStreet>(BatchRows);
-                var bytes = 0;
-                var headerSeen = false;
-                using var stream = StreetCatalog.OpenRuntimeStream();
-                await foreach (var element in JsonSerializer.DeserializeAsyncEnumerable<JsonElement>(stream, cancellationToken: cancellationToken))
-                {
-                    if (!headerSeen)
-                    {
-                        StreetCatalog.ValidateHeader(element);
-                        if (element.GetProperty("datasetVersion").GetString() != version || element.GetProperty("count").GetInt32() != count)
-                            throw new InvalidOperationException("The postal street import source differs from its catalogue.");
-                        headerSeen = true;
-                        continue;
-                    }
-                    var row = StreetCatalog.ParseRow(element);
-                    if (StreetCatalog.Get(row.Id) is null || !seen.Add(row.Id))
-                        throw new InvalidOperationException("The postal street import contains an unknown or duplicate identity.");
-                    var size = Encoding.UTF8.GetByteCount(element.GetRawText()) + 512;
-                    if (size > BatchBytes) throw new InvalidOperationException("A postal street exceeds the bounded import payload.");
-                    if (batch.Count > 0 && (batch.Count >= BatchRows || bytes + size > BatchBytes))
-                    {
-                        await ImportBatchAsync(connection, transaction, batch, cancellationToken);
-                        batch.Clear(); bytes = 0;
-                    }
-                    batch.Add(row); bytes += size;
-                }
-                if (batch.Count > 0) await ImportBatchAsync(connection, transaction, batch, cancellationToken);
-                if (!headerSeen || seen.Count != count) throw new InvalidOperationException("The postal street import is incomplete.");
-                await VerifyCountAsync(connection, transaction, count, cancellationToken);
-                await ExecuteAsync(connection, transaction, """
-                    INSERT INTO `__OtthonraStreetDataset` (`Id`,`DatasetVersion`,`StreetCount`,`ImportedAt`)
-                    VALUES (1,@version,@count,UTC_TIMESTAMP(6))
-                    ON DUPLICATE KEY UPDATE `DatasetVersion`=VALUES(`DatasetVersion`),`StreetCount`=VALUES(`StreetCount`),`ImportedAt`=VALUES(`ImportedAt`)
-                    """, cancellationToken, ("version", version), ("count", count));
-                await transaction.CommitAsync(cancellationToken);
-            }
-            else await VerifyCountAsync(connection, null, count, cancellationToken);
-
-            var associationVersion = Convert.ToString(await ScalarAsync(connection, null,
-                "SELECT `DatasetVersion` FROM `__OtthonraStreetAssociation` WHERE `Id`=1", cancellationToken));
-            if (associationVersion != version)
-            {
+                // Validate existing saved pairs once before the SQL hot path trusts
+                // StreetId. Completed locked pages can safely repeat after failure.
                 await ReclassifyAsync(connection, cancellationToken);
-                // Interrupted passes can repeat their committed pages safely.
                 await ExecuteAsync(connection, null, """
-                    INSERT INTO `__OtthonraStreetAssociation` (`Id`,`DatasetVersion`,`ReclassifiedAt`)
-                    VALUES (1,@version,UTC_TIMESTAMP(6))
-                    ON DUPLICATE KEY UPDATE `DatasetVersion`=VALUES(`DatasetVersion`),`ReclassifiedAt`=VALUES(`ReclassifiedAt`)
-                    """, cancellationToken, ("version", version));
+                    INSERT INTO `__OtthonraStreetAssociation` (`Id`,`DatasetVersion`,`PolicyVersion`,`ReclassifiedAt`)
+                    VALUES (1,@version,@policy,UTC_TIMESTAMP(6))
+                    ON DUPLICATE KEY UPDATE `DatasetVersion`=VALUES(`DatasetVersion`),
+                        `PolicyVersion`=VALUES(`PolicyVersion`),`ReclassifiedAt`=VALUES(`ReclassifiedAt`)
+                    """, cancellationToken, ("version", version), ("policy", AssociationPolicy));
             }
+            await ExecuteAsync(connection, null, "DROP TABLE IF EXISTS `StreetCatalog`", cancellationToken);
+            await ExecuteAsync(connection, null, "DROP TABLE IF EXISTS `__OtthonraStreetDataset`", cancellationToken);
         }
         finally
         {
-            try
-            {
-                if (acquired) await ScalarAsync(connection, null, "SELECT RELEASE_LOCK(@name)", CancellationToken.None, ("name", lockName));
-            }
+            try { if (acquired) await ScalarAsync(connection, null, "SELECT RELEASE_LOCK(@name)", CancellationToken.None, ("name", lockName)); }
             finally { if (openedHere) await db.Database.CloseConnectionAsync(); }
         }
-    }
-
-    private static async Task VerifyCountAsync(DbConnection connection, DbTransaction? transaction, int expectedCount, CancellationToken cancellationToken)
-    {
-        var count = Convert.ToInt32(await ScalarAsync(connection, transaction, "SELECT COUNT(*) FROM `StreetCatalog`", cancellationToken));
-        if (count != expectedCount) throw new InvalidOperationException($"The postal street import has {count} rows; expected {expectedCount}.");
-    }
-
-    private static async Task ImportBatchAsync(DbConnection connection, DbTransaction transaction, List<PostalStreet> rows, CancellationToken cancellationToken)
-    {
-        await using var command = connection.CreateCommand();
-        command.Transaction = transaction; command.CommandTimeout = 120;
-        var values = new List<string>(rows.Count);
-        for (var index = 0; index < rows.Count; index++)
-        {
-            var row = rows[index];
-            var suffix = index.ToString(CultureInfo.InvariantCulture);
-            foreach (var (name, value) in new (string, object?)[] { ("id", row.Id), ("city", row.City), ("district", row.District),
-                ("name", row.Name), ("type", row.Type), ("street", row.StreetName), ("label", row.Label),
-                ("postal", JsonSerializer.Serialize(row.PostalCodes)), ("aliases", JsonSerializer.Serialize(row.Aliases)) })
-                Parameter(command, name + suffix, value);
-            values.Add($"(@id{suffix},@city{suffix},@district{suffix},@name{suffix},@type{suffix},@street{suffix},@label{suffix},CAST(@postal{suffix} AS JSON),CAST(@aliases{suffix} AS JSON))");
-        }
-        command.CommandText = "INSERT INTO `StreetCatalog` (`Id`,`City`,`District`,`Name`,`Type`,`StreetName`,`Label`,`PostalCodes`,`Aliases`) VALUES " + string.Join(',', values);
-        await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     private static async Task ReclassifyAsync(DbConnection connection, CancellationToken cancellationToken)

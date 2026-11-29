@@ -19,8 +19,8 @@ async function call(path, {token, method='GET', body, status=200, message}={}) {
   // whose Development 400 response is plain text rather than a JSON payload.
   return response.status === 204 || status >= 400 ? null : response.json();
 }
-const propertyFields = ['condition','building','constructionAge','view','ceilingHeight','floor','floorIsUpperRange','buildingFloors','heatingType','insulated','energyRating','airConditioning','privateGarden','sharedGarden','solarPanels','parkingType'];
-const searchFields = ['conditions','buildings','constructionAges','views','ceilingHeight','floors','excludeTopFloor','excludeGroundFloorAndBelow','airConditioning','privateGarden','sharedGarden'];
+const propertyFields = ['condition','building','constructionAge','view','ceilingHeight','floor','floorIsUpperRange','buildingFloors','heatingType','insulated','energyRating','airConditioning','privateGarden','solarPanels','parkingType'];
+const searchFields = ['conditions','buildings','constructionAges','views','ceilingHeight','floors','excludeTopFloor','excludeGroundFloorAndBelow','airConditioning','privateGarden'];
 async function verify(fixture) {
   const [seller,buyer] = await Promise.all([call('/me/entities',{token:fixture.seller}),call('/me/entities',{token:fixture.buyer})]);
   const property = seller.properties.find(x=>x.id === fixture.propertyId);
@@ -31,9 +31,9 @@ async function verify(fixture) {
   assert.equal(property.insulated,false); assert.equal(property.solarPanels,false); assert.equal(property.airConditioning,true);
   assert.equal(property.floor,12, 'An existing floor above 11 must retain its actual value');
   assert.equal(property.floorIsUpperRange,false,'A legacy exact floor must not become an imprecise range');
-  assert.equal(property.buildingFloors,14);assert.equal(property.privateGarden,true);assert.equal(property.sharedGarden,null, 'The removed shared-garden option stays neutral');
+  assert.equal(property.buildingFloors,14);assert.equal(property.privateGarden,true);assert.equal(Object.hasOwn(property,'sharedGarden'),false,'The removed garden field must be absent');
   for(const field of ['excludeTopFloor','excludeGroundFloorAndBelow','airConditioning','privateGarden'])assert.equal(search[field],true,field+' must survive a restart');
-  assert.equal(search.sharedGarden,false, 'An old shared-garden request cannot remain a hidden criterion');
+  assert.equal(Object.hasOwn(search,'sharedGarden'),false,'The removed garden criterion must be absent');
   assert.equal(search.minRooms,2.5,'Half-room bounds must retain their exact value after a restart');
   await verifyFormRefinementPersistence(fixture.refinements,seller,buyer,call);
 }
@@ -50,7 +50,7 @@ if (process.argv[3] === '--verify') {
   const property=await call('/properties',{token:seller,method:'POST',body:propertyBody,status:201});
   const search=await call('/searches',{token:buyer,method:'POST',body:searchBody,status:201});
   assert.deepEqual(search.floors,[8],'A legacy upper-floor selection must normalize to the current eighth-or-above bucket');
-  assert.equal(property.sharedGarden,null);assert.equal(search.sharedGarden,false,'Legacy clients may send the removed field without restricting the search');
+  assert.equal(Object.hasOwn(property,'sharedGarden'),false);assert.equal(Object.hasOwn(search,'sharedGarden'),false,'Legacy input must never recreate the removed criterion');
   const excluded=[];
   for(const change of [{condition:'Felújítandó'},{building:'Vályog'},{constructionAge:'Több mint 50 éves'},{view:'Udvari'},{ceilingHeight:'3 m alatti'},{floor:3},{buildingFloors:12},{buildingFloors:null},{airConditioning:false},{privateGarden:false}]) {
     excluded.push(await call('/properties',{token:seller,method:'POST',body:{...propertyBody,...change},status:201}));
@@ -86,7 +86,7 @@ if (process.argv[3] === '--verify') {
   const blank={...baseProperty,floor:null,buildingFloors:null,condition:null,building:null,constructionAge:null,view:null,ceilingHeight:null,heatingType:null,insulated:null,energyRating:null,airConditioning:null,privateGarden:null,sharedGarden:null,solarPanels:null,parkingType:null};
   const reset=await call('/properties/'+property.id,{token:seller,method:'PUT',body:blank});
   for(const field of ['condition','building','constructionAge','view','ceilingHeight','heatingType','energyRating','parkingType'])assert.equal(reset[field],'');
-  for(const field of ['floor','buildingFloors','insulated','airConditioning','privateGarden','sharedGarden','solarPanels'])assert.equal(reset[field],null);
+  for(const field of ['floor','buildingFloors','insulated','airConditioning','privateGarden','solarPanels'])assert.equal(reset[field],null);
   const restored=await call('/properties/'+property.id,{token:seller,method:'PUT',body:propertyBody});
   const refinements=await checkFormRefinements({call,buyer,seller,baseProperty});
   await call('/me/active',{token:buyer,method:'PUT',body:{kind:'search',id:search.id}});

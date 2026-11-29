@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 
-// CI removes account/report, location, optional-attribute and seller-detail schema to simulate the initial release, then starts the API.
+// CI downgrades business fields and converts Position into the previous scalar coordinates, then starts the API.
 // This probe verifies that additive startup upgrades preserve real, related rows.
 const base=(process.argv[2]||'http://localhost:5080').replace(/\/$/,'')+'/api';
 const fixture=JSON.parse(await readFile(resolve(process.env.OTTHONRA_UPGRADE_FIXTURE||'.local/schema-upgrade-fixture.json'),'utf8'));
@@ -27,6 +27,7 @@ assert.equal(seller.credits,fixture.expectedCredits);
 assert.deepEqual(ledger,fixture.sellerLedger);
 assert.deepEqual(sellerEntities.properties.map(item=>item.id).sort(),fixture.propertyIds);
 assert.deepEqual(buyerEntities.searchRequests.map(item=>item.id).sort(),fixture.searchIds);
+for(const current of buyerEntities.searchRequests)assert.deepEqual(current.locationIds,fixture.searchLocations[current.id],'Legacy JSON must migrate every selection and its user-defined order into the normalized relation');
 const property=sellerEntities.properties.find(item=>item.id===fixture.propertyId);
 assert.ok(property);assert.equal(property.ownerAccountType,'private');assert.equal(property.city,'Budapest');assert.equal(property.district,'XIII.');
 assert.equal(property.locationId,'district:Budapest:13');assert.equal(property.location.id,'district:Budapest:13');
@@ -38,15 +39,19 @@ const publicDetail=await get('/public/listings/property/'+publicKey);
 assert.equal(publicDetail.sourceKey,publicKey,'A repeated schema upgrade must backfill the existing stable public URL');
 assert.equal(publicDetail.listing.address,'');assert.equal(publicDetail.listing.street,'');assert.equal(publicDetail.listing.houseNumber,'');
 assert.equal(Object.hasOwn(publicDetail.listing,'addressDetails'),false);
-assert.equal(property.addressDetails.latitude,null);assert.equal(property.addressDetails.longitude,null);
-assert.equal(property.addressDetails.geocodingStatus,'missing','An additive upgrade must leave legacy coordinates unknown until the owner saves an exact address');
-assert.deepEqual(property.neighborhoodIds,[],'An old unlocated property must never acquire invented quarter membership');
+for(const current of sellerEntities.properties){
+ const original=fixture.propertyLocations[current.id];assert.ok(original,'The upgrade must retain every recorded property');
+ assert.ok(Math.abs(current.addressDetails.latitude-original.latitude)<1e-10,'Migrating scalar latitude into the spatial point must retain the correct axis');
+ assert.ok(Math.abs(current.addressDetails.longitude-original.longitude)<1e-10,'Migrating scalar longitude into the spatial point must retain the correct axis');
+ assert.equal(current.addressDetails.geocodingStatus,'located');
+ assert.deepEqual([...current.neighborhoodIds].sort(),[...original.neighborhoodIds].sort(),'Membership must be reconstructed from the unchanged point and canonical boundaries');
+}
 for(const field of ['constructionAge','view','ceilingHeight','heatingType','energyRating','parkingType'])assert.equal(property[field],'',`Old property must have unset ${field}`);
 for(const field of ['insulated','airConditioning','solarPanels'])assert.equal(property[field],null,`Old property must retain unknown ${field}`);
 assert.equal(property.rooms,3,'The original weighted room total must survive the schema upgrade');
 assert.equal(property.wholeRooms,3,'A legacy three-room property derives three whole rooms');
 assert.equal(property.halfRooms,0,'A legacy integer room total derives no half rooms');
-assert.equal(property.secondaryHeatingType,'','Existing properties have no secondary heating restriction/data');
+assert.equal(Object.hasOwn(property,'secondaryHeatingType'),false,'Retired heating metadata must not return in the upgraded schema');
 for(const oldProperty of sellerEntities.properties) {
  assert.equal(oldProperty.ownerAccountType,'private');
  const halfSteps=oldProperty.rooms*2;
@@ -57,7 +62,7 @@ for(const oldProperty of sellerEntities.properties) {
   assert.equal(oldProperty.wholeRooms,null,'An older arbitrary decimal room total must not be silently rounded');
   assert.equal(oldProperty.halfRooms,null,'An older arbitrary decimal room total has no inferred half-room breakdown');
  }
- assert.equal(oldProperty.secondaryHeatingType,'');
+ assert.equal(Object.hasOwn(oldProperty,'secondaryHeatingType'),false);assert.equal(Object.hasOwn(oldProperty,'sharedGarden'),false);
  const legacyParking=typeof oldProperty.parkingType==='string'?oldProperty.parkingType.trim():'';
  assert.deepEqual(oldProperty.parkingTypes,legacyParking?[legacyParking]:[],'Legacy parking text remains one selection, or no selection when unset');
 }
@@ -77,10 +82,10 @@ assert.ok(match);assert.equal(match.property.ownerAccountType,'private');assert.
 assert.equal(match.property.address,'','The upgraded legacy row defaults to a hidden address, including historical matches');assert.equal(match.contact.id,fixture.sellerId);
 assert.equal(match.property.addressDetails,null,'A historical buyer match must retain owner-only coordinate privacy');
 assert.equal(match.property.wholeRooms,3);assert.equal(match.property.halfRooms,0);
-assert.equal(match.property.secondaryHeatingType,'');assert.deepEqual(match.property.parkingTypes,[]);
+assert.equal(Object.hasOwn(match.property,'secondaryHeatingType'),false);assert.deepEqual(match.property.parkingTypes,[]);
 assert.deepEqual(match.searchRequest.heatingTypes,[],'Historical matches must retain an unfiltered primary-heating selection');
 assert.equal(match.messages.length,fixture.messageCount);
 assert.ok(match.messages.some(item=>item.id===fixture.messageId&&item.text===fixture.messageText));
 assert.ok(sellerMatches.some(item=>item.id===fixture.matchId&&item.messages.length===fixture.messageCount));
 assert.equal(ledger.filter(item=>item.amount<0).length,1);
-console.log('Schema upgrade preservation passed: private account defaults, owner labels, empty report receipts, original users, entities, Budapest XIII location, optional bounds, weighted rooms with derived whole/half breakdown, parking compatibility, empty secondary/search heating, credits, match, and message survived.');
+console.log('Schema upgrade preservation passed: private account defaults, owner labels, empty report receipts, original users, entities, Budapest XIII location, optional bounds, weighted rooms with derived whole/half breakdown, parking compatibility, retired-field removal, scalar-to-spatial coordinates, empty search heating, credits, match, and message survived.');

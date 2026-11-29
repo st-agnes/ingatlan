@@ -28,7 +28,7 @@ const has=(page,property)=>page.items.some(item=>item.propertyId===property.id);
 function privateProperty(property){
  assert.equal(property.addressDetails??null,null);
  const serialized=JSON.stringify(property);
- for(const key of ['streetId','postalCode','latitude','longitude','provider','geocodedAt','geocodingPlaceId','geocodingAddressKey']){
+ for(const key of ['streetId','postalCode','latitude','longitude','position','coordinates','provider','geocodedAt','geocodingPlaceId','geocodingAddressKey']){
   assert.equal(serialized.includes('"'+key+'"'),false,`${key} is owner-only`);
  }
  if(property.hideStreet){assert.equal(property.address,'');assert.equal(property.street,'');assert.equal(property.houseNumber,'');}

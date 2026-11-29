@@ -152,15 +152,18 @@ public class SellerFormTests
     {
         var property = new Property();
         Rules.Apply(property, Input() with { HeatingType = "gazkazan", SecondaryHeatingType = "Kandalló" });
-        Assert.Equal("Gázkazán / cirkó", property.HeatingType); Assert.Equal("Kandalló", property.SecondaryHeatingType);
+        Assert.Equal("Gázkazán / cirkó", property.HeatingType);
+        Assert.DoesNotContain(JsonSerializer.SerializeToElement(Dto.Property(property)).EnumerateObject(),
+            field => field.Name.Equals("secondaryHeatingType", StringComparison.OrdinalIgnoreCase));
         Rules.Apply(property, Input() with { HeatingType = "Nincs fűtés" });
-        Assert.Equal("Nincs fűtés", property.HeatingType); Assert.Equal("Kandalló", property.SecondaryHeatingType);
+        Assert.Equal("Nincs fűtés", property.HeatingType);
         property.HeatingType = "Hőszivattyú és padlófűtés";
         Rules.Apply(property, Input() with { HeatingType = property.HeatingType });
         Assert.Equal("Hőszivattyú és padlófűtés", property.HeatingType);
         Assert.Throws<ApiException>(() => Rules.Apply(new Property(), Input() with { HeatingType = property.HeatingType }));
         Assert.Throws<ApiException>(() => Rules.Apply(property, Input() with { HeatingType = "Másik régi fűtés" }));
-        Assert.Throws<ApiException>(() => Rules.Apply(property, Input() with { SecondaryHeatingType = "Hőszivattyú és padlófűtés" }));
+        Rules.Apply(property, Input() with { SecondaryHeatingType = "Hőszivattyú és padlófűtés" });
+        Assert.Equal("", property.HeatingType); // Retired input is ignored; no retired state is persisted.
     }
 
     [Fact]
@@ -246,7 +249,7 @@ public class SellerFormTests
         Assert.True(property.FindProperty(nameof(Property.HalfRooms))!.IsNullable);
         Assert.True(property.FindProperty(nameof(Property.ParkingTypesJson))!.IsNullable);
         Assert.Equal("longtext", property.FindProperty(nameof(Property.ParkingTypesJson))!.GetColumnType());
-        Assert.False(property.FindProperty(nameof(Property.SecondaryHeatingType))!.IsNullable);
+        Assert.Null(property.FindProperty("SecondaryHeatingType"));
         var heating = db.Model.FindEntityType(typeof(SearchRequest))!.FindProperty(nameof(SearchRequest.HeatingTypesJson))!;
         Assert.True(heating.IsNullable); Assert.Equal("longtext", heating.GetColumnType());
         Assert.Equal("20261106-seller-form-details", SchemaUpgrade.SellerFormDetailsVersion);

@@ -78,12 +78,12 @@ public sealed class NeighborhoodMatchingTests
     }
 
     [Fact]
-    public void LegacyNullMembershipRemainsReadableWithoutInventingCoordinatesOrNeighborhoods()
+    public void TransientUnlocatedPropertyDoesNotInventCoordinatesOrNeighborhoodsButCannotPersistWithoutAPoint()
     {
         using var db = Context();
-        var membership = db.Model.FindEntityType(typeof(Property))!.FindProperty(nameof(Property.NeighborhoodIdsJson))!;
-        Assert.True(membership.IsNullable);
-        Assert.Equal("longtext", membership.GetColumnType());
+        var model = db.Model.FindEntityType(typeof(Property))!;
+        Assert.Null(model.FindProperty(nameof(Property.NeighborhoodIdsJson)));
+        Assert.False(model.FindProperty("Position")!.IsNullable);
 
         var property = Home();
         property.NeighborhoodIdsJson = null;

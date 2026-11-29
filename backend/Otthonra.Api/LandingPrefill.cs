@@ -8,12 +8,12 @@ public sealed record LandingSearchPrefill(Location[] Locations, string Type, dec
     decimal? MinArea, decimal? MaxArea, decimal? MinRooms, decimal? MaxRooms, string[] Conditions,
     string[] Buildings, string[] ConstructionAges, string[] Views, string CeilingHeight, decimal[] Floors,
     string[] HeatingTypes, bool Balcony, bool Elevator, bool ExcludeTopFloor = false,
-    bool ExcludeGroundFloorAndBelow = false, bool AirConditioning = false, bool PrivateGarden = false, bool SharedGarden = false,
+    bool ExcludeGroundFloorAndBelow = false, bool AirConditioning = false, bool PrivateGarden = false,
     string AtticPreference = "", string MinEnergyRating = "");
 public sealed record LandingPropertyPrefill(Location[] Locations, string Type, decimal Price, decimal Area, decimal Rooms,
     int? WholeRooms, int? HalfRooms, decimal? LotArea, string Condition, string Building, string ConstructionAge,
     string View, string CeilingHeight, decimal? Floor, string HeatingType, bool? Balcony, bool Elevator,
-    int? BuildingFloors = null, bool? AirConditioning = null, bool? PrivateGarden = null, bool? SharedGarden = null, bool FloorIsUpperRange = false,
+    int? BuildingFloors = null, bool? AirConditioning = null, bool? PrivateGarden = null, bool FloorIsUpperRange = false,
     bool? IsAttic = null, string EnergyRating = "", string EnergyRatingScheme = "");
 
 internal static class LandingPrefill
@@ -68,7 +68,7 @@ internal static class LandingPrefill
             house ? [] : Floors(search.FloorsJson), Choices(search.HeatingTypesJson, PropertyAttributes.HeatingTypes),
             !house && search.Balcony, !house && search.Elevator, !house && search.ExcludeTopFloor,
             !house && search.ExcludeGroundFloorAndBelow, search.AirConditioning,
-            type == "Lakás" && search.PrivateGarden, false,
+            type == "Lakás" && search.PrivateGarden,
             house || search.AtticPreference is not ("only" or "exclude") ? "" : search.AtticPreference,
             PropertyAttributes.EnergyRatings.Contains(search.MinEnergyRating) ? search.MinEnergyRating : "");
     }
@@ -87,7 +87,7 @@ internal static class LandingPrefill
             !house && PropertyAttributes.KnownFloor(property.Floor) ? property.Floor : null,
             Choice(PropertyAttributes.NormalizeHeating(property.HeatingType), PropertyAttributes.HeatingTypes), house ? null : property.Balcony, !house && property.Elevator,
             !house && property.BuildingFloors is >= 0 and <= 200 ? property.BuildingFloors : null,
-            property.AirConditioning, type == "Lakás" ? property.PrivateGarden : null, null, !house && property.FloorIsUpperRange && property.Floor == 9m,
+            property.AirConditioning, type == "Lakás" ? property.PrivateGarden : null, !house && property.FloorIsUpperRange && property.Floor == 9m,
             house ? null : property.IsAttic, property.EnergyRatingScheme == "2023" && PropertyAttributes.EnergyRatings.Contains(property.EnergyRating) ? property.EnergyRating : "",
             property.EnergyRatingScheme == "2023" && PropertyAttributes.EnergyRatings.Contains(property.EnergyRating) ? "2023" : "");
     }

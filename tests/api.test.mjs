@@ -373,7 +373,7 @@ test('new seller details use typed arrays and explicit room composition througho
  assert.deepEqual([body.wholeRooms,body.halfRooms,body.rooms],[2,3,3.5]);
  assert.deepEqual([saved.wholeRooms,saved.halfRooms,saved.rooms],[2,3,3.5]);
  assert.deepEqual(body.parkingTypes,['Garázs','Udvari beálló']);assert.deepEqual(saved.parkingTypes,body.parkingTypes);
- assert.equal(saved.secondaryHeatingType,'Kandalló');
+ for(const value of [body,saved])for(const field of ['secondaryHeatingType','sharedGarden'])assert.equal(Object.hasOwn(value,field),false,field);
  const legacy=await adapter().saveEntity('property',{...exactAddress,title:'Régi API adat',locationId:'city:Debrecen',price:55,area:50,rooms:3.2});
  const legacyBody=JSON.parse(calls[1].body);
  assert.deepEqual([legacyBody.rooms,legacyBody.wholeRooms,legacyBody.halfRooms],[3.2,null,null]);
@@ -390,7 +390,7 @@ test('legacy-only API updates leave explicit composition to the server and allow
 
 test('invalid counts, negative numeric values and newly introduced heating or parking choices do not reach the API',async()=>{
  const calls=routes({}),api=adapter(),base={title:'Érvényes lakás',locationId:'city:Debrecen',price:55,area:50,wholeRooms:2,halfRooms:1};
- for(const changes of [{price:-1},{area:-1},{wholeRooms:-1},{halfRooms:-1},{halfRooms:1.5},{wholeRooms:0,halfRooms:0},{rooms:4},{rooms:-1},{heatingType:'Új egyedi fűtés'},{secondaryHeatingType:'Új egyedi fűtés'},{parkingTypes:['Ismeretlen']},{parkingTypes:['Garázs',null]}])await assert.rejects(api.saveEntity('property',{...exactAddress,...base,...changes}));
+ for(const changes of [{price:-1},{area:-1},{wholeRooms:-1},{halfRooms:-1},{halfRooms:1.5},{wholeRooms:0,halfRooms:0},{rooms:4},{rooms:-1},{heatingType:'Új egyedi fűtés'},{parkingTypes:['Ismeretlen']},{parkingTypes:['Garázs',null]}])await assert.rejects(api.saveEntity('property',{...exactAddress,...base,...changes}));
  for(const key of ['minPrice','maxPrice','minArea','maxArea','minRooms','maxRooms'])await assert.rejects(api.saveEntity('search',{title:'Hibás keresés',locationIds:['city:Debrecen'],[key]:-1}));
  await assert.rejects(api.saveEntity('search',{title:'Hibás fűtés',locationIds:['city:Debrecen'],heatingTypes:['Ismeretlen']}));
  assert.equal(calls.length,0);
@@ -800,8 +800,8 @@ test('apartment height and private garden round-trip while the retired shared ga
  const calls=routes({'/api/properties':options=>response({id:ids.property,...JSON.parse(options.body)},201)});
  const input={...exactAddress,title:'Kerti lakás',city:'Debrecen',type:'Lakás',price:60,area:60,rooms:3,floor:'0',buildingFloors:'0',privateGarden:'false',sharedGarden:'true',airConditioning:false,isTopFloor:true};
  const saved=await adapter().saveEntity('property',input),body=JSON.parse(calls[0].body);
- assert.deepEqual([body.floor,body.buildingFloors,body.privateGarden,body.sharedGarden,body.airConditioning],[0,0,false,null,false]);
- assert.deepEqual([saved.floor,saved.buildingFloors,saved.privateGarden,saved.sharedGarden],[0,0,false,null]);
+ assert.deepEqual([body.floor,body.buildingFloors,body.privateGarden,body.sharedGarden,body.airConditioning],[0,0,false,undefined,false]);
+ assert.deepEqual([saved.floor,saved.buildingFloors,saved.privateGarden,saved.sharedGarden],[0,0,false,undefined]);
  assert.equal('isTopFloor' in body,false);
  await assert.rejects(adapter().saveEntity('property',{...input,floor:2,buildingFloors:1}),/magasabb/);
  await assert.rejects(adapter().saveEntity('property',{...input,buildingFloors:true}),/épület/);
@@ -812,25 +812,25 @@ test('new search requirements serialize as opt-in booleans and old responses kee
  const calls=routes({'/api/searches':options=>response({id:ids.search,...JSON.parse(options.body)},201)});
  const saved=await adapter().saveEntity('search',{title:'Emeleti kerti lakás',city:'Debrecen',type:'Lakás',excludeTopFloor:true,excludeGroundFloorAndBelow:'false',airConditioning:'true',privateGarden:true,sharedGarden:false});
  const body=JSON.parse(calls[0].body);
- assert.deepEqual([body.excludeTopFloor,body.excludeGroundFloorAndBelow,body.airConditioning,body.privateGarden,body.sharedGarden],[true,false,true,true,false]);
- assert.deepEqual([saved.excludeTopFloor,saved.excludeGroundFloorAndBelow,saved.airConditioning,saved.privateGarden,saved.sharedGarden],[true,false,true,true,false]);
+ assert.deepEqual([body.excludeTopFloor,body.excludeGroundFloorAndBelow,body.airConditioning,body.privateGarden,body.sharedGarden],[true,false,true,true,undefined]);
+ assert.deepEqual([saved.excludeTopFloor,saved.excludeGroundFloorAndBelow,saved.airConditioning,saved.privateGarden,saved.sharedGarden],[true,false,true,true,undefined]);
  const calls2=routes(accountRoutes());const old=(await adapter().getState()).searches[0];
- assert.ok(calls2.length);for(const key of ['excludeTopFloor','excludeGroundFloorAndBelow','airConditioning','privateGarden','sharedGarden'])assert.equal(old[key],false,key);
+ assert.ok(calls2.length);for(const key of ['excludeTopFloor','excludeGroundFloorAndBelow','airConditioning','privateGarden'])assert.equal(old[key],false,key);assert.equal(Object.hasOwn(old,'sharedGarden'),false);
 });
 
 test('house saves clear building height and apartment gardens while retaining an all-type aircon requirement',async()=>{
  const calls=routes({'/api/properties':options=>response({id:ids.property,...JSON.parse(options.body)},201),'/api/searches':options=>response({id:ids.search,...JSON.parse(options.body)},201)});
  await adapter().saveEntity('property',{...exactAddress,title:'Kertes ház',city:'Debrecen',type:'Ház',price:60,area:80,rooms:3,lotArea:400,floor:5,buildingFloors:2,privateGarden:true,sharedGarden:true,airConditioning:true});
- const p=JSON.parse(calls[0].body);assert.deepEqual([p.floor,p.buildingFloors,p.privateGarden,p.sharedGarden,p.airConditioning],[null,null,null,null,true]);
+ const p=JSON.parse(calls[0].body);assert.deepEqual([p.floor,p.buildingFloors,p.privateGarden,p.sharedGarden,p.airConditioning],[null,null,null,undefined,true]);
  await adapter().saveEntity('search',{title:'Ház',city:'Debrecen',type:'Ház',excludeTopFloor:true,excludeGroundFloorAndBelow:true,airConditioning:true,privateGarden:true,sharedGarden:true});
- const q=JSON.parse(calls[1].body);assert.deepEqual([q.excludeTopFloor,q.excludeGroundFloorAndBelow,q.airConditioning,q.privateGarden,q.sharedGarden],[false,false,true,false,false]);
+ const q=JSON.parse(calls[1].body);assert.deepEqual([q.excludeTopFloor,q.excludeGroundFloorAndBelow,q.airConditioning,q.privateGarden,q.sharedGarden],[false,false,true,false,undefined]);
 });
 
 test('new public match detail keys preserve server facts and discard unrelated or private metadata',async()=>{
  const keys=['excludeTopFloor','excludeGroundFloorAndBelow','airConditioning','privateGarden','sharedGarden'];
  routes({'/api/feed':{items:[{property:{...property,buildingFloors:3,privateGarden:false,sharedGarden:true},searchRequest:search,matchDetails:[...keys.map(key=>({key,label:key,expected:'Van',actual:'Nincs',matches:false})),{key:'addressDetails',label:'private',expected:'private',actual:'private',matches:false}]}]}});
  const api=adapter();api.active={kind:'search',id:ids.search};const feed=await api.feed();
- assert.deepEqual(feed[0].matchDetails.map(x=>x.key),keys.filter(key=>key!=='sharedGarden'));assert.equal(feed[0].privateGarden,false);assert.equal(feed[0].sharedGarden,null);assert.equal(feed[0].buildingFloors,3);
+ assert.deepEqual(feed[0].matchDetails.map(x=>x.key),keys.filter(key=>key!=='sharedGarden'));assert.equal(feed[0].privateGarden,false);assert.equal(Object.hasOwn(feed[0],'sharedGarden'),false);assert.equal(feed[0].buildingFloors,3);
 });
 
 
@@ -839,13 +839,13 @@ test('old keyed creation payloads preserve retired garden bytes while returned f
  const creationRequestId='1252f520-aefe-4a9c-b1b6-932ef64fe38a';
  const p={...exactAddress,title:'Korábbi lezárt kerti lakás',city:'Debrecen',type:'Lakás',price:60,area:60,rooms:3,sharedGarden:'true'};
  const saved=await adapter().saveEntity('property',p,undefined,{creationRequestId});
- assert.equal(JSON.parse(calls[0].body).sharedGarden,true,'The original keyed request must retain its hashed boolean');assert.equal(saved.sharedGarden,null);
+ assert.equal(JSON.parse(calls[0].body).sharedGarden,true,'The original keyed request must retain its hashed boolean');assert.equal(Object.hasOwn(saved,'sharedGarden'),false);
  const q={title:'Korábbi lezárt keresés',city:'Debrecen',type:'Lakás',sharedGarden:true};
  const search=await adapter().saveEntity('search',q,undefined,{creationRequestId});
- assert.equal(JSON.parse(calls[1].body).sharedGarden,true);assert.equal(search.sharedGarden,false);
+ assert.equal(JSON.parse(calls[1].body).sharedGarden,true);assert.equal(Object.hasOwn(search,'sharedGarden'),false);
  await adapter().saveEntity('search',{...q,type:'Ház'},undefined,{creationRequestId});assert.equal(JSON.parse(calls[2].body).sharedGarden,false,'The old house serialization also ignored shared garden');
- await adapter().saveEntity('property',p);assert.equal(JSON.parse(calls[3].body).sharedGarden,null,'Ordinary creates have no retired preference');
- await adapter().saveEntity('search',q);assert.equal(JSON.parse(calls[4].body).sharedGarden,false);
+ await adapter().saveEntity('property',p);assert.equal(Object.hasOwn(JSON.parse(calls[3].body),'sharedGarden'),false,'Ordinary creates have no retired preference');
+ await adapter().saveEntity('search',q);assert.equal(Object.hasOwn(JSON.parse(calls[4].body),'sharedGarden'),false);
 });
 
 

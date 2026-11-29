@@ -124,7 +124,6 @@ function artifacts(){
   +"(SELECT GROUP_CONCAT(CONCAT(RevisionId,':',Version,':',AppliedAt) ORDER BY RevisionId) FROM __OtthonraTestSeeds),"
   +"(SELECT CONCAT(SourceSha256,':',FeatureCount,':',ImportedAt) FROM __OtthonraNeighborhoodDataset WHERE Id=1),"
   +"(SELECT CONCAT(SourceSha256,':',ReclassifiedAt) FROM __OtthonraNeighborhoodMembership WHERE Id=1),"
-  +"(SELECT CONCAT(DatasetVersion,':',StreetCount,':',ImportedAt) FROM __OtthonraStreetDataset WHERE Id=1),"
   +"(SELECT CONCAT(DatasetVersion,':',ReclassifiedAt) FROM __OtthonraStreetAssociation WHERE Id=1),"
   +"(SELECT CONCAT(Version,':',AreaCount,':',MemberCount,':',ImportedAt,':',PointsVersion) FROM __OtthonraMatchingGeography WHERE Id=1),"
   +"(SELECT GROUP_CONCAT(CONCAT(Version,':',AppliedAt) ORDER BY Version) FROM __OtthonraNotificationBackfills)");

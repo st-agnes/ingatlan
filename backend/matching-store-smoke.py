@@ -84,10 +84,10 @@ def expected_ids(search):
     try:
         explicit = strings(search['locationIdsJson'])
         if explicit:
-            if len(explicit) > 50 or any(item not in KNOWN_IDS for item in explicit):
+            if len(explicit) > 200 or any(item not in KNOWN_IDS for item in explicit):
                 return ['@invalid']
             result = sorted(set(explicit))
-            return result if 0 < len(result) <= 50 else ['@invalid']
+            return result if 0 < len(result) <= 200 else ['@invalid']
         districts = strings(search['districtsJson'])
         city = normalize(search['city'])
         direct = DISTRICTS.get(city)
@@ -108,7 +108,7 @@ def expected_ids(search):
         if any(number is None for number in numbers):
             return ['@invalid']
         result = sorted({'district:Budapest:' + str(number) for number in numbers})
-        return result if 0 < len(result) <= 50 else ['@invalid']
+        return result if 0 < len(result) <= 200 else ['@invalid']
     except (ValueError, TypeError):
         return ['@invalid']
 
@@ -131,7 +131,7 @@ def verify_legacy_identity_resolution():
     assert legacy('Budapest', ['V.', 'IX.']) == ['district:Budapest:5', 'district:Budapest:9']
     explicit = {'city': 'Komló', 'districtsJson': '[]', 'locationIdsJson': json.dumps(['city:Komló', 'city:Kömlő'])}
     assert expected_ids(explicit) == ['city:Komló', 'city:Kömlő']
-    explicit['locationIdsJson'] = json.dumps(['city:Komló'] * 51)
+    explicit['locationIdsJson'] = json.dumps(['city:Komló'] * 201)
     assert expected_ids(explicit) == ['@invalid'], 'The raw selection cap applies before duplicate removal.'
 
 
@@ -181,9 +181,17 @@ def main():
           (SELECT COUNT(*) FROM SearchLocations l LEFT JOIN SearchRequests s
              ON s.Id=l.SearchRequestId WHERE s.Id IS NULL),
           (SELECT COUNT(*) FROM (SELECT SearchRequestId FROM SearchLocations
-             GROUP BY SearchRequestId HAVING COUNT(*)>50) excessive)
+             GROUP BY SearchRequestId HAVING COUNT(*)>200) excessive)
         """)
     assert invalid_counts == '0\t0\t0', 'Missing, orphaned or excessively expanded location links.'
+    assert query(container_id, """
+        SELECT COUNT(*) FROM (
+          SELECT SearchRequestId FROM SearchLocations GROUP BY SearchRequestId
+          HAVING MIN(SortOrder)<>0 OR MAX(SortOrder)<>COUNT(*)-1
+            OR COUNT(DISTINCT SortOrder)<>COUNT(*)
+        ) invalid_order
+        """) == '0', 'Normalized selections must preserve a unique, dense user-defined order.'
+
 
     geography_counts = query(container_id, """
         SELECT
@@ -207,29 +215,36 @@ def main():
     spatial_indexes = query(container_id, """
         SELECT TABLE_NAME,INDEX_NAME,INDEX_TYPE FROM information_schema.STATISTICS
         WHERE TABLE_SCHEMA=DATABASE() AND (
-          TABLE_NAME='MatchingPropertyPoints' AND INDEX_NAME='SX_MatchingPropertyPoints_Position'
+          TABLE_NAME='Properties' AND INDEX_NAME='SX_Properties_Position'
           OR TABLE_NAME='MatchingLocationAreas' AND INDEX_NAME='SX_MatchingLocationAreas_Boundary')
         ORDER BY TABLE_NAME
         """)
     assert spatial_indexes.splitlines() == [
         'MatchingLocationAreas\tSX_MatchingLocationAreas_Boundary\tSPATIAL',
-        'MatchingPropertyPoints\tSX_MatchingPropertyPoints_Position\tSPATIAL'
+        'Properties\tSX_Properties_Position\tSPATIAL'
     ], 'Distance matching must retain both property-point and original-boundary spatial indexes.'
-    point_consistency = query(container_id, """
-        SELECT
-          (SELECT COUNT(*) FROM Properties p LEFT JOIN MatchingPropertyPoints g ON g.PropertyId=p.Id
-           WHERE p.Latitude IS NOT NULL AND p.Longitude IS NOT NULL AND g.PropertyId IS NULL),
-          (SELECT COUNT(*) FROM MatchingPropertyPoints g LEFT JOIN Properties p ON p.Id=g.PropertyId
-           WHERE p.Id IS NULL OR p.Latitude IS NULL OR p.Longitude IS NULL
-             OR ST_SRID(g.Position)<>4326
-             OR ABS(ST_Longitude(g.Position)-p.Longitude)>0.0000000001
-             OR ABS(ST_Latitude(g.Position)-p.Latitude)>0.0000000001),
-          (SELECT COUNT(*) FROM information_schema.KEY_COLUMN_USAGE
-           WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='MatchingPropertyPoints'
-             AND COLUMN_NAME='PropertyId' AND REFERENCED_TABLE_NAME='Properties')
+    position_column = query(container_id, """
+        SELECT DATA_TYPE,IS_NULLABLE,SRS_ID FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND COLUMN_NAME='Position'
         """)
-    assert point_consistency == '0\t0\t1', \
-        'Spatial property points must stay synchronized with authoritative saved coordinates and retain their parent foreign key.'
+    assert position_column == 'point\tNO\t4326', \
+        'Every property must hold its one required SRID4326 spatial point directly.'
+    assert query(container_id, """
+        SELECT COUNT(*) FROM Properties WHERE Position IS NULL OR ST_SRID(Position)<>4326
+          OR ST_GeometryType(Position)<>'POINT' OR NOT ST_IsValid(Position)
+          OR ST_Latitude(Position) NOT BETWEEN -90 AND 90
+          OR ST_Longitude(Position) NOT BETWEEN -180 AND 180
+        """) == '0', 'A property has an absent or invalid persisted spatial point.'
+    assert query(container_id, """
+        SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
+          AND TABLE_NAME IN ('MatchingPropertyPoints','NeighborhoodSearchAreas','StreetCatalog','__OtthonraStreetDataset')
+        """) == '0', 'The consolidated schema must not retain duplicate point, boundary or postal tables.'
+    assert query(container_id, """
+        SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
+          AND ((TABLE_NAME='Properties' AND COLUMN_NAME IN
+            ('Latitude','Longitude','NeighborhoodIdsJson','SecondaryHeatingType','SharedGarden'))
+            OR (TABLE_NAME='SearchRequests' AND COLUMN_NAME IN ('LocationIdsJson','SharedGarden')))
+        """) == '0', 'Coordinates, location memberships and retired fields must have one persisted representation.'
     # Exercise the actual MySQL 8.0/8.4 geographic point-to-polygon operation.
     # The outside point is close to the eastern edge, far from the center.
     boundary_distance = query(container_id, """
@@ -242,10 +257,7 @@ def main():
     inside, outside = map(float, boundary_distance.split('\t'))
     assert inside == 0 and 7000 < outside < 8000, \
         'Geographic matching must use distance to the selected area, zero inside and about7.5km outside this edge.'
-    searches = query(container_id, """
-        SELECT JSON_OBJECT('id',Id,'city',City,'districtsJson',DistrictsJson,'locationIdsJson',LocationIdsJson)
-        FROM SearchRequests ORDER BY Id
-        """)
+    searches = query(container_id, 'SELECT Id FROM SearchRequests ORDER BY Id').splitlines()
     links = query(container_id, """
         SELECT JSON_OBJECT('searchId',SearchRequestId,'locationId',LocationId)
         FROM SearchLocations ORDER BY SearchRequestId,LocationId
@@ -254,12 +266,13 @@ def main():
     for row in links.splitlines():
         value = json.loads(row)
         actual.setdefault(value['searchId'].lower(), []).append(value['locationId'])
-    checked = 0
-    for row in searches.splitlines():
-        search = json.loads(row)
-        assert sorted(actual.get(search['id'].lower(), [])) == expected_ids(search), \
-            'Indexed locations differ from the canonical persisted selection or legacy fallback.'
-        checked += 1
+    for identifier in searches:
+        selections = actual.get(identifier.lower(), [])
+        assert 0 < len(selections) <= 200 and len(selections) == len(set(selections)), \
+            'A search must persist one unique, bounded location relation per choice.'
+        assert all(choice in KNOWN_IDS for choice in selections) or selections == ['@invalid'], \
+            'A persisted location relationship has no canonical catalogue identity.'
+    checked = len(searches)
 
     # Observe the provider's real optimizer decision. A small fixture may make a
     # table scan cheaper; assert index availability above rather than force a plan.

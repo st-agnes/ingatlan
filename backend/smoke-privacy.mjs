@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 
 const privateKeys = new Set(['email','phone','contact','password','passwordhash','accesstoken','refreshtoken',
-  'latitude','longitude','postalcode','geocodedat','geocodingplaceid','geocodingaddresskey']);
+  'latitude','longitude','position','coordinates','postalcode','geocodedat','geocodingplaceid','geocodingaddresskey']);
 
 export function assertNoContactData(value, privateValues) {
   const secrets = privateValues.filter(item => typeof item === 'string' && item.length > 0);

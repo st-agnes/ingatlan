@@ -41,7 +41,7 @@ public sealed record DatabaseInitializationReceipt(string DeploymentId, string D
 /// <summary>One deployment-time writer; serving replicas only verify a few indexed receipt/metadata rows.</summary>
 public static class DatabaseDeployment
 {
-    public const string ProtocolVersion = "20261129-deployment-initialization-v1";
+    public const string ProtocolVersion = "20261129-deployment-initialization-v2-single-source-locations";
     public const string ReceiptTable = "__OtthonraDeploymentInitializations";
     // Packaging tests keep this tiny serving contract aligned with the embedded fixture header.
     public const string ExpectedTestDataVersion = "20261127-test-fixtures-v12";
@@ -98,7 +98,7 @@ public static class DatabaseDeployment
             {
                 await db.Database.EnsureCreatedAsync(cancellationToken);
                 await MatchingGeography.EnsureSchemaAsync(db, cancellationToken);
-                await SchemaUpgrade.ApplyAsync(db, cancellationToken);
+                await SchemaUpgrade.ApplyAsync(db, cancellationToken, discardUnlocatedProperties: settings.SeedTestFixtures);
                 await NeighborhoodData.InitializeAsync(db, cancellationToken);
                 await MatchingGeography.InitializeAsync(db, cancellationToken);
                 await StreetData.InitializeAsync(db, cancellationToken);
@@ -132,7 +132,7 @@ public static class DatabaseDeployment
                      `SeedTestFixtures`,`SeedDemo`,`TestDataVersion`,`NeighborhoodVersion`,`StreetVersion`,`MatchingVersion`,`MatchingPointsVersion`)
                 SELECT @id,@image,@contract,@requested,UTC_TIMESTAMP(6),@deployment,@fixtures,@demo,@testVersion,
                     n.`SourceSha256`,s.`DatasetVersion`,g.`Version`,g.`PointsVersion`
-                FROM `__OtthonraNeighborhoodDataset` n JOIN `__OtthonraStreetDataset` s ON s.`Id`=1
+                FROM `__OtthonraNeighborhoodDataset` n JOIN `__OtthonraStreetAssociation` s ON s.`Id`=1
                 JOIN `__OtthonraMatchingGeography` g ON g.`Id`=1 WHERE n.`Id`=1
                 """, 30, cancellationToken, ("id", settings.DeploymentId), ("image", settings.DeploymentImage), ("contract", settings.ContractHash),
                 ("requested", settings.RequestedAt.UtcDateTime), ("deployment", settings.DeploymentName), ("fixtures", settings.SeedTestFixtures),
@@ -204,21 +204,19 @@ public static class DatabaseDeployment
             SELECT r.`DeploymentId`,r.`DeploymentImage`,r.`ContractHash`,r.`RequestedAt`,r.`DeploymentName`,
                 r.`SeedTestFixtures`,r.`SeedDemo`,r.`TestDataVersion`,r.`NeighborhoodVersion`,r.`StreetVersion`,r.`MatchingVersion`,r.`MatchingPointsVersion`,
                 (n.`SourceSha256`=r.`NeighborhoodVersion` AND n.`FeatureCount`=@neighborhoodCount
-                    AND m.`SourceSha256`=r.`NeighborhoodVersion` AND s.`DatasetVersion`=r.`StreetVersion` AND s.`StreetCount`=@streetCount
-                    AND a.`DatasetVersion`=r.`StreetVersion` AND g.`Version`=r.`MatchingVersion` AND g.`PointsVersion`=r.`MatchingPointsVersion`
+                    AND m.`SourceSha256`=r.`NeighborhoodVersion` AND a.`DatasetVersion`=r.`StreetVersion` AND a.`PolicyVersion`=@streetPolicy AND g.`Version`=r.`MatchingVersion` AND g.`PointsVersion`=r.`MatchingPointsVersion`
                     AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@schema)) AS `ArtifactsCurrent`
             FROM `__OtthonraDeploymentInitializations` r
             LEFT JOIN `__OtthonraNeighborhoodDataset` n ON n.`Id`=1
             LEFT JOIN `__OtthonraNeighborhoodMembership` m ON m.`Id`=1
-            LEFT JOIN `__OtthonraStreetDataset` s ON s.`Id`=1
             LEFT JOIN `__OtthonraStreetAssociation` a ON a.`Id`=1
             LEFT JOIN `__OtthonraMatchingGeography` g ON g.`Id`=1
             WHERE r.`DeploymentId`=@id
             """;
         command.Parameters.AddWithValue("@id", settings.DeploymentId);
         command.Parameters.AddWithValue("@neighborhoodCount", NeighborhoodCatalog.ExpectedCount);
-        command.Parameters.AddWithValue("@streetCount", StreetCatalog.ExpectedCount);
-        command.Parameters.AddWithValue("@schema", SchemaUpgrade.CanonicalLocationKeysVersion);
+        command.Parameters.AddWithValue("@streetPolicy", StreetData.AssociationPolicy);
+        command.Parameters.AddWithValue("@schema", SchemaUpgrade.SingleSourceLocationsVersion);
         await using var reader = await command.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct)) throw new InvalidOperationException("The requested database deployment has not completed initialization.");
         var receipt = new DatabaseInitializationReceipt(reader.GetString(0), reader.GetString(1), reader.GetString(2),

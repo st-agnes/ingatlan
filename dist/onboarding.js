@@ -239,7 +239,6 @@ export function sanitizeTeaserPrefill(kind,value={}, {pricesInHuf=false}={}) {
     data.energyRatingScheme=data.energyRating&&source.energyRatingScheme==='2023'?'2023':'';
     data.airConditioning=typeof source.airConditioning==='boolean'?source.airConditioning:null;
     data.privateGarden=data.type==='Lakás' && typeof source.privateGarden==='boolean'?source.privateGarden:null;
-    data.sharedGarden=null;
   } else {
     data.atticPreference=data.type!=='Ház'&&['only','exclude'].includes(source.atticPreference)?source.atticPreference:'';
     data.minEnergyRating=energyCode(source.minEnergyRating);
@@ -247,7 +246,6 @@ export function sanitizeTeaserPrefill(kind,value={}, {pricesInHuf=false}={}) {
     data.excludeGroundFloorAndBelow=data.type!=='Ház' && source.excludeGroundFloorAndBelow===true;
     data.airConditioning=source.airConditioning===true;
     data.privateGarden=data.type==='Lakás' && source.privateGarden===true;
-    data.sharedGarden=false;
   }
   if (data.type==='Ház') {data.balcony=false;data.elevator=false;if (kind==='search') data.floors=[];else {data.floor=null;data.floorIsUpperRange=false;data.buildingFloors=null;}}
   return data;
@@ -297,7 +295,6 @@ export function prefillFromTeaser(targetKind,teaser,{locations}={}) {
     data.minEnergyRating=knownEnergyRating(source)>=0?energyCode(source.energyRating):'';
     data.airConditioning=source.airConditioning===true;
     data.privateGarden=data.type==='Lakás' && source.privateGarden===true;
-    data.sharedGarden=false;
   } else {
     if (chosen.length===1 && isPropertyLocation(chosen[0])) {data.locationId=chosen[0].id;data.locations=chosen;}
     for (const [min,max,target] of [['minPrice','maxPrice','price'],['minArea','maxArea','area'],['minRooms','maxRooms','rooms']]) {

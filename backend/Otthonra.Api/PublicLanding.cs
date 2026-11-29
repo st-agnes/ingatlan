@@ -1,7 +1,10 @@
+using System.Data;
+using System.Data.Common;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Otthonra.Api;
 
@@ -168,52 +171,135 @@ public sealed class PublicLandingCache
             previous = cached;
             if (previous is not null && previous.ExpiresAt > DateTime.UtcNow) return previous.Snapshot;
             var snapshot = new PublicLandingSnapshot();
-            // Stream all minimal projections so older counties/categories stay eligible.
-            // The snapshot retains bounded stratified reservoirs, not cached final results;
-            // each public request therefore receives a fresh diversified selection.
-            var searches = from search in db.SearchRequests.AsNoTracking()
-                join owner in db.Users.AsNoTracking() on search.OwnerId equals owner.Id
-                where !search.Archived
-                orderby search.CreatedAt descending, search.Id descending
-                select new { search.Id, search.City, search.DistrictsJson, search.LocationIdsJson, search.Type,
-                    search.MinPrice, MaxPrice = search.PublicMaxPrice ?? search.MaxPrice, search.MinArea, search.MaxArea, search.MinRooms, search.MaxRooms,
-                    search.ConditionsJson, search.BuildingsJson, search.ConstructionAgesJson, search.ViewsJson, search.CeilingHeight,
-                    search.FloorsJson, search.HeatingTypesJson, search.Balcony, search.Elevator,
-                    search.ExcludeTopFloor, search.ExcludeGroundFloorAndBelow, search.AirConditioning, search.PrivateGarden,
-                    search.AtticPreference, search.MinEnergyRating,
-                    search.Title, owner.Name, owner.AccountType };
-            await foreach (var row in searches.AsAsyncEnumerable().WithCancellation(cancellationToken))
-                snapshot.Add(new SearchRequest { Id = row.Id, Title = row.Title, City = row.City, DistrictsJson = row.DistrictsJson,
-                    LocationIdsJson = row.LocationIdsJson, Type = row.Type, MinPrice = row.MinPrice, MaxPrice = row.MaxPrice,
-                    MinArea = row.MinArea, MaxArea = row.MaxArea, MinRooms = row.MinRooms, MaxRooms = row.MaxRooms,
-                    ConditionsJson = row.ConditionsJson, BuildingsJson = row.BuildingsJson, ConstructionAgesJson = row.ConstructionAgesJson,
-                    ViewsJson = row.ViewsJson, CeilingHeight = row.CeilingHeight, FloorsJson = row.FloorsJson,
-                    HeatingTypesJson = row.HeatingTypesJson, Balcony = row.Balcony, Elevator = row.Elevator,
-                    ExcludeTopFloor = row.ExcludeTopFloor, ExcludeGroundFloorAndBelow = row.ExcludeGroundFloorAndBelow,
-                    AirConditioning = row.AirConditioning, PrivateGarden = row.PrivateGarden, SharedGarden = false,
-                    AtticPreference = row.AtticPreference, MinEnergyRating = row.MinEnergyRating }, row.AccountType, row.Name);
-            var properties = from property in db.Properties.AsNoTracking()
-                join owner in db.Users.AsNoTracking() on property.OwnerId equals owner.Id
-                where !property.Archived
-                orderby property.CreatedAt descending, property.Id descending
-                select new { property.Id, property.City, property.District, property.LocationId, property.Type, property.Price,
-                    property.Area, property.Rooms, property.WholeRooms, property.HalfRooms, property.LotArea, property.NeighborhoodIdsJson,
-                    property.Condition, property.Building, property.ConstructionAge, property.View, property.CeilingHeight,
-                    property.Floor, property.FloorIsUpperRange, property.BuildingFloors, property.AirConditioning, property.PrivateGarden,
-                    property.HeatingType, property.Balcony, property.Elevator, property.Title, property.ImagesJson, property.IsAttic,
-                    property.EnergyRating, property.EnergyRatingScheme, owner.Name, owner.AccountType };
-            await foreach (var row in properties.AsAsyncEnumerable().WithCancellation(cancellationToken))
-                snapshot.Add(new Property { Id = row.Id, Title = row.Title, City = row.City, District = row.District, LocationId = row.LocationId,
-                    Type = row.Type, Price = row.Price, Area = row.Area, Rooms = row.Rooms, WholeRooms = row.WholeRooms,
-                    HalfRooms = row.HalfRooms, LotArea = row.LotArea, NeighborhoodIdsJson = row.NeighborhoodIdsJson,
-                    Condition = row.Condition, Building = row.Building, ConstructionAge = row.ConstructionAge, View = row.View,
-                    CeilingHeight = row.CeilingHeight, Floor = row.Floor, FloorIsUpperRange = row.FloorIsUpperRange, BuildingFloors = row.BuildingFloors,
-                    AirConditioning = row.AirConditioning, PrivateGarden = row.PrivateGarden, SharedGarden = null, HeatingType = row.HeatingType,
-                    Balcony = row.Balcony, Elevator = row.Elevator, ImagesJson = row.ImagesJson, IsAttic = row.IsAttic,
-                    EnergyRating = row.EnergyRating, EnergyRatingScheme = row.EnergyRatingScheme }, row.AccountType, row.Name);
+            await ReadSnapshotAsync(db, snapshot, cancellationToken);
             Volatile.Write(ref cached, new Cached(DateTime.UtcNow.AddSeconds(60), snapshot));
             return snapshot;
         }
         finally { gate.Release(); }
     }
+
+    // Correlated aggregates use each relationship table's parent-first primary
+    // key. They produce one scalar row per listing, so the reader can stream
+    // without EF split-query buffers, parent duplication, offset scans or N+1
+    // round trips. All candidates remain eligible for the bounded reservoirs.
+    private const string SearchProjectionSql = """
+        SELECT s.`Id`,s.`City`,s.`DistrictsJson`,s.`Type`,s.`MinPrice`,
+            COALESCE(s.`PublicMaxPrice`,s.`MaxPrice`) AS `MaxPrice`,
+            s.`MinArea`,s.`MaxArea`,s.`MinRooms`,s.`MaxRooms`,s.`ConditionsJson`,
+            s.`BuildingsJson`,s.`ConstructionAgesJson`,s.`ViewsJson`,s.`CeilingHeight`,
+            s.`FloorsJson`,s.`HeatingTypesJson`,s.`Balcony`,s.`Elevator`,
+            s.`ExcludeTopFloor`,s.`ExcludeGroundFloorAndBelow`,s.`AirConditioning`,
+            s.`PrivateGarden`,s.`AtticPreference`,s.`MinEnergyRating`,s.`Title`,
+            u.`Name`,u.`AccountType`,
+            COALESCE((SELECT JSON_ARRAYAGG(JSON_OBJECT('id',l.`LocationId`,'order',l.`SortOrder`))
+                FROM `SearchLocations` l WHERE l.`SearchRequestId`=s.`Id`),JSON_ARRAY()) AS `LocationRows`
+        FROM `SearchRequests` s JOIN `Users` u ON u.`Id`=s.`OwnerId`
+        WHERE s.`Archived`=0 ORDER BY s.`CreatedAt` DESC,s.`Id` DESC
+        """;
+
+    private const string PropertyProjectionSql = """
+        SELECT p.`Id`,p.`City`,p.`District`,p.`LocationId`,p.`Type`,p.`Price`,p.`Area`,
+            p.`Rooms`,p.`WholeRooms`,p.`HalfRooms`,p.`LotArea`,p.`Condition`,p.`Building`,
+            p.`ConstructionAge`,p.`View`,p.`CeilingHeight`,p.`Floor`,p.`FloorIsUpperRange`,
+            p.`BuildingFloors`,p.`AirConditioning`,p.`PrivateGarden`,p.`HeatingType`,
+            p.`Balcony`,p.`Elevator`,p.`Title`,p.`ImagesJson`,p.`IsAttic`,
+            p.`EnergyRating`,p.`EnergyRatingScheme`,u.`Name`,u.`AccountType`,
+            COALESCE((SELECT JSON_ARRAYAGG(n.`NeighborhoodId`) FROM `PropertyNeighborhoods` n
+                WHERE n.`PropertyId`=p.`Id`),JSON_ARRAY()) AS `NeighborhoodIdsJson`
+        FROM `Properties` p JOIN `Users` u ON u.`Id`=p.`OwnerId`
+        WHERE p.`Archived`=0 ORDER BY p.`CreatedAt` DESC,p.`Id` DESC
+        """;
+
+    private static async Task ReadSnapshotAsync(AppDb db, PublicLandingSnapshot snapshot, CancellationToken cancellationToken)
+    {
+        var connection = db.Database.GetDbConnection();
+        var opened = connection.State != ConnectionState.Open;
+        if (opened) await db.Database.OpenConnectionAsync(cancellationToken);
+        try
+        {
+            await using (var command = connection.CreateCommand())
+            {
+                command.Transaction = db.Database.CurrentTransaction?.GetDbTransaction();
+                command.CommandTimeout = 30;
+                command.CommandText = SearchProjectionSql;
+                await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    // JSON_ARRAYAGG does not guarantee element order. Carry the
+                    // stored ordinal explicitly instead of relying on it or on
+                    // GROUP_CONCAT's length-limited string aggregation.
+                    using var locations = JsonDocument.Parse(Text(reader, "LocationRows"));
+                    var search = new SearchRequest {
+                        Id = reader.GetGuid(reader.GetOrdinal("Id")), City = Text(reader, "City"),
+                        DistrictsJson = Text(reader, "DistrictsJson"), Type = Text(reader, "Type"),
+                        MinPrice = Number(reader, "MinPrice"), MaxPrice = Number(reader, "MaxPrice"),
+                        MinArea = Number(reader, "MinArea"), MaxArea = Number(reader, "MaxArea"),
+                        MinRooms = Number(reader, "MinRooms"), MaxRooms = Number(reader, "MaxRooms"),
+                        ConditionsJson = Text(reader, "ConditionsJson"), BuildingsJson = Text(reader, "BuildingsJson"),
+                        ConstructionAgesJson = Text(reader, "ConstructionAgesJson"), ViewsJson = Text(reader, "ViewsJson"),
+                        CeilingHeight = Text(reader, "CeilingHeight"), FloorsJson = Text(reader, "FloorsJson"),
+                        HeatingTypesJson = Text(reader, "HeatingTypesJson"), Balcony = Flag(reader, "Balcony"),
+                        Elevator = Flag(reader, "Elevator"), ExcludeTopFloor = Flag(reader, "ExcludeTopFloor"),
+                        ExcludeGroundFloorAndBelow = Flag(reader, "ExcludeGroundFloorAndBelow"),
+                        AirConditioning = Flag(reader, "AirConditioning"), PrivateGarden = Flag(reader, "PrivateGarden"),
+                        AtticPreference = Text(reader, "AtticPreference"), MinEnergyRating = Text(reader, "MinEnergyRating"),
+                        Title = Text(reader, "Title")
+                    };
+                    search.LocationSelections = locations.RootElement.EnumerateArray().Select(row => new SearchLocation {
+                        SearchRequestId = search.Id, LocationId = row.GetProperty("id").GetString()!,
+                        SortOrder = row.GetProperty("order").GetInt32()
+                    }).ToList();
+                    snapshot.Add(search, Text(reader, "AccountType"), Text(reader, "Name"));
+                }
+            }
+            await using (var command = connection.CreateCommand())
+            {
+                command.Transaction = db.Database.CurrentTransaction?.GetDbTransaction();
+                command.CommandTimeout = 30;
+                command.CommandText = PropertyProjectionSql;
+                await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+                while (await reader.ReadAsync(cancellationToken))
+                    snapshot.Add(new Property {
+                        Id = reader.GetGuid(reader.GetOrdinal("Id")), City = Text(reader, "City"),
+                        District = Text(reader, "District"), LocationId = Text(reader, "LocationId"), Type = Text(reader, "Type"),
+                        Price = Number(reader, "Price")!.Value, Area = Number(reader, "Area")!.Value,
+                        Rooms = Number(reader, "Rooms")!.Value, WholeRooms = Integer(reader, "WholeRooms"),
+                        HalfRooms = Integer(reader, "HalfRooms"), LotArea = Number(reader, "LotArea"),
+                        Condition = Text(reader, "Condition"), Building = Text(reader, "Building"),
+                        ConstructionAge = Text(reader, "ConstructionAge"), View = Text(reader, "View"),
+                        CeilingHeight = Text(reader, "CeilingHeight"), Floor = Number(reader, "Floor"),
+                        FloorIsUpperRange = Flag(reader, "FloorIsUpperRange"), BuildingFloors = Integer(reader, "BuildingFloors"),
+                        AirConditioning = NullableFlag(reader, "AirConditioning"), PrivateGarden = NullableFlag(reader, "PrivateGarden"),
+                        HeatingType = Text(reader, "HeatingType"), Balcony = NullableFlag(reader, "Balcony"),
+                        Elevator = Flag(reader, "Elevator"), Title = Text(reader, "Title"), ImagesJson = Text(reader, "ImagesJson"),
+                        IsAttic = NullableFlag(reader, "IsAttic"), EnergyRating = Text(reader, "EnergyRating"),
+                        EnergyRatingScheme = Text(reader, "EnergyRatingScheme"), NeighborhoodIdsJson = Text(reader, "NeighborhoodIdsJson")
+                    }, Text(reader, "AccountType"), Text(reader, "Name"));
+            }
+        }
+        finally { if (opened) await db.Database.CloseConnectionAsync(); }
+    }
+
+    private static string Text(DbDataReader reader, string name)
+    {
+        var index = reader.GetOrdinal(name);
+        return reader.IsDBNull(index) ? "" : reader.GetString(index);
+    }
+    private static decimal? Number(DbDataReader reader, string name)
+    {
+        var index = reader.GetOrdinal(name);
+        return reader.IsDBNull(index) ? null : reader.GetDecimal(index);
+    }
+    private static int? Integer(DbDataReader reader, string name)
+    {
+        var index = reader.GetOrdinal(name);
+        return reader.IsDBNull(index) ? null : reader.GetInt32(index);
+    }
+    private static bool? NullableFlag(DbDataReader reader, string name)
+    {
+        var index = reader.GetOrdinal(name);
+        return reader.IsDBNull(index) ? null : reader.GetBoolean(index);
+    }
+    private static bool Flag(DbDataReader reader, string name) => NullableFlag(reader, name) == true;
+
 }
