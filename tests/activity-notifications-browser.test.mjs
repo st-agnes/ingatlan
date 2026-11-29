@@ -115,6 +115,36 @@ async function inspect(t,verify,name){try{await verify();assert.deepEqual(t.serv
 async function readyNotifications(page){await page.locator('#notifications-list').waitFor();await page.locator('#workspace-refresh-status').waitFor({state:'hidden'});}
 async function badge(page,value){await eventually(async()=>value===0?await page.locator('#notifications-nav-count').isHidden()&&await page.locator('#notifications-top-count').isHidden():await page.locator('#notifications-nav-count').innerText()===String(value)&&await page.locator('#notifications-top-count').innerText()===String(value),`Both new-event badges should show ${value}`);}
 async function incomingBadge(page,value){const indicator=page.locator('#incoming-nav-count');await eventually(async()=>value===0?await indicator.isHidden():await indicator.isVisible()&&await indicator.innerText()===String(value),`The active-profile pending badge should show ${value}`);}
+async function inspectIncomingPresentation(page,viewport,server){
+ assert.equal(await page.locator('.notice').filter({hasText:'Itt látod, kik kedvelték ezt a profilt.'}).count(),0,'Incoming interests omit the redundant explanatory banner');
+ const columns=await page.locator('.incoming-card').evaluateAll(items=>{
+  const boxes=items.slice(0,5).map(item=>item.getBoundingClientRect());
+  return boxes.filter(box=>Math.abs(box.y-boxes[0].y)<2).length;
+ });
+ if(viewport.width>=760)assert.ok(columns>=3,'Tablet and desktop incoming cards fit at least three profiles in one row');
+ const edgeCard=page.locator('.incoming-card').nth(columns-1),trigger=edgeCard.locator('[data-account-help]'),panel=edgeCard.locator('[data-account-help-panel]');
+ await trigger.scrollIntoViewIfNeeded();
+ const ownerOrder=await edgeCard.locator('.public-listing-author').evaluate(author=>{
+  const badge=author.querySelector('[data-account-help]'),name=author.querySelector('.owner-first-name'),a=badge.getBoundingClientRect(),b=name.getBoundingClientRect();
+  return {precedes:!!(badge.compareDocumentPosition(name)&Node.DOCUMENT_POSITION_FOLLOWING),badgeRight:a.right,nameLeft:b.left};
+ });
+ assert.ok(ownerOrder.precedes&&ownerOrder.badgeRight<=ownerOrder.nameLeft+1,'The account-type icon appears before the advertiser name');
+ const before={hash:new URL(page.url()).hash,active:clone(server.active),decisions:server.decisions.length};
+ await interact(viewport,trigger);await panel.waitFor({state:'visible'});assert.equal(await trigger.getAttribute('aria-expanded'),'true');
+ const visible=await panel.evaluate(element=>{
+  const box=element.getBoundingClientRect(),inset=3;
+  const points=[[box.left+inset,box.top+inset],[box.right-inset,box.top+inset],[box.left+box.width/2,box.top+box.height/2],[box.left+inset,box.bottom-inset],[box.right-inset,box.bottom-inset]];
+  return {left:box.left,right:box.right,top:box.top,bottom:box.bottom,width:innerWidth,height:innerHeight,
+   unclipped:points.every(([x,y])=>{const hit=document.elementFromPoint(x,y);return hit===element||element.contains(hit);})};
+ });
+ assert.ok(visible.left>=0&&visible.top>=0&&visible.right<=visible.width&&visible.bottom<=visible.height,'The entire account-type explanation stays inside the viewport');
+ assert.ok(visible.unclipped,'Card boundaries cannot clip the account-type explanation or cover its edges');
+ assert.match(await panel.innerText(),/Magánszemély|Ingatlanközvetítő/);
+ await interact(viewport,page.locator('.incoming-active .strip-label'));await panel.waitFor({state:'hidden'});assert.equal(await trigger.getAttribute('aria-expanded'),'false');
+ await interact(viewport,trigger);await panel.waitFor({state:'visible'});await page.keyboard.press('Escape');await panel.waitFor({state:'hidden'});assert.equal(await trigger.getAttribute('aria-expanded'),'false');
+ assert.equal(new URL(page.url()).hash,before.hash,'Opening and dismissing account-type information never opens the card');
+ assert.deepEqual(server.active,before.active);assert.equal(server.decisions.length,before.decisions,'Account-type help cannot answer an incoming interest');
+}
 const card=(page,id)=>page.locator(`[data-notification-id="${id}"]`);
 async function openNotice(page,viewport,id){await interact(viewport,card(page,id).locator('[data-action="notification-open"]'));}
 
@@ -145,6 +175,7 @@ async function accountWideLikes(browser,viewport){
   await interact(viewport,page.locator('.modal [data-action="incoming-like"]'));await eventually(()=>server.decisions.length===1,'The exact notification context should remain actionable');
   assert.deepEqual([server.decisions[0].propertyId,server.decisions[0].searchRequestId],[ids.inactive,ids.foreignSearch]);
   await page.getByRole('heading',{name:'Kölcsönös az érdeklődés!',exact:true}).waitFor();await interact(viewport,page.locator('.modal [data-action="close"]').last());await incomingBadge(page,50);
+  await inspectIncomingPresentation(page,viewport,server);
   await navigate(page,viewport,'notifications');await readyNotifications(page);await badge(page,0);
   assert.doesNotMatch(await card(page,notices.like).getAttribute('class'),/is-unread/);assert.equal(server.notifications.find(item=>item.id===notices.credit).readAt,firstRead);
   await page.reload({waitUntil:'domcontentloaded'});await readyNotifications(page);await badge(page,0);assert.equal(server.notifications.find(item=>item.id===notices.credit).readAt,firstRead);

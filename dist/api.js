@@ -586,7 +586,7 @@ export class ApiModel {
     if (checkoutUrl.protocol !== 'https:' || checkoutUrl.username || checkoutUrl.password) throw new Error('A fizetési cím kizárólag biztonságos HTTPS-cím lehet.');
     return { checkoutUrl: checkoutUrl.href };
   }
-  async matches({signal}={}) { return rows(await this.call('/matches','GET',undefined,{signal})).map(value=>matchFromApi(value,this.userId)); }
+  async matches({signal,activeOnly=false}={}) { return rows(await this.call('/matches'+(activeOnly?'?activeOnly=true':''),'GET',undefined,{signal})).map(value=>matchFromApi(value,this.userId)); }
   async sendMessage(matchId, text) { return messageFromApi(await this.call(`/matches/${encodeURIComponent(matchId)}/messages`, 'POST', { text: String(text).trim() })); }
   async markRead() { return true; }
   async reset() { throw new Error('A valódi API-adatok a demó visszaállításával nem törölhetők. A demóhoz bontsd az API-kapcsolatot.'); }

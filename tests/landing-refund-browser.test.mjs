@@ -80,6 +80,35 @@ async function verifyLanding(browser,viewport){
   console.log(`Landing ${viewport.name}: both card types above the fold, adjacent audience actions, prominent login, clean county picker, real titles and first names, discreet types, fresh selections, coarse-region race and public privacy passed.`);
  }catch(error){await screenshot(page,`landing-${viewport.name}-failure.png`);throw error;}finally{releaseGeo();await context.close();}
 }
+async function verifySignedInLanding(browser,viewport){
+ const context=await createContext(browser,viewport),page=await context.newPage(),errors=[];
+ page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));
+ await context.route(`${origin}/runtime-config.js`,route=>route.fulfill({status:200,contentType:'text/javascript',body:'globalThis.OTTHONRA_CONFIG=Object.freeze({mode:"demo",environment:"local"});'}));
+ await context.route(`${origin}/api/public/landing*`,route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(landingFixture())}));
+ await context.route('https://get.geojs.io/v1/ip/geo.json',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({country_code:'HU',region:'Budapest'})}));
+ try{
+  await page.goto(origin+'/#landing',{waitUntil:'domcontentloaded'});
+  for(const kind of ['search','property']){
+   const title=await page.evaluate(async kind=>{const {model}=await import('/model.js'),state=model.getState(),entity=(kind==='property'?state.properties:state.searches)[0];model.activate(kind,entity.id);return entity.title;},kind);
+   await page.reload({waitUntil:'domcontentloaded'});
+   const card=page.locator('.landing-header #landing-active-profile .landing-active-profile'),discovery=card.locator('#landing-discover');
+   await discovery.waitFor();assert.match(await card.innerText(),new RegExp(kind==='property'?'Aktív ingatlanod':'Aktív keresésed'));assert.equal(await card.locator('strong').innerText(),title);
+   assert.equal(await card.evaluate(element=>element.tagName),'DIV','Only the embedded discovery action is linked');
+   assert.equal(await page.locator('.landing-main #landing-active-profile').count(),0,'The profile no longer consumes a full main-content row');
+   assert.equal(await page.locator('.landing-header #landing-discover').count(),1);assert.equal(await discovery.getAttribute('href'),'#discover');
+   assert.equal(await page.locator('.landing-header [data-action="auth-mode"]').count(),0);
+   await fit(card);await fit(page.locator('.landing-header'));await fit(page.locator('body'));
+   const box=await card.boundingBox(),header=await page.locator('.landing-header').boundingBox(),brand=await page.locator('.landing-header .brand').boundingBox(),button=await discovery.boundingBox();
+   assert.ok(box.x>=brand.x+brand.width&&box.y>=header.y&&box.y+box.height<=header.y+header.height+1,'The active profile fits beside the brand in the header');
+   assert.ok(button.x>=box.x&&button.y>=box.y&&button.x+button.width<=box.x+box.width+1&&button.y+button.height<=box.y+box.height+1,'Discovery is inside the compact profile box');
+   assert.ok(button.y+button.height<=viewport.height,'Discovery stays immediately visible');
+   const mounted=await discovery.elementHandle();await discovery.focus();await page.evaluate(()=>dispatchEvent(new Event('focus')));assert.ok(await mounted.evaluate(element=>element===document.getElementById('landing-discover')),'An unchanged resume keeps the focused discovery link mounted');
+  }
+  const input=page.locator('#landing-location-input');await input.fill('Megmaradó helyszín');await page.evaluate(()=>dispatchEvent(new Event('focus')));assert.equal(await input.inputValue(),'Megmaradó helyszín');
+  const discovery=page.locator('#landing-discover');await (viewport.touch?discovery.tap():discovery.click());await page.locator('.page-heading').waitFor();assert.equal(new URL(page.url()).hash,'#discover');
+  assert.deepEqual(errors,[]);console.log(`Signed-in landing ${viewport.name}: compact header search/property summary, embedded discovery, unchanged focus and usable location input passed.`);
+ }catch(error){await screenshot(page,`signed-in-landing-${viewport.name}-failure.png`);throw error;}finally{await context.close();}
+}
 const demoState=page=>page.evaluate(async()=>(await import('/model.js')).model.getState());
 const rawDemo=page=>page.evaluate(async()=>JSON.parse(localStorage.getItem((await import('/model.js')).STORAGE_KEY)));
 async function navigate(page,interact,name){if(await page.locator('.mobile-menu').isVisible())await interact(page.locator('.mobile-menu'));await interact(page.locator(`.nav-button[data-page="${name}"]`));await page.waitForFunction(expected=>location.hash===`#${expected}`,name);}
@@ -114,5 +143,5 @@ async function verifyRefundAndReport(browser,viewport){
 }
 const browser=await chromium.launch({headless:true});
 let failures=0;
-try{for(const viewport of viewports){for(const verify of [verifyLanding,verifyRefundAndReport]){try{await verify(browser,viewport);}catch(error){failures++;console.error(`${verify.name} ${viewport.name}: ${error.stack||error}`);}}}}finally{await browser.close();}
+try{for(const viewport of viewports){for(const verify of [verifyLanding,verifySignedInLanding,verifyRefundAndReport]){try{await verify(browser,viewport);}catch(error){failures++;console.error(`${verify.name} ${viewport.name}: ${error.stack||error}`);}}}}finally{await browser.close();}
 if(failures)process.exitCode=1;

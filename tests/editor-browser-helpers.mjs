@@ -125,6 +125,10 @@ export async function assertAddressPrivacyControls(page, interact, {city = 'Debr
   assert.equal(await page.locator('#f-postalCode').getAttribute('type'), 'hidden', 'Postcode metadata is not an extra user-entry task');assert.equal(await page.locator('label[for="f-postalCode"]').count(), 0);
   assert.equal(await page.locator('#property-location-edit').isVisible(), true);
   assert.equal(await page.locator('#location-input').isVisible(), false, 'A selected seller city has a compact editable caption');
+  assert.equal(await page.locator('#property-street-edit').isVisible(), true, 'A completed street has the same compact edit control as the selected city');
+  assert.equal(await page.locator('#f-street').isVisible(), false);
+  const addressGeometry=await page.locator('#f-houseNumber').evaluate(input=>({input:input.getBoundingClientRect().left,label:document.querySelector('label[for="f-houseNumber"]').getBoundingClientRect().left}));
+  assert.ok(Math.abs(addressGeometry.input-addressGeometry.label)<=1,'The house-number label is aligned with the other field labels');
   const street = page.locator('#f-hideStreet'), house = page.locator('#f-hideHouseNumber');
   assert.equal(await street.isChecked(), true);assert.equal(await house.isChecked(), true);assert.equal(await house.isEnabled(), true, 'The house-number privacy choice remains active while the street is hidden');
   await house.uncheck();assert.equal(await house.isChecked(), false);assert.equal(await street.isChecked(), false, 'Showing the house number must automatically show the street');
@@ -458,6 +462,7 @@ export async function editorField(page, selector, interact) {
   });
   if (step !== null) await editorStep(page, step, interact);
   if (selector === '#location-input' && !await locator.isVisible() && await page.locator('#property-location-edit').isVisible()) await press(page, page.locator('#property-location-edit'), interact);
+  if (selector === '#f-street' && !await locator.isVisible() && await page.locator('#property-street-edit').isVisible()) await press(page, page.locator('#property-street-edit'), interact);
   return locator;
 }
 

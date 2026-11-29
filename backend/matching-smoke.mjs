@@ -61,6 +61,7 @@ const search = (name, changes={}, owner=buyer) => api('/searches', {
 const activate = (owner, kind, id) => api('/me/active', {token:owner.token, method:'PUT', body:{kind,id}});
 const feed = async (owner, approximate=false) => {
   const page=await api('/feed'+(approximate ? '?includeApproximate=true' : ''), {token:owner.token});
+  assert.ok(page.items.every(item=>item.compatibilityScore>=20),'MySQL must enforce the relevance floor before returning discovery cards');
   for(const item of page.items){
     // Exact-location pairs exercise independent browser/.NET/MySQL score
     // parity without exposing the private coordinates used for nearby pairs.
@@ -143,7 +144,7 @@ assert.equal(approximate.stage,'approximate');assert.equal(approximate.requiresA
 assert.equal(approximate.items.length,4);
 assert.deepEqual(new Set(approximate.items.map(propertyId)),nearIds);
 for(const item of approximate.items){
-  assert.equal(item.isExact,false);assert.ok(score(item)>=0&&score(item)<100);
+  assert.equal(item.isExact,false);assert.ok(score(item)>=20&&score(item)<100);
   assert.equal(excludedIds.has(propertyId(item)),false);assert.equal(item.property.address,'');
   assert.equal(item.property.ownerFirstName,'Péter');assert.equal(item.searchRequest.ownerFirstName,'Anna');
   assert.ok(item.matchDetails.some(detail=>detail.matches)&&item.matchDetails.some(detail=>!detail.matches),
@@ -365,4 +366,47 @@ assert.equal(attributeDetails.location.matches,true);assert.equal(attributeDetai
 for(const key of ['price','rooms','area','condition','floor','excludeTopFloor','atticPreference',
   'elevator','balcony','airConditioning','building','heatingType','constructionAge','view',
   'ceilingHeight','minEnergyRating'])assert.equal(attributeDetails[key].matches,false,key);
-console.log(`Matching API smoke passed: exact 100% and >50-candidate exhaustion, value/specialization ordering, nearby location partials and hard type filters, explicit partial consent, graded distances, privacy, mutual matches, exactly-once billing and indexed location edits/overlaps. ${feedTimes.length} real feed reads; maximum observed ${Math.round(Math.max(...feedTimes))} ms.`);
+// Scope matches on the server only when requested. The inbox/conversations
+// keep their account-wide history when another active profile is selected.
+await activate(buyer,'search',primary.id);
+assert.ok((await api('/matches?activeOnly=true',{token:buyer.token})).some(row=>row.id===matched.id));
+await activate(buyer,'search',attributeSearch.id);
+assert.equal((await api('/matches?activeOnly=true',{token:buyer.token})).some(row=>row.id===matched.id),false);
+assert.ok((await api('/matches',{token:buyer.token})).some(row=>row.id===matched.id));
+await activate(seller,'property',close.id);
+assert.ok((await api('/matches?activeOnly=true',{token:seller.token})).some(row=>row.id===matched.id));
+await activate(seller,'property',attributeHome.id);
+assert.equal((await api('/matches?activeOnly=true',{token:seller.token})).some(row=>row.id===matched.id),false);
+assert.ok((await api('/matches',{token:seller.token})).some(row=>row.id===matched.id));
+
+// Discovery's rounded relevance floor belongs in SQL, including availability.
+// Keep20, remove19/zero, and do not offer consent after the last20+ pair ends.
+const thresholdBody={type:'Garázs',maxPrice:null,minArea:null,maxArea:50,minRooms:null};
+const thresholdSearch=await search('Rounded discovery relevance floor',thresholdBody);
+await activate(buyer,'search',thresholdSearch.id);
+for(let page=0;page<20;page++){
+  const previous=await feed(buyer,true);
+  if(!previous.items.length)break;
+  assert.ok(page<19,'The relevance fixture must exhaust existing garage recommendations');
+  for(const item of previous.items)await decide(buyer,{id:item.propertyId},thresholdSearch,false,!item.isExact);
+}
+const threshold20=await property('Rounded twenty relevance property',{type:'Garázs',area:250});
+const threshold19=await property('Rounded nineteen relevance property',{type:'Garázs',area:260});
+const thresholdZero=await property('Rounded zero relevance property',{type:'Garázs',area:10000});
+const thresholdGate=await feed(buyer);
+assert.equal(thresholdGate.requiresApproximateConsent,true);
+const thresholdPage=await feed(buyer,true);
+assert.deepEqual(thresholdPage.items.map(item=>[propertyId(item),score(item)]),[[threshold20.id,20]]);
+await decide(buyer,threshold20,thresholdSearch,false,true);
+for(const optedIn of [false,true]){
+  const empty=await feed(buyer,optedIn);assert.deepEqual(empty.items,[]);assert.equal(empty.hasApproximate,false);assert.equal(empty.requiresApproximateConsent,false);
+}
+const sellerThreshold19=await search('Seller nineteen relevance search',{...thresholdBody,maxArea:48},secondBuyer);
+const sellerThresholdZero=await search('Seller zero relevance search',{...thresholdBody,maxArea:1},secondBuyer);
+await activate(seller,'property',threshold20.id);
+const sellerThresholdPage=await feed(seller,true);
+assert.equal(score(sellerThresholdPage.items.find(item=>searchId(item)===thresholdSearch.id)),20);
+assert.equal(sellerThresholdPage.items.some(item=>[sellerThreshold19.id,sellerThresholdZero.id].includes(searchId(item))),false);
+assert.ok(sellerThresholdPage.items.every(item=>score(item)>=20));
+
+console.log(`Matching API smoke passed: exact 100% and >50-candidate exhaustion, relevance20 floor and availability, active-profile match scope with account-wide conversations, value/specialization ordering, nearby location partials and hard type filters, explicit partial consent, graded distances, privacy, mutual matches, exactly-once billing and indexed location edits/overlaps. ${feedTimes.length} real feed reads; maximum observed ${Math.round(Math.max(...feedTimes))} ms.`);

@@ -758,6 +758,32 @@ test('exact buyer recommendations are all 100 percent and exhaust before consent
  assert.equal(result.charged,0);assert.ok(result.match);assert.ok(result.match.partner.phone);
 });
 
+test('discovery relevance floor retains rounded20 and excludes19 and zero in both roles without phantom consent',()=>{
+ for(const seller of [false,true]){
+  const {storage,property,search}=rankedFixture({seller}),raw=JSON.parse(storage.getItem(STORAGE_KEY));
+  const criteria={maxPrice:null,minArea:null,maxArea:50,minRooms:null};
+  raw.decisions=[];
+  if(seller){
+   raw.properties=[property('own-home',{ownerId:'me',area:250})];
+   raw.searches=[search('threshold20',{ownerId:'u1',...criteria}),search('threshold19',{ownerId:'u3',...criteria,maxArea:48}),search('threshold0',{ownerId:'u4',...criteria,maxArea:1})];
+   raw.decisions.push({id:'low-score-incoming',propertyId:'own-home',searchId:'threshold19',actorKind:'search',actorId:'threshold19',liked:true,createdAt:'2026-11-10T11:00:00Z'});
+  }else{
+   raw.searches=[search('own-query',criteria)];
+   raw.properties=[property('threshold20',{area:250}),property('threshold19',{ownerId:'u3',area:260}),property('threshold0',{ownerId:'u4',area:10000})];
+   raw.decisions.push({id:'low-score-incoming',propertyId:'threshold19',searchId:'own-query',actorKind:'property',actorId:'threshold19',liked:true,createdAt:'2026-11-10T11:00:00Z'});
+  }
+  storage.setItem(STORAGE_KEY,JSON.stringify(raw));
+  const model=createModel(storage,()=> '2026-11-10T12:00:00.000Z');
+  assert.equal(model.recommendations().requiresApproximateConsent,true);
+  const partial=model.recommendations({includeApproximate:true});
+  assert.deepEqual(partial.items.map(item=>[item.id,item.score]),[['threshold20',20]],'An incoming interest must not rescue a discovery result below20');
+  model.decide(partial.items[0],false,{allowApproximate:true});
+  for(const options of [{},{includeApproximate:true}]){
+   const empty=model.recommendations(options);assert.deepEqual(empty.items,[]);assert.equal(empty.hasApproximate,false);assert.equal(empty.requiresApproximateConsent,false);assert.equal(empty.stage,'empty');
+  }
+ }
+});
+
 test('buyer ties prioritize incoming likes and then the stronger price-to-living-area value',()=>{
  const {m,storage}=rankedFixture();
  const raw=JSON.parse(storage.getItem(STORAGE_KEY));
@@ -978,4 +1004,14 @@ test('demo listing connections belong to the viewed reciprocal pair independentl
  const raw=JSON.parse(before),ownSearch=raw.searches.find(row=>row.id===matched.search.id);ownSearch.archived=true;
  storage.setItem(STORAGE_KEY,JSON.stringify(raw));const archived=createModel(storage);assert.equal(archived.getListingConnection('property',key).connected,true,'Archiving the owned profile preserves the existing conversation');
  raw.properties.find(row=>row.id===matched.property.id).archived=true;storage.setItem(STORAGE_KEY,JSON.stringify(raw));assert.deepEqual(createModel(storage).getListingConnection('property',key),{connected:false});
+});
+
+
+test('active-only matches scope leaves account-wide conversations available after switching profiles',()=>{
+ const m=setup(),all=m.matches();assert.ok(all.length);
+ assert.deepEqual(m.matches({activeOnly:true}).map(row=>row.id),all.map(row=>row.id));
+ m.activate('search','own-s2');assert.deepEqual(m.matches({activeOnly:true}),[]);assert.deepEqual(m.matches().map(row=>row.id),all.map(row=>row.id));
+ m.activate('property','own-p1');assert.deepEqual(m.matches({activeOnly:true}),[]);assert.deepEqual(m.matches().map(row=>row.id),all.map(row=>row.id));
+ const original=all[0].messages.length;m.sendMessage(all[0].id,'A profilváltás után is elérem ezt a beszélgetést.');
+ assert.equal(m.matches().find(row=>row.id===all[0].id).messages.length,original+1);
 });

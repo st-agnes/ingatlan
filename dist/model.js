@@ -524,7 +524,7 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
       if(!ownersCanInteract(s,property,search))continue;
       const preparedCandidate=prepared||prepareSearch(search,{perspective:buyer?'buyer':'seller'});
       const evaluation=evaluateDemoMatch(property,preparedCandidate,{includeReasons:false});
-      if(!evaluation.eligible)continue;
+      if(!evaluation.eligible||evaluation.score<20)continue;
       const item={candidate,property,search,score:evaluation.score,isExact:evaluation.isExact,reasons:evaluation.reasons,matchDetails:evaluation.matchDetails,
         likedYou:liked.has(candidate.id),valueForMoney:activeValue??valueForMoney(property),
         searchSpecificity:activeSpecificity??searchSpecificity(preparedCandidate)};
@@ -958,7 +958,7 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
       amount=Number(amount);if(!Number.isInteger(amount)||amount<1||amount>10000)throw new Error('Érvénytelen kreditmennyiség.');
       return transact(s=>{s.credits+=amount;s.ledger.unshift({id:uid('credit'),userId:s.userId,amount,type:'demo_topup',description:'Demófeltöltés – fizetés nem történt',createdAt:now()});return {credits:s.credits,demo:true};});
     },
-    matches() {processRefunds();return state.matches.map(m=>getMatch(state,m)).filter(Boolean).sort((a,b)=>b.createdAt.localeCompare(a.createdAt));},
+    matches({activeOnly=false}={}) {processRefunds();return state.matches.filter(record=>!activeOnly||['property','search'].includes(state.active?.kind)&&!!state.active.id&&(state.active.kind==='property'?record.propertyId:record.searchId)===state.active.id).map(m=>getMatch(state,m)).filter(Boolean).sort((a,b)=>b.createdAt.localeCompare(a.createdAt));},
     sendMessage(matchId,text) {
       text=String(text||'').trim();if(!text||text.length>4000)throw new Error('Az üzenet 1–4000 karakter hosszú lehet.');
       return transact(s=>{const record=s.matches.find(m=>m.id===matchId);if(!record||!getMatch(s,record))throw new Error('Csak kölcsönös találat után küldhetsz üzenetet.');const message={id:uid('message'),senderId:s.userId,text,createdAt:now()};record.messages.push(message);record.unread=0;return message;});
