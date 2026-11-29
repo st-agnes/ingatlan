@@ -2,10 +2,12 @@
 FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
 WORKDIR /src
 COPY backend/Otthonra.Api/Otthonra.Api.csproj backend/Otthonra.Api/
+COPY backend/Otthonra.StreetIndex/Otthonra.StreetIndex.csproj backend/Otthonra.StreetIndex/
 # proxy_ca is optional outside managed workspaces; never copied into an image layer.
 RUN --mount=type=secret,id=proxy_ca \
     if [ -s /run/secrets/proxy_ca ]; then SSL_CERT_FILE=/run/secrets/proxy_ca dotnet restore backend/Otthonra.Api/Otthonra.Api.csproj; else dotnet restore backend/Otthonra.Api/Otthonra.Api.csproj; fi
 COPY backend/Otthonra.Api/ backend/Otthonra.Api/
+COPY backend/Otthonra.StreetIndex/ backend/Otthonra.StreetIndex/
 COPY dist/data/settlements.json dist/data/settlements.json
 COPY dist/data/agglomerations.json dist/data/agglomerations.json
 COPY dist/data/neighborhoods.json.gz dist/data/neighborhoods.json.gz

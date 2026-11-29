@@ -1,6 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <PropertyGroup><TargetFramework>net8.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><TreatWarningsAsErrors>false</TreatWarningsAsErrors></PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../Otthonra.StreetIndex/Otthonra.StreetIndex.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishSingleFile;PublishTrimmed;PublishAot" />
+    <Compile Include="../Otthonra.StreetIndex/StreetIndexFormat.cs" Link="StreetIndex/StreetIndexFormat.cs" />
+    <Compile Include="../Otthonra.StreetIndex/StreetSearchText.cs" Link="StreetIndex/StreetSearchText.cs" />
     <EmbeddedResource Include="Data/test-fixtures.json" LogicalName="Otthonra.Api.TestFixtures.json" />
     <EmbeddedResource Include="Data/regions.json" LogicalName="Otthonra.Api.Regions.json" />
     <EmbeddedResource Include="../../dist/data/settlements.json" LogicalName="Otthonra.Api.Settlements.json" />
@@ -14,4 +17,22 @@
     <PackageReference Include="Pomelo.EntityFrameworkCore.MySql" Version="8.0.2" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="8.0.11"><PrivateAssets>all</PrivateAssets></PackageReference>
   </ItemGroup>
+  <Target Name="GeneratePostalStreetIndex" DependsOnTargets="ResolveProjectReferences"
+          Inputs="../../dist/data/streets.json.gz;../../dist/data/settlements.json;../Otthonra.StreetIndex/Otthonra.StreetIndex.csproj;../Otthonra.StreetIndex/Program.cs;../Otthonra.StreetIndex/StreetIndexBuilder.cs;../Otthonra.StreetIndex/StreetIndexFormat.cs;../Otthonra.StreetIndex/StreetSearchText.cs;$(MSBuildProjectFullPath)"
+          Outputs="$(IntermediateOutputPath)streets.index.bin">
+    <MSBuild Projects="../Otthonra.StreetIndex/Otthonra.StreetIndex.csproj" Targets="GetTargetPath" Properties="Configuration=$(Configuration);TargetFramework=net8.0" RemoveProperties="RuntimeIdentifier;SelfContained;PublishSingleFile;PublishTrimmed;PublishAot">
+      <Output TaskParameter="TargetOutputs" ItemName="PostalStreetIndexGenerator" />
+    </MSBuild>
+    <PropertyGroup>
+      <PostalStreetDotNetHost Condition="'$(DotNetHostPath)' != ''">$(DotNetHostPath)</PostalStreetDotNetHost>
+      <PostalStreetDotNetHost Condition="'$(PostalStreetDotNetHost)' == ''">dotnet</PostalStreetDotNetHost>
+    </PropertyGroup>
+    <Exec WorkingDirectory="$(MSBuildProjectDirectory)" Command="&quot;$(PostalStreetDotNetHost)&quot; &quot;@(PostalStreetIndexGenerator)&quot; &quot;$(MSBuildProjectDirectory)/../../dist/data/streets.json.gz&quot; &quot;$(MSBuildProjectDirectory)/../../dist/data/settlements.json&quot; &quot;$(IntermediateOutputPath)streets.index.bin&quot;" />
+    <ItemGroup><FileWrites Include="$(IntermediateOutputPath)streets.index.bin" /></ItemGroup>
+  </Target>
+  <Target Name="IncludePostalStreetIndex" BeforeTargets="AssignTargetPaths" DependsOnTargets="GeneratePostalStreetIndex">
+    <ItemGroup>
+      <EmbeddedResource Include="$(IntermediateOutputPath)streets.index.bin" LogicalName="Otthonra.Api.Streets.index.bin" />
+    </ItemGroup>
+  </Target>
 </Project>

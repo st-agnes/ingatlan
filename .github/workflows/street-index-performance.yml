@@ -1,0 +1,87 @@
+name: Street index before and after
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/google-cloud-test]
+    paths:
+      - 'backend/**'
+      - 'scripts/benchmarks/**'
+      - '.github/workflows/street-index-performance.yml'
+  pull_request:
+    paths:
+      - 'backend/**'
+      - 'scripts/benchmarks/**'
+      - '.github/workflows/street-index-performance.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: street-index-performance-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    name: Compare cold index load and warm searches
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/data/
+            /data/streets/
+            /data/neighborhoods/search-areas.geojson.gz
+            /data/neighborhoods/sources/country-osm/municipalities.geojson.gz
+            /data/neighborhoods/sources/country-osm/named-nodes.geojson.gz
+      - uses: actions/checkout@v4
+        with:
+          ref: 94c88e3e68078952684dd7bf5f9a03719a9e9d2c
+          path: .local/street-index-baseline
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/data/
+            /data/streets/
+            /data/neighborhoods/search-areas.geojson.gz
+            /data/neighborhoods/sources/country-osm/municipalities.geojson.gz
+            /data/neighborhoods/sources/country-osm/named-nodes.geojson.gz
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: street-index-nuget-${{ runner.os }}-${{ hashFiles('backend/**/*.csproj') }}
+          restore-keys: |
+            street-index-nuget-${{ runner.os }}-
+      - name: Verify benchmark contracts
+        run: node tests/street-index-performance.test.mjs
+      - name: Compare three fresh processes per implementation
+        env:
+          DOTNET_NOLOGO: true
+          DOTNET_CLI_TELEMETRY_OPTOUT: true
+        run: node scripts/benchmarks/compare-street-index.mjs
+      - name: Publish measurement summary
+        if: always()
+        run: |
+          if test -f .local/street-index-performance/report.md; then
+            cat .local/street-index-performance/report.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: street-index-comparison-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            .local/street-index-performance/report.json
+            .local/street-index-performance/report.md
+          if-no-files-found: warn
+          retention-days: 14

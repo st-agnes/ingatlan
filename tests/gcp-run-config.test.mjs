@@ -148,6 +148,10 @@ test('both startup probes and resource bounds remain explicit and a failed datab
   assert.equal(template.spec.timeoutSeconds, 60);
   for (const container of [api, proxy]) {
     assert.deepEqual(container.resources.limits, {cpu: '1000m', memory: '512Mi'});
+    assert.equal(container.startupProbe.periodSeconds, 1, 'Ready state must be checked every second for both dependent containers.');
+    assert.equal(container.startupProbe.timeoutSeconds, 1, 'Cloud Run probe timeout must fit within its polling interval.');
+    assert.ok(container.startupProbe.timeoutSeconds <= container.startupProbe.periodSeconds);
+    assert.equal(container.startupProbe.failureThreshold, 240, 'Faster polling must retain the existing four-minute startup allowance.');
     assert.equal(container.startupProbe.periodSeconds * container.startupProbe.failureThreshold, 240);
   }
 });

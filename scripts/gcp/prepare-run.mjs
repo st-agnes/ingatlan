@@ -45,7 +45,9 @@ export function buildCloudRunService({config, existingService, imageDigest, revi
   const tags = existingTraffic(config, existingService);
   const literal = (name, value) => ({name, value});
   const secret = (name, secretName) => ({name, valueFrom: {secretKeyRef: {name: secretName, key: 'latest'}}});
-  const probe = (path, port) => ({httpGet: {path, port}, timeoutSeconds: 3, periodSeconds: 5, failureThreshold: 48});
+  // Recognize a ready proxy/API on the next second without reducing the old
+  // 5 * 48 = 240-second startup allowance. Cloud Run requires timeout <= period.
+  const probe = (path, port) => ({httpGet: {path, port}, timeoutSeconds: 1, periodSeconds: 1, failureThreshold: 240});
   return {
     apiVersion: 'serving.knative.dev/v1', kind: 'Service',
     metadata: {
