@@ -1,0 +1,48 @@
+# Adatbázis-előkészítés telepítéskor
+
+A Google Cloud teszttelepítés a sémafrissítéseket, katalógusimportokat, régi adatok kiegészítését és a tesztadatok létrehozását az új API kiadása előtt végzi el. Az új Cloud Run-példányok indulásakor ezek nem ismétlődnek meg.
+
+## A telepítés menete
+
+1. Elkészül a digesttel rögzített API-kép és az új szolgáltatás tervezett revízióazonosítója.
+2. A telepítő ugyanezzel a képpel lefuttatja az `otthonra-initialize-dev` Cloud Run Jobot. Egy feladat fut, egyidejűsége 1, automatikus újrapróbálkozása 0; időkerete 900 másodperc, memóriája 1 GiB.
+3. Az inicializáló módban futó API elindítja a képbe csomagolt, rögzített 2.26.3 Cloud SQL Auth Proxyt. A kapcsolat ugyanazon szolgáltatásfiókkal, helyi TCP-n és a proxy távoli IAM/TLS-védelmével működik. A folyamat végén a proxy is leáll.
+4. Egy adatbázisszintű zárolás alatt lefut a séma, a városrész- és településhatárok, a földrajzi keresőtáblák, az utcák és címkapcsolatok előkészítése. A tesztkörnyezetben ezután elkészülnek a tesztadatok és a történeti értesítések.
+5. Csak az összes lépés után kerül be a befejezést igazoló rekord a `__OtthonraDeploymentInitializations` táblába. A rekord a tervezett revízióhoz, képhez és az alkalmazás inicializálási szerződéséhez tartozik.
+6. A telepítő ellenőrzi a konkrét Job-végrehajtás sikerét, majd frissíti az API-szolgáltatást és a Hostingot. Az ellenőrzés mindkét útvonalon a várt telepítés azonosítóját is megköveteli.
+
+Az inicializáló hibája megállítja a kiadást az API-szolgáltatás és a Hosting átállítása előtt. Az addig elvégzett adatbázis-módosításokat ez nem vonja vissza automatikusan: a sémafrissítések ismételhetők, a tesztadatok visszaállítása pedig a tesztkörnyezet engedélyezett működése.
+
+## Mi marad példányinduláskor?
+
+A kiszolgáló `Database:InitializationMode=deployment` módban rövid, csak olvasó ellenőrzést végez. Az adott telepítéshez tartozó elkészült rekordnak és a szükséges adatverzióknak egyezniük kell. Hiányzó vagy eltérő állapotnál a példány nem válik késszé; nem indít helyreállító importot vagy tesztadatfeltöltést.
+
+A `/api/health` nem épít Entity Framework-modellt, nem számolja végig az utcákat és nem tölti be az utcaindexet. A válasz a lefordított katalógus-metaadatokat és az ellenőrzött telepítési állapotot tartalmazza. A normál üzleti kérésekhez szükséges folyamaton belüli adatszerkezetek betöltése továbbra is az adott API-példány feladata; az inicializáló külön folyamatának memóriája nem adható át neki.
+
+A hitelesített Cloud Scheduler-konfigurációval futó API nem indít külön, minden új példánynál azonnal végigfutó visszatérítési munkást. Az óránkénti Scheduler és a felhasználói kérésekhez kötött visszatérítés megmarad.
+
+## Ismétlés és párhuzamosság
+
+Az inicializáló és az API ugyanazt az előre megadott telepítési azonosítót használja; a Job nem támaszkodik a szolgáltatások számára biztosított `K_REVISION` környezeti változóra. Azonos elkészült telepítés ismétlése megőrzi a közben végzett tesztelést. Egy új teszttelepítés egyszer állítja vissza a példakészletet. Egy korábbi elkészült telepítés újraindítása nem törli az újabb tesztállapotot.
+
+A teljes előkészítés közös adatbáziszára külön indított Job-végrehajtások között is érvényes. Egy még nem alkalmazott, az utolsó elkészült telepítésnél korábbi időpontú inicializálási kérés elutasításra kerül. Az elkészült rekordok és a tesztfeltöltések előzményei megmaradnak.
+
+## Meglévő Google Cloud-környezet frissítése
+
+Az új Jobot és a hozzá tartozó jogosultságot egyszer a projektet kezelő fiókkal kell előkészíteni. A normál GitHub-deploy identitása ezután csak ezt a név és tulajdonosi címkék alapján ellenőrzött Jobot módosíthatja és futtathatja. Nem kap projektszintű Job-létrehozási jogot.
+
+A frissített kód letöltése után a már ismert Cloud Shell-mappában futtasd:
+
+```sh
+cd ~/ingatlan-cloud-test && bash scripts/gcp/bootstrap-dev.sh --project ingatlan-513620
+```
+
+Ezután a szokásos **Deploy Google Cloud test** workflow használható. A `GCP_DEV_CONFIG` formátuma nem változik, és új API-kulcs vagy secret-tartalom nem szükséges. A bootstrap nem futtatja az inicializáló helyőrzőjét; a tényleges munkát a telepítő csak az új kép beállítása után indítja.
+
+A Job tárolt konfigurációja nem tart fenn folyamatosan futó példányt. A végrehajtás erőforrás-használata számlázódik, a Cloud Run Jobs legalább egyperces elszámolásával. A Cloud SQL meglévő folyamatos díja változatlan.
+
+## Fejlesztés és ellenőrzés
+
+A helyi fejlesztői környezet meglévő automatikus inicializálása megmarad. A telepítési módot külön teszteljük: konfiguráció- és verzióhibák, sikertelen előkészítés, párhuzamos futások, ismétlés, régi telepítések, valamint csak SELECT-joggal induló API is szerepel a MySQL 8.0/8.4 ellenőrzéseiben. A Google Cloud saját jogosultságait és hálózati útvonalát a tényleges tesztdeploy ellenőrzi.
+
+Az indulás várhatóan rövidebb lesz, de az új teljes Cloud Run-időt külön mérésből kell megállapítani.

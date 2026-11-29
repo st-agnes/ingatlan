@@ -22,7 +22,7 @@ const existingService = {
   spec: {traffic: [{latestRevision: true, percent: 100}]}
 };
 const imageDigest = 'europe-west1-docker.pkg.dev/ingatlan-513620/otthonra-dev/otthonra-api@sha256:' + 'a'.repeat(64);
-const input = {config, existingService, imageDigest, revisionSuffix: 'dev-20261104-123'};
+const input = {config, existingService, imageDigest, revisionSuffix: 'dev-20261104-123', deploymentRequestedAt: '2026-11-29T13:00:00.000Z'};
 
 function service(change = {}) { return buildCloudRunService({...input, ...change}); }
 
@@ -148,6 +148,10 @@ test('both startup probes and resource bounds remain explicit and a failed datab
   assert.equal(template.spec.timeoutSeconds, 60);
   for (const container of [api, proxy]) {
     assert.deepEqual(container.resources.limits, {cpu: '1000m', memory: '512Mi'});
+    assert.equal(container.startupProbe.periodSeconds, 1, 'Ready state must be checked every second for both dependent containers.');
+    assert.equal(container.startupProbe.timeoutSeconds, 1, 'Cloud Run probe timeout must fit within its polling interval.');
+    assert.ok(container.startupProbe.timeoutSeconds <= container.startupProbe.periodSeconds);
+    assert.equal(container.startupProbe.failureThreshold, 240, 'Faster polling must retain the existing four-minute startup allowance.');
     assert.equal(container.startupProbe.periodSeconds * container.startupProbe.failureThreshold, 240);
   }
 });
@@ -158,6 +162,12 @@ test('only secret references enter the API environment and runtime permissions r
   const env = Object.fromEntries(template.spec.containers[0].env.map(item => [item.name, item]));
   assert.equal(env.ASPNETCORE_ENVIRONMENT.value, 'Production');
   assert.equal(env.Deployment__Environment.value, 'test');
+  assert.equal(env.Database__InitializationMode.value, 'deployment');
+  assert.equal(env.Database__Initialize.value, 'false');
+  assert.equal(env.Database__DeploymentId.value, config.serviceName + '-' + input.revisionSuffix);
+  assert.equal(env.Database__DeploymentImage.value, 'sha256:' + 'a'.repeat(64));
+  assert.equal(env.Database__DeploymentRequestedAt.value, input.deploymentRequestedAt);
+  assert.equal(env.Database__StartSqlProxy, undefined, 'Only the deployment job starts the bundled proxy.');
   assert.equal(env.Database__SeedDemo.value, 'false');
   assert.equal(env.Database__SeedTestFixtures.value, 'true');
   assert.equal(env.Scheduler__Audience.value, `https://${config.serviceName}-${config.projectNumber}.${config.region}.run.app`);

@@ -104,6 +104,7 @@ jobs:
           node tests/neighborhood-map.test.mjs
           node tests/neighborhood-map-data.test.mjs
           node tests/street-client.test.mjs
+          node tests/street-index-performance.test.mjs
           node tests/street-search-browser.test.mjs --offline
           node tests/areas.test.mjs
           node tests/regions.test.mjs
@@ -115,6 +116,7 @@ jobs:
           node tests/gcp-verification.test.mjs
           node tests/gcp-ci-validation.test.mjs
           node tests/gcp-run-config.test.mjs
+          node tests/gcp-initializer.test.mjs
           node tests/gcp-bootstrap.test.mjs
           node tests/gcp-mysql.test.mjs
           node tests/gcp-firebase.test.mjs
@@ -666,6 +668,10 @@ jobs:
           node scripts/dev.mjs --stop
           ASPNETCORE_ENVIRONMENT=Production Deployment__Environment=test Database__SeedDemo=false Database__SeedTestFixtures=true K_REVISION=ci-fixtures-b node scripts/dev.mjs --background
           node tests/feedback-scenario-browser.test.mjs http://127.0.0.1:3000
+      - name: Verify deployment-only initialization and read-only serving against MySQL
+        run: |
+          node scripts/dev.mjs --stop
+          node backend/deployment-init-smoke.mjs "${{ job.services.mysql.id }}"
       - name: Show development startup logs on failure
         if: failure()
         run: tail -n 80 .local/dev.log 2>/dev/null || true
