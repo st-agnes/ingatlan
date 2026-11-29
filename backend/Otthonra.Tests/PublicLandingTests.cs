@@ -4,6 +4,7 @@ using Xunit;
 
 namespace Otthonra.Tests;
 
+[Collection(HostedFixturePlanCollection.Name)]
 public class PublicLandingTests
 {
     private static SearchRequest SearchAt(params string[] ids) => new()

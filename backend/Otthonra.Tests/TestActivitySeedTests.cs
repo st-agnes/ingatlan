@@ -4,6 +4,7 @@ using Xunit;
 
 namespace Otthonra.Tests;
 
+[Collection(HostedFixturePlanCollection.Name)]
 public class TestActivitySeedTests
 {
     private static readonly Lazy<TestDataPlan> Built = new(() => TestDataSeed.BuildPlan(TestDataSeed.LoadCatalog()));
