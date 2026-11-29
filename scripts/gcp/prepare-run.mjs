@@ -3,6 +3,7 @@ import {readFile, writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {readDevConfig, validateDevConfig} from './prepare-site.mjs';
+import {initializationTarget, initializationEnvironment} from './prepare-initializer.mjs';
 
 export const SQL_PROXY_IMAGE = 'gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.26.3';
 const ownedLabels = {app: 'otthonra', environment: 'dev', 'managed-by': 'otthonra-bootstrap'};
@@ -32,16 +33,10 @@ function existingTraffic(config, existing) {
   return result;
 }
 
-export function buildCloudRunService({config, existingService, imageDigest, revisionSuffix}) {
+export function buildCloudRunService({config, existingService, imageDigest, revisionSuffix, deploymentRequestedAt}) {
   config = validateDevConfig(config);
-  const expectedImage = `${config.region}-docker.pkg.dev/${config.projectId}/${config.registry}/otthonra-api@sha256:`;
-  if (typeof imageDigest !== 'string' || !imageDigest.startsWith(expectedImage)
-      || !/^[0-9a-f]{64}$/.test(imageDigest.slice(expectedImage.length))) {
-    throw new Error('Only a digest-pinned image in this project’s test registry may be deployed.');
-  }
-  const revisionName = `${config.serviceName}-${revisionSuffix}`;
-  if (typeof revisionSuffix !== 'string' || !/^[a-z](?:[a-z0-9-]*[a-z0-9])?$/.test(revisionSuffix)
-      || revisionName.length > 63) throw new Error('Invalid test revision suffix.');
+  const target = initializationTarget({config, imageDigest, revisionSuffix, deploymentRequestedAt});
+  const revisionName = target.deploymentId;
   const tags = existingTraffic(config, existingService);
   const literal = (name, value) => ({name, value});
   const secret = (name, secretName) => ({name, valueFrom: {secretKeyRef: {name: secretName, key: 'latest'}}});
@@ -73,7 +68,7 @@ export function buildCloudRunService({config, existingService, imageDigest, revi
               resources: {limits: {cpu: '1000m', memory: '512Mi'}},
               env: [
                 literal('ASPNETCORE_ENVIRONMENT', 'Production'), literal('Deployment__Environment', 'test'),
-                literal('Database__Initialize', 'true'), literal('Database__SeedDemo', 'false'),
+                ...initializationEnvironment(target, false), literal('Database__SeedDemo', 'false'),
                 literal('Database__SeedTestFixtures', 'true'),
                 literal('Scheduler__Audience', `https://${config.serviceName}-${config.projectNumber}.${config.region}.run.app`),
                 literal('Scheduler__ServiceAccountEmail', `otthonra-refunds-dev@${config.projectId}.iam.gserviceaccount.com`),
@@ -99,11 +94,11 @@ export function buildCloudRunService({config, existingService, imageDigest, revi
 }
 
 async function main() {
-  const [configPath, servicePath, imageDigest, revisionSuffix, output] = process.argv.slice(2);
-  if (!output || process.argv.length !== 7) throw new Error('Usage: node prepare-run.mjs CONFIG EXISTING_SERVICE IMAGE_DIGEST REVISION_SUFFIX OUTPUT');
+  const [configPath, servicePath, imageDigest, revisionSuffix, deploymentRequestedAt, output] = process.argv.slice(2);
+  if (!output || process.argv.length !== 8) throw new Error('Usage: node prepare-run.mjs CONFIG EXISTING_SERVICE IMAGE_DIGEST REVISION_SUFFIX REQUESTED_AT OUTPUT');
   const config = await readDevConfig(configPath);
   const existingService = JSON.parse(await readFile(servicePath, 'utf8'));
-  const service = buildCloudRunService({config, existingService, imageDigest, revisionSuffix});
+  const service = buildCloudRunService({config, existingService, imageDigest, revisionSuffix, deploymentRequestedAt});
   await writeFile(output, JSON.stringify(service, null, 2) + '\n', {mode: 0o600});
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

@@ -1,0 +1,8 @@
+Cloud SQL Auth Proxy 2.26.3
+Copyright The Cloud SQL Auth Proxy Authors.
+Source: https://github.com/GoogleCloudPlatform/cloud-sql-proxy/tree/v2.26.3
+License: Apache License, Version 2.0; see licenses/cloud-sql-proxy-LICENSE.txt.
+
+The API image includes the official proxy executable for its deployment-time
+database initializer. Normal API serving uses the separately configured proxy
+container. Frontend and map notices are in /app/THIRD-PARTY-NOTICES.txt.

@@ -62,6 +62,10 @@ if command[:3]==['run','services','describe'] and len(command)>3:
     name=re.escape(command[3])
     run_missing=re.search(r'\(gcloud\.run\.services\.describe\)\s*:?\s*cannot find service\s+[\[(]'+name+r'[\])]\.?\s*$',text,re.I|re.M)
     missing=run_missing
+elif command[:3]==['run','jobs','describe'] and len(command)>3:
+    name=re.escape(command[3])
+    missing=re.search(r'\(gcloud\.run\.jobs\.describe\)\s*:?\s*cannot find job\s+[\[(]'+name+r'[\])]\.?\s*$',text,re.I|re.M)
+    missing=missing or re.search(r'(?:NOT_FOUND|not found|\b404\b)[^\r\n]*(?:jobs/|\[|\()'+name+r'(?:[\])\s.:]|$)',text,re.I)
 sys.exit(0 if missing and not denied else 1)
 PY
   then return 1; fi
@@ -80,6 +84,7 @@ printf 'Project: %s\nRegion: %s\n' "$project_id" "$region"
 printf '%s\n' \
   'Test-only plan: one MySQL 8.4 Enterprise db-f1-micro instance, 10 GiB SSD (growth capped at 20 GiB), standard backups.' \
   'One Cloud Run -dev service (0 minimum / 2 maximum instances), one Hosting site, dev identities and secrets.' \
+  'One deployment-only Cloud Run initializer job (one task, 1 CPU / 1 GiB, at most 15 minutes; no idle instances).' \
   'One hourly Cloud Scheduler -dev job wakes the API to process due credit refunds.' \
   'Cloud SQL is continuously billable: budget roughly USD 10-15/month before tax; actual storage/backups and regional prices vary.' \
   'No production service, database, domain, Stripe key or service-account JSON key is created.'
@@ -180,6 +185,32 @@ gc artifacts repositories add-iam-policy-binding otthonra-dev --location="$regio
 gc projects add-iam-policy-binding "$project_id" --member="serviceAccount:$deploy_account" --role=roles/run.viewer --condition=None >/dev/null
 gc projects add-iam-policy-binding "$project_id" --member="serviceAccount:$deploy_account" --role=roles/firebasehosting.admin --condition=None >/dev/null
 gc projects add-iam-policy-binding "$project_id" --member="serviceAccount:$deploy_account" --role=roles/serviceusage.serviceUsageConsumer --condition=None >/dev/null
+
+step 'Telepítéskori tesztadatbázis-előkészítő'
+if describe "$temporary/initializer.json" run jobs describe otthonra-initialize-dev --region="$region"; then
+  python3 "$helper" owned "$temporary/initializer.json"
+  python3 - "$temporary/initializer.json" "$project_number" "$region" "$runtime_account" <<'PY'
+import json,sys
+value=json.load(open(sys.argv[1]))
+metadata=value.get('metadata',{})
+task=value.get('spec',{}).get('template',{}).get('spec',{}).get('template',{}).get('spec',{})
+if (value.get('kind')!='Job' or metadata.get('name')!='otthonra-initialize-dev'
+    or str(metadata.get('namespace'))!=sys.argv[2]
+    or metadata.get('labels',{}).get('cloud.googleapis.com/location')!=sys.argv[3]
+    or task.get('serviceAccountName')!=sys.argv[4]):
+    raise SystemExit('The existing initializer is not this project’s managed test job; refusing to modify it.')
+PY
+else
+  # Reserve the owned resource for resource-scoped CI access. Never execute it.
+  # The intentionally absent command cannot initialize data if invoked early.
+  gc run jobs create otthonra-initialize-dev --region="$region" \
+    --image=us-docker.pkg.dev/cloudrun/container/hello:latest \
+    --command=/otthonra-initializer-not-configured --service-account="$runtime_account" \
+    --tasks=1 --parallelism=1 --max-retries=0 --task-timeout=900s --memory=1Gi --cpu=1 \
+    --labels="$labels" >/dev/null
+fi
+gc run jobs add-iam-policy-binding otthonra-initialize-dev --region="$region" \
+  --member="serviceAccount:$deploy_account" --role=roles/run.developer >/dev/null
 
 step 'Óránkénti teszt kreditvisszatérítés'
 # The Scheduler service agent mints short-lived OIDC tokens; no user key or

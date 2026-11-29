@@ -6,6 +6,8 @@ Az előkészített kód és a CI-ellenőrzés önmagában nem jelenti, hogy az a
 
 ## Első indítás Cloud Shellből
 
+A sémák, katalógusok és tesztadatok telepítéskori előkészítését az `otthonra-initialize-dev` Cloud Run Job végzi, az API frissítése előtt. Új API-példány indulásakor csak rövid, olvasó ellenőrzés fut. Meglévő környezetnél az új Job és jogosultsága egyszeri bootstrap-frissítést igényel; a lépéseket az [adatbázis-előkészítés útmutatója](DEPLOYMENT-INITIALIZATION.md) tartalmazza.
+
 Nyisd meg a [Google Cloud Shellt](https://console.cloud.google.com/cloudshell), és használd azt a Google-fiókot, amely az `ingatlan-513620` projektet kezeli. A projekthez aktív számlázási fiók szükséges. Egy számlázási fiók több projekthez is kapcsolódhat; a telepítő ellenőrzi a kiválasztott projekt állapotát és számlázását.
 
 A következő blokk új `ingatlan-cloud-test` könyvtárba tölti le a telepítési ágat:
@@ -156,7 +158,7 @@ Ha a helyi Docker-feltöltés korábban hálózati hibát adott, a fenti parancs
 
 ## Városrészek és Google-címkeresés
 
-Az új backendkép a `data/neighborhoods/search-areas.geojson.gz` rögzített forrásának mind a **4308** városrészhatárát betölti a MySQL `NeighborhoodSearchAreas` táblájába, natív, térben indexelt `SRID 4326` geometriaként. A több részből álló határok és a lyukak megmaradnak. Az import adatbáziszár és verziójelölő mellett, tranzakcióban fut; azonos verzió hidegindítása nem importálja újra a geometriákat. A TEST alkalmazásadatok visszaállítása ezt a katalógust megőrzi. Az indulás sikertelen importnál hibával megáll. A böngésző csak a neveket és azonosítókat kapja meg, a határgeometriákat nem.
+Az új backendkép a `data/neighborhoods/search-areas.geojson.gz` rögzített forrásának mind a **4308** városrészhatárát betölti a MySQL `NeighborhoodSearchAreas` táblájába, natív, térben indexelt `SRID 4326` geometriaként. A több részből álló határok és a lyukak megmaradnak. Az import adatbáziszár és verziójelölő mellett, tranzakcióban fut; azonos verzió hidegindítása nem importálja újra a geometriákat. A TEST alkalmazásadatok visszaállítása ezt a katalógust megőrzi. A kiadás sikertelen importnál, az API frissítése előtt megáll. A böngésző csak a neveket és azonosítókat kapja meg, a határgeometriákat nem.
 
 A keresésben egyszerre több városrész választható, VAGY kapcsolatban a többi kiválasztott helyszínnel. Az ingatlan tagságát a teljes cím Google által visszaadott koordinátája és a tárolt sokszögek metszése határozza meg; határpont és átfedés esetén több tagság is lehet. A városrészhatárok egy része becslés, nem hivatalos közigazgatási határ. A pontos cím és a koordináta a tulajdonos saját adatlapján marad; a címkeresési eredmény az adott ingatlanhoz tartozik, felhasználók között nincs közös címeredmény-gyorsítótár.
 
@@ -261,13 +263,13 @@ A minták összesen 207 döntést, köztük 203 függő érdeklődést és két 
 
 ### Automatikus alaphelyzetbe állítás telepítéskor
 
-A normál **Deploy Google Cloud test** workflow telepíti az új API-képet és a webet. A backend az indulásakor, az alkalmazás kiszolgálása előtt tölti fel a beágyazott adatokat; a telepítés után nincs külön API-s feltöltő lépés. Merge után elég **Actions → Deploy Google Cloud test → Run workflow**, a `main` ágon. Külön adatfeltöltő workflow-t vagy parancsot nem kell indítani.
+A normál **Deploy Google Cloud test** workflow telepíti az új API-képet és a webet. Az inicializáló Job az API frissítése előtt tölti fel a beágyazott adatokat; a telepítés után nincs külön API-s feltöltő lépés. Merge után elég **Actions → Deploy Google Cloud test → Run workflow**, a `main` ágon. Külön adatfeltöltő workflow-t vagy parancsot nem kell indítani.
 
 A teszttelepítés `Database__SeedTestFixtures=true` beállítást kap. Ez kizárólag `Deployment__Environment=test` környezetben engedélyezi az automatikus tesztadat-kezelést; a szokásos éles környezetben nem töröl és nem tölt fel adatokat. A szerver ASP.NET környezete a teszttelepítésben is lehet `Production`: a tesztjogosultságot a külön `Deployment__Environment=test` beállítás jelenti.
 
-Minden új Cloud Run-revízió (`K_REVISION`) első indulása alaphelyzetbe állítja a teszt alkalmazásadatait, majd létrehozza a 17 felhasználót, a 481 ingatlant, a 499 keresést, a kezdő krediteket, az aktív profilokat és az előkészített érdeklődéseket, párosításokat, üzeneteket és értesítéseket. Az előző tesztállapot összes felhasználója — a kézzel regisztrált fiókok is —, saját hirdetése, keresése, döntése, párosítása, üzenete, jelentése és kreditmozgása törlődik. Így az új telepítés után a korábban végighúzott minták helyett újra végigpróbálható alapállapot fogad.
+Minden új, tervezett Cloud Run-revízió inicializáló Jobja az API kiadása előtt alaphelyzetbe állítja a teszt alkalmazásadatait, majd létrehozza a 17 felhasználót, a 481 ingatlant, a 499 keresést, a kezdő krediteket, az aktív profilokat és az előkészített érdeklődéseket, párosításokat, üzeneteket és értesítéseket. Az előző tesztállapot összes felhasználója — a kézzel regisztrált fiókok is —, saját hirdetése, keresése, döntése, párosítása, üzenete, jelentése és kreditmozgása törlődik. Így az új telepítés után a korábban végighúzott minták helyett újra végigpróbálható alapállapot fogad.
 
-Az adatbáziszár és a revíziók feltöltési előzménye gondoskodik arról, hogy több párhuzamosan induló példány is csak egyszer hajtsa végre ezt egy új revízióhoz. Az azonos revízió hidegindítása vagy újraindítása nem állítja vissza a tesztelés közbeni módosításokat. Egy korábban már feltöltött régi revízió újraindulása sem törli az újabb revízióval létrejött adatokat. A séma és a feltöltési előzmények megmaradnak; a folyamat az alkalmazás tesztadatait kezeli.
+Az adatbáziszár és a revíziók feltöltési előzménye gondoskodik arról, hogy párhuzamos inicializáló végrehajtások is csak egyszer hajtsák végre ezt egy új revízióhoz. Az azonos revízió hidegindítása vagy újraindítása nem állítja vissza a tesztelés közbeni módosításokat. Egy korábban már feltöltött régi revízió újraindulása sem törli az újabb revízióval létrejött adatokat. A séma és a feltöltési előzmények megmaradnak; a folyamat az alkalmazás tesztadatait kezeli.
 
 A beágyazott csomag forrása a `scripts/gcp/demo-data.mjs`; a verziózott JSON a `backend/Otthonra.Api/Data/test-fixtures.json` fájlban van. Katalógusmódosításkor a tároló gyökerében generáld újra és ellenőrizd:
 
@@ -286,7 +288,7 @@ A `seed-dev.mjs` megmarad opcionális fejlesztői eszközként olyan backendhez,
 node scripts/gcp/seed-dev.mjs --batch proba-2 --config /abszolut/utvonal/dev-config.json
 ```
 
-Ez az eszköz a teszt API ellenőrzése és hitelesítés után dolgozik, nyugtával kerüli a duplikációt, és megőrzi a revízión belüli korábbi adatokat. A hitelesítési korlát miatt legfeljebb 10 belépési/regisztrációs kérést küld 61 másodperces ablakonként, látható várakozással. Az így hozzáadott adatok is törlődnek a következő új teszt Cloud Run-revízió indulásakor.
+Ez az eszköz a teszt API ellenőrzése és hitelesítés után dolgozik, nyugtával kerüli a duplikációt, és megőrzi a revízión belüli korábbi adatokat. A hitelesítési korlát miatt legfeljebb 10 belépési/regisztrációs kérést küld 61 másodperces ablakonként, látható várakozással. Az így hozzáadott adatok is törlődnek a következő új teszt Cloud Run-revízió telepítéskori inicializálásakor.
 
 Az opcionális API-s feltöltő a fiókokat és a profilokat hozza létre, fiókonként 100 tesztkredittel. Az előkészített érdeklődéseket, párosításokat, üzeneteket és értesítéseket nem importálja; ezekhez a normál, beágyazott tesztadatokat használó telepítés szükséges.
 
@@ -298,7 +300,7 @@ A felület „Tesztkörnyezet” jelölést mutat. A kreditek ingyenes tesztkred
 
 A `deploy-dev.sh` csak akkor írja ki, hogy a tesztalkalmazás kész, ha a saját API és a Hostingen át elért API is a tesztkörnyezetet azonosítja és az adatbázist eléri. A böngészős helyi demó továbbra is külön használható a fejlesztői környezetben; a feltöltött tesztoldal szerverhiba esetén hibát jelez, és megtartja az élő API-módot.
 
-Az alaptelepítés külön tesztadatbázist használ, amelyben a backend indulási lépése hozza létre a fenti példákat. A Codespaces adatait nem importálja automatikusan. Meglévő adatok átviteléhez külön export/import szükséges.
+Az alaptelepítés külön tesztadatbázist használ, amelyben a telepítés inicializáló Jobja hozza létre a fenti példákat. A Codespaces adatait nem importálja automatikusan. Meglévő adatok átviteléhez külön export/import szükséges.
 
 ## Mit hoz létre, és mennyibe kerül?
 
@@ -415,7 +417,7 @@ A CI `tests/tab-resume-browser.test.mjs` próbái késleltetett szerverválassza
 
 ## Értesítések az összes saját profilhoz
 
-Az értesítési lista a fiók összes ingatlanjához és kereséséhez kapcsolódó eseményeket tartalmazza, az aktív profil kiválasztásától függetlenül. Új kedvelés, párosítás, beérkezett üzenet, névtelen ingatlan-visszajelzés, visszajelzés-csomag teljesülése/lejárata, kreditjóváírás és visszatérítés is megjelenhet benne. A korábbi események egyszeri feltöltése az induláskor történik; a már olvasott visszatérítések azonosítója és olvasási időpontja megmarad.
+Az értesítési lista a fiók összes ingatlanjához és kereséséhez kapcsolódó eseményeket tartalmazza, az aktív profil kiválasztásától függetlenül. Új kedvelés, párosítás, beérkezett üzenet, névtelen ingatlan-visszajelzés, visszajelzés-csomag teljesülése/lejárata, kreditjóváírás és visszatérítés is megjelenhet benne. A korábbi események egyszeri feltöltése a telepítéskori előkészítésben történik; a már olvasott visszatérítések azonosítója és olvasási időpontja megmarad.
 
 A „Megtekintés” szükség esetén aktiválja az értesítéshez tartozó saját profilt, majd a konkrét érdeklődőt, beszélgetést, ingatlanstatisztikát vagy krediteket nyitja meg. Régebbi kedvelés akkor is közvetlenül megnyitható, ha nincs a „Téged kedveltek” lista első oldalán. Törölt profilra nem lehet visszaváltani; a korábbi párosításhoz tartozó beszélgetés ettől még megmarad.
 

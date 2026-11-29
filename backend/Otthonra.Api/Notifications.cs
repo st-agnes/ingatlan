@@ -45,8 +45,10 @@ public static class RefundEndpoints
     {
         services.TryAddSingleton<TimeProvider>(TimeProvider.System);
         services.AddSingleton<LikeRefundService>();
-        services.AddHostedService<LikeRefundWorker>();
         var settings = RefundSchedulerSettings.From(configuration);
+        // Cloud Scheduler and authenticated catch-up remain durable when Run
+        // scales to zero. Avoid a global refund batch on every serving startup.
+        if (settings is null) services.AddHostedService<LikeRefundWorker>();
         if (settings is not null)
         {
             services.AddSingleton(settings);

@@ -3,16 +3,60 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
 using System.Threading.RateLimiting;
+using System.Runtime.InteropServices;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Otthonra.Api;
 
+// The deployment job never constructs a web host, validates a JWT key, maps
+// endpoints or starts hosted refund workers.
+if (args.Contains("--initialize-database", StringComparer.Ordinal))
+{
+    var command = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings {
+        Args = args.Where(value => value != "--initialize-database").ToArray(),
+        EnvironmentName = Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT") ?? Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT")
+    });
+    using var cancellation = new CancellationTokenSource();
+    ConsoleCancelEventHandler cancel = (_, e) => { e.Cancel = true; cancellation.Cancel(); };
+    Console.CancelKeyPress += cancel;
+    using var termination = OperatingSystem.IsWindows() ? null : PosixSignalRegistration.Create(PosixSignal.SIGTERM, context => { context.Cancel = true; cancellation.Cancel(); });
+    try
+    {
+        var isDevelopment = command.Environment.IsDevelopment();
+        var target = DeploymentSettings.From(command.Configuration, command.Environment.EnvironmentName);
+        var settings = DatabaseDeploymentSettings.From(command.Configuration, target, isDevelopment)
+            ?? throw new InvalidOperationException("The initialization command requires deployment initialization mode.");
+        var sql = command.Configuration.GetConnectionString("MySql") ?? throw new InvalidOperationException("The initialization command requires a database connection.");
+        await using var proxy = await DeploymentSqlProxy.StartAsync(command.Configuration, sql, cancellation.Token);
+        await DatabaseDeployment.InitializeAsync(sql, settings, target, isDevelopment, cancellation.Token);
+        Console.WriteLine("Database deployment initialization completed.");
+    }
+    catch (Exception error)
+    {
+        // Raw provider exceptions can contain server/account information. The
+        // controlled job reports its phase/category without publishing secrets.
+        Console.Error.WriteLine($"Database deployment initialization failed ({error.GetType().Name}).");
+        Environment.ExitCode = 1;
+    }
+    finally { Console.CancelKeyPress -= cancel; }
+    return;
+}
+
 var builder = WebApplication.CreateBuilder(args);
 var development = builder.Environment.IsDevelopment();
 var deployment = DeploymentSettings.From(builder.Configuration, builder.Environment.EnvironmentName);
 var connection = builder.Configuration.GetConnectionString("MySql") ?? (development ? "Server=localhost;Port=3306;Database=otthonra;User=otthonra;Password=local-only-change-me" : throw new InvalidOperationException("ConnectionStrings__MySql is required."));
+var databaseDeployment = DatabaseDeploymentSettings.From(builder.Configuration, deployment, development);
+DatabaseInitializationReceipt? initializationReceipt = null;
+if (databaseDeployment is not null)
+{
+    var revision = builder.Configuration["K_REVISION"];
+    if (!string.IsNullOrEmpty(revision) && revision != databaseDeployment.DeploymentId)
+        throw new InvalidOperationException("The serving revision differs from its initialized database deployment identity.");
+    initializationReceipt = await DatabaseDeployment.VerifyAsync(connection, databaseDeployment);
+}
 var signingKey = builder.Configuration["Jwt:Key"] ?? (development ? "otthonra-development-only-signing-key-change-before-production" : "");
 if (signingKey.Length < 32 || (!development && signingKey.Contains("development-only"))) throw new InvalidOperationException("Jwt__Key must be a private random key of at least 32 characters.");
 const string issuer = "otthonra-api";
@@ -59,8 +103,8 @@ app.UseRateLimiter();
 app.UseAuthorization();
 
 // Initialize schemas explicitly. Disposable fixtures require both a test deployment and its separate opt-in flag.
-string? testDataVersion = null;
-if (builder.Configuration.GetValue<bool>("Database:Initialize"))
+string? testDataVersion = initializationReceipt?.TestDataVersion;
+if (databaseDeployment is null && builder.Configuration.GetValue<bool>("Database:Initialize"))
 {
     await using var scope = app.Services.CreateAsyncScope();
     var db = scope.ServiceProvider.GetRequiredService<AppDb>();
@@ -87,11 +131,23 @@ app.MapGet("/api/locations", (string? q, int? limit, string? kind) => Results.Ok
 app.MapGet("/api/streets", (string? q, int? limit, string? locationId) => Results.Ok(new {
     items = StreetCatalog.Search(q, limit ?? 12, locationId).Select(LocationCatalog.FromStreet)
 }));
-app.MapGet("/api/health", async Task<IResult> (AppDb db) => await db.Database.CanConnectAsync()
-    ? Results.Ok(new { status = "ready", deployment = deployment.Name, testCreditsEnabled = deployment.AllowDemoTopup, testDataVersion,
-        neighborhoodCount = NeighborhoodCatalog.ExpectedCount, neighborhoodDatasetVersion = NeighborhoodCatalog.DatasetVersion,
-        streetCount = StreetCatalog.All.Count, streetDatasetVersion = StreetCatalog.DatasetVersion })
-    : Results.Json(new { status = "database-unavailable", deployment = deployment.Name, testCreditsEnabled = deployment.AllowDemoTopup, testDataVersion }, statusCode: 503));
+app.MapGet("/api/health", async Task<IResult> (CancellationToken cancellationToken) =>
+{
+    try
+    {
+        var receipt = databaseDeployment is null ? null : await DatabaseDeployment.VerifyAsync(connection, databaseDeployment, cancellationToken);
+        if (databaseDeployment is null && !await DatabaseDeployment.CanConnectAsync(connection, cancellationToken))
+            return Results.Json(new { status = "database-unavailable", deployment = deployment.Name }, statusCode: 503);
+        return Results.Ok(new { status = "ready", deployment = deployment.Name, testCreditsEnabled = deployment.AllowDemoTopup,
+            testDataVersion = receipt?.TestDataVersion ?? testDataVersion, initializationDeploymentId = receipt?.DeploymentId,
+            neighborhoodCount = NeighborhoodCatalog.ExpectedCount, neighborhoodDatasetVersion = NeighborhoodCatalog.ExpectedSourceSha256,
+            streetCount = StreetCatalog.ExpectedCount, streetDatasetVersion = StreetCatalog.ExpectedDatasetVersion });
+    }
+    catch (InvalidOperationException)
+    {
+        return Results.Json(new { status = "initialization-unavailable", deployment = deployment.Name }, statusCode: 503);
+    }
+});
 
 object Session(User user)
 {

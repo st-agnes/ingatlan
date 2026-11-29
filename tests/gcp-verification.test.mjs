@@ -106,6 +106,27 @@ test('direct API verification uses the same strict fixture and database requirem
   await assert.rejects(old.run({origin:'https://otthonra-api-dev-120611818277.europe-west1.run.app',hosting:false}),/API verification failed.*expected/);
 });
 
+test('API and Hosting checks reject an old pinned revision even when fixture versions match', async () => {
+  const deploymentId = 'otthonra-api-dev-dev-20261129-123';
+  for (const hosting of [true, false]) {
+    const target = hosting ? origin : 'https://otthonra-api-dev-120611818277.europe-west1.run.app';
+    for (const initializationDeploymentId of [undefined, 'otthonra-api-dev-dev-old-123']) {
+      const h = harness({attempts: 1, fetchResponse: url => response(url.pathname, {...health, initializationDeploymentId})});
+      await assert.rejects(h.run({hosting, origin: target, deploymentId}), /initialization deployment does not match/);
+    }
+    const current = harness({fetchResponse: url => response(url.pathname, {...health, initializationDeploymentId: deploymentId})});
+    assert.equal((await current.run({hosting, origin: target, deploymentId})).ready, true);
+  }
+});
+
+test('untrusted expected deployment identifiers are rejected without requests or reflected input', async () => {
+  for (const deploymentId of ['', null, 42, 'otthonra-api-prod-new', 'private-token-value', 'otthonra-api-dev-' + 'x'.repeat(64)]) {
+    const h = harness();
+    await assert.rejects(h.run({deploymentId}), error => !error.message.includes('private-token-value'));
+    assert.equal(h.calls.length, 0);
+  }
+});
+
 test('invalid origins and unbounded verification options fail before any request',async()=>{
   for(const change of [
     {origin:'http://otthonra-dev-120611818277.web.app'}, {origin:'https://user:password@otthonra-dev-120611818277.web.app'},
