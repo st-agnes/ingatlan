@@ -21,6 +21,7 @@ public sealed class LocationStorageSchemaTests
         var point = property.FindProperty(nameof(Property.Position))!;
         Assert.Equal(typeof(Point), point.ClrType);
         Assert.False(point.IsNullable);
+        Assert.Equal(PropertyAccessMode.Property, point.GetPropertyAccessMode());
         Assert.Equal("point", point.GetColumnType());
         foreach (var name in new[] { "Latitude", "Longitude", "NeighborhoodIdsJson", "SecondaryHeatingType", "SharedGarden" })
             Assert.Null(property.FindProperty(name));

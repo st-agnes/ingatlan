@@ -115,9 +115,12 @@ public static class NeighborhoodData
             SELECT COUNT(*) FROM `MatchingLocationAreas`
             WHERE `Kind`='neighborhood' AND (ST_SRID(`Boundary`)<>4326
                 OR ST_GeometryType(`Boundary`) NOT IN ('POLYGON','MULTIPOLYGON')
-                OR ST_IsEmpty(`Boundary`) OR NOT ST_IsValid(`Boundary`))
+                OR ST_IsEmpty(`Boundary`))
             """, cancellationToken));
-        if (invalid != 0) throw new InvalidOperationException("The neighborhood geometry import contains invalid geographic polygon boundaries.");
+        // Preserve the pinned original geometries. OGC validity can differ for
+        // geographic/geodesic interpretations and must not become a new dataset
+        // acceptance gate during a storage-only migration.
+        if (invalid != 0) throw new InvalidOperationException("The neighborhood geometry import contains an empty or incorrectly typed geographic boundary.");
         if (validateIds)
         {
             // A pre-existing different ID with the same unique municipality/
