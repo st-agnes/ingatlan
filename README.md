@@ -63,7 +63,7 @@ Azonos tesztrevízió újraindításakor az érdeklődések, beszélgetések és
 
 A próba tetszőlegesen újraindítható a két kijelölt tesztfiókból. Az eladó előre megvett 10 válaszos csomaggal és 90 tesztkredittel indul, a kereső a következő elutasításnál kap kérdést. A gomb csak a külön előkészített tesztkörnyezetben érhető el, és csak a próba adatait állítja vissza; más tesztfiókok tevékenységét megőrzi.
 
-A feltöltés a backend indulásának része. Merge után a szokásos **Actions → Deploy Google Cloud test → Run workflow → main** telepítést indítsd: a backendbe beágyazott tesztadatcsomag automatikusan létrejön, külön adatfeltöltő parancs vagy workflow nélkül.
+A feltöltést a telepítéskor egyszer lefutó inicializáló Job végzi, az API frissítése előtt. Merge után a szokásos **Actions → Deploy Google Cloud test → Run workflow → main** telepítést indítsd: a backendbe beágyazott tesztadatcsomag automatikusan létrejön, külön adatfeltöltő parancs vagy workflow nélkül.
 
 A workflow alapból beköti a már létrehozott `otthonra-geocoding-dev` Secret Manager-kulcsot a szerveroldali Google-címkereséshez; a meglévő `GCP_DEV_CONFIG` változót nem kell módosítani. Cloud Shellben ehhez `bash scripts/gcp/run-dev.sh --deploy-only --google-geocoding` használható. Kulcs nélküli teszttelepítésnél vedd ki a workflow `use_google_geocoding` jelölését. A kulcs és a futtatási jogosultság egyszeri beállítása a telepítési útmutatóban szerepel.
 
@@ -79,7 +79,7 @@ Első telepítés, várható költség, Google-hitelesítés és későbbi GitHu
 
 A tároló tartalmazza a fejlesztéshez szükséges .NET 8 SDK, Node.js 22 és MySQL 8 környezet konfigurációját a `.devcontainer/` alatt. Devcontainer-kompatibilis felhős környezetben (például GitHub Codespaces) a környezet automatikusan telepít, fordít és indít. A webes felület a továbbított **3000-es porton** érhető el, az API ugyanazon a címen, az `/api` útvonal alatt működik. Telefonon sem kell a távoli API localhost-címét kézzel megadni.
 
-Az utcakereső indexét a .NET-build automatikusan előállítja és az API-ba csomagolja; az új példányok kész indexet töltenek be. Külön generáló parancs nem szükséges. Az indulási optimalizálás működése és ellenőrzése: [előállított utcakatalógus](docs/STREET-INDEX.md).
+Az utcakereső indexét a .NET-build automatikusan előállítja és az API-ba csomagolja; az új példányok kész indexet töltenek be. Külön generáló parancs nem szükséges. Az indulási optimalizálás működése és ellenőrzése: [előállított utcakatalógus](docs/STREET-INDEX.md) és [telepítéskori adatbázis-előkészítés](docs/DEPLOYMENT-INITIALIZATION.md). Az új Job és erőforrásra szűkített jogosultsága egyszeri bootstrap-frissítést igényel; az API későbbi indulásai csak az elkészült állapotot ellenőrzik.
 
 Más felhős fejlesztőkörnyezet előkészítésekor az installlépés: `bash scripts/cloud-setup.sh`; az indítás: `node scripts/dev.mjs --background`. A telepítő a hiányzó .NET 8 SDK-t a projekt saját, Gitből kizárt `.local/` könyvtárába telepíti. A MySQL-t a mellékelt konfiguráció indítja, vagy a `ConnectionStrings__MySql` változóval megadott szervert használja. A szükséges eszköz- és hálózati jogosultságokat a futtatókörnyezetnek biztosítania kell.
 
@@ -192,7 +192,7 @@ A JavaScript-tesztek a katalógust, a modellt, az API-adaptert, az offline felü
 
 ## Meglévő adatok frissítése
 
-A normál additív sémafrissítés megőrzi a MySQL-adatokat és a böngészős demó mentett döntéseit, találatait. A felhős teszttelepítés külön, engedélyezett indulási szabálya új Cloud Run-revíziónál az alkalmazásadatokat alaphelyzetbe állítja a fenti tesztadatcsomagra. `Database__Initialize=true` esetén az indulás az EF `EnsureCreated` után lefuttatja a `SchemaUpgrade` additív, ismételhető frissítését (`20261102-locations-and-lot-area`): hozzáadja a helyazonosító- és telekméretmezőket. A meglévő helyadatokat a rendszer az ismert település- és kerületnevekből értelmezi. Frissítéshez indítsd újra az új verziót a meglévő kötettel; az adatbázist és a Docker-kötetet nem kell törölni.
+A normál additív sémafrissítés megőrzi a MySQL-adatokat és a böngészős demó mentett döntéseit, találatait. A felhős teszttelepítés külön, engedélyezett inicializáló Jobja az új Cloud Run-revízió kiadása előtt az alkalmazásadatokat alaphelyzetbe állítja a fenti tesztadatcsomagra. Helyi fejlesztésnél `Database__Initialize=true` esetén az indulás az EF `EnsureCreated` után lefuttatja a `SchemaUpgrade` additív, ismételhető frissítését (`20261102-locations-and-lot-area`): hozzáadja a helyazonosító- és telekméretmezőket. A meglévő helyadatokat a rendszer az ismert település- és kerületnevekből értelmezi. Frissítéshez indítsd újra az új verziót a meglévő kötettel; az adatbázist és a Docker-kötetet nem kell törölni.
 
 A `20261123-floor-and-garden-amenities` a legfelső emelet, a kertadatok és az új keresési követelmények nyolc oszlopát adja hozzá adatvesztés nélkül. A szokásos új API-képes telepítés szükséges hozzá.
 

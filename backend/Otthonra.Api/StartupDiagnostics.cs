@@ -13,7 +13,7 @@ public sealed class StartupDiagnostics
     {
         "process.main-enter", "host.create-builder", "host.configure-services", "host.build", "host.map-endpoints",
         "host.starting", "host.started", "host.stopping", "host.stopped", "database.initialize",
-        "database.ensure-created", "database.matching-schema", "database.schema-upgrade", "database.neighborhoods",
+        "database.deployment-check", "database.ensure-created", "database.matching-schema", "database.schema-upgrade", "database.neighborhoods",
         "database.matching-geography", "database.streets", "database.test-fixtures", "database.demo-seed",
         "database.notifications", "catalog.streets.load", "catalog.streets.parse", "catalog.streets.index",
         "catalog.streets.sort", "request.health", "request.login", "request.other"

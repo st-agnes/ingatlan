@@ -10,13 +10,16 @@ const networkCodes = new Set(['ENOTFOUND','ECONNREFUSED','ECONNRESET','ETIMEDOUT
   'UNABLE_TO_VERIFY_LEAF_SIGNATURE','ERR_TLS_CERT_ALTNAME_INVALID']);
 
 export async function verifyTestDeployment({origin, hosting = false, fetchImpl = fetch, wait = pause,
-  log = console.log, attempts = 12, delayMs = 5000, timeoutMs = 10000} = {}) {
+  log = console.log, attempts = 12, delayMs = 5000, timeoutMs = 10000, deploymentId} = {}) {
   const base = new URL(origin);
   if (base.protocol !== 'https:' || base.username || base.password || base.port || base.pathname !== '/'
       || base.search || base.hash || !(hosting ? /^otthonra-dev-[1-9][0-9]*\.web\.app$/.test(base.hostname)
         : base.hostname.endsWith('.run.app'))) throw new Error('Use the expected HTTPS test service origin.');
   if (!Number.isInteger(attempts) || attempts < 1 || attempts > 12 || !Number.isInteger(delayMs) || delayMs < 0 || delayMs > 5000
       || !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 10000) throw new Error('Invalid bounded verification limits.');
+  if (deploymentId !== undefined && (typeof deploymentId !== 'string' || deploymentId.length > 63
+      || !/^otthonra-api-dev-[a-z][a-z0-9-]*[a-z0-9]$/.test(deploymentId)))
+    throw new Error('Invalid expected test initialization deployment.');
   const paths = hosting ? ['/', '/runtime-config.js', '/api/health'] : ['/api/health'];
   const probeId = randomUUID();
   let failures = [];
@@ -43,6 +46,9 @@ export async function verifyTestDeployment({origin, hosting = false, fetchImpl =
           ...(health?.testCreditsEnabled === true ? [] : ['/api/health: test credits are not enabled']),
           ...(health?.testDataVersion === TEST_FIXTURE_VERSION ? [] : [
             `/api/health: testDataVersion=${safeVersion(health?.testDataVersion)} (expected ${TEST_FIXTURE_VERSION})`
+          ]),
+          ...(deploymentId === undefined || health?.initializationDeploymentId === deploymentId ? [] : [
+            '/api/health: initialization deployment does not match this release'
           ])
         ]};
       } catch (error) {
@@ -64,10 +70,11 @@ export async function verifyTestDeployment({origin, hosting = false, fetchImpl =
 }
 
 async function main() {
-  const [mode, origin, ...extra] = process.argv.slice(2);
-  if (!['--api', '--hosting'].includes(mode) || !origin || extra.length)
-    throw new Error('Usage: node scripts/gcp/verify-dev.mjs --api|--hosting HTTPS_ORIGIN');
-  await verifyTestDeployment({origin, hosting: mode === '--hosting'});
+  const [mode, origin, flag, deploymentId, ...extra] = process.argv.slice(2);
+  if (!['--api', '--hosting'].includes(mode) || !origin || extra.length
+      || (flag !== undefined && (flag !== '--deployment-id' || !deploymentId)))
+    throw new Error('Usage: node scripts/gcp/verify-dev.mjs --api|--hosting HTTPS_ORIGIN [--deployment-id FULL_REVISION]');
+  await verifyTestDeployment({origin, hosting: mode === '--hosting', deploymentId});
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href)
   main().catch(error => { console.error(error.message); process.exitCode = 1; });

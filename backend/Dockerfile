@@ -17,7 +17,10 @@ RUN dotnet publish backend/Otthonra.Api/Otthonra.Api.csproj -c Release -o /app -
 FROM mcr.microsoft.com/dotnet/aspnet:8.0
 WORKDIR /app
 COPY --from=build /app .
+COPY --from=gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.26.3 /cloud-sql-proxy /usr/local/bin/cloud-sql-proxy
 COPY dist/THIRD-PARTY-NOTICES.txt /app/THIRD-PARTY-NOTICES.txt
+COPY backend/THIRD-PARTY-NOTICES.txt /app/THIRD-PARTY-BACKEND-NOTICES.txt
+COPY backend/cloud-sql-proxy-LICENSE.txt /app/licenses/cloud-sql-proxy-LICENSE.txt
 ENV ASPNETCORE_HTTP_PORTS=8080
 USER $APP_UID
 EXPOSE 8080
