@@ -541,3 +541,5 @@ form label[for],.entity-wizard .location-search-controls>label{font-size:14px}
 @media(min-width:760px){.incoming-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(min-width:1400px){.incoming-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media(max-width:759px){.incoming-grid{grid-template-columns:1fr}}
+
+.contact-person-name{display:flex;align-items:center;gap:7px}
