@@ -1042,11 +1042,12 @@ test('a delayed auth route event preserves entered registration details while br
 function partialOnlyFixture(){return accountFixture(raw=>{
  raw.matches=[];raw.decisions=[];raw.reports=[];
  raw.properties=raw.properties.filter(item=>item.ownerId==='me'||['p1','p2'].includes(item.id));
- Object.assign(raw.searches.find(item=>item.id==='own-s1'),{minPrice:null,maxPrice:10,minArea:50,maxArea:85,minRooms:2,maxRooms:4,conditions:[],buildings:[],heatingTypes:[],balcony:false,elevator:false});
+ Object.assign(raw.searches.find(item=>item.id==='own-s1'),{minPrice:null,maxPrice:40,minArea:50,maxArea:85,minRooms:2,maxRooms:4,conditions:[],buildings:[],heatingTypes:[],balcony:false,elevator:false});
 });}
 
 test('partial recommendations remain hidden without clicking the single consent action',async()=>{
  const t=await setup({initialRaw:partialOnlyFixture()}),before=t.model.getState();
+ const eligiblePartial=t.model.feed({includeApproximate:true});assert.equal(eligiblePartial.length,2);assert.ok(eligiblePartial.every(item=>item.score>=20&&item.score<100&&!item.isExact),'The consent fixture contains eligible partial matches above the discovery relevance floor');
  assert.equal(t.document.getElementById('candidate'),null);assert.match(t.document.getElementById('app').innerHTML,/Elfogytak a tökéletes egyezések/);
  assert.doesNotMatch(t.document.getElementById('app').innerHTML,/approximate-decline|Csak tökéletes egyezések|Nem, csak/);
  assert.equal((t.document.getElementById('app').innerHTML.match(/data-action="approximate-accept"/g)||[]).length,1);
@@ -1060,7 +1061,8 @@ test('partial consent resets when the active profile or its criteria change',asy
  const t=await setup({initialRaw:partialOnlyFixture()});await t.click({action:'approximate-accept'});assert.ok(t.document.getElementById('candidate'));
  await t.click({action:'activate-one',kind:'search',id:'own-s2'});
  await t.click({action:'activate-one',kind:'search',id:'own-s1'});assert.equal(t.document.getElementById('candidate'),null);assert.match(t.document.getElementById('app').innerHTML,/Elfogytak a tökéletes egyezések/);
- await t.click({action:'approximate-accept'});const search=t.model.getState().searches.find(item=>item.id==='own-s1');t.model.saveEntity('search',{...search,maxPrice:11},search.id);await t.ui.render();
+ await t.click({action:'approximate-accept'});const search=t.model.getState().searches.find(item=>item.id==='own-s1');t.model.saveEntity('search',{...search,maxPrice:41},search.id);await t.ui.render();
+ const changedPartial=t.model.feed({includeApproximate:true});assert.equal(changedPartial.length,2);assert.ok(changedPartial.every(item=>item.score>=20&&item.score<100&&!item.isExact),'Editing the criteria preserves eligible partial matches, so the next prompt verifies consent invalidation');
  assert.equal(t.document.getElementById('candidate'),null);assert.match(t.document.getElementById('app').innerHTML,/Elfogytak a tökéletes egyezések/);
 });
 
@@ -1451,11 +1453,12 @@ function criteriaRow(t,key){
  return {label:match[1].replace(/<[^>]*>/g,''),html:match[2],text:match[2].replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim()};
 }
 
-test('only the location query is a search input while editor progress retains accessible state without visible status captions',async()=>{
+test('location and street queries use search inputs while editor progress retains accessible state without visible status captions',async()=>{
  for(const kind of ['search','property']){
   const t=await setup();t.ui.openEditor(kind,kind==='property'?'own-p1':'own-s1');const form=t.document.getElementById('entity-form'),location=t.document.getElementById('location-input');
   assert.equal(location.type,'search');assert.equal(location.getAttribute('role'),'combobox');assert.equal(location.getAttribute('autocomplete'),'off');assert.equal(location.getAttribute('aria-autocomplete'),'list');
-  assert.deepEqual(form.querySelectorAll('input[type="search"]').map(input=>input.id),['location-input'],'Other fields must retain their actual input semantics');
+  assert.deepEqual(form.querySelectorAll('input[type="search"]').map(input=>input.id),kind==='property'?['location-input','f-street']:['location-input'],'Only the location and seller street queries use search semantics');
+  if(kind==='property'){const street=t.document.getElementById('f-street');assert.equal(street.getAttribute('role'),'combobox');assert.equal(street.getAttribute('autocomplete'),'off');assert.equal(street.getAttribute('aria-autocomplete'),'list');}
   assert.equal(t.document.getElementById('f-title').type,'text');assert.equal(t.document.getElementById(kind==='property'?'f-price':'f-maxPrice').type,'number');assert.equal(t.document.getElementById('f-description').tagName,'TEXTAREA');
   let html=t.document.getElementById('modal-root').innerHTML;assert.doesNotMatch(html,/id="editor-state-\d|<small[^>]*>\s*(?:Kitöltve|Aktuális|Hátravan)/);assert.equal(t.document.getElementById('editor-step-button-0').getAttribute('aria-current'),'step');
   await editorAction(t,'editor-next');assert.equal(editorStep(t),1);assert.equal(t.document.getElementById('editor-step-button-0').getAttribute('data-state'),'completed');assert.equal(t.document.getElementById('editor-step-button-1').getAttribute('aria-current'),'step');
