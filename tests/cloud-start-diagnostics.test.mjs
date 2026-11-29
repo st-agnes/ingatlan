@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFile} from 'node:fs/promises';
-import {inspectColdStartTarget,inspectColdStartMetadata,coldStartRunnerInfo,fetchColdStartResponse,updateColdStartScaling,runColdStart,analyzeColdStartEvidence,sanitizeStartupDiagnostic,sanitizeStartupSystemEvent,parseColdStartArguments,coldStartMarkdown,googleCloudFailure,readColdStartLogs,collectSavedColdStart} from '../scripts/gcp/cold-start-dev.mjs';
+import {inspectColdStartTarget,inspectColdStartMetadata,coldStartRunnerInfo,fetchColdStartResponse,updateColdStartScaling,runColdStart,analyzeColdStartEvidence,sanitizeStartupDiagnostic,sanitizeStartupSystemEvent,parseColdStartArguments,coldStartMarkdown,coldStartSucceeded,googleCloudFailure,readColdStartLogs,collectSavedColdStart} from '../scripts/gcp/cold-start-dev.mjs';
 
 const config={projectId:'ingatlan-513620',projectNumber:'120611818277',region:'europe-west1',
  serviceName:'otthonra-api-dev',registry:'otthonra-dev',sqlInstance:'otthonra-mysql-dev',
@@ -38,6 +38,21 @@ function logFixture(probeNonce=nonce,started=Date.parse('2026-11-28T22:00:00Z'))
  ]};
 }
 
+function forcedStartupFixture(probeNonce=nonce,started=Date.parse('2026-11-28T22:00:00Z')){
+ const logs=logFixture(probeNonce,started),main=clone(logs.instanceRows[1]),host=clone(logs.instanceRows[2]);
+ logs.requestRows[0].timestamp=iso(started+32);logs.requestRows[0].httpRequest.latency='0.055022247s';
+ logs.instanceRows[0].timestamp=iso(started-2800);
+ main.timestamp=iso(started-1300);host.timestamp=iso(started+3500);host.jsonPayload.elapsedMs=4800;
+ logs.instanceRows=[logs.instanceRows[0],
+  record('stdout',iso(started-2400),{textPayload:'The proxy has started successfully and is ready for new connections!'}),
+  record('varlog%2Fsystem',iso(started-1700),{textPayload:'STARTUP HTTP probe succeeded after 2 attempts for container "cloud-sql-proxy" on port 9090 path "/startup".'}),
+  main,host,
+  record('varlog%2Fsystem',iso(started+4600),{textPayload:'STARTUP HTTP probe succeeded after 7 attempts for container "api" on port 8080 path "/api/health".'})
+ ];
+ return {measurement:{startedAt:iso(started-20000),activation:{startedAt:iso(started-5000),source:'before-automatic-scaling-restore'},
+  request:{startedAt:iso(started),clientElapsedMs:4703.2,status:200,ready:true}},...logs};
+}
+
 function harness({requestError=false,logsError=false,preflightError=false,mutationError=false,evidence='cold',changeTraffic=false}={}){
  let clock=Date.parse('2026-11-28T22:00:00Z'), requestStart=clock,probeNonce,fetches=0,describes=0;
  const state=serviceFixture(),updates=[],writes=[],filters=[];
@@ -52,6 +67,7 @@ function harness({requestError=false,logsError=false,preflightError=false,mutati
    }else{
     state.metadata.annotations['run.googleapis.com/scalingMode']='automatic';
     delete state.metadata.annotations['run.googleapis.com/manualInstanceCount'];
+    if(evidence==='forced')await hooks.sleep(3000);
    }
    if(changeTraffic&&value==='0')state.status.traffic[0].revisionName='otthonra-api-dev-unexpected';
   },
@@ -61,13 +77,13 @@ function harness({requestError=false,logsError=false,preflightError=false,mutati
    fetches++;assert.equal(state.metadata.annotations['run.googleapis.com/scalingMode'],'automatic');
    assert.ok(updates.includes('0')&&updates.includes('auto'),'restoration occurs before the only HTTP request');
    const parsed=new URL(url);assert.equal(parsed.origin,origin);assert.equal(parsed.pathname,'/api/health');assert.ok(options.signal);
-   probeNonce=parsed.searchParams.get('otthonra_cold_probe');requestStart=clock;clock+=21000;
+   probeNonce=parsed.searchParams.get('otthonra_cold_probe');requestStart=clock;clock+=evidence==='forced'?4703.2:21000;
    if(requestError)throw new Error('Controlled request failure');
    return {status:200,health:{status:'ready',deployment:'test'}};
   },
   readLogs:async(_config,filter)=>{
    filters.push(filter);if((logsError&&fetches>0)||(preflightError&&fetches===0))throw new Error('Controlled logs permission failure');
-   const records=logFixture(probeNonce,requestStart);
+   const records=evidence==='forced'?forcedStartupFixture(probeNonce,requestStart):logFixture(probeNonce,requestStart);
    if(evidence==='warm')records.instanceRows=[];
    return filter.includes('labels.instanceId=')?records.instanceRows:records.requestRows;
   }
@@ -241,7 +257,7 @@ test('explicit mode is required and all actual network and gcloud operations rem
  for(const args of [[],['--run','--inspect'],['--run','--collect'],['--collect','--inspect'],['--config'],['--url','https://elsewhere.invalid']])assert.throws(()=>parseColdStartArguments(args));
  const source=await readFile(new URL('../scripts/gcp/cold-start-dev.mjs',import.meta.url),'utf8');
  assert.match(source,/redirect:'error'/);assert.match(source,/AbortSignal\.timeout\(55000\)/);
- assert.match(source,/if\(report\.failure\|\|report\.restore\.failure\|\|!report\.completed/);
+ assert.match(source,/if\(!coldStartSucceeded\(report\)\)process\.exitCode=1/);
  assert.doesNotMatch(source,/remove-tags|clear-tags|update-traffic|sql.*instances.*stop|set-iam-policy|secrets.*versions.*access/);
  assert.doesNotMatch(source,/console\.(?:log|error)\([^\n]*(?:service\)|config\)|snapshot\)|error\.stack)/);
 });
@@ -692,7 +708,7 @@ test('a missing explicit original service maximum prevents the whole probe befor
 test('code fingerprints and post-zero metadata survive read-only collection through a safe optional whitelist',async()=>{
  const h=collectionHarness(),runner=await coldStartRunnerInfo(),zero=serviceFixture();
  assert.match(runner.scriptSha256,/^[a-f0-9]{64}$/);
- assert.equal(runner.runnerVersion,'20261129-cold-http-response-v2');
+ assert.equal(runner.runnerVersion,'20261129-forced-startup-proof-v3');
  assert.equal(runner.scalingTransport,'cloud-run-v2-rest-explicit-restore-limits');
  zero.metadata.annotations['run.googleapis.com/scalingMode']='manual';zero.metadata.annotations['run.googleapis.com/manualInstanceCount']='0';
  zero.metadata.annotations['run.googleapis.com/maxScale']='10';
@@ -818,4 +834,199 @@ test('read-only collection retains an optional bounded HTTP reply and strips unk
  assert.ok(Buffer.byteLength(limited.request.httpResponse?.bodyPreview??'')<=2048);
  const old=collectionHarness(),oldReport=await collectSavedColdStart(old.hooks);
  assert.equal(oldReport.request.httpResponse,undefined,'old measurements do not gain an invented HTTP response');
+});
+
+test('a fresh instance started during automatic restoration has a separate anchored proof, not a full request-cold proof',()=>{
+ const target=inspectColdStartTarget(config,serviceFixture()),logs=forcedStartupFixture();
+ const evidence=analyzeColdStartEvidence({target,nonce,...logs});
+ assert.equal(evidence.coldConfirmed,false,'the client request did not cover the beginning of this startup');
+ assert.equal(evidence.forcedFreshStartupConfirmed,true);
+ assert.equal(evidence.startupProof.kind,'forced-fresh-start');
+ assert.equal(evidence.startupProof.activationStartedAt,logs.measurement.activation.startedAt);
+ assert.equal(evidence.startupProof.instanceStartedAt,logs.instanceRows[0].timestamp);
+ assert.equal(evidence.startupProof.apiReadyAt,logs.instanceRows.at(-1).timestamp);
+ assert.equal(evidence.startupProof.totalStartupMs,7400);
+ assert.equal(evidence.startupProof.requestWaitMs,4703.2);
+ assert.equal(evidence.startupProof.requestCoversStartup,false);
+ assert.equal(evidence.serverLatencyMs,55.022247,'Cloud request latency is separate from both client wait and whole startup');
+ assert.doesNotMatch(JSON.stringify(evidence),new RegExp(privateMarker));
+});
+
+test('forced startup proof requires a bounded activation from this measurement before the new instance and client request',()=>{
+ const target=inspectColdStartTarget(config,serviceFixture());
+ for(const [name,change] of [
+  ['missing activation',logs=>delete logs.measurement.activation],
+  ['missing activation source',logs=>delete logs.measurement.activation.source],
+  ['forged activation source',logs=>logs.measurement.activation.source=privateMarker],
+  ['invalid activation timestamp',logs=>logs.measurement.activation.startedAt=privateMarker],
+  ['activation before measurement',logs=>logs.measurement.activation.startedAt='2026-11-28T21:59:39.000Z'],
+  ['activation after request',logs=>logs.measurement.activation.startedAt='2026-11-28T22:00:00.500Z'],
+  ['instance predates activation',logs=>logs.measurement.activation.startedAt='2026-11-28T21:59:57.500Z'],
+  ['missing measurement start',logs=>delete logs.measurement.startedAt],
+  ['missing client interval',logs=>delete logs.measurement.request.startedAt],
+  ['negative client elapsed',logs=>logs.measurement.request.clientElapsedMs=-1],
+  ['unbounded client elapsed',logs=>logs.measurement.request.clientElapsedMs=60001],
+  ['unready result',logs=>logs.measurement.request.ready=false],
+  ['failed HTTP result',logs=>logs.measurement.request.status=500]
+ ]){
+  const logs=forcedStartupFixture();change(logs);
+  const evidence=analyzeColdStartEvidence({target,nonce,...logs});
+  assert.equal(evidence.coldConfirmed,false,name);assert.equal(evidence.forcedFreshStartupConfirmed,false,name);
+  assert.equal(evidence.startupProof.kind,'unproven',name);
+  assert.doesNotMatch(JSON.stringify(evidence),new RegExp(privateMarker),name);
+ }
+});
+
+test('warm, old, unrelated or incomplete lifecycle records cannot prove forced fresh startup',()=>{
+ const target=inspectColdStartTarget(config,serviceFixture());
+ for(const [name,change] of [
+  ['warm instance',logs=>logs.instanceRows=[]],
+  ['old instance start',logs=>logs.instanceRows[0].timestamp='2026-11-28T21:59:30.000Z'],
+  ['different instance',logs=>{for(const row of logs.instanceRows)row.labels.instanceId='d'.repeat(64);}],
+  ['different revision',logs=>{for(const row of logs.instanceRows)row.resource.labels.revision_name='otthonra-api-dev-other';}],
+  ['wrong nonce',logs=>logs.requestRows[0].httpRequest.requestUrl=`${origin}/api/health?otthonra_cold_probe=wrong`],
+  ['wrong endpoint',logs=>logs.requestRows[0].httpRequest.requestUrl=`${origin}/api/me/entities?otthonra_cold_probe=${nonce}`],
+  ['unrelated request interval',logs=>logs.requestRows[0].timestamp='2026-11-28T21:59:59.000Z'],
+  ['missing main',logs=>logs.instanceRows.splice(3,1)],
+  ['missing host started',logs=>logs.instanceRows.splice(4,1)],
+  ['missing API readiness',logs=>logs.instanceRows.pop()],
+  ['missing proxy readiness',logs=>logs.instanceRows.splice(1,1)],
+  ['missing proxy probe',logs=>logs.instanceRows.splice(2,1)],
+  ['late API readiness',logs=>logs.instanceRows.at(-1).timestamp='2026-11-28T22:00:10.000Z'],
+  ['host before main',logs=>logs.instanceRows[4].timestamp='2026-11-28T21:59:58.000Z'],
+  ['startup label forged in stdout',logs=>logs.instanceRows[0].logName=`projects/${config.projectId}/logs/run.googleapis.com%2Fstdout`],
+  ['duplicate request',logs=>logs.requestRows.push(clone(logs.requestRows[0]))],
+  ['duplicate startup cycle',logs=>{const extra=logs.instanceRows.slice(3,5).map(clone);for(const row of extra)row.jsonPayload.runId='e'.repeat(32);logs.instanceRows.push(...extra);}],
+  ['duplicate main',logs=>logs.instanceRows.push(clone(logs.instanceRows[3]))],
+  ['duplicate new-instance marker',logs=>logs.instanceRows.push(clone(logs.instanceRows[0]))]
+ ]){
+  const logs=forcedStartupFixture();change(logs);
+  const evidence=analyzeColdStartEvidence({target,nonce,...logs});
+  assert.equal(evidence.coldConfirmed,false,name);assert.equal(evidence.forcedFreshStartupConfirmed,false,name);
+  assert.equal(evidence.startupProof.kind,'unproven',name);
+ }
+});
+
+test('the runner records activation before automatic restoration and keeps the same single measured GET and scaling operations',async()=>{
+ const h=harness({evidence:'forced'}),update=h.hooks.updateScaling;let activationStartedAt;
+ h.hooks.updateScaling=async(...args)=>{if(args[1]==='auto'&&!activationStartedAt)activationStartedAt=h.hooks.now().toISOString();return update(...args);};
+ const report=await runColdStart(h.hooks);
+ assert.deepEqual(report.activation,{startedAt:activationStartedAt,source:'before-automatic-scaling-restore'});
+ assert.equal(report.completed,true);assert.equal(report.coldConfirmed,false);assert.equal(report.forcedFreshStartupConfirmed,true);
+ assert.equal(report.evidence.startupProof.kind,'forced-fresh-start');
+ assert.equal(report.evidence.startupProof.totalStartupMs,7400);
+ assert.ok(Math.abs(report.request.clientElapsedMs-4703.2)<0.001);
+ assert.ok(Math.abs(report.evidence.startupProof.requestWaitMs-4703.2)<0.001);
+ assert.equal(h.fetches,1);assert.deepEqual(h.updates,['0','auto']);
+ for(const field of ['automatic','revisionUnchanged','trafficUnchanged','minInstancesUnchanged','maxInstancesUnchanged','controlPlaneReady'])assert.equal(report.restore[field],true);
+ assert.equal(coldStartSucceeded(report),true);
+ assert.match(coldStartMarkdown(report),/IGAZOLT ÚJ PÉLDÁNYINDULÁS/);
+ assert.doesNotMatch(coldStartMarkdown(report),/IGAZOLT HIDEGINDÍTÁS/,'partial request wait must not be presented as whole cold-start latency');
+ assert.doesNotMatch(JSON.stringify(h.writes),new RegExp(privateMarker));
+});
+
+test('read-only collection preserves original valid activation and can recover its proof without new cloud mutations or GETs',async()=>{
+ const h=collectionHarness(),fixture=forcedStartupFixture(),runner=await coldStartRunnerInfo();
+ h.input.report.runner={...runner,privateValue:privateMarker};h.input.snapshot.runner={...runner};
+ h.input.report.activation={...fixture.measurement.activation,privateValue:privateMarker};
+ h.input.report.request={...h.input.report.request,...fixture.measurement.request};
+ h.input.hypothetical=privateMarker;
+ h.hooks.readLogs=async(_config,filter)=>{h.filters.push(filter);return filter.includes('labels.instanceId=')?fixture.instanceRows:fixture.requestRows;};
+ const report=await collectSavedColdStart(h.hooks);
+ assert.equal(report.coldConfirmed,false);assert.equal(report.forcedFreshStartupConfirmed,true);
+ assert.deepEqual(report.activation,fixture.measurement.activation);
+ assert.deepEqual(report.runner,runner,'the original runner remains the measurement origin');
+ assert.equal(report.evidence.startupProof.totalStartupMs,7400);assert.equal(report.request.clientElapsedMs,4703.2);
+ assert.equal(report.collection.readOnly,true);assert.equal(h.filters.length,2);
+ assert.doesNotMatch(JSON.stringify(h.writes),new RegExp(privateMarker));
+});
+
+test('legacy or forged saved activation cannot inherit a fresh-start proof from the newer collector',async()=>{
+ for(const [name,change] of [
+  ['legacy no activation',h=>delete h.input.report.activation],
+  ['legacy no runner',h=>delete h.input.report.runner],
+  ['invalid runner fingerprint',h=>h.input.report.runner.scriptSha256=privateMarker],
+  ['unknown activation source',h=>h.input.report.activation.source=privateMarker],
+  ['activation before saved measurement',h=>h.input.report.activation.startedAt='2026-11-28T21:59:39.000Z'],
+  ['activation after client request',h=>h.input.report.activation.startedAt='2026-11-28T22:00:00.500Z']
+ ]){
+  const h=collectionHarness(),fixture=forcedStartupFixture(),runner=await coldStartRunnerInfo();
+  h.input.report.runner=clone(runner);h.input.snapshot.runner=clone(runner);
+  h.input.report.activation=clone(fixture.measurement.activation);
+  h.input.report.request={...h.input.report.request,...fixture.measurement.request};
+  change(h);
+  h.hooks.readLogs=async(_config,filter)=>{h.filters.push(filter);return filter.includes('labels.instanceId=')?fixture.instanceRows:fixture.requestRows;};
+  const report=await collectSavedColdStart(h.hooks);
+  assert.equal(report.coldConfirmed,false,name);assert.equal(report.forcedFreshStartupConfirmed,false,name);
+  assert.equal(report.activation,undefined,name);assert.equal(report.evidence.startupProof.kind,'unproven',name);
+  assert.doesNotMatch(JSON.stringify(h.writes),new RegExp(privateMarker),name);
+ }
+});
+
+test('CLI success for either proof still requires a ready request and every restoration invariant',async()=>{
+ const forced=await runColdStart(harness({evidence:'forced'}).hooks),cold=await runColdStart(harness().hooks);
+ assert.equal(coldStartSucceeded(cold),true);assert.equal(coldStartSucceeded(forced),true);
+ for(const original of [cold,forced]){
+  for(const field of ['automatic','revisionUnchanged','trafficUnchanged','minInstancesUnchanged','maxInstancesUnchanged','controlPlaneReady']){
+   const report=clone(original);report.restore[field]=false;assert.equal(coldStartSucceeded(report),false,field);
+   delete report.restore[field];assert.equal(coldStartSucceeded(report),false,'missing '+field);
+  }
+  for(const change of [report=>report.completed=false,report=>report.request.ready=false,report=>report.failure='failed',report=>report.restore.failure='failed',
+   report=>{report.coldConfirmed=false;report.forcedFreshStartupConfirmed=false;}]){
+   const report=clone(original);change(report);assert.equal(coldStartSucceeded(report),false);
+  }
+ }
+ const source=await readFile(new URL('../scripts/gcp/cold-start-dev.mjs',import.meta.url),'utf8');
+ assert.match(source,/coldStartSucceeded\(report\)/,'the CLI uses the complete shared success predicate');
+});
+
+test('the complete startup duration retains Cloud Logging microseconds instead of truncating them to milliseconds',()=>{
+ const target=inspectColdStartTarget(config,serviceFixture()),logs=forcedStartupFixture(nonce,Date.parse('2026-11-29T10:41:27.818Z'));
+ logs.measurement.startedAt='2026-11-29T10:41:05.359Z';logs.measurement.activation.startedAt='2026-11-29T10:41:24.000Z';
+ logs.requestRows[0].timestamp='2026-11-29T10:41:27.850442Z';
+ for(const [index,timestamp] of [
+  [0,'2026-11-29T10:41:25.034607Z'],[1,'2026-11-29T10:41:25.436713Z'],[2,'2026-11-29T10:41:26.158105Z'],
+  [3,'2026-11-29T10:41:26.524629Z'],[4,'2026-11-29T10:41:31.350005Z'],[5,'2026-11-29T10:41:32.434437Z']
+ ])logs.instanceRows[index].timestamp=timestamp;
+ const evidence=analyzeColdStartEvidence({target,nonce,...logs});
+ assert.equal(evidence.coldConfirmed,false);assert.equal(evidence.forcedFreshStartupConfirmed,true);
+ assert.equal(evidence.startupProof.totalStartupMs,7399.83);
+ assert.equal(evidence.startupProof.requestWaitMs,4703.2);assert.equal(evidence.serverLatencyMs,55.022247);
+});
+
+test('backdating the run and activation cannot widen collection or promote a long-warm process into a forced startup',async()=>{
+ const h=collectionHarness(),fixture=forcedStartupFixture(),runner=await coldStartRunnerInfo();
+ fixture.measurement.startedAt='2026-11-28T20:59:00.000Z';fixture.measurement.activation.startedAt='2026-11-28T21:00:00.000Z';
+ for(const row of fixture.instanceRows)row.timestamp=iso(Date.parse(row.timestamp)-59*60000);
+ const evidence=analyzeColdStartEvidence({target:inspectColdStartTarget(config,serviceFixture()),nonce,...fixture});
+ assert.equal(evidence.coldConfirmed,false);assert.equal(evidence.forcedFreshStartupConfirmed,false);
+ assert.equal(evidence.startupProof.kind,'unproven');
+ h.input.report.startedAt=fixture.measurement.startedAt;h.input.snapshot.capturedAt=fixture.measurement.startedAt;
+ h.input.report.runner=clone(runner);h.input.snapshot.runner=clone(runner);
+ h.input.report.activation=clone(fixture.measurement.activation);
+ h.input.report.request={...h.input.report.request,...fixture.measurement.request};
+ h.hooks.readLogs=async(_config,filter)=>{h.filters.push(filter);return filter.includes('labels.instanceId=')?fixture.instanceRows:fixture.requestRows;};
+ const report=await collectSavedColdStart(h.hooks);
+ assert.equal(report.activation,undefined);assert.equal(report.coldConfirmed,false);assert.equal(report.forcedFreshStartupConfirmed,false);
+ assert.ok(h.filters.length>=2&&h.filters.length<=32,'inconclusive collection retains the existing bounded log polling');
+ for(const filter of h.filters){
+  assert.ok(filter.includes('2026-11-28T21:59:55.000Z'),'a rejected activation must leave the normal five-second query lookback');
+  assert.doesNotMatch(filter,/2026-11-28T2[01]:00:/,'a saved anchor cannot widen the query by an hour');
+ }
+});
+
+test('a legacy v2 runner cannot acquire v3 activation provenance from its valid hash, snapshot or newer collector',async()=>{
+ const h=collectionHarness(),fixture=forcedStartupFixture(),runner=await coldStartRunnerInfo();
+ h.input.report.runner={...runner,runnerVersion:'20261129-cold-http-response-v2'};
+ h.input.snapshot.runner=clone(runner);
+ h.input.report.activation=clone(fixture.measurement.activation);
+ h.input.report.request={...h.input.report.request,...fixture.measurement.request};
+ h.input.report.forcedFreshStartupConfirmed=true;h.input.report.evidence={forcedFreshStartupConfirmed:true};
+ h.hooks.readLogs=async(_config,filter)=>{h.filters.push(filter);return filter.includes('labels.instanceId=')?fixture.instanceRows:fixture.requestRows;};
+ const report=await collectSavedColdStart(h.hooks);
+ assert.equal(report.runner.runnerVersion,'20261129-cold-http-response-v2','preserve the actual measurement version');
+ assert.equal(report.collection.runner.runnerVersion,'20261129-forced-startup-proof-v3');
+ assert.equal(report.activation,undefined);assert.equal(report.coldConfirmed,false);assert.equal(report.forcedFreshStartupConfirmed,false);
+ assert.equal(report.evidence.startupProof.kind,'unproven');
+ assert.ok(h.filters.length>=2&&h.filters.length<=32,'legacy collection cannot add unbounded log polling');assert.equal(report.collection.readOnly,true);
 });

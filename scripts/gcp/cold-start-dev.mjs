@@ -11,7 +11,7 @@ import {readDevConfig,validateDevConfig} from './prepare-site.mjs';
 const execute=promisify(execFile);
 const resourceLabels={app:'otthonra',environment:'dev','managed-by':'otthonra-bootstrap'};
 const DIAGNOSTIC='otthonra-startup-v1';
-const runnerMetadata=Object.freeze({runnerVersion:'20261129-cold-http-response-v2',scalingTransport:'cloud-run-v2-rest-explicit-restore-limits',
+const runnerMetadata=Object.freeze({runnerVersion:'20261129-forced-startup-proof-v3',scalingTransport:'cloud-run-v2-rest-explicit-restore-limits',
  scriptSha256:createHash('sha256').update(await readFile(fileURLToPath(import.meta.url))).digest('hex')});
 export const coldStartRunnerInfo=()=>({...runnerMetadata});
 function savedRunnerInfo(value){
@@ -23,6 +23,10 @@ class ColdStartError extends Error {}
 const publicFailure=error=>error instanceof ColdStartError?error.message:'A mérés egy műveleti hibával megszakadt; az érzékeny hibaszöveget nem mentettük el.';
 const delay=milliseconds=>new Promise(resolve=>setTimeout(resolve,milliseconds));
 const validDate=value=>typeof value==='string'&&Number.isFinite(Date.parse(value));
+function preciseTimestampMs(value){
+ const milliseconds=Date.parse(value),fraction=/\.(\d{4,})(?:Z|[+-]\d{2}:\d{2})$/.exec(value??'')?.[1];
+ return milliseconds+(fraction?Number('0.'+fraction.slice(3)):0);
+}
 const safeRevision=value=>typeof value==='string'&&/^otthonra-api-dev-[a-z0-9-]{1,47}$/.test(value);
 
 function fixedConfig(input){
@@ -270,11 +274,20 @@ function revisionFilter(config,revision){
  return `resource.type="cloud_run_revision" AND resource.labels.service_name=${quote(config.serviceName)} AND resource.labels.location=${quote(config.region)} AND resource.labels.revision_name=${quote(revision)}`;
 }
 function timeWindow(start,end){return `timestamp>=${quote(new Date(start).toISOString())} AND timestamp<=${quote(new Date(end).toISOString())}`;}
-function measuredWindow(request){
+function measuredWindow(request,activation){
  const start=Date.parse(request?.startedAt),duration=request?.clientElapsedMs;
  if(!Number.isFinite(start)||!Number.isFinite(duration)||duration<0||duration>60000)
   throw new ColdStartError('Nincs teljes, érvényes mentett kérési időintervallum.');
- return timeWindow(start-5000,start+duration+60000);
+ return timeWindow(activation?Math.min(start-5000,Date.parse(activation.startedAt)-250):start-5000,start+duration+60000);
+}
+function savedActivation(value,measurement){
+ const runStart=Date.parse(measurement?.startedAt),requestStart=Date.parse(measurement?.request?.startedAt);
+ const activated=Date.parse(value?.startedAt),duration=measurement?.request?.clientElapsedMs;
+ // Bound restored-instance evidence even when a saved file backdates its run start.
+ if(value?.source!=='before-automatic-scaling-restore'||!validDate(value.startedAt)||!validDate(measurement?.startedAt)
+  ||!validDate(measurement?.request?.startedAt)||!Number.isFinite(duration)||duration<0||duration>60000
+  ||activated<runStart||activated>requestStart||requestStart-activated>300000)return null;
+ return {startedAt:value.startedAt,source:'before-automatic-scaling-restore'};
 }
 function recordFailure(report,error){
  report.failure=publicFailure(error);
@@ -283,7 +296,7 @@ function recordFailure(report,error){
 }
 async function collectEvidence({config,report,logs,sleep,signal,onEvent}){
  const target=report.target,nonce=report.request.nonce;
- const common=revisionFilter(config,target.revisionName)+' AND '+measuredWindow(report.request);
+ const common=revisionFilter(config,target.revisionName)+' AND '+measuredWindow(report.request,savedActivation(report.activation,report));
  const requestFilter=common+` AND log_id("run.googleapis.com/requests") AND httpRequest.requestUrl:${quote('otthonra_cold_probe='+nonce)}`;
  let requestRows=[],instanceRows=[];
  for(let attempt=0;attempt<16;attempt++){
@@ -295,13 +308,13 @@ async function collectEvidence({config,report,logs,sleep,signal,onEvent}){
    // Exclude unrelated SQL/HTTP/application logs before transferring any payload.
    const events='(log_id("run.googleapis.com/varlog/system") OR labels.container_name="cloud-sql-proxy" OR jsonPayload.diagnostic="otthonra-startup-v1" OR textPayload:"otthonra-startup-v1")';
    instanceRows=await logs(config,common+` AND labels.instanceId=${quote(instanceId)} AND ${events}`);
-   report.evidence=analyzeColdStartEvidence({target,nonce,requestRows,instanceRows});
-   if(report.evidence.coldConfirmed)break;
+   report.evidence=analyzeColdStartEvidence({target,nonce,requestRows,instanceRows,measurement:report});
+   if(report.evidence.coldConfirmed||report.evidence.forcedFreshStartupConfirmed)break;
   }
   if(attempt<15)await sleep(2000);
  }
- report.evidence??=analyzeColdStartEvidence({target,nonce,requestRows,instanceRows});
- report.coldConfirmed=report.evidence.coldConfirmed;report.completed=true;
+ report.evidence??=analyzeColdStartEvidence({target,nonce,requestRows,instanceRows,measurement:report});
+ report.coldConfirmed=report.evidence.coldConfirmed;report.forcedFreshStartupConfirmed=report.evidence.forcedFreshStartupConfirmed;report.completed=true;
 }
 function belongsTo(row,target){
  const labels=row.resource?.labels??{};
@@ -347,7 +360,7 @@ export function sanitizeStartupSystemEvent(row){
  return event?{timestamp:row.timestamp,event,...(attempts?{attempts}:{})}:null;
 }
 
-export function analyzeColdStartEvidence({target,nonce,requestRows,instanceRows}){
+export function analyzeColdStartEvidence({target,nonce,requestRows,instanceRows,measurement}){
  const requests=requestRows.filter(row=>matchingRequest(row,target,nonce));
  const request=requests.length===1?requests[0]:null;
  const instanceId=request?.labels?.instanceId;
@@ -368,17 +381,54 @@ export function analyzeColdStartEvidence({target,nonce,requestRows,instanceRows}
  const marksWithin=main&&started&&Date.parse(main.timestamp)>=requestStart-250&&end!==null
   &&Date.parse(main.timestamp)<=end&&Date.parse(started.timestamp)>=requestStart&&Date.parse(started.timestamp)>=Date.parse(main.timestamp)&&Date.parse(started.timestamp)<=end+1000;
  const coldConfirmed=!!(request&&newInstance&&runId&&marksWithin);
- return {coldConfirmed,requestTimestamp:request?.timestamp??null,serverLatencyMs,
+ // Restoring automatic scaling can itself start a new instance before the GET.
+ // Keep the original request-cold proof unchanged; this is a separate proof,
+ // anchored to a checkpoint written by the runner before that restoration.
+ const activation=savedActivation(measurement?.activation,measurement);
+ const clientStart=Date.parse(measurement?.request?.startedAt),clientDuration=measurement?.request?.clientElapsedMs;
+ const validClient=validDate(measurement?.request?.startedAt)&&Number.isFinite(clientDuration)&&clientDuration>=0&&clientDuration<=60000;
+ const clientEnd=validClient?clientStart+clientDuration:null;
+ const observedInstance=system.length===1?system[0]:null;
+ const apiReadyRows=systemEvents.filter(row=>row.event==='api.startup-probe-ready');
+ const apiReady=apiReadyRows.length===1?apiReadyRows[0]:null;
+ const mainRows=diagnostics.filter(row=>row.phase==='process.main-enter'&&row.event==='mark'&&row.runId===runId);
+ const hostRows=diagnostics.filter(row=>row.phase==='host.started'&&row.event==='mark'&&row.runId===runId);
+ const instanceTime=observedInstance?Date.parse(observedInstance.timestamp):null;
+ const readyTime=apiReady?Date.parse(apiReady.timestamp):null;
+ const mainTime=main?Date.parse(main.timestamp):null,hostTime=started?Date.parse(started.timestamp):null;
+ const orderedStartup=!!(observedInstance&&runId&&mainRows.length===1&&hostRows.length===1&&apiReady
+  &&instanceTime<=mainTime&&mainTime<=hostTime&&hostTime<=readyTime+250&&instanceTime<=readyTime);
+ const proxyWithin=orderedStartup&&['sql-proxy.ready','sql-proxy.startup-probe-ready'].every(event=>systemEvents.some(row=>
+  row.event===event&&Date.parse(row.timestamp)>=instanceTime&&Date.parse(row.timestamp)<=mainTime+250));
+ const correlatedClient=!!(validClient&&request&&request.httpRequest.status===200&&measurement?.request?.status===200
+  &&measurement?.request?.ready===true&&requestStart>=clientStart-250&&requestStart<=clientEnd+250);
+ const observedStartup=!!(orderedStartup&&proxyWithin&&correlatedClient&&readyTime<=clientEnd+250);
+ const forcedFreshStartupConfirmed=!!(activation&&observedStartup&&instanceTime>=Date.parse(activation.startedAt)-250);
+ const startupProof={kind:coldConfirmed?'request-cold-start':forcedFreshStartupConfirmed?'forced-fresh-start':'unproven',
+  activationStartedAt:activation?.startedAt??null,instanceStartedAt:observedInstance?.timestamp??null,apiReadyAt:apiReady?.timestamp??null,
+  totalStartupMs:observedStartup?Math.round((preciseTimestampMs(apiReady.timestamp)-preciseTimestampMs(observedInstance.timestamp))*1000)/1000:null,
+  requestWaitMs:validClient?clientDuration:null,
+  requestCoversStartup:!!(coldConfirmed||observedStartup&&clientStart<=instanceTime+250)};
+ return {coldConfirmed,forcedFreshStartupConfirmed,startupProof,requestTimestamp:request?.timestamp??null,serverLatencyMs,
   serverStatus:request?.httpRequest?.status??null,instanceId:validInstance?instanceId:null,newInstanceAt:newInstance?.timestamp??null,
   runIds,diagnostics,systemEvents,proofClockToleranceMs:250,
-  reason:coldConfirmed?'A mért kéréshez tartozó új példány és teljes indulási jelölősor igazolt.':'A hidegindítás nem igazolt: a kérés, az új példány és a diagnosztikai jelölők nem kapcsolhatók össze teljes bizonyossággal.'};
+  reason:coldConfirmed?'A mért kéréshez tartozó új példány és teljes indulási jelölősor igazolt.':forcedFreshStartupConfirmed
+   ?'A kézi aktiválás időablakában új példány teljes indulása igazolt. A teljes indulás idejét és a kliensoldali HTTP-kérés idejét külön mérjük.'
+   :observedStartup?'Az új példány indulása látható, de a kézi aktiválás mentett időbélyege nélkül az aktiváláshoz nem igazolható. A kérés nem mérte a teljes hidegindítást.'
+   :'A hidegindítás nem igazolt: a kérés, az új példány és a diagnosztikai jelölők nem kapcsolhatók össze teljes bizonyossággal.'};
+}
+
+export function coldStartSucceeded(report){
+ return !!(report?.completed&&!report.failure&&!report.restore?.failure&&(report.coldConfirmed||report.forcedFreshStartupConfirmed)
+  &&report.request?.ready&&['automatic','revisionUnchanged','trafficUnchanged','minInstancesUnchanged','maxInstancesUnchanged','controlPlaneReady'].every(key=>report.restore?.[key]===true));
 }
 
 export function coldStartMarkdown(report){
- const lines=['# Otthonra Cloud Run hidegindítási diagnosztika','',`Eredmény: **${report.coldConfirmed?'IGAZOLT HIDEGINDÍTÁS':'NEM IGAZOLT / HIÁNYOS MÉRÉS'}**`,
+ const lines=['# Otthonra Cloud Run hidegindítási diagnosztika','',`Eredmény: **${report.coldConfirmed?'IGAZOLT HIDEGINDÍTÁS (a kérés az indulás kezdetétől jelen volt)':report.forcedFreshStartupConfirmed?'IGAZOLT ÚJ PÉLDÁNYINDULÁS (a HTTP-idő külön mérés)':'NEM IGAZOLT / HIÁNYOS MÉRÉS'}**`,
   '',`Projekt: \`${report.target?.projectId??'ismeretlen'}\`; szolgáltatás: \`${report.target?.serviceName??'ismeretlen'}\`; revízió: \`${report.target?.revisionName??'ismeretlen'}\`.`,
   '', 'A mérés közvetlenül a Cloud Run szolgáltatási címet használja. A Firebase Hostinghoz rögzített, esetleg eltérő revízió és a böngésző 20 másodperces időhatára nem része ennek a kérésnek.',
   '',`Kérés HTTP-állapota: ${report.request?.status??'nincs válasz'}; kliensoldali teljes idő: ${report.request?.clientElapsedMs??'ismeretlen'} ms; Cloud Run által mért idő: ${report.evidence?.serverLatencyMs??'ismeretlen'} ms.`,
+  '',`Teljes új példányindulás (platformindítástól az API startup probe sikeréig): ${report.evidence?.startupProof?.totalStartupMs??'nem igazolható'} ms. A kliensoldali kérés várakozása ettől külön mérés; a Cloud Run kérésnaplójának késleltetése önmagában nem az indulási idő.`,
   '',`Automatikus skálázás visszaállítva: **${report.restore?.automatic===true?'igen':'NEM IGAZOLT'}**. Revízió változatlan: ${report.restore?.revisionUnchanged===true?'igen':'nem igazolt'}; forgalmi útvonalak/címkék változatlanok: ${report.restore?.trafficUnchanged===true?'igen':'nem igazolt'}.`,
   '', '## Platform és SQL proxy','', '| Időpont (UTC) | Esemény |','| --- | --- |'];
  if(report.collection?.readOnly)lines.splice(7,0,'Ez a jelentés a korábbi mérés naplóinak utólagos, csak olvasó összegyűjtésével készült. Új HTTP-kérést nem küldtünk, a skálázást nem módosítottuk és annak jelenlegi állapotát nem ellenőriztük újra.','');
@@ -386,7 +436,7 @@ export function coldStartMarkdown(report){
  lines.push('', '## API indulási fázisok','', '| Fázis | Esemény | Folyamat kezdete óta | Fázis időtartama | CPU-idő | Kezelt memória |','| --- | --- | ---: | ---: | ---: | ---: |');
  for(const row of report.evidence?.diagnostics??[])lines.push(`| ${row.phase} | ${row.event} | ${row.elapsedMs??'—'} ms | ${row.durationMs??'—'} ms | ${row.cpuDurationMs??'—'} ms | ${row.managedMemoryBytes==null?'—':(row.managedMemoryBytes/1048576).toFixed(1)+' MiB'} |`);
  lines.push('', report.evidence?.reason??'Nincs összekapcsolható naplóeredmény.','',
-  'A nullára állított skálázási beállítás és a várakozás önmagában nem bizonyítja, hogy minden korábbi példány megszűnt. A fenti minősítés a tényleges kéréshez kapcsolt új példány naplóira épül. Más, csak címkézett revíziók tovább futhatnak, de ezt a közvetlen szolgáltatási kérést a rögzített 100%-os célrevízió kapja.');
+  'A nullára állított skálázási beállítás és a várakozás önmagában nem bizonyítja, hogy minden korábbi példány megszűnt. A fenti minősítés a tényleges kéréshez kapcsolt új példány naplóira épül; a kézi aktiválás igazolásához a visszaállítás előtt mentett időbélyeg is szükséges. Más, csak címkézett revíziók tovább futhatnak, de ezt a közvetlen szolgáltatási kérést a rögzített 100%-os célrevízió kapja.');
  lines.push('', 'A beágyazott fázisok ideje átfed: ezeket nem szabad összeadni. A CPU-idő az egész API-folyamat változása, nem kizárólag az adott feladaté. A kumulatív allokáció nem egyidejű RAM-használat. A process.main-enter előtti platform/proxy/végrehajtókörnyezet-idő csak a külön rendszereseményekből látszik.');
  if(report.failure)lines.push('',`**A mérés megszakadt:** ${report.failure}`);
  if(report.request?.httpResponse)lines.push('',`A publikus HTTP-válasz állapota: ${report.request.httpResponse.status}; mérete: ${report.request.httpResponse.bodyBytes??'ismeretlen'} bájt. A kiválasztott fejlécek és a legfeljebb 2 KiB-os válaszrészlet a JSON-jelentésben szerepel.`);
@@ -432,9 +482,11 @@ export async function collectSavedColdStart({config:input,report:saved,snapshot:
  const category=value=>categories.has(value)?value:'failed';
  const previousFailures=(Array.isArray(saved.previousFailures)?saved.previousFailures:[]).slice(-15).map(item=>({category:category(item?.category)}));
  if(saved.failure)previousFailures.push({category:category(saved.failureCategory)});
- const report={schemaVersion:1,startedAt:saved.startedAt,target,completed:false,coldConfirmed:false,request,restore,previousFailures,
+ const report={schemaVersion:1,startedAt:saved.startedAt,target,completed:false,coldConfirmed:false,forcedFreshStartupConfirmed:false,request,restore,previousFailures,
   collection:{startedAt:now().toISOString(),readOnly:true,runner:coldStartRunnerInfo()}};
  const originalRunner=savedRunnerInfo(saved.runner);if(originalRunner)report.runner=originalRunner;
+ const activation=originalRunner?.runnerVersion==='20261129-forced-startup-proof-v3'?savedActivation(saved.activation,report):null;
+ if(activation)report.activation=activation;
  const zero=savedControlMetadata(config,saved.transitionZero);if(zero)report.transitionZero=zero;
  try{
   onEvent('Csak a korábban mért kérés naplóit kérjük le. Az API-t és a skálázást nem módosítjuk.');
@@ -451,7 +503,7 @@ export async function runColdStart({config:input,describeService:describe=descri
  normalizedRestoreLimits(restoreLimits);
  const snapshot={capturedAt:now().toISOString(),target,controlPlane:before,runner:coldStartRunnerInfo()};
  const nonce=randomBytes(12).toString('hex');
- const report={schemaVersion:1,startedAt:now().toISOString(),target,runner:coldStartRunnerInfo(),completed:false,coldConfirmed:false,request:{nonce},restore:{automatic:false,revisionUnchanged:false,trafficUnchanged:false,controlPlaneReady:false,before}};
+ const report={schemaVersion:1,startedAt:now().toISOString(),target,runner:coldStartRunnerInfo(),completed:false,coldConfirmed:false,forcedFreshStartupConfirmed:false,request:{nonce},restore:{automatic:false,revisionUnchanged:false,trafficUnchanged:false,controlPlaneReady:false,before}};
  let mutated=false,restoreCommandNeeded=false,limitsRepairAttempted=false,afterModeSwitch=null,limitsRepairFailure=null;
  const interrupted=()=>{if(signal?.aborted)throw new ColdStartError('A mérés megszakítását kérték; az automatikus skálázást visszaállítjuk.');};
  const stable=async()=>{const observed=await describe(config);report.transitionZero=inspectColdStartMetadata(config,observed);const current=describeTarget(config,observed);if(current.revisionName!==target.revisionName||current.trafficSignature!==target.trafficSignature)
@@ -519,7 +571,8 @@ export async function runColdStart({config:input,describeService:describe=descri
    throw new ColdStartError('A szolgáltatás kézi, 0 példányos állapota nem igazolt.');
   onEvent('Kézi skálázás: 0. Tíz másodperc nyugalmi várakozás; ez még nem hidegindítási bizonyíték.');
   for(let index=0;index<10;index++){interrupted();await sleep(1000);}
-  interrupted();await restore();await waitForControlPlane();interrupted();
+  interrupted();report.activation={startedAt:now().toISOString(),source:'before-automatic-scaling-restore'};
+  await writeReport(report,snapshot);await restore();await waitForControlPlane();interrupted();
   onEvent('Az automatikus skálázás visszaállt. Most küldjük az egyetlen mért készenléti kérést.');
   report.request.startedAt=now().toISOString();const start=monotonic();
   const requestSignal=signal?AbortSignal.any([signal,AbortSignal.timeout(55000)]):AbortSignal.timeout(55000);
@@ -573,12 +626,12 @@ async function main(){
    catch{throw new ColdStartError('Nem olvasható a .local/gcp/cold-start/report.json vagy snapshot.json. A --collect módhoz egy már elindított mérés mentése kell.');}
    report=await collectSavedColdStart({...options,report:saved,snapshot});
   }else report=await runColdStart(options);
-  console.log(`Kérés: ${report.request.status??'nincs válasz'}; ${report.request.clientElapsedMs} ms. Hidegindítás: ${report.coldConfirmed?'IGAZOLT':'NEM IGAZOLT'}.`);
+  console.log(`Kérés: ${report.request.status??'nincs válasz'}; ${report.request.clientElapsedMs} ms. Kérés kezdetétől igazolt hidegindítás: ${report.coldConfirmed?'IGAZOLT':'NEM IGAZOLT'}. Kézi aktiváláskor új példány: ${report.forcedFreshStartupConfirmed?'IGAZOLT':'NEM IGAZOLT'}.`);
+  if(report.evidence?.startupProof?.totalStartupMs!==null&&report.evidence?.startupProof?.totalStartupMs!==undefined)
+   console.log(`Teljes példányindulás: ${report.evidence.startupProof.totalStartupMs} ms; a kliensoldali kérés ideje külön mérés.`);
   console.log('Jelentés: .local/gcp/cold-start/report.md és report.json');
   console.log('Megnyitás: cloudshell edit .local/gcp/cold-start/report.md');
-  if(report.failure||report.restore.failure||!report.completed||!report.coldConfirmed||!report.request.ready||!report.restore.automatic
-   ||!report.restore.revisionUnchanged||!report.restore.trafficUnchanged||!report.restore.minInstancesUnchanged||!report.restore.maxInstancesUnchanged
-   ||report.restore.controlPlaneReady===false)process.exitCode=1;
+  if(!coldStartSucceeded(report))process.exitCode=1;
  }finally{for(const [name,handler] of handlers)process.removeListener(name,handler);}
 }
 
