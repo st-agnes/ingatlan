@@ -167,8 +167,9 @@ public static class PropertyNeighborhoodIndex
                     await using var reader = await read.ExecuteReaderAsync(cancellationToken);
                     while (await reader.ReadAsync(cancellationToken))
                     {
-                        last = reader.GetString(0);
-                        var property = new Property { Id = Guid.Parse(last), NeighborhoodIdsJson = reader.IsDBNull(1) ? null : reader.GetString(1) };
+                        var propertyId = reader.GetGuid(0);
+                        last = propertyId.ToString("D");
+                        var property = new Property { Id = propertyId, NeighborhoodIdsJson = reader.IsDBNull(1) ? null : reader.GetString(1) };
                         rows.AddRange(SelectedIds(property).Select(id => new PropertyNeighborhood { PropertyId = property.Id, NeighborhoodId = id }));
                     }
                 }

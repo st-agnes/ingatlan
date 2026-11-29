@@ -180,7 +180,7 @@ public static class SearchLocationIndex
                     var parameter = read.CreateParameter(); parameter.ParameterName = "@after"; parameter.Value = (object?)after ?? DBNull.Value; read.Parameters.Add(parameter);
                     await using var reader = await read.ExecuteReaderAsync(cancellationToken);
                     while (await reader.ReadAsync(cancellationToken)) searches.Add(new SearchRequest {
-                        Id = Guid.Parse(reader.GetString(0)), City = reader.GetString(1), DistrictsJson = reader.GetString(2),
+                        Id = reader.GetGuid(0), City = reader.GetString(1), DistrictsJson = reader.GetString(2),
                         LocationIdsJson = reader.IsDBNull(3) ? null : reader.GetString(3)
                     });
                 }
