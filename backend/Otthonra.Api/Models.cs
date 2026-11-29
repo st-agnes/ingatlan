@@ -295,7 +295,7 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
         b.Entity<User>().ToTable("Users");
         b.Entity<UserReport>().ToTable("UserReports");
         b.Entity<Property>().ToTable("Properties");
-        b.Entity<Property>().Property(property => property.Position).HasColumnType("point").HasSrid(4326).IsRequired();
+        b.Entity<Property>().Property(property => property.Position).HasColumnType("point").HasSpatialReferenceSystem(4326).IsRequired();
         b.Entity<Property>().HasIndex(property => property.Position).HasDatabaseName("SX_Properties_Position").IsSpatial();
         b.Entity<Property>().Property(property => property.LocationId).UseCollation("utf8mb4_bin");
         b.Entity<Property>().Property(property => property.HideStreet).HasDefaultValue(true).HasSentinel(true);

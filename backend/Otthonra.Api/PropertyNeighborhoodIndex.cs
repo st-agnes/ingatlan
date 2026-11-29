@@ -39,6 +39,8 @@ public static class PropertyNeighborhoodIndex
     {
         var pending = Pending(db);
         if (pending.Length == 0) return await save().ConfigureAwait(false);
+        var intended = pending.ToDictionary(entry => entry.Entity.Id,
+            entry => entry.State == EntityState.Deleted ? Array.Empty<string>() : SelectedIds(entry.Entity));
         var existingIds = pending.Where(entry => entry.State != EntityState.Added).Select(entry => entry.Entity.Id).Distinct().Order().ToArray();
         IDbContextTransaction? owned = null;
         try
@@ -54,9 +56,11 @@ public static class PropertyNeighborhoodIndex
                 var query = System.Runtime.CompilerServices.FormattableStringFactory.Create(
                     "SELECT * FROM `PropertyNeighborhoods` WHERE `PropertyId` IN (" + slots + ") FOR UPDATE",
                     existingIds.Select(id => (object)id).ToArray());
-                _ = await db.PropertyNeighborhoods.FromSqlInterpolated(query).ToListAsync(cancellationToken).ConfigureAwait(false);
+                var current = await db.PropertyNeighborhoods.FromSqlInterpolated(query).AsNoTracking()
+                    .ToListAsync(cancellationToken).ConfigureAwait(false);
+                RefreshCurrentRows(db, pending, existingIds, current);
             }
-            Apply(db, pending);
+            Apply(db, pending, intended);
             var count = await save().ConfigureAwait(false);
             if (owned is not null) await owned.CommitAsync(cancellationToken).ConfigureAwait(false);
             foreach (var entry in pending)
@@ -91,15 +95,37 @@ public static class PropertyNeighborhoodIndex
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) { }
     }
 
-    private static void Apply(AppDb db, EntityEntry<Property>[] pending)
+    private static void RefreshCurrentRows(AppDb db, EntityEntry<Property>[] pending, Guid[] existingIds, List<PropertyNeighborhood> current)
+    {
+        var ids = existingIds.ToHashSet();
+        var automatic = db.ChangeTracker.AutoDetectChangesEnabled;
+        db.ChangeTracker.AutoDetectChangesEnabled = false;
+        try
+        {
+            // AutoIncluded memberships may describe an earlier editor snapshot.
+            // Detach it before applying the locked database state; otherwise EF
+            // can silently retain a link that another transaction removed.
+            foreach (var entry in db.ChangeTracker.Entries<PropertyNeighborhood>()
+                .Where(entry => ids.Contains(entry.Entity.PropertyId)).ToArray())
+                entry.State = EntityState.Detached;
+            foreach (var parent in pending.Where(entry => ids.Contains(entry.Entity.Id)))
+                parent.Entity.NeighborhoodMemberships.Clear();
+            db.ChangeTracker.DetectChanges();
+            foreach (var row in current) db.PropertyNeighborhoods.Attach(row);
+            foreach (var parent in pending.Where(entry => ids.Contains(entry.Entity.Id)))
+                parent.Collection(entry => entry.NeighborhoodMemberships).IsLoaded = true;
+        }
+        finally { db.ChangeTracker.AutoDetectChangesEnabled = automatic; }
+    }
+
+    private static void Apply(AppDb db, EntityEntry<Property>[] pending, IReadOnlyDictionary<Guid, string[]> intended)
     {
         var ids = pending.Select(entry => entry.Entity.Id).ToHashSet();
         var tracked = db.ChangeTracker.Entries<PropertyNeighborhood>().Where(entry => ids.Contains(entry.Entity.PropertyId))
             .GroupBy(entry => entry.Entity.PropertyId).ToDictionary(group => group.Key, group => group.ToArray());
         foreach (var property in pending)
         {
-            var expected = property.State == EntityState.Deleted ? new HashSet<string>(StringComparer.Ordinal)
-                : SelectedIds(property.Entity).ToHashSet(StringComparer.Ordinal);
+            var expected = intended[property.Entity.Id].ToHashSet(StringComparer.Ordinal);
             var retained = new HashSet<string>(StringComparer.Ordinal);
             foreach (var entry in tracked.GetValueOrDefault(property.Entity.Id) ?? [])
             {

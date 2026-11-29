@@ -224,8 +224,10 @@ def main():
         'Properties\tSX_Properties_Position\tSPATIAL'
     ], 'Distance matching must retain both property-point and original-boundary spatial indexes.'
     position_column = query(container_id, """
-        SELECT DATA_TYPE,IS_NULLABLE,SRS_ID FROM information_schema.COLUMNS
-        WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND COLUMN_NAME='Position'
+        SELECT c.DATA_TYPE,c.IS_NULLABLE,g.SRS_ID FROM information_schema.COLUMNS c
+        JOIN information_schema.ST_GEOMETRY_COLUMNS g ON g.TABLE_SCHEMA=c.TABLE_SCHEMA
+          AND g.TABLE_NAME=c.TABLE_NAME AND g.COLUMN_NAME=c.COLUMN_NAME
+        WHERE c.TABLE_SCHEMA=DATABASE() AND c.TABLE_NAME='Properties' AND c.COLUMN_NAME='Position'
         """)
     assert position_column == 'point\tNO\t4326', \
         'Every property must hold its one required SRID4326 spatial point directly.'
@@ -298,6 +300,18 @@ def main():
     print(f'Location-index database check passed: {checked} canonical search selections; '
           'correct covering-index order, foreign key, no missing/orphaned/expanded links.')
     print('Observed MySQL reverse-location access paths: ' + json.dumps(observed, ensure_ascii=False))
+    observed.clear()
+    spatial_plan = json.loads(query(container_id, """
+        EXPLAIN FORMAT=JSON SELECT Id FROM Properties FORCE INDEX (SX_Properties_Position)
+        WHERE Archived=0 AND MBRIntersects(Position,
+          ST_GeomFromText('POLYGON((16 45,23 45,23 49,16 49,16 45))',4326,'axis-order=long-lat'))
+        """))
+    visit(spatial_plan)
+    assert len(observed) == 1 and observed[0].get('key') == 'SX_Properties_Position' \
+        and observed[0].get('access_type') == 'range', \
+        'The partial-ranking spatial predicate must support an actual R-tree range lookup on the property table.'
+    print('Observed MySQL property spatial access path: ' + json.dumps(observed, ensure_ascii=False))
+
 
 
 if __name__ == '__main__':

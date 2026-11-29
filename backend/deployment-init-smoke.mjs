@@ -98,7 +98,7 @@ async function serve(env,action,{port=5000}={}){
   }
   assert.ok(health,'The initialized API did not become ready.');
   assert.equal(health.status,'ready');assert.equal(health.deployment,env.Deployment__Environment);
-  assert.equal(health.initializationDeploymentId,env.Database__DeploymentId,'Readiness must identify the initialized deployment, not only the shared catalog version.');
+  assert.equal(health.initializationDeploymentId,env.Database__InitializationMode==='deployment'?env.Database__DeploymentId:null,'Readiness must distinguish deployment-only serving from the explicitly enabled local initializer.');
   assert.equal(health.testDataVersion,env.Deployment__Environment==='test'?catalog.version:null);
   await action({origin,health,processState});
  }finally{await stop(processState);}
@@ -124,7 +124,7 @@ function artifacts(){
   +"(SELECT GROUP_CONCAT(CONCAT(RevisionId,':',Version,':',AppliedAt) ORDER BY RevisionId) FROM __OtthonraTestSeeds),"
   +"(SELECT CONCAT(SourceSha256,':',FeatureCount,':',ImportedAt) FROM __OtthonraNeighborhoodDataset WHERE Id=1),"
   +"(SELECT CONCAT(SourceSha256,':',ReclassifiedAt) FROM __OtthonraNeighborhoodMembership WHERE Id=1),"
-  +"(SELECT CONCAT(DatasetVersion,':',ReclassifiedAt) FROM __OtthonraStreetAssociation WHERE Id=1),"
+  +"(SELECT CONCAT(DatasetVersion,':',PolicyVersion,':',ReclassifiedAt) FROM __OtthonraStreetAssociation WHERE Id=1),"
   +"(SELECT CONCAT(Version,':',AreaCount,':',MemberCount,':',ImportedAt,':',PointsVersion) FROM __OtthonraMatchingGeography WHERE Id=1),"
   +"(SELECT GROUP_CONCAT(CONCAT(Version,':',AppliedAt) ORDER BY Version) FROM __OtthonraNotificationBackfills)");
 }
@@ -181,6 +181,13 @@ try{
   await rejectsServing(readOnly);
   assert.equal(query('SELECT DatasetVersion FROM __OtthonraStreetAssociation WHERE Id=1'),'d'.repeat(64),'Serving must not repair stale import metadata.');
  }finally{query(`UPDATE __OtthonraStreetAssociation SET DatasetVersion='${associationVersion}' WHERE Id=1`);}
+ const associationPolicy=query('SELECT PolicyVersion FROM __OtthonraStreetAssociation WHERE Id=1');
+ assert.equal(associationPolicy,'20261129-validated-street-associations-v1');
+ try{
+  query("UPDATE __OtthonraStreetAssociation SET PolicyVersion='' WHERE Id=1");
+  await rejectsServing(readOnly);
+  assert.equal(query('SELECT LENGTH(PolicyVersion) FROM __OtthonraStreetAssociation WHERE Id=1'),'0','Serving must not silently trust or repair the pre-validation association policy.');
+ }finally{query(`UPDATE __OtthonraStreetAssociation SET PolicyVersion='${associationPolicy}' WHERE Id=1`);}
  assert.equal(receipts(),aReceipt);assert.equal(artifacts(),aArtifacts);
 
  await initialize(settings('ci-deployment-b',1000));
@@ -217,7 +224,59 @@ try{
  assert.equal(sentinel(),'ci recovered deployment sentinel\t775','Ordinary Production must ignore the enabled disposable-seed flag.');
  assert.equal(query("SELECT COUNT(*) FROM __OtthonraTestSeeds WHERE RevisionId='ci-deployment-production'"),'0');
  assert.equal(query("SELECT CONCAT(SeedTestFixtures,':',SeedDemo) FROM __OtthonraDeploymentInitializations WHERE DeploymentId='ci-deployment-production'"),'0:0');
- console.log('Deployment initialization passed: concurrent exactly-once completion, read-only serving/restarts, immutable receipts, mismatch failures, new-deployment reset, retry/old-deployment safety and Production seed guards.');
+ // Reproduce an earlier partial migration: all4308 rows and the source hash
+ // are current, but the unified-storage marker is absent and one valid polygon
+ // contains unrelated geometry. The next explicit local initialization must
+ // rebuild from the packaged source instead of accepting a count-only check.
+ const local=settings('ci-deployment-c',2000,{Database__InitializationMode:'',Database__Initialize:'true'});
+ const quarter=query("SELECT Id FROM MatchingLocationAreas WHERE Kind='neighborhood' ORDER BY Id LIMIT 1");
+ assert.match(quarter,/^neighborhood:[a-f0-9]{24}$/);
+ const boundarySignature=()=>query(`SELECT SHA2(CONCAT_WS('|',HEX(ST_AsWKB(Boundary)),West,South,East,North),256) FROM MatchingLocationAreas WHERE Id='${quarter}'`);
+ const originalBoundary=boundarySignature();assert.match(originalBoundary,/^[a-f0-9]{64}$/);
+ query(`START TRANSACTION;
+  UPDATE MatchingLocationAreas SET Boundary=ST_GeomFromText('POLYGON((19 47,19.01 47,19.01 47.01,19 47.01,19 47))',4326,'axis-order=long-lat'),
+    West=19,South=47,East=19.01,North=47.01 WHERE Id='${quarter}';
+  DELETE FROM __OtthonraSchemaVersions WHERE Version='20261129-unified-neighborhood-geometries';
+  COMMIT`);
+ assert.notEqual(boundarySignature(),originalBoundary,'The partial-migration fixture must actually alter a boundary.');
+ assert.equal(query("SELECT COUNT(*) FROM MatchingLocationAreas WHERE Kind='neighborhood'"),'4308');
+ await serve(local,async()=>{
+  assert.equal(boundarySignature(),originalBoundary,'An absent unified-storage receipt must reimport canonical geometry even when the count and source version match.');
+  assert.equal(query("SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='20261129-unified-neighborhood-geometries'"),'1');
+  assert.equal(sentinel(),'ci recovered deployment sentinel\t775','Repairing geometry must not reset an already seeded revision.');
+ });
+
+ // The current revision is already in seed history. Deliberately reproduce a
+ // pre-conversion nullable point and fail seeding after the scoped TEST cleanup
+ // committed. Its durable pending marker must survive this process failure and
+ // permit a same-revision retry to rebuild fixtures exactly once.
+ const seedHistory=query('SELECT GROUP_CONCAT(RevisionId ORDER BY RevisionId) FROM __OtthonraTestSeeds');
+ assert.equal(query("SELECT COUNT(*) FROM __OtthonraTestSeeds WHERE RevisionId='ci-deployment-c'"),'1');
+ query('ALTER TABLE Properties DROP INDEX SX_Properties_Position, MODIFY COLUMN Position POINT NULL SRID 4326');
+ query('UPDATE Properties SET Position=NULL ORDER BY Id LIMIT 1');
+ assert.equal(query('SELECT COUNT(*) FROM Properties WHERE Position IS NULL'),'1');
+ query("CREATE TRIGGER ci_location_reseed_failure BEFORE INSERT ON Users FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='CI location reseed fault'",{admin:true});
+ try{
+  await rejectsServing(local);
+  assert.equal(query('SELECT COUNT(*) FROM Users'),'0','Only the explicitly disposable TEST graph may be cleared for an unlocated legacy property.');
+  assert.equal(query("SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='20261129-location-reseed-pending'"),'1','A failed seed must retain the durable cleanup-to-reseed handoff.');
+  assert.equal(query('SELECT GROUP_CONCAT(RevisionId ORDER BY RevisionId) FROM __OtthonraTestSeeds'),seedHistory,'Cleanup must preserve the seen revision history.');
+ }finally{query('DROP TRIGGER ci_location_reseed_failure',{admin:true});}
+ await serve(local,async()=>{
+  assert.equal(query('SELECT COUNT(*) FROM Users'),String(catalog.users.length),'The same recorded revision must reseed after an interrupted migration cleanup.');
+  assert.equal(sentinel(),`${anna.name}\t${anna.startingCredits??100}`,'Recovery must restore actual fixture content, not only the expected table counts.');
+  assert.equal(query('SELECT COUNT(*) FROM Properties'),String(catalog.fixtures.filter(row=>row.kind==='property').length));
+  assert.equal(query("SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='20261129-location-reseed-pending'"),'0','Only a committed successful seed may clear the pending marker.');
+  assert.equal(query('SELECT GROUP_CONCAT(RevisionId ORDER BY RevisionId) FROM __OtthonraTestSeeds'),seedHistory,'Recovery must reuse the original revision instead of inventing a new one.');
+  assert.equal(query("SELECT IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND COLUMN_NAME='Position'"),'NO');
+  assert.equal(query("SELECT SRS_ID FROM information_schema.ST_GEOMETRY_COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND COLUMN_NAME='Position'"),'4326');
+  assert.equal(query("SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND INDEX_NAME='SX_Properties_Position' AND INDEX_TYPE='SPATIAL'"),'1');
+ });
+ changeSentinel('ci migration recovery sentinel',774);
+ const recoveredArtifacts=artifacts();
+ await serve(local,async()=>assert.equal(sentinel(),'ci migration recovery sentinel\t774','A restart after successful reseeding must preserve subsequent edits.'));
+ assert.equal(artifacts(),recoveredArtifacts,'Recovery must finish once; the next same-revision start must preserve all initialization markers.');
+ console.log('Deployment initialization passed: concurrent exactly-once completion, read-only serving/restarts, immutable receipts, mismatch failures, new-deployment reset, retry/old-deployment safety, Production seed guards, canonical geometry repair and durable same-revision TEST migration recovery.');
 }finally{
  await Promise.allSettled([...children].map(stop));
  if(readUserCreated)query(`DROP USER '${readUser}'@'%'`,{admin:true});

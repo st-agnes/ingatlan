@@ -50,7 +50,7 @@ public sealed class CompiledSearch
             ExcludeGroundFloorAndBelow = !House && input.ExcludeGroundFloorAndBelow,
             AirConditioning = input.AirConditioning,
             PrivateGarden = Flat && input.PrivateGarden,
-            SharedGarden = false, AtticPreference = House ? "" : input.AtticPreference, MinEnergyRating = input.MinEnergyRating
+            AtticPreference = House ? "" : input.AtticPreference, MinEnergyRating = input.MinEnergyRating
         };
         Cities = cities; DistrictIds = districtIds; NeighborhoodIds = neighborhoodIds; StreetIds = streetIds;
         Conditions = Dto.Strings(input.ConditionsJson).Select(PropertyAttributes.NormalizeCondition).ToHashSet(StringComparer.Ordinal);

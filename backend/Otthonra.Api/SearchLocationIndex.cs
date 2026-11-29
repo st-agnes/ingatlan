@@ -47,6 +47,10 @@ public static class SearchLocationIndex
     {
         var pending = Pending(db);
         if (pending.Length == 0) return await save().ConfigureAwait(false);
+        // A loaded navigation can be stale by the time this editor acquires
+        // the parent lock. Preserve its intended complete selection first.
+        var intended = pending.ToDictionary(entry => entry.Entity.Id,
+            entry => entry.State == EntityState.Deleted ? Array.Empty<string>() : SelectedIds(entry.Entity));
         var existingIds = pending.Where(entry => entry.State != EntityState.Added).Select(entry => entry.Entity.Id).Distinct().Order().ToArray();
         IDbContextTransaction? owned = null;
         try
@@ -62,9 +66,11 @@ public static class SearchLocationIndex
                 var query = System.Runtime.CompilerServices.FormattableStringFactory.Create(
                     "SELECT * FROM `SearchLocations` WHERE `SearchRequestId` IN (" + slots + ") FOR UPDATE",
                     existingIds.Select(id => (object)id).ToArray());
-                _ = await db.SearchLocations.FromSqlInterpolated(query).ToListAsync(cancellationToken).ConfigureAwait(false);
+                var current = await db.SearchLocations.FromSqlInterpolated(query).AsNoTracking()
+                    .ToListAsync(cancellationToken).ConfigureAwait(false);
+                RefreshCurrentRows(db, pending, existingIds, current);
             }
-            Apply(db, pending);
+            Apply(db, pending, intended);
             var count = await save().ConfigureAwait(false);
             if (owned is not null) await owned.CommitAsync(cancellationToken).ConfigureAwait(false);
             foreach (var entry in pending)
@@ -99,14 +105,37 @@ public static class SearchLocationIndex
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) { }
     }
 
-    private static void Apply(AppDb db, EntityEntry<SearchRequest>[] pending)
+    private static void RefreshCurrentRows(AppDb db, EntityEntry<SearchRequest>[] pending, Guid[] existingIds, List<SearchLocation> current)
+    {
+        var ids = existingIds.ToHashSet();
+        var automatic = db.ChangeTracker.AutoDetectChangesEnabled;
+        db.ChangeTracker.AutoDetectChangesEnabled = false;
+        try
+        {
+            // A tracking query would reuse old instances and keep links that
+            // another editor deleted. Rebuild only these locked parents' link
+            // tracking from the authoritative current read instead.
+            foreach (var entry in db.ChangeTracker.Entries<SearchLocation>()
+                .Where(entry => ids.Contains(entry.Entity.SearchRequestId)).ToArray())
+                entry.State = EntityState.Detached;
+            foreach (var parent in pending.Where(entry => ids.Contains(entry.Entity.Id)))
+                parent.Entity.LocationSelections.Clear();
+            db.ChangeTracker.DetectChanges();
+            foreach (var row in current) db.SearchLocations.Attach(row);
+            foreach (var parent in pending.Where(entry => ids.Contains(entry.Entity.Id)))
+                parent.Collection(entry => entry.LocationSelections).IsLoaded = true;
+        }
+        finally { db.ChangeTracker.AutoDetectChangesEnabled = automatic; }
+    }
+
+    private static void Apply(AppDb db, EntityEntry<SearchRequest>[] pending, IReadOnlyDictionary<Guid, string[]> intended)
     {
         var ids = pending.Select(entry => entry.Entity.Id).ToHashSet();
         var tracked = db.ChangeTracker.Entries<SearchLocation>().Where(entry => ids.Contains(entry.Entity.SearchRequestId))
             .GroupBy(entry => entry.Entity.SearchRequestId).ToDictionary(group => group.Key, group => group.ToArray());
         foreach (var search in pending)
         {
-            var selected = search.State == EntityState.Deleted ? [] : SelectedIds(search.Entity);
+            var selected = intended[search.Entity.Id];
             var positions = selected.Select((id, index) => (id, index)).ToDictionary(item => item.id, item => item.index, StringComparer.Ordinal);
             var expected = positions.Keys.ToHashSet(StringComparer.Ordinal);
             var retained = new HashSet<string>(StringComparer.Ordinal);

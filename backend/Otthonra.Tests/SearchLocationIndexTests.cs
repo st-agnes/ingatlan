@@ -55,12 +55,19 @@ public class SearchLocationIndexTests
     public async Task EditingAnUnrelatedSearchFieldDoesNotQueryOrRebuildTheLocationIndex()
     {
         using var db = Context();
-        var search = new SearchRequest { LocationIdsJson = "[\"city:Debrecen\"]", Title = "Before" };
+        var search = new SearchRequest { Title = "Before" };
+        var link = new SearchLocation { SearchRequestId = search.Id, LocationId = "city:Debrecen", SortOrder = 0 };
+        search.LocationSelections.Add(link);
         db.SearchRequests.Attach(search);
         search.Title = "After";
         var saved = await SearchLocationIndex.SaveAsync(db, () => Task.FromResult(1), CancellationToken.None);
         Assert.Equal(1, saved);
-        Assert.Empty(db.ChangeTracker.Entries<SearchLocation>());
+        var tracked = Assert.Single(db.ChangeTracker.Entries<SearchLocation>());
+        Assert.Same(link, tracked.Entity);
+        Assert.Equal(EntityState.Unchanged, tracked.State);
+        Assert.Equal("city:Debrecen", link.LocationId);
+        Assert.Equal(0, link.SortOrder);
+        Assert.Equal(System.Data.ConnectionState.Closed, db.Database.GetDbConnection().State);
     }
 
     [Fact]

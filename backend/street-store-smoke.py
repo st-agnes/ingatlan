@@ -60,8 +60,9 @@ def query(container, statement, stage='postal query'):
 
 
 def markers(container, header):
-    association = query(container, 'SELECT DatasetVersion,ReclassifiedAt FROM __OtthonraStreetAssociation WHERE Id=1', 'association marker').split('\t')
-    assert len(association) == 2 and association[0] == header['datasetVersion'] and association[1]
+    association = query(container, 'SELECT DatasetVersion,PolicyVersion,ReclassifiedAt FROM __OtthonraStreetAssociation WHERE Id=1', 'association marker').split('\t')
+    assert len(association) == 3 and association[0] == header['datasetVersion'] \
+        and association[1] == '20261129-validated-street-associations-v1' and association[2]
     assert query(container, 'SELECT COUNT(*) FROM __OtthonraStreetAssociation') == '1'
     return {'association': association}
 
