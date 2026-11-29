@@ -406,8 +406,18 @@ public static class SchemaUpgrade
         }
         var nullable = Convert.ToString(await Scalar(connection,
             "SELECT IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND COLUMN_NAME='Position'", cancellationToken));
-        if (nullable != "NO")
+        var restrictedSrid = Convert.ToString(await Scalar(connection,
+            "SELECT SRS_ID FROM information_schema.ST_GEOMETRY_COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND COLUMN_NAME='Position'", cancellationToken));
+        if (nullable != "NO" || restrictedSrid != "4326")
+        {
+            // The optimizer requires an SRID-restricted spatial column; having
+            // 4326-valued rows alone does not make its R-tree usable. Rebuilding
+            // our owned index also makes retries safe after a partial old schema.
+            var indexed = Convert.ToInt32(await Scalar(connection,
+                "SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND INDEX_NAME='SX_Properties_Position'", cancellationToken)) != 0;
+            if (indexed) await Execute(connection, "DROP INDEX `SX_Properties_Position` ON `Properties`", cancellationToken);
             await Execute(connection, "ALTER TABLE `Properties` MODIFY COLUMN `Position` POINT NOT NULL SRID 4326", cancellationToken);
+        }
         await EnsureIndex(connection, "Properties", "SX_Properties_Position",
             "CREATE SPATIAL INDEX `SX_Properties_Position` ON `Properties` (`Position`)", cancellationToken);
         if (hasPointTable) await Execute(connection, "DROP TABLE `MatchingPropertyPoints`", cancellationToken);
