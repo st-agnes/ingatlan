@@ -116,6 +116,7 @@ jobs:
           node tests/gcp-ci-validation.test.mjs
           node tests/gcp-run-config.test.mjs
           node tests/cloud-start-diagnostics.test.mjs
+          node tests/gcp-http-check.test.mjs
           node tests/gcp-bootstrap.test.mjs
           node tests/gcp-mysql.test.mjs
           node tests/gcp-firebase.test.mjs

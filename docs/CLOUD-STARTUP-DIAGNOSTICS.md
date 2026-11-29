@@ -59,6 +59,24 @@ A visszaállítás mindig a módváltás előtt rögzített, változtathatatlan 
 
 ## Ha a mérés utáni naplólekérdezés hibázott
 
+### Gyors HTTP 500 indulási napló nélkül: csak olvasó kliensellenőrzés
+
+Ha a skálázás és a korlátok rendben helyreálltak, de a mérési kérés néhány tíz milliszekundum alatt hibázik és nincs hozzá alkalmazásnapló, először ugyanabból a Cloud Shellből hasonlítsd össze a két HTTP-klienst. Ez nem hidegindítási mérés: nem vált skálázási módot, nem deployol, és nem kér Google Cloud-hitelesítést. Egyszer-egyszer meghívja a rögzített teszt API nyilvános `/api/health` végpontját a Node beépített `fetch` kliensével és a `curl` paranccsal. A szokásos hálózati/proxybeállításokat használja, TLS-ellenőrzést és hálózati védelmet nem kapcsol ki.
+
+```sh
+cd ~/ingatlan-cloud-test && git fetch origin codex/google-cloud-test && git switch --detach FETCH_HEAD && node scripts/gcp/http-check-dev.mjs
+```
+
+Az eredmény tartalmazza a HTTP-állapotot, az eltelt időt, néhány kiválasztott válaszfejlécet és a nyilvános health-válasz első legfeljebb 2 KiB-ját. Proxykörnyezeti változókból kizárólag a beállítás jelenlétét jelzi; értéket, címet vagy hitelesítési adatot nem ment. Nyers parancshibát és teljes környezetet nem ír ki. Mindkét kliens külön, véges időkorlátot kap; ha az egyik hibázik, a másik ellenőrzése még lefut. A kimenet a szkript helyéhez képest rögzített `.local/gcp/cold-start/http-check.json`, így nem írja felül a hidegindítási mérést és nem függ a terminál aktuális mappájától.
+
+```sh
+cloudshell download ~/ingatlan-cloud-test/.local/gcp/cold-start/http-check.json
+```
+
+Eltérő kliensválasz esetén először a kliens hálózati útját kell tisztázni. Ha mindkettő már kész API-t ér el, ez csak a normál elérhetőséget igazolja: a korábbi hidegindítás ideje vagy az eredeti gyors HTTP 500 oka ebből önmagában nem állapítható meg.
+
+### A korábbi mérési naplók folytatása
+
 Nem kell új deploy, és nem kell újra leállítani az API-t. Ha a HTTP-mérés már megtörtént, annak ideje és egyedi azonosítója a mentett jelentésben megmarad. A frissített helyi script ezekhez a korábbi naplókhoz tér vissza, akkor is, ha közben hosszabb idő telt el:
 
 ```sh
