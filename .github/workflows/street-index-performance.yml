@@ -74,7 +74,7 @@ jobs:
         if: always()
         run: |
           if test -f .local/street-index-performance/report.md; then
-            cat .local/street-index-performance/report.md >> "$GITHUB_STEP_SUMMARY"
+            tee -a "$GITHUB_STEP_SUMMARY" < .local/street-index-performance/report.md
           fi
       - uses: actions/upload-artifact@v4
         if: always()

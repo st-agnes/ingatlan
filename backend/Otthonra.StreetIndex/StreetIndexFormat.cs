@@ -50,6 +50,7 @@ public static class StreetIndexFormat
 
     public static StreetIndexData Read(Stream input, int expectedCount, string expectedSourceHash, string expectedDatasetVersion)
     {
+        if (expectedCount is < 1 or > 500_000 || !Hash(expectedSourceHash) || !Hash(expectedDatasetVersion)) throw Invalid();
         try
         {
             var expectedDigest = new byte[32]; input.ReadExactly(expectedDigest);
@@ -172,7 +173,10 @@ public static class StreetIndexFormat
         public override bool CanWrite => false;
         public override long Length => throw new NotSupportedException();
         public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
-        public override void Flush() => throw new NotSupportedException();
+        // CryptoStream disposal may flush its wrapped stream even in read mode.
+        // A read-only wrapper has no buffered writes to flush; cleanup must not
+        // mask the original corrupt/truncated-index exception.
+        public override void Flush() { }
         public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
         public override void SetLength(long value) => throw new NotSupportedException();
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
