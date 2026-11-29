@@ -382,6 +382,7 @@ function positionAccountTypeHelp(wrapper){
 }
 function showAccountTypeHelp(button,pinned=false){
  const wrapper=button?.closest('.advertiser-info'),panel=wrapper?.querySelector('[data-account-help-panel]');if(!panel)return;
+ if(!panel.dataset.helpClickBound){panel.addEventListener('click',event=>event.stopPropagation());panel.dataset.helpClickBound='true';}
  for(const other of document.querySelectorAll('.advertiser-info.help-visible'))if(other!==wrapper)closeAccountTypeHelp(other);
  wrapper.classList.add('help-visible');if(pinned)wrapper.classList.add('is-open');
  button.setAttribute('aria-expanded','true');panel.hidden=false;

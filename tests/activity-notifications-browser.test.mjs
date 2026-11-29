@@ -140,6 +140,7 @@ async function inspectIncomingPresentation(page,viewport,server){
  assert.ok(visible.left>=0&&visible.top>=0&&visible.right<=visible.width&&visible.bottom<=visible.height,'The entire account-type explanation stays inside the viewport');
  assert.ok(visible.unclipped,'Card boundaries cannot clip the account-type explanation or cover its edges');
  assert.match(await panel.innerText(),/Magánszemély|Ingatlanközvetítő/);
+ await interact(viewport,panel);assert.equal(new URL(page.url()).hash,before.hash,'Tapping the explanation itself does not open the surrounding listing');
  await interact(viewport,page.locator('.incoming-active .strip-label'));await panel.waitFor({state:'hidden'});assert.equal(await trigger.getAttribute('aria-expanded'),'false');
  await interact(viewport,trigger);await panel.waitFor({state:'visible'});await page.keyboard.press('Escape');await panel.waitFor({state:'hidden'});assert.equal(await trigger.getAttribute('aria-expanded'),'false');
  assert.equal(new URL(page.url()).hash,before.hash,'Opening and dismissing account-type information never opens the card');
