@@ -151,7 +151,7 @@ public class TestDataSeedTests
     public void SyntheticNeighborhoodHintChoosesOnlyThePointBeforeNativeClassification()
     {
         const string nagyerdo = "neighborhood:30c36d292fe81bc8165c0e41";
-        var property = new Property { City = "Debrecen", LocationId = "city:Debrecen", Street = "OTTHONRA TEST", HouseNumber = "1" };
+        var property = new Property { Id = Guid.NewGuid(), OwnerId = Guid.NewGuid(), City = "Debrecen", LocationId = "city:Debrecen", Street = "OTTHONRA TEST", HouseNumber = "1" };
         TestDataSeed.AssignSyntheticCoordinates(property, neighborhoodHint: "Nagyerdő");
         var expected = NeighborhoodCatalog.RepresentativePoint(nagyerdo)!;
         Assert.Equal(expected.Latitude, property.Latitude);
