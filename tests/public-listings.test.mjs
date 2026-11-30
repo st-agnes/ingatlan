@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {listingHref,parsePublicListingRoute,publicAuthorMarkup,publicSearchCard,publicPropertyCard,publicListingMarkup,publicListingError,visibleListingAddress,safeListingImages,listingContextMarkup,listingProfileOptionsMarkup} from '../dist/public-listings.js';
 import {interestIconMarkup,decisionDockMarkup,INTEREST_SENT_MESSAGE} from '../dist/interest.js';
+import {matchComparisonMarkup} from '../dist/matching-presentation.js';
 
 const key='property-'+'a'.repeat(64),searchKey='search-'+'b'.repeat(64);
 const property={kind:'property',key,sourceKey:key,title:'Világos otthon <szöveg>',ownerFirstName:'Anna',ownerAccountType:'private',listing:{
@@ -26,6 +27,8 @@ test('author identity is an icon with an accessible explanation, never an inline
  const agent=publicAuthorMarkup({ownerFirstName:'Kata',ownerAccountType:'agent'}),privateOwner=publicAuthorMarkup({ownerFirstName:'Péter',ownerAccountType:'private'});
  assert.match(agent,/class="owner-first-name">Kata/);assert.match(agent,/aria-label="Ingatlanközvetítő"/);assert.match(agent,/data-account-help-panel role="tooltip">Ingatlanközvetítő/);
  assert.match(privateOwner,/aria-label="Magánszemély"/);assert.doesNotMatch(agent,/<button[^>]*>Ingatlanközvetítő/);
+ assert.ok(agent.indexOf('data-account-help')<agent.indexOf('class="owner-first-name"'),'The advertiser icon precedes the name');
+ assert.match(agent,/popover="manual" hidden data-account-help-panel/,'An explicitly opened top-layer explanation can escape card clipping');
 });
 test('teaser cards use the actual title, a full-card destination and a separate prominent creation action',()=>{
  const markup=publicSearchCard({key:searchKey,sourceKey:searchKey,title:'Kertes otthont keresek',ownerFirstName:'Anna',locations:['Debrecen'],type:'Ház',maxPrice:95,minArea:85,minRooms:3});
@@ -80,7 +83,9 @@ test('signed-in detail pages show the authoritative active-profile score and ava
  assert.match(markup,/data-action="public-listing-back"/);assert.doesNotMatch(markup,/href="#discover"/);assert.match(markup,/data-action="public-listing-decision" data-liked="false"/);assert.match(markup,/data-liked="true"/);assert.match(markup,/Vegyük fel a kapcsolatot!<\/span><small>2 kredit/);
  assert.doesNotMatch(markup,/secret-contact|data-action="auth-mode"/);
  assert.equal((markup.match(/id="public-listing-profile"/g)||[]).length,1,'The active profile is mounted once');
- assert.ok(markup.indexOf('id="public-listing-profile"')>markup.indexOf('<h1>'),'The active profile replaces the CTA beneath the listing heading');
+ assert.ok(markup.indexOf('id="public-listing-profile"')>markup.indexOf('class="public-listing-description"'),'The active profile follows the entire advertisement, including its description');
+ assert.doesNotMatch(markup.slice(markup.indexOf('<header class="public-listing-heading"'),markup.indexOf('</header>',markup.indexOf('<header class="public-listing-heading"'))),/public-listing-context/,'The advertisement heading stays focused on the advertisement');
+ assert.match(markup,/class="public-listing-relevance-header"><h3>Relevancia ehhez az ingatlanhoz/);
  assert.equal((markup.match(/data-action="public-listing-profiles"/g)||[]).length,1);
  assert.match(markup,/data-action="public-listing-new-profile" data-kind="search"/);
  assert.doesNotMatch(markup,/data-action="public-listing-profile-top"|Vissza az aktív profilodhoz/);
@@ -157,8 +162,24 @@ test('search detail replacement preserves the separate search-cloning action',()
  const context={...activeContext,active:{kind:'property',id:'own-property',title:'Saját házam',type:'Ház',locations:['Debrecen'],price:80}};
  const markup=publicListingMarkup(detail,{signedIn:true,context});
  assert.match(markup,/Aktív ingatlanod/);assert.match(markup,/Saját házam/);assert.match(markup,/data-action="public-listing-new-profile" data-kind="property"/);
+ assert.match(markup,/class="public-listing-relevance-header"><h3>Relevancia ehhez a kereséshez/);
  assert.doesNotMatch(markup,/Erről a keresési igényről döntesz|public-listing-target-response/);assert.match(markup,/<h1>Házat keresek<\/h1>/);assert.equal((markup.match(/data-action="public-listing-decision"/g)||[]).length,2);
  assert.doesNotMatch(markup,/data-action="onboarding-start"/);assert.equal((markup.match(/data-action="onboarding-copy-search"/g)||[]).length,1);
+});
+
+test('listing relevance shares concise discovery criteria and shows only the opposite side of differences',()=>{
+ const detail=(key,label,matches,expected='SAJÁT KERESÉSI ÉRTÉK',actual='MÁSIK INGATLAN ÉRTÉKE')=>({key,label,matches,expected,actual});
+ const item={kind:'property',matchDetails:[detail('type','Típus',true),detail('location','Helyszín',true),detail('price','Ár',false),detail('rooms','Szobaszám',true),detail('floor','Emelet',true),detail('excludeTopFloor','Zárószint',false),detail('atticPreference','Tetőtér',true)]};
+ const context={...activeContext,isExact:false,compatibilityScore:73,item};
+ const buyer=listingContextMarkup(context,{kind:'property'});
+ assert.match(buyer,/Eltérő feltételek/);assert.match(buyer,/Teljesülő feltételek/);assert.match(buyer,/Megfelelő szobaszám/);
+ assert.match(buyer,/MÁSIK INGATLAN ÉRTÉKE/);assert.doesNotMatch(buyer,/SAJÁT KERESÉSI ÉRTÉK/);
+ assert.equal((buyer.match(/data-criterion="floor"/g)||[]).length,1);assert.match(buyer,/Nem megfelelő emelet/);assert.doesNotMatch(buyer,/data-criterion="(?:type|location|excludeTopFloor|atticPreference)"/);
+ const seller=listingContextMarkup({...context,active:{...context.active,kind:'property'},item:{...item,kind:'search'}},{kind:'search'});
+ assert.match(seller,/SAJÁT KERESÉSI ÉRTÉK/);assert.doesNotMatch(seller,/MÁSIK INGATLAN ÉRTÉKE/);
+ assert.ok(buyer.includes(matchComparisonMarkup(item,{otherIsSearch:false})),'Details use the same markup as discovery');
+ const escaped=matchComparisonMarkup({matchDetails:[detail('price','<unsafe>',false,'<expected>','<actual>')]});
+ assert.match(escaped,/&lt;unsafe&gt;/);assert.match(escaped,/&lt;actual&gt;/);assert.doesNotMatch(escaped,/<unsafe>|<actual>/);
 });
 test('profile choices show only the expected owned kind with each score, active state and pagination',()=>{
  const page={kind:'search',hasMore:true,items:[

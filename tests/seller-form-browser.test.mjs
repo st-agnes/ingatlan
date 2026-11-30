@@ -38,7 +38,7 @@ async function verify(browser,viewport){
  const page=await context.newPage();page.setDefaultTimeout(8000);page.setDefaultNavigationTimeout(15000);
  const errors=[];page.on('pageerror',error=>errors.push(error.message));const interact=locator=>viewport.touch?locator.tap():locator.click();
  try{
-  await openNew(page,interact,'property');await chooseLocation(page,interact);await page.locator('#f-street').fill('Teszt utca');await page.locator('#f-houseNumber').fill('12/A');await assertAddressPrivacyControls(page,interact);
+  await openNew(page,interact,'property');assert.equal(await page.locator('#property-address-fields').isVisible(),false);assert.equal(await page.locator('#editor-header h2').innerText(),'Add el az ingatlanod!');await chooseLocation(page,interact);assert.equal(await page.locator('#property-address-fields').isVisible(),true);await page.locator('#f-street').fill('Teszt utca');await page.locator('#f-houseNumber').fill('12/A');await assertAddressPrivacyControls(page,interact);
   const title=`Eladói űrlap – ${viewport.name}`;await choosePropertyType(page,'Lakás',interact);assert.equal(await page.locator('#f-sharedGarden').count(),0,'Shared garden is no longer an available form criterion');
   const primaryOptions=await page.locator('[data-attribute-name=heatingType]').evaluateAll(cards=>cards.map(card=>card.dataset.attributeValue));
   assert.equal(primaryOptions.length,13);assert.ok(primaryOptions.includes('Nincs fűtés'));assert.ok(primaryOptions.includes('Gázkazán / cirkó'));assert.ok(primaryOptions.includes('Pelletkazán'));assert.equal(await page.locator('#f-secondaryHeatingType').count(),0,'Supplemental heating is no longer an active field');

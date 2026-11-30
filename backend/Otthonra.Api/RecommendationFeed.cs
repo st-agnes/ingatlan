@@ -14,6 +14,7 @@ public sealed record RecommendationResponse(RecommendationActive? Active, FeedIt
 public static class RecommendationFeed
 {
     public const int PageSize = 50;
+    public const int MinimumScore = 20;
 
     public static async Task<RecommendationResponse> GetAsync(AppDb db, User user, bool includeApproximate = false,
         CancellationToken cancellationToken = default)
@@ -35,9 +36,9 @@ public static class RecommendationFeed
         var buyer=active.Search is not null;
         var selected=await RecommendationSql.SelectAsync(db,user,active.Property,active.Search,exact:true,cancellationToken);
         var stage=selected.Length>0?"exact":"empty";
-        // Preserve the availability flag even while exact cards remain. The
-        // existence query does not calculate spatial distance or rank partial
-        // candidates; actual partial ranking still waits for exact exhaustion.
+        // Availability obeys the same relevance floor as the selected cards.
+        // Its bounded SQL query returns only existence, without loading cards
+        // or sorting the partial result set.
         var hasApproximate=false;
         if(selected.Length>0)
             hasApproximate=await RecommendationSql.ExistsAsync(db,user,active.Property,active.Search,exact:false,cancellationToken);

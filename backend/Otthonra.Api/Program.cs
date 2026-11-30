@@ -404,10 +404,23 @@ api.MapPost("/decisions", async (DecisionInput input, AppDb db, ClaimsPrincipal 
         ? await SellerFeedback.OnPassAsync(db, user, p, decision, now, cancellationToken) : null;
     await db.SaveChangesAsync(); await tx.CommitAsync(); return Results.Ok(new { matchId = match?.Id, charged = charge, credits = user.Credits, feedbackPrompt });
 });
-api.MapGet("/matches", async (AppDb db, ClaimsPrincipal principal) =>
+api.MapGet("/matches", async (bool? activeOnly, AppDb db, ClaimsPrincipal principal, CancellationToken cancellationToken) =>
 {
     var uid = principal.UserId();
-    var rows = await (from m in db.Matches.AsNoTracking() join p in db.Properties.AsNoTracking() on m.PropertyId equals p.Id join s in db.SearchRequests.AsNoTracking() on m.SearchRequestId equals s.Id where p.OwnerId == uid || s.OwnerId == uid orderby m.CreatedAt descending select new { Match = m, Property = p, Search = s }).ToListAsync();
+    var matchingRows = db.Matches.AsNoTracking();
+    if (activeOnly == true)
+    {
+        var active = await db.Users.AsNoTracking().Where(user => user.Id == uid)
+            .Select(user => new { user.ActiveKind, user.ActiveEntityId }).SingleAsync(cancellationToken);
+        if (active.ActiveEntityId is not Guid activeId || active.ActiveKind is not ("property" or "search"))
+            return Results.Ok(Array.Empty<object>());
+        matchingRows = active.ActiveKind == "property"
+            ? matchingRows.Where(match => match.PropertyId == activeId)
+            : matchingRows.Where(match => match.SearchRequestId == activeId);
+    }
+    // Scope before materializing cards. The default deliberately remains
+    // account-wide so archived/other-profile conversations stay accessible.
+    var rows = await (from m in matchingRows join p in db.Properties.AsNoTracking() on m.PropertyId equals p.Id join s in db.SearchRequests.AsNoTracking() on m.SearchRequestId equals s.Id where p.OwnerId == uid || s.OwnerId == uid orderby m.CreatedAt descending select new { Match = m, Property = p, Search = s }).ToListAsync(cancellationToken);
     var ownerProfiles = await OwnerProfiles(db, rows.SelectMany(row => new[] { row.Property.OwnerId, row.Search.OwnerId }));
     var results = new List<object>();
     foreach (var row in rows)

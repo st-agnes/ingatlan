@@ -14,6 +14,7 @@ namespace Otthonra.Api;
 /// </summary>
 public static class RecommendationSql
 {
+    private static readonly double[] NearbyWindowsKm = [5d, 20d, 80d, 320d];
     public sealed record RankedPair(Guid PropertyId, Guid SearchRequestId, int Score, bool IsExact,
         bool LikedYou, decimal ValueForMoney, int Specificity, double DistanceSquared, double LocationDistanceKm);
 
@@ -26,7 +27,8 @@ public static class RecommendationSql
         var buyer = search is not null;
         var parameters = new Dictionary<string, object?> {
             ["userId"] = user.Id.ToString("D"), ["activeId"] = (search?.Id ?? property!.Id).ToString("D"),
-            ["agent"] = AccountTypes.Agent, ["userIsAgent"] = user.AccountType == AccountTypes.Agent
+            ["agent"] = AccountTypes.Agent, ["userIsAgent"] = user.AccountType == AccountTypes.Agent,
+            ["minimumScore"] = RecommendationFeed.MinimumScore
         };
         string Array(string name, IEnumerable<string> values)
         {
@@ -39,7 +41,6 @@ public static class RecommendationSql
         var activePrepared = buyer ? MatchingRanking.Prepare(search!) : null;
         string exactLocation;
         string geography;
-        string geographicTargetExists;
         var buyerExactBranches=new List<string>();
         string? sellerExactIds=null;
         if (buyer)
@@ -62,7 +63,6 @@ public static class RecommendationSql
             buyerExactBranches.Add($"SELECT p.`Id` FROM `Properties` p JOIN `MatchingLocationAreas` place ON place.`Id`=({PropertyLocationSql()}) COLLATE utf8mb4_bin AND place.`Kind` IN ('city','district') WHERE p.`Archived`=0 {typeGate} AND TRIM(COALESCE(p.`LocationId`,''))='' AND {exactLocation}");
             var targets = Array("targetAreas", MatchingGeography.SelectedAreaIds(search!));
             geography = $"(SELECT MIN(ST_Distance({PointSql}, a.`Boundary`))/1000.0 FROM `MatchingLocationAreas` a WHERE a.`Id` IN ({targets}))";
-            geographicTargetExists=$"EXISTS(SELECT 1 FROM `MatchingLocationAreas` a WHERE a.`Id` IN ({targets}))";
             parameters["specificity"] = prepared.Specificity;
         }
         else
@@ -72,7 +72,6 @@ public static class RecommendationSql
             sellerExactIds=$"SELECT DISTINCT sl.`SearchRequestId` AS `Id` FROM `SearchLocations` sl WHERE sl.`LocationId` IN ({acceptedSql})";
             exactLocation = $"EXISTS (SELECT 1 FROM `SearchLocations` sl WHERE sl.`SearchRequestId`=s.`Id` AND sl.`LocationId` IN ({acceptedSql}))";
             geography = $"(SELECT MIN(ST_Distance({PointSql}, a.`Boundary`))/1000.0 FROM `SearchLocations` gl JOIN `MatchingLocationMembers` lm ON lm.`SelectionId`=gl.`LocationId` COLLATE utf8mb4_bin JOIN `MatchingLocationAreas` a ON a.`Id`=lm.`AreaId` WHERE gl.`SearchRequestId`=s.`Id`)";
-            geographicTargetExists="EXISTS(SELECT 1 FROM `SearchLocations` gl JOIN `MatchingLocationMembers` lm ON lm.`SelectionId`=gl.`LocationId` COLLATE utf8mb4_bin JOIN `MatchingLocationAreas` a ON a.`Id`=lm.`AreaId` WHERE gl.`SearchRequestId`=s.`Id`)";
         }
         var maxPrice = buyer ? "s.`MaxPrice`" : "COALESCE(s.`PublicMaxPrice`,s.`MaxPrice`)";
         var house = Equal("s.`Type`", "Ház");
@@ -119,11 +118,9 @@ public static class RecommendationSql
         var opposite = buyer ? "property" : "search";
         var owner = buyer ? "p" : "s";
         var oppositeOwner = buyer ? "p.`OwnerId`" : "s.`OwnerId`";
-        // Availability has no score threshold: an otherwise valid outside
-        // location is partial at every finite distance. Merely proving that a
-        // required point has a nonstreet target avoids calculating that distance.
-        var outsideGeo=existsOnly?$"CASE WHEN {geographicTargetExists} THEN 0.0 ELSE NULL END":geography;
-        var geo = exact ? "0.0" : $"CASE WHEN {exactLocation} THEN 0.0 ELSE {outsideGeo} END";
+        // Availability needs the real geographic loss too: treating a distant
+        // target as zero would offer partial discovery when every score is <20.
+        var geo = exact ? "0.0" : $"CASE WHEN {exactLocation} THEN 0.0 ELSE {geography} END";
         var specificity = buyer ? "@specificity" : SpecificitySql(maxPrice, house, flat, conditionMin);
         var extraLocationGate = exact ? $"AND {exactLocation}" : "";
         var activeGate = buyer ? "s.`Id`=@activeId" : "p.`Id`=@activeId";
@@ -133,8 +130,8 @@ public static class RecommendationSql
         var score = $"CASE WHEN {exactPredicate} THEN 100 ELSE LEAST(99,GREATEST(0,ROUND(CAST(100.0*EXP(-SQRT(DistanceSquared)) AS DECIMAL(30,12)),0))) END";
         var order = buyer ? "Score DESC,LikedYou DESC,ValueForMoney DESC,PropertyId,SearchRequestId"
             : "LikedYou DESC,Score DESC,Specificity DESC,PropertyId,SearchRequestId";
-        var final = existsOnly ? "SELECT 1 FROM ranked LIMIT 1"
-            : $"SELECT PropertyId,SearchRequestId,Score,IsExact,LikedYou,ValueForMoney,Specificity,DistanceSquared,LocationDistanceKm FROM ranked ORDER BY {order} LIMIT {RecommendationFeed.PageSize}";
+        var final = existsOnly ? "SELECT 1 FROM ranked WHERE Score>=@minimumScore LIMIT 1"
+            : $"SELECT PropertyId,SearchRequestId,Score,IsExact,LikedYou,ValueForMoney,Specificity,DistanceSquared,LocationDistanceKm FROM ranked WHERE Score>=@minimumScore ORDER BY {order} LIMIT {RecommendationFeed.PageSize}";
         var coarseCte="";var coarseJoin="";var coarseSearchJoin="";
         if(buyer && (exact || boundingBoxesWkt is {Length:>0}))
         {
@@ -203,7 +200,7 @@ public static class RecommendationSql
         {
             var bounds=await ReadBoundsAsync(db,MatchingGeography.SelectedAreaIds(search),cancellationToken);
             if(bounds.Length>0)
-                foreach(var radius in new[]{5d,20d,80d,320d})
+                foreach(var radius in NearbyWindowsKm)
                 {
                     var boxes=ExpandedBoxes(bounds,radius);
                     if(boxes.Length==0)break;
@@ -211,9 +208,9 @@ public static class RecommendationSql
                     // Strict inequality preserves every rounded-score tie and
                     // its incoming-like/value tie breakers. At equal scores we
                     // expand, rather than silently using a nearest-N shortcut.
-                    var outsideUpperScore=MatchingRanking.ScoreFromDistanceSquared((double)MatchingRanking.LocationWeight
-                        *Math.Pow(radius/MatchingRanking.LocationDistanceScaleKm,2));
-                    if(partial.Length==RecommendationFeed.PageSize && outsideUpperScore<partial[^1].Score)return partial;
+                    var outsideUpperScore=OutsideLocationUpperScore(radius);
+                    if(outsideUpperScore<RecommendationFeed.MinimumScore
+                        || partial.Length==RecommendationFeed.PageSize && outsideUpperScore<partial[^1].Score)return partial;
                 }
         }
         else if(!exact && property is not null && property.Latitude is {} latitude && property.Longitude is {} longitude
@@ -223,14 +220,14 @@ public static class RecommendationSql
             // seller. The count is an upper bound (it may include an invalid
             // location), so it can only prevent an early stop, never hide one.
             var incomingCount=await CountIncomingAsync(db,user,property,cancellationToken);
-            foreach(var radius in new[]{5d,20d,80d,320d})
+            foreach(var radius in NearbyWindowsKm)
             {
                 if(ExpandedRectangle(new Bounds(longitude,latitude,longitude,latitude),radius) is null)break;
                 var partial=await ReadRankedAsync(db,Build(user,property,search,exact:false,radiusKm:radius),cancellationToken);
-                var outsideUpperScore=MatchingRanking.ScoreFromDistanceSquared((double)MatchingRanking.LocationWeight
-                    *Math.Pow(radius/MatchingRanking.LocationDistanceScaleKm,2));
-                if(partial.Length==RecommendationFeed.PageSize && outsideUpperScore<partial[^1].Score
-                    && (partial[^1].LikedYou || partial.Count(candidate=>candidate.LikedYou)>=incomingCount))return partial;
+                var outsideUpperScore=OutsideLocationUpperScore(radius);
+                if(outsideUpperScore<RecommendationFeed.MinimumScore
+                    || partial.Length==RecommendationFeed.PageSize && outsideUpperScore<partial[^1].Score
+                        && (partial[^1].LikedYou || partial.Count(candidate=>candidate.LikedYou)>=incomingCount))return partial;
             }
         }
         return await ReadRankedAsync(db,Build(user,property,search,exact),cancellationToken);
@@ -316,9 +313,33 @@ public static class RecommendationSql
             Math.Min(180d,row.East+longitudeMargin),Math.Min(90d,row.North+latitudeMargin));
     }
 
+    private static int OutsideLocationUpperScore(double radiusKm) =>
+        MatchingRanking.ScoreFromDistanceSquared((double)MatchingRanking.LocationWeight
+            *Math.Pow(radiusKm/MatchingRanking.LocationDistanceScaleKm,2));
+
     public static async Task<bool> ExistsAsync(AppDb db, User user, Property? property, SearchRequest? search,
-        bool exact, CancellationToken cancellationToken = default) =>
-        await ExecuteAsync(db,Build(user,property,search,exact,existsOnly:true),async reader => await reader.ReadAsync(cancellationToken),cancellationToken);
+        bool exact, CancellationToken cancellationToken = default)
+    {
+        var query=Build(user,property,search,exact,existsOnly:true);
+        // The first window whose outside upper bound is below the relevance
+        // floor contains every possible discovery result, even with zero loss
+        // on every other criterion. Exact canonical locations remain unioned.
+        var completeRadius=NearbyWindowsKm.FirstOrDefault(radius=>OutsideLocationUpperScore(radius)<RecommendationFeed.MinimumScore);
+        if(!exact && completeRadius>0)
+        {
+            if(search is not null && MatchingRanking.Prepare(search).HasNonStreetLocations)
+            {
+                var bounds=await ReadBoundsAsync(db,MatchingGeography.SelectedAreaIds(search),cancellationToken);
+                var boxes=ExpandedBoxes(bounds,completeRadius);
+                if(boxes.Length>0)query=Build(user,property,search,exact:false,existsOnly:true,boundingBoxesWkt:boxes);
+            }
+            else if(property is not null && property.Latitude is {} latitude && property.Longitude is {} longitude
+                && double.IsFinite(latitude) && double.IsFinite(longitude)
+                && ExpandedRectangle(new Bounds(longitude,latitude,longitude,latitude),completeRadius) is not null)
+                query=Build(user,property,search,exact:false,existsOnly:true,radiusKm:completeRadius);
+        }
+        return await ExecuteAsync(db,query,async reader=>await reader.ReadAsync(cancellationToken),cancellationToken);
+    }
 
     private static async Task<T> ExecuteAsync<T>(AppDb db, Query query, Func<DbDataReader,Task<T>> read, CancellationToken cancellationToken)
     {

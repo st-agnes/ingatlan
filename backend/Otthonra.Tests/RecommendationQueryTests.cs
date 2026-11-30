@@ -78,8 +78,9 @@ public class RecommendationQueryTests
         var partial = RecommendationSql.Build(user, search: search, exact: false);
         var availability = RecommendationSql.Build(user, search: search, exact: false, existsOnly: true);
         Assert.DoesNotContain("ST_Distance(", exact.Text);
-        Assert.DoesNotContain("ST_Distance(", availability.Text);
-        Assert.Contains("SELECT 1 FROM ranked LIMIT 1", availability.Text);
+        Assert.Contains("ST_Distance(", availability.Text);
+        Assert.Contains("SELECT 1 FROM ranked WHERE Score>=@minimumScore LIMIT 1", availability.Text);
+        Assert.Equal(20, availability.Parameters["minimumScore"]);
         Assert.Contains("ST_Distance(", partial.Text);
         Assert.Contains("p.`Position`", partial.Text);
         Assert.DoesNotContain("MatchingPropertyPoints", partial.Text);
@@ -92,6 +93,20 @@ public class RecommendationQueryTests
         Assert.Contains("city:Debrecen", Assert.IsType<string>(partial.Parameters["targetAreas"]));
         foreach (var column in new[] { "Description", "ImagesJson", "Street", "HouseNumber", "Address" })
             Assert.DoesNotContain("`" + column + "`", partial.Text);
+    }
+
+    [Fact]
+    public void BothDiscoveryRolesFilterTheRoundedRelevanceBeforeOrderingAndPagination()
+    {
+        var buyer = new User { Id = Guid.NewGuid(), ActiveKind = "search" };
+        var search = new SearchRequest { OwnerId = buyer.Id, Type = "Lakás", LocationIdsJson = "[\"city:Debrecen\"]" };
+        var seller = new User { Id = Guid.NewGuid(), ActiveKind = "property" };
+        var property = new Property { OwnerId = seller.Id, Type = "Lakás", LocationId = "city:Debrecen", City = "Debrecen" };
+        foreach (var query in new[] { RecommendationSql.Build(buyer, search: search, exact: false), RecommendationSql.Build(seller, property: property, exact: false) })
+        {
+            Assert.Equal(RecommendationFeed.MinimumScore, query.Parameters["minimumScore"]);
+            Assert.Matches(@"FROM ranked WHERE Score>=@minimumScore ORDER BY[\s\S]*LIMIT 50", query.Text);
+        }
     }
 
     [Fact]

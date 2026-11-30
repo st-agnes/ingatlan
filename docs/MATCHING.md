@@ -2,6 +2,8 @@
 
 A megfelelés a keresési feltételek megsértéséből képzett, súlyozott távolság. A teljesülő vagy nem megadott feltételek eltérése nulla. A részleges eredmény képlete `Q = Σ(w × d²)`, majd `match = round(100 × exp(-sqrt(Q)))`. A teljes egyezés 100, minden részleges eredmény legfeljebb 99. Nincs a kitöltött feltételek számával növekvő nevező: egy új, teljesülő feltétel nem javít fel egy korábbi súlyos eltérést.
 
+Felfedezésben csak legalább **20%-os** relevanciájú találatok jelennek meg. Az alsó határ a kerekített százalékra vonatkozik, és a MySQL még a rendezés és a legfeljebb 50 eredmény kiválasztása előtt alkalmazza. A részleges találatok elérhetőségének ellenőrzése ugyanazt a valódi földrajzi eltérést és alsó határt használja; 20% alatti jelöltek miatt nem ajánl fel üres részleges keresést. A közvetlenül megnyitott hirdetés értékelése és a beérkezett érdeklődés nem tűnik el ettől a felfedezési korláttól.
+
 Az ár, szobaszám és alapterület eltérése a megfelelő keresési határhoz viszonyított arány. Csak a megkötés megsértése számít: a minimumot meghaladó érték nem hiba. Ezek az eltérések nincsenek 1-re levágva. A kategorikus, logikai és sorrendi paramétereknél a közös C#/JavaScript szabályok határozzák meg az eltérést; a hiányzó adat nem bizonyítja egy megadott feltétel teljesülését.
 
 ## Súlyok
@@ -36,7 +38,7 @@ Az utcáknak egyelőre nincs közelségi geometriájuk. Vegyes keresésnél a k�
 
 A MySQL szűri, pontozza és rendezi a jelölteket; a backend csak a végső, legfeljebb 50 pár azonosítóját és rangsorolási adatait kapja meg. A teljes hirdetést és az összehasonlítás szövegét csak ezekhez tölti be. Nincs jelöltenkénti hálózati adatbázis-hívás vagy a teljes országos találati halmaz C#-ba olvasása.
 
-Először külön, geodéziai távolságszámítás nélküli SQL keresi a tökéletes találatokat. A részlegesekhez a rendszer 5/20/80/320 km-es, konzervatív földrajzi ablakokat vizsgál, szükség esetén korlátlan SQL-lekérdezéssel. A korábbi pontos helyszínegyezések minden ablakban megmaradnak. Csak akkor áll meg, ha a még nem vizsgált jelöltek legjobb lehetséges kerekített pontszáma már rosszabb az 50. eredményénél; a kedvelési prioritás és a holtversenyek is számítanak. Nincs önkényes legközelebbi-N vagy végleges kilométeres kizárás.
+Először külön, geodéziai távolságszámítás nélküli SQL keresi a tökéletes találatokat. A részlegesekhez a rendszer 5/20/80/320 km-es, konzervatív földrajzi ablakokat vizsgál, szükség esetén korlátlan SQL-lekérdezéssel. A korábbi pontos helyszínegyezések minden ablakban megmaradnak. Akkor áll meg, ha a még nem vizsgált jelöltek legjobb lehetséges kerekített pontszáma már rosszabb az 50. eredményénél, vagy már a 20%-os alsó határt sem érheti el; a kedvelési prioritás és a holtversenyek is számítanak. A részlegesek puszta elérhetőségének lekérdezése eleve egy bizonyíthatóan teljes földrajzi ablakot használ, rendezés nélkül, `LIMIT 1`-gyel. A jelenlegi súlyokkal ez 80 km-es ablak; a pontszámhatárból következik, nem önkényes földrajzi kizárás.
 
 Keresőként a sorrend százalék, korábbi bejövő kedvelés, ár-érték. Eladóként bejövő kedvelés, százalék, keresésfókusz. A teljes és részleges találatok külön fázisban maradnak, a részlegesek előtt aktív profilhoz kötött beleegyezéssel. Eladói nézetben kizárólag a publikus maximum ár, keresői nézetben a tulajdonos tényleges kerete számít.
 

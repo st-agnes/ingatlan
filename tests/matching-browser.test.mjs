@@ -109,11 +109,11 @@ async function verify(browser,viewport,kind){
   if(kind==='search'){
    await interact(page.locator('.filter-button'));await page.locator('.criteria-summary').waitFor();await interact(page.locator('.criteria-summary-actions [data-action="edit-criteria"]'));await page.locator('#entity-form').waitFor();await (await editorField(page,'#f-maxPrice',interact)).fill('81');await editorSave(page,interact);
    await page.getByRole('heading',{name:'Elfogytak a tökéletes egyezések.',exact:true}).waitFor();assert.equal(await page.locator('#candidate').count(),0,'Editing criteria resets consent');
-   // Keep this zero-score fixture independent of the floor criterion used above
-   // to exercise wrapping: its partial floor credit would otherwise yield 5%.
+   // Keep the real zero-score regression, but discovery now hides every
+   // below20 result instead of offering an empty partial-consent action.
    const zeroScore=await page.evaluate(async()=>{const {STORAGE_KEY}=await import('/model.js');const {evaluateMatch}=await import('/matching.js');const raw=JSON.parse(localStorage.getItem(STORAGE_KEY));const search=raw.searches.find(item=>item.id===raw.active.id);Object.assign(search,{maxPrice:1,minArea:1000000,maxArea:null,minRooms:1000,maxRooms:null,floors:[]});localStorage.setItem(STORAGE_KEY,JSON.stringify(raw));return evaluateMatch(raw.properties.find(item=>item.id==='p2'),search).score;});
    assert.equal(zeroScore,0,'The display regression must receive a real zero score from the matching algorithm');
-   await page.reload({waitUntil:'domcontentloaded'});await page.getByRole('heading',{name:'Elfogytak a tökéletes egyezések.',exact:true}).waitFor();await interact(page.locator('[data-action="approximate-accept"]'));await page.locator('#candidate').waitFor();assert.match(await page.locator('#candidate .score').innerText(),/^0%/,'A real zero-percent partial score must never become the former 97-percent fallback');
+   await page.reload({waitUntil:'domcontentloaded'});await page.getByRole('heading',{name:'Nincs több ajánlás egyelőre.',exact:true}).waitFor();assert.equal(await page.locator('#candidate').count(),0,'Real zero-percent results stay out of discovery');assert.equal(await page.locator('[data-action="approximate-accept"]').count(),0,'Below20 candidates must not trigger a phantom partial offer');
   }else{
    await interact(page.locator('[data-action="activate"]').first());await interact(page.locator('.modal [data-action="activate-one"][data-kind="search"][data-id="own-s1"]'));await page.locator('#candidate').waitFor();assert.match(await page.locator('#candidate .score').innerText(),/100%/);
    await interact(page.locator('.card-actions [data-action="pass"]'));await page.getByRole('heading',{name:'Elfogytak a tökéletes egyezések.',exact:true}).waitFor();assert.equal(await page.locator('#candidate').count(),0,'Switching roles resets consent');

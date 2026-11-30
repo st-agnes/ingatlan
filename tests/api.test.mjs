@@ -1058,3 +1058,10 @@ test('matched listing contacts are authenticated, target-bound and strictly proj
  }
  const count=calls.length;await assert.rejects(adapter().getListingConnection('search',key),/hirdetés/);assert.equal(calls.length,count);
 });
+
+
+test('active-only match requests are explicit and default conversation reads remain account-wide',async()=>{
+ const seen=[];globalThis.fetch=async url=>{seen.push(new URL(url));return response([match]);};
+ const api=adapter();assert.equal((await api.matches({activeOnly:true}))[0].id,ids.match);assert.equal(seen[0].pathname,'/api/matches');assert.equal(seen[0].search,'?activeOnly=true');
+ assert.equal((await api.matches())[0].partner.name,match.contact.name);assert.equal(seen[1].search,'');
+});

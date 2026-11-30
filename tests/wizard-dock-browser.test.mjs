@@ -85,7 +85,7 @@ async function createWizard(page,interact,kind,viewport){
  await page.locator('#entity-form').waitFor();await verifyProgress(page,kind,0);
  await mkdir(screenshots,{recursive:true});await page.locator('#editor-header').screenshot({path:resolve(screenshots,`form-header-${kind}-${viewport.name}.png`)});
  if(kind==='search')assert.equal(await page.locator('.modal-description').innerText(),'Először a feltételeidnek mindenben megfelelő ingatlanokat mutatjuk. Ha ezek elfogynak, az igényeidhez legközelebb állókat nézheted meg.');
- assert.equal(await page.locator('#location-input').getAttribute('type'),'search');assert.equal(await page.locator('#location-input').getAttribute('role'),'combobox');assert.equal(await page.locator('#location-input').getAttribute('autocomplete'),'off');assert.equal(await page.locator('.entity-wizard input[type="search"]').count(),1,'Only the location query uses search semantics');
+ assert.equal(await page.locator('#location-input').getAttribute('type'),'search');assert.equal(await page.locator('#location-input').getAttribute('role'),'combobox');assert.equal(await page.locator('#location-input').getAttribute('autocomplete'),'off');assert.deepEqual(await page.locator('.entity-wizard input[type="search"]').evaluateAll(inputs=>inputs.map(input=>input.id)),kind==='property'?['location-input','f-street']:['location-input'],'Only location and seller street queries use search semantics');
  assert.equal(await page.locator('#editor-save').isVisible(),false,'Saving is offered only after all topic screens');
  await interact(page.locator('#editor-next-top'));await verifyProgress(page,kind,0);
  assert.equal((await state(page))[kind==='property'?'properties':'searches'].length,before[kind==='property'?'properties':'searches'].length,'An invalid next action must not create an entity');
@@ -246,7 +246,7 @@ async function verifyCriteriaSummary(page,interact,kind,viewport){
  assert.deepEqual(coreState(await state(page)),coreState(before),'Opening and scrolling an overview cannot save or bill anything');
  await interact(edit);await page.locator('#entity-form').waitFor();await verifyProgress(page,kind,0);
  assert.equal(await page.locator('#f-title').inputValue(),before[kind==='property'?'properties':'searches'].find(item=>item.id===id).title);
- assert.equal(await page.locator('#location-input').getAttribute('type'),'search');assert.equal(await page.locator('.entity-wizard input[type="search"]').count(),1);
+ assert.equal(await page.locator('#location-input').getAttribute('type'),'search');assert.deepEqual(await page.locator('.entity-wizard input[type="search"]').evaluateAll(inputs=>inputs.map(input=>input.id)),kind==='property'?['location-input','f-street']:['location-input']);
  await editorStep(page,2,interact);await alignedBounds(page,kind,viewport);
  if(kind==='property'){await page.locator('.modal').evaluate(element=>element.scrollTo({top:0,behavior:'instant'}));await mkdir(screenshots,{recursive:true});await page.screenshot({path:resolve(screenshots,`form-refinements-pricing-${viewport.name}.png`)});}
  await editorStep(page,5,interact);await page.locator('#f-description').fill(`Összesítőből szerkesztve ${kind} ${viewport.name}`);await editorSave(page,interact);await page.locator('#entity-form').waitFor({state:'detached'});
