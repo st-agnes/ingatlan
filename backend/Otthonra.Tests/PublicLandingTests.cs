@@ -109,7 +109,7 @@ public class PublicLandingTests
         search.Title = secret; search.Description = secret; search.City = secret; search.Type = secret;
         search.MinPrice = -123m;
         var property = PropertyAt("district:Budapest:5");
-        property.Title = secret; property.Description = secret; property.Neighborhood = secret; property.Address = secret;
+        property.Title = secret; property.Description = secret; property.Address = secret;
         property.City = secret; property.District = secret; property.ImagesJson = JsonSerializer.Serialize(new[] { "https://tracker.example.test/" + secret });
         property.Street = secret; property.StreetId = secret; property.HouseNumber = secret; property.PostalCode = secret;
         property.Latitude = 47.5123456789; property.Longitude = 19.123456789;
@@ -204,7 +204,6 @@ public class PublicLandingTests
         const string pest = "neighborhood:3c4a84155a32b95a18f2e0da";
         var property = PropertyAt("district:Budapest:5");
         property.NeighborhoodIdsJson = JsonSerializer.Serialize(new[] { pest, fifthWard, lipotvaros });
-        property.Neighborhood = "Untrusted source text";
         property.StreetId = "street:aae22ff8e2d0fa698c0291dc";
         var teaser = PublicLanding.PropertyTeaser(property, AccountTypes.Private)!.Value.Teaser;
         var seed = Assert.IsType<LandingPropertyPrefill>(teaser.Prefill);
@@ -213,7 +212,7 @@ public class PublicLandingTests
         Assert.Equal("Lipótváros (Budapest)", seed.Locations[0].Label);
         Assert.Equal("neighborhood", seed.Locations[0].Kind);
         var json = JsonSerializer.Serialize(seed);
-        Assert.DoesNotContain(property.Neighborhood, json); Assert.DoesNotContain(property.StreetId, json);
+        Assert.DoesNotContain(property.StreetId, json);
 
         // A broad ward/city-side polygon alone is not a fine quarter.
         property.NeighborhoodIdsJson = JsonSerializer.Serialize(new[] { pest, fifthWard });
@@ -224,7 +223,6 @@ public class PublicLandingTests
     public void PropertyPrefillFallsBackToItsTownAndIgnoresUnknownOrForeignNeighborhoods()
     {
         var property = PropertyAt("city:Csopak");
-        property.Neighborhood = "Lipótváros";
         property.NeighborhoodIdsJson = "[\"neighborhood:283b08a5b681d499c78f7c1c\",\"neighborhood:unknown\"]";
         Assert.Equal("city:Csopak", Assert.Single(PublicLanding.PropertyTeaser(property, AccountTypes.Private)!.Value.Teaser.Prefill!.Locations).Id);
         property.NeighborhoodIdsJson = "{broken";

@@ -115,7 +115,12 @@ async function verify(browser,viewport,kind){
    assert.equal(zeroScore,0,'The display regression must receive a real zero score from the matching algorithm');
    await page.reload({waitUntil:'domcontentloaded'});await page.getByRole('heading',{name:'Nincs több ajánlás egyelőre.',exact:true}).waitFor();assert.equal(await page.locator('#candidate').count(),0,'Real zero-percent results stay out of discovery');assert.equal(await page.locator('[data-action="approximate-accept"]').count(),0,'Below20 candidates must not trigger a phantom partial offer');
   }else{
-   await interact(page.locator('[data-action="activate"]').first());await interact(page.locator('.modal [data-action="activate-one"][data-kind="search"][data-id="own-s1"]'));await page.locator('#candidate').waitFor();assert.match(await page.locator('#candidate .score').innerText(),/100%/);
+   await interact(page.locator('[data-action="activate"]').first());await interact(page.locator('.modal [data-action="activate-one"][data-kind="search"][data-id="own-s1"]'));
+   // The global switcher preserves discovery while activation refreshes its
+   // feed, so an existing partial card is not proof that the new role is ready.
+   await page.locator('.modal').waitFor({state:'detached'});
+   await page.waitForFunction(async()=>{const {active}=(await import('/model.js')).model.getState();return active.kind==='search'&&active.id==='own-s1';});
+   await page.locator('#candidate').getByRole('heading',{name:'Tökéletes tesztotthon',exact:true}).waitFor();assert.match(await page.locator('#candidate .score').innerText(),/100%/);
    await interact(page.locator('.card-actions [data-action="pass"]'));await page.getByRole('heading',{name:'Elfogytak a tökéletes egyezések.',exact:true}).waitFor();assert.equal(await page.locator('#candidate').count(),0,'Switching roles resets consent');
   }
   assert.deepEqual(errors,[]);console.log(`Matching ${kind} ${viewport.name}: exact-first discovery, single explicit opt-in, concise fulfilled criteria and counterpart-only mismatch values, first names, partial percentages, scoped consent and specialization passed.`);

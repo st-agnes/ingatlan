@@ -17,6 +17,9 @@ public class SchemaAndInputTests
         using var db = new AppDb(options);
         Assert.Equal("longtext", db.Model.FindEntityType(typeof(Property))!.FindProperty(nameof(Property.Description))!.GetColumnType());
         Assert.Equal("longtext", db.Model.FindEntityType(typeof(Property))!.FindProperty(nameof(Property.ImagesJson))!.GetColumnType());
+        Assert.Null(db.Model.FindEntityType(typeof(Property))!.FindProperty("Neighborhood"));
+        Assert.Null(typeof(Property).GetProperty("Neighborhood"));
+        Assert.DoesNotContain("`Neighborhood`", db.Database.GenerateCreateScript());
         Assert.Equal("longtext", db.Model.FindEntityType(typeof(SearchRequest))!.FindProperty(nameof(SearchRequest.DistrictsJson))!.GetColumnType());
         Assert.Null(db.Model.FindEntityType(typeof(SearchRequest))!.FindProperty(nameof(SearchRequest.LocationIdsJson)));
         var lotArea = db.Model.FindEntityType(typeof(Property))!.FindProperty(nameof(Property.LotArea))!;

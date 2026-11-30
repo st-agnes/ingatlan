@@ -26,6 +26,7 @@ for table in ['Properties', 'SearchRequests']:
     index = query(f"SELECT NON_UNIQUE,GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA='otthonra_ci' AND TABLE_NAME='{table}' AND INDEX_NAME='IX_{table}_OwnerId_CreationRequestId' GROUP BY NON_UNIQUE")
     assert index == ['0\tOwnerId,CreationRequestId'], 'Owner-scoped retry uniqueness must be enforced by MySQL.'
 assert query("SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='20261118-idempotent-entity-creation'") == ['1']
+assert query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND COLUMN_NAME='Neighborhood'") == ['0'], 'Property neighborhood names must derive from canonical memberships, without a stored text column.'
 if len(sys.argv) == 3:
     for table in ['Properties', 'SearchRequests']:
         assert query(f"SELECT COUNT(*) FROM {table}")[0] != '0', 'The legacy upgrade must retain existing entities.'

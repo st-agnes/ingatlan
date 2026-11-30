@@ -244,7 +244,7 @@ def main():
     assert query(container_id, """
         SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
           AND ((TABLE_NAME='Properties' AND COLUMN_NAME IN
-            ('Latitude','Longitude','NeighborhoodIdsJson','SecondaryHeatingType','SharedGarden'))
+            ('Latitude','Longitude','Neighborhood','NeighborhoodIdsJson','SecondaryHeatingType','SharedGarden'))
             OR (TABLE_NAME='SearchRequests' AND COLUMN_NAME IN ('LocationIdsJson','SharedGarden')))
         """) == '0', 'Coordinates, location memberships and retired fields must have one persisted representation.'
     # Exercise the actual MySQL 8.0/8.4 geographic point-to-polygon operation.

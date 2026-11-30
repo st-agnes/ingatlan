@@ -32,9 +32,16 @@ test('author identity is an icon with an accessible explanation, never an inline
 });
 test('teaser cards use the actual title, a full-card destination and a separate prominent creation action',()=>{
  const markup=publicSearchCard({key:searchKey,sourceKey:searchKey,title:'Kertes otthont keresek',ownerFirstName:'Anna',locations:['Debrecen'],type:'Ház',maxPrice:95,minArea:85,minRooms:3});
- assert.match(markup,/h3 class="landing-ad-title">Kertes otthont keresek/);assert.match(markup,/href="#listing\/search\//);
+ assert.match(markup,/h3 class="landing-ad-title"><a class="landing-title-link" href="#listing\/search\/[^" ]+">Kertes otthont keresek<\/a><\/h3>/);assert.match(markup,/class="landing-card-open"[^>]*tabindex="-1" aria-hidden="true"/);assert.match(markup,/href="#listing\/search\//);
  assert.match(markup,/data-action="onboarding-start" data-kind="property"/);assert.match(markup,/Ilyen ingatlanom van/);
  assert.doesNotMatch(markup,/Anna házat keres/);assert.match(markup,/listing-card-owner/);
+});
+test('teaser titles remain escaped inside their explicit listing links',()=>{
+ for(const [kind,render,sourceKey] of [['search',publicSearchCard,searchKey],['property',publicPropertyCard,key]]){
+  const markup=render({sourceKey,title:'Otthon & kert <b>kép</b>',ownerFirstName:'Anna',locations:['Debrecen'],location:'Debrecen',price:80});
+  const title=markup.match(/<h3 class="landing-ad-title">([\s\S]*?)<\/h3>/)?.[1];
+  assert.ok(title);assert.match(title,new RegExp('href="#listing/'+kind+'/'));assert.match(title,/Otthon &amp; kert kép/);assert.doesNotMatch(title,/<b>|<img|<script|onerror=/);
+ }
 });
 test('property cards show a valid supplied photo and reject executable image schemes',()=>{
  const actual=publicPropertyCard({...property.listing,...property,image:'https://example.test/one.jpg'});
@@ -156,6 +163,20 @@ test('signed-in missing or wrong-kind active profiles offer selecting or creatin
  }
  const protectedMarkup=publicListingMarkup(property,{signedIn:true,context:{unavailableReason:'own_listing',active:activeContext.active,item:null}});
  assert.doesNotMatch(protectedMarkup,/data-action="public-listing-decision"|data-action="public-listing-profiles"/);
+});
+test('own listing details replace every creation and profile option with a yellow informational notice',()=>{
+ for(const kind of ['property','search']){
+  const detail=kind==='property'?property:{kind:'search',key:searchKey,sourceKey:searchKey,title:'Saját keresésem',listing:{type:'Lakás',locations:['Debrecen'],maxPrice:90}};
+  const context={...activeContext,active:{...activeContext.active,kind:kind==='property'?'search':'property'},unavailableReason:'own_listing'};
+  assert.equal(listingContextMarkup(context,{kind}),'','Canonical ownership overrides even a stale active-profile comparison');
+  const markup=publicListingMarkup(detail,{signedIn:true,context,connection:{connected:true}});
+  assert.match(markup,/class="public-listing-own-notice" role="status"/);assert.match(markup,/>Ez a saját hirdetésed\.<\/span>/);
+  assert.doesNotMatch(markup,/class="public-listing-context|class="public-listing-invitation|data-action="(?:onboarding-start|onboarding-copy-search|public-listing-profiles|public-listing-new-profile|public-listing-decision|public-listing-contact-info)"/);
+  assert.match(markup,/<h1>/);assert.match(markup,/public-listing-specification/);
+ }
+ const pending=publicListingMarkup(property,{signedIn:true,context:null});
+ assert.doesNotMatch(pending,/data-action="(?:onboarding-start|onboarding-copy-search)"/,'Unknown authenticated ownership never flashes guest creation actions');
+ assert.doesNotMatch(publicListingMarkup(property),/public-listing-own-notice/,'Anonymous viewing does not invent ownership');
 });
 test('search detail replacement preserves the separate search-cloning action',()=>{
  const detail={kind:'search',key:searchKey,sourceKey:searchKey,title:'Házat keresek',listing:{type:'Ház',locations:['Debrecen'],maxPrice:90}};

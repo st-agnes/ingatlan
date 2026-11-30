@@ -141,6 +141,20 @@ test('the optional API importer retains the two explicit fictional postal street
   }
 });
 
+test('the optional API importer sends the intended canonical quarters for the corrected fictional homes', async()=>{
+  const mock=server(),catalog=createDemoCatalog();
+  const corrected=catalog.fixtures.filter(fixture=>fixture.kind==='property'&&(
+    fixture.input.city==='Debrecen'&&fixture.input.neighborhood==='Nagyerdő'
+    ||fixture.input.city==='Hajdúsámson'&&fixture.input.neighborhood==='Sámsonkert'));
+  assert.equal(corrected.length,17);
+  await runSeed({config,fetchImpl:mock.fetchImpl,state:initialState()});
+  for(const fixture of corrected){
+    const request=mock.calls.find(call=>call.path==='/api/properties'&&call.body?.title===fixture.input.title);
+    assert.ok(request,fixture.key);
+    assert.equal(request.body.city,fixture.input.city);assert.equal(request.body.neighborhood,fixture.input.neighborhood);
+  }
+});
+
 test('repeat seed preserves archived and renamed fixtures, manual data, balances and active selections', async () => {
   const mock = server(), state = initialState();
   await runSeed({config, fetchImpl: mock.fetchImpl, state, saveState: async () => {}});

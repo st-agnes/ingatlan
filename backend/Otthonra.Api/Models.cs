@@ -37,7 +37,6 @@ public sealed class Property
     public string District { get; set; } = "";
     public string LocationId { get; set; } = "";
     public decimal? LotArea { get; set; }
-    public string Neighborhood { get; set; } = "";
     public string Address { get; set; } = "";
     public bool HideStreet { get; set; } = true;
     public bool HideHouseNumber { get; set; } = true;
@@ -405,18 +404,33 @@ public static class Dto
     public static object Profile(User u, int unreadNotificationCount = 0, int newNotificationCount = 0, int pendingIncomingLikeCount = 0) => new { u.Id, u.Name, u.Email, u.Phone, u.AccountType, u.Credits, u.ActiveKind, u.ActiveEntityId, u.CreatedAt, unreadNotificationCount, newNotificationCount, pendingIncomingLikeCount, notificationLastVisitAt = NotificationVisits.Normalize(u.NotificationLastVisitAt) };
     public static string PublicAddress(Property property) => property.HideStreet ? ""
         : property.Street + (property.HideHouseNumber || string.IsNullOrWhiteSpace(property.HouseNumber) ? "" : " " + property.HouseNumber);
+    internal static NeighborhoodArea[] PropertyNeighborhoods(Property property, Location? location)
+    {
+        // Loaded polygon memberships are authoritative on every card and detail.
+        // Missing or invalid membership leaves only the canonical town/ward.
+        var city = location?.City;
+        var json = property.NeighborhoodIdsJson;
+        if (city is null || string.IsNullOrWhiteSpace(json) || json.Length > 16384) return [];
+        try
+        {
+            return Strings(json).Select(NeighborhoodCatalog.Get).Where(area => area is not null && area.City == city)
+                .Select(area => area!).DistinctBy(area => area.Id).OrderBy(area => area.Id, StringComparer.Ordinal).Take(50).ToArray();
+        }
+        catch (JsonException) { return []; }
+    }
     // Public cards never contain owner contacts or internal geocoding data.
     public static object Property(Property p, bool own = false, string ownerAccountType = AccountTypes.Private, string? ownerName = null, bool includeOwnedLocationDetails = true)
     {
         var rooms = Rules.RoomCounts(p);
-        return new { p.Id, p.OwnerId, publicListingKey = p.PublicListingKey ?? PublicLanding.SourceKey("property", p.Id), ownerFirstName = PublicProfile.FirstName(ownerName), ownerAccountType = AccountTypes.PublicType(ownerAccountType), p.Title, p.City, p.District, p.Neighborhood, Address = own && includeOwnedLocationDetails ? p.Address : PublicAddress(p), publicAddress = PublicAddress(p), street = p.HideStreet ? "" : p.Street, houseNumber = p.HideStreet || p.HideHouseNumber ? "" : p.HouseNumber, p.HideStreet, hideHouseNumber = p.HideStreet || p.HideHouseNumber,
+        var location = LocationCatalog.ForProperty(p);
+        var neighborhoods = PropertyNeighborhoods(p, location);
+        return new { p.Id, p.OwnerId, publicListingKey = p.PublicListingKey ?? PublicLanding.SourceKey("property", p.Id), ownerFirstName = PublicProfile.FirstName(ownerName), ownerAccountType = AccountTypes.PublicType(ownerAccountType), p.Title, p.City, p.District, neighborhood = string.Join(", ", neighborhoods.Select(area => area.Name)), Address = own && includeOwnedLocationDetails ? p.Address : PublicAddress(p), publicAddress = PublicAddress(p), street = p.HideStreet ? "" : p.Street, houseNumber = p.HideStreet || p.HideHouseNumber ? "" : p.HouseNumber, p.HideStreet, hideHouseNumber = p.HideStreet || p.HideHouseNumber,
             addressDetails = own && includeOwnedLocationDetails ? new { street = p.Street, streetId = p.StreetId, houseNumber = p.HouseNumber, postalCode = p.PostalCode,
                 latitude = p.Latitude, longitude = p.Longitude, geocodedAt = p.GeocodedAt,
                 provider = p.GeocodingProvider, quality = p.GeocodingQuality,
                 geocodingStatus = p.Latitude.HasValue && p.Longitude.HasValue ? "located" : "missing" } : null,
-            neighborhoodIds = Strings(p.NeighborhoodIdsJson),
-            neighborhoods = Strings(p.NeighborhoodIdsJson).Select(NeighborhoodCatalog.Get).Where(x => x is not null).ToArray(),
-            p.Description, locationId = LocationCatalog.ForProperty(p)?.Id ?? p.LocationId, location = LocationCatalog.ForProperty(p), p.Type, p.Price, p.Area, p.LotArea, p.Rooms, wholeRooms = rooms.WholeRooms, halfRooms = rooms.HalfRooms, p.Floor, p.FloorIsUpperRange, p.IsAttic, p.BuildingFloors, p.PrivateGarden, condition = PropertyAttributes.NormalizeCondition(p.Condition), building = PropertyAttributes.NormalizeBuilding(p.Building), p.ConstructionAge, p.View, p.CeilingHeight, heatingType = PropertyAttributes.NormalizeHeating(p.HeatingType), p.Insulated, p.EnergyRating, p.EnergyRatingScheme, p.AirConditioning, p.SolarPanels, p.ParkingType, parkingTypes = PropertyAttributes.Parking(p), p.Balcony, p.Elevator, Images = Strings(p.ImagesJson), p.Archived, p.CreatedAt };
+            neighborhoodIds = neighborhoods.Select(area => area.Id).ToArray(), neighborhoods,
+            p.Description, locationId = location?.Id ?? p.LocationId, location, p.Type, p.Price, p.Area, p.LotArea, p.Rooms, wholeRooms = rooms.WholeRooms, halfRooms = rooms.HalfRooms, p.Floor, p.FloorIsUpperRange, p.IsAttic, p.BuildingFloors, p.PrivateGarden, condition = PropertyAttributes.NormalizeCondition(p.Condition), building = PropertyAttributes.NormalizeBuilding(p.Building), p.ConstructionAge, p.View, p.CeilingHeight, heatingType = PropertyAttributes.NormalizeHeating(p.HeatingType), p.Insulated, p.EnergyRating, p.EnergyRatingScheme, p.AirConditioning, p.SolarPanels, p.ParkingType, parkingTypes = PropertyAttributes.Parking(p), p.Balcony, p.Elevator, Images = Strings(p.ImagesJson), p.Archived, p.CreatedAt };
     }
     public static object Search(SearchRequest s, string ownerAccountType = AccountTypes.Private, string? ownerName = null, bool own = false)
     {
@@ -441,6 +455,8 @@ public record MessageInput(string Text);
 public record TopupInput(int Amount);
 // New optional fields omit their defaults only when serializing inputs, preserving
 // the original private creation fingerprint of older, still-pending drafts.
+// Neighborhood remains input-only to preserve original creation fingerprints.
+// Saved neighborhood labels always come from canonical property memberships.
 public record PropertyInput(string Title, string City, string? District, string? Neighborhood, string? Address, string? Description, string Type, decimal Price, decimal Area, decimal Rooms, decimal? Floor, string? Condition, string? Building, bool? Balcony, bool Elevator, string[]? Images, bool Archived = false, string? LocationId = null, decimal? LotArea = null, string? ConstructionAge = null, string? View = null, string? CeilingHeight = null, string? HeatingType = null, bool? Insulated = null, string? EnergyRating = null, bool? AirConditioning = null, bool? SolarPanels = null, string? ParkingType = null, int? WholeRooms = null, int? HalfRooms = null, string? SecondaryHeatingType = null, string[]? ParkingTypes = null, string? Street = null, string? HouseNumber = null, string? PostalCode = null, string? StreetId = null, Guid? CreationRequestId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int? BuildingFloors = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool? PrivateGarden = null,

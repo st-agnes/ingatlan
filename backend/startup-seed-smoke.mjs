@@ -35,6 +35,11 @@ async function allNotifications(token){
 async function snapshot(f){return Promise.all(accounts.map(async user=>({key:user.key,profile:await api('/me',{token:f.tokens[user.key]}),entities:await api('/me/entities',{token:f.tokens[user.key]}),ledger:await api('/credits/ledger',{token:f.tokens[user.key]}),matches:await api('/matches',{token:f.tokens[user.key]}),...(Object.hasOwn(activityExpected,user.key)?{notifications:await allNotifications(f.tokens[user.key])}:{})})));}
 async function save(f){await mkdir(dirname(fixturePath),{recursive:true});await writeFile(fixturePath,JSON.stringify(f),{mode:0o600});await chmod(fixturePath,0o600);}
 function entity(rows,fixture){return (fixture.kind==='property'?rows.entities.properties:rows.entities.searchRequests).find(item=>item.title===fixture.input.title);}
+function canonicalNeighborhoods(property){
+ assert.deepEqual(property.neighborhoodIds,property.neighborhoods.map(area=>area.id));
+ assert.equal(property.neighborhood,property.neighborhoods.map(area=>area.name).join(', '),'Owned, feed and public labels must describe loaded polygon memberships');
+ assert.ok(property.neighborhoods.every(area=>area.city===property.city));
+}
 const signature=rows=>rows.map(({key,...data})=>JSON.stringify(data)).sort().join('\n');
 async function seededLanding(){
  // Exercise the actual embedded startup catalog. The separate selector smoke
@@ -145,6 +150,7 @@ async function fresh(f){
   const user=accounts.find(user=>user.key===row.key),isTrial=scenarioKeys.has(user.key),isSeller=user.key===scenario.seller,activity=activityExpected[row.key],balance=activity?.credits??(isSeller?90:100);
   assert.equal(row.profile.accountType,user.accountType??'private');assert.equal(row.profile.credits,balance);
   assert.equal(row.entities.properties.length,DEMO_FIXTURES.filter(item=>item.owner===user.key&&item.kind==='property').length);
+  row.entities.properties.forEach(canonicalNeighborhoods);
   assert.equal(row.entities.searchRequests.length,DEMO_FIXTURES.filter(item=>item.owner===user.key&&item.kind==='search').length);
   if(activity){assert.equal(row.entities.decisions.length,activity.decisions);assert.equal(row.matches.length,activity.matches);}else{assert.deepEqual(row.entities.decisions,[]);assert.deepEqual(row.matches,[]);}assert.deepEqual(row.entities.reportedOwnerIds,[]);
   assert.equal(row.ledger.length,activity?.ledger??(isSeller?2:1));assert.equal(row.ledger.reduce((sum,item)=>sum+item.amount,0),balance);
@@ -153,6 +159,7 @@ async function fresh(f){
   assert.ok([...row.entities.properties,...row.entities.searchRequests].every(item=>item.ownerAccountType===(user.accountType??'private')));
   const active=entity(row,catalog(user.active.key));assert.ok(active);assert.deepEqual(row.entities.active,{kind:user.active.kind,id:active.id});
   const feed=await api('/feed',{token:f.tokens[row.key]});assert.ok(feed.items.length>=(isTrial?1:30),`${row.key} must start with its compatible recommendations`);
+  feed.items.forEach(item=>canonicalNeighborhoods(item.property));
   if(isTrial)assert.equal(feed.items.length,1,'The feedback trial starts at its sole exact counterpart');
   assert.equal(feed.likeCost,user.active.kind==='property'?2:user.accountType==='agent'?1:0);
   const counterpart=item=>user.active.kind==='property'?item.searchRequest:item.property;
@@ -205,6 +212,20 @@ async function seededActivity(f,rows){
 }
 async function seededNeighborhoods(f,rows){
  const quarter=DEMO_NEIGHBORHOOD_SCENARIO,row=key=>rows.find(item=>item.key===key);
+ const targets=new Map([['Debrecen:Nagyerdő','neighborhood:30c36d292fe81bc8165c0e41'],['Hajdúsámson:Sámsonkert','neighborhood:28e667be3700f728415d51f3']]);
+ for(const owner of rows)for(const source of DEMO_FIXTURES.filter(fixture=>fixture.owner===owner.key&&fixture.kind==='property')){
+  const target=targets.get(source.input.city+':'+source.input.neighborhood);if(!target)continue;
+  const property=entity(owner,source);assert.ok(property);
+  assert.ok(property.neighborhoodIds.includes(target),'Corrected fictional neighborhood points must classify into their intended original polygon');
+  assert.equal(property.addressDetails.provider,'synthetic-test-fixture');
+ }
+ const regional=entity(row('peter'),catalog('peter-debrecen'));
+ const publicRegional=(await api('/public/listings/property/'+regional.publicListingKey)).listing;
+ canonicalNeighborhoods(publicRegional);
+ for(const field of ['neighborhood','neighborhoodIds','neighborhoods'])assert.deepEqual(publicRegional[field],regional[field],'Public detail and owned readback must share the same canonical location projection');
+ const reported=(await api('/public/listings/property/property-a53dabb8cc775b778113b421a8e88e5291cf7b5fc5249cae384e25e3cf5a87bb')).listing;
+ canonicalNeighborhoods(reported);assert.ok(reported.neighborhoodIds.includes(targets.get('Debrecen:Nagyerdő')));
+ assert.equal(reported.neighborhood.includes('Nagyerdő környéke'),false);assert.equal(reported.neighborhood.includes('Acsádi úti hétvégi telep'),false);
  const venkert=entity(row('reka'),catalog(quarter.venkertProperty)),sestakert=entity(row('bence'),catalog(quarter.sestakertProperty));
  const nearby=entity(row('bence'),catalog('bence-debrecen-2'));
  const quarters=entity(row('julia'),catalog(quarter.quarterSearch)),mixed=entity(row('marton'),catalog(quarter.mixedSearch));

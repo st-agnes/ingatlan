@@ -70,6 +70,28 @@ public class EntityCreationTests
         Assert.Equal(409, Assert.Throws<ApiException>(() => EntityCreation.VerifyReplay(hash, null)).Status);
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void RetiredNeighborhoodInputRemainsPartOfOriginalPropertyReceipts(int hashVersion)
+    {
+        var original = PropertyInput() with { Neighborhood = "Nagyerdő", Balcony = hashVersion == 1 ? false : null };
+        var previous = new Property {
+            CreationRequestHashVersion = hashVersion,
+            CreationRequestHash = EntityCreation.RequestHash(original)
+        };
+        var retry = original with { Balcony = null };
+        EntityCreation.VerifyPropertyReplay(previous, retry, EntityCreation.RequestHash(retry));
+
+        foreach (var neighborhood in new string?[] { null, "", "Vénkert" })
+        {
+            var changed = retry with { Neighborhood = neighborhood };
+            Assert.NotEqual(EntityCreation.RequestHash(retry), EntityCreation.RequestHash(changed));
+            Assert.Equal(409, Assert.Throws<ApiException>(() => EntityCreation.VerifyPropertyReplay(
+                previous, changed, EntityCreation.RequestHash(changed))).Status);
+        }
+    }
+
     [Fact]
     public void EditingCannotReplaceCreationKeysOrTheirOriginalPayloadFingerprint()
     {

@@ -33,6 +33,7 @@ public static class SchemaUpgrade
     public const string PublicBudgetVersion = "20261124-search-public-budget";
     public const string CanonicalLocationKeysVersion = "20261126-binary-canonical-location-keys";
     public const string SingleSourceLocationsVersion = "20261129-single-source-location-storage";
+    public const string DerivedNeighborhoodNamesVersion = "20261130-derived-neighborhood-names";
     public const string DisposableResetPendingVersion = "20261129-location-reseed-pending";
     private static readonly (string Table, string Column, string Definition)[] Additions =
     [
@@ -334,6 +335,15 @@ public static class SchemaUpgrade
                     await Execute(connection, $"ALTER TABLE `{table}` DROP COLUMN `{column}`", cancellationToken);
             await Execute(connection, "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`, `AppliedAt`) VALUES (@version, UTC_TIMESTAMP(6))",
                 cancellationToken, ("version", SingleSourceLocationsVersion));
+            // Neighborhood IDs have already been preserved in the indexed
+            // relationship table. Display names come from the pinned catalogue,
+            // so this redundant scalar needs neither a data rewrite nor a copy.
+            // Probe the column on every deployment attempt: MySQL DDL commits
+            // independently, so retrying after DROP but before the marker is safe.
+            if (await HasColumn(connection, "Properties", "Neighborhood", cancellationToken))
+                await Execute(connection, "ALTER TABLE `Properties` DROP COLUMN `Neighborhood`", cancellationToken);
+            await Execute(connection, "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`, `AppliedAt`) VALUES (@version, UTC_TIMESTAMP(6))",
+                cancellationToken, ("version", DerivedNeighborhoodNamesVersion));
         }
         finally
         {

@@ -62,7 +62,7 @@ const LEGACY_FIXTURES = [
     key: 'peter-debrecen', owner: 'peter', kind: 'property', input: {
       ...propertyDefaults,
       title: 'Teszt · Háromszobás lakás Debrecenben', city: 'Debrecen', district: '',
-      locationId: 'city:Debrecen', neighborhood: 'Nagyerdő környéke',
+      locationId: 'city:Debrecen', neighborhood: 'Nagyerdő',
       price: 64_900_000, area: 62, rooms: 3, floor: 2, balcony: true,
       description: fictional + 'A több településre megadott keresési igény kipróbálására szolgáló lakás, amely Anna debreceni keresésének megfelel.'
     }
@@ -237,7 +237,7 @@ export function createDemoCatalog(batch = DEFAULT_BATCH) {
       add(`debrecen-${index + 1}`, 'property', {
         ...copy(propertyDefaults), ...extras(index + 8),
         title:`Teszt · ${city} környéki lakás ${ownerIndex + 1}${titleSuffix}`,
-        city, district:'', locationId:`city:${city}`, neighborhood:city === 'Debrecen' ? 'Nagyerdő környéke' : 'Kertváros',
+        city, district:'', locationId:`city:${city}`, neighborhood:city === 'Debrecen' ? 'Nagyerdő' : 'Sámsonkert',
         price:54_000_000 + ownerIndex * 1_000_000 + index * 2_000_000,
         area:58 + ownerIndex + index * 3, wholeRooms:3, halfRooms:0, rooms:3, floor:index + 1,
         balcony:true, elevator:index === 0,

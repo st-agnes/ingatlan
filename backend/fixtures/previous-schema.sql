@@ -3,6 +3,9 @@
 -- point and canonical location selection is preserved so the upgrade can enforce
 -- the new required spatial column and relation-only membership storage.
 -- No application deployment executes this file.
+-- Restore the old duplicated label only in this stopped disposable fixture.
+-- Its deliberately stale value must disappear with the deployment-only drop.
+ALTER TABLE `Properties` ADD COLUMN `Neighborhood` varchar(255) NOT NULL DEFAULT 'Nagyerdő környéke';
 ALTER TABLE `Properties`
   ADD COLUMN `Latitude` DOUBLE NULL,
   ADD COLUMN `Longitude` DOUBLE NULL;
@@ -80,4 +83,4 @@ ALTER TABLE `SearchRequests`
   DROP COLUMN `AirConditioning`, DROP COLUMN `PrivateGarden`,
   DROP COLUMN `PublicListingKey`, DROP COLUMN `AtticPreference`, DROP COLUMN `MinEnergyRating`, DROP COLUMN `PublicMaxPrice`;
 DELETE FROM `__OtthonraSchemaVersions`
-  WHERE `Version` IN ('20261102-locations-and-lot-area', '20261105-property-attributes', '20261106-seller-form-details', '20261107-account-types-and-reports', '20261107-interactions-and-report-reasons', '20261108-public-landing-and-like-refunds', '20261110-ranked-recommendation-indexes', '20261110-seller-feedback-and-insights', '20261111-continuous-seller-feedback', '20261116-neighborhood-address-search', '20261118-postal-street-search', '20261118-idempotent-entity-creation', '20261119-account-activity-notifications', '20261123-floor-and-garden-amenities', '20261124-raised-and-upper-floor-range', '20261124-public-listings-and-energy', '20261124-search-public-budget', '20261126-binary-canonical-location-keys', '20261129-single-source-location-storage');
+  WHERE `Version` IN ('20261102-locations-and-lot-area', '20261105-property-attributes', '20261106-seller-form-details', '20261107-account-types-and-reports', '20261107-interactions-and-report-reasons', '20261108-public-landing-and-like-refunds', '20261110-ranked-recommendation-indexes', '20261110-seller-feedback-and-insights', '20261111-continuous-seller-feedback', '20261116-neighborhood-address-search', '20261118-postal-street-search', '20261118-idempotent-entity-creation', '20261119-account-activity-notifications', '20261123-floor-and-garden-amenities', '20261124-raised-and-upper-floor-range', '20261124-public-listings-and-energy', '20261124-search-public-budget', '20261126-binary-canonical-location-keys', '20261129-single-source-location-storage', '20261130-derived-neighborhood-names');

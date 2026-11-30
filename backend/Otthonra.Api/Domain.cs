@@ -97,7 +97,9 @@ public static class Rules
         p.WholeRooms = savedCounts.WholeRooms;
         p.HalfRooms = savedCounts.HalfRooms;
         p.LotArea = house ? i.LotArea : null;
-        p.Neighborhood = PublicText(i.Neighborhood, 100);
+        // Retain validation of the legacy request field without persisting a
+        // second neighborhood value beside the canonical membership rows.
+        _ = PublicText(i.Neighborhood, 100);
         // Existing non-address clients can retain an owned structured address;
         // new HTTP saves are checked by PropertyGeocodingService before commit.
         if (i.Street is not null || i.HouseNumber is not null || i.PostalCode is not null)

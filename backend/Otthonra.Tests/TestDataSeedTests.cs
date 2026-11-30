@@ -16,7 +16,7 @@ public class TestDataSeedTests
     [Fact]
     public void EmbeddedCatalogBuildsTheEntireReadyDatasetWithRolesCreditsAndStableIds()
     {
-        Assert.Equal("20261127-test-fixtures-v12", TestDataSeed.CatalogVersion);
+        Assert.Equal("20261130-test-fixtures-v13", TestDataSeed.CatalogVersion);
         Assert.Equal(17, Plan.Users.Length);
         Assert.Equal(4, Plan.Users.Count(user => user.AccountType == AccountTypes.Agent));
         Assert.Equal(481, Plan.Properties.Length);
@@ -118,6 +118,48 @@ public class TestDataSeedTests
             Assert.Equal(ownMunicipality.Longitude, property.Longitude);
             Assert.Equal("synthetic:city:" + property.City, property.GeocodingPlaceId);
         }
+    }
+
+    [Fact]
+    public void NamedRegionalFixtureNeighborhoodsUseTheirIntendedSyntheticPoints()
+    {
+        foreach (var (city, name, id, count) in new[] {
+            ("Debrecen", "Nagyerdő", "neighborhood:30c36d292fe81bc8165c0e41", 8),
+            ("Hajdúsámson", "Sámsonkert", "neighborhood:28e667be3700f728415d51f3", 9)
+        })
+        {
+            var fixtureIds = TestDataSeed.LoadCatalog().Fixtures.Where(fixture => fixture.Kind == "property"
+                    && fixture.Input.GetProperty("city").GetString() == city
+                    && fixture.Input.GetProperty("neighborhood").GetString() == name)
+                .Select(fixture => TestDataSeed.StableId("property:" + fixture.Key)).ToHashSet();
+            Assert.Equal(count, fixtureIds.Count);
+            var properties = Plan.Properties.Where(property => fixtureIds.Contains(property.Id)).ToArray();
+            Assert.Equal(count, properties.Length);
+            var expected = NeighborhoodCatalog.RepresentativePoint(id)!;
+            Assert.All(properties, property => {
+                Assert.Equal(expected.Latitude, property.Latitude);
+                Assert.Equal(expected.Longitude, property.Longitude);
+                Assert.Equal("synthetic:" + id, property.GeocodingPlaceId);
+            });
+        }
+        var reported = Plan.Properties.Single(property => property.Id == TestDataSeed.StableId("property:kata-kozvetito-debrecen-1"));
+        Assert.Equal("synthetic:neighborhood:30c36d292fe81bc8165c0e41", reported.GeocodingPlaceId);
+        Assert.Equal("property-a53dabb8cc775b778113b421a8e88e5291cf7b5fc5249cae384e25e3cf5a87bb", PublicLanding.SourceKey("property", reported.Id));
+    }
+
+    [Fact]
+    public void SyntheticNeighborhoodHintChoosesOnlyThePointBeforeNativeClassification()
+    {
+        const string nagyerdo = "neighborhood:30c36d292fe81bc8165c0e41";
+        var property = new Property { Id = Guid.NewGuid(), OwnerId = Guid.NewGuid(), City = "Debrecen", LocationId = "city:Debrecen", Street = "OTTHONRA TEST", HouseNumber = "1" };
+        TestDataSeed.AssignSyntheticCoordinates(property, neighborhoodHint: "Nagyerdő");
+        var expected = NeighborhoodCatalog.RepresentativePoint(nagyerdo)!;
+        Assert.Equal(expected.Latitude, property.Latitude);
+        Assert.Equal(expected.Longitude, property.Longitude);
+        Assert.Empty(Dto.Strings(property.NeighborhoodIdsJson));
+        var listing = JsonSerializer.SerializeToElement(Dto.Property(property), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.Equal("", listing.GetProperty("neighborhood").GetString());
+        Assert.Empty(listing.GetProperty("neighborhoodIds").EnumerateArray());
     }
 
     [Fact]
@@ -248,7 +290,7 @@ public class TestDataSeedTests
     [Fact]
     public void DeploymentHistoryKeysDistinguishRevisionsAndLocalCatalogVersions()
     {
-        Assert.Equal("local:20261127-test-fixtures-v12", TestDataSeed.RevisionKey(null, TestDataSeed.CatalogVersion));
+        Assert.Equal("local:20261130-test-fixtures-v13", TestDataSeed.RevisionKey(null, TestDataSeed.CatalogVersion));
         Assert.Equal("ci-fixtures-a", TestDataSeed.RevisionKey("ci-fixtures-a", TestDataSeed.CatalogVersion));
         Assert.NotEqual(TestDataSeed.RevisionKey("ci-fixtures-a", TestDataSeed.CatalogVersion), TestDataSeed.RevisionKey("ci-fixtures-b", TestDataSeed.CatalogVersion));
         Assert.NotEqual(TestDataSeed.RevisionKey(null, "catalog-v1"), TestDataSeed.RevisionKey(null, "catalog-v2"));

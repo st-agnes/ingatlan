@@ -381,7 +381,11 @@ async function fixture(browser, viewport, {authenticated = false, realStyle = fa
     const selected = row?.city || (town && getLocation(town.id).city);
     if (!selected) {server.unhandled.push(path); return reply({message: 'Unknown isolated map fixture'}, 404);}
     if (server.holdCity === selected && row && server.hold) await server.hold.promise;
-    if (server.failCity === selected && row) {server.failCity = null; return reply({message: 'Temporary geometry failure'}, 503);}
+    if (server.failCity === selected && row) {
+      const retried = await route.request().frame().evaluate(city => globalThis.__mapBrowserGeometryRetryCity === city, selected);
+      if (!retried) return reply({message: 'Temporary geometry failure'}, 503);
+      server.failCity = null;
+    }
     if (row) return reply({type: 'FeatureCollection', version, city: selected, features: selected === 'Debrecen' ? [...polygons, centralFeature, ...extras] : selected === 'Budapest' ? budapestPolygons : [szegedFeature]});
     if (server.townDelay) await delay(server.townDelay);
     return reply({...makeFeature(getLocation(town.id), town.bounds), version: labelVersion, mapVersion: version});
@@ -565,6 +569,11 @@ async function failuresAndStaleReads(browser, viewport) {
   const f = await fixture(browser, viewport), {page, server} = f;
   await inspect(f, viewport, 'network', async () => {
     const map = await openLandingMap(page, viewport); await chooseText(page, viewport, city.id, 'Debrecen', {landing: true}); await zoomTo(map, viewport, 13);
+    // Keep every automatic geometry read failed until the real Retry click.
+    // Capture runs before the application's click handler starts its request.
+    await map.evaluate((element, city) => element.addEventListener('click', event => {
+      if (event.target.closest('.location-map-retry')) globalThis.__mapBrowserGeometryRetryCity = city;
+    }, {capture: true}), 'Debrecen');
     server.failCity = 'Debrecen'; await clickLabel(map, venkert.id, viewport); const retry = map.locator('.location-map-retry'); await retry.waitFor();
     assert.equal(await chip(page, venkert.id, true).count(), 1, 'Geometry failures retain the acknowledged selection'); await waitLabel(map, sestakert.id);
     await interact(viewport, retry); await assertOutline(map, venkert.id); assert.equal(await retry.isVisible(), false);

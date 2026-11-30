@@ -267,8 +267,7 @@ api.MapPut("/properties/{id:guid}", async (Guid id, PropertyInput input, AppDb d
     foreach (var field in new[] { nameof(Property.Street), nameof(Property.StreetId), nameof(Property.HouseNumber), nameof(Property.PostalCode),
         nameof(Property.City), nameof(Property.District), nameof(Property.LocationId), nameof(Property.Address),
         nameof(Property.Position), nameof(Property.GeocodedAt), nameof(Property.GeocodingProvider),
-        nameof(Property.GeocodingPlaceId), nameof(Property.GeocodingQuality), nameof(Property.GeocodingAddressKey),
-        nameof(Property.Neighborhood) }) db.Entry(p).Property(field).IsModified = true;
+        nameof(Property.GeocodingPlaceId), nameof(Property.GeocodingQuality), nameof(Property.GeocodingAddressKey) }) db.Entry(p).Property(field).IsModified = true;
     await ClearArchivedActive(db, uid, p.Id, p.Archived); await db.SaveChangesAsync(cancellationToken);
     var owner = await CurrentUser(db, principal); return Results.Ok(Dto.Property(p, true, owner.AccountType, owner.Name));
 }).RequireRateLimiting("property-write");
@@ -484,7 +483,6 @@ static async Task AssignNeighborhoods(AppDb db, Property property, CancellationT
 {
     var ids = await NeighborhoodData.ComputeMembershipAsync(db, property.Latitude!.Value, property.Longitude!.Value, cancellationToken);
     property.NeighborhoodIdsJson = System.Text.Json.JsonSerializer.Serialize(ids);
-    property.Neighborhood = ids.Select(NeighborhoodCatalog.Get).FirstOrDefault(x => x is not null)?.Name ?? "";
 }
 static async Task<User> CurrentUser(AppDb db, ClaimsPrincipal principal) => await db.Users.SingleOrDefaultAsync(x => x.Id == principal.UserId()) ?? throw new ApiException(401, "A fiók nem található.");
 static async Task ClearArchivedActive(AppDb db, Guid uid, Guid entityId, bool archived)

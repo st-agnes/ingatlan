@@ -85,6 +85,9 @@ async function verifyViewport(browser, viewport) {
     await page.getByRole('heading', {name: 'Hozd létre a fiókodat.', exact: true}).waitFor();
     await page.locator('#f-name').fill(`Felhős Teszt ${viewport.name}`);
     assert.equal(await page.locator('#f-phone').evaluate(element=>element.required),true);
+    assert.doesNotMatch(await page.locator('#hosted-auth-form').innerText(),/Tedd közzé, mit kínálsz vagy keresel\./);
+    const privacyIcon=await page.locator('#f-phone-privacy>svg').evaluate(element=>({width:element.getBoundingClientRect().width,height:element.getBoundingClientRect().height,stroke:Number.parseFloat(getComputedStyle(element).strokeWidth)}));
+    assert.ok(privacyIcon.width>=24&&privacyIcon.height>=24&&privacyIcon.stroke>=2,'The private-phone lock is prominent and readable on every screen size');
     assert.match(await page.locator('#hosted-auth-form').innerText(),/Telefonszámod csak azok számára válik láthatóvá, akikkel Te úgy döntesz, hogy fel akarod venni a kapcsolatot\./);
     await page.locator('#f-phone').fill('+36 30 555 0147');
     await page.locator('#f-email').fill(email);
