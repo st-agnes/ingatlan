@@ -86,7 +86,7 @@ assert query("SELECT COUNT(*) FROM Properties WHERE (Street='OTTHONRA TEST' OR (
 assert query('SELECT COUNT(*) FROM Properties WHERE StreetId IS NOT NULL') == '2', 'Exactly two dedicated fictional fixture cases must exercise real source streets.'
 assert query("SELECT COUNT(*) FROM MatchingLocationAreas WHERE Kind='neighborhood'") == '4308', 'A fixture reset must preserve the imported search boundaries.'
 assert query('SELECT COUNT(*) FROM __OtthonraNeighborhoodDataset WHERE Id=1 AND FeatureCount=4308') == '1', 'A fixture reset must preserve the single dataset marker.'
-assert query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND ((TABLE_NAME='Properties' AND COLUMN_NAME IN ('Latitude','Longitude','NeighborhoodIdsJson')) OR (TABLE_NAME='SearchRequests' AND COLUMN_NAME='LocationIdsJson'))") == '0', 'Fixtures must use the normalized point and membership representation.'
+assert query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND ((TABLE_NAME='Properties' AND COLUMN_NAME IN ('Latitude','Longitude','Neighborhood','NeighborhoodIdsJson')) OR (TABLE_NAME='SearchRequests' AND COLUMN_NAME='LocationIdsJson'))") == '0', 'Fixtures must use the normalized point and membership representation.'
 assert query("SELECT COUNT(*) FROM PropertyNeighborhoods pn JOIN Properties p ON p.Id=pn.PropertyId JOIN MatchingLocationAreas a ON a.Id=pn.NeighborhoodId WHERE a.Kind<>'neighborhood' OR NOT ST_Intersects(a.Boundary,p.Position)") == '0', 'Every seeded neighborhood relation must come from the authoritative point and boundary.'
 for title, included, excluded in [
     ('Teszt · Vénkerti lakás · szintetikus címpont', 'neighborhood:e8c749e1fc0a306c717ad312', 'neighborhood:f22df415c7b5ea79925e8886'),

@@ -144,7 +144,7 @@ def indexed_associations(container, expected):
 
 def protected_signature(container, identifier):
     assert re.fullmatch(r'[a-f0-9-]{36}', identifier)
-    columns = ('City', 'District', 'LocationId', 'Neighborhood', 'Address', 'Street', 'HouseNumber', 'PostalCode',
+    columns = ('City', 'District', 'LocationId', 'Address', 'Street', 'HouseNumber', 'PostalCode',
                'HEX(ST_AsWKB(Position))', 'GeocodedAt', 'GeocodingProvider', 'GeocodingPlaceId', 'GeocodingQuality',
                'GeocodingAddressKey')
     address = query(container, 'SELECT SHA2(CAST(JSON_ARRAY(' + ','.join(columns) + ") AS CHAR),256) FROM Properties WHERE Id='" + identifier + "'")

@@ -11,7 +11,7 @@
 | `MatchingLocationAreas` | Település-, kerület- és városrész-poligonok; típus, befoglaló téglalap, térben indexelt eredeti geometria. |
 | `MatchingLocationMembers` | Kiválasztható helyszín és annak poligonjai. Az agglomeráció több tagtelepülésre mutat; `MatchingLocationMembers.AreaId` FK a `MatchingLocationAreas.Id` oszlopra. |
 
-A címhez szükséges település-/kerületnevek és a meglévő indexelt megjelenítési adatok megmaradnak. A térbeli koordináta, a kapcsolati listák és a városrész-geometriák nem tárolódnak két helyen. A CLR-modellek néhány JSON- és skaláradaptere kizárólag az API/domain kód számára állítja elő a meglévő adatalakot, ezek nem adatbázisoszlopok.
+A címhez szükséges település-/kerületnevek és a meglévő indexelt megjelenítési adatok megmaradnak. A térbeli koordináta, a kapcsolati listák és a városrész-geometriák nem tárolódnak két helyen. A megjelenítési nevet tároló `Properties.Neighborhood` oszlop megszűnt: az API a már betöltött `PropertyNeighborhoods` azonosítóit oldja fel a memóriabeli, rögzített városrészkatalógusban. A CLR-modellek néhány JSON- és skaláradaptere kizárólag az API/domain kód számára állítja elő a meglévő adatalakot, ezek nem adatbázisoszlopok.
 
 ## Utcakatalógus
 
@@ -27,6 +27,6 @@ Mentéskor a pontot a `MatchingLocationAreas.Kind='neighborhood'` poligonokhoz s
 
 ## Olvasási teljesítmény
 
-A kapcsolatok betöltése indexelt, közös lekérdezésekben történik, N+1 kérdéssorozat nélkül. A több kapcsolati lista nem képez egymással kartéziánus szorzatot. A landing mintaválasztó minimális, natív scalar streamet és indexelt kapcsolati aggregációt használ, a teljes hirdetésállomány EF-beli pufferelése nélkül. A felhasználó által megadott helyszínsorrend a `SearchLocations.SortOrder` alapján megmarad. A megőrzött `SearchRequests.City` és `SearchRequests.DistrictsJson` névmetaadat ugyanabból a kiválasztásból, a kapcsolatokkal egy tranzakcióban frissül; párhuzamos szerkesztésnél sem maradhat egy korábbi lista metaadata.
+A kapcsolatok betöltése indexelt, közös lekérdezésekben történik, N+1 kérdéssorozat nélkül. A városrésznevek feloldása nem indít további SQL-lekérdezést vagy térbeli számítást. A több kapcsolati lista nem képez egymással kartéziánus szorzatot. A landing mintaválasztó minimális, natív scalar streamet és indexelt kapcsolati aggregációt használ, a teljes hirdetésállomány EF-beli pufferelése nélkül. A felhasználó által megadott helyszínsorrend a `SearchLocations.SortOrder` alapján megmarad. A megőrzött `SearchRequests.City` és `SearchRequests.DistrictsJson` névmetaadat ugyanabból a kiválasztásból, a kapcsolatokkal egy tranzakcióban frissül; párhuzamos szerkesztésnél sem maradhat egy korábbi lista metaadata.
 
 A séma átállításának és a koordinátahiányos régi TEST adatok kezelésének részletei: [telepítési inicializálás](DEPLOYMENT-INITIALIZATION.md).

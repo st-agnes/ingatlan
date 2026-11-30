@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {spawn, execFileSync} from 'node:child_process';
 import {access, readFile} from 'node:fs/promises';
 import {createConnection} from 'node:net';
+import {randomUUID} from 'node:crypto';
 import {dirname, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
@@ -17,6 +18,7 @@ const dll=resolve(root,'backend/Otthonra.Api/bin/Release/net8.0/Otthonra.Api.dll
 await access(dll);
 const catalog=JSON.parse(await readFile(resolve(root,'backend/Otthonra.Api/Data/test-fixtures.json'),'utf8'));
 const image='sha256:'+'a'.repeat(64),otherImage='sha256:'+'b'.repeat(64);
+const derivedNeighborhoodVersion='20261130-derived-neighborhood-names';
 const requestedAt=new Date(Date.now()-60000),timestamp=offset=>new Date(requestedAt.getTime()+offset).toISOString();
 const readUser='otthonra_init_readonly_ci',readPassword='ci-only-deployment-read-password';
 const children=new Set(),pause=milliseconds=>new Promise(done=>setTimeout(done,milliseconds));
@@ -82,11 +84,14 @@ async function initialize(env,{success=true,port=5000}={}){
   return processState;
  }finally{await stop(processState);}
 }
-async function get(origin,path){
- const response=await fetch(new URL(path,origin),{redirect:'error',signal:AbortSignal.timeout(5000)});
- assert.equal(response.status,200,`${path} must be ready.`);
+async function api(origin,path,{token,method='GET',body,status=200}={}){
+ const response=await fetch(new URL(path,origin),{method,redirect:'error',signal:AbortSignal.timeout(10000),
+  headers:{...(token?{Authorization:`Bearer ${token}`} : {}),...(body===undefined?{}:{'Content-Type':'application/json'})},
+  ...(body===undefined?{}:{body:JSON.stringify(body)})});
+ assert.equal(response.status,status,`${method} ${path} must be ready.`);
  return response.json();
 }
+const get=(origin,path)=>api(origin,path);
 async function serve(env,action,{port=5000}={}){
  assert.equal(await listening(port),false,'The API test port must be free.');
  const origin=`http://127.0.0.1:${port}`,processState=launch(['--urls',origin],env);
@@ -128,12 +133,42 @@ function artifacts(){
   +"(SELECT CONCAT(Version,':',AreaCount,':',MemberCount,':',ImportedAt,':',PointsVersion) FROM __OtthonraMatchingGeography WHERE Id=1),"
   +"(SELECT GROUP_CONCAT(CONCAT(Version,':',AppliedAt) ORDER BY Version) FROM __OtthonraNotificationBackfills)");
 }
+function derivedNeighborhoodStorage(){
+ assert.equal(query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND COLUMN_NAME='Neighborhood'"),'0','The completed initializer must remove duplicated neighborhood label storage.');
+ assert.equal(query(`SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='${derivedNeighborhoodVersion}'`),'1','The repeatable drop must publish one schema receipt.');
+ return query(`SELECT AppliedAt FROM __OtthonraSchemaVersions WHERE Version='${derivedNeighborhoodVersion}'`);
+}
+function locationStorage(){
+ return {
+  properties:query('SELECT Id,OwnerId,HEX(ST_AsWKB(Position)),CreationRequestId,CreationRequestHash,CreationRequestHashVersion FROM Properties ORDER BY Id'),
+  memberships:query('SELECT PropertyId,NeighborhoodId FROM PropertyNeighborhoods ORDER BY PropertyId,NeighborhoodId'),
+  searches:query('SELECT Id,OwnerId,CreationRequestId,CreationRequestHash FROM SearchRequests ORDER BY Id'),
+  selections:query('SELECT SearchRequestId,LocationId,SortOrder FROM SearchLocations ORDER BY SearchRequestId,SortOrder,LocationId')
+ };
+}
+function legacyNeighborhoodFixture(id){
+ // This smoke owns a stopped disposable CI database. Normal application starts
+ // never add the retired column; only this pre-upgrade fixture reconstructs it.
+ derivedNeighborhoodStorage();
+ assert.match(id,/^[a-f0-9-]{36}$/);
+ query(`ALTER TABLE Properties ADD COLUMN Neighborhood varchar(255) NOT NULL DEFAULT '';
+  UPDATE Properties SET Neighborhood='Nagyerdő környéke' WHERE Id='${id}';
+  DELETE FROM __OtthonraSchemaVersions WHERE Version='${derivedNeighborhoodVersion}'`);
+ assert.equal(query(`SELECT Neighborhood FROM Properties WHERE Id='${id}'`),'Nagyerdő környéke','The old-schema fixture must contain the conflicting label before upgrading.');
+}
+function canonicalNeighborhoods(property){
+ assert.deepEqual(property.neighborhoodIds,property.neighborhoods.map(area=>area.id));
+ assert.equal(property.neighborhood,property.neighborhoods.map(area=>area.name).join(', '));
+ assert.ok(property.neighborhoods.every(area=>area.city===property.city));
+ assert.equal(property.neighborhood.includes('Nagyerdő környéke'),false,'Removed legacy text cannot override point-derived membership.');
+}
 
 try{
  const a=settings();
  // Both actual processes race for the deployment lock. Both must finish, while
  // the immutable receipt and fixture reset are committed exactly once.
  await Promise.all([initialize(a),initialize(a,{port:5001})]);
+ derivedNeighborhoodStorage();
  assert.equal(query("SELECT COUNT(*) FROM __OtthonraDeploymentInitializations WHERE DeploymentId='ci-deployment-a'"),'1');
  assert.equal(query("SELECT COUNT(*) FROM __OtthonraTestSeeds WHERE RevisionId='ci-deployment-a'"),'1');
  assert.equal(query('SELECT COUNT(*) FROM Users'),String(catalog.users.length));
@@ -148,11 +183,13 @@ try{
  readUserCreated=true;
  const readOnly=settings('ci-deployment-a',0,{ConnectionStrings__MySql:connection.replace('User=otthonra;Password=ci-only-password',`User=${readUser};Password=${readPassword}`)+';AllowPublicKeyRetrieval=true'});
  for(let restart=0;restart<2;restart++)await serve(readOnly,async({origin,health})=>{
+  derivedNeighborhoodStorage();
   assert.equal(health.neighborhoodCount,4308);assert.equal(health.streetCount,123354);
   const landing=await get(origin,'/api/public/landing');
   assert.ok(landing.properties.length>0&&landing.searches.length>0,'Anonymous listings must work with the read-only serving identity.');
   const listing=await get(origin,`/api/public/listings/property/${landing.properties[0].sourceKey}`);
   assert.equal(listing.kind,'property');
+  canonicalNeighborhoods(listing.listing);
   assert.equal(sentinel(),'ci initialization preservation sentinel\t777');
  });
  assert.equal(receipts(),aReceipt);assert.equal(artifacts(),aArtifacts);
@@ -219,11 +256,85 @@ try{
  assert.equal(query("SELECT COUNT(*) FROM __OtthonraTestSeeds WHERE RevisionId='ci-deployment-c'"),'1');
  changeSentinel('ci recovered deployment sentinel',775);
 
+ // Make an actual version-two creation receipt before reconstructing the old
+ // scalar-label schema. The subsequent Production upgrade must retain it and
+ // every existing point/relationship, without a TEST fixture reset hiding loss.
+ const receiptInput={title:'Városrész séma teszt · kitalált cím',city:'Debrecen',district:'',locationId:'city:Debrecen',
+  type:'Lakás',price:50000000,area:65,rooms:3,street:'OTTHONRA TEST',houseNumber:'1',postalCode:null,
+  balcony:false,elevator:false,images:[],creationRequestId:randomUUID()};
+ let receiptProperty,receiptToken;
+ await serve(c,async({origin})=>{
+  const login=await api(origin,'/api/auth/login',{method:'POST',body:{email:'anna@otthonra.local',password:catalog.password}});
+  receiptToken=login.accessToken;
+  receiptProperty=await api(origin,'/api/properties',{token:receiptToken,method:'POST',body:receiptInput,status:201});
+  canonicalNeighborhoods(receiptProperty);assert.ok(receiptProperty.neighborhoodIds.length>0);
+  assert.equal(query(`SELECT CreationRequestHashVersion FROM Properties WHERE Id='${receiptProperty.id}'`),'2');
+  assert.match(query(`SELECT CreationRequestHash FROM Properties WHERE Id='${receiptProperty.id}'`),/^[A-F0-9]{64}$/);
+ });
+
  const production=settings('ci-deployment-production',3000,{Deployment__Environment:'production',Database__SeedDemo:'true',Credits__EnableDemoTopup:'false',Geocoding__EnableTestGeocoder:'false'});
  await initialize(production);
  assert.equal(sentinel(),'ci recovered deployment sentinel\t775','Ordinary Production must ignore the enabled disposable-seed flag.');
  assert.equal(query("SELECT COUNT(*) FROM __OtthonraTestSeeds WHERE RevisionId='ci-deployment-production'"),'0');
  assert.equal(query("SELECT CONCAT(SeedTestFixtures,':',SeedDemo) FROM __OtthonraDeploymentInitializations WHERE DeploymentId='ci-deployment-production'"),'0:0');
+ const beforeDerivedDrop=locationStorage();
+ legacyNeighborhoodFixture(receiptProperty.id);
+ const beforeRejectedServing=locationStorage(),beforeRejectedReceipts=receipts();
+ const readOnlyProduction={...production,ConnectionStrings__MySql:readOnly.ConnectionStrings__MySql};
+ await rejectsServing(readOnlyProduction);
+ assert.equal(query(`SELECT Neighborhood FROM Properties WHERE Id='${receiptProperty.id}'`),'Nagyerdő környéke','Read-only serving cannot repair a pending schema transition.');
+ assert.equal(query(`SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='${derivedNeighborhoodVersion}'`),'0');
+ assert.deepEqual(locationStorage(),beforeRejectedServing);assert.equal(receipts(),beforeRejectedReceipts);
+ const derivedDeployment={...production,Database__DeploymentId:'ci-deployment-derived-neighborhoods',
+  Database__DeploymentRequestedAt:timestamp(4000),K_REVISION:'ci-deployment-derived-neighborhoods'};
+ // MySQL DDL commits before the marker INSERT. Fail that INSERT to exercise a
+ // real interrupted drop, then retry the same deployment against the absent
+ // column rather than reconstructing it or resetting ordinary Production data.
+ query(`
+DELIMITER //
+CREATE TRIGGER ci_neighborhood_label_drop_failure BEFORE INSERT ON __OtthonraSchemaVersions FOR EACH ROW
+BEGIN
+ IF NEW.Version='${derivedNeighborhoodVersion}' THEN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='CI neighborhood schema receipt fault';
+ END IF;
+END//
+DELIMITER ;
+`,{admin:true});
+ try{
+  await initialize(derivedDeployment,{success:false});
+  assert.equal(query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND COLUMN_NAME='Neighborhood'"),'0','The injected failure must occur after the actual DDL drop.');
+  assert.equal(query(`SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='${derivedNeighborhoodVersion}'`),'0');
+  assert.equal(query("SELECT COUNT(*) FROM __OtthonraDeploymentInitializations WHERE DeploymentId='ci-deployment-derived-neighborhoods'"),'0','A partial schema transition must not publish a completed deployment.');
+  assert.deepEqual(locationStorage(),beforeDerivedDrop,'An interrupted schema marker write must preserve all existing application data.');
+  await rejectsServing(readOnlyProduction);
+ }finally{query('DROP TRIGGER ci_neighborhood_label_drop_failure',{admin:true});}
+ await Promise.all([initialize(derivedDeployment),initialize(derivedDeployment,{port:5001})]);
+ const derivedAppliedAt=derivedNeighborhoodStorage();
+ assert.deepEqual(locationStorage(),beforeDerivedDrop,'Dropping legacy display text must preserve all IDs, points, memberships, ordered choices and original creation receipts.');
+ assert.equal(query("SELECT COUNT(*) FROM __OtthonraDeploymentInitializations WHERE DeploymentId='ci-deployment-derived-neighborhoods'"),'1');
+ assert.equal(sentinel(),'ci recovered deployment sentinel\t775','An ordinary Production upgrade must preserve existing accounts and credits.');
+ const derivedReceipts=receipts(),derivedArtifacts=artifacts();
+ await initialize(derivedDeployment);
+ assert.equal(derivedNeighborhoodStorage(),derivedAppliedAt);
+ assert.equal(receipts(),derivedReceipts);assert.equal(artifacts(),derivedArtifacts);
+ await serve(derivedDeployment,async({origin})=>{
+  const replay=await api(origin,'/api/properties',{token:receiptToken,method:'POST',body:receiptInput});
+  assert.equal(replay.id,receiptProperty.id,'The original keyed request must replay the same row after the column drop.');
+  canonicalNeighborhoods(replay);
+  assert.deepEqual(replay.neighborhoodIds,receiptProperty.neighborhoodIds);
+ });
+ for(let restart=0;restart<2;restart++)await serve({...derivedDeployment,ConnectionStrings__MySql:readOnly.ConnectionStrings__MySql},async({origin})=>{
+  const own=(await api(origin,'/api/properties',{token:receiptToken})).find(property=>property.id===receiptProperty.id);
+  assert.ok(own);canonicalNeighborhoods(own);
+  const publicProperty=(await get(origin,'/api/public/listings/property/'+receiptProperty.publicListingKey)).listing;
+  canonicalNeighborhoods(publicProperty);
+  for(const property of [own,publicProperty])for(const field of ['neighborhood','neighborhoodIds','neighborhoods'])
+   assert.deepEqual(property[field],receiptProperty[field],'Owned and public upgraded labels must retain the original canonical memberships.');
+  assert.equal(Object.hasOwn(publicProperty,'addressDetails'),false,'The schema drop must retain public coordinate privacy.');
+  assert.equal(derivedNeighborhoodStorage(),derivedAppliedAt);
+ });
+ assert.deepEqual(locationStorage(),beforeDerivedDrop,'Serving and replay must preserve saved points, relations and immutable creation receipts.');
+ assert.equal(receipts(),derivedReceipts);assert.equal(artifacts(),derivedArtifacts);
  // Reproduce an earlier partial migration: all4308 rows and the source hash
  // are current, but the unified-storage marker is absent and one valid polygon
  // contains unrelated geometry. The next explicit local initialization must
@@ -276,7 +387,7 @@ try{
  const recoveredArtifacts=artifacts();
  await serve(local,async()=>assert.equal(sentinel(),'ci migration recovery sentinel\t774','A restart after successful reseeding must preserve subsequent edits.'));
  assert.equal(artifacts(),recoveredArtifacts,'Recovery must finish once; the next same-revision start must preserve all initialization markers.');
- console.log('Deployment initialization passed: concurrent exactly-once completion, read-only serving/restarts, immutable receipts, mismatch failures, new-deployment reset, retry/old-deployment safety, Production seed guards, canonical geometry repair and durable same-revision TEST migration recovery.');
+ console.log('Deployment initialization passed: concurrent exactly-once completion, read-only serving/restarts, immutable receipts, mismatch failures, new-deployment reset, retry/old-deployment safety, Production seed guards, legacy neighborhood-column removal with preserved points/memberships/keyed retries, canonical geometry repair and durable same-revision TEST migration recovery.');
 }finally{
  await Promise.allSettled([...children].map(stop));
  if(readUserCreated)query(`DROP USER '${readUser}'@'%'`,{admin:true});

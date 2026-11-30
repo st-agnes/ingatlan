@@ -208,9 +208,8 @@ public static class PropertyNeighborhoodIndex
             {
                 var ids = await NeighborhoodData.ComputeMembershipAsync(db, property.Latitude!.Value, property.Longitude!.Value, cancellationToken);
                 property.NeighborhoodIdsJson = JsonSerializer.Serialize(ids);
-                property.Neighborhood = ids.Select(NeighborhoodCatalog.Get).FirstOrDefault(x => x is not null)?.Name ?? "";
-                // The adapter marks pending memberships even when the displayed
-                // neighborhood name and the principal row remain unchanged.
+                // The adapter marks pending memberships even when the
+                // principal row remains unchanged.
             }
             await db.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);

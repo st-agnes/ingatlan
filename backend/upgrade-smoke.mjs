@@ -4,13 +4,19 @@ import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 
 // CI downgrades business fields and converts Position into the previous scalar coordinates, then starts the API.
-// This probe verifies that additive startup upgrades preserve real, related rows.
+// This probe verifies that startup upgrades preserve real, related rows.
 const base=(process.argv[2]||'http://localhost:5080').replace(/\/$/,'')+'/api';
 const fixture=JSON.parse(await readFile(resolve(process.env.OTTHONRA_UPGRADE_FIXTURE||'.local/schema-upgrade-fixture.json'),'utf8'));
 async function get(path,token){
  const response=await fetch(base+path,{signal:AbortSignal.timeout(10000),headers:token?{Authorization:`Bearer ${token}`} : {}});
  assert.equal(response.status,200,`GET ${path} failed after the schema upgrade`);
  return response.json();
+}
+function canonicalNeighborhoods(property){
+ assert.deepEqual(property.neighborhoodIds,property.neighborhoods.map(area=>area.id));
+ assert.equal(property.neighborhood,property.neighborhoods.map(area=>area.name).join(', '),'Upgraded labels must derive from canonical memberships after the old scalar column is removed');
+ assert.ok(property.neighborhoods.every(area=>area.city===property.city));
+ assert.equal(property.neighborhood.includes('Nagyerdő környéke'),false,'The stale pre-upgrade scalar label must not survive');
 }
 const [buyer,seller,buyerEntities,sellerEntities,matches,sellerMatches,ledger]=await Promise.all([
  get('/me',fixture.buyerToken),get('/me',fixture.sellerToken),
@@ -36,10 +42,12 @@ assert.equal(property.hideStreet,true);assert.equal(property.hideHouseNumber,tru
 assert.equal(property.isAttic,null);assert.equal(property.energyRatingScheme,'');
 const publicKey='property-'+createHash('sha256').update('otthonra:landing-source:v1:property:'+property.id.replaceAll('-','').toLowerCase()).digest('hex');
 const publicDetail=await get('/public/listings/property/'+publicKey);
+canonicalNeighborhoods(publicDetail.listing);
 assert.equal(publicDetail.sourceKey,publicKey,'A repeated schema upgrade must backfill the existing stable public URL');
 assert.equal(publicDetail.listing.address,'');assert.equal(publicDetail.listing.street,'');assert.equal(publicDetail.listing.houseNumber,'');
 assert.equal(Object.hasOwn(publicDetail.listing,'addressDetails'),false);
 for(const current of sellerEntities.properties){
+ canonicalNeighborhoods(current);
  const original=fixture.propertyLocations[current.id];assert.ok(original,'The upgrade must retain every recorded property');
  assert.ok(Math.abs(current.addressDetails.latitude-original.latitude)<1e-10,'Migrating scalar latitude into the spatial point must retain the correct axis');
  assert.ok(Math.abs(current.addressDetails.longitude-original.longitude)<1e-10,'Migrating scalar longitude into the spatial point must retain the correct axis');
@@ -79,6 +87,7 @@ for(const field of ['conditions','buildings','constructionAges','views','floors'
 assert.equal(search.ceilingHeight,'');assert.equal(search.atticPreference,'');assert.equal(search.minEnergyRating,'');
 const match=matches.find(item=>item.id===fixture.matchId);
 assert.ok(match);assert.equal(match.property.ownerAccountType,'private');assert.equal(match.searchRequest.ownerAccountType,'private');assert.equal(match.property.id,fixture.propertyId);assert.equal(match.searchRequest.id,fixture.searchId);
+canonicalNeighborhoods(match.property);
 assert.equal(match.property.address,'','The upgraded legacy row defaults to a hidden address, including historical matches');assert.equal(match.contact.id,fixture.sellerId);
 assert.equal(match.property.addressDetails,null,'A historical buyer match must retain owner-only coordinate privacy');
 assert.equal(match.property.wholeRooms,3);assert.equal(match.property.halfRooms,0);

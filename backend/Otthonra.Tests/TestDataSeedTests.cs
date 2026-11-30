@@ -128,7 +128,12 @@ public class TestDataSeedTests
             ("Hajdúsámson", "Sámsonkert", "neighborhood:28e667be3700f728415d51f3", 9)
         })
         {
-            var properties = Plan.Properties.Where(property => property.City == city && property.Neighborhood == name).ToArray();
+            var fixtureIds = TestDataSeed.LoadCatalog().Fixtures.Where(fixture => fixture.Kind == "property"
+                    && fixture.Input.GetProperty("city").GetString() == city
+                    && fixture.Input.GetProperty("neighborhood").GetString() == name)
+                .Select(fixture => TestDataSeed.StableId("property:" + fixture.Key)).ToHashSet();
+            Assert.Equal(count, fixtureIds.Count);
+            var properties = Plan.Properties.Where(property => fixtureIds.Contains(property.Id)).ToArray();
             Assert.Equal(count, properties.Length);
             var expected = NeighborhoodCatalog.RepresentativePoint(id)!;
             Assert.All(properties, property => {
@@ -138,8 +143,23 @@ public class TestDataSeedTests
             });
         }
         var reported = Plan.Properties.Single(property => property.Id == TestDataSeed.StableId("property:kata-kozvetito-debrecen-1"));
-        Assert.Equal("Nagyerdő", reported.Neighborhood);
+        Assert.Equal("synthetic:neighborhood:30c36d292fe81bc8165c0e41", reported.GeocodingPlaceId);
         Assert.Equal("property-a53dabb8cc775b778113b421a8e88e5291cf7b5fc5249cae384e25e3cf5a87bb", PublicLanding.SourceKey("property", reported.Id));
+    }
+
+    [Fact]
+    public void SyntheticNeighborhoodHintChoosesOnlyThePointBeforeNativeClassification()
+    {
+        const string nagyerdo = "neighborhood:30c36d292fe81bc8165c0e41";
+        var property = new Property { City = "Debrecen", LocationId = "city:Debrecen", Street = "OTTHONRA TEST", HouseNumber = "1" };
+        TestDataSeed.AssignSyntheticCoordinates(property, neighborhoodHint: "Nagyerdő");
+        var expected = NeighborhoodCatalog.RepresentativePoint(nagyerdo)!;
+        Assert.Equal(expected.Latitude, property.Latitude);
+        Assert.Equal(expected.Longitude, property.Longitude);
+        Assert.Empty(Dto.Strings(property.NeighborhoodIdsJson));
+        var listing = JsonSerializer.SerializeToElement(Dto.Property(property), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.Equal("", listing.GetProperty("neighborhood").GetString());
+        Assert.Empty(listing.GetProperty("neighborhoodIds").EnumerateArray());
     }
 
     [Fact]

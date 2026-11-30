@@ -60,10 +60,9 @@ public sealed class NeighborhoodMatchingTests
     [InlineData("[]")]
     [InlineData("[\"neighborhood:f22df415c7b5ea79925e8886\"]")]
     [InlineData("[\"neighborhood:unknown\"]")]
-    public void SameCityAndDisplayNameCannotReplaceMissingOrWrongMembership(string? memberships)
+    public void SameCityCannotReplaceMissingOrWrongNeighborhoodMembership(string? memberships)
     {
         var property = Home();
-        property.Neighborhood = "Vénkert";
         property.NeighborhoodIdsJson = memberships;
         var search = Wanted(Venkert);
         Assert.False(LocationCatalog.Matches(property, search));
@@ -82,6 +81,7 @@ public sealed class NeighborhoodMatchingTests
     {
         using var db = Context();
         var model = db.Model.FindEntityType(typeof(Property))!;
+        Assert.Null(model.FindProperty("Neighborhood"));
         Assert.Null(model.FindProperty(nameof(Property.NeighborhoodIdsJson)));
         Assert.False(model.FindProperty("Position")!.IsNullable);
 

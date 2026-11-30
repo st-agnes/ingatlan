@@ -37,7 +37,6 @@ public sealed class Property
     public string District { get; set; } = "";
     public string LocationId { get; set; } = "";
     public decimal? LotArea { get; set; }
-    public string Neighborhood { get; set; } = "";
     public string Address { get; set; } = "";
     public bool HideStreet { get; set; } = true;
     public bool HideHouseNumber { get; set; } = true;
@@ -408,7 +407,7 @@ public static class Dto
     internal static NeighborhoodArea[] PropertyNeighborhoods(Property property, Location? location)
     {
         // Loaded polygon memberships are authoritative on every card and detail.
-        // Legacy owner text must never replace missing or invalid membership.
+        // Missing or invalid membership leaves only the canonical town/ward.
         var city = location?.City;
         var json = property.NeighborhoodIdsJson;
         if (city is null || string.IsNullOrWhiteSpace(json) || json.Length > 16384) return [];
@@ -456,6 +455,8 @@ public record MessageInput(string Text);
 public record TopupInput(int Amount);
 // New optional fields omit their defaults only when serializing inputs, preserving
 // the original private creation fingerprint of older, still-pending drafts.
+// Neighborhood remains input-only to preserve original creation fingerprints.
+// Saved neighborhood labels always come from canonical property memberships.
 public record PropertyInput(string Title, string City, string? District, string? Neighborhood, string? Address, string? Description, string Type, decimal Price, decimal Area, decimal Rooms, decimal? Floor, string? Condition, string? Building, bool? Balcony, bool Elevator, string[]? Images, bool Archived = false, string? LocationId = null, decimal? LotArea = null, string? ConstructionAge = null, string? View = null, string? CeilingHeight = null, string? HeatingType = null, bool? Insulated = null, string? EnergyRating = null, bool? AirConditioning = null, bool? SolarPanels = null, string? ParkingType = null, int? WholeRooms = null, int? HalfRooms = null, string? SecondaryHeatingType = null, string[]? ParkingTypes = null, string? Street = null, string? HouseNumber = null, string? PostalCode = null, string? StreetId = null, Guid? CreationRequestId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int? BuildingFloors = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool? PrivateGarden = null,

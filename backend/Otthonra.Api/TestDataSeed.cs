@@ -100,7 +100,7 @@ public static class TestDataSeed
                     ?? throw new InvalidOperationException("A property fixture is empty.");
                 var property = new Property { Id = id, OwnerId = owner.Id, CreatedAt = now };
                 Rules.Apply(property, input);
-                AssignSyntheticCoordinates(property, fixture.Key);
+                AssignSyntheticCoordinates(property, fixture.Key, input.Neighborhood);
                 if (property.Archived) throw new InvalidOperationException("Initial test properties must be active.");
                 properties.Add(property);
             }
@@ -172,7 +172,7 @@ public static class TestDataSeed
     /// Fixture-only coordinates. These deliberately fictional addresses have
     /// never been sent to Google and must never be described as validated homes.
     /// </summary>
-    public static void AssignSyntheticCoordinates(Property property, string? fixtureKey = null)
+    public static void AssignSyntheticCoordinates(Property property, string? fixtureKey = null, string? neighborhoodHint = null)
     {
         // Only these named fixtures may pair a source street with the visibly
         // fictional 99999 house number. Normal property saves still geocode.
@@ -188,7 +188,9 @@ public static class TestDataSeed
             "district:Budapest:2" => "Rózsadomb", "district:Budapest:9" => "Belső-Ferencváros",
             "district:Budapest:11" => "Lágymányos", "district:Budapest:13" => "Újlipótváros", _ => null
         };
-        var area = areas.FirstOrDefault(candidate => candidate.Name == property.Neighborhood)
+        // The fictional catalog may choose its synthetic point by a name hint.
+        // Only native coordinate classification creates saved memberships.
+        var area = areas.FirstOrDefault(candidate => candidate.Name == neighborhoodHint?.Trim())
             ?? areas.FirstOrDefault(candidate => candidate.Name == districtFixtureName) ?? areas.FirstOrDefault();
         var point = area is null ? NeighborhoodCatalog.TestPointForCity(property.City) : NeighborhoodCatalog.RepresentativePoint(area.Id);
         if (point is null)

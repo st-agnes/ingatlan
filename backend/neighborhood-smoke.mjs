@@ -16,6 +16,7 @@ if (process.env.CI !== 'true' || origin.protocol !== 'http:' || !['localhost','1
   throw new Error('Use only the disposable loopback CI API and its MySQL service container.');
 }
 const fixturePath = resolve('.local/neighborhood-api-fixture.json');
+const derivedNeighborhoodVersion = '20261130-derived-neighborhood-names';
 async function api(path, {token, method='GET', body, status=200}={}) {
   // Deliberately no automatic test-address helper: malformed address checks must reach the real validator unchanged.
   const response = await fetch(new URL('/api'+path, origin), {method, redirect:'error', signal:AbortSignal.timeout(20000),
@@ -30,6 +31,8 @@ function sql(statement) {
     '--batch','--skip-column-names','otthonra_ci','--execute',statement], {encoding:'utf8',timeout:30000,stdio:['ignore','pipe','pipe']}).trim();
 }
 function dataset() {
+  assert.equal(sql("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND COLUMN_NAME='Neighborhood'"),'0','Fresh and restarted schemas must store canonical neighborhood relationships without duplicate label text');
+  assert.equal(sql(`SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='${derivedNeighborhoodVersion}'`),'1','The derived-label transition must complete exactly once');
   const row = sql('SELECT SourceSha256,FeatureCount,ImportedAt FROM __OtthonraNeighborhoodDataset WHERE Id=1').split('\t');
   assert.equal(row[0],neighborhoodDataset.sourceSha256); assert.equal(Number(row[1]),4308); assert.ok(row[2]);
   assert.equal(Number(sql("SELECT COUNT(*) FROM MatchingLocationAreas WHERE Kind='neighborhood'")),4308);
@@ -190,9 +193,8 @@ if(mode==='--stale') {
   assert.ok(Number.isFinite(venkert.addressDetails.latitude)); assert.ok(Number.isFinite(venkert.addressDetails.longitude));
   assert.equal(venkert.addressDetails.street,'OTTHONRA TEST'); assert.equal(venkert.addressDetails.houseNumber,'1');
   for(const property of [venkert,sestakert,town,outside])propertyLinks(property);
-  // Reproduce legacy fixture text disagreeing with its saved point. Reads must
-  // use loaded polygon memberships without rewriting the row or its receipt.
-  sql(`UPDATE Properties SET Neighborhood='Nagyerdő környéke' WHERE Id='${venkert.id}'`);
+  // Fresh schemas have no scalar label column. Owned and public reads must
+  // derive their labels from the same persisted memberships and saved point.
   const owned=(await api('/properties',{token:seller})).find(property=>property.id===venkert.id);
   const published=(await api('/public/listings/property/'+venkert.publicListingKey)).listing;
   for(const property of [owned,published]){
@@ -200,7 +202,6 @@ if(mode==='--stale') {
     assert.equal(property.neighborhood,venkert.neighborhood);
     assert.ok(property.neighborhoodIds.includes(scenario.venkertId));
   }
-  assert.equal(sql(`SELECT Neighborhood FROM Properties WHERE Id='${venkert.id}'`),'Nagyerdő környéke','Projection reads must not modify saved source text');
   assert.equal(sql(`SELECT CreationRequestHash FROM Properties WHERE Id='${venkert.id}'`),receiptHash,'Projection reads must preserve the immutable creation receipt');
   await api('/properties/'+venkert.id,{token:outsider,method:'PUT',body:{...propertyBody,houseNumber:'2'},status:404});
   await api('/properties/'+venkert.id,{token:outsider,method:'DELETE',status:404});

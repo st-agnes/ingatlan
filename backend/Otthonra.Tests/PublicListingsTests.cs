@@ -69,7 +69,7 @@ public class PublicListingsTests
     public void PropertyCardsAndDetailsShareCanonicalMembershipLabelsWithoutChangingSavedData(bool loadedMemberships)
     {
         const string acsadi = "neighborhood:1c47dfddb40ad1aed700cb0f", sestakert = "neighborhood:f22df415c7b5ea79925e8886";
-        var property = Property(); property.Neighborhood = "Nagyerdő környéke";
+        var property = Property();
         var foreignCity = NeighborhoodCatalog.All.First(area => area.City == "Budapest").Id;
         var ids = new[] { sestakert, foreignCity, "neighborhood:unknown", acsadi, sestakert };
         if (loadedMemberships)
@@ -94,7 +94,6 @@ public class PublicListingsTests
         Assert.Equal(property.Latitude!.Value, own.GetProperty("addressDetails").GetProperty("latitude").GetDouble());
         Assert.Equal("", foreign.GetProperty("address").GetString());
         Assert.Equal(property.Address, own.GetProperty("address").GetString());
-        Assert.Equal("Nagyerdő környéke", property.Neighborhood);
         Assert.Equal(originalMemberships, property.NeighborhoodIdsJson);
         Assert.Equal(originalHash, property.CreationRequestHash);
         Assert.Same(originalPoint, property.Position);
@@ -108,9 +107,9 @@ public class PublicListingsTests
     [InlineData("{broken")]
     [InlineData("[1]")]
     [InlineData("[null,\"neighborhood:unknown\"]")]
-    public void MissingOrMalformedMembershipNeverFallsBackToOwnerNeighborhoodText(string? memberships)
+    public void MissingOrMalformedMembershipKeepsOnlyTheCanonicalTown(string? memberships)
     {
-        var property = Property(); property.Neighborhood = "Nagyerdő környéke";
+        var property = Property();
         property.NeighborhoodIdsJson = memberships;
         foreach (var listing in new[] { Json(Dto.Property(property)), Json(Dto.Property(property, own: true)),
             Json(PublicListings.Property(property, AccountTypes.Private)!).GetProperty("listing") })
@@ -118,6 +117,9 @@ public class PublicListingsTests
             Assert.Equal("", listing.GetProperty("neighborhood").GetString());
             Assert.Empty(listing.GetProperty("neighborhoodIds").EnumerateArray());
             Assert.Empty(listing.GetProperty("neighborhoods").EnumerateArray());
+            Assert.Equal("city:Debrecen", listing.GetProperty("locationId").GetString());
+            Assert.Equal("Debrecen", listing.GetProperty("city").GetString());
+            Assert.Equal("", listing.GetProperty("district").GetString());
         }
     }
 
