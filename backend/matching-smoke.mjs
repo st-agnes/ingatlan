@@ -255,13 +255,19 @@ assert.equal((await feed(seller,true)).items.length,0);
 const mappingHome = await property('Location-index holiday property', {
   type:'Telek',city:'Solymár',locationId:'city:Solymár'
 });
-const mappingBody = {...searchBase,type:'Telek',title:'Location-index holiday search'};
+// Keep the reverse-index edit fixture geographically close enough to remain
+// an eligible partial result under the discovery relevance floor.
+const mappingTown = 'Budakeszi';
+const mappingBody = {...searchBase,type:'Telek',title:'Location-index holiday search',
+  city:mappingTown,locationIds:[`city:${mappingTown}`]};
 const mappingSearch = await search(mappingBody.title,mappingBody,secondBuyer);
 await activate(seller,'property',mappingHome.id);
 assert.equal((await feed(seller)).requiresApproximateConsent,true);
 const initialMapping=await feed(seller,true);
 assert.equal(initialMapping.items.length,1);assert.equal(searchId(initialMapping.items[0]),mappingSearch.id);
 assert.equal(initialMapping.items[0].isExact,false,'A search outside the property location is partial, not an exact reverse-index result');
+assert.ok(score(initialMapping.items[0])>=20&&score(initialMapping.items[0])<100,
+  'The reverse-index fixture must retain an eligible partial result before its location edit');
 async function editMapping(locationIds,title=mappingBody.title){
   await api('/searches/'+mappingSearch.id,{token:secondBuyer.token,method:'PUT',body:{...mappingBody,locationIds,title}});
 }
@@ -272,10 +278,12 @@ async function oneMappedSearch(){
 }
 await editMapping(['area:Budapest','city:Solymár']);
 await oneMappedSearch();
-await editMapping([`city:${town}`]);
+await editMapping([`city:${mappingTown}`]);
 const remapped=await feed(seller,true);
 assert.equal(remapped.items.length,1);assert.equal(searchId(remapped.items[0]),mappingSearch.id);
 assert.equal(remapped.items[0].isExact,false,'Editing locations must remove the previous exact reverse-index match');
+assert.ok(score(remapped.items[0])>=20&&score(remapped.items[0])<100,
+  'Removing the exact selection must preserve the eligible nearby partial, not silently empty the result');
 const mappedLocations=['city:Solymár','city:Tiszafüred'];
 await editMapping(mappedLocations);
 await oneMappedSearch();

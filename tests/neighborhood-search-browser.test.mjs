@@ -131,7 +131,8 @@ async function addressFlow(browser,viewport){
   await page.locator('#f-houseNumber').fill('12/A');assert.equal(await page.locator('#f-houseNumber').getAttribute('type'),'text');
   await assertAddressPrivacyControls(page,interact,{city:'Budapest 13',locationId:'district:Budapest:13'});
   await interact(page.locator('#editor-next'));assert.equal(await page.locator('#editor-step-1').isVisible(),true,'A complete address advances without asking for a postcode');
-  await editorStep(page,0,interact);
+  await editorStep(page,0,interact);assert.equal(await page.locator('#property-street-edit').isVisible(),true,'A complete street returns as a compact editable selection');
+  await editorField(page,'#f-street',interact);assert.equal(await page.locator('#f-street').isVisible(),true,'The edit control restores the street input for address changes');
   const geometry=await page.locator('#f-street,#f-houseNumber').evaluateAll(inputs=>inputs.map(input=>{const box=input.getBoundingClientRect();return{left:box.left,right:box.right,width:box.width};}));
   assert.equal(geometry.length,2,'The user enters street and house number, without an additional postcode field');
   assert.ok(geometry.every(box=>box.width>=140&&box.left>=0&&box.right<=viewport.width),'Both address fields remain readable inside the viewport');
