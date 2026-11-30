@@ -63,6 +63,87 @@ public class PublicListingsTests
         Assert.Equal("#listing/property/" + detail.SourceKey, PublicLanding.PropertyTeaser(property, AccountTypes.Private)!.Value.Teaser.Href);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PropertyCardsAndDetailsShareCanonicalMembershipLabelsWithoutChangingSavedData(bool loadedMemberships)
+    {
+        const string acsadi = "neighborhood:1c47dfddb40ad1aed700cb0f", sestakert = "neighborhood:f22df415c7b5ea79925e8886";
+        var property = Property(); property.Neighborhood = "Nagyerdő környéke";
+        var foreignCity = NeighborhoodCatalog.All.First(area => area.City == "Budapest").Id;
+        var ids = new[] { sestakert, foreignCity, "neighborhood:unknown", acsadi, sestakert };
+        if (loadedMemberships)
+            property.NeighborhoodMemberships = ids.Select(id => new PropertyNeighborhood { PropertyId = property.Id, NeighborhoodId = id }).ToList();
+        else property.NeighborhoodIdsJson = JsonSerializer.Serialize(ids);
+        var originalMemberships = property.NeighborhoodIdsJson;
+        var originalHash = property.CreationRequestHash;
+        var originalPoint = property.Position;
+        var publicListing = Json(PublicListings.Property(property, AccountTypes.Private)!).GetProperty("listing");
+        var foreign = Json(Dto.Property(property));
+        var own = Json(Dto.Property(property, own: true));
+        var compactOwn = Json(Dto.Property(property, own: true, includeOwnedLocationDetails: false));
+        foreach (var listing in new[] { foreign, own, compactOwn, publicListing })
+        {
+            Assert.Equal("Acsádi úti hétvégi telep, Sestakert", listing.GetProperty("neighborhood").GetString());
+            Assert.Equal(new[] { acsadi, sestakert }, listing.GetProperty("neighborhoodIds").EnumerateArray().Select(row => row.GetString()));
+            Assert.Equal(publicListing.GetProperty("neighborhoods").GetRawText(), listing.GetProperty("neighborhoods").GetRawText());
+        }
+        Assert.Equal(JsonValueKind.Null, foreign.GetProperty("addressDetails").ValueKind);
+        Assert.Equal(JsonValueKind.Null, compactOwn.GetProperty("addressDetails").ValueKind);
+        Assert.Equal(property.HouseNumber, own.GetProperty("addressDetails").GetProperty("houseNumber").GetString());
+        Assert.Equal(property.Latitude!.Value, own.GetProperty("addressDetails").GetProperty("latitude").GetDouble());
+        Assert.Equal("", foreign.GetProperty("address").GetString());
+        Assert.Equal(property.Address, own.GetProperty("address").GetString());
+        Assert.Equal("Nagyerdő környéke", property.Neighborhood);
+        Assert.Equal(originalMemberships, property.NeighborhoodIdsJson);
+        Assert.Equal(originalHash, property.CreationRequestHash);
+        Assert.Same(originalPoint, property.Position);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("[]")]
+    [InlineData("null")]
+    [InlineData("{broken")]
+    [InlineData("[1]")]
+    [InlineData("[null,\"neighborhood:unknown\"]")]
+    public void MissingOrMalformedMembershipNeverFallsBackToOwnerNeighborhoodText(string? memberships)
+    {
+        var property = Property(); property.Neighborhood = "Nagyerdő környéke";
+        property.NeighborhoodIdsJson = memberships;
+        foreach (var listing in new[] { Json(Dto.Property(property)), Json(Dto.Property(property, own: true)),
+            Json(PublicListings.Property(property, AccountTypes.Private)!).GetProperty("listing") })
+        {
+            Assert.Equal("", listing.GetProperty("neighborhood").GetString());
+            Assert.Empty(listing.GetProperty("neighborhoodIds").EnumerateArray());
+            Assert.Empty(listing.GetProperty("neighborhoods").EnumerateArray());
+        }
+    }
+
+    [Fact]
+    public void NeighborhoodProjectionIsBoundedAndIndependentOfMembershipOrder()
+    {
+        var property = Property();
+        var ids = NeighborhoodCatalog.All.Where(area => area.City == "Debrecen").Select(area => area.Id)
+            .Order(StringComparer.Ordinal).Take(51).ToArray();
+        property.NeighborhoodIdsJson = JsonSerializer.Serialize(ids.Reverse());
+        var reverse = Json(Dto.Property(property));
+        property.NeighborhoodIdsJson = JsonSerializer.Serialize(ids);
+        var forward = Json(PublicListings.Property(property, AccountTypes.Private)!).GetProperty("listing");
+        Assert.Equal(ids.Take(50), forward.GetProperty("neighborhoodIds").EnumerateArray().Select(row => row.GetString()));
+        foreach (var field in new[] { "neighborhood", "neighborhoodIds", "neighborhoods" })
+            Assert.Equal(forward.GetProperty(field).GetRawText(), reverse.GetProperty(field).GetRawText());
+
+        property.NeighborhoodIdsJson = JsonSerializer.Serialize(ids) + new string(' ', 16384);
+        foreach (var listing in new[] { Json(Dto.Property(property)), Json(PublicListings.Property(property, AccountTypes.Private)!).GetProperty("listing") })
+        {
+            Assert.Equal("", listing.GetProperty("neighborhood").GetString());
+            Assert.Empty(listing.GetProperty("neighborhoodIds").EnumerateArray());
+            Assert.Empty(listing.GetProperty("neighborhoods").EnumerateArray());
+        }
+    }
+
     [Fact]
     public void PublicPropertyIncludesAllSafeImagesAndRetainsFalseVersusUnknownAmenities()
     {

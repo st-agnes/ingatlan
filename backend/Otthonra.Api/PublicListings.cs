@@ -84,14 +84,6 @@ public static class PublicListings
         catch (JsonException) { return []; }
     }
 
-    private static NeighborhoodArea[] Areas(Property property, Location location)
-    {
-        if (property.NeighborhoodIdsJson is null || property.NeighborhoodIdsJson.Length > 16384) return [];
-        try { return Dto.Strings(property.NeighborhoodIdsJson).Select(NeighborhoodCatalog.Get).Where(area => area is not null)
-            .Select(area => area!).Where(area => area.City == location.City).DistinctBy(area => area.Id).Take(50).ToArray(); }
-        catch (JsonException) { return []; }
-    }
-
     public static PublicListingDetail? Property(Property property, string? accountType, string? ownerName = null)
     {
         var teaser = PublicLanding.PropertyTeaser(property, accountType, ownerName)?.Teaser;
@@ -101,7 +93,7 @@ public static class PublicListings
         var street = property.HideStreet ? "" : property.Street;
         var houseNumber = property.HideStreet || property.HideHouseNumber ? "" : property.HouseNumber;
         var address = string.Join(" ", new[] { street, houseNumber }.Where(value => value.Length > 0));
-        var areas = Areas(property, location);
+        var areas = Dto.PropertyNeighborhoods(property, location);
         var listing = new {
             title = teaser.Title, type = teaser.Type, ownerFirstName = teaser.OwnerFirstName, ownerAccountType = teaser.OwnerAccountType,
             city = location.City, district = location.District ?? "", locationId = location.Id, location = location.Label,

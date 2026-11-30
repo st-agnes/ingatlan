@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {DEFAULT_BATCH, createDemoCatalog, DEMO_USERS, DEMO_FIXTURES, DEMO_PASSWORD, FEEDBACK_TEST_SCENARIO, DEMO_NEIGHBORHOOD_SCENARIO, DEMO_STREET_SCENARIO, DEMO_PUBLIC_BUDGET_SCENARIO, DEMO_ACTIVITY_SCENARIOS} from '../scripts/gcp/demo-data.mjs';
-import {getLocation, isPropertyLocation} from '../dist/locations.js';
+import {getLocation, isPropertyLocation, locations} from '../dist/locations.js';
 import {normalizePropertyAttributes, normalizeSearchAttributes} from '../dist/attributes.js';
 import {isCompatible} from '../dist/model.js';
 import {canInteract} from '../dist/accounts.js';
@@ -71,16 +71,38 @@ test('every canonical account has a fictional phone usable by the required regis
  }
 });
 
-test('original accounts, active selections and original criteria survive the required fictional address fields',()=>{
+test('original accounts, active selections and original criteria survive the explicit neighborhood and fictional address corrections',()=>{
  const catalog=createDemoCatalog();
  assert.equal(DEMO_PASSWORD,'OtthonraDemo2026!');
  const legacyUsers=catalog.users.filter(user=>oldUsers.includes(user.key)).map(({accountType,...user})=>{assert.equal(accountType,'private');return user;});
  assert.equal(hash(legacyUsers),'6e6e71428372a5f3fca6303b5ad32e6b1308e79b4e439b73c917e12190cf52a8');
  const legacyFixtures=catalog.fixtures.filter(fixture=>oldFixtures.includes(fixture.key)).map(fixture=>{
   const {street,houseNumber,postalCode,hideStreet,hideHouseNumber,...input}=fixture.input;
+  if(fixture.key==='peter-debrecen'){
+   assert.equal(input.neighborhood,'Nagyerdő','The original Debrecen fixture now names its intended canonical quarter');
+   input.neighborhood='Nagyerdő környéke'; // Normalize only this intentional correction for the frozen legacy baseline.
+  }
   return {...fixture,input};
  });
  assert.equal(hash(legacyFixtures),'ab21f1aabe76a260775dca9ee14cf587b318df357751dce8e44ebc0fb346dcca');
+});
+
+test('every named fixture quarter is canonical in its own city, including the corrected Debrecen and Hajdúsámson examples',()=>{
+ for(const batch of [DEFAULT_BATCH,'quarter-trial']){
+  const catalog=createDemoCatalog(batch),suffix=batch===DEFAULT_BATCH?'':`--${batch}`;
+  const named=kind(catalog,'property').filter(fixture=>fixture.input.neighborhood);
+  for(const fixture of named){
+   const matches=locations.filter(location=>location.kind==='neighborhood'&&location.city===fixture.input.city&&location.name===fixture.input.neighborhood);
+   assert.equal(matches.length,1,`${fixture.key}: ${fixture.input.neighborhood} must name one canonical quarter in ${fixture.input.city}`);
+  }
+  const corrected=[['Debrecen','Nagyerdő','neighborhood:30c36d292fe81bc8165c0e41',8],['Hajdúsámson','Sámsonkert','neighborhood:28e667be3700f728415d51f3',9]];
+  for(const [city,name,id,count] of corrected){
+   const fixtures=named.filter(fixture=>fixture.input.city===city&&fixture.input.neighborhood===name);
+   assert.equal(fixtures.length,count,`${city}: preserve the corrected named-quarter inventory`);
+   assert.equal(getLocation(id)?.name,name);assert.equal(getLocation(id)?.city,city);
+  }
+  assert.equal(catalog.fixtures.find(fixture=>fixture.key===`kata-kozvetito${suffix}-debrecen-1`)?.input.neighborhood,'Nagyerdő');
+ }
 });
 
 test('already exhausted original default profiles receive dozens of entirely new compatible counterparties',()=>{

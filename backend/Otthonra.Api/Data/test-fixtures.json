@@ -1,5 +1,5 @@
 {
-  "version": "20261127-test-fixtures-v12",
+  "version": "20261130-test-fixtures-v13",
   "password": "OtthonraDemo2026!",
   "users": [
     {
@@ -267,7 +267,7 @@
       "owner": "peter",
       "kind": "property",
       "input": {
-        "neighborhood": "Nagyerdő környéke",
+        "neighborhood": "Nagyerdő",
         "address": "",
         "description": "Kitalált tesztadat, nem valódi ingatlanhirdetés. A több településre megadott keresési igény kipróbálására szolgáló lakás, amely Anna debreceni keresésének megfelel.",
         "type": "Lakás",
@@ -912,7 +912,7 @@
       "owner": "daniel-kozvetito",
       "kind": "property",
       "input": {
-        "neighborhood": "Nagyerdő környéke",
+        "neighborhood": "Nagyerdő",
         "address": "",
         "description": "Kitalált tesztadat, nem valódi ingatlanhirdetés. A város és környéke csoport, illetve a több településes keresés kipróbálásához készült lakás.",
         "type": "Lakás",
@@ -961,7 +961,7 @@
       "owner": "daniel-kozvetito",
       "kind": "property",
       "input": {
-        "neighborhood": "Kertváros",
+        "neighborhood": "Sámsonkert",
         "address": "",
         "description": "Kitalált tesztadat, nem valódi ingatlanhirdetés. A város és környéke csoport, illetve a több településes keresés kipróbálásához készült lakás.",
         "type": "Lakás",
@@ -1857,7 +1857,7 @@
       "owner": "kata-kozvetito",
       "kind": "property",
       "input": {
-        "neighborhood": "Nagyerdő környéke",
+        "neighborhood": "Nagyerdő",
         "address": "",
         "description": "Kitalált tesztadat, nem valódi ingatlanhirdetés. A város és környéke csoport, illetve a több településes keresés kipróbálásához készült lakás.",
         "type": "Lakás",
@@ -1906,7 +1906,7 @@
       "owner": "kata-kozvetito",
       "kind": "property",
       "input": {
-        "neighborhood": "Kertváros",
+        "neighborhood": "Sámsonkert",
         "address": "",
         "description": "Kitalált tesztadat, nem valódi ingatlanhirdetés. A város és környéke csoport, illetve a több településes keresés kipróbálásához készült lakás.",
         "type": "Lakás",
@@ -2802,7 +2802,7 @@
       "owner": "gabor-kozvetito",
       "kind": "property",
       "input": {
-        "neighborhood": "Nagyerdő környéke",
+        "neighborhood": "Nagyerdő",
         "address": "",
         "description": "Kitalált tesztadat, nem valódi ingatlanhirdetés. A város és környéke csoport, illetve a több településes keresés kipróbálásához készült lakás.",
         "type": "Lakás",
@@ -2851,7 +2851,7 @@
       "owner": "gabor-kozvetito",
       "kind": "property",
       "input": {
-        "neighborhood": "Kertváros",
+        "neighborhood": "Sámsonkert",
         "address": "",
         "description": "Kitalált tesztadat, nem valódi ingatlanhirdetés. A város és környéke csoport, illetve a több településes keresés kipróbálásához készült lakás.",
         "type": "Lakás",
@@ -3797,7 +3797,7 @@
       "owner": "reka",
       "kind": "property",
       "input": {
-        "neighborhood": "Kertváros",
+        "neighborhood": "Sámsonkert",
         "address": "",
         "description": "Kitalált tesztadat, nem valódi ingatlanhirdetés. A város és környéke csoport, illetve a több településes keresés kipróbálásához készült lakás.",
         "type": "Lakás",
@@ -4743,7 +4743,7 @@
       "owner": "bence",
       "kind": "property",
       "input": {
-        "neighborhood": "Kertváros",
+        "neighborhood": "Sámsonkert",
         "address": "",
         "description": "Kitalált tesztadat, nem valódi ingatlanhirdetés. A város és környéke csoport, illetve a több településes keresés kipróbálásához készült lakás.",
         "type": "Lakás",
@@ -5639,7 +5639,7 @@
       "owner": "julia",
       "kind": "property",
       "input": {
-        "neighborhood": "Nagyerdő környéke",
+        "neighborhood": "Nagyerdő",
         "address": "",
         "description": "Kitalált tesztadat, nem valódi ingatlanhirdetés. A város és környéke csoport, illetve a több településes keresés kipróbálásához készült lakás.",
         "type": "Lakás",
@@ -5688,7 +5688,7 @@
       "owner": "julia",
       "kind": "property",
       "input": {
-        "neighborhood": "Kertváros",
+        "neighborhood": "Sámsonkert",
         "address": "",
         "description": "Kitalált tesztadat, nem valódi ingatlanhirdetés. A város és környéke csoport, illetve a több településes keresés kipróbálásához készült lakás.",
         "type": "Lakás",
@@ -6584,7 +6584,7 @@
       "owner": "marton",
       "kind": "property",
       "input": {
-        "neighborhood": "Nagyerdő környéke",
+        "neighborhood": "Nagyerdő",
         "address": "",
         "description": "Kitalált tesztadat, nem valódi ingatlanhirdetés. A város és környéke csoport, illetve a több településes keresés kipróbálásához készült lakás.",
         "type": "Lakás",
@@ -6633,7 +6633,7 @@
       "owner": "marton",
       "kind": "property",
       "input": {
-        "neighborhood": "Kertváros",
+        "neighborhood": "Sámsonkert",
         "address": "",
         "description": "Kitalált tesztadat, nem valódi ingatlanhirdetés. A város és környéke csoport, illetve a több településes keresés kipróbálásához készült lakás.",
         "type": "Lakás",
@@ -7529,7 +7529,7 @@
       "owner": "lilla",
       "kind": "property",
       "input": {
-        "neighborhood": "Nagyerdő környéke",
+        "neighborhood": "Nagyerdő",
         "address": "",
         "description": "Kitalált tesztadat, nem valódi ingatlanhirdetés. A város és környéke csoport, illetve a több településes keresés kipróbálásához készült lakás.",
         "type": "Lakás",
@@ -7578,7 +7578,7 @@
       "owner": "lilla",
       "kind": "property",
       "input": {
-        "neighborhood": "Kertváros",
+        "neighborhood": "Sámsonkert",
         "address": "",
         "description": "Kitalált tesztadat, nem valódi ingatlanhirdetés. A város és környéke csoport, illetve a több településes keresés kipróbálásához készült lakás.",
         "type": "Lakás",
@@ -8474,7 +8474,7 @@
       "owner": "balazs",
       "kind": "property",
       "input": {
-        "neighborhood": "Nagyerdő környéke",
+        "neighborhood": "Nagyerdő",
         "address": "",
         "description": "Kitalált tesztadat, nem valódi ingatlanhirdetés. A város és környéke csoport, illetve a több településes keresés kipróbálásához készült lakás.",
         "type": "Lakás",
@@ -8523,7 +8523,7 @@
       "owner": "balazs",
       "kind": "property",
       "input": {
-        "neighborhood": "Kertváros",
+        "neighborhood": "Sámsonkert",
         "address": "",
         "description": "Kitalált tesztadat, nem valódi ingatlanhirdetés. A város és környéke csoport, illetve a több településes keresés kipróbálásához készült lakás.",
         "type": "Lakás",

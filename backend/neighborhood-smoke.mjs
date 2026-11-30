@@ -43,6 +43,7 @@ function membershipMarker() {
   assert.equal(row[0],neighborhoodDataset.sourceSha256);assert.ok(row[1]);return row;
 }
 function propertyLinks(property) {
+  canonicalNeighborhoods(property);
   assert.match(property.id,/^[a-f0-9-]{36}$/);
   const actual=sql(`SELECT NeighborhoodId FROM PropertyNeighborhoods WHERE PropertyId='${property.id}' ORDER BY NeighborhoodId`);
   assert.deepEqual(actual ? actual.split('\n') : [],[...property.neighborhoodIds].sort(), 'Indexed links must match the point-derived saved membership');
@@ -50,11 +51,17 @@ function propertyLinks(property) {
   assert.ok(Math.abs(longitude-property.addressDetails.longitude)<1e-10,'EF point roundtrip must preserve longitude as X');
   assert.ok(Math.abs(latitude-property.addressDetails.latitude)<1e-10,'EF point roundtrip must preserve latitude as Y');
 }
+function canonicalNeighborhoods(property) {
+  assert.deepEqual(property.neighborhoodIds,property.neighborhoods.map(area=>area.id));
+  assert.equal(property.neighborhood,property.neighborhoods.map(area=>area.name).join(', '),'Every API property label must describe its canonical memberships');
+  assert.ok(property.neighborhoods.every(area=>area.city===property.city),'Foreign-city memberships cannot become display labels');
+}
 function geocodeSignature(id) {
   assert.match(id,/^[a-f0-9-]{36}$/);
   return sql(`SELECT SHA2(CONCAT_WS('|',Street,HouseNumber,PostalCode,HEX(ST_AsWKB(Position)),GeocodedAt,GeocodingProvider,GeocodingPlaceId,GeocodingQuality,GeocodingAddressKey),256) FROM Properties WHERE Id='${id}'`);
 }
 function privateCard(card) {
+  canonicalNeighborhoods(card.property);
   assert.equal(card.property.address,''); assert.equal(card.property.addressDetails ?? null,null);
   const serialized=JSON.stringify(card.property);
   for(const key of ['latitude','longitude','position','coordinates','postalCode','geocodingAddressKey','geocodingPlaceId']) {
@@ -183,6 +190,18 @@ if(mode==='--stale') {
   assert.ok(Number.isFinite(venkert.addressDetails.latitude)); assert.ok(Number.isFinite(venkert.addressDetails.longitude));
   assert.equal(venkert.addressDetails.street,'OTTHONRA TEST'); assert.equal(venkert.addressDetails.houseNumber,'1');
   for(const property of [venkert,sestakert,town,outside])propertyLinks(property);
+  // Reproduce legacy fixture text disagreeing with its saved point. Reads must
+  // use loaded polygon memberships without rewriting the row or its receipt.
+  sql(`UPDATE Properties SET Neighborhood='Nagyerdő környéke' WHERE Id='${venkert.id}'`);
+  const owned=(await api('/properties',{token:seller})).find(property=>property.id===venkert.id);
+  const published=(await api('/public/listings/property/'+venkert.publicListingKey)).listing;
+  for(const property of [owned,published]){
+    assert.ok(property);canonicalNeighborhoods(property);
+    assert.equal(property.neighborhood,venkert.neighborhood);
+    assert.ok(property.neighborhoodIds.includes(scenario.venkertId));
+  }
+  assert.equal(sql(`SELECT Neighborhood FROM Properties WHERE Id='${venkert.id}'`),'Nagyerdő környéke','Projection reads must not modify saved source text');
+  assert.equal(sql(`SELECT CreationRequestHash FROM Properties WHERE Id='${venkert.id}'`),receiptHash,'Projection reads must preserve the immutable creation receipt');
   await api('/properties/'+venkert.id,{token:outsider,method:'PUT',body:{...propertyBody,houseNumber:'2'},status:404});
   await api('/properties/'+venkert.id,{token:outsider,method:'DELETE',status:404});
   const searchBody={title:'Vénkert vagy Sestakert',city:'Debrecen',locationIds:[scenario.venkertId,scenario.sestakertId],type:'Lakás',maxPrice:70000000,minArea:50,minRooms:2,balcony:false,elevator:false};

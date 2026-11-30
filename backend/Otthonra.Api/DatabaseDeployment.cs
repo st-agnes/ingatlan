@@ -44,7 +44,7 @@ public static class DatabaseDeployment
     public const string ProtocolVersion = "20261129-deployment-initialization-v2-single-source-locations";
     public const string ReceiptTable = "__OtthonraDeploymentInitializations";
     // Packaging tests keep this tiny serving contract aligned with the embedded fixture header.
-    public const string ExpectedTestDataVersion = "20261127-test-fixtures-v12";
+    public const string ExpectedTestDataVersion = "20261130-test-fixtures-v13";
     private const int ReadTimeoutSeconds = 5;
 
     public static string ContractHashFor(string deploymentName, bool seedTestFixtures, bool seedDemo) =>
