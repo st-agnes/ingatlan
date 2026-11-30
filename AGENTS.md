@@ -309,3 +309,12 @@ The real-browser regressions in `tests/browser.test.mjs`, `tests/attributes-brow
 - Public listing context belongs below the complete listing, with own-profile management beside shared discovery comparison markup. Package matching-presentation.js in Hosting. Opposite-profile differences retain the existing private/public budget perspective and grouped floor wording.
 - Seller street and number controls appear only after choosing a canonical town/ward. A confirmed location change clears the old street identity; a committed street has a compact edit control like the town. Keep manual street text, privacy checkbox dependencies, drafts and async autocomplete fences.
 - Account-type icons precede names. Explanation popovers use the browser top layer and bounded placement so clipped cards cannot cut them off; support mouse hover, touch/click, keyboard focus, outside and Escape dismissal.
+
+
+## Shared active profile and own-listing preview (2026-11-30)
+
+- Every authenticated workspace page has one prominently framed active-profile control in the shared topbar, with an accessible profile switch and credit access. Do not repeat per-page active strips in discovery, incoming interests or matches. Header switches preserve the current page; explicit own-profile activation cards still lead to discovery.
+- Same-page header activation preserves unsaved settings and message text and existing form/button nodes. Patch the header from authoritative new state on preserved reads, and cancel older in-flight reads so late data cannot restore an obsolete active profile.
+- Public details with canonical context.unavailableReason=own_listing show only the yellow “Ez a saját hirdetésed.” notice in place of profile/relevance, creation, clone and decision controls. Own-listing status overrides conflicting context fields; never infer ownership from public names.
+- Landing search/property cards share equal, compact dimensions and CTA baselines on desktop/tablet/mobile. Advertisement titles are visibly linked, escaped anchors; avoid a second keyboard stop for the existing whole-card overlay. Preserve demand-first counts, privacy, illustrations and attribution.
+- Registration omits the redundant Tedd közzé introduction while preserving login copy, draft promises and required private-phone behavior. The privacy lock is larger and visually emphasized.

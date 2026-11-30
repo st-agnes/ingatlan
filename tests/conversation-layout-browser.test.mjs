@@ -10,6 +10,28 @@ const {chromium}=await import(playwrightUrl);
 const origin=new URL(process.argv[2]||'http://127.0.0.1:3000').origin;
 const screenshots=resolve('.local/browser-tests/screenshots');
 const viewports=[{name:'desktop',width:1280,height:900,touch:false},{name:'tablet',width:800,height:1100,touch:true},{name:'mobile',width:390,height:844,touch:true}];
+async function verifyWorkspaceProfileHeader(page,viewport,interact){
+ const pages=['discover','properties','searches','incoming','matches','messages','credits','settings','notifications','insights'];
+ for(const name of pages){
+  await page.goto(origin+'/#'+name,{waitUntil:'domcontentloaded'});const profile=page.locator('.topbar>#workspace-active-profile');await profile.waitFor();
+  assert.equal(await page.locator('#workspace-active-profile').count(),1,`One shared active profile on ${name}`);assert.equal(await page.locator('.content .active-strip').count(),0,'The content does not repeat the active-profile control');
+  assert.equal(await profile.locator('.workspace-profile-title').isVisible(),true);assert.equal(await profile.locator('[data-action="activate"]').isVisible(),true);assert.equal(await page.locator('.topbar [data-page="credits"]').isVisible(),true);
+  const bounds=await profile.evaluate(element=>{const box=element.getBoundingClientRect(),title=element.querySelector('.workspace-profile-title').getBoundingClientRect(),button=element.querySelector('[data-action="activate"]').getBoundingClientRect();return{left:box.left,right:box.right,width:box.width,titleLeft:title.left,titleRight:title.right,buttonRight:button.right,viewport:innerWidth,border:getComputedStyle(element).borderTopWidth};});
+  assert.ok(bounds.width>200&&bounds.left>=0&&bounds.right<=bounds.viewport+1,'The framed active profile fits the workspace viewport');assert.ok(bounds.titleLeft>=bounds.left&&bounds.titleRight<=bounds.right&&bounds.buttonRight<=bounds.right+1);assert.ok(parseFloat(bounds.border)>=2,'The active profile has a visible frame');
+ }
+ await interact(page.locator('#workspace-active-profile [data-action="activate"]'));await page.locator('.modal .activate-option').first().waitFor();
+ await interact(page.locator('.modal [data-action="activate-one"][data-kind="property"][data-id="own-p1"]'));await page.locator('.modal').waitFor({state:'detached'});
+ assert.equal(new URL(page.url()).hash,'#insights','Switching the common header preserves the current workspace page');assert.equal(await page.locator('#workspace-active-profile').getAttribute('data-active-kind'),'property');
+ await interact(page.locator('#workspace-active-profile [data-action="activate"]'));await interact(page.locator('.modal [data-action="activate-one"][data-kind="search"][data-id="own-s1"]'));await page.locator('.modal').waitFor({state:'detached'});
+ assert.equal(new URL(page.url()).hash,'#insights');assert.equal(await page.locator('#workspace-active-profile').getAttribute('data-active-id'),'own-s1');
+ await page.goto(origin+'/#settings',{waitUntil:'domcontentloaded'});await page.locator('#profile-form').waitFor();
+ const settingsForm=await page.locator('#profile-form').elementHandle(),settingsSwitch=await page.locator('#workspace-profile-switch').elementHandle();
+ await page.locator('#f-name').fill('Még nem mentett profilnév');await interact(page.locator('#workspace-profile-switch'));await interact(page.locator('.modal [data-action="activate-one"][data-kind="property"][data-id="own-p1"]'));await page.locator('.modal').waitFor({state:'detached'});
+ await page.locator('#workspace-active-profile[data-active-kind="property"]').waitFor();assert.equal(new URL(page.url()).hash,'#settings');assert.equal(await settingsForm.evaluate(element=>element.isConnected),true,'Switching the profile retains the unsaved settings form');assert.equal(await settingsSwitch.evaluate(element=>element.isConnected),true,'The header switch remains the same interactive node');assert.equal(await page.locator('#f-name').inputValue(),'Még nem mentett profilnév');
+ await page.goto(origin+'/#messages',{waitUntil:'domcontentloaded'});await page.locator('#chat-form').waitFor();const chatForm=await page.locator('#chat-form').elementHandle();
+ await page.locator('#chat-form input').fill('Még el nem küldött saját üzenet');await interact(page.locator('#workspace-profile-switch'));await interact(page.locator('.modal [data-action="activate-one"][data-kind="search"][data-id="own-s1"]'));await page.locator('.modal').waitFor({state:'detached'});
+ await page.locator('#workspace-active-profile[data-active-kind="search"]').waitFor();assert.equal(new URL(page.url()).hash,'#messages');assert.equal(await chatForm.evaluate(element=>element.isConnected),true,'Switching the global profile retains the active conversation composer');assert.equal(await page.locator('#chat-form input').inputValue(),'Még el nem küldött saját üzenet');
+}
 const browser=await chromium.launch({headless:true});
 try{
  for(const viewport of viewports){
@@ -18,6 +40,7 @@ try{
   const page=await context.newPage(),errors=[];page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(10000);
   const interact=locator=>viewport.touch?locator.tap():locator.click();
   try{
+   await verifyWorkspaceProfileHeader(page,viewport,interact);
    await page.goto(origin+'/#messages',{waitUntil:'domcontentloaded'});await page.locator('.messages-layout>.chat').waitFor();
    const expected=await page.evaluate(async()=>{
     const {createModel,STORAGE_KEY}=await import('/model.js');let raw;
@@ -47,7 +70,7 @@ try{
    await interact(page.locator('.chat-header [data-action="contact"]'));assert.equal(await page.locator('.modal .matched-listing-link').getAttribute('href'),`#listing/search/${seller.key}`);assert.equal(await page.locator('.modal [data-action="open-chat"][data-id="seller-chat"]').count(),1);await interact(page.locator('.modal-close'));
    await page.goto(origin+'/#matches',{waitUntil:'domcontentloaded'});await page.locator('.match-card').first().waitFor();
    for(const row of expected){const anchor=page.locator(`.match-card .matched-listing-link[href="#listing/${row.kind}/${row.key}"]`);assert.equal(await anchor.count(),row.ownKind==='search'&&row.ownId==='own-s1'?1:0);if(await anchor.count())assert.match(await anchor.evaluate(element=>getComputedStyle(element).textDecorationLine),/underline/);}
-   await page.evaluate(async()=>{(await import('/model.js')).model.activate('property','own-p1');});await page.reload({waitUntil:'domcontentloaded'});await page.locator('.matches-active').waitFor();assert.equal(await page.locator('.match-card').count(),1);assert.equal(await page.locator('.match-card .matched-listing-link').getAttribute('href'),`#listing/search/${seller.key}`);
+   await page.evaluate(async()=>{(await import('/model.js')).model.activate('property','own-p1');});await page.reload({waitUntil:'domcontentloaded'});await page.locator('#workspace-active-profile[data-active-kind="property"]').waitFor();assert.equal(await page.locator('.match-card').count(),1);assert.equal(await page.locator('.match-card .matched-listing-link').getAttribute('href'),`#listing/search/${seller.key}`);
    await page.goto(origin+'/#messages',{waitUntil:'domcontentloaded'});await page.locator('.messages-layout').waitFor();assert.equal(await page.locator('.conversation-row').count(),expected.length,'All profile conversations stay available');
    await page.evaluate(async()=>{(await import('/model.js')).model.activate('search','own-s1');});
    // A new reciprocal decision exercises the actual confirmation dialog.
