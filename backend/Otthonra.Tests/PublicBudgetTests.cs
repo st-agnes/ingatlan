@@ -107,7 +107,7 @@ public sealed class PublicBudgetTests
     public void SellerCandidateSqlResolvesPublicBudgetInsideTheLeanExistingProjection()
     {
         using var db = new AppDb(new DbContextOptionsBuilder<AppDb>().UseMySql(
-            "Server=localhost;Database=query_only;User=test;Password=test", new MySqlServerVersion(new Version(8, 0, 36))).Options);
+            "Server=localhost;Database=query_only;User=test;Password=test", new MySqlServerVersion(new Version(8, 4, 0))).Options);
         var sql = RecommendationFeed.CandidateQuerySql(db, new User { Id = Guid.NewGuid(), ActiveKind = "property" }, property: Home());
         Assert.Contains("COALESCE", sql); Assert.Contains("`PublicMaxPrice`", sql);
         Assert.Contains("SearchLocations", sql); Assert.DoesNotContain("`Description`", sql);

@@ -5,6 +5,11 @@ on:
     branches: [main, codex/google-cloud-test]
   pull_request:
   workflow_dispatch:
+    inputs:
+      full_suite:
+        description: Run every test group regardless of changed paths
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -27,6 +32,9 @@ jobs:
       checkout_sha: ${{ steps.plan.outputs.checkout_sha }}
       workflow_blob_sha: ${{ steps.plan.outputs.workflow_blob_sha }}
       artifact_name: ${{ steps.plan.outputs.artifact_name }}
+      selection: ${{ steps.plan.outputs.selection }}
+      selected_jobs: ${{ steps.plan.outputs.selected_jobs }}
+      browser_groups: ${{ steps.plan.outputs.browser_groups }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,13 +45,18 @@ jobs:
           sparse-checkout: |
             /.github/workflows/ci.yml
             /scripts/ci/reuse-validation.mjs
+            /scripts/ci/select-tests.mjs
+            /scripts/ci/change-scope.mjs
       - uses: actions/github-script@v7
         id: plan
         with:
           script: |
-            const {readCheckoutIdentity, findReusableValidation, receiptArtifactName} = await import(`${process.env.GITHUB_WORKSPACE}/scripts/ci/reuse-validation.mjs`);
+            const {readCheckoutIdentity, findReusableValidation, receiptArtifactName, normalizeSelection} = await import(`${process.env.GITHUB_WORKSPACE}/scripts/ci/reuse-validation.mjs`);
+            const {planTestSelection} = await import(`${process.env.GITHUB_WORKSPACE}/scripts/ci/change-scope.mjs`);
             const identity = readCheckoutIdentity();
-            const result = await findReusableValidation({github, context, ...identity, runAttempt: Number(process.env.GITHUB_RUN_ATTEMPT)});
+            const planned = await planTestSelection({github, context, identity});
+            const selection = normalizeSelection(planned.selection);
+            const result = await findReusableValidation({github, context, ...identity, selection, runAttempt: Number(process.env.GITHUB_RUN_ATTEMPT)});
             core.setOutput('reuse', String(result.reuse));
             core.setOutput('source_run_id', result.sourceRunId ?? '');
             core.setOutput('source_attempt', result.sourceAttempt ?? '');
@@ -51,11 +64,16 @@ jobs:
             core.setOutput('checkout_sha', identity.checkoutSha);
             core.setOutput('workflow_blob_sha', identity.workflowBlobSha);
             core.setOutput('artifact_name', receiptArtifactName(identity.tree));
-            core.info(result.reuse ? `Reusing verified full validation run ${result.sourceRunId}, attempt ${result.sourceAttempt}.` : `Full validation required: ${result.reason}`);
+            core.setOutput('selection', JSON.stringify(selection));
+            core.setOutput('selected_jobs', JSON.stringify(selection.jobs));
+            core.setOutput('browser_groups', JSON.stringify(selection.browserGroups.length ? selection.browserGroups : ['map']));
+            core.info(`Test selection (${selection.mode}): ${planned.reason}. Jobs: ${selection.jobs.join(', ')}. Browser groups: ${selection.browserGroups.join(', ') || 'none'}.`);
+            core.info(result.reuse ? `Reusing verified validation run ${result.sourceRunId}, attempt ${result.sourceAttempt}.` : `Fresh validation: ${result.reason}`);
+            if (core.summary) await core.summary.addHeading('CI test plan').addRaw(`${planned.reason}\n\nMode: ${selection.mode}\n\nJobs: ${selection.jobs.join(', ')}\n\nBrowser groups: ${selection.browserGroups.join(', ') || 'none'}\n\n${result.reason}\n`).write();
 
   static-checks:
     needs: plan
-    if: needs.plan.outputs.reuse != 'true'
+    if: needs.plan.outputs.reuse != 'true' && contains(fromJSON(needs.plan.outputs.selected_jobs || '[]'), 'static-checks')
     name: Static checks
     runs-on: ubuntu-24.04
     timeout-minutes: 8
@@ -129,6 +147,8 @@ jobs:
           node tests/ci-workflow.test.mjs
           node tests/ci-checkout.test.mjs
           node tests/ci-reuse-validation.test.mjs
+          node tests/ci-test-selection.test.mjs
+          node tests/ci-change-scope.test.mjs
       - name: Check Cloud Shell script syntax
         run: |
           bash -n scripts/gcp/bootstrap-dev.sh
@@ -139,7 +159,7 @@ jobs:
 
   container-package:
     needs: plan
-    if: needs.plan.outputs.reuse != 'true'
+    if: needs.plan.outputs.reuse != 'true' && contains(fromJSON(needs.plan.outputs.selected_jobs || '[]'), 'container-package')
     name: Container packaging
     runs-on: ubuntu-24.04
     timeout-minutes: 8
@@ -189,15 +209,15 @@ jobs:
 
   browser-tests:
     needs: plan
-    if: needs.plan.outputs.reuse != 'true'
+    if: needs.plan.outputs.reuse != 'true' && contains(fromJSON(needs.plan.outputs.selected_jobs || '[]'), 'browser-tests')
     name: Browser regression (${{ matrix.group }})
     runs-on: ubuntu-24.04
     # Real map pan/zoom checks need headroom on software-rendered runners.
-    timeout-minutes: ${{ matrix.group == 'locations' && 10 || 8 }}
+    timeout-minutes: 8
     strategy:
       fail-fast: false
       matrix:
-        group: [locations, workspace, onboarding]
+        group: ${{ fromJSON(needs.plan.outputs.browser_groups || '["map"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -258,6 +278,13 @@ jobs:
           script: |
             const needs = JSON.parse(process.env.CI_BROWSER_RESULTS);
             if (needs.plan?.result !== 'success') throw new Error('The browser validation plan did not succeed.');
+            const selection = JSON.parse(needs.plan.outputs.selection);
+            const groups = ['map', 'locations', 'workspace', 'onboarding'];
+            if (!Array.isArray(selection.jobs) || !Array.isArray(selection.browserGroups)
+              || JSON.stringify(selection.browserGroups) !== JSON.stringify(groups.filter(group => selection.browserGroups.includes(group)))
+              || selection.jobs.includes('browser-tests') !== (selection.browserGroups.length > 0)) {
+              throw new Error('The browser test selection is invalid.');
+            }
             if (needs.plan.outputs.reuse === 'true') {
               if (context.eventName !== 'push' || context.ref !== 'refs/heads/main'
                 || !/^[1-9][0-9]*$/.test(needs.plan.outputs.source_run_id ?? '')
@@ -266,14 +293,15 @@ jobs:
                 || needs['browser-tests']?.result !== 'skipped') {
                 throw new Error('The reused browser validation is not bound to a verified main-branch plan.');
               }
-              core.info('Browser validation is covered by the verified identical-tree full run.');
-            } else if (needs['browser-tests']?.result !== 'success') {
-              throw new Error('Every browser regression group must pass.');
+              core.info('Browser validation is covered by the verified identical-tree run.');
+            } else {
+              const expected = selection.browserGroups.length ? 'success' : 'skipped';
+              if (needs['browser-tests']?.result !== expected) throw new Error('Every selected browser regression group must pass; only unselected groups may be skipped.');
             }
 
   postal-street-integration:
     needs: plan
-    if: needs.plan.outputs.reuse != 'true'
+    if: needs.plan.outputs.reuse != 'true' && contains(fromJSON(needs.plan.outputs.selected_jobs || '[]'), 'postal-street-integration')
     name: Postal street MySQL integration
     runs-on: ubuntu-24.04
     timeout-minutes: 8
@@ -358,7 +386,7 @@ jobs:
 
   onboarding-integration:
     needs: plan
-    if: needs.plan.outputs.reuse != 'true'
+    if: needs.plan.outputs.reuse != 'true' && contains(fromJSON(needs.plan.outputs.selected_jobs || '[]'), 'onboarding-integration')
     name: Anonymous onboarding browser and MySQL integration
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -449,14 +477,14 @@ jobs:
 
   build-and-test:
     needs: plan
-    if: needs.plan.outputs.reuse != 'true'
+    if: needs.plan.outputs.reuse != 'true' && contains(fromJSON(needs.plan.outputs.selected_jobs || '[]'), 'build-and-test')
     name: Build and test (MySQL ${{ matrix.mysql }})
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        mysql: ["8.0", "8.4"]
+        mysql: ["8.4"]
     services:
       mysql:
         image: mysql:${{ matrix.mysql }}
@@ -695,14 +723,14 @@ jobs:
 
   seed-importer:
     needs: plan
-    if: needs.plan.outputs.reuse != 'true'
+    if: needs.plan.outputs.reuse != 'true' && contains(fromJSON(needs.plan.outputs.selected_jobs || '[]'), 'seed-importer')
     name: Test data importer (MySQL ${{ matrix.mysql }})
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     strategy:
       fail-fast: false
       matrix:
-        mysql: ["8.0", "8.4"]
+        mysql: ["8.4"]
     services:
       mysql:
         image: mysql:${{ matrix.mysql }}
@@ -777,6 +805,8 @@ jobs:
           sparse-checkout: |
             /.github/workflows/ci.yml
             /scripts/ci/reuse-validation.mjs
+            /scripts/ci/select-tests.mjs
+            /scripts/ci/change-scope.mjs
       - uses: actions/github-script@v7
         id: validation
         env:
@@ -784,7 +814,7 @@ jobs:
         with:
           script: |
             const {mkdir, writeFile} = await import('node:fs/promises');
-            const {readCheckoutIdentity, validateReusedPlan, makeValidationReceipt} = await import(`${process.env.GITHUB_WORKSPACE}/scripts/ci/reuse-validation.mjs`);
+            const {readCheckoutIdentity, validateReusedPlan, validateReusedJobResults, makeValidationReceipt} = await import(`${process.env.GITHUB_WORKSPACE}/scripts/ci/reuse-validation.mjs`);
             const needs = JSON.parse(process.env.CI_JOB_RESULTS);
             if (needs.plan?.result !== 'success') throw new Error('The CI validation plan did not succeed.');
             const identity = readCheckoutIdentity();
@@ -792,18 +822,21 @@ jobs:
               if (needs.plan.outputs[output] !== identity[key]) throw new Error('The CI checkout identity changed after planning.');
             }
             if (needs.plan.outputs.reuse === 'true') {
+              validateReusedJobResults(needs);
               validateReusedPlan({context, identity, plan: needs.plan});
-              core.info(`CI validated by verified full run ${needs.plan.outputs.source_run_id} for the identical Git tree.`);
+              core.info(`CI validated by verified run ${needs.plan.outputs.source_run_id} for the identical Git tree and required test coverage.`);
               core.setOutput('full_validation', 'false');
+              core.setOutput('receipt_ready', 'false');
             } else {
               const receipt = makeValidationReceipt({context, ...identity, runAttempt: Number(process.env.GITHUB_RUN_ATTEMPT), needs});
               await mkdir('.local/ci', {recursive: true});
               await writeFile('.local/ci/receipt.json', JSON.stringify(receipt) + '\n');
-              core.setOutput('full_validation', 'true');
-              core.info('Every required CI job passed. Full-tree validation receipt prepared.');
+              core.setOutput('full_validation', String(receipt.mode === 'full'));
+              core.setOutput('receipt_ready', 'true');
+              core.info(`Every selected CI job passed. ${receipt.mode} validation receipt prepared.`);
             }
       - uses: actions/upload-artifact@v4
-        if: steps.validation.outputs.full_validation == 'true'
+        if: steps.validation.outputs.receipt_ready == 'true'
         with:
           name: ${{ needs.plan.outputs.artifact_name }}
           path: .local/ci/receipt.json

@@ -93,7 +93,7 @@ public static class DatabaseDeployment
                 }
             }
 
-            var options = new DbContextOptionsBuilder<AppDb>().UseMySql(connectionString, new MySqlServerVersion(new Version(8, 0, 36))).Options;
+            var options = new DbContextOptionsBuilder<AppDb>().UseMySql(connectionString, new MySqlServerVersion(new Version(8, 4, 0))).Options;
             await using (var db = new AppDb(options))
             {
                 await db.Database.EnsureCreatedAsync(cancellationToken);

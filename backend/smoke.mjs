@@ -12,7 +12,7 @@ async function call(path, {token,method='GET',body,status=200}={}) {
   assert.equal(response.status,status,`${method} ${path}: ${JSON.stringify(value)}`);return value;
 }
 async function account(name){return await call('/auth/register',{method:'POST',body:{name,email:`${name}-${run}@example.test`,password:'SmokePassword2026!',phone:'+36 30 555 9999'}})}
-// Exercise these once in the initial Development phase on each MySQL version.
+// Exercise these once in the initial Development phase on MySQL 8.4.
 // The later TEST repeat shares its auth window with six hosted-browser actions.
 // Keep all validation cases without repeating them into that ten-request window.
 if((await call('/health')).deployment==='development'){

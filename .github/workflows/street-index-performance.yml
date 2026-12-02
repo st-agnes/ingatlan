@@ -5,12 +5,36 @@ on:
   push:
     branches: [codex/google-cloud-test]
     paths:
-      - 'backend/**'
+      - 'backend/Otthonra.Api/StreetCatalog.cs'
+      - 'backend/Otthonra.Api/Otthonra.Api.csproj'
+      - 'backend/Otthonra.StreetIndex/**'
+      - 'backend/Otthonra.StreetIndexBenchmarks/**'
+      - 'dist/data/streets.json.gz'
+      - 'dist/data/settlements.json'
+      - 'data/streets/**'
+      - 'global.json'
+      - '**/Directory.Build.*'
+      - '**/Directory.Packages.props'
+      - '**/NuGet.Config'
+      - '**/packages.lock.json'
+      - 'tests/street-index-performance.test.mjs'
       - 'scripts/benchmarks/**'
       - '.github/workflows/street-index-performance.yml'
   pull_request:
     paths:
-      - 'backend/**'
+      - 'backend/Otthonra.Api/StreetCatalog.cs'
+      - 'backend/Otthonra.Api/Otthonra.Api.csproj'
+      - 'backend/Otthonra.StreetIndex/**'
+      - 'backend/Otthonra.StreetIndexBenchmarks/**'
+      - 'dist/data/streets.json.gz'
+      - 'dist/data/settlements.json'
+      - 'data/streets/**'
+      - 'global.json'
+      - '**/Directory.Build.*'
+      - '**/Directory.Packages.props'
+      - '**/NuGet.Config'
+      - '**/packages.lock.json'
+      - 'tests/street-index-performance.test.mjs'
       - 'scripts/benchmarks/**'
       - '.github/workflows/street-index-performance.yml'
 

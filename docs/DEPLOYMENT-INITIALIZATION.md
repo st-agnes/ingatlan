@@ -43,7 +43,7 @@ A Job tárolt konfigurációja nem tart fenn folyamatosan futó példányt. A v�
 
 ## Fejlesztés és ellenőrzés
 
-A helyi fejlesztői környezet meglévő automatikus inicializálása megmarad. A telepítési módot külön teszteljük: konfiguráció- és verzióhibák, sikertelen előkészítés, párhuzamos futások, ismétlés, régi telepítések, valamint csak SELECT-joggal induló API is szerepel a MySQL 8.0/8.4 ellenőrzéseiben. A Google Cloud saját jogosultságait és hálózati útvonalát a tényleges tesztdeploy ellenőrzi.
+A helyi fejlesztői környezet meglévő automatikus inicializálása megmarad. A telepítési módot külön teszteljük: konfiguráció- és verzióhibák, sikertelen előkészítés, párhuzamos futások, ismétlés, régi telepítések, valamint csak SELECT-joggal induló API is szerepel a MySQL 8.4 ellenőrzéseiben. A Google Cloud saját jogosultságait és hálózati útvonalát a tényleges tesztdeploy ellenőrzi.
 
 Az indulás várhatóan rövidebb lesz, de az új teljes Cloud Run-időt külön mérésből kell megállapítani.
 

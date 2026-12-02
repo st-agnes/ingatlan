@@ -1,5 +1,5 @@
 {
-  "name": "Ingatlan · .NET 8 és MySQL 8",
+  "name": "Ingatlan · .NET 8 és MySQL 8.4",
   "dockerComposeFile": "compose.yml",
   "service": "development",
   "workspaceFolder": "/workspaces/ingatlan",

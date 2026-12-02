@@ -9,6 +9,21 @@ import {fileURLToPath} from 'node:url';
 import {developmentConfig} from '../scripts/development-config.mjs';
 
 const project=fileURLToPath(new URL('../',import.meta.url));
+test('local containers, API initialization and Cloud SQL target MySQL 8.4',async()=>{
+ const read=path=>readFile(join(project,path),'utf8');
+ for(const path of ['docker-compose.yml','.devcontainer/compose.yml']){
+  const compose=await read(path);
+  assert.match(compose,/^    image: mysql:8\.4\s*$/m,path);
+  assert.doesNotMatch(compose,/mysql:8\.0\b/,path);
+ }
+ for(const path of ['backend/Otthonra.Api/Program.cs','backend/Otthonra.Api/DatabaseDeployment.cs']){
+  const versions=[...(await read(path)).matchAll(/new MySqlServerVersion\(new Version\((\d+), (\d+), (\d+)\)\)/g)];
+  assert.equal(versions.length,1,path);
+  assert.deepEqual(versions[0].slice(1),['8','4','0'],path);
+ }
+ assert.match(await read('scripts/gcp/bootstrap-dev.sh'),/--database-version=MYSQL_8_4\b/);
+ assert.match(await read('scripts/gcp/bootstrap-dev.py'),/databaseVersion.*!= "MYSQL_8_4"/);
+});
 const source=(await readFile(join(project,'scripts/serve-web.mjs'),'utf8'))
  .replace(/^import .*;\n/gm,'')
  .replace("const root=fileURLToPath(new URL('../dist/',import.meta.url));",'const root=TEST_ROOT;');

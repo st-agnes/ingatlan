@@ -77,7 +77,7 @@ Első telepítés, várható költség, Google-hitelesítés és későbbi GitHu
 
 ## Fejlesztőkörnyezet a felhőben
 
-A tároló tartalmazza a fejlesztéshez szükséges .NET 8 SDK, Node.js 22 és MySQL 8 környezet konfigurációját a `.devcontainer/` alatt. Devcontainer-kompatibilis felhős környezetben (például GitHub Codespaces) a környezet automatikusan telepít, fordít és indít. A webes felület a továbbított **3000-es porton** érhető el, az API ugyanazon a címen, az `/api` útvonal alatt működik. Telefonon sem kell a távoli API localhost-címét kézzel megadni.
+A tároló tartalmazza a fejlesztéshez szükséges .NET 8 SDK, Node.js 22 és MySQL 8.4 környezet konfigurációját a `.devcontainer/` alatt. Devcontainer-kompatibilis felhős környezetben (például GitHub Codespaces) a környezet automatikusan telepít, fordít és indít. A webes felület a továbbított **3000-es porton** érhető el, az API ugyanazon a címen, az `/api` útvonal alatt működik. Telefonon sem kell a távoli API localhost-címét kézzel megadni.
 
 Az utcakereső indexét a .NET-build automatikusan előállítja és az API-ba csomagolja; az új példányok kész indexet töltenek be. Külön generáló parancs nem szükséges. Az indulási optimalizálás működése és ellenőrzése: [előállított utcakatalógus](docs/STREET-INDEX.md) és [telepítéskori adatbázis-előkészítés](docs/DEPLOYMENT-INITIALIZATION.md). Az új Job és erőforrásra szűkített jogosultsága egyszeri bootstrap-frissítést igényel; az API későbbi indulásai csak az elkészült állapotot ellenőrzik.
 
@@ -104,6 +104,8 @@ docker compose up --build -d
 - Helyi példafiókok: `anna@otthonra.local` és `peter@otthonra.local`, jelszó: `OtthonraDemo2026!`. Saját fiókot is regisztrálhatsz a kapcsolódási űrlapon. A felhős tesztoldal külön feltöltött példáit a fenti Google Cloud szakasz írja le.
 
 A webes felület önmagában böngészős demóként is használható. Demómódban a módosítások csak az adott böngészőben tárolódnak, az üzenetek nem jutnak el valódi emberekhez, a kreditfeltöltés nem jár fizetéssel. API-kapcsolat esetén a .NET backend és a MySQL tárolja az adatokat. A demó és a valós API adatai külön maradnak.
+
+Korábbi MySQL 8.0-s fejlesztői kötet esetén az első 8.4-es indítás előtt kövesd a [mentési és frissítési lépéseket](docs/DEVELOPMENT.md#meglévő-mysql-80-fejlesztői-kötet-frissítése). A verzióváltáshoz nem kell törölni az adatbázist vagy a Docker-kötetet.
 
 ## Mi készült el?
 
@@ -154,7 +156,7 @@ backend/Otthonra.Tests/   Szerveroldali szabályok egységtesztjei
 backend/smoke.mjs         API-integrációs ellenőrzés futó tesztszerverhez
 tests/                   Böngészős üzleti tesztek
 scripts/setup-local.mjs   Helyi titkok létrehozása értékek kiírása nélkül
-docker-compose.yml       MySQL 8 + .NET API + Nginx frontend
+docker-compose.yml       MySQL 8.4 + .NET API + Nginx frontend
 ```
 
 A frontend nem igényel buildlépést. Helyi statikus kiszolgálás: `python3 -m http.server 8080 --directory dist`. A HTML-t HTTP-n nyisd meg, mert az ES-modulok fájlból való megnyitását a böngészők korlátozzák.

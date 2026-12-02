@@ -247,7 +247,7 @@ def main():
             ('Latitude','Longitude','Neighborhood','NeighborhoodIdsJson','SecondaryHeatingType','SharedGarden'))
             OR (TABLE_NAME='SearchRequests' AND COLUMN_NAME IN ('LocationIdsJson','SharedGarden')))
         """) == '0', 'Coordinates, location memberships and retired fields must have one persisted representation.'
-    # Exercise the actual MySQL 8.0/8.4 geographic point-to-polygon operation.
+    # Exercise the actual MySQL 8.4 geographic point-to-polygon operation.
     # The outside point is close to the eastern edge, far from the center.
     boundary_distance = query(container_id, """
         SELECT

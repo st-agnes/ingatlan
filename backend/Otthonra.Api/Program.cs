@@ -60,7 +60,7 @@ if (databaseDeployment is not null)
 var signingKey = builder.Configuration["Jwt:Key"] ?? (development ? "otthonra-development-only-signing-key-change-before-production" : "");
 if (signingKey.Length < 32 || (!development && signingKey.Contains("development-only"))) throw new InvalidOperationException("Jwt__Key must be a private random key of at least 32 characters.");
 const string issuer = "otthonra-api";
-builder.Services.AddDbContext<AppDb>(o => o.UseMySql(connection, new MySqlServerVersion(new Version(8, 0, 36))));
+builder.Services.AddDbContext<AppDb>(o => o.UseMySql(connection, new MySqlServerVersion(new Version(8, 4, 0))));
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o => o.TokenValidationParameters = new TokenValidationParameters
 {
     ValidateIssuerSigningKey = true, IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(signingKey)),

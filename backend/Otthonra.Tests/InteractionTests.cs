@@ -121,7 +121,7 @@ public class InteractionTests
     public void ReportUniquenessTracksReporterSourceAndReasonWhilePreservingTheOriginalAuditColumns()
     {
         var options = new DbContextOptionsBuilder<AppDb>().UseMySql(
-            "Server=localhost;Database=model_only;User=test;Password=test", new MySqlServerVersion(new Version(8, 0, 36))).Options;
+            "Server=localhost;Database=model_only;User=test;Password=test", new MySqlServerVersion(new Version(8, 4, 0))).Options;
         using var db = new AppDb(options);
         var report = db.Model.FindEntityType(typeof(UserReport))!;
         var index = Assert.Single(report.GetIndexes(), item => item.IsUnique);

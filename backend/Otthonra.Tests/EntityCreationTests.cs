@@ -9,7 +9,7 @@ public class EntityCreationTests
 {
     private static AppDb Context() => new(new DbContextOptionsBuilder<AppDb>().UseMySql(
         "Server=localhost;Database=model_only;User=test;Password=test",
-        new MySqlServerVersion(new Version(8, 0, 36))).Options);
+        new MySqlServerVersion(new Version(8, 4, 0))).Options);
 
     private static PropertyInput PropertyInput() => new(
         "Világos otthon", "Debrecen", null, null, null, "Otthon a városban.",

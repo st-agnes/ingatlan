@@ -1,26 +1,33 @@
 import {execFileSync,spawnSync} from 'node:child_process';
+import {CI_JOB_IDS,BROWSER_GROUP_IDS} from './select-tests.mjs';
 
-// A receipt proves a complete execution of this policy on exactly these tracked
-// bytes. A reused execution never emits a new receipt, so proof cannot chain.
-export const CI_POLICY = '20261121-full-tree-validation-v1';
+// A receipt proves its explicit coverage on exactly these tracked bytes. A
+// reused execution never emits a new receipt, so proof cannot chain.
+export const CI_POLICY = '20261202-selective-v2';
 export const MAX_PROOF_AGE_MS = 24*60*60*1000;
 export const REPOSITORY_ID = '1441962351';
 export const REPOSITORY = 'st-agnes/ingatlan';
 export const WORKFLOW_PATH = '.github/workflows/ci.yml';
 const REUSE_PATH = 'scripts/ci/reuse-validation.mjs';
+const SELECTOR_PATH = 'scripts/ci/select-tests.mjs';
+const SCOPE_PATH = 'scripts/ci/change-scope.mjs';
+const GUIDED_JOB = 'guided-forms-and-discovery';
 export const REQUIRED_JOBS = Object.freeze([
   'static-checks','container-package','browser-tests','guided-forms-and-discovery',
   'postal-street-integration','onboarding-integration','build-and-test','seed-importer'
 ]);
 export const REQUIRED_JOB_NAMES = Object.freeze([
   'Static checks','Container packaging',
-  ...['locations','workspace','onboarding'].map(group=>`Browser regression (${group})`),
+  ...BROWSER_GROUP_IDS.map(group=>`Browser regression (${group})`),
   'Guided forms and discovery controls',
   'Postal street MySQL integration','Anonymous onboarding browser and MySQL integration',
-  ...['8.0','8.4'].map(version=>`Build and test (MySQL ${version})`),
-  ...['8.0','8.4'].map(version=>`Test data importer (MySQL ${version})`)
+  'Build and test (MySQL 8.4)','Test data importer (MySQL 8.4)'
 ]);
-const PROOF_JOB_NAMES = [...REQUIRED_JOB_NAMES,'Plan CI validation','CI validation'];
+export const FULL_SELECTION = Object.freeze({mode:'full',jobs:Object.freeze([...CI_JOB_IDS]),browserGroups:Object.freeze([...BROWSER_GROUP_IDS])});
+const JOB_NAMES = Object.freeze({'static-checks':'Static checks','container-package':'Container packaging',
+  [GUIDED_JOB]:'Guided forms and discovery controls','postal-street-integration':'Postal street MySQL integration',
+  'onboarding-integration':'Anonymous onboarding browser and MySQL integration',
+  'build-and-test':'Build and test (MySQL 8.4)','seed-importer':'Test data importer (MySQL 8.4)'});
 const HASH = /^[a-f0-9]{40}$/;
 const MAX_ARCHIVE_BYTES = 64*1024;
 const MAX_RECEIPT_BYTES = 16*1024;
@@ -29,6 +36,37 @@ const ALLOWED_EVENTS = new Set(['push','pull_request','workflow_dispatch']);
 const same = (left,right)=>JSON.stringify(left)===JSON.stringify(right);
 const positiveInteger = value=>Number.isSafeInteger(value)&&value>0;
 const sorted = values=>[...values].sort();
+
+/** Coverage is canonical and bounded; explanatory selector text is not proof. */
+export function normalizeSelection(value) {
+  if(!value||typeof value!=='object'||Array.isArray(value)||!['full','selected'].includes(value.mode)
+    ||!Array.isArray(value.jobs)||!Array.isArray(value.browserGroups)
+    ||Object.keys(value).some(key=>!['mode','jobs','browserGroups','reason'].includes(key)))
+    throw new Error('The CI test selection is missing or invalid.');
+  const jobs=CI_JOB_IDS.filter(name=>value.jobs.includes(name));
+  const browserGroups=BROWSER_GROUP_IDS.filter(name=>value.browserGroups.includes(name));
+  if(jobs.length===0||!same(value.jobs,jobs)||!same(value.browserGroups,browserGroups)
+    ||jobs.includes('browser-tests')!==(browserGroups.length>0)
+    ||value.mode==='full'&&(!same(jobs,CI_JOB_IDS)||!same(browserGroups,BROWSER_GROUP_IDS)))
+    throw new Error('The CI test selection must name canonical, compatible coverage.');
+  return {mode:value.mode,jobs:[...jobs],browserGroups:[...browserGroups]};
+}
+
+export function selectionFromPlan(plan) {
+  let value;
+  try {value=JSON.parse(plan?.outputs?.selection);}catch{throw new Error('The CI plan has no valid test selection.');}
+  return normalizeSelection(value);
+}
+
+function requiredJobsFor(selection) {
+  return REQUIRED_JOBS.filter(name=>name===GUIDED_JOB||selection.jobs.includes(name));
+}
+
+function proofJobNamesFor(selection) {
+  return [...requiredJobsFor(selection).flatMap(name=>name==='browser-tests'
+    ?selection.browserGroups.map(group=>`Browser regression (${group})`):[JOB_NAMES[name]]),
+  'Plan CI validation','CI validation'];
+}
 
 function assertIdentity(identity) {
   if(!identity||!HASH.test(identity.tree)||!HASH.test(identity.checkoutSha)||!HASH.test(identity.workflowBlobSha))
@@ -42,7 +80,7 @@ function trustedContext(context) {
 
 export function receiptArtifactName(tree) {
   if(!HASH.test(tree))throw new Error('The CI receipt needs an exact Git tree.');
-  return `ci-full-tree-${tree}-v1`;
+  return `ci-tree-${tree}-v2`;
 }
 
 /** All commands are local/read-only; generated ignored build files are allowed. */
@@ -50,34 +88,48 @@ export function readCheckoutIdentity(cwd=process.env.GITHUB_WORKSPACE||process.c
   const git=(...args)=>execFileSync('git',args,{cwd,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
   if(git('status','--porcelain','--untracked-files=no'))throw new Error('CI must validate a clean tracked checkout.');
   const identity={checkoutSha:git('rev-parse','HEAD'),tree:git('rev-parse','HEAD^{tree}'),
-    workflowBlobSha:git('rev-parse',`HEAD:${WORKFLOW_PATH}`),reuseBlobSha:git('rev-parse',`HEAD:${REUSE_PATH}`)};
+    workflowBlobSha:git('rev-parse',`HEAD:${WORKFLOW_PATH}`),reuseBlobSha:git('rev-parse',`HEAD:${REUSE_PATH}`),
+    selectorBlobSha:git('rev-parse',`HEAD:${SELECTOR_PATH}`),scopeBlobSha:git('rev-parse',`HEAD:${SCOPE_PATH}`)};
   assertIdentity(identity);return identity;
 }
 
-export function validateJobResults(needs) {
-  for(const name of REQUIRED_JOBS)if(needs?.[name]?.result!=='success')
-    throw new Error(`Full CI validation requires successful ${name}; skipped, missing or failed jobs cannot create a receipt.`);
+export function validateJobResults(needs,selection=FULL_SELECTION) {
+  selection=normalizeSelection(selection);
+  const required=requiredJobsFor(selection);
+  for(const name of REQUIRED_JOBS){
+    const result=needs?.[name]?.result;
+    if(required.includes(name)?result!=='success':result!==undefined&&result!=='skipped')
+      throw new Error(`CI validation requires ${name} to ${required.includes(name)?'succeed':'be intentionally skipped'}; unexpected job outcomes cannot create a receipt.`);
+  }
+  return true;
+}
+
+export function validateReusedJobResults(needs) {
+  if(needs?.[GUIDED_JOB]?.result!=='success'||CI_JOB_IDS.some(name=>needs?.[name]?.result!=='skipped'))
+    throw new Error('Reused CI validation requires the guided gate to pass and every covered heavy job to be skipped.');
   return true;
 }
 
 export function makeValidationReceipt({context,tree,checkoutSha,workflowBlobSha,runAttempt,needs}) {
   const identity={tree,checkoutSha,workflowBlobSha};assertIdentity(identity);
   if(!trustedContext(context)||!ALLOWED_EVENTS.has(context.eventName)||checkoutSha!==context.sha
-    ||!positiveInteger(context.runId)||!positiveInteger(runAttempt))throw new Error('The full CI receipt context is invalid.');
+    ||!positiveInteger(context.runId)||!positiveInteger(runAttempt))throw new Error('The CI receipt context is invalid.');
   if(needs?.plan?.result!=='success'||needs.plan.outputs?.reuse!=='false')
-    throw new Error('Only a freshly planned full CI execution can create a receipt.');
+    throw new Error('Only a freshly planned CI execution can create a receipt.');
   const plan=needs.plan.outputs;
   if(plan.tree!==tree||plan.checkout_sha!==checkoutSha||plan.workflow_blob_sha!==workflowBlobSha)
     throw new Error('The completed CI checkout differs from its planned checkout.');
-  validateJobResults(needs);
-  return {schemaVersion:1,policy:CI_POLICY,mode:'full',repositoryId:REPOSITORY_ID,repository:REPOSITORY,
+  const selection=selectionFromPlan(needs.plan),requiredJobs=requiredJobsFor(selection);
+  validateJobResults(needs,selection);
+  return {schemaVersion:2,policy:CI_POLICY,mode:selection.mode,repositoryId:REPOSITORY_ID,repository:REPOSITORY,
     workflowPath:WORKFLOW_PATH,workflowBlobSha,sourceRunId:context.runId,sourceAttempt:runAttempt,
-    eventName:context.eventName,checkoutSha,tree,requiredJobs:[...REQUIRED_JOBS],
-    jobResults:Object.fromEntries(REQUIRED_JOBS.map(name=>[name,'success']))};
+    eventName:context.eventName,checkoutSha,tree,requiredJobs,browserGroups:selection.browserGroups,
+    jobResults:Object.fromEntries(requiredJobs.map(name=>[name,'success']))};
 }
 
 export function validateReusedPlan({context,identity,plan}) {
   assertIdentity(identity);
+  selectionFromPlan(plan);
   const output=plan?.outputs;
   if(!trustedContext(context)||context.eventName!=='push'||context.ref!=='refs/heads/main'
     ||identity.checkoutSha!==context.sha||plan?.result!=='success'||output?.reuse!=='true'
@@ -101,18 +153,23 @@ function readReceiptArchive(data) {
   try {return JSON.parse(result.stdout.toString('utf8'));}catch{return null;}
 }
 
-function validReceipt(receipt,{identity,run}) {
+function validReceipt(receipt,{identity,run,selection}) {
   const keys=['schemaVersion','policy','mode','repositoryId','repository','workflowPath','workflowBlobSha',
-    'sourceRunId','sourceAttempt','eventName','checkoutSha','tree','requiredJobs','jobResults'];
+    'sourceRunId','sourceAttempt','eventName','checkoutSha','tree','requiredJobs','browserGroups','jobResults'];
   if(!receipt||typeof receipt!=='object'||Array.isArray(receipt)||!same(sorted(Object.keys(receipt)),sorted(keys)))return false;
-  return receipt.schemaVersion===1&&receipt.policy===CI_POLICY&&receipt.mode==='full'
+  let coverage;
+  try {coverage=normalizeSelection({mode:receipt.mode,jobs:receipt.requiredJobs?.filter(name=>name!==GUIDED_JOB),browserGroups:receipt.browserGroups});}
+  catch{return false;}
+  const requiredJobs=requiredJobsFor(coverage);
+  return receipt.schemaVersion===2&&receipt.policy===CI_POLICY
+    &&(coverage.mode==='full'||same(coverage,selection))
     &&receipt.repositoryId===REPOSITORY_ID&&receipt.repository===REPOSITORY
     &&receipt.workflowPath===WORKFLOW_PATH&&receipt.workflowBlobSha===identity.workflowBlobSha
     &&receipt.sourceRunId===run.id&&receipt.sourceAttempt===run.run_attempt
     &&receipt.eventName===run.event&&HASH.test(receipt.checkoutSha)&&receipt.tree===identity.tree
-    &&same(receipt.requiredJobs,REQUIRED_JOBS)
-    &&receipt.jobResults&&same(sorted(Object.keys(receipt.jobResults)),sorted(REQUIRED_JOBS))
-    &&REQUIRED_JOBS.every(name=>receipt.jobResults[name]==='success');
+    &&same(receipt.requiredJobs,requiredJobs)
+    &&receipt.jobResults&&same(sorted(Object.keys(receipt.jobResults)),sorted(requiredJobs))
+    &&requiredJobs.every(name=>receipt.jobResults[name]==='success');
 }
 
 function validRun(run,sourceRunId,now) {
@@ -125,20 +182,23 @@ function validRun(run,sourceRunId,now) {
     &&Number.isFinite(updated)&&updated<=now&&now-updated<=MAX_PROOF_AGE_MS;
 }
 
-function validProofJobs(jobs) {
-  return Array.isArray(jobs)&&PROOF_JOB_NAMES.every(name=>{
+function validProofJobs(jobs,selection) {
+  const required=proofJobNamesFor(selection);
+  return Array.isArray(jobs)&&required.every(name=>{
     const matches=jobs.filter(job=>job.name===name);
     return matches.length===1&&matches[0].status==='completed'&&matches[0].conclusion==='success';
-  });
+  })&&jobs.every(job=>!REQUIRED_JOB_NAMES.includes(job.name)||required.includes(job.name)
+    ||job.status==='completed'&&job.conclusion==='skipped');
 }
 
-/** Missing, stale, malformed or inaccessible proof always chooses full tests. */
-export async function findReusableValidation({github,context,tree,checkoutSha,workflowBlobSha,reuseBlobSha,now=Date.now()}) {
+/** Missing, stale, malformed or inaccessible proof runs the freshly selected tests. */
+export async function findReusableValidation({github,context,tree,checkoutSha,workflowBlobSha,reuseBlobSha,selectorBlobSha,scopeBlobSha,selection=FULL_SELECTION,now=Date.now()}) {
   const identity={tree,checkoutSha,workflowBlobSha};assertIdentity(identity);
+  selection=normalizeSelection(selection);
   const full=reason=>({reuse:false,reason});
   if(!trustedContext(context)||context.eventName!=='push'||context.ref!=='refs/heads/main'||checkoutSha!==context.sha)
-    return full('Only a trusted main push may reuse a complete validation.');
-  if(!HASH.test(reuseBlobSha))return full('The validation policy identity is unavailable.');
+    return full('Only a trusted main push may reuse a validation.');
+  if(![reuseBlobSha,selectorBlobSha,scopeBlobSha].every(sha=>HASH.test(sha)))return full('The validation policy identity is unavailable.');
   if(!Number.isFinite(now))return full('The validation proof age could not be verified.');
   try {
     const name=receiptArtifactName(tree),repo=context.repo;
@@ -159,27 +219,28 @@ export async function findReusableValidation({github,context,tree,checkoutSha,wo
       // A different workflow/helper must not forge a receipt that merely
       // claims this tree. Check the code that actually produced the source run.
       let producerMatches=true;
-      for(const [path,sha] of [[WORKFLOW_PATH,workflowBlobSha],[REUSE_PATH,reuseBlobSha]]){
+      for(const [path,sha] of [[WORKFLOW_PATH,workflowBlobSha],[REUSE_PATH,reuseBlobSha],[SELECTOR_PATH,selectorBlobSha],[SCOPE_PATH,scopeBlobSha]]){
         const {data:file}=await github.rest.repos.getContent({...repo,path,ref:run.head_sha});
         if(file?.type!=='file'||file.sha!==sha){producerMatches=false;break;}
       }
       if(!producerMatches)continue;
       const {data:archive}=await github.rest.actions.downloadArtifact({...repo,artifact_id:artifact.id,archive_format:'zip'});
       const receipt=readReceiptArchive(archive);
-      if(!validReceipt(receipt,{identity,run}))continue;
+      if(!validReceipt(receipt,{identity,run,selection}))continue;
       const {data:commit}=await github.rest.git.getCommit({...repo,commit_sha:receipt.checkoutSha});
       if(commit?.sha!==receipt.checkoutSha||commit.tree?.sha!==tree)continue;
       if(receipt.checkoutSha!==run.head_sha
         &&(run.event!=='pull_request'||commit.parents?.length!==2||commit.parents[1]?.sha!==run.head_sha))continue;
       const {data:jobData}=await github.rest.actions.listJobsForWorkflowRun({...repo,run_id:sourceRunId,filter:'latest',per_page:100});
-      if(!validProofJobs(jobData?.jobs))continue;
+      const sourceSelection=normalizeSelection({mode:receipt.mode,jobs:receipt.requiredJobs.filter(name=>name!==GUIDED_JOB),browserGroups:receipt.browserGroups});
+      if(!validProofJobs(jobData?.jobs,sourceSelection))continue;
       // A rerun can start during the lookup. Never accept an older attempt's
       // receipt as the proof for a currently pending/failed latest attempt.
       const {data:latest}=await github.rest.actions.getWorkflowRun({...repo,run_id:sourceRunId});
       if(!validRun(latest,sourceRunId,now)||latest.run_attempt!==receipt.sourceAttempt||latest.head_sha!==run.head_sha)continue;
       return {reuse:true,sourceRunId,sourceAttempt:receipt.sourceAttempt,tree,
-        reason:`Reusing full CI run ${sourceRunId}, attempt ${receipt.sourceAttempt}, for identical tree ${tree}.`};
+        reason:`Reusing ${receipt.mode} CI run ${sourceRunId}, attempt ${receipt.sourceAttempt}, for identical tree ${tree}.`};
     }catch{/* A missing/expired proof is an optimization miss, never authorization. */}
-    return full('No successful full validation proved this exact tracked tree.');
-  }catch{return full('Validation proof could not be verified; running the full checks.');}
+    return full('No successful validation proved the required coverage for this exact tracked tree.');
+  }catch{return full('Validation proof could not be verified; running the selected checks.');}
 }

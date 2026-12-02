@@ -1,41 +1,66 @@
-# Gyorsabb, változatlan lefedettségű CI
+# Változásfüggő CI és MySQL 8.4
 
-A **Build and integration tests** minden pull requestnél teljes ellenőrzést végez. A tesztesetek megmaradnak; a független ellenőrzések párhuzamos feladatokba kerültek. A valódi API-, adatbázis-, migrációs, hitelesítési és hosted böngészős tesztek továbbra is MySQL 8.0 és 8.4 mellett futnak.
+A támogatott adatbázis minden futó környezetben **MySQL 8.4**: a Docker Compose, a devcontainer, a Google Cloud SQL és a CI is ezt használja. A .NET és a Pomelo csomagverziói ettől függetlenek. A meglévő helyi adatbázis biztonságos frissítését a [fejlesztői útmutató](DEVELOPMENT.md) írja le; a változtatás nem töröl Docker-kötetet vagy adatbázist.
 
-## Miért volt hosszú?
+## Melyik változtatás mit tesztel?
 
-A 34-es PR sikeres futásában a hosszabb MySQL-feladat 12 perc 53 másodpercig tartott. Merge után a teljes ellenőrzés újraindult, ezért egy módosítás tesztelése összesen közel félórás várakozást jelentett.
+A **Build and integration tests** minden PR-frissítéskor és a `main` / `codex/google-cloud-test` push-eseményeinél elindul. A teljes workflow helyett a benne lévő tesztcsoportokat választjuk ki. Így a kötelező összesített ellenőrzés mindig megjelenik, a szándékosan kihagyott csoport pedig megkülönböztethető a hibás vagy megszakított teszttől.
 
-- A tároló adott verziója közel 1,4 GB fájlt tartalmazott, nagyrészt korábbi adatgyűjtési archívumot. Egyetlen checkout 47–59 másodpercig tartott, és minden feladat külön letöltötte.
-- A MySQL-feladatok a JavaScript- és szimulált böngészős teszteket is egymás után, mindkét adatbázis-verzión megismételték. Ezek egy része külön feladatban is lefutott.
-- Az opcionális adatimportáló tesztjében a valódi bejelentkezési korlát szándékos várakozást okoz. Ez körülbelül két perc volt a hosszú feladat végén.
-- Egy PR-ághoz a push és a pull request esemény is külön teljes futást indított.
+A pontos, verziókezelt függőségi szabályok a `scripts/ci/select-tests.mjs` fájlban vannak. Példák:
 
-A kiinduló mérés: [34-es PR CI](https://github.com/st-agnes/ingatlan/actions/runs/44927460700).
+| Változtatás | Ellenőrzés |
+| --- | --- |
+| Dokumentáció | Statikus és szerződésellenőrzések; nincs böngésző vagy MySQL |
+| Térkép stílusa | Statikus ellenőrzések és az érintett térképes / onboarding böngészőcsoportok |
+| `location-map.js` | Statikus ellenőrzések és mind a négy böngészőcsoport: a modul a demo térbeli illesztésében is szerepel |
+| Általános stíluslap | Statikus ellenőrzések és a négy böngészőcsoport; nincs adatbázis-migrációs futás |
+| Közös alkalmazásvezérlő | Böngészőcsoportok és a valódi API-val futó, kapcsolódó integrációk |
+| Ismert böngészős vagy .NET-teszt módosítása | Az adott tesztet futtató csoport és a használt tesztsegédek összes fogyasztója |
+| Backend, közös adat-/API-szerződés, generátor, konfiguráció, CI vagy ismeretlen új fájl | Teljes tesztkészlet MySQL 8.4-en |
 
-## Mi változott?
+Vegyes változtatásnál a szükséges csoportok uniója fut. Egy korábban nem besorolt fájl teljes ellenőrzést kér, ezért új függőséget nem lehet véletlenül teszt nélkül bevezetni. A meglévő tesztesetek megmaradnak.
 
-- A JavaScript-, adatforrás- és csomagolási ellenőrzések egyszer futnak; a Docker-kép és a Cloud SQL proxy külön feladatban kap ellenőrzést.
-- A szimulált/demo böngészős tesztek három párhuzamos csoportban futnak statikus szerverrel. A valódi frontend–API kapcsolatot ellenőrző hosted tesztek az adatbázisos feladatokban maradnak.
-- Az opcionális API-importáló mindkét MySQL-verzión saját ideiglenes adatbázist kap. A hitelesítési korlátok és a hozzájuk tartozó várakozások változatlanok, de már a többi feladattal párhuzamosan telnek.
-- A CI a teszteléshez szükséges forrásokat tölti le. A nagy kutatási archívum GitHubon marad; nem törlődik. A szükséges kanonikus poligonok és a postai adatforrások továbbra is szerepelnek a checkoutban.
-- A NuGet-csomagok, a rögzített Playwright-böngésző és a Docker-build rétegei gyorsítótárat használhatnak. A csomagok visszaállítása és az ellenőrzések cache-találatnál is megtörténnek. A PR-cache-eket a GitHub áganként korlátozza; az első futás új ágon nem feltétlenül talál használható cache-t.
-- A PR-ágra érkező push nem indít még egy azonos CI-t. A pull request esemény, a `main` és `codex/google-cloud-test` ág push-eseményei, valamint a kézi indítás megmaradnak.
+Az egyszerűbb felületi változtatásoknál nem indul feleslegesen Docker API-build, MySQL-szolgáltatás, sémafrissítés vagy a hitelesítési korlátokra váró opcionális adatimportáló. A közös alkalmazáskód módosítása szélesebb tesztelést indokol, mint egy különálló stíluslapé.
 
-## Merge után mi történik?
+## A változtatási lista megbízhatósága
 
-A `main` új commitja továbbra is saját CI-futást kap. Először azt ellenőrzi, hogy létezik-e sikeres teljes tesztfutás **pontosan ugyanazzal a teljes Git-fával**. Ez az alkalmazás, a tesztek, a workflow-k és az adatfájlok összes verziókezelt tartalmának egyezését jelenti; az azonos PR vagy hasonló fájllista önmagában nem elég.
+A `scripts/ci/change-scope.mjs` a ténylegesen tesztelt commitból és hiteles GitHub-metaadatokból állapítja meg a különbséget. PR-nél a merge-checkout szülőit, pushnál az esemény korábbi commitját használja. Több commit egyszerre történő pusholása is teljes egészében szerepel a különbségben. Átnevezésnél a régi és az új fájlnév is számít, törlésnél a törölt útvonal is.
 
-Az újrafelhasználáshoz legfeljebb 24 órás, futáshoz kötött ellenőrzési bizonylat kell, valamint a megbízható tároló, workflow, tényleges checkout és minden szükséges feladat sikerének ellenőrzése. Ez a korlát a közben frissülő külső buildeszközök miatt is fontos. Újrafelhasznált futás nem készít új teljesteszt-bizonylatot. Hiányzó, lejárt, hibás vagy nem egyező bizonyíték esetén a teljes tesztsor fut le.
+Részleges teszteléshez a kiinduló commitnak sikeres, megbízható CI-eredménnyel kell rendelkeznie. Hiányzó vagy hibás metaadat, sikertelen / még futó kiinduló CI, átírt előzmény, fork, API-hiba vagy csonkolhatóan nagy fájllista teljes ellenőrzést eredményez. A GitHub compare API 300 fájlos korlátjánál is teljes tesztelésre váltunk. A tervezés hibája nem lehet zöld CI-eredmény.
 
-Így a szokásos, változatlan tartalmú merge után a második hosszú tesztkör helyett rövid bizonyíték-ellenőrzés történik. Ha közben a `main` más változtatást kapott, és a végső tartalom eltér a tesztelttől, új teljes futás szükséges.
+A kiválasztott mód, csoportok és az indoklás az Actions futás **CI test plan** összesítőjében, illetve a **Plan CI validation** naplójában látható.
 
-A telepítés ellenőrzése változatlan: a **Deploy Google Cloud test** csak a kiválasztott commit sikeres `main`/kézi CI-je után kér Google-hitelesítést. A PR zöld eredménye önmagában továbbra sem indít telepítést.
+## Párhuzamosítás
 
-## Használat
+A statikus ellenőrzések és a Docker/proxy csomagolás külön feladatok. A demo és szimulált API böngészőtesztjei négy párhuzamos csoportot alkotnak:
 
-1. A PR-nél várd meg a teljes ellenőrzés sikerét.
-2. Merge után várd meg az új `main` CI-jét. Egyező fájltartalom és érvényes bizonylat esetén ez már a rövid ellenőrzés.
-3. Indíts új **Deploy Google Cloud test** futást a `main` ágon.
+- `map`: a valódi MapLibre térkép, mozgatás, zoom, címkék és kiválasztás;
+- `locations`: helyszín-, utca-, városrész- és attribútuműrlapok;
+- `workspace`: profilok, döntések, párosítások, visszajelzések és üzenetek;
+- `onboarding`: landing, publikus adatlapok, piszkozatok, értesítések és tab-visszatérés.
 
-Ha bármikor ismét minden tesztet le szeretnél futtatni, válaszd az **Actions → Build and integration tests → Run workflow** lehetőséget. A kézi indítás mindig teljes ellenőrzést végez, és a default ágon létrehozott cache-eket a későbbi PR-ek is használhatják.
+A teljes térképes teszt így a többi helyszínes teszttel párhuzamosan fut. A valódi frontend–API kapcsolatot ellenőrző hosted tesztek és minden séma-, hitelesítési, kredit-, versenyhelyzet- és adatmegőrzési ellenőrzés továbbra is szerepel a MySQL 8.4-es integrációban. Az opcionális API-importáló saját ideiglenes adatbázist kap; a tényleges hitelesítési várakozásait nem rövidítjük.
+
+Az utcaindex külön teljesítménymérése az index, a hozzá tartozó build/generátor, adatforrás és mérőprogram változtatásainál fut. Egy másik backend-funkció vagy egy adatbázisteszt módosítása önmagában nem indítja el ezt a katalógusbetöltési mérést.
+
+## Merge és eredmény-újrafelhasználás
+
+A `main` új commitja saját CI-futást kap. Azonos **teljes Git-fa** esetén legfeljebb 24 órás sikeres tesztfutás eredménye újrafelhasználható. A munkafolyamat ellenőrzi a tárolót, workflow-t, a teszttervező kódot, a tényleges checkoutot, a legutóbbi futási kísérletet és az összes szükséges feladat sikerét.
+
+A bizonylat kifejezetten megőrzi, hogy teljes vagy kiválasztott tesztelés történt, és felsorolja az elvégzett csoportokat. Kiválasztott futás nem igazolhat teljes tesztelést. Csak az új változtatási tervhez megfelelő lefedettségű eredmény használható fel; egy részleges forrásnak ugyanazokat a csoportokat kell igazolnia. Újrafelhasznált futás nem készít új bizonylatot, így az érvényességi idő nem hosszabbítható láncolással.
+
+Ha nincs megfelelő bizonyíték, a frissen meghatározott szükséges csoportok futnak le. Ha maga a változtatási kör nem állapítható meg biztonságosan, teljes tesztelés történik.
+
+A **CI validation** és **Guided forms and discovery controls** kapuk mindig lefutnak. A kiválasztott csoport hibája, megszakítása vagy váratlan kihagyása sikertelen CI-t eredményez.
+
+## Kézi indítás és telepítés
+
+Az **Actions → Build and integration tests → Run workflow** oldalon a **Run every test group regardless of changed paths** jelölőnégyzettel bármikor kikényszeríthető a teljes tesztkészlet. Enélkül egy feature-ág a sikeresen tesztelt aktuális `main`-hez képest választ csoportokat. A `main` kézi futtatása megbízható push-előzmény hiányában teljes ellenőrzést végez.
+
+1. A PR-nél várd meg a kiválasztott ellenőrzések sikerét.
+2. Merge után várd meg az új `main` CI-jét; egyező tartalom és megfelelő bizonylat esetén ez rövid ellenőrzés.
+3. Indíts **Deploy Google Cloud test** futást a `main` ágon.
+
+A telepítés továbbra is a kiválasztott commit sikeres, megbízható `ci.yml` push-/kézi eredménye után kér Google-hitelesítést. A PR zöld eredménye vagy egy külső bizonylat önmagában nem jogosít telepítésre.
+
+A checkout továbbra is kihagyja a kutatási archívumot, és megőrzi a szükséges kanonikus adatokat. A NuGet, Playwright és Docker függőségi cache-ek nem alkalmazás-buildet vagy privát naplót tárolnak. A GitHub ágak közötti cache-korlátai miatt az első futás nem feltétlenül talál cache-t. Új cloud-erőforrásra vagy API-kulcsra nincs szükség.

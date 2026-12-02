@@ -5,15 +5,15 @@ import {basename,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
 // These suites use the local demo or an isolated API fixture. The two hosted
-// browser suites remain with the real API on both MySQL versions.
+// browser suites remain with the real API on MySQL 8.4.
 export const BROWSER_GROUPS = Object.freeze({
+  map: Object.freeze(['tests/neighborhood-map-browser.test.mjs']),
   locations: Object.freeze([
     'tests/browser.test.mjs',
     'tests/street-search-browser.test.mjs',
     'tests/attributes-browser.test.mjs',
     'tests/areas-browser.test.mjs',
-    'tests/neighborhood-search-browser.test.mjs',
-    'tests/neighborhood-map-browser.test.mjs'
+    'tests/neighborhood-search-browser.test.mjs'
   ]),
   workspace: Object.freeze([
     'tests/wizard-dock-browser.test.mjs',

@@ -218,7 +218,7 @@ public class PropertyAttributeTests
     public void SchemaUsesNullableTriStateFlagsAndNullableLongtextFilterLists()
     {
         var options = new DbContextOptionsBuilder<AppDb>().UseMySql(
-            "Server=localhost;Database=model_only;User=test;Password=test", new MySqlServerVersion(new Version(8, 0, 36))).Options;
+            "Server=localhost;Database=model_only;User=test;Password=test", new MySqlServerVersion(new Version(8, 4, 0))).Options;
         using var db = new AppDb(options);
         var property = db.Model.FindEntityType(typeof(Property))!;
         foreach (var name in new[] { nameof(Property.Insulated), nameof(Property.AirConditioning), nameof(Property.SolarPanels) })

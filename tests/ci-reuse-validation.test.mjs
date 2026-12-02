@@ -5,18 +5,23 @@ import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {CI_POLICY,MAX_PROOF_AGE_MS,REPOSITORY_ID,REPOSITORY,WORKFLOW_PATH,REQUIRED_JOBS,REQUIRED_JOB_NAMES,
-  receiptArtifactName,readCheckoutIdentity,validateJobResults,makeValidationReceipt,
+  FULL_SELECTION,normalizeSelection,selectionFromPlan,receiptArtifactName,readCheckoutIdentity,validateJobResults,validateReusedJobResults,makeValidationReceipt,
   validateReusedPlan,findReusableValidation} from '../scripts/ci/reuse-validation.mjs';
 
-const identity=Object.freeze({tree:'a'.repeat(40),checkoutSha:'b'.repeat(40),workflowBlobSha:'c'.repeat(40),reuseBlobSha:'d'.repeat(40)});
+const identity=Object.freeze({tree:'a'.repeat(40),checkoutSha:'b'.repeat(40),workflowBlobSha:'c'.repeat(40),reuseBlobSha:'d'.repeat(40),
+  selectorBlobSha:'2'.repeat(40),scopeBlobSha:'3'.repeat(40)});
 const sourceCheckout='f'.repeat(40),sourceHead='e'.repeat(40);
 const now=Date.parse('2026-11-21T12:00:00Z');
 const context=()=>({repo:{owner:'st-agnes',repo:'ingatlan'},payload:{repository:{id:1441962351}},
   sha:identity.checkoutSha,eventName:'push',ref:'refs/heads/main',runId:1000});
-const planOutputs=(value=identity)=>({reuse:'false',tree:value.tree,checkout_sha:value.checkoutSha,workflow_blob_sha:value.workflowBlobSha});
+const planOutputs=(value=identity,selection=FULL_SELECTION)=>({reuse:'false',tree:value.tree,checkout_sha:value.checkoutSha,
+  workflow_blob_sha:value.workflowBlobSha,selection:JSON.stringify(selection)});
 const fullNeeds=(value=identity)=>({plan:{result:'success',outputs:planOutputs(value)},
   ...Object.fromEntries(REQUIRED_JOBS.map(name=>[name,{result:'success'}]))});
 const reusedPlan=()=>({result:'success',outputs:{...planOutputs(),reuse:'true',source_run_id:'900',source_attempt:'2'}});
+const selected=Object.freeze({mode:'selected',jobs:['static-checks','browser-tests'],browserGroups:['map']});
+const selectedNeeds=(value=identity,selection=selected)=>({plan:{result:'success',outputs:planOutputs(value,selection)},
+  ...Object.fromEntries(REQUIRED_JOBS.map(name=>[name,{result:name==='guided-forms-and-discovery'||selection.jobs.includes(name)?'success':'skipped'}]))});
 
 function zip(entries,{zip64=false,compression=8}={}) {
   const script=`import base64,io,json,sys,zipfile\nitems=json.loads(base64.b64decode(sys.argv[1]))\nout=io.BytesIO()\nwith zipfile.ZipFile(out,'w',${compression}) as archive:\n for item in items:\n  if ${zip64?'True':'False'}:\n   with archive.open(item['name'],'w',force_zip64=True) as handle: handle.write(item['value'].encode())\n  else: archive.writestr(item['name'],item['value'])\nsys.stdout.buffer.write(out.getvalue())\n`;
@@ -34,7 +39,8 @@ function harness() {
   const jobs=[...REQUIRED_JOB_NAMES,'Plan CI validation','CI validation'].map((name,index)=>({id:index+1,name,status:'completed',conclusion:'success'}));
   const commit={sha:sourceCheckout,tree:{sha:identity.tree},parents:[{sha:'1'.repeat(40)},{sha:sourceHead}]};
   const h={current,receipt,run,artifact,jobs,commit,artifacts:[artifact],calls:[],latestRun:null,archive:null,
-    workflowSha:identity.workflowBlobSha,reuseSha:identity.reuseBlobSha,failAt:null,downloads:0};
+    workflowSha:identity.workflowBlobSha,reuseSha:identity.reuseBlobSha,selectorSha:identity.selectorBlobSha,scopeSha:identity.scopeBlobSha,
+    selection:FULL_SELECTION,failAt:null,downloads:0};
   const call=(method,args)=>{h.calls.push({method,args});if(h.failAt===method)throw new Error('Synthetic unavailable proof');};
   const github={rest:{actions:{
     async listArtifactsForRepo(args){call('listArtifactsForRepo',args);return {data:{artifacts:h.artifacts}};},
@@ -42,15 +48,26 @@ function harness() {
     async downloadArtifact(args){call('downloadArtifact',args);h.downloads++;return {data:h.archive??zip([{name:'receipt.json',value:JSON.stringify(h.receipt)}])};},
     async listJobsForWorkflowRun(args){call('listJobsForWorkflowRun',args);return {data:{jobs:h.jobs}};}
   },git:{async getCommit(args){call('getCommit',args);return {data:h.commit};}},
-  repos:{async getContent(args){call('getContent',args);return {data:{type:'file',sha:args.path===WORKFLOW_PATH?h.workflowSha:h.reuseSha}};}}}};
-  h.execute=()=>findReusableValidation({github,context:h.current,...identity,now});return h;
+  repos:{async getContent(args){call('getContent',args);return {data:{type:'file',sha:args.path===WORKFLOW_PATH?h.workflowSha
+    :args.path.endsWith('reuse-validation.mjs')?h.reuseSha:args.path.endsWith('select-tests.mjs')?h.selectorSha:h.scopeSha}};}}}};
+  h.execute=()=>findReusableValidation({github,context:h.current,...identity,selection:h.selection,now});return h;
+}
+
+function selectiveHarness() {
+  const h=harness();h.selection=selected;
+  h.receipt=makeValidationReceipt({context:{...context(),sha:sourceCheckout,eventName:'pull_request',runId:900},
+    ...identity,checkoutSha:sourceCheckout,runAttempt:2,needs:selectedNeeds({...identity,checkoutSha:sourceCheckout})});
+  const names=new Set(['Static checks','Browser regression (map)','Guided forms and discovery controls','Plan CI validation','CI validation']);
+  h.jobs=h.jobs.filter(job=>names.has(job.name));
+  return h;
 }
 
 test('the receipt proves every full group and uses a content-addressed artifact name',()=>{
  const h=harness();
  assert.equal(h.receipt.policy,CI_POLICY);assert.equal(h.receipt.repositoryId,REPOSITORY_ID);assert.equal(h.receipt.repository,REPOSITORY);
  assert.equal(h.receipt.mode,'full');assert.deepEqual(h.receipt.requiredJobs,REQUIRED_JOBS);
- assert.equal(receiptArtifactName(identity.tree),`ci-full-tree-${identity.tree}-v1`);
+ assert.deepEqual(h.receipt.browserGroups,FULL_SELECTION.browserGroups);
+ assert.equal(receiptArtifactName(identity.tree),`ci-tree-${identity.tree}-v2`);
  for(const invalid of ['',null,'x'.repeat(40),'a'.repeat(39)])assert.throws(()=>receiptArtifactName(invalid));
 });
 
@@ -60,7 +77,83 @@ test('a successful full PR merge checkout authorizes identical main bytes despit
  assert.deepEqual(h.calls[0],{method:'listArtifactsForRepo',args:{owner:'st-agnes',repo:'ingatlan',name:receiptArtifactName(identity.tree),per_page:100}});
  assert.ok(h.calls.some(row=>row.method==='getCommit'&&row.args.commit_sha===sourceCheckout));
  assert.ok(h.calls.some(row=>row.method==='listJobsForWorkflowRun'&&row.args.filter==='latest'));
- for(const path of [WORKFLOW_PATH,'scripts/ci/reuse-validation.mjs'])assert.ok(h.calls.some(row=>row.method==='getContent'&&row.args.path===path&&row.args.ref===sourceHead));
+ for(const path of [WORKFLOW_PATH,'scripts/ci/reuse-validation.mjs','scripts/ci/select-tests.mjs','scripts/ci/change-scope.mjs'])
+  assert.ok(h.calls.some(row=>row.method==='getContent'&&row.args.path===path&&row.args.ref===sourceHead));
+});
+
+test('selected receipts prove only their actual jobs and browser groups',async()=>{
+ const h=selectiveHarness();
+ assert.equal(h.receipt.mode,'selected');assert.equal(h.receipt.schemaVersion,2);
+ assert.deepEqual(h.receipt.requiredJobs,['static-checks','browser-tests','guided-forms-and-discovery']);
+ assert.deepEqual(h.receipt.browserGroups,['map']);
+ assert.deepEqual(Object.keys(h.receipt.jobResults),h.receipt.requiredJobs);
+ assert.equal((await h.execute()).reuse,true);
+ const full=harness();full.selection=selected;assert.equal((await full.execute()).reuse,true,'Complete coverage can satisfy a selected target.');
+ h.selection=FULL_SELECTION;assert.equal((await h.execute()).reuse,false,'Selected coverage can never replace a full target.');
+});
+
+test('selected reuse requires exact canonical coverage independently of explanatory reasons',async()=>{
+ const h=selectiveHarness();h.selection={...selected,reason:'The current delta has the same required checks.'};
+ assert.equal((await h.execute()).reuse,true);
+ for(const selection of [
+  {mode:'selected',jobs:['static-checks'],browserGroups:[]},
+  {mode:'selected',jobs:['static-checks','browser-tests'],browserGroups:['locations']},
+  {mode:'selected',jobs:['static-checks','browser-tests'],browserGroups:['map','locations']}
+ ]){h.selection=selection;assert.equal((await h.execute()).reuse,false);}
+ h.selection=selected;h.receipt.mode='full';assert.equal((await h.execute()).reuse,false,'A partial receipt cannot relabel itself full.');
+});
+
+test('selected proof requires each covered job and every always-run gate to succeed exactly once',async()=>{
+ for(const name of ['Static checks','Browser regression (map)','Guided forms and discovery controls','Plan CI validation','CI validation']){
+  const h=selectiveHarness();h.jobs.find(job=>job.name===name).conclusion='skipped';assert.equal((await h.execute()).reuse,false,name);
+  const absent=selectiveHarness();absent.jobs=absent.jobs.filter(job=>job.name!==name);assert.equal((await absent.execute()).reuse,false,name);
+  const duplicate=selectiveHarness();duplicate.jobs.push({...duplicate.jobs.find(job=>job.name===name)});assert.equal((await duplicate.execute()).reuse,false,name);
+ }
+ const skipped=selectiveHarness();skipped.jobs.push({name:'Container packaging',status:'completed',conclusion:'skipped'});
+ assert.equal((await skipped.execute()).reuse,true,'An intentionally skipped unrelated job is allowed.');
+ for(const conclusion of ['failure','cancelled']){
+  const h=selectiveHarness();h.jobs.push({name:'Container packaging',status:'completed',conclusion});assert.equal((await h.execute()).reuse,false);
+ }
+});
+
+test('selected receipt creation distinguishes intentional omissions from missing required coverage',()=>{
+ assert.equal(validateJobResults(selectedNeeds(),selected),true);
+ for(const name of ['static-checks','browser-tests','guided-forms-and-discovery'])for(const result of [undefined,'skipped','failure','cancelled']){
+  const needs=selectedNeeds();needs[name]={result};
+  assert.throws(()=>makeValidationReceipt({context:context(),...identity,runAttempt:1,needs}));
+ }
+ for(const result of ['failure','cancelled','success']){
+  const needs=selectedNeeds();needs['container-package']={result};assert.throws(()=>validateJobResults(needs,selected));
+ }
+ const absent=selectedNeeds();delete absent['container-package'];assert.equal(validateJobResults(absent,selected),true);
+ const reused=selectedNeeds();reused.plan.outputs.reuse='true';
+ assert.throws(()=>makeValidationReceipt({context:context(),...identity,runAttempt:1,needs:reused}),'Reuse never creates a new selected receipt.');
+});
+
+test('coverage rejects malformed, duplicate, reordered, unknown and incompatible selections',()=>{
+ assert.deepEqual(normalizeSelection({...selected,reason:'Render-only change'}),selected);
+ assert.deepEqual(selectionFromPlan({outputs:{selection:JSON.stringify(selected)}}),selected);
+ for(const value of [null,{},[],{...selected,mode:'reused'},{...selected,jobs:['browser-tests','static-checks']},
+  {...selected,jobs:['static-checks','static-checks','browser-tests']},{...selected,jobs:['static-checks','unknown']},
+  {...selected,browserGroups:['unknown']},{...selected,browserGroups:[]},{...selected,jobs:['static-checks']},
+  {...selected,mode:'full'},{...selected,extra:true},{mode:'selected',jobs:[],browserGroups:[]}])assert.throws(()=>normalizeSelection(value));
+ for(const selection of [undefined,'not json','{}'])assert.throws(()=>selectionFromPlan({outputs:{selection}}));
+});
+
+test('a selection without browser work still requires the guided gate and can create only selected coverage',()=>{
+ const selection={mode:'selected',jobs:['static-checks'],browserGroups:[]};
+ const receipt=makeValidationReceipt({context:context(),...identity,runAttempt:1,needs:selectedNeeds(identity,selection)});
+ assert.deepEqual(receipt.requiredJobs,['static-checks','guided-forms-and-discovery']);
+ assert.deepEqual(receipt.browserGroups,[]);assert.equal(receipt.mode,'selected');
+ const needs=selectedNeeds(identity,selection);needs['guided-forms-and-discovery'].result='skipped';
+ assert.throws(()=>makeValidationReceipt({context:context(),...identity,runAttempt:1,needs}));
+});
+
+test('missing policy producer identities cannot authorize reuse',async()=>{
+ for(const key of ['reuseBlobSha','selectorBlobSha','scopeBlobSha']){
+  const result=await findReusableValidation({context:context(),...identity,[key]:null,now});
+  assert.equal(result.reuse,false,key);
+ }
 });
 
 test('a complete push or manual source must bind to its exact checked-out source commit',async()=>{
@@ -72,7 +165,7 @@ test('a complete push or manual source must bind to its exact checked-out source
  }
 });
 
-test('PR, manual, non-main and foreign current executions always run full checks',async()=>{
+test('PR, manual, non-main and foreign executions never reuse another run',async()=>{
  for(const change of [{eventName:'pull_request'},{eventName:'workflow_dispatch'},{ref:'refs/heads/codex/feature'},
   {sha:'0'.repeat(40)},{payload:{repository:{id:1}}},{repo:{owner:'fork',repo:'ingatlan'}}]){
   const h=harness();Object.assign(h.current,change);assert.equal((await h.execute()).reuse,false);assert.equal(h.calls.length,0);
@@ -116,7 +209,9 @@ for(const [label,mutate]of [
  ['skipped run',h=>h.run.conclusion='skipped'],
  ['stale source attempt',h=>h.run.run_attempt=3],
  ['changed producer workflow',h=>h.workflowSha='0'.repeat(40)],
- ['changed producer helper',h=>h.reuseSha='0'.repeat(40)]
+ ['changed producer helper',h=>h.reuseSha='0'.repeat(40)],
+ ['changed producer selector',h=>h.selectorSha='0'.repeat(40)],
+ ['changed producer change-scope helper',h=>h.scopeSha='0'.repeat(40)]
 ])test(`untrusted proof falls back to full checks: ${label}`,async()=>{
  const h=harness();mutate(h);assert.equal((await h.execute()).reuse,false);
 });
@@ -125,12 +220,14 @@ for(const [label,mutate]of [
  ['different tree',h=>h.receipt.tree='0'.repeat(40)],
  ['different workflow blob',h=>h.receipt.workflowBlobSha='0'.repeat(40)],
  ['different policy',h=>h.receipt.policy='old-policy'],
+ ['old schema',h=>h.receipt.schemaVersion=1],
  ['wrong run identity',h=>h.receipt.sourceRunId=901],
  ['wrong run attempt',h=>h.receipt.sourceAttempt=1],
  ['wrong repository',h=>h.receipt.repositoryId='123'],
  ['unexpected field',h=>h.receipt.unknown='ignored-proof'],
  ['nonfull proof chain',h=>h.receipt.mode='reused'],
  ['missing group',h=>h.receipt.requiredJobs.pop()],
+ ['missing browser matrix member',h=>h.receipt.browserGroups.pop()],
  ['skipped receipt group',h=>h.receipt.jobResults[REQUIRED_JOBS[0]]='skipped'],
  ['different checkout tree',h=>h.commit.tree.sha='0'.repeat(40)],
  ['wrong checkout commit',h=>h.commit.sha='0'.repeat(40)],
@@ -200,11 +297,20 @@ test('receipt creation rejects reused, failed, mismatched and missing plans',()=
 
 test('the final reused gate binds a successful proof to the same current main checkout',()=>{
  assert.deepEqual(validateReusedPlan({context:context(),identity,plan:reusedPlan()}),{sourceRunId:900,sourceAttempt:2,tree:identity.tree});
- for(const field of ['tree','checkout_sha','workflow_blob_sha','source_run_id','source_attempt','reuse']){
+ for(const field of ['tree','checkout_sha','workflow_blob_sha','source_run_id','source_attempt','reuse','selection']){
   const plan=reusedPlan();plan.outputs[field]='invalid';assert.throws(()=>validateReusedPlan({context:context(),identity,plan}),field);
  }
  const failed=reusedPlan();failed.result='failure';assert.throws(()=>validateReusedPlan({context:context(),identity,plan:failed}));
  assert.throws(()=>validateReusedPlan({context:{...context(),eventName:'workflow_dispatch'},identity,plan:reusedPlan()}));
+});
+
+test('the reused aggregate requires its current guided gate and intentional skipped heavy jobs',()=>{
+ const needs={...Object.fromEntries(REQUIRED_JOBS.map(name=>[name,{result:'skipped'}])),
+  'guided-forms-and-discovery':{result:'success'}};
+ assert.equal(validateReusedJobResults(needs),true);
+ for(const name of REQUIRED_JOBS)for(const result of [undefined,'failure','cancelled',name==='guided-forms-and-discovery'?'skipped':'success']){
+  assert.throws(()=>validateReusedJobResults({...needs,[name]:{result}}),`${name}: ${result}`);
+ }
 });
 
 test('checkout identity comes from clean committed files and includes the policy producer blobs',async()=>{
@@ -212,10 +318,14 @@ test('checkout identity comes from clean committed files and includes the policy
  const git=(...args)=>execFileSync('git',args,{cwd:directory,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
  try {
   git('init','--quiet');await mkdir(join(directory,'.github/workflows'),{recursive:true});await mkdir(join(directory,'scripts/ci'),{recursive:true});
-  await writeFile(join(directory,WORKFLOW_PATH),'name: fixture\n');await writeFile(join(directory,'scripts/ci/reuse-validation.mjs'),'// fixture\n');await writeFile(join(directory,'.gitignore'),'.local/\n');
+  await writeFile(join(directory,WORKFLOW_PATH),'name: fixture\n');
+  for(const name of ['reuse-validation.mjs','select-tests.mjs','change-scope.mjs'])await writeFile(join(directory,'scripts/ci',name),'// fixture\n');
+  await writeFile(join(directory,'.gitignore'),'.local/\n');
   git('add','.');git('-c','user.name=CI fixture','-c','user.email=ci@example.test','commit','--quiet','-m','fixture');
   const result=readCheckoutIdentity(directory);assert.equal(result.checkoutSha,git('rev-parse','HEAD'));
   assert.equal(result.tree,git('rev-parse','HEAD^{tree}'));assert.equal(result.reuseBlobSha,git('rev-parse','HEAD:scripts/ci/reuse-validation.mjs'));
+  assert.equal(result.selectorBlobSha,git('rev-parse','HEAD:scripts/ci/select-tests.mjs'));
+  assert.equal(result.scopeBlobSha,git('rev-parse','HEAD:scripts/ci/change-scope.mjs'));
   await mkdir(join(directory,'.local'));await writeFile(join(directory,'.local/generated'),'ignored');assert.deepEqual(readCheckoutIdentity(directory),result);
   await writeFile(join(directory,WORKFLOW_PATH),'changed\n');assert.throws(()=>readCheckoutIdentity(directory),/clean tracked checkout/);
  }finally{await rm(directory,{recursive:true,force:true});}
