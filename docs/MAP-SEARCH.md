@@ -24,7 +24,7 @@ A nevek elhelyezése a rögzített földrajzi ponthoz és helytípushoz kötött
 
 A magyarországi település- és városrésznevek alaptérképi feliratai helyett ezeket a saját, kanonikus neveket jelenítjük meg. Az utcák, utak és a többi háttértérképi elem továbbra is az OpenFreeMap rétegeiből származik. A Magyarországon kívüli alaptérképi helynevek megmaradnak.
 
-A névsűrűséget a hely típusa, a valódi tartalmazási viszonyok, a nagyítás és a MapLibre feliratütközés-kezelése határozza meg. Az egymás mellett fekvő városrészeket nem pusztán a területük alapján osztjuk külön nagyítási sávokba. Egy adott nézetben a feliratok csak annyian jelennek meg, amennyien olvashatóan elférnek; a többi hely a közelítéssel vagy a szöveges keresővel érhető el.
+A nevek megjelenésének minimumszintjét a hely típusa és a valódi tartalmazási viszonyok határozzák meg. Az egymás mellett fekvő városrészeket nem pusztán a területük alapján osztjuk külön nagyítási sávokba. A közelítés új neveket ad hozzá, a már megjelent neveket nem rejti el. A feliratok átfedhetik egymást: az ütközésvizsgálat nem cserélheti le őket mozgatáskor vagy nagyításkor. Zsúfolt helyen közelítéssel vagy a szöveges keresővel is kiválasztható a kívánt hely.
 
 A térkép display-only geometriát használ. Az ingatlanok valódi városrésztagságát továbbra is a teljes felbontású MySQL-geometriák és a meglévő térbeli/tagsági indexek döntik el. Az eladói pontos cím és a szerveroldali Google-geokódolás működése változatlan.
 
