@@ -5,7 +5,10 @@ import {MAX_SEARCH_LOCATIONS, expandLocationSelections, toggleMapLocation} from 
 const DATA_ROOT = new URL('./data/map/', import.meta.url);
 const MIN_AREA_ZOOM = 8;
 const MAX_CITIES = 8;
-const MAX_FEATURES = 650;
+// The already downloaded national registry is a small, bounded point dataset.
+// Keep it in the renderer so camera moves never evict a label still on screen.
+const MAX_FEATURES = 10000;
+const LABEL_BOUNDS = Object.freeze([-180, -90, 180, 90]);
 const MAX_OPTIONS = 120;
 const MAX_CITY_POINTS = 200000;
 const MAX_SELECTED = MAX_SEARCH_LOCATIONS;
@@ -27,14 +30,15 @@ const emptyCollection = () => ({type: 'FeatureCollection', features: []});
 
 export function selectablePlaceLabelLayout() {
   return {'text-field': ['format', '+ ', {'font-scale': 0.85}, ['get', 'name'], {}],
-    'text-font': ['Noto Sans Regular'], 'text-size': ['interpolate', ['linear'], ['zoom'], 6, 12, 11, 14, 15, 16],
+    'text-font': ['Noto Sans Regular'], 'text-size': 14,
     'text-padding': 5, 'text-max-width': 13,
     // The visible add/select affordance is constant in both selection states.
     // Selection changes paint only, so neither the name nor its hit box moves.
     'text-anchor': ['case', ['==', ['get', 'kind'], 'city'], 'bottom', 'top'],
     'text-offset': ['case', ['==', ['get', 'kind'], 'city'], ['literal', [0, -0.65]], ['literal', [0, 0.65]]],
-    'text-allow-overlap': false,
-    'text-ignore-placement': false, 'symbol-sort-key': ['get', 'priority']};
+    // Place selection must not depend on collision winners or tile edges.
+    'text-allow-overlap': true, 'text-ignore-placement': true,
+    'symbol-avoid-edges': false, 'symbol-sort-key': ['get', 'priority']};
 }
 
 const finite = value => typeof value === 'number' && Number.isFinite(value);
@@ -460,25 +464,18 @@ export async function loadDemoMatchingGeometries(ids, getLocation, {signal} = {}
   return new Map(choices.map(choice => [choice.id, loaded.get(choice.file)?.get(choice.boundaryId)]).filter(([, geometry]) => geometry));
 }
 
-/** Labels, rather than polygon areas, determine which named choices are shown. */
+/** Stable eligibility/order; camera position never changes a label's priority. */
 export function chooseVisiblePlaceLabels(features, bounds, zoom, selectedIds = [], maxFeatures = MAX_FEATURES) {
   if (!Array.isArray(features) || !validBounds(bounds) || !finite(zoom)) return [];
-  const selected = new Set(selectedIds), x = (bounds[0] + bounds[2]) / 2, y = (bounds[1] + bounds[3]) / 2;
-  // Let the city's eligible named parts win ordinary collisions as soon as
-  // they appear (Budapest's Buda/Pest start at 8, most quarters at 10). This is a
-  // zoom rule, never a consequence of selecting a name or moving its anchor.
-  const detailedCities = new Set(features.filter(feature => ['neighborhood', 'district'].includes(feature?.properties?.kind)
-    && finite(feature.properties.minZoom) && feature.properties.minZoom <= zoom).map(feature => feature.properties.city));
-  const priority = feature => feature.properties.priority + (feature.properties.kind === 'city' && detailedCities.has(feature.properties.city) ? 10000 : 0);
-  const distance = feature => (feature.geometry.coordinates[0] - x) ** 2 + (feature.geometry.coordinates[1] - y) ** 2;
+  const selected = new Set(selectedIds);
   const result = features.filter(feature => feature?.geometry?.type === 'Point'
     && Array.isArray(feature.geometry.coordinates) && feature.geometry.coordinates.length === 2
     && feature.geometry.coordinates.every(finite) && finite(feature.properties?.minZoom)
     && (selected.has(feature.id) || feature.properties.minZoom <= zoom)
     && boundsIntersect(bounds, [...feature.geometry.coordinates, ...feature.geometry.coordinates]))
-    .sort((left, right) => priority(left) - priority(right)
+    .sort((left, right) => left.properties.priority - right.properties.priority
       || Number(right.properties.kind === 'district') - Number(left.properties.kind === 'district')
-      || distance(left) - distance(right) || String(left.id).localeCompare(String(right.id)));
+      || String(left.id).localeCompare(String(right.id)));
   // Budapest's district and its identically named search polygon are one label;
   // preserve the exact selected identity when it needs to be removed again.
   const boundaries = new Map();
@@ -490,10 +487,7 @@ export function chooseVisiblePlaceLabels(features, bounds, zoom, selectedIds = [
   const limit = Math.max(1, Math.min(MAX_FEATURES, Math.trunc(maxFeatures) || MAX_FEATURES));
   const choices = [...boundaries.values()], pinned = choices.filter(feature => selected.has(feature.id));
   const retained = new Set([...pinned.slice(0, limit), ...choices.filter(feature => !selected.has(feature.id)).slice(0, Math.max(0, limit - pinned.length))]);
-  // Selection may retain a label outside the normal viewport cap, but it must
-  // not reorder existing symbols or change their collision-placement priority.
-  return result.filter(feature => retained.has(feature))
-    .map(feature => priority(feature) === feature.properties.priority ? feature : {...feature, properties: {...feature.properties, priority: priority(feature)}});
+  return result.filter(feature => retained.has(feature));
 }
 
 /** Resolve only a rendered text hit; empty polygon interiors are not targets. */
@@ -548,7 +542,8 @@ export function createLocationMap(container, {selectedIds = [], getLocation, onS
   let pendingFocus = [...selected][0] || null, viewportAbort, bootAbort, timer, generation = 0;
   let pendingFitSelection = readOnly && selected.size > 0;
   let currentLabels = [], currentOutlines = [], failed = false, backgroundUnavailable = false, loading = false;
-  let lastOptions = null, lastLabelPayload = '', lastOutlinePayload = '';
+  let lastOptions = null, lastLabelPayload = '', lastOutlinePayload = '', lastLabelFilter = '';
+  let labelZoomStops = [], selectedLabelIds = [];
   let camera = {center: [19.5, 47.16], zoom: 7};
   const outlineCache = new Map();
   const labelSelection = new Map();
@@ -580,15 +575,34 @@ export function createLocationMap(container, {selectedIds = [], getLocation, onS
   };
   function paintLabels() {
     if (!ready || disposed) return;
-    const features = currentLabels;
+    // Every validated point stays available outside the viewport too. Only an
+    // explicit selection can change an alias identity; pan/zoom never setData.
+    const features = chooseVisiblePlaceLabels(registry.features, LABEL_BOUNDS, 18, [...selected]);
+    currentLabels = features;
+    selectedLabelIds = features.filter(feature => selected.has(feature.id)).map(feature => feature.id);
     const payload = JSON.stringify(features);
     if (payload !== lastLabelPayload) { lastLabelPayload = payload; map.getSource(LABEL_SOURCE).setData({type: 'FeatureCollection', features}); }
     for (const feature of features) {
       const value = selected.has(feature.id);
-      if (labelSelection.get(feature.id) === value) continue;
+      const previous = labelSelection.get(feature.id);
+      if (previous === value || previous === undefined && !value) continue;
       map.setFeatureState({source: LABEL_SOURCE, id: feature.id}, {selected: value});
       labelSelection.set(feature.id, value);
     }
+    paintLabelVisibility();
+  }
+  function paintLabelVisibility() {
+    if (!ready || disposed) return;
+    const zoom = map.getZoom();
+    const threshold = labelZoomStops.findLast(value => value <= zoom) ?? -1;
+    const forced = selectedLabelIds.filter(id => registry.byId.get(id).properties.minZoom > threshold);
+    const key = `${threshold}:${forced.join('|')}`;
+    if (key === lastLabelFilter) return;
+    lastLabelFilter = key;
+    // Cumulative minimum levels only: zooming in adds names without displacing
+    // earlier ones. Do not rebuild tiles for every fractional zoom or pan.
+    map.setFilter(LABEL_LAYERS[0], ['any', ['<=', ['get', 'minZoom'], threshold],
+      ['in', ['get', 'id'], ['literal', forced]]]);
   }
   function paintOutlines() {
     if (!ready || disposed) return;
@@ -678,7 +692,6 @@ export function createLocationMap(container, {selectedIds = [], getLocation, onS
     if (!ready || !visible()) return;
     const request = ++generation; viewportAbort?.abort(); viewportAbort = new AbortController();
     const signal = viewportAbort.signal, view = bounds();
-    currentLabels = chooseVisiblePlaceLabels(registry.features, view, map.getZoom(), [...selected]); paintLabels();
     const selectedBoundaries = [...selected].map(id => ({id, label: registry.byId.get(id)})).filter(item => item.label
       && boundsIntersect(view, manifest.focus[item.label.properties.boundaryId] || manifest.focus[item.id]));
     const jobs = new Map();
@@ -799,9 +812,10 @@ export function createLocationMap(container, {selectedIds = [], getLocation, onS
       library = renderer; manifest = index;
       try { parents = validateNeighborhoodHierarchy(index.hierarchy, index, getLocation); registry = validatePlaceLabels(index.labels, index, getLocation); }
       catch (error) { manifestPromise = null; throw error; }
-      lastLabelPayload = ''; lastOutlinePayload = ''; lastOptions = null; labelSelection.clear();
+      lastLabelPayload = ''; lastOutlinePayload = ''; lastLabelFilter = ''; lastOptions = null; labelSelection.clear();
+      labelZoomStops = [...new Set(registry.features.map(feature => feature.properties.minZoom))].sort((a, b) => a - b);
       map = new library.Map({container: canvas, style: structuredClone(index.style), center: camera.center, zoom: camera.zoom,
-        minZoom: 6, maxZoom: 18, dragRotate: false, pitchWithRotate: false, scrollZoom: false, doubleClickZoom: false,
+        minZoom: 6, maxZoom: 18, dragRotate: false, pitchWithRotate: false, scrollZoom: false, doubleClickZoom: false, fadeDuration: 0,
         attributionControl: false, locale: {'NavigationControl.ZoomIn': 'Nagyítás', 'NavigationControl.ZoomOut': 'Kicsinyítés', 'AttributionControl.ToggleAttribution': 'Források'}});
       map.touchZoomRotate.disableRotation();
       map.addControl(new library.NavigationControl({showCompass: false}), 'top-left');
@@ -839,7 +853,7 @@ export function createLocationMap(container, {selectedIds = [], getLocation, onS
       map.addSource(OUTLINE_SOURCE, {type: 'geojson', data: emptyCollection()});
       map.addLayer({id: 'otthonra-selected-outlines', type: 'line', source: OUTLINE_SOURCE,
         paint: {'line-color': '#c6623e', 'line-width': 2.5, 'line-opacity': 0.95}});
-      map.addSource(LABEL_SOURCE, {type: 'geojson', data: emptyCollection(), promoteId: 'id'});
+      map.addSource(LABEL_SOURCE, {type: 'geojson', data: emptyCollection(), promoteId: 'id', buffer: 512});
       const layout = selectablePlaceLabelLayout();
       if (readOnly) layout['text-field'] = ['get', 'name'];
       const selectedStyle = ['boolean', ['feature-state', 'selected'], false];
@@ -847,6 +861,8 @@ export function createLocationMap(container, {selectedIds = [], getLocation, onS
         paint: {'text-color': ['case', selectedStyle, '#a64c2c', '#284b41'],
           'text-halo-color': ['case', selectedStyle, '#fff8ec', '#fffdf7'], 'text-halo-width': 2.5}});
       ready = true; failed = false; booting = false;
+      paintLabels();
+      map.on('zoom', paintLabelVisibility);
       map.on('moveend', scheduleViewport); map.on('idle', refreshOptions); map.on('click', click); map.on('mousemove', hover);
       map.on('movestart', () => { viewportAbort?.abort(); generation++; loading = false; });
       if (pendingFitSelection) fitSelection(); else if (pendingFocus) focus(pendingFocus); else scheduleViewport();
