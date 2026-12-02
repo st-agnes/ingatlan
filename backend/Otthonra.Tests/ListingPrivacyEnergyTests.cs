@@ -219,7 +219,7 @@ public sealed class ListingPrivacyEnergyTests
     public void NewPublicAndPrivacyFieldsAreMappedWithoutExposingPrivateCreationMetadata()
     {
         using var db = new AppDb(new DbContextOptionsBuilder<AppDb>().UseMySql(
-            "Server=localhost;Database=model_only;User=test;Password=test", new MySqlServerVersion(new Version(8, 0, 36))).Options);
+            "Server=localhost;Database=model_only;User=test;Password=test", new MySqlServerVersion(new Version(8, 4, 0))).Options);
         var property = db.Model.FindEntityType(typeof(Property))!;
         Assert.True(property.FindProperty(nameof(Property.Balcony))!.IsNullable);
         Assert.Equal(true, property.FindProperty(nameof(Property.HideStreet))!.GetDefaultValue());

@@ -10,7 +10,7 @@ public class SellerFeedbackSchemaTests
 {
     private static AppDb Context() => new(new DbContextOptionsBuilder<AppDb>().UseMySql(
         "Server=localhost;Database=model_only;User=test;Password=test",
-        new MySqlServerVersion(new Version(8, 0, 36))).Options);
+        new MySqlServerVersion(new Version(8, 4, 0))).Options);
 
     private static void Unique(IEntityType entity, params string[] fields) =>
         Assert.Contains(entity.GetIndexes(), index => index.IsUnique && index.Properties.Select(property => property.Name).SequenceEqual(fields));

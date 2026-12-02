@@ -1,0 +1,226 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {access, readFile} from 'node:fs/promises';
+import {posix} from 'node:path';
+import {BROWSER_GROUPS} from '../scripts/ci/browser-runner.mjs';
+import {CI_JOB_IDS, BROWSER_GROUP_IDS, MAX_CHANGED_PATHS, TEST_OWNERS, selectTests} from '../scripts/ci/select-tests.mjs';
+
+const root = new URL('../', import.meta.url);
+const selected = (...paths) => selectTests({paths});
+const fullCoverage = value => {
+  assert.equal(value.mode, 'full');
+  assert.deepEqual(value.jobs, [...CI_JOB_IDS]);
+  assert.deepEqual(value.browserGroups, [...BROWSER_GROUP_IDS]);
+};
+const expectedBrowsers = [
+  'tests/browser.test.mjs', 'tests/street-search-browser.test.mjs',
+  'tests/attributes-browser.test.mjs', 'tests/areas-browser.test.mjs',
+  'tests/neighborhood-search-browser.test.mjs', 'tests/neighborhood-map-browser.test.mjs',
+  'tests/wizard-dock-browser.test.mjs', 'tests/seller-form-browser.test.mjs',
+  'tests/broker-browser.test.mjs', 'tests/interaction-browser.test.mjs',
+  'tests/matching-browser.test.mjs', 'tests/seller-feedback-browser.test.mjs',
+  'tests/conversation-layout-browser.test.mjs', 'tests/onboarding-browser.test.mjs',
+  'tests/public-listings-browser.test.mjs', 'tests/landing-refund-browser.test.mjs',
+  'tests/tab-resume-browser.test.mjs', 'tests/activity-notifications-browser.test.mjs'
+];
+
+test('known map styling selects rendering and public detail coverage without a database', () => {
+  for (const path of ['dist/location-map.css', 'dist/vendor/maplibre/maplibre-gl.css',
+    'dist/vendor/maplibre/maplibre-gl.mjs', 'dist/vendor/maplibre/maplibre-gl-worker.mjs']) {
+    const plan = selected(path);
+    assert.equal(plan.mode, 'selected', path);
+    assert.deepEqual(plan.jobs, ['static-checks', 'browser-tests'], path);
+    assert.deepEqual(plan.browserGroups, ['map', 'onboarding'], path);
+  }
+});
+
+test('map JavaScript includes transitive demo matching and every client consumer', async () => {
+  assert.match(await readFile(new URL('dist/model.js', root), 'utf8'), /import\(['"]\.\/location-map\.js['"]\)/);
+  const plan = selected('dist/location-map.js');
+  assert.equal(plan.mode, 'selected');
+  assert.deepEqual(plan.jobs, ['static-checks', 'browser-tests']);
+  assert.deepEqual(plan.browserGroups, [...BROWSER_GROUP_IDS]);
+});
+
+test('public listing presentation includes signed-in discovery consumers', () => {
+  for (const path of ['dist/public-listings.js', 'dist/public-listings.css', 'dist/matching-presentation.js']) {
+    const plan = selected(path);
+    assert.equal(plan.mode, 'selected');
+    assert.deepEqual(plan.jobs, ['static-checks', 'browser-tests']);
+    assert.deepEqual(plan.browserGroups, ['workspace', 'onboarding']);
+  }
+});
+
+test('shared application shell retains actual hosted DOM and onboarding contracts', () => {
+  const plan = selected('dist/app.js');
+  assert.equal(plan.mode, 'selected');
+  assert.deepEqual(plan.jobs, ['static-checks', 'browser-tests', 'onboarding-integration', 'build-and-test']);
+  assert.deepEqual(plan.browserGroups, [...BROWSER_GROUP_IDS]);
+  assert.ok(!plan.jobs.includes('container-package') && !plan.jobs.includes('seed-importer'));
+});
+
+test('shared styles exercise all browser layouts without starting a database', () => {
+  const plan = selected('dist/style.css');
+  assert.equal(plan.mode, 'selected');
+  assert.deepEqual(plan.jobs, ['static-checks', 'browser-tests']);
+  assert.deepEqual(plan.browserGroups, [...BROWSER_GROUP_IDS]);
+});
+
+test('documentation retains static policy checks and skips heavy groups', () => {
+  const plan = selected('README.md', 'backend/README.md', 'docs/CI-TESTING.md',
+    'docs/MATCHING.md', 'dist/THIRD-PARTY-NOTICES.txt', 'LICENSE');
+  assert.equal(plan.mode, 'selected');
+  assert.deepEqual(plan.jobs, ['static-checks']);
+  assert.deepEqual(plan.browserGroups, []);
+});
+
+test('shared contracts, backend, catalogues, generators and configuration fail closed', () => {
+  for (const path of [
+    'dist/model.js', 'dist/api.js', 'dist/matching.js', 'dist/onboarding.js',
+    'dist/locations.js', 'dist/attributes.js', 'dist/accounts.js', 'dist/public-profile.js',
+    'dist/locations-data.js', 'dist/regions-data.js', 'dist/agglomerations-data.js',
+    'dist/neighborhoods-data.js', 'dist/neighborhood-demo-points.js', 'dist/street-demo-data.js',
+    'dist/data/settlements.json', 'dist/data/map/index.json', 'dist/data/map/town-deleted.json',
+    'backend/Otthonra.Api/Program.cs', 'backend/Otthonra.Tests/Otthonra.Tests.csproj',
+    'backend/Otthonra.Api/Data/test-fixtures.json', 'backend/fixtures/matching-ranking-cases.json',
+    'scripts/build-neighborhood-map.py', 'scripts/import-streets.py', 'scripts/gcp/export-demo-data.mjs',
+    'scripts/gcp/prepare-site.mjs', 'scripts/dev.mjs', 'data/streets/source.json.gz',
+    'dist/runtime-config.js', 'dist/index.html', 'global.json', 'NuGet.Config',
+    'docker-compose.yml', '.devcontainer/devcontainer.json', 'firebase.json'
+  ]) fullCoverage(selected(path));
+});
+
+test('every CI workflow and policy change forces full validation', () => {
+  for (const path of [
+    '.github/workflows/ci.yml', '.github/workflows/deploy-dev.yml', '.github/workflows/new.yml',
+    '.github/actions/ci-node/action.yml', 'scripts/ci/select-tests.mjs',
+    'scripts/ci/browser-runner.mjs', 'scripts/ci/reuse-validation.mjs',
+    'scripts/ci/checkout-patterns.txt', 'tests/ci-test-selection.test.mjs',
+    'tests/ci-workflow.test.mjs', 'tests/ci-reuse-validation.test.mjs', 'AGENTS.md', 'docs/AGENTS.md'
+  ]) fullCoverage(selected(path));
+});
+
+test('test-only changes select each actual owner, including dual-use offline suites', () => {
+  assert.deepEqual(selected('tests/neighborhood-map-browser.test.mjs').jobs, ['browser-tests']);
+  assert.deepEqual(selected('tests/neighborhood-map-browser.test.mjs').browserGroups, ['map']);
+  assert.deepEqual(selected('tests/model.test.mjs').jobs, ['static-checks']);
+  assert.deepEqual(selected('tests/street-search-browser.test.mjs').jobs, ['static-checks', 'browser-tests']);
+  assert.deepEqual(selected('tests/street-search-browser.test.mjs').browserGroups, ['locations']);
+  assert.deepEqual(selected('tests/gcp-deployment.test.mjs').jobs, ['static-checks', 'onboarding-integration']);
+  assert.deepEqual(selected('tests/hosted-browser.test.mjs').jobs, ['build-and-test']);
+  assert.deepEqual(selected('backend/seed-smoke.mjs').jobs, ['seed-importer']);
+  assert.deepEqual(selected('backend/Otthonra.Tests/MatchingTests.cs').jobs, ['build-and-test']);
+  assert.deepEqual(selected('backend/Otthonra.Tests/LegacyStreetCatalogReference.cs').jobs, ['build-and-test']);
+  assert.deepEqual(selected('backend/street-store-smoke.py').jobs, ['postal-street-integration', 'build-and-test']);
+  assert.deepEqual(selected('backend/onboarding-store.py').jobs, ['onboarding-integration', 'build-and-test']);
+});
+
+test('shared test helpers retain all consumers including actual hosted browsers', () => {
+  for (const path of ['tests/editor-browser-helpers.mjs', 'tests/map-browser-network.mjs']) {
+    const plan = selected(path);
+    assert.equal(plan.mode, 'selected');
+    assert.deepEqual(plan.jobs, ['static-checks', 'browser-tests', 'build-and-test']);
+    assert.deepEqual(plan.browserGroups, [...BROWSER_GROUP_IDS]);
+  }
+  assert.deepEqual(selected('backend/smoke-address.mjs').jobs,
+    ['postal-street-integration', 'onboarding-integration', 'build-and-test']);
+  assert.deepEqual(selected('backend/smoke-privacy.mjs').jobs, ['static-checks', 'build-and-test']);
+});
+
+test('unions include both rename paths and preserve deleted-path dependencies', () => {
+  // The diff collector supplies old and new names; an unreviewed destination
+  // cannot inherit the narrower ownership of the previous name.
+  fullCoverage(selected('dist/location-map.css', 'dist/new-map.css'));
+  const plan = selected('tests/neighborhood-map-browser.test.mjs', 'tests/hosted-browser.test.mjs');
+  assert.deepEqual(plan.jobs, ['browser-tests', 'build-and-test']);
+  assert.deepEqual(plan.browserGroups, ['map']);
+  fullCoverage(selected('backend/Otthonra.Api/DeletedController.cs'));
+});
+
+test('unknown paths, missing paths, invalid paths and truncated lists require full coverage', () => {
+  for (const paths of [undefined, null, [], Array(1), {}, 'dist/location-map.css', [null], [1],
+    ['/dist/location-map.css'], ['./dist/location-map.css'], ['dist/../README.md'],
+    ['dist//location-map.css'], ['dist\\location-map.css'], ['dist/location-map.css\nREADME.md'],
+    ['README.md\0'], [''], ['constructor'], ['toString'], ['__proto__'],
+    ['x'.repeat(4097)], ['tests/new-browser.test.mjs'], ['backend/Otthonra.Tests/NewTest.cs'], ['docs/new.json'],
+    Array(MAX_CHANGED_PATHS + 1).fill('README.md')]) fullCoverage(selectTests({paths}));
+  for (const options of [null, [], false, {paths: ['README.md'], complete: false},
+    {paths: ['README.md'], complete: 'true'}, {paths: ['README.md'], truncated: true},
+    {paths: ['README.md'], truncated: 'false'}, {paths: ['README.md'], forceFull: 'false'}]) {
+    fullCoverage(selectTests(options));
+  }
+});
+
+test('manual full requests retain all jobs and bound their explanation', () => {
+  const plan = selectTests({paths: ['dist/location-map.css'], forceFull: true, reason: 'Manual full validation.'});
+  fullCoverage(plan);
+  assert.equal(plan.reason, 'Manual full validation.');
+  for (const reason of ['x'.repeat(181), 'untrusted\nmessage', {}, '']) {
+    const value = selectTests({forceFull: true, reason});
+    fullCoverage(value);
+    assert.ok(value.reason.length <= 180 && !/[\x00-\x1f\x7f]/.test(value.reason));
+  }
+});
+
+test('plans have deterministic bounded whitelists and independent mutable results', () => {
+  const paths = ['tests/hosted-browser.test.mjs', 'dist/public-listings.css', 'dist/location-map.css'];
+  const plan = selected(...paths);
+  assert.deepEqual(plan, selected(...paths.toReversed(), paths[0]));
+  assert.ok(plan.jobs.every(job => CI_JOB_IDS.includes(job)));
+  assert.ok(plan.browserGroups.every(group => BROWSER_GROUP_IDS.includes(group)));
+  assert.ok(!plan.jobs.includes('guided-forms-and-discovery'));
+  plan.jobs.push('untrusted'); plan.browserGroups.length = 0;
+  assert.deepEqual(selected(...paths).browserGroups, ['map', 'workspace', 'onboarding']);
+  assert.ok(!selected(...paths).jobs.includes('untrusted'));
+});
+
+test('browser inventory preserves every existing case exactly once and owns its exact group', async () => {
+  assert.deepEqual(Object.keys(BROWSER_GROUPS).sort(), [...BROWSER_GROUP_IDS].sort());
+  const files = Object.values(BROWSER_GROUPS).flat();
+  assert.equal(files.length, new Set(files).size);
+  assert.deepEqual([...files].sort(), [...expectedBrowsers].sort());
+  assert.deepEqual(BROWSER_GROUPS.map, ['tests/neighborhood-map-browser.test.mjs']);
+  for (const [group, paths] of Object.entries(BROWSER_GROUPS)) {
+    for (const path of paths) {
+      await access(new URL(path, root));
+      assert.deepEqual(selected(path).browserGroups, [group], path);
+    }
+  }
+});
+
+test('the actual workflow and transitive local test imports retain every job owner', async () => {
+  const workflow = await readFile(new URL('.github/workflows/ci.yml', root), 'utf8');
+  const executions = [];
+  let inJobs = false, job;
+  for (const line of workflow.split('\n')) {
+    if (line === 'jobs:') inJobs = true;
+    if (!inJobs) continue;
+    const foundJob = /^  ([a-z][a-z0-9-]*):$/.exec(line);
+    if (foundJob) job = foundJob[1];
+    for (const match of line.matchAll(/(?:node|python3)\s+((?:tests|backend)\/[\w./-]+\.(?:mjs|py))\b/g)) {
+      executions.push({path: match[1], job});
+    }
+  }
+  assert.ok(executions.length > 50, 'The workflow inventory must discover the real commands.');
+  for (const [group, paths] of Object.entries(BROWSER_GROUPS)) {
+    for (const path of paths) executions.push({path, job: 'browser-tests', group});
+  }
+  const visited = new Set();
+  async function check({path, job, group}) {
+    const key = `${path}:${job}:${group ?? ''}`;
+    if (visited.has(key)) return;
+    visited.add(key);
+    const source = await readFile(new URL(path, root), 'utf8');
+    const plan = selected(path);
+    assert.ok(plan.jobs.includes(job), `${path} must retain ${job}`);
+    if (group) assert.ok(plan.browserGroups.includes(group), `${path} must retain ${group}`);
+    for (const match of source.matchAll(/(?:from\s*|import\s*\()\s*['"](\.[^'"]+\.mjs)['"]/g)) {
+      const imported = posix.normalize(posix.join(posix.dirname(path), match[1]));
+      if (imported.startsWith('tests/') || imported.startsWith('backend/')) {
+        await check({path: imported, job, group});
+      }
+    }
+  }
+  for (const execution of executions) await check(execution);
+  for (const path of Object.keys(TEST_OWNERS)) await access(new URL(path, root));
+});

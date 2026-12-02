@@ -4,7 +4,7 @@ A tároló tartalmazza a szükséges környezet leírását. Az előkészítés�
 
 ## Előkészített felhős workspace / Codespaces / Dev Containers
 
-A `.devcontainer/devcontainer.json` .NET 8 SDK-t, Node.js 22-t és MySQL 8 szolgáltatást definiál. A MySQL külön konténerben, saját kötetben fut. A workspace-en belül nincs szükség saját Docker daemonra; az API a `mysql` szolgáltatásnévvel kapcsolódik az adatbázishoz. A fejlesztői adatbázis kizárólag a compose belső hálózatán érhető el, nem publikál 3306-os portot.
+A `.devcontainer/devcontainer.json` .NET 8 SDK-t, Node.js 22-t és MySQL 8.4 szolgáltatást definiál. A MySQL külön konténerben, saját kötetben fut. A workspace-en belül nincs szükség saját Docker daemonra; az API a `mysql` szolgáltatásnévvel kapcsolódik az adatbázishoz. A fejlesztői adatbázis kizárólag a compose belső hálózatán érhető el, nem publikál 3306-os portot.
 
 GitHub Codespaces esetén a repo Code → Codespaces → Create codespace lehetősége ezt a leírást használja, ha a fiókban elérhető és a szolgáltatás használata engedélyezett. A Codespaces külön szolgáltatás: saját keretei és esetleges díjai vannak. A konfiguráció egy Docker-alapú VS Code Dev Containers környezetben is használható.
 
@@ -50,6 +50,16 @@ docker compose up --build -d
 
 Felület: `http://localhost:8080`; a `/api` ugyanazon a címen működik. Közvetlen API: `http://localhost:5080/api/health`. MySQL: csak a helyi gépről elérhető `127.0.0.1:3306`. A titkokat az indító a `.env` fájlban tárolja, és nem írja ki az értékeiket. A `.env` nem része a Git-tárolónak.
 
+## Meglévő MySQL 8.0 fejlesztői kötet frissítése
+
+Az alkalmazás támogatott adatbázisa MySQL 8.4. A gyökér Compose `mysql_data` és a devcontainer `development_mysql` kötete megmarad; az új `mysql:8.4` kép első indítása a meglévő adatkönyvtárat is frissítheti. Meglévő 8.0-s környezetben az új Compose-konfiguráció indítása vagy a devcontainer újraépítése előtt készíts visszaállítással ellenőrzött mentést.
+
+1. A még régi verzióval futó szerveren ellenőrizd a tényleges `SELECT VERSION()` értéket, a fiókok hitelesítési módját és a [MySQL frissítési előfeltételeit](https://dev.mysql.com/doc/refman/8.4/en/upgrade-prerequisites.html). A támogatott közvetlen út legalább 8.0.35-ről indul; régebbi szervert előbb támogatott 8.0-s javítókiadásra kell frissíteni. A célként használt 8.4-es kiadáshoz futtasd a MySQL Shell Upgrade Checker ellenőrzését.
+2. Készíts adatbázismentést és őrizd meg a szükséges fiók-, jogosultság- és konfigurációadatokat, valamint a `.env` fájlt. Kötetmentés csak szabályosan leállított MySQL-ről készüljön. A 8.4-ben alapból kikapcsolt `mysql_native_password`-t használó fiókokat még a régi szerveren állítsd át `caching_sha2_password`-ra, és ellenőrizd az alkalmazás kapcsolódását.
+3. Állítsd le az alkalmazás írásait és a régi MySQL-t, majd a megfelelő Compose-projekt meglévő kötetével indítsd a 8.4-es szolgáltatást. Ellenőrizd a szerver naplóját, a health végpontot és a korábbi adatok elérhetőségét. A `ConnectionStrings__MySql`-lal megadott külső szerver frissítése annak üzemeltetőjéhez tartozik.
+
+Ne töröld a kötetet a verzióváltás miatt: a `docker compose down -v`, a volume prune és az adatbázis-visszaállítás nem része ennek a frissítésnek. Visszalépéshez a mentést külön, a régi verzióhoz tartozó kötetbe állítsd vissza; a már 8.4 által frissített adatkönyvtárat ne nyisd meg 8.0-s szerverrel. Ez az útmutató előkészítést ír le, a repository frissítése önmagában nem futtat adatbázis-migrációt vagy törlést.
+
 ## Ellenőrzések és leállítás
 
 ```sh
@@ -68,7 +78,7 @@ docker compose down
 
 A smoke-teszt új, véletlen nevű tesztfiókokkal fut. Ellenőrzi a jogosultságokat, a párosítás előtti kontaktzárat, az egyidejű ismételt döntés egyszeri kreditlevonását, a kölcsönös találatot és az üzenetküldést. Éles adatbázison ne futtasd.
 
-A `.github/workflows/ci.yml` minden push és pull request esetén külön GitHub Actions futtatóban állítja össze a .NET 8 és MySQL 8 környezetet, fordít, lefuttatja az xUnit-teszteket és a 63 JavaScript-tesztet, majd elindított API-val az integrációs smoke-tesztet. A CI-adatbázis és jelszavai egyszer használatos tesztkörnyezethez tartoznak. Személyes vagy éles titok nem szükséges hozzá. A workflow állapotát a repo Actions lapján lehet ellenőrizni; a konfiguráció jelenléte önmagában nem jelenti, hogy a futás már sikeres volt.
+A `.github/workflows/ci.yml` teljes ellenőrzése külön GitHub Actions futtatóban állítja össze a .NET 8 és MySQL 8.4 környezetet, fordít, lefuttatja az xUnit- és JavaScript-teszteket, majd elindított API-val az integrációs smoke-teszteket. A változásokhoz rendelt ellenőrzések és a kézi teljes futás részletei a [CI-útmutatóban](CI-TESTING.md) találhatók. A CI-adatbázis és jelszavai egyszer használatos tesztkörnyezethez tartoznak. Személyes vagy éles titok nem szükséges hozzá. A workflow állapotát a repo Actions lapján lehet ellenőrizni; a konfiguráció jelenléte önmagában nem jelenti, hogy a futás már sikeres volt.
 
 ## Fejlesztői elérés, újraindítás és 502
 

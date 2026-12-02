@@ -8,7 +8,7 @@ public class SearchLocationIndexTests
 {
     private static AppDb Context() => new(new DbContextOptionsBuilder<AppDb>().UseMySql(
         "Server=localhost;Database=model_only;User=test;Password=test",
-        new MySqlServerVersion(new Version(8, 0, 36))).Options);
+        new MySqlServerVersion(new Version(8, 4, 0))).Options);
 
     [Fact]
     public void SelectedLocationsRemainCanonicalCompactAndDeduplicated()

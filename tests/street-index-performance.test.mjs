@@ -50,6 +50,14 @@ test('workflow pins the old source and uses three bounded fresh-process pairs wi
  assert.ok(workflow.includes(`ref: ${BASELINE_COMMIT}`));assert.ok(workflow.includes('pull_request:'));
  assert.ok(workflow.includes('timeout-minutes: 15'));assert.ok(workflow.includes('actions/upload-artifact@v4'));
  assert.ok(workflow.includes('persist-credentials: false'));assert.ok(!workflow.includes('id-token: write'));
+ // Changes to unrelated API handlers or database tests do not alter this
+ // catalogue-only probe. Its real build/data/runtime dependencies still do.
+ assert.ok(!workflow.includes("- 'backend/**'"));
+ for(const path of ['backend/Otthonra.Api/StreetCatalog.cs','backend/Otthonra.Api/Otthonra.Api.csproj',
+  'backend/Otthonra.StreetIndex/**','backend/Otthonra.StreetIndexBenchmarks/**',
+  'dist/data/streets.json.gz','dist/data/settlements.json','data/streets/**','global.json']){
+  assert.equal(workflow.split(`- '${path}'`).length-1,2,`${path} must trigger both supported automatic events`);
+ }
  for(const forbidden of ['gcloud ','docker ','ConnectionStrings__','workflow_dispatch: inputs','filter: blob'])assert.ok(!workflow.includes(forbidden));
  assert.ok(runner.includes('round<3'));assert.ok(runner.includes('timeout:90000'));
  assert.ok(runner.includes('OTTHONRA_STARTUP_DIAGNOSTICS:\'false\''));

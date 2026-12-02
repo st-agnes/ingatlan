@@ -1,4 +1,4 @@
-# Otthonra API · .NET 8 + MySQL 8
+# Otthonra API · .NET 8 + MySQL 8.4
 
 Önálló, JWT-hitelesített REST API webes és későbbi mobilkliensekhez. Az árak a teljes HUF-összeget tartalmazzák (79 900 000, nem 79,9). A felhasználó-, ingatlan-, keresés- és párosításazonosítók UUID-k; a helyazonosítók külön, stabil szöveges kulcsok. Az időbélyegek UTC-ben értendők. A frontend API-adaptere a `/api` végpontokhoz csatlakozik.
 
@@ -13,6 +13,8 @@ docker compose up --build -d
 Felület: `http://localhost:8080`; API: `http://localhost:5080/api`; állapot: `/api/health`. A felület Beállítások → API-kapcsolat részén add meg a felülettel azonos `http://localhost:8080` címet, és jelentkezz be. A bejelentkezés másik gépen vagy telefonon csak elérhető, HTTPS-sel védett API-címmel működik.
 
 A Development-környezet első üres adatbázisába három példafiók kerül. Jelszavuk: `OtthonraDemo2026!`. Kereső: `anna@otthonra.local`, eladó: `peter@otthonra.local`, harmadik tesztelő: `eszter@otthonra.local`. Péter ingatlanát már ajánlotta Annának; Anna kedvelése kölcsönös párosítást hoz létre. Az adatbázis a `mysql_data` kötetben marad; egy újraindítás nem állítja vissza.
+
+Meglévő MySQL 8.0-s kötet első 8.4-es indítása előtt készíts mentést, és kövesd a [fejlesztői frissítési útmutatót](../docs/DEVELOPMENT.md#meglévő-mysql-80-fejlesztői-kötet-frissítése). A verzióváltás megőrzi a kötetet.
 
 A backend Docker-buildjének kontextusa a tároló gyökere, így a közös `dist/data/settlements.json` is bekerül a buildbe. A Compose ezt beállítja. Önálló build a gyökérből: `docker build -f backend/Dockerfile .`.
 

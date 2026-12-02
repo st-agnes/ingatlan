@@ -6,7 +6,7 @@ import {createRequire} from 'node:module';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {BROWSER_GROUPS} from '../scripts/ci/browser-runner.mjs';
-import {REQUIRED_JOBS,REQUIRED_JOB_NAMES,readCheckoutIdentity,makeValidationReceipt,receiptArtifactName} from '../scripts/ci/reuse-validation.mjs';
+import {FULL_SELECTION,normalizeSelection,REQUIRED_JOBS,REQUIRED_JOB_NAMES,readCheckoutIdentity,makeValidationReceipt,receiptArtifactName} from '../scripts/ci/reuse-validation.mjs';
 
 const root=new URL('../',import.meta.url),workflowText=await readFile(new URL('.github/workflows/ci.yml',root),'utf8');
 const require=createRequire(import.meta.url);
@@ -39,21 +39,27 @@ test('CI validates every PR and manual run without duplicate feature-branch push
  assert.ok(Object.values(workflow.permissions).every(value=>value==='read'));
 });
 
-test('every required full group runs unless the verified plan explicitly reuses an identical tree',()=>{
+test('every selected group runs unless the verified plan explicitly reuses an identical tree',()=>{
  assert.deepEqual(Object.keys(jobs).sort(),['plan',...REQUIRED_JOBS,'ci-validation'].sort());
  for(const name of REQUIRED_JOBS.filter(name=>name!=='guided-forms-and-discovery')){
   assert.equal(jobs[name].needs,'plan',name);
-  assert.equal(jobs[name].if,"needs.plan.outputs.reuse != 'true'",name);
+  assert.equal(jobs[name].if,`needs.plan.outputs.reuse != 'true' && contains(fromJSON(needs.plan.outputs.selected_jobs || '[]'), '${name}')`,name);
  }
  assert.equal(jobs['guided-forms-and-discovery'].name,'Guided forms and discovery controls');
  assert.equal(jobs['guided-forms-and-discovery'].if,'always()');
  assert.deepEqual(jobs['guided-forms-and-discovery'].needs,['plan','browser-tests']);
  assert.equal(jobs['ci-validation'].if,'always()');
  assert.deepEqual(jobs['ci-validation'].needs,['plan',...REQUIRED_JOBS]);
+ for(const name of ['selection','selected_jobs','browser_groups'])assert.equal(jobs.plan.outputs[name],`\${{ steps.plan.outputs.${name} }}`);
+ assert.equal(String(workflow.on.workflow_dispatch.inputs.full_suite.default),'false');
+ assert.match(scriptFor('plan'),/await planTestSelection\(\{github, context, identity\}\)/);
+ assert.match(scriptFor('plan'),/normalizeSelection\(planned\.selection\)/);
 });
 
-test('static browser shards retain every existing suite once and leave actual hosted flows on both databases',async()=>{
- assert.deepEqual(Object.keys(BROWSER_GROUPS).sort(),jobs['browser-tests'].strategy.matrix.group.toSorted());
+test('four static browser shards retain every existing suite once and leave actual hosted flows on MySQL 8.4',async()=>{
+ assert.deepEqual(Object.keys(BROWSER_GROUPS),['map','locations','workspace','onboarding']);
+ assert.deepEqual(BROWSER_GROUPS.map,['tests/neighborhood-map-browser.test.mjs']);
+ assert.equal(jobs['browser-tests'].strategy.matrix.group,`\${{ fromJSON(needs.plan.outputs.browser_groups || '["map"]') }}`);
  const files=Object.values(BROWSER_GROUPS).flat();
  assert.equal(new Set(files).size,files.length);assert.deepEqual(files.toSorted(),browserFiles.toSorted());
  for(const file of files)await access(new URL(file,root));
@@ -63,7 +69,7 @@ test('static browser shards retain every existing suite once and leave actual ho
   assert.match(main,new RegExp('node '+file.replaceAll('.','\\.')+' http://127\\.0\\.0\\.1:3000'));
   assert.ok(!files.includes(file));
  }
- assert.deepEqual(jobs['build-and-test'].strategy.matrix.mysql,['8.0','8.4']);
+ assert.deepEqual(jobs['build-and-test'].strategy.matrix.mysql,['8.4']);
  assert.equal(jobs['build-and-test'].name,'Build and test (MySQL ${{ matrix.mysql }})');
 });
 
@@ -75,9 +81,14 @@ test('every database service has real credentials, health checks, ports and an i
   assert.deepEqual(mysql.ports,['3306:3306']);assert.match(mysql.options,/--health-cmd=.*SELECT 1/);
   assert.match(job.env.ConnectionStrings__MySql,/^Server=127\.0\.0\.1;Port=3306;Database=otthonra_ci;User=otthonra;/);
   assert.equal(String(job.env.Database__Initialize),'true');
+  if(job.strategy?.matrix?.mysql){
+   assert.deepEqual(job.strategy.matrix.mysql,['8.4'],name);
+   assert.equal(mysql.image,'mysql:${{ matrix.mysql }}',name);
+  }else assert.equal(mysql.image,'mysql:8.4',name);
  }
  const importer=jobs['seed-importer'];
- assert.deepEqual(importer.strategy.matrix.mysql,['8.0','8.4']);
+ assert.deepEqual(importer.strategy.matrix.mysql,['8.4']);
+ assert.equal(importer.name,'Test data importer (MySQL ${{ matrix.mysql }})');
  assert.equal(importer.env.ASPNETCORE_ENVIRONMENT,'Production');assert.equal(importer.env.Deployment__Environment,'test');
  assert.equal(String(importer.env.Database__SeedDemo),'false');assert.equal(String(importer.env.Database__SeedTestFixtures),'false');
  assert.equal(String(importer.env.Geocoding__EnableTestGeocoder),'true');
@@ -110,7 +121,7 @@ test('dependency caches never cache build output and receipts overwrite only the
  assert.equal(docker.with.file,'backend/Dockerfile');assert.equal(String(docker.with.push),'false');
  assert.match(docker.with['cache-from'],/^type=gha,/);assert.match(docker.with['cache-to'],/^type=gha,mode=max,/);
  const artifact=jobs['ci-validation'].steps.find(step=>step.uses==='actions/upload-artifact@v4');
- assert.equal(artifact.if,"steps.validation.outputs.full_validation == 'true'");
+ assert.equal(artifact.if,"steps.validation.outputs.receipt_ready == 'true'");
  assert.equal(artifact.with.path,'.local/ci/receipt.json');assert.equal(artifact.with['if-no-files-found'],'error');
  assert.equal(String(artifact.with['include-hidden-files']),'true');assert.equal(String(artifact.with.overwrite),'true');
  assert.match(runText(jobs['static-checks']),/--ignore-scripts .*yaml@2\.8\.2/);
@@ -123,16 +134,25 @@ async function fixture(action){
  try{
   await mkdir(join(directory,'.github/workflows'),{recursive:true});await mkdir(join(directory,'scripts/ci'),{recursive:true});
   await writeFile(join(directory,'.github/workflows/ci.yml'),workflowText);
-  await writeFile(join(directory,'scripts/ci/reuse-validation.mjs'),await readFile(new URL('scripts/ci/reuse-validation.mjs',root)));
+  for(const name of ['reuse-validation.mjs','select-tests.mjs','change-scope.mjs']){
+   await writeFile(join(directory,'scripts/ci',name),await readFile(new URL('scripts/ci/'+name,root)));
+  }
   const git=(...args)=>execFileSync('git',args,{cwd:directory,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
   git('init','--quiet');git('add','.');git('-c','user.name=CI fixture','-c','user.email=ci@example.test','commit','--quiet','-m','Fixture');
   process.chdir(directory);process.env.GITHUB_WORKSPACE=directory;process.env.GITHUB_RUN_ATTEMPT='1';
   const identity=readCheckoutIdentity(directory);
   const context={repo:{owner:'st-agnes',repo:'ingatlan'},payload:{repository:{id:1441962351}},
    sha:identity.checkoutSha,eventName:'pull_request',ref:'refs/pull/35/merge',runId:1000};
-  const outputs={reuse:'false',tree:identity.tree,checkout_sha:identity.checkoutSha,workflow_blob_sha:identity.workflowBlobSha};
+  const outputs={reuse:'false',tree:identity.tree,checkout_sha:identity.checkoutSha,workflow_blob_sha:identity.workflowBlobSha,
+   selection:JSON.stringify(FULL_SELECTION),selected_jobs:JSON.stringify(FULL_SELECTION.jobs),browser_groups:JSON.stringify(FULL_SELECTION.browserGroups)};
   const needs={plan:{result:'success',outputs},...Object.fromEntries(REQUIRED_JOBS.map(name=>[name,{result:'success'}]))};
   const state={directory,identity,context,needs,outputs:{},messages:[]};
+  state.select=selection=>{
+   selection=normalizeSelection(selection);
+   Object.assign(state.needs.plan.outputs,{selection:JSON.stringify(selection),selected_jobs:JSON.stringify(selection.jobs),
+    browser_groups:JSON.stringify(selection.browserGroups.length?selection.browserGroups:['map'])});
+   for(const name of REQUIRED_JOBS)state.needs[name]={result:name==='guided-forms-and-discovery'||selection.jobs.includes(name)?'success':'skipped'};
+  };
   state.execute=async(id,github={})=>{
    state.outputs={};process.env.CI_JOB_RESULTS=JSON.stringify(state.needs);process.env.CI_BROWSER_RESULTS=JSON.stringify(state.needs);
    const core={setOutput:(key,value)=>{state.outputs[key]=value;},info:message=>state.messages.push(message)};
@@ -146,59 +166,154 @@ async function fixture(action){
  }
 }
 
-test('the actual inline PR/manual plan selects full validation and emits the checked-out identity',()=>fixture(async f=>{
+function changedPathsGithub(f,paths){
+ const baseSha='a'.repeat(40),headSha='b'.repeat(40);
+ f.context.eventName='pull_request';f.context.ref='refs/pull/35/merge';
+ f.context.payload.pull_request={base:{sha:baseSha,repo:{id:1441962351}},head:{sha:headSha,repo:{id:1441962351}}};
+ const baseline={id:800,run_attempt:1,head_sha:baseSha,event:'push',path:'.github/workflows/ci.yml',
+  repository:{id:1441962351},head_repository:{id:1441962351},status:'completed',conclusion:'success'};
+ return {rest:{git:{getCommit:async()=>({data:{sha:f.identity.checkoutSha,tree:{sha:f.identity.tree},parents:[{sha:baseSha},{sha:headSha}]}})},
+  actions:{listWorkflowRuns:async()=>({data:{workflow_runs:[baseline]}}),getWorkflowRun:async()=>({data:baseline})},
+  repos:{compareCommitsWithBasehead:async()=>({data:{status:'ahead',base_commit:{sha:baseSha},merge_base_commit:{sha:baseSha},
+   files:paths.map(filename=>({filename,status:'modified'})),total_files:paths.length}})}}};
+}
+
+test('the actual inline plan safely falls back to full and emits canonical selected jobs and browser groups',()=>fixture(async f=>{
  for(const eventName of ['pull_request','workflow_dispatch']){
   f.context.eventName=eventName;await f.execute('plan',{rest:{}});
   assert.equal(f.outputs.reuse,'false');assert.equal(f.outputs.tree,f.identity.tree);
   assert.equal(f.outputs.checkout_sha,f.identity.checkoutSha);assert.equal(f.outputs.workflow_blob_sha,f.identity.workflowBlobSha);
   assert.equal(f.outputs.artifact_name,receiptArtifactName(f.identity.tree));
+  assert.deepEqual(JSON.parse(f.outputs.selection),FULL_SELECTION);
+  assert.deepEqual(JSON.parse(f.outputs.selected_jobs),FULL_SELECTION.jobs);
+  assert.deepEqual(JSON.parse(f.outputs.browser_groups),FULL_SELECTION.browserGroups);
+ }
+ for(const [paths,selection]of [
+  [['docs/CI-TESTING.md'],{mode:'selected',jobs:['static-checks'],browserGroups:[]}],
+  [['tests/neighborhood-map-browser.test.mjs'],{mode:'selected',jobs:['browser-tests'],browserGroups:['map']}]
+ ]){
+  await f.execute('plan',changedPathsGithub(f,paths));
+  assert.equal(f.outputs.reuse,'false');assert.deepEqual(JSON.parse(f.outputs.selection),selection);
+  assert.deepEqual(JSON.parse(f.outputs.selected_jobs),selection.jobs);
+  assert.deepEqual(JSON.parse(f.outputs.browser_groups),selection.browserGroups.length?selection.browserGroups:['map']);
+  f.select(selection);
+  await f.execute('guided-forms-and-discovery');
+ }
+ f.context.eventName='workflow_dispatch';f.context.payload.inputs={full_suite:true};
+ await f.execute('plan',{rest:{}});assert.deepEqual(JSON.parse(f.outputs.selection),FULL_SELECTION);
+}));
+
+test('the actual inline aggregate writes truthful full and selected receipts after exactly the selected jobs succeed',()=>fixture(async f=>{
+ for(const selection of [FULL_SELECTION,{mode:'selected',jobs:['static-checks'],browserGroups:[]},
+  {mode:'selected',jobs:['browser-tests'],browserGroups:['map']}]){
+  f.select(selection);await f.execute('ci-validation');
+  assert.equal(f.outputs.full_validation,String(selection.mode==='full'));assert.equal(f.outputs.receipt_ready,'true');
+  const receipt=JSON.parse(await readFile(join(f.directory,'.local/ci/receipt.json'),'utf8'));
+  assert.equal(receipt.tree,f.identity.tree);assert.equal(receipt.mode,selection.mode);
+  assert.deepEqual(receipt.requiredJobs,REQUIRED_JOBS.filter(name=>name==='guided-forms-and-discovery'||selection.jobs.includes(name)));
+  assert.deepEqual(receipt.browserGroups,selection.browserGroups);
  }
 }));
 
-test('the actual inline aggregate writes one full receipt only after all required jobs succeed',()=>fixture(async f=>{
- await f.execute('ci-validation');assert.equal(f.outputs.full_validation,'true');
- const receipt=JSON.parse(await readFile(join(f.directory,'.local/ci/receipt.json'),'utf8'));
- assert.equal(receipt.tree,f.identity.tree);assert.deepEqual(receipt.requiredJobs,REQUIRED_JOBS);assert.equal(receipt.mode,'full');
-}));
-
-test('the actual inline aggregate rejects failed, missing or skipped groups and a failed or changed plan',()=>fixture(async f=>{
+test('the actual inline aggregate rejects failed, missing or skipped selected groups and a failed, changed or invalid plan',()=>fixture(async f=>{
  for(const name of REQUIRED_JOBS)for(const result of ['failure','cancelled','skipped',undefined]){
   const before=f.needs[name];if(result===undefined)delete f.needs[name];else f.needs[name]={result};
-  await assert.rejects(f.execute('ci-validation'),/requires successful/);f.needs[name]=before;
+  await assert.rejects(f.execute('ci-validation'),/requires .*succeed/);f.needs[name]=before;
  }
  f.needs.plan.result='failure';await assert.rejects(f.execute('ci-validation'),/plan did not succeed/);f.needs.plan.result='success';
- f.needs.plan.outputs.tree='0'.repeat(40);await assert.rejects(f.execute('ci-validation'),/checkout identity changed/);
+ const tree=f.needs.plan.outputs.tree;
+ f.needs.plan.outputs.tree='0'.repeat(40);await assert.rejects(f.execute('ci-validation'),/checkout identity changed/);f.needs.plan.outputs.tree=tree;
+ for(const selection of [
+  {mode:'selected',jobs:['static-checks'],browserGroups:[]},
+  {mode:'selected',jobs:['browser-tests'],browserGroups:['map']}
+ ]){
+  f.select(selection);
+  for(const name of [...selection.jobs,'guided-forms-and-discovery'])for(const result of ['failure','cancelled','skipped',undefined]){
+   if(result===undefined)delete f.needs[name];else f.needs[name]={result};
+   await assert.rejects(f.execute('ci-validation'),/requires .*succeed/);f.needs[name]={result:'success'};
+  }
+  const unselected=REQUIRED_JOBS.find(name=>f.needs[name].result==='skipped');
+  for(const result of ['success','failure','cancelled']){
+   f.needs[unselected]={result};await assert.rejects(f.execute('ci-validation'),/intentionally skipped/);
+  }
+  f.needs[unselected]={result:'skipped'};
+ }
+ for(const selection of [undefined,'invalid-json',JSON.stringify({mode:'selected',jobs:['browser-tests'],browserGroups:['fake']}),
+  JSON.stringify({mode:'full',jobs:['static-checks'],browserGroups:[]}),
+  JSON.stringify({mode:'selected',jobs:[],browserGroups:['map']})]){
+  f.needs.plan.outputs.selection=selection;await assert.rejects(f.execute('ci-validation'),/selection/);
+ }
  await assert.rejects(access(join(f.directory,'.local/ci/receipt.json')));
 }));
 
-test('the actual inline main plan accepts verified full proof and its aggregate emits no chained receipt',()=>fixture(async f=>{
+test('the actual inline main plan accepts verified full or selected proof and emits no chained receipt',()=>fixture(async f=>{
  f.context.eventName='push';f.context.ref='refs/heads/main';
- const sourceContext={...f.context,eventName:'workflow_dispatch',runId:900};
- const receipt=makeValidationReceipt({context:sourceContext,...f.identity,runAttempt:1,needs:f.needs});
- const archive=execFileSync('python3',['-c',"import base64,io,sys,zipfile\nb=io.BytesIO()\nwith zipfile.ZipFile(b,'w',zipfile.ZIP_DEFLATED) as z: z.writestr('receipt.json',base64.b64decode(sys.argv[1]))\nsys.stdout.buffer.write(b.getvalue())",Buffer.from(JSON.stringify(receipt)).toString('base64')],{stdio:['ignore','pipe','pipe'],timeout:5000});
- const run={id:900,run_attempt:1,head_sha:f.identity.checkoutSha,event:'workflow_dispatch',status:'completed',conclusion:'success',updated_at:new Date().toISOString(),
-  path:'.github/workflows/ci.yml',repository:{id:1441962351},head_repository:{id:1441962351}};
- const artifact={id:901,name:receiptArtifactName(f.identity.tree),expired:false,size_in_bytes:archive.length,
-  workflow_run:{id:900,repository_id:1441962351,head_repository_id:1441962351,head_sha:f.identity.checkoutSha}};
- const github={rest:{actions:{
-  listArtifactsForRepo:async()=>({data:{artifacts:[artifact]}}),getWorkflowRun:async()=>({data:run}),
-  downloadArtifact:async()=>({data:archive}),listJobsForWorkflowRun:async()=>({data:{jobs:[...REQUIRED_JOB_NAMES,'Plan CI validation','CI validation'].map(name=>({name,status:'completed',conclusion:'success'}))}})
- },git:{getCommit:async()=>({data:{sha:f.identity.checkoutSha,tree:{sha:f.identity.tree},parents:[]}})},
- repos:{getContent:async({path})=>({data:{type:'file',sha:path==='.github/workflows/ci.yml'?f.identity.workflowBlobSha:f.identity.reuseBlobSha}})}}};
- await f.execute('plan',github);assert.equal(f.outputs.reuse,'true');assert.equal(f.outputs.source_run_id,900);assert.equal(f.outputs.source_attempt,1);
- f.needs.plan.outputs=Object.fromEntries(Object.entries(f.outputs).map(([key,value])=>[key,String(value)]));
- for(const name of REQUIRED_JOBS)f.needs[name]={result:'skipped'};
- await f.execute('ci-validation');assert.equal(f.outputs.full_validation,'false');
+ const baseSha='a'.repeat(40);
+ for(const [paths,selection]of [[null,FULL_SELECTION],
+  [['docs/CI-TESTING.md'],{mode:'selected',jobs:['static-checks'],browserGroups:[]}],
+  [['tests/neighborhood-map-browser.test.mjs'],{mode:'selected',jobs:['browser-tests'],browserGroups:['map']}]
+ ]){
+  f.select(selection);f.needs.plan.outputs.reuse='false';
+  if(paths)f.context.payload.before=baseSha;else delete f.context.payload.before;
+  const sourceContext={...f.context,eventName:'workflow_dispatch',runId:900};
+  const receipt=makeValidationReceipt({context:sourceContext,...f.identity,runAttempt:1,needs:f.needs});
+  const archive=execFileSync('python3',['-c',"import base64,io,sys,zipfile\nb=io.BytesIO()\nwith zipfile.ZipFile(b,'w',zipfile.ZIP_DEFLATED) as z: z.writestr('receipt.json',base64.b64decode(sys.argv[1]))\nsys.stdout.buffer.write(b.getvalue())",Buffer.from(JSON.stringify(receipt)).toString('base64')],{stdio:['ignore','pipe','pipe'],timeout:5000});
+  const run={id:900,run_attempt:1,head_sha:f.identity.checkoutSha,event:'workflow_dispatch',status:'completed',conclusion:'success',updated_at:new Date().toISOString(),
+   path:'.github/workflows/ci.yml',repository:{id:1441962351},head_repository:{id:1441962351}};
+  const baseline={...run,id:800,head_sha:baseSha,event:'push'};
+  const artifact={id:901,name:receiptArtifactName(f.identity.tree),expired:false,size_in_bytes:archive.length,
+   workflow_run:{id:900,repository_id:1441962351,head_repository_id:1441962351,head_sha:f.identity.checkoutSha}};
+  const successfulNames=new Set(['Plan CI validation','CI validation',...receipt.requiredJobs.flatMap(name=>name==='browser-tests'
+   ?selection.browserGroups.map(group=>`Browser regression (${group})`):[jobs[name].name.replace('${{ matrix.mysql }}','8.4')])]);
+  const github={rest:{actions:{
+   listArtifactsForRepo:async()=>({data:{artifacts:[artifact]}}),listWorkflowRuns:async()=>({data:{workflow_runs:[baseline]}}),
+   getWorkflowRun:async({run_id})=>({data:run_id===800?baseline:run}),downloadArtifact:async()=>({data:archive}),
+   listJobsForWorkflowRun:async()=>({data:{jobs:[...REQUIRED_JOB_NAMES,'Plan CI validation','CI validation'].map(name=>
+    ({name,status:'completed',conclusion:successfulNames.has(name)?'success':'skipped'}))}})
+  },git:{getCommit:async()=>({data:{sha:f.identity.checkoutSha,tree:{sha:f.identity.tree},parents:[]}})},
+  repos:{getContent:async({path})=>({data:{type:'file',sha:{'.github/workflows/ci.yml':f.identity.workflowBlobSha,
+   'scripts/ci/reuse-validation.mjs':f.identity.reuseBlobSha,'scripts/ci/select-tests.mjs':f.identity.selectorBlobSha,
+   'scripts/ci/change-scope.mjs':f.identity.scopeBlobSha}[path]}}),
+   compareCommitsWithBasehead:async()=>({data:{status:'ahead',base_commit:{sha:baseSha},merge_base_commit:{sha:baseSha},
+    files:paths.map(filename=>({filename,status:'modified'})),total_files:paths.length}})}}};
+  await f.execute('plan',github);assert.equal(f.outputs.reuse,'true');assert.equal(f.outputs.source_run_id,900);assert.equal(f.outputs.source_attempt,1);
+  assert.deepEqual(JSON.parse(f.outputs.selection),selection);
+  f.needs.plan.outputs=Object.fromEntries(Object.entries(f.outputs).map(([key,value])=>[key,String(value)]));
+  for(const name of REQUIRED_JOBS)f.needs[name]={result:name==='guided-forms-and-discovery'?'success':'skipped'};
+  await f.execute('guided-forms-and-discovery');
+  await f.execute('ci-validation');assert.equal(f.outputs.full_validation,'false');assert.equal(f.outputs.receipt_ready,'false');
+  for(const name of REQUIRED_JOBS){
+   const before=f.needs[name];f.needs[name]={result:'failure'};
+   await assert.rejects(f.execute('ci-validation'),/guided gate to pass/);f.needs[name]=before;
+  }
+ }
  await assert.rejects(access(join(f.directory,'.local/ci/receipt.json')));
 }));
 
-test('the unchanged guided-browser check is a strict aggregate for full and verified reused runs',()=>fixture(async f=>{
+test('the unchanged guided-browser check is strict for selected, unselected, full and verified reused runs',()=>fixture(async f=>{
  await f.execute('guided-forms-and-discovery');
  for(const result of ['failure','cancelled','skipped']){
-  f.needs['browser-tests'].result=result;await assert.rejects(f.execute('guided-forms-and-discovery'),/Every browser regression/);
+  f.needs['browser-tests'].result=result;await assert.rejects(f.execute('guided-forms-and-discovery'),/Every selected browser regression/);
  }
+ f.select({mode:'selected',jobs:['static-checks'],browserGroups:[]});await f.execute('guided-forms-and-discovery');
+ for(const result of ['success','failure','cancelled',undefined]){
+  if(result===undefined)delete f.needs['browser-tests'];else f.needs['browser-tests'].result=result;
+  await assert.rejects(f.execute('guided-forms-and-discovery'),/Every selected browser regression/);
+ }
+ f.select({mode:'selected',jobs:['browser-tests'],browserGroups:['map']});await f.execute('guided-forms-and-discovery');
+ f.needs.plan.result='cancelled';await assert.rejects(f.execute('guided-forms-and-discovery'),/plan did not succeed/);f.needs.plan.result='success';
+ for(const selection of [undefined,'invalid-json',JSON.stringify({mode:'selected',jobs:[],browserGroups:['map']}),
+  JSON.stringify({mode:'selected',jobs:['browser-tests'],browserGroups:['fake']}),
+  JSON.stringify({mode:'selected',jobs:['browser-tests'],browserGroups:['map','map']}),
+  JSON.stringify({mode:'selected',jobs:['browser-tests'],browserGroups:['workspace','map']})]){
+  f.needs.plan.outputs.selection=selection;await assert.rejects(f.execute('guided-forms-and-discovery'));
+ }
+ f.select(FULL_SELECTION);f.needs['browser-tests'].result='skipped';
  f.context.eventName='push';f.context.ref='refs/heads/main';
  f.needs.plan.outputs={...f.needs.plan.outputs,reuse:'true',source_run_id:'900',source_attempt:'1'};
  await f.execute('guided-forms-and-discovery');
+ f.needs.plan.outputs.selection=JSON.stringify({mode:'selected',jobs:['browser-tests'],browserGroups:['fake']});
+ await assert.rejects(f.execute('guided-forms-and-discovery'),/selection/);
+ f.needs.plan.outputs.selection=JSON.stringify(FULL_SELECTION);
  f.context.eventName='pull_request';await assert.rejects(f.execute('guided-forms-and-discovery'),/verified main-branch plan/);
 }));

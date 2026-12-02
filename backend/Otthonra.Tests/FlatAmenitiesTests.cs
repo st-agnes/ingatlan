@@ -222,7 +222,7 @@ public class FlatAmenitiesTests
         AssertMissing(Dto.Property(p, own: true), "sharedGarden");
         AssertMissing(Dto.Search(q), "sharedGarden");
         using var db = new AppDb(new DbContextOptionsBuilder<AppDb>().UseMySql(
-            "Server=localhost;Database=model_only;User=test;Password=test", new MySqlServerVersion(new Version(8, 0, 36))).Options);
+            "Server=localhost;Database=model_only;User=test;Password=test", new MySqlServerVersion(new Version(8, 4, 0))).Options);
         Assert.Null(db.Model.FindEntityType(typeof(Property))!.FindProperty("SharedGarden"));
         Assert.Null(db.Model.FindEntityType(typeof(SearchRequest))!.FindProperty("SharedGarden"));
     }
@@ -268,7 +268,7 @@ public class FlatAmenitiesTests
     public void OptionalSellerColumnsAndNonnullableSearchFlagsHaveSafeLegacyDefaultsAndDtoRoundTrips()
     {
         using var db = new AppDb(new DbContextOptionsBuilder<AppDb>().UseMySql(
-            "Server=localhost;Database=model_only;User=test;Password=test", new MySqlServerVersion(new Version(8, 0, 36))).Options);
+            "Server=localhost;Database=model_only;User=test;Password=test", new MySqlServerVersion(new Version(8, 4, 0))).Options);
         var property = db.Model.FindEntityType(typeof(Property))!; var search = db.Model.FindEntityType(typeof(SearchRequest))!;
         foreach (var name in new[] { "BuildingFloors", "PrivateGarden" }) Assert.True(property.FindProperty(name)!.IsNullable);
         foreach (var name in new[] { "ExcludeTopFloor", "ExcludeGroundFloorAndBelow", "AirConditioning", "PrivateGarden" })

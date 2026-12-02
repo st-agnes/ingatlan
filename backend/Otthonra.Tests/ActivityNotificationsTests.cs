@@ -11,7 +11,7 @@ public class ActivityNotificationsTests
     private static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web);
     private static AppDb Context() => new(new DbContextOptionsBuilder<AppDb>().UseMySql(
         "Server=localhost;Database=model_only;User=test;Password=test",
-        new MySqlServerVersion(new Version(8, 0, 36))).Options);
+        new MySqlServerVersion(new Version(8, 4, 0))).Options);
     private static (User Seller, User Buyer, Property Property, SearchRequest Search) Pair()
     {
         var seller = new User { Name = "Nagy Anna", ActiveKind = "search", ActiveEntityId = Guid.NewGuid() };

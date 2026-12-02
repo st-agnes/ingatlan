@@ -17,7 +17,7 @@ public sealed class LocationRelationshipConcurrencyTests
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         var ct = deadline.Token;
         AppDb Context() => new(new DbContextOptionsBuilder<AppDb>().UseMySql(connectionString!,
-            new MySqlServerVersion(new Version(8, 0, 36))).Options);
+            new MySqlServerVersion(new Version(8, 4, 0))).Options);
 
         var owner = new User { Email = "location-race-" + Guid.NewGuid().ToString("N") + "@example.test", Name = "Teszt" };
         var originalPlaces = new[] { "city:Szeged", "city:Debrecen" };

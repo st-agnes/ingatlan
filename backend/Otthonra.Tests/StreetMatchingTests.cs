@@ -17,7 +17,7 @@ public sealed class StreetMatchingTests
 
     private static AppDb Context() => new(new DbContextOptionsBuilder<AppDb>().UseMySql(
         "Server=localhost;Database=street_query_only;User=test;Password=test",
-        new MySqlServerVersion(new Version(8, 0, 36))).Options);
+        new MySqlServerVersion(new Version(8, 4, 0))).Options);
 
     private static Property Home(Location street) => new()
     {

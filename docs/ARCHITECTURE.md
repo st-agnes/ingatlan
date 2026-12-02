@@ -4,7 +4,7 @@
 flowchart LR
     W[Magyar webes felület] --> A[JWT REST API · .NET 8]
     M[Későbbi mobilalkalmazás] --> A
-    A --> D[(MySQL 8)]
+    A --> D[(MySQL 8.4)]
     A --> S[Stripe Checkout]
     S -->|Aláírt webhook| A
 ```

@@ -56,7 +56,7 @@ test('all CI checkouts use the reviewed sparse patterns and let checkout enable 
 });
 
 for (const planning of [false, true]) test(planning
-  ? 'real Git planning checkout keeps only the verifier and workflow with the full tree identity'
+  ? 'real Git planning checkout keeps only the four planning files with the full tree identity'
   : 'real Git sparse checkout retains code and pinned input data while omitting research archives', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'otthonra-ci-checkout-'));
   const source = join(directory, 'source'), checkout = join(directory, 'checkout');
@@ -66,7 +66,8 @@ for (const planning of [false, true]) test(planning
     'backend/Otthonra.Api/Otthonra.Api.csproj', 'backend/fixtures/previous-schema.sql',
     'dist/app.js', 'dist/vendor/leaflet/leaflet.js', 'dist/data/neighborhoods.json.gz',
     'dist/data/map/index.json', 'dist/data/map/city-0123456789abcdef0123.json',
-    'scripts/dev.mjs', 'scripts/ci/checkout-patterns.txt', 'scripts/ci/reuse-validation.mjs', 'tests/ci-checkout.test.mjs',
+    'scripts/dev.mjs', 'scripts/ci/checkout-patterns.txt', 'scripts/ci/reuse-validation.mjs',
+    'scripts/ci/select-tests.mjs', 'scripts/ci/change-scope.mjs', 'tests/ci-checkout.test.mjs',
     'future-code/worker.js', 'data/streets/source.json', 'data/streets/coverage.json',
     'data/streets/sources/StreetNames.xml.gz', 'data/neighborhoods/search-areas.geojson.gz',
     'data/neighborhoods/sources/country-osm/municipalities.geojson.gz',
@@ -103,7 +104,7 @@ for (const planning of [false, true]) test(planning
     await writeFile(patternPath, planning ? planningPatterns : patterns);
     git(checkout, ['sparse-checkout', 'set', '--no-cone', '--stdin'], patternPath);
     git(checkout, ['checkout', '--quiet']);
-    const expected = planning ? ['.github/workflows/ci.yml', 'scripts/ci/reuse-validation.mjs'] : required;
+    const expected = planning ? ['.github/workflows/ci.yml', 'scripts/ci/reuse-validation.mjs', 'scripts/ci/select-tests.mjs', 'scripts/ci/change-scope.mjs'] : required;
     const omitted = [...excluded, ...required.filter(path => !expected.includes(path))];
     for (const path of expected) assert.equal((await stat(join(checkout, path))).isFile(), true, `${path} must remain available.`);
     for (const path of omitted) await assert.rejects(stat(join(checkout, path)), {code: 'ENOENT'}, `${path} must not be materialized.`);

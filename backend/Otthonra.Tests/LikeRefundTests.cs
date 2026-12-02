@@ -121,7 +121,7 @@ public class LikeRefundTests
     public void RefundLedgerAndNotificationHaveIndependentUniqueDecisionKeysAndRestrictForeignKeys()
     {
         var options = new DbContextOptionsBuilder<AppDb>().UseMySql(
-            "Server=localhost;Database=model_only;User=test;Password=test", new MySqlServerVersion(new Version(8, 0, 36))).Options;
+            "Server=localhost;Database=model_only;User=test;Password=test", new MySqlServerVersion(new Version(8, 4, 0))).Options;
         using var db = new AppDb(options);
         var ledger = db.Model.FindEntityType(typeof(CreditEntry))!;
         Assert.Contains(ledger.GetIndexes(), index => index.IsUnique && index.Properties.Select(property => property.Name).SequenceEqual(new[] { "DecisionId" }));
