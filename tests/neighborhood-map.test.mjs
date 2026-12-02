@@ -75,6 +75,15 @@ test('selectable names carry a constant visible plus without state-dependent lay
  assert.equal(JSON.stringify(fixture.value),before,'Adding the click affordance never changes catalogue identities or geographic anchors');
 });
 
+test('selectable names retain a fixed size and tolerate crowded neighbors without collision suppression',()=>{
+ const layout=selectablePlaceLabelLayout();
+ assert.equal(layout['text-size'],14,'Zooming reveals eligible names without resizing existing glyphs');
+ assert.equal(layout['text-allow-overlap'],true,'A new nearby name cannot evict an existing name');
+ assert.equal(layout['text-ignore-placement'],true,'Canonical names do not participate in a changing placement competition');
+ assert.equal(layout['text-anchor'][0],'case');
+ assert.doesNotMatch(JSON.stringify(layout),/variable-anchor|feature-state|selected/);
+});
+
 test('canonical label metadata binds points, district aliases and lazy town outlines without changing its source',()=>{
  const f=labelFixture(),before=JSON.stringify(f.value),labels=validatePlaceLabels(f.value,f.manifest,f.getLocation);
  assert.equal(labels.features.length,3);assert.equal(labels.byId.size,3);assert.equal(labels.towns.size,1);
@@ -113,21 +122,48 @@ test('labels use semantic zoom thresholds and keep adjacent peers eligible toget
 
 test('a district and its same-boundary alias render once while preserving an exact selected identity',()=>{
  const f=labelFixture(),bounds=[19,47,20,48];
- assert.deepEqual(chooseVisiblePlaceLabels(f.value.features,bounds,12).map(f=>f.id),['district:Budapest:5','city:Budapest']);
- assert.deepEqual(chooseVisiblePlaceLabels(f.value.features,bounds,12,['neighborhood:ward']).map(f=>f.id),['neighborhood:ward','city:Budapest']);
+ assert.deepEqual(chooseVisiblePlaceLabels(f.value.features,bounds,12).map(f=>f.id),['city:Budapest','district:Budapest:5']);
+ assert.deepEqual(chooseVisiblePlaceLabels(f.value.features,bounds,12,['neighborhood:ward']).map(f=>f.id),['city:Budapest','neighborhood:ward']);
  assert.ok(chooseVisiblePlaceLabels(f.value.features,bounds,7,['neighborhood:ward']).some(feature=>feature.id==='neighborhood:ward'),'A selected name remains eligible at a distant view');
 });
 
 test('viewport labels remain bounded and retain selected names without reordering their peers',()=>{
  const features=Array.from({length:900},(_,i)=>labelFeature('label:'+i,[19+i*.00001,47.5],{priority:10}));
- const bounds=[19,47,20,48],visible=chooseVisiblePlaceLabels(features,bounds,12,['label:899']);
- const ordinary=chooseVisiblePlaceLabels(features,bounds,12);
+ const bounds=[19,47,20,48],visible=chooseVisiblePlaceLabels(features,bounds,12,['label:899'],650);
+ const ordinary=chooseVisiblePlaceLabels(features,bounds,12,[],650);
  assert.equal(visible.length,650);assert.ok(visible.some(feature=>feature.id==='label:899'));
+ assert.equal(chooseVisiblePlaceLabels(features,bounds,12).length,900,'The default keeps all validated point records beyond the old viewport cap');
  const shared=new Set(ordinary.filter(feature=>visible.some(other=>other.id===feature.id)).map(feature=>feature.id));
  assert.deepEqual(visible.filter(feature=>shared.has(feature.id)).map(feature=>feature.id),ordinary.filter(feature=>shared.has(feature.id)).map(feature=>feature.id));
  assert.equal(chooseVisiblePlaceLabels(features,bounds,12,[],4).length,4);
  assert.deepEqual(chooseVisiblePlaceLabels(features,[22,48,23,49],12),[]);
  assert.deepEqual(chooseVisiblePlaceLabels(features,bounds,NaN),[]);
+});
+
+test('fixed-zoom pan keeps the same canonical ordering and bounded choices inside both viewports',()=>{
+ const features=[labelFeature('z',[19.42,47.5]),labelFeature('a',[19.58,47.5]),labelFeature('m',[19.50,47.5])];
+ const before=JSON.stringify(features),west=[19,47,19.7,48],east=[19.3,47,20,48];
+ const first=chooseVisiblePlaceLabels(features,west,12),second=chooseVisiblePlaceLabels(features,east,12);
+ assert.deepEqual(first.map(feature=>feature.id),['a','m','z']);
+ assert.deepEqual(second,first,'Changing the viewport center cannot reorder the same eligible names');
+ assert.deepEqual(chooseVisiblePlaceLabels(features,west,12,[],2),chooseVisiblePlaceLabels(features,east,12,[],2),'An explicit cap uses a stable order instead of nearest-center replacement');
+ assert.equal(JSON.stringify(features),before,'Panning preserves source points and placement priority');
+});
+
+test('the complete canonical point registry retains every boundary beyond the former 650-label cap',async()=>{
+ const registry=JSON.parse(await readFile(new URL('../dist/data/map/labels.json',import.meta.url),'utf8'));
+ const visible=chooseVisiblePlaceLabels(registry.features,[16,45.5,23.1,48.8],18);
+ const boundaries=new Set(registry.features.map(feature=>feature.properties.boundaryId||feature.id));
+ assert.ok(boundaries.size>650,'The production registry must exercise the old truncation boundary');
+ assert.equal(visible.length,boundaries.size,'Every canonical boundary is retained in the already-loaded national point source');
+ assert.deepEqual(new Set(visible.map(feature=>feature.properties.boundaryId||feature.id)),boundaries);
+ assert.ok(visible.length<=10000,'The registry remains bounded by its validated public point limit');
+ const west=[18.55,47.3,19.55,47.7],east=[18.57,47.3,19.57,47.7];
+ const first=chooseVisiblePlaceLabels(registry.features,west,10),second=chooseVisiblePlaceLabels(registry.features,east,10);
+ const inside=(feature,bounds)=>boundsIntersect(bounds,[...feature.geometry.coordinates,...feature.geometry.coordinates]);
+ const shared=first.filter(feature=>inside(feature,east));
+ assert.ok(shared.length>650,'The real Budapest view exercises dense in-view names, not only a national total');
+ assert.deepEqual(second.filter(feature=>inside(feature,west)),shared,'A small real Budapest pan retains every name inside both viewports at the same geographic point and priority');
 });
 
 test('selection does not change ordinary labels, their geometry or their placement priority',()=>{
@@ -140,22 +176,25 @@ test('selection does not change ordinary labels, their geometry or their placeme
  assert.equal(JSON.stringify(features),before);
 });
 
-test('whole-city labels yield collision priority when that city\'s first quarters become eligible',()=>{
+test('revealing quarters in small zoom steps preserves each existing name and its original placement priority',()=>{
  const town=labelFeature('city:Budapest',[19.1,47.5],{kind:'city',minZoom:6,priority:0});
  const buda=labelFeature('neighborhood:Buda',[19.0,47.5],{minZoom:8,priority:100});
  const pest=labelFeature('neighborhood:Pest',[19.2,47.5],{minZoom:8,priority:100});
  const distantTown=labelFeature('city:Another',[19.5,47.6],{kind:'city',city:'Another',minZoom:7,priority:10});
  const laterQuarter=labelFeature('neighborhood:Later',[19.5,47.6],{city:'Another',minZoom:10,priority:100});
  const features=[town,buda,pest,distantTown,laterQuarter],bounds=[18.9,47.3,19.7,47.8];
- assert.equal(chooseVisiblePlaceLabels(features,bounds,7).find(feature=>feature.id===town.id).properties.priority,0);
- const visible=chooseVisiblePlaceLabels(features,bounds,8),whole=visible.find(feature=>feature.id===town.id);
- for(const quarter of [buda,pest])assert.ok(visible.find(feature=>feature.id===quarter.id).properties.priority<whole.properties.priority);
- assert.equal(visible.find(feature=>feature.id===distantTown.id).properties.priority,10,'A different city keeps its distance priority until its own quarters appear');
- assert.deepEqual(chooseVisiblePlaceLabels(features,bounds,8,[town.id]),visible,'Selection must never change placement priority');
- assert.equal(town.properties.priority,0,'The registry remains immutable');
+ const before=JSON.stringify(features);let previous=[];
+ for(const zoom of [7,7.875,8,8.125,8.25,9.875,10,10.125,10.25,12]){
+  const visible=chooseVisiblePlaceLabels(features,bounds,zoom),ids=new Set(visible.map(feature=>feature.id));
+  assert.ok(previous.every(feature=>ids.has(feature.id)),'Zooming inward only adds eligible names at '+zoom);
+  for(const feature of visible)assert.equal(feature.properties.priority,features.find(original=>original.id===feature.id).properties.priority,'A newly eligible quarter cannot demote another name');
+  assert.deepEqual(chooseVisiblePlaceLabels(features,bounds,zoom,[town.id]),visible,'Selection must never change placement priority');
+  previous=visible;
+ }
+ assert.equal(JSON.stringify(features),before,'Zooming preserves canonical anchors and priority');
 });
 
-test('coincident real city and downtown anchors prioritize the quarter at close zoom without hiding selected names',async()=>{
+test('coincident real city and downtown anchors keep their original priorities and both selected identities',async()=>{
  const registry=JSON.parse(await readFile(new URL('../dist/data/map/labels.json',import.meta.url),'utf8'));
  const town=registry.features.find(feature=>feature.id==='city:Debrecen');
  const downtown=registry.features.find(feature=>feature.properties.city==='Debrecen'&&feature.properties.name==='Belváros');
@@ -163,7 +202,8 @@ test('coincident real city and downtown anchors prioritize the quarter at close 
  const bounds=[21.5,47.4,21.8,47.7],features=[town,downtown];
  const distant=chooseVisiblePlaceLabels(features,bounds,7);assert.deepEqual(distant.map(feature=>feature.id),[town.id]);
  const close=chooseVisiblePlaceLabels(features,bounds,12);
- assert.equal(close[0].id,downtown.id);assert.ok(close[0].properties.priority<close[1].properties.priority,'The whole city must not permanently win the same label position');
+ assert.deepEqual(new Set(close.map(feature=>feature.id)),new Set([town.id,downtown.id]),'Both coincident names remain independently eligible');
+ for(const feature of close)assert.equal(feature.properties.priority,features.find(original=>original.id===feature.id).properties.priority);
  assert.deepEqual(new Set(chooseVisiblePlaceLabels(features,bounds,12,[town.id]).map(feature=>feature.id)),new Set([town.id,downtown.id]));
  assert.ok(town.properties.priority<downtown.properties.priority,'Zoom priority must not mutate the canonical source records');
 });

@@ -202,6 +202,71 @@ function assertSameLabelBox(actual, expected, message) {
   for (const key of ['width', 'height']) assert.ok(Math.abs(actual[key] - expected[key]) <= 1.25, `${message}: ${key} changed ${expected[key]} -> ${actual[key]}`);
   assert.ok(actual.offset.every((value, index) => Math.abs(value - expected.offset[index]) <= 1.25), message + ': symbol moved relative to its geographic point ' + JSON.stringify({actual: actual.offset, expected: expected.offset}));
 }
+async function beginLabelTrace(map) {
+  await map.locator('.location-map-canvas').evaluate((element, {features, layers}) => {
+    const map = element.__mapBrowserInstance, trace = [];
+    const sample = () => {
+      const rendered = new Set(map.queryRenderedFeatures(undefined, {layers}).map(feature => feature.properties.id || feature.id));
+      const source = map.getStyle().sources['otthonra-places']?.data;
+      const candidates = new Map((source?.features || []).map(feature => [feature.id, feature.geometry.coordinates]));
+      trace.push({zoom: map.getZoom(), labels: features.map(feature => {
+        const point = map.project(feature.geometry.coordinates);
+        return {id: feature.id, rendered: rendered.has(feature.id), coordinates: candidates.get(feature.id),
+          interior: point.x > 40 && point.x < element.clientWidth - 40 && point.y > 40 && point.y < element.clientHeight - 40};
+      })});
+    };
+    map.on('render', sample); sample(); element.__mapBrowserLabelTrace = {trace, sample};
+  }, {features: labels.features, layers: labelLayers});
+}
+async function endLabelTrace(map) {
+  return map.locator('.location-map-canvas').evaluate(element => {
+    const {trace, sample} = element.__mapBrowserLabelTrace;
+    sample(); element.__mapBrowserInstance.off('render', sample); delete element.__mapBrowserLabelTrace;
+    return trace;
+  });
+}
+function assertStableLabelTrace(trace, message, {fixedZoom = false} = {}) {
+  assert.ok(trace.length >= 3, message + ': inspect actual intermediate renderer frames');
+  const canonical = new Map(labels.features.map(feature => [feature.id, feature.geometry.coordinates]));
+  let retained = 0;
+  for (let index = 1; index < trace.length; index++) {
+    const previous = new Map(trace[index - 1].labels.map(label => [label.id, label]));
+    for (const label of trace[index].labels) {
+      if (label.coordinates) assert.deepEqual(label.coordinates, canonical.get(label.id), message + ': canonical anchor ' + label.id);
+      const before = previous.get(label.id);
+      if (before.rendered && before.interior && label.interior) {
+        retained++;
+        assert.ok(label.rendered, message + ': an interior name disappeared between renderer frames: ' + JSON.stringify({id: label.id, beforeZoom: trace[index - 1].zoom, zoom: trace[index].zoom}));
+      }
+      if (fixedZoom && before.interior && label.interior && !before.rendered) assert.equal(label.rendered, false, message + ': a new name appeared away from the viewport edges: ' + label.id);
+    }
+  }
+  assert.ok(retained > 2, message + ': the motion must retain existing interior names');
+}
+async function dragMap(page, map, viewport, pixels) {
+  const canvas = map.locator('canvas.maplibregl-canvas'); await canvas.scrollIntoViewIfNeeded();
+  const box = await canvas.boundingBox(), x = box.x + box.width * .75, y = box.y + box.height * .55;
+  if (viewport.touch) {
+    const session = await page.context().newCDPSession(page);
+    try {
+      await session.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x, y}]});
+      for (let step = 1; step <= 12; step++) {
+        await session.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: [{x: x - pixels * step / 12, y}]});
+        await page.evaluate(() => new Promise(requestAnimationFrame));
+      }
+      await delay(200);
+      await session.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+    } finally {await session.detach();}
+  } else {
+    await page.mouse.move(x, y); await page.mouse.down();
+    for (let step = 1; step <= 12; step++) {
+      await page.mouse.move(x - pixels * step / 12, y);
+      await page.evaluate(() => new Promise(requestAnimationFrame));
+    }
+    await delay(200); await page.mouse.up();
+  }
+  await waitMapPaint(map);
+}
 async function pickerGeometry(page, {landing = false} = {}) {
   return page.locator(landing ? '.landing-map-search-layout' : '#location-picker.location-search-layout').evaluate(layout => {
     const map = layout.querySelector('.search-location-map').getBoundingClientRect(), input = layout.querySelector('input[role="combobox"]').getBoundingClientRect(), chips = layout.querySelector('.location-chips').getBoundingClientRect(), outer = layout.getBoundingClientRect();
@@ -460,8 +525,7 @@ async function landingSelection(browser, viewport) {
     assertSameLabelBox(deselectedBox, unselectedBox, 'Deselecting restores the original label at its original point');
     await clickLabel(map, tocoskert.id, viewport); await chip(page, tocoskert.id, true).waitFor({state: 'attached'});
     await zoom(map, viewport, 'in'); const zoomedBox = await renderedLabelBox(map, tocoskert.id);
-    assert.deepEqual(zoomedBox.coordinates, unselectedBox.coordinates, 'Zooming never replaces the named place anchor');
-    assert.ok(Math.abs(zoomedBox.offset[0] - unselectedBox.offset[0]) < 1.5 && Math.sign(zoomedBox.offset[1]) === Math.sign(unselectedBox.offset[1]) && Math.abs(zoomedBox.offset[1] - unselectedBox.offset[1]) < 3, 'Zoom may grow the text gently but never choose another side of its anchor');
+    assertSameLabelBox(zoomedBox, unselectedBox, 'Zooming keeps the selected name at the same size and offset from its canonical point');
     await zoom(map, viewport, 'out'); assertSameLabelBox(await renderedLabelBox(map, tocoskert.id), unselectedBox, 'Returning to a zoom level restores the same label placement');
     assert.equal(await mapZoom(map), toggleZoom, 'Repeated label taps cannot double-tap zoom'); await assertCenter(map, toggleCenter, 'Label toggles retain the camera');
     await mkdir(resolve('.local/browser-tests/screenshots'), {recursive: true});
@@ -492,12 +556,79 @@ async function disjointZoomLevels(browser, viewport) {
     for (const level of [10, 11, 13]) {
       await zoomTo(map, viewport, level); await assertCenter(map, center, `Zoom ${level} keeps the selected eastern city centered`);
       const state = await placeState(map), peers = state.candidates.filter(item => polygons.some(feature => feature.id === item.id));
-      assert.deepEqual(peers.map(item => item.id).sort(), polygons.map(item => item.id).sort(), 'All adjacent peers remain eligible; text collision alone controls density');
+      assert.deepEqual(peers.map(item => item.id).sort(), polygons.map(item => item.id).sort(), 'All adjacent peers remain available in the stable point source');
       assert.ok(peers.every(item => item.minZoom === 10), 'Unequal polygon sizes never assign disjoint peers different semantic zoom bands');
       for (const feature of polygons) await assertOutline(map, feature.id, false);
     }
     for (const feature of polygons) await waitLabel(map, feature.id);
-    console.log(`Neighborhood map adjacent quarters ${viewport.name}: equal semantic eligibility, real collision layout, stable eastern camera and no unselected outlines passed.`);
+    console.log(`Neighborhood map adjacent quarters ${viewport.name}: equal semantic eligibility, stable text placement, eastern camera and no unselected outlines passed.`);
+  });
+}
+async function stablePanLabels(browser, viewport) {
+  const f = await fixture(browser, viewport), {page} = f;
+  await inspect(f, viewport, 'stable-pan-labels', async () => {
+    const map = await openLandingMap(page, viewport);
+    await chooseText(page, viewport, city.id, 'Debrecen', {landing: true}); await zoomTo(map, viewport, 13);
+    await centerTarget(map, venkert.id); await clickLabel(map, venkert.id, viewport); await chip(page, venkert.id, true).waitFor({state: 'attached'}); await assertOutline(map, venkert.id);
+    // Put the next eastern name just beyond the canvas. Its already-loaded
+    // point must enter naturally during a real drag, without a source rebuild
+    // replacing labels that remain inside the working viewport.
+    await map.locator('.location-map-canvas').evaluate((element, coordinates) => {
+      const map = element.__mapBrowserInstance, point = map.project(coordinates);
+      const center = map.unproject([point.x - element.clientWidth / 2 - 80, point.y - 85]);
+      map.jumpTo({center});
+    }, labelPoints.get(tocoskert.id));
+    await waitMapPaint(map); await waitLabel(map, venkert.id);
+    const arranged = await map.locator('.location-map-canvas').evaluate((element, coordinates) => {
+      const point = element.__mapBrowserInstance.project(coordinates);
+      return {x: point.x, width: element.clientWidth};
+    }, labelPoints.get(tocoskert.id));
+    assert.ok(arranged.x > arranged.width + 70 && arranged.x < arranged.width + 90, 'The regression starts with the eastern label outside the visible canvas');
+    const state = await placeState(map), candidates = state.candidates;
+    assert.ok(candidates.some(feature => feature.id === tocoskert.id), 'An offscreen edge name is prepared in the label source before panning');
+    assert.ok(!state.rendered.includes(tocoskert.id), 'The complete eastern glyph begins beyond the visible canvas');
+    const beforeBox = await renderedLabelBox(map, venkert.id), beforeCenter = await mapCenter(map), beforeZoom = await mapZoom(map);
+    await beginLabelTrace(map); await dragMap(page, map, viewport, 160); const trace = await endLabelTrace(map);
+    assertStableLabelTrace(trace, 'Panning at a fixed zoom', {fixedZoom: true});
+    assert.ok((await mapCenter(map))[0] > beforeCenter[0] + .001, 'The physical canvas drag actually pans east');
+    assert.ok(Math.abs((await mapZoom(map)) - beforeZoom) < .001, 'Dragging preserves the zoom level');
+    await waitLabel(map, tocoskert.id); await waitLabel(map, venkert.id);
+    assert.deepEqual((await placeState(map)).candidates, candidates, 'Panning retains the prepared source and its canonical order');
+    assertSameLabelBox(await renderedLabelBox(map, venkert.id), beforeBox, 'Panning keeps the selected name at the same offset from its geographic point');
+    assert.equal(await chip(page, venkert.id, true).count(), 1, 'Panning retains the exact selected location');
+    assert.equal((await renderedLabelBox(map, venkert.id)).selected, true, 'Selected label styling survives the pan');
+    console.log(`Neighborhood map stable pan ${viewport.name}: physical drag, prepared edge labels, uninterrupted interior names and selected geographic placement passed.`);
+  });
+}
+async function stableFractionalZoomLabels(browser, viewport) {
+  const f = await fixture(browser, viewport), {page} = f;
+  await inspect(f, viewport, 'stable-fractional-labels', async () => {
+    const map = await openLandingMap(page, viewport);
+    await chooseText(page, viewport, city.id, 'Debrecen', {landing: true});
+    await map.locator('.location-map-canvas').evaluate(element => element.__mapBrowserInstance.jumpTo({center: [21.614, 47.522], zoom: 9.875}));
+    await waitMapPaint(map, 9.875); await waitLabel(map, city.id);
+    assert.ok(!((await placeState(map)).rendered.includes(venkert.id)), 'The sweep begins below the quarter-name threshold');
+    const beforeCenter = await mapCenter(map), beforeBox = await renderedLabelBox(map, city.id), candidates = (await placeState(map)).candidates; await beginLabelTrace(map);
+    for (let step = 0; step <= 8; step++) {
+      const level = 10 + step / 8;
+      // The software renderer can spend more than 100 ms on a single frame.
+      // Give the first threshold approach time to produce genuine intermediate
+      // renders; the trace below still requires one strictly below zoom 10.
+      const duration = step === 0 ? 2000 : 300;
+      await map.locator('.location-map-canvas').evaluate((element, {zoom, duration}) => element.__mapBrowserInstance.easeTo({zoom, duration, essential: true}), {zoom: level, duration});
+      await waitMapPaint(map, level);
+      for (const id of [city.id, venkert.id, sestakert.id, tocoskert.id, central.id]) await waitLabel(map, id);
+    }
+    const trace = await endLabelTrace(map); assertStableLabelTrace(trace, 'Zooming through small fractional steps');
+    assert.deepEqual((await placeState(map)).candidates, candidates, 'Zoom eligibility changes retain the prepared source and its canonical order');
+    assert.ok(trace.some(frame => frame.zoom > 9.875 && frame.zoom < 10), 'The trace includes the real animated approach to the semantic threshold');
+    assert.ok(trace.every((frame, index) => !index || frame.zoom >= trace[index - 1].zoom - 1e-8), 'The tested camera only zooms inward');
+    await assertCenter(map, beforeCenter, 'Small zoom steps preserve the selected city center');
+    assert.equal(await chip(page, city.id, true).count(), 1, 'Revealing close quarter names retains the selected town identity');
+    const afterBox = await renderedLabelBox(map, city.id);
+    assert.equal(afterBox.selected, true, 'The selected town remains rendered beside its newly revealed quarters');
+    assertSameLabelBox(afterBox, beforeBox, 'Small zoom steps preserve the selected town glyph size and geographic offset');
+    console.log(`Neighborhood map fractional labels ${viewport.name}: crowded peer names, every intermediate render, monotonic reveal and selected-town stability passed.`);
   });
 }
 async function budapestZoomLevels(browser, viewport) {
@@ -789,7 +920,7 @@ async function readOnlyListingMap(browser,viewport){
 
 const browser = await chromium.launch({headless: true, ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? {executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE} : {}), args: ['--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader']}); let failed = 0;
 try {
-  for (const viewport of viewports) for (const test of [landingSelection, disjointZoomLevels, budapestZoomLevels, ownedWizard, anonymousDraft, responsiveSelections, agglomerationSelection]) try {await test(browser, viewport);} catch (error) {failed++; console.error(`${test.name} ${viewport.name}: ${error.stack || error}`);}
+  for (const viewport of viewports) for (const test of [landingSelection, disjointZoomLevels, stablePanLabels, stableFractionalZoomLabels, budapestZoomLevels, ownedWizard, anonymousDraft, responsiveSelections, agglomerationSelection]) try {await test(browser, viewport);} catch (error) {failed++; console.error(`${test.name} ${viewport.name}: ${error.stack || error}`);}
   for (const test of [failuresAndStaleReads, narrowingAtLimit, realLibertyStyle, allSelectedTownOutlines, coincidentCityAndQuarter, readOnlyListingMap]) try {await test(browser, viewports[0]);} catch (error) {failed++; console.error(`${test.name} desktop: ${error.stack || error}`);}
 } finally {await browser.close();}
 if (failed) process.exitCode = 1;
