@@ -192,7 +192,8 @@ jobs:
     if: needs.plan.outputs.reuse != 'true'
     name: Browser regression (${{ matrix.group }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    # Real map pan/zoom checks need headroom on software-rendered runners.
+    timeout-minutes: ${{ matrix.group == 'locations' && 10 || 8 }}
     strategy:
       fail-fast: false
       matrix:
