@@ -611,7 +611,11 @@ async function stableFractionalZoomLabels(browser, viewport) {
     const beforeCenter = await mapCenter(map), beforeBox = await renderedLabelBox(map, city.id), candidates = (await placeState(map)).candidates; await beginLabelTrace(map);
     for (let step = 0; step <= 8; step++) {
       const level = 10 + step / 8;
-      await map.locator('.location-map-canvas').evaluate((element, zoom) => element.__mapBrowserInstance.easeTo({zoom, duration: 100, essential: true}), level);
+      // The software renderer can spend more than 100 ms on a single frame.
+      // Give the first threshold approach time to produce genuine intermediate
+      // renders; the trace below still requires one strictly below zoom 10.
+      const duration = step === 0 ? 2000 : 300;
+      await map.locator('.location-map-canvas').evaluate((element, {zoom, duration}) => element.__mapBrowserInstance.easeTo({zoom, duration, essential: true}), {zoom: level, duration});
       await waitMapPaint(map, level);
       for (const id of [city.id, venkert.id, sestakert.id, tocoskert.id, central.id]) await waitLabel(map, id);
     }
