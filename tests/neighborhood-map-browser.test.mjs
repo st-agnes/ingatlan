@@ -17,7 +17,7 @@ const viewports = [{name: 'desktop', width: 1280, height: 900, touch: false}, {n
 const version = 'a'.repeat(64), labelVersion = 'isolated-map-labels-v1';
 const city = getLocation('city:Debrecen'), otherCity = getLocation('city:Szeged'), solymar = getLocation('city:Solymár');
 const quarter = (city, name) => getLocation(neighborhoods.find(item => item.city === city && item.name === name).id);
-const central = quarter('Debrecen', 'Belváros'), venkert = quarter('Debrecen', 'Vénkert'), sestakert = quarter('Debrecen', 'Sestakert'), tocoskert = quarter('Debrecen', 'Tócóskert'), szeged = quarter('Szeged', 'Belváros');
+const central = quarter('Debrecen', 'Belváros'), venkert = quarter('Debrecen', 'Vénkert'), sestakert = quarter('Debrecen', 'Sestakert'), tocoskert = quarter('Debrecen', 'Tócóskert'), cityGardens = quarter('Debrecen', 'City Gardens lakópark'), szeged = quarter('Szeged', 'Belváros');
 const buda = quarter('Budapest', 'Buda'), pest = quarter('Budapest', 'Pest'), budapestWard = quarter('Budapest', 'V. kerület'), belvaros = quarter('Budapest', 'Belváros'), ward = getLocation('district:Budapest:5');
 const rectangle = (west, south, east, north) => [[[west, south], [east, south], [east, north], [west, north], [west, south]]];
 const makeFeature = (location, bbox) => ({type: 'Feature', id: location.id, bbox, properties: {id: location.id, name: location.name || location.label, city: location.city, label: location.label, estimated: !!location.estimated}, geometry: {type: 'Polygon', coordinates: rectangle(...bbox)}});
@@ -27,6 +27,9 @@ const debrecenBounds = [21.59, 47.50, 21.65, 47.56], szegedBounds = [20.12, 46.2
 // The first two polygons overlap. A named-label tap must identify the named
 // place, including the larger region, instead of selecting the smallest shape.
 const centralFeature = makeFeature(central, [21.614, 47.522, 21.626, 47.532]);
+// The estate keeps its real catalogue anchor and tight real display bounds.
+// Its tiny geometry is deliberately unlike the larger neighboring quarters.
+const cityGardensFeature = makeFeature(cityGardens, [21.610427, 47.544192, 21.611992, 47.544637]);
 const bulkTownBounds = ['Hajdúszoboszló', 'Hajdúböszörmény', 'Hajdúnánás', 'Hajdúsámson', 'Balmazújváros', 'Berettyóújfalu', 'Püspökladány', 'Derecske', 'Nádudvar'].map((name, index) => {
   const location = getLocation(`city:${name}`); assert.ok(location);
   const point = [21.60 + (index % 3) * .015, 47.51 + Math.floor(index / 3) * .015];
@@ -37,12 +40,12 @@ const szegedFeature = makeFeature(szeged, [20.135, 46.245, 20.155, 46.265]);
 const budapestPolygons = [makeFeature(buda, [18.95, 47.40, 19.08, 47.60]), makeFeature(pest, [19.08, 47.40, 19.25, 47.60]), makeFeature(budapestWard, [19.085, 47.48, 19.125, 47.52]), makeFeature(belvaros, [19.095, 47.49, 19.115, 47.51])];
 // Include real catalogue IDs for the selection-limit fixture. Their synthetic
 // points are outside the town viewport, exercising retained offscreen choices.
-const extraLocations = neighborhoods.filter(item => item.city === 'Debrecen' && ![venkert.id, sestakert.id, tocoskert.id, central.id].includes(item.id)).slice(0, 49).map(item => getLocation(item.id));
+const extraLocations = neighborhoods.filter(item => item.city === 'Debrecen' && ![venkert.id, sestakert.id, tocoskert.id, central.id, cityGardens.id].includes(item.id)).slice(0, 49).map(item => getLocation(item.id));
 assert.equal(extraLocations.length, 49);
 const extras = extraLocations.map((location, index) => makeFeature(location, [21.80 + index * .002, 47.55, 21.801 + index * .002, 47.551]));
-const allPolygons = [...polygons, centralFeature, szegedFeature, ...budapestPolygons, ...extras];
+const allPolygons = [...polygons, centralFeature, cityGardensFeature, szegedFeature, ...budapestPolygons, ...extras];
 const cityRows = [
-  {city: 'Debrecen', bounds: debrecenBounds, file: `city-${'a'.repeat(20)}.json`, count: polygons.length + 1 + extras.length},
+  {city: 'Debrecen', bounds: debrecenBounds, file: `city-${'a'.repeat(20)}.json`, count: polygons.length + 2 + extras.length},
   {city: 'Szeged', bounds: szegedBounds, file: `city-${'b'.repeat(20)}.json`, count: 1},
   {city: 'Budapest', bounds: budapestBounds, file: `city-${'c'.repeat(20)}.json`, count: 4}
 ];
@@ -50,17 +53,23 @@ const manifest = {schemaVersion: 1, version, sourceSha256: 'd'.repeat(64), count
 const hierarchy = {schemaVersion: 1, version: 'isolated-hierarchy-v1', mapVersion: version, sourceSha256: manifest.sourceSha256, count: manifest.count, policy: {minimumCoverage: .95, maximumChildAreaRatio: .8}, parents: {[budapestWard.id]: pest.id, [belvaros.id]: budapestWard.id}};
 const labelPoints = new Map([
   [city.id, [21.596, 47.505]], [otherCity.id, [20.128, 46.236]], ['city:Budapest', [19.06, 47.405]], [solymar.id, [18.925, 47.585]],
-  [central.id, [21.620, 47.527]], [venkert.id, [21.611, 47.535]], [sestakert.id, [21.619, 47.532]], [tocoskert.id, [21.628, 47.524]], [szeged.id, [20.145, 46.255]],
+  [central.id, [21.620, 47.527]], [venkert.id, [21.611, 47.535]], [sestakert.id, [21.619, 47.532]], [tocoskert.id, [21.628, 47.524]], [cityGardens.id, [21.6112193, 47.5443928]], [szeged.id, [20.145, 46.255]],
   ...bulkTownBounds.map(row => [row.location.id, row.point]), [buda.id, [19.015, 47.50]], [pest.id, [19.165, 47.50]], [budapestWard.id, [19.10, 47.515]], [ward.id, [19.10, 47.515]], [belvaros.id, [19.107, 47.495]]
 ]);
+const visibilityPolicy = {version: '20261203-projected-scale-bands-v1', projection: 'web-mercator', tileSize: 512, zoomStep: .5, minVisibleZoomSpan: 2, maxMapZoom: 20.5, minCityDiameterPx: 40, minAreaDiameterPx: 110, maxDiameterPx: 1800};
+function boundsDiameterAtZoom0(bounds) {
+  const mercatorY = latitude => Math.log(Math.tan(Math.PI / 4 + latitude * Math.PI / 360)) / (2 * Math.PI);
+  return Math.hypot((bounds[2] - bounds[0]) / 360, mercatorY(bounds[3]) - mercatorY(bounds[1])) * visibilityPolicy.tileSize;
+}
 const labelFeature = location => {
   const geometry = allPolygons.find(item => item.id === location.id);
   const coordinates = labelPoints.get(location.id) || [(geometry.bbox[0] + geometry.bbox[2]) / 2, (geometry.bbox[1] + geometry.bbox[3]) / 2];
-  const minZoom = bulkTownBounds.some(row => row.location.id === location.id) ? 16 : location.kind === 'city' ? 6 : [buda.id, pest.id].includes(location.id) ? 8 : location.id === belvaros.id ? 12 : 10;
-  return {type: 'Feature', id: location.id, geometry: {type: 'Point', coordinates}, properties: {id: location.id, name: location.name || (location.kind === 'district' ? 'V. kerület' : location.city) || location.label, label: location.label, city: location.city, kind: location.kind, minZoom, priority: location.id === 'city:Budapest' ? 0 : location.kind === 'city' ? 10 : [buda.id, pest.id].includes(location.id) ? 50 : location.id === ward.id ? 65 : location.id === budapestWard.id ? 70 : location.id === belvaros.id ? 120 : 100, boundaryId: location.id === ward.id ? budapestWard.id : location.id}};
+  const minZoom = location.id === cityGardens.id ? 15.5 : bulkTownBounds.some(row => row.location.id === location.id) ? 16 : location.kind === 'city' ? 6 : [buda.id, pest.id].includes(location.id) ? 8 : location.id === belvaros.id ? 12 : 10;
+  const bounds = geometry?.bbox || (location.id === ward.id ? budapestPolygons[2].bbox : towns.find(town => town.id === location.id)?.bounds);
+  return {type: 'Feature', id: location.id, geometry: {type: 'Point', coordinates}, properties: {id: location.id, name: location.name || (location.kind === 'district' ? 'V. kerület' : location.city) || location.label, label: location.label, city: location.city, kind: location.kind, minZoom, maxZoom: location.id === cityGardens.id ? 19.5 : 20.5, diameterAtZoom0: boundsDiameterAtZoom0(bounds), priority: location.id === 'city:Budapest' ? 0 : location.kind === 'city' ? 10 : [buda.id, pest.id].includes(location.id) ? 50 : location.id === ward.id ? 65 : location.id === budapestWard.id ? 70 : location.id === belvaros.id ? 120 : 100, boundaryId: location.id === ward.id ? budapestWard.id : location.id}};
 };
 const towns = [[city, debrecenBounds, 'e'], [otherCity, szegedBounds, 'f'], [getLocation('city:Budapest'), budapestBounds, '1'], [solymar, solymarBounds, '2'], ...bulkTownBounds.map((row, index) => [row.location, row.bounds, (index + 3).toString(16)])].map(([location, bounds, hex]) => ({id: location.id, file: `town-${hex.repeat(20)}.json`, bounds}));
-const labels = {schemaVersion: 1, version: labelVersion, mapVersion: version, sourceSha256: manifest.sourceSha256, municipalitiesSha256: 'e'.repeat(64), namedNodesSha256: 'f'.repeat(64), displayOnly: true, coverage: {type: 'Polygon', coordinates: rectangle(16, 45.5, 23.1, 48.8)}, type: 'FeatureCollection', features: [...allPolygons.map(item => labelFeature(getLocation(item.id))), ...towns.map(item => labelFeature(getLocation(item.id))), labelFeature(ward)], towns, districtBoundaries: {[ward.id]: budapestWard.id}};
+const labels = {schemaVersion: 2, version: labelVersion, mapVersion: version, sourceSha256: manifest.sourceSha256, municipalitiesSha256: 'e'.repeat(64), namedNodesSha256: 'f'.repeat(64), displayOnly: true, visibilityPolicy, coverage: {type: 'Polygon', coordinates: rectangle(16, 45.5, 23.1, 48.8)}, type: 'FeatureCollection', features: [...allPolygons.map(item => labelFeature(getLocation(item.id))), ...towns.map(item => labelFeature(getLocation(item.id))), labelFeature(ward)], towns, districtBoundaries: {[ward.id]: budapestWard.id}};
 labels.count = labels.features.length;
 const owner = {id: '10000000-0000-4000-8000-000000000001', name: 'Térképes Anna', email: 'map-browser@example.test', phone: '', accountType: 'private'};
 const searchId = '20000000-0000-4000-8000-000000000001', propertyId = '30000000-0000-4000-8000-000000000001';
@@ -121,7 +130,7 @@ async function placeState(map) {
     const map = element.__mapBrowserInstance, liveLayers = layers.filter(id => map.getLayer(id));
     const rendered = liveLayers.length ? map.queryRenderedFeatures(undefined, {layers: liveLayers}) : [];
     const style = map.getStyle(), data = style.sources['otthonra-places']?.data;
-    return {rendered: [...new Set(rendered.map(feature => feature.properties.id || feature.id))], candidates: typeof data === 'object' ? data.features.map(feature => ({id: feature.id, minZoom: feature.properties.minZoom})) : [], layers: style.layers};
+    return {rendered: [...new Set(rendered.map(feature => feature.properties.id || feature.id))], candidates: typeof data === 'object' ? data.features.map(feature => ({id: feature.id, coordinates: feature.geometry.coordinates, minZoom: feature.properties.minZoom, maxZoom: feature.properties.maxZoom, diameterAtZoom0: feature.properties.diameterAtZoom0, textAnchor: feature.properties.textAnchor})) : [], layers: style.layers};
   }, labelLayers);
 }
 async function waitLabel(map, id) {
@@ -194,11 +203,12 @@ async function renderedLabelBox(map, id) {
     }
     const left = edge(...seed, -1, 0)[0], right = edge(...seed, 1, 0)[0], middleX = (left + right) / 2;
     const top = edge(middleX, seed[1], 0, -1)[1], bottom = edge(middleX, seed[1], 0, 1)[1];
-    return {coordinates: canonical.geometry.coordinates, offset: [middleX - anchor.x, (top + bottom) / 2 - anchor.y], width: right - left, height: bottom - top, selected: map.getFeatureState({source: 'otthonra-places', id}).selected === true, zoom: map.getZoom()};
+    return {coordinates: canonical.geometry.coordinates, textAnchor: canonical.properties.textAnchor, offset: [middleX - anchor.x, (top + bottom) / 2 - anchor.y], width: right - left, height: bottom - top, selected: map.getFeatureState({source: 'otthonra-places', id}).selected === true, zoom: map.getZoom()};
   }, {id, layers: labelLayers});
 }
 function assertSameLabelBox(actual, expected, message) {
   assert.deepEqual(actual.coordinates, expected.coordinates, message + ': geographic point');
+  assert.equal(actual.textAnchor, expected.textAnchor, message + ': fixed text anchor');
   for (const key of ['width', 'height']) assert.ok(Math.abs(actual[key] - expected[key]) <= 1.25, `${message}: ${key} changed ${expected[key]} -> ${actual[key]}`);
   assert.ok(actual.offset.every((value, index) => Math.abs(value - expected.offset[index]) <= 1.25), message + ': symbol moved relative to its geographic point ' + JSON.stringify({actual: actual.offset, expected: expected.offset}));
 }
@@ -393,7 +403,7 @@ async function openEditor(page, viewport, kind = 'search') {
   await interact(viewport, page.locator(`.page-heading [data-action="new"][data-kind="${kind}"]`)); await page.locator('#entity-form').waitFor();
 }
 
-async function fixture(browser, viewport, {authenticated = false, realStyle = false, coincidentLabels = false} = {}) {
+async function fixture(browser, viewport, {authenticated = false, realStyle = false, realCatalogue = false, coincidentLabels = false, sizeBands = false, sideAnchors = false} = {}) {
   const context = await browser.newContext({viewport: {width: viewport.width, height: viewport.height}, hasTouch: viewport.touch, reducedMotion: 'reduce'});
   let frozenStyle;
   if (realStyle) {
@@ -433,13 +443,24 @@ async function fixture(browser, viewport, {authenticated = false, realStyle = fa
     const path = new URL(route.request().url()).pathname;
     if (path === '/data/map/style.json') return route.fallback();
     server.requests.push(path);
+    if (realCatalogue) return route.continue();
     const reply = async (value, status = 200) => {try {await route.fulfill({status, contentType: 'application/json', body: JSON.stringify(value)});} catch (error) {if (!/closed|handled|abort|intercept|disposed/i.test(String(error))) throw error;}};
     if (path === '/data/map/index.json') return reply(manifest);
     if (path === '/data/map/hierarchy.json') return reply(hierarchy);
     if (path === '/data/map/labels.json') {
-      if (!coincidentLabels) return reply(labels);
+      if (!coincidentLabels && !sizeBands && !sideAnchors) return reply(labels);
       const modified = structuredClone(labels);
-      for (const feature of modified.features) if ([city.id, central.id].includes(feature.id)) feature.geometry.coordinates = [21.622989, 47.527651];
+      if (coincidentLabels) for (const feature of modified.features) if ([city.id, central.id].includes(feature.id)) feature.geometry.coordinates = [21.622989, 47.527651];
+      if (sideAnchors) for (const feature of modified.features) if ([venkert.id, sestakert.id].includes(feature.id)) {
+        feature.geometry.coordinates = labelPoints.get(venkert.id);
+        feature.properties.textAnchor = feature.id === venkert.id ? 'left' : 'right';
+      }
+      if (sizeBands) for (const feature of modified.features) {
+        // These isolated precomputed bands model a town, a large quarter and
+        // a tiny estate. Other catalogue points stay in the complete source.
+        const band = feature.id === city.id ? [6, 11.5] : feature.id === venkert.id ? [12, 16] : feature.id === cityGardens.id ? [15.5, 19.5] : [21, 21];
+        [feature.properties.minZoom, feature.properties.maxZoom] = band;
+      }
       return reply(modified);
     }
     const row = cityRows.find(item => path.endsWith(item.file)), town = towns.find(item => path.endsWith(item.file));
@@ -451,7 +472,7 @@ async function fixture(browser, viewport, {authenticated = false, realStyle = fa
       if (!retried) return reply({message: 'Temporary geometry failure'}, 503);
       server.failCity = null;
     }
-    if (row) return reply({type: 'FeatureCollection', version, city: selected, features: selected === 'Debrecen' ? [...polygons, centralFeature, ...extras] : selected === 'Budapest' ? budapestPolygons : [szegedFeature]});
+    if (row) return reply({type: 'FeatureCollection', version, city: selected, features: selected === 'Debrecen' ? [...polygons, centralFeature, cityGardensFeature, ...extras] : selected === 'Budapest' ? budapestPolygons : [szegedFeature]});
     if (server.townDelay) await delay(server.townDelay);
     return reply({...makeFeature(getLocation(town.id), town.bounds), version: labelVersion, mapVersion: version});
   });
@@ -557,11 +578,11 @@ async function disjointZoomLevels(browser, viewport) {
       await zoomTo(map, viewport, level); await assertCenter(map, center, `Zoom ${level} keeps the selected eastern city centered`);
       const state = await placeState(map), peers = state.candidates.filter(item => polygons.some(feature => feature.id === item.id));
       assert.deepEqual(peers.map(item => item.id).sort(), polygons.map(item => item.id).sort(), 'All adjacent peers remain available in the stable point source');
-      assert.ok(peers.every(item => item.minZoom === 10), 'Unequal polygon sizes never assign disjoint peers different semantic zoom bands');
+      assert.ok(peers.every(item => item.minZoom === 10 && item.maxZoom === 20.5), 'This overlapping-band fixture retains every peer\'s supplied eligibility range');
       for (const feature of polygons) await assertOutline(map, feature.id, false);
     }
     for (const feature of polygons) await waitLabel(map, feature.id);
-    console.log(`Neighborhood map adjacent quarters ${viewport.name}: equal semantic eligibility, stable text placement, eastern camera and no unselected outlines passed.`);
+    console.log(`Neighborhood map adjacent quarters ${viewport.name}: overlapping supplied bands, stable text placement, eastern camera and no unselected outlines passed.`);
   });
 }
 async function stablePanLabels(browser, viewport) {
@@ -629,6 +650,115 @@ async function stableFractionalZoomLabels(browser, viewport) {
     assert.equal(afterBox.selected, true, 'The selected town remains rendered beside its newly revealed quarters');
     assertSameLabelBox(afterBox, beforeBox, 'Small zoom steps preserve the selected town glyph size and geographic offset');
     console.log(`Neighborhood map fractional labels ${viewport.name}: crowded peer names, every intermediate render, monotonic reveal and selected-town stability passed.`);
+  });
+}
+async function geometrySizeZoomBands(browser, viewport) {
+  const f = await fixture(browser, viewport, {sizeBands: true}), {page} = f;
+  await inspect(f, viewport, 'geometry-size-bands', async () => {
+    const map = await openLandingMap(page, viewport);
+    const atZoom = async (zoom, id) => {
+      await map.locator('.location-map-canvas').evaluate((element, camera) => element.__mapBrowserInstance.jumpTo(camera), {zoom, center: labelPoints.get(id)});
+      await waitMapPaint(map, zoom);
+      return placeState(map);
+    };
+    const absent = async (id, message) => assert.ok(!(await placeState(map)).rendered.includes(id), message);
+    await chooseText(page, viewport, city.id, 'Debrecen', {landing: true});
+    await atZoom(11.499, city.id); await waitLabel(map, city.id);
+    const candidates = (await placeState(map)).candidates;
+    assert.ok(candidates.some(feature => feature.id === cityGardens.id), 'The tiny estate is already present in the complete country-wide point source');
+    assert.ok(candidates.every(feature => Number.isFinite(feature.diameterAtZoom0) && feature.diameterAtZoom0 > 0), 'Every source label retains its projected geometry diameter');
+    assert.ok(candidates.every(feature => feature.minZoom === 21 && feature.maxZoom === 21 || feature.maxZoom - feature.minZoom >= 2), 'Every visible precomputed band spans at least two zoom units');
+    const band = id => {const feature = candidates.find(feature => feature.id === id); return [feature.minZoom, feature.maxZoom];};
+    assert.deepEqual(band(city.id), [6, 11.5]); assert.deepEqual(band(venkert.id), [12, 16]); assert.deepEqual(band(cityGardens.id), [15.5, 19.5]);
+    assert.ok(candidates.find(feature => feature.id === cityGardens.id).diameterAtZoom0 < candidates.find(feature => feature.id === venkert.id).diameterAtZoom0 / 5, 'The estate fixture is geometrically much smaller than the large quarter');
+
+    await atZoom(11.5, city.id); await absent(city.id, 'The centered town label disappears at its exclusive maximum zoom');
+    assert.equal(await chip(page, city.id, true).count(), 1, 'Hiding a selected town label retains its canonical selection'); await assertOutline(map, city.id);
+    await atZoom(10.5, city.id); await waitLabel(map, city.id);
+    assert.equal((await renderedLabelBox(map, city.id)).selected, true, 'A selected town name reappears within its band without changing selection');
+
+    await atZoom(11.999, venkert.id); await absent(venkert.id, 'The centered large quarter stays hidden below its minimum zoom');
+    await atZoom(12, venkert.id); await waitLabel(map, venkert.id);
+    const largeBox = await renderedLabelBox(map, venkert.id);
+    await clickLabel(map, venkert.id, viewport); await chip(page, venkert.id, true).waitFor({state: 'attached'}); await assertOutline(map, venkert.id);
+    assertSameLabelBox(await renderedLabelBox(map, venkert.id), largeBox, 'Selecting an eligible large quarter only changes its paint');
+    for (const zoom of [12.5, 13.5, 14.5, 15.999]) {
+      await atZoom(zoom, venkert.id); await waitLabel(map, venkert.id);
+      assertSameLabelBox(await renderedLabelBox(map, venkert.id), largeBox, 'The large quarter keeps its glyph placement throughout its finite zoom band');
+    }
+    await atZoom(16, venkert.id); await absent(venkert.id, 'A selected large quarter disappears at its exclusive maximum zoom');
+    assert.equal(await chip(page, venkert.id, true).count(), 1); await assertOutline(map, venkert.id);
+    await atZoom(11.5, venkert.id); await absent(venkert.id, 'Selection cannot force a large quarter below its minimum zoom');
+    assert.equal(await chip(page, venkert.id, true).count(), 1); await assertOutline(map, venkert.id);
+    await atZoom(12, venkert.id); await waitLabel(map, venkert.id);
+    assert.equal((await renderedLabelBox(map, venkert.id)).selected, true, 'The exact selected quarter reappears when its band becomes eligible again');
+
+    await atZoom(11.5, cityGardens.id); await absent(cityGardens.id, 'Tiny City Gardens stays hidden in a Debrecen-wide view');
+    await atZoom(15.499, cityGardens.id); await absent(cityGardens.id, 'The centered estate remains hidden immediately below its geometry-size threshold');
+    await atZoom(15.5, cityGardens.id); await waitLabel(map, cityGardens.id);
+    const estateBox = await renderedLabelBox(map, cityGardens.id);
+    await clickLabel(map, cityGardens.id, viewport); await chip(page, cityGardens.id, true).waitFor({state: 'attached'}); await assertOutline(map, cityGardens.id);
+    assertSameLabelBox(await renderedLabelBox(map, cityGardens.id), estateBox, 'Selecting the eligible estate only changes its paint');
+    for (const zoom of [16, 17, 18, 19.499]) {
+      await atZoom(zoom, cityGardens.id); await waitLabel(map, cityGardens.id);
+      assertSameLabelBox(await renderedLabelBox(map, cityGardens.id), estateBox, 'The estate remains visible and geographically fixed across its four-zoom band');
+    }
+    await atZoom(19.5, cityGardens.id); await absent(cityGardens.id, 'The selected estate disappears at its exclusive maximum zoom');
+    assert.equal(await chip(page, cityGardens.id, true).count(), 1); await assertOutline(map, cityGardens.id);
+    await atZoom(20.5, cityGardens.id); await absent(cityGardens.id, 'A selected estate remains hidden beyond its scale band');
+    assert.equal(await map.locator('.location-map-canvas').evaluate(element => element.__mapBrowserInstance.getMaxZoom()), 20.5, 'The real map can reach the complete zoom-20.5 detail limit');
+    await atZoom(15.499, cityGardens.id); await absent(cityGardens.id, 'Selection cannot force the tiny estate into an ineligible wider view');
+    assert.equal(await chip(page, cityGardens.id, true).count(), 1); await assertOutline(map, cityGardens.id);
+    await atZoom(17, cityGardens.id); await waitLabel(map, cityGardens.id);
+    assert.equal((await renderedLabelBox(map, cityGardens.id)).selected, true, 'The exact estate selection reappears inside its band');
+    assert.deepEqual((await placeState(map)).candidates, candidates, 'Zooming and selecting keep every prepared point, diameter, band and canonical source order');
+    console.log(`Neighborhood map scale bands ${viewport.name}: delayed tiny estate, fractional inclusive/exclusive boundaries, finite broad/close bands, retained selections/outlines and stable source passed.`);
+  });
+}
+async function fixedSideAnchorLabels(browser, viewport) {
+  const f = await fixture(browser, viewport, {sideAnchors: true}), {page} = f;
+  await inspect(f, viewport, 'fixed-side-anchors', async () => {
+    const map = await openLandingMap(page, viewport);
+    await chooseText(page, viewport, city.id, 'Debrecen', {landing: true}); await zoomTo(map, viewport, 13); await centerTarget(map, venkert.id);
+    const left = await renderedLabelBox(map, venkert.id), right = await renderedLabelBox(map, sestakert.id), candidates = (await placeState(map)).candidates;
+    assert.equal(left.textAnchor, 'left'); assert.equal(right.textAnchor, 'right');
+    assert.ok(left.offset[0] - left.width / 2 > 0, 'A left-anchored glyph lies to the right of its geographic point');
+    assert.ok(right.offset[0] + right.width / 2 < 0, 'A right-anchored glyph lies to the left of its geographic point');
+    assert.ok(Math.abs(left.offset[1]) < 2 && Math.abs(right.offset[1]) < 2, 'Side anchors keep both glyphs vertically centered on their common geographic point');
+    for (const id of [venkert.id, sestakert.id]) {await clickLabel(map, id, viewport); await chip(page, id, true).waitFor({state: 'attached'});}
+    await dragMap(page, map, viewport, 60);
+    assertSameLabelBox(await renderedLabelBox(map, venkert.id), left, 'Selecting and physically panning preserves the fixed left anchor');
+    assertSameLabelBox(await renderedLabelBox(map, sestakert.id), right, 'Selecting and physically panning preserves the fixed right anchor');
+    assert.deepEqual((await placeState(map)).candidates, candidates, 'Fixed side anchors and canonical source order survive selection and pan');
+    console.log('Neighborhood map fixed anchors desktop: opposite real glyph hits, horizontal offsets, paint-only selection and physical pan passed.');
+  });
+}
+async function realCatalogueScaleBands(browser, viewport) {
+  const catalogue = JSON.parse(await readFile(new URL('../dist/data/map/labels.json', import.meta.url), 'utf8'));
+  const estate = catalogue.features.find(feature => feature.id === cityGardens.id), broad = catalogue.features.find(feature => feature.id === quarter('Debrecen', 'Józsa').id);
+  const f = await fixture(browser, viewport, {realCatalogue: true}), {page} = f;
+  await inspect(f, viewport, 'real-catalogue-scale-bands', async () => {
+    const map = await openLandingMap(page, viewport);
+    await chooseText(page, viewport, city.id, 'Debrecen', {landing: true}); await waitMapPaint(map); await waitLabel(map, city.id);
+    const naturalZoom = await mapZoom(map), candidates = (await placeState(map)).candidates;
+    assert.ok(naturalZoom < estate.properties.minZoom, 'The real whole-Debrecen geographic fit is below the tiny estate band');
+    assert.ok(!(await placeState(map)).rendered.includes(cityGardens.id), 'Real City Gardens is absent from the natural whole-Debrecen view');
+    assert.ok(candidates.some(feature => feature.id === cityGardens.id), 'The actual national source already contains the offscreen/ineligible estate');
+    await mkdir(resolve('.local/browser-tests/screenshots'), {recursive: true});
+    await page.locator('.landing-map-search-layout').screenshot({path: resolve('.local/browser-tests/screenshots', `neighborhood-map-real-catalogue-whole-debrecen-${viewport.name}.png`)});
+    const camera = async feature => {
+      const zoom = feature.properties.minZoom + 1;
+      await map.locator('.location-map-canvas').evaluate((element, camera) => element.__mapBrowserInstance.jumpTo(camera), {center: feature.geometry.coordinates, zoom});
+      await waitMapPaint(map, zoom); await waitLabel(map, feature.id);
+    };
+    assert.ok(broad.properties.diameterAtZoom0 > estate.properties.diameterAtZoom0 * 5, 'The real broad neighborhood has a much larger projected geometry');
+    await camera(broad); assert.ok(!(await placeState(map)).rendered.includes(cityGardens.id), 'The real larger neighborhood appears while the tiny estate is still ineligible');
+    await camera(estate); const before = await renderedLabelBox(map, cityGardens.id);
+    await clickLabel(map, cityGardens.id, viewport); await chip(page, cityGardens.id, true).waitFor({state: 'attached'}); await assertOutline(map, cityGardens.id);
+    assertSameLabelBox(await renderedLabelBox(map, cityGardens.id), before, 'Selecting the actual generated estate changes paint while preserving its fixed geographic glyph');
+    assert.deepEqual((await placeState(map)).candidates, candidates, 'Actual national source coordinates, bands and fixed anchors survive camera and selection changes');
+    await page.locator('.landing-map-search-layout').screenshot({path: resolve('.local/browser-tests/screenshots', `neighborhood-map-real-catalogue-city-gardens-${viewport.name}.png`)});
+    console.log(`Neighborhood map real catalogue ${viewport.name}: natural Debrecen fit, broad-neighborhood/estate scale difference, actual eligible estate glyph tap and screenshots passed.`);
   });
 }
 async function budapestZoomLevels(browser, viewport) {
@@ -920,7 +1050,8 @@ async function readOnlyListingMap(browser,viewport){
 
 const browser = await chromium.launch({headless: true, ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? {executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE} : {}), args: ['--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader']}); let failed = 0;
 try {
-  for (const viewport of viewports) for (const test of [landingSelection, disjointZoomLevels, stablePanLabels, stableFractionalZoomLabels, budapestZoomLevels, ownedWizard, anonymousDraft, responsiveSelections, agglomerationSelection]) try {await test(browser, viewport);} catch (error) {failed++; console.error(`${test.name} ${viewport.name}: ${error.stack || error}`);}
-  for (const test of [failuresAndStaleReads, narrowingAtLimit, realLibertyStyle, allSelectedTownOutlines, coincidentCityAndQuarter, readOnlyListingMap]) try {await test(browser, viewports[0]);} catch (error) {failed++; console.error(`${test.name} desktop: ${error.stack || error}`);}
+  for (const viewport of viewports) for (const test of [landingSelection, disjointZoomLevels, stablePanLabels, stableFractionalZoomLabels, geometrySizeZoomBands, budapestZoomLevels, ownedWizard, anonymousDraft, responsiveSelections, agglomerationSelection]) try {await test(browser, viewport);} catch (error) {failed++; console.error(`${test.name} ${viewport.name}: ${error.stack || error}`);}
+  for (const test of [failuresAndStaleReads, narrowingAtLimit, realLibertyStyle, allSelectedTownOutlines, coincidentCityAndQuarter, fixedSideAnchorLabels, readOnlyListingMap]) try {await test(browser, viewports[0]);} catch (error) {failed++; console.error(`${test.name} desktop: ${error.stack || error}`);}
+  for (const viewport of viewports.filter(viewport => viewport.name !== 'tablet')) try {await realCatalogueScaleBands(browser, viewport);} catch (error) {failed++; console.error(`realCatalogueScaleBands ${viewport.name}: ${error.stack || error}`);}
 } finally {await browser.close();}
 if (failed) process.exitCode = 1;

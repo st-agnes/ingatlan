@@ -29,14 +29,17 @@ const OUTLINE_SOURCE = 'otthonra-outlines';
 const emptyCollection = () => ({type: 'FeatureCollection', features: []});
 
 export function selectablePlaceLabelLayout() {
+  const anchor = ['coalesce', ['get', 'textAnchor'], ['case', ['==', ['get', 'kind'], 'city'], 'bottom', 'top']];
   return {'text-field': ['format', '+ ', {'font-scale': 0.85}, ['get', 'name'], {}],
     'text-font': ['Noto Sans Regular'], 'text-size': 14,
-    'text-padding': 5, 'text-max-width': 13,
+    'text-padding': 5, 'text-max-width': 13, 'text-letter-spacing': 0, 'text-line-height': 1.2, 'text-justify': 'center',
     // The visible add/select affordance is constant in both selection states.
     // Selection changes paint only, so neither the name nor its hit box moves.
-    'text-anchor': ['case', ['==', ['get', 'kind'], 'city'], 'bottom', 'top'],
-    'text-offset': ['case', ['==', ['get', 'kind'], 'city'], ['literal', [0, -0.65]], ['literal', [0, 0.65]]],
-    // Place selection must not depend on collision winners or tile edges.
+    'text-anchor': anchor,
+    'text-offset': ['match', anchor, 'left', ['literal', [0.65, 0]], 'right', ['literal', [-0.65, 0]],
+      'bottom', ['literal', [0, -0.65]], ['literal', [0, 0.65]]],
+    // Size bands and collision decisions are prepared globally at build time. The
+    // renderer must not replace those decisions when only the camera pans.
     'text-allow-overlap': true, 'text-ignore-placement': true,
     'symbol-avoid-edges': false, 'symbol-sort-key': ['get', 'priority']};
 }
@@ -345,29 +348,41 @@ function readCityFeatures(row, value, manifest, getLocation) {
 
 /** A small country-wide point registry; it contains no address/search geometry. */
 export function validatePlaceLabels(value, manifest, getLocation) {
-  if (!value || value.schemaVersion !== 1 || value.type !== 'FeatureCollection'
+  const policy = value?.visibilityPolicy;
+  if (!value || value.schemaVersion !== 2 || value.type !== 'FeatureCollection'
     || value.mapVersion !== manifest.version || value.sourceSha256 !== manifest.sourceSha256
     || typeof value.version !== 'string' || !value.version || value.version.length > 180
     || value.displayOnly !== true || !Array.isArray(value.features) || !value.features.length
     || value.features.length > 10000 || !Array.isArray(value.towns)
     || !value.districtBoundaries || typeof value.districtBoundaries !== 'object'
-    || Array.isArray(value.districtBoundaries)) throw new Error('A térképfeliratok nem érvényesek.');
+    || Array.isArray(value.districtBoundaries)
+    || policy?.version !== '20261203-projected-scale-bands-v1' || policy.projection !== 'web-mercator'
+    || policy.tileSize !== 512 || policy.zoomStep !== 0.5 || policy.minVisibleZoomSpan !== 2 || policy.maxMapZoom !== 20.5
+    || ![policy.minCityDiameterPx, policy.minAreaDiameterPx, policy.maxDiameterPx].every(value => finite(value) && value > 0)
+    || policy.maxDiameterPx < Math.max(policy.minCityDiameterPx, policy.minAreaDiameterPx)) throw new Error('A térképfeliratok nem érvényesek.');
   const byId = new Map();
   const features = value.features.map(feature => {
     const id = feature?.id, location = getLocation(id), properties = feature?.properties, point = feature?.geometry?.coordinates;
     const boundary = getLocation(properties?.boundaryId);
+    const textAnchor = properties?.textAnchor === undefined ? (location?.kind === 'city' ? 'bottom' : 'top') : properties.textAnchor;
     if (feature?.type !== 'Feature' || feature.geometry?.type !== 'Point' || !Array.isArray(point)
       || point.length !== 2 || !point.every(finite) || point[0] < 16 || point[0] > 23.1 || point[1] < 45.5 || point[1] > 48.8
       || !location || !['city', 'district', 'neighborhood'].includes(location.kind) || byId.has(id)
       || properties?.id !== id || properties.city !== location.city || properties.kind !== location.kind
       || typeof properties.name !== 'string' || !properties.name.trim() || properties.name.length > 200
-      || !finite(properties.minZoom) || properties.minZoom < 0 || properties.minZoom > 18
+      || !finite(properties.minZoom) || properties.minZoom < 6 || properties.minZoom > 21
+      || !finite(properties.maxZoom) || properties.maxZoom > 21 || properties.maxZoom < properties.minZoom
+      || !(properties.minZoom === 21 && properties.maxZoom === 21 || properties.maxZoom <= 20.5 && properties.maxZoom - properties.minZoom >= 2)
+      || !Number.isInteger(properties.minZoom * 2) || !Number.isInteger(properties.maxZoom * 2)
+      || !finite(properties.diameterAtZoom0) || properties.diameterAtZoom0 <= 0 || properties.diameterAtZoom0 > 512
+      || !['top', 'bottom', 'left', 'right'].includes(textAnchor)
       || !finite(properties.priority) || properties.priority < 0 || properties.priority > 100000
       || !boundary || boundary.city !== location.city
       || !['city', 'neighborhood'].includes(boundary.kind)) throw new Error('A térképfeliratok nem érvényesek.');
     const result = {type: 'Feature', id, geometry: {type: 'Point', coordinates: [...point]},
       properties: {id, name: properties.name, label: location.label, city: location.city, kind: location.kind,
-        minZoom: properties.minZoom, priority: properties.priority, boundaryId: boundary.id}};
+        minZoom: properties.minZoom, maxZoom: properties.maxZoom, diameterAtZoom0: properties.diameterAtZoom0,
+        textAnchor, priority: properties.priority, boundaryId: boundary.id}};
     byId.set(id, result);
     return result;
   });
@@ -378,14 +393,17 @@ export function validatePlaceLabels(value, manifest, getLocation) {
     towns.set(row.id, {id: row.id, file: row.file, bounds: row.bounds});
   }
   for (const [districtId, boundaryId] of Object.entries(value.districtBoundaries)) {
+    const district = byId.get(districtId), boundary = byId.get(boundaryId);
     if (getLocation(districtId)?.kind !== 'district' || getLocation(boundaryId)?.kind !== 'neighborhood'
-      || byId.get(districtId)?.properties.boundaryId !== boundaryId) throw new Error('A kerülethatárok jegyzéke nem érvényes.');
+      || district?.properties.boundaryId !== boundaryId || !boundary
+      || ['minZoom', 'maxZoom', 'diameterAtZoom0', 'textAnchor'].some(key => district.properties[key] !== boundary.properties[key])
+      || district.geometry.coordinates.some((value, index) => value !== boundary.geometry.coordinates[index])) throw new Error('A kerülethatárok jegyzéke nem érvényes.');
   }
   // A small national outline only controls duplicate basemap labels, not search
   // membership. It is deliberately distinct from the full municipal catalogue.
   const coverage = value.coverage ?? value.countryGeometry ?? null;
   if (coverage && (geometryPointCount(coverage) < 0 || geometryPointCount(coverage) > 20000)) throw new Error('A térkép lefedettsége nem érvényes.');
-  return {version: value.version, features, byId, towns, districtBoundaries: value.districtBoundaries, coverage};
+  return {version: value.version, visibilityPolicy: {...policy}, features, byId, towns, districtBoundaries: value.districtBoundaries, coverage};
 }
 
 /** Browser-demo distance to a display polygon; the hosted API uses full MySQL geometry. */
@@ -464,14 +482,13 @@ export async function loadDemoMatchingGeometries(ids, getLocation, {signal} = {}
   return new Map(choices.map(choice => [choice.id, loaded.get(choice.file)?.get(choice.boundaryId)]).filter(([, geometry]) => geometry));
 }
 
-/** Stable eligibility/order; camera position never changes a label's priority. */
-export function chooseVisiblePlaceLabels(features, bounds, zoom, selectedIds = [], maxFeatures = MAX_FEATURES) {
-  if (!Array.isArray(features) || !validBounds(bounds) || !finite(zoom)) return [];
+function placeLabels(features, bounds, selectedIds, maxFeatures, eligible) {
+  if (!Array.isArray(features) || !validBounds(bounds)) return [];
   const selected = new Set(selectedIds);
   const result = features.filter(feature => feature?.geometry?.type === 'Point'
     && Array.isArray(feature.geometry.coordinates) && feature.geometry.coordinates.length === 2
-    && feature.geometry.coordinates.every(finite) && finite(feature.properties?.minZoom)
-    && (selected.has(feature.id) || feature.properties.minZoom <= zoom)
+    && feature.geometry.coordinates.every(finite) && finite(feature.properties?.minZoom) && finite(feature.properties?.maxZoom)
+    && eligible(feature)
     && boundsIntersect(bounds, [...feature.geometry.coordinates, ...feature.geometry.coordinates]))
     .sort((left, right) => left.properties.priority - right.properties.priority
       || Number(right.properties.kind === 'district') - Number(left.properties.kind === 'district')
@@ -488,6 +505,18 @@ export function chooseVisiblePlaceLabels(features, bounds, zoom, selectedIds = [
   const choices = [...boundaries.values()], pinned = choices.filter(feature => selected.has(feature.id));
   const retained = new Set([...pinned.slice(0, limit), ...choices.filter(feature => !selected.has(feature.id)).slice(0, Math.max(0, limit - pinned.length))]);
   return result.filter(feature => retained.has(feature));
+}
+
+/** Fixed national source; source membership must not depend on camera zoom. */
+export function preparePlaceLabels(features, selectedIds = [], maxFeatures = MAX_FEATURES) {
+  return placeLabels(features, LABEL_BOUNDS, selectedIds, maxFeatures, () => true);
+}
+
+/** Pan-independent precomputed half-open scale bands, including upper limits. */
+export function chooseVisiblePlaceLabels(features, bounds, zoom, selectedIds = [], maxFeatures = MAX_FEATURES) {
+  if (!finite(zoom)) return [];
+  return placeLabels(features, bounds, selectedIds, maxFeatures,
+    feature => feature.properties.minZoom <= zoom && zoom < feature.properties.maxZoom);
 }
 
 /** Resolve only a rendered text hit; empty polygon interiors are not targets. */
@@ -543,7 +572,7 @@ export function createLocationMap(container, {selectedIds = [], getLocation, onS
   let pendingFitSelection = readOnly && selected.size > 0;
   let currentLabels = [], currentOutlines = [], failed = false, backgroundUnavailable = false, loading = false;
   let lastOptions = null, lastLabelPayload = '', lastOutlinePayload = '', lastLabelFilter = '';
-  let labelZoomStops = [], selectedLabelIds = [];
+  let labelZoomStops = [];
   let camera = {center: [19.5, 47.16], zoom: 7};
   const outlineCache = new Map();
   const labelSelection = new Map();
@@ -577,9 +606,8 @@ export function createLocationMap(container, {selectedIds = [], getLocation, onS
     if (!ready || disposed) return;
     // Every validated point stays available outside the viewport too. Only an
     // explicit selection can change an alias identity; pan/zoom never setData.
-    const features = chooseVisiblePlaceLabels(registry.features, LABEL_BOUNDS, 18, [...selected]);
+    const features = preparePlaceLabels(registry.features, [...selected]);
     currentLabels = features;
-    selectedLabelIds = features.filter(feature => selected.has(feature.id)).map(feature => feature.id);
     const payload = JSON.stringify(features);
     if (payload !== lastLabelPayload) { lastLabelPayload = payload; map.getSource(LABEL_SOURCE).setData({type: 'FeatureCollection', features}); }
     for (const feature of features) {
@@ -595,14 +623,13 @@ export function createLocationMap(container, {selectedIds = [], getLocation, onS
     if (!ready || disposed) return;
     const zoom = map.getZoom();
     const threshold = labelZoomStops.findLast(value => value <= zoom) ?? -1;
-    const forced = selectedLabelIds.filter(id => registry.byId.get(id).properties.minZoom > threshold);
-    const key = `${threshold}:${forced.join('|')}`;
+    const key = String(threshold);
     if (key === lastLabelFilter) return;
     lastLabelFilter = key;
-    // Cumulative minimum levels only: zooming in adds names without displacing
-    // earlier ones. Do not rebuild tiles for every fractional zoom or pan.
-    map.setFilter(LABEL_LAYERS[0], ['any', ['<=', ['get', 'minZoom'], threshold],
-      ['in', ['get', 'id'], ['literal', forced]]]);
+    // Size and collision work is already in the generated bands. Only crossing
+    // a band endpoint changes eligibility; panning never changes this filter.
+    map.setFilter(LABEL_LAYERS[0], ['all', ['<=', ['get', 'minZoom'], threshold],
+      ['>', ['get', 'maxZoom'], threshold]]);
   }
   function paintOutlines() {
     if (!ready || disposed) return;
@@ -750,7 +777,7 @@ export function createLocationMap(container, {selectedIds = [], getLocation, onS
     if (!target && location.city) target = manifest.focus[`city:${location.city}`];
     pendingFocus = null;
     if (!validBounds(target)) return;
-    map.fitBounds([[target[0], target[1]], [target[2], target[3]]], {padding: 20, maxZoom: location.kind === 'neighborhood' ? 17 : 14, duration: 0});
+    map.fitBounds([[target[0], target[1]], [target[2], target[3]]], {padding: 20, maxZoom: location.kind === 'neighborhood' ? 20.5 : 14, duration: 0});
     scheduleViewport();
   }
   function fitSelection() {
@@ -760,7 +787,7 @@ export function createLocationMap(container, {selectedIds = [], getLocation, onS
     const target = selectedBounds([...selected], manifest.focus);
     pendingFitSelection = false; pendingFocus = null;
     if (!target) return;
-    map.fitBounds([[target[0], target[1]], [target[2], target[3]]], {padding: 28, maxZoom: 15, duration: 0});
+    map.fitBounds([[target[0], target[1]], [target[2], target[3]]], {padding: 28, maxZoom: 20.5, duration: 0});
     scheduleViewport();
   }
   function resize() {
@@ -813,11 +840,13 @@ export function createLocationMap(container, {selectedIds = [], getLocation, onS
       try { parents = validateNeighborhoodHierarchy(index.hierarchy, index, getLocation); registry = validatePlaceLabels(index.labels, index, getLocation); }
       catch (error) { manifestPromise = null; throw error; }
       lastLabelPayload = ''; lastOutlinePayload = ''; lastLabelFilter = ''; lastOptions = null; labelSelection.clear();
-      labelZoomStops = [...new Set(registry.features.map(feature => feature.properties.minZoom))].sort((a, b) => a - b);
+      labelZoomStops = [...new Set(registry.features.flatMap(feature => [feature.properties.minZoom, feature.properties.maxZoom]))].sort((a, b) => a - b);
       map = new library.Map({container: canvas, style: structuredClone(index.style), center: camera.center, zoom: camera.zoom,
-        minZoom: 6, maxZoom: 18, dragRotate: false, pitchWithRotate: false, scrollZoom: false, doubleClickZoom: false, fadeDuration: 0,
+        minZoom: 6, maxZoom: 20.5, bearing: 0, pitch: 0, maxPitch: 0, dragRotate: false, pitchWithRotate: false,
+        touchPitch: false, scrollZoom: false, doubleClickZoom: false, fadeDuration: 0,
         attributionControl: false, locale: {'NavigationControl.ZoomIn': 'Nagyítás', 'NavigationControl.ZoomOut': 'Kicsinyítés', 'AttributionControl.ToggleAttribution': 'Források'}});
       map.touchZoomRotate.disableRotation();
+      map.keyboard?.disableRotation?.();
       map.addControl(new library.NavigationControl({showCompass: false}), 'top-left');
       // Fixed credits remain visible when remote TileJSON cannot load. A custom
       // control avoids duplicate provider/source attribution strings.

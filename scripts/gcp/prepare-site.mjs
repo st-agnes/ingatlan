@@ -168,7 +168,8 @@ async function validateMapLabels(source, filesByKey, mapIndex) {
     || typeof style.glyphs !== 'string' || !style.glyphs.startsWith('https://tiles.openfreemap.org/fonts/')) {
     throw new Error('Invalid map basemap style.');
   }
-  if (!labels || labels.schemaVersion !== 1 || labels.type !== 'FeatureCollection' || labels.displayOnly !== true
+  const policy = labels?.visibilityPolicy;
+  if (!labels || labels.schemaVersion !== 2 || labels.type !== 'FeatureCollection' || labels.displayOnly !== true
     || typeof labels.version !== 'string' || !labels.version || labels.version.length > 160
     || labels.mapVersion !== mapIndex.version || labels.sourceSha256 !== mapIndex.sourceSha256
     || labels.municipalitiesSha256 !== mapIndex.municipalitiesSha256
@@ -176,7 +177,12 @@ async function validateMapLabels(source, filesByKey, mapIndex) {
     || !hashPattern.test(labels.municipalitiesSha256 ?? '') || !Array.isArray(labels.features)
     || labels.features.length > 8000 || labels.count !== labels.features.length
     || !Array.isArray(labels.towns) || !labels.districtBoundaries || typeof labels.districtBoundaries !== 'object'
-    || Array.isArray(labels.districtBoundaries) || !validPolygon(labels.coverage, 50000)) {
+    || Array.isArray(labels.districtBoundaries) || !validPolygon(labels.coverage, 50000)
+    || policy?.version !== '20261203-projected-scale-bands-v1' || policy.projection !== 'web-mercator'
+    || policy.tileSize !== 512 || policy.zoomStep !== 0.5 || policy.minVisibleZoomSpan !== 2
+    || policy.minZoom !== 6 || policy.maxZoom !== 20.5 || policy.maxMapZoom !== 20.5 || policy.unplacedZoom !== 21
+    || ![policy.minCityDiameterPx, policy.minAreaDiameterPx, policy.maxDiameterPx].every(value => Number.isFinite(value) && value > 0)
+    || policy.maxDiameterPx < Math.max(policy.minCityDiameterPx, policy.minAreaDiameterPx)) {
     throw new Error('Invalid map labels manifest.');
   }
   const features = new Map(), counts = {city: 0, district: 0, neighborhood: 0};
@@ -185,20 +191,33 @@ async function validateMapLabels(source, filesByKey, mapIndex) {
     const point = feature?.geometry?.coordinates;
     if (feature?.type !== 'Feature' || !kind || !Object.hasOwn(mapIndex.focus ?? {}, id) || features.has(id)
       || properties?.id !== id || properties.kind !== kind
-      || typeof properties.name !== 'string' || !properties.name || properties.name.length > 512
+      || typeof properties.name !== 'string' || !properties.name.trim() || properties.name.length > 200
       || typeof properties.label !== 'string' || !properties.label || properties.label.length > 512
       || typeof properties.city !== 'string' || !properties.city || properties.city.length > 100
-      || !Number.isFinite(properties.minZoom) || properties.minZoom < 0 || properties.minZoom > 22
+      || !Number.isFinite(properties.minZoom) || properties.minZoom < policy.minZoom || properties.minZoom > policy.unplacedZoom
+      || !Number.isFinite(properties.maxZoom) || properties.maxZoom > policy.unplacedZoom || properties.maxZoom < properties.minZoom
+      || !(properties.minZoom === policy.unplacedZoom && properties.maxZoom === policy.unplacedZoom
+        || properties.maxZoom <= policy.maxZoom && properties.maxZoom - properties.minZoom >= policy.minVisibleZoomSpan)
+      || !Number.isInteger(properties.minZoom / policy.zoomStep) || !Number.isInteger(properties.maxZoom / policy.zoomStep)
+      || !Number.isFinite(properties.diameterAtZoom0) || properties.diameterAtZoom0 <= 0 || properties.diameterAtZoom0 > 512
+      || !['top', 'bottom', 'left', 'right'].includes(properties.textAnchor) || typeof properties.collisionRelaxed !== 'boolean'
       || !Number.isFinite(properties.priority) || properties.priority < 0 || properties.priority > 100000
       || !Object.hasOwn(mapIndex.focus, properties.boundaryId)
       || feature.geometry?.type !== 'Point' || !Array.isArray(point) || point.length !== 2
-      || !point.every(Number.isFinite) || Math.abs(point[0]) > 180 || Math.abs(point[1]) > 90) {
+      || !point.every(Number.isFinite) || point[0] < 16 || point[0] > 23.1 || point[1] < 45.5 || point[1] > 48.8) {
       throw new Error('Invalid or duplicate map label.');
     }
     if (kind === 'city' && (id !== 'city:' + properties.city || properties.boundaryId !== id)
       || kind === 'neighborhood' && properties.boundaryId !== id
       || kind === 'district' && !/^neighborhood:[a-f0-9]{24}$/.test(properties.boundaryId)) {
       throw new Error('Invalid map label boundary reference.');
+    }
+    if (properties.minZoom !== policy.unplacedZoom) {
+      const minimum = kind === 'city' ? policy.minCityDiameterPx : policy.minAreaDiameterPx;
+      if (properties.diameterAtZoom0 * 2 ** properties.minZoom < minimum - 1e-7
+        || properties.diameterAtZoom0 * 2 ** properties.maxZoom > policy.maxDiameterPx + 1e-7) {
+        throw new Error('Map label visibility band exceeds its original-boundary size limits.');
+      }
     }
     counts[kind]++; features.set(id, feature);
   }
@@ -210,9 +229,39 @@ async function validateMapLabels(source, filesByKey, mapIndex) {
     throw new Error('Map label counts do not match the map manifest.');
   }
   for (const [id, boundaryId] of Object.entries(labels.districtBoundaries)) {
-    if (features.get(id)?.properties.kind !== 'district' || features.get(id).properties.boundaryId !== boundaryId
-      || features.get(boundaryId)?.properties.kind !== 'neighborhood'
-      || features.get(boundaryId).properties.city !== 'Budapest') throw new Error('Unknown map district boundary reference.');
+    const district = features.get(id), boundary = features.get(boundaryId);
+    if (district?.properties.kind !== 'district' || district.properties.boundaryId !== boundaryId
+      || boundary?.properties.kind !== 'neighborhood' || boundary.properties.city !== 'Budapest'
+      || district.properties.city !== boundary.properties.city
+      || ['minZoom', 'maxZoom', 'diameterAtZoom0', 'textAnchor', 'collisionRelaxed'].some(key => district.properties[key] !== boundary.properties[key])
+      || district.geometry.coordinates.some((value, index) => value !== boundary.geometry.coordinates[index])) {
+      throw new Error('Invalid map district boundary alias.');
+    }
+  }
+  const audit = labels.visibilityAudit;
+  const boundaryIds = new Set([...features.values()].map(feature => feature.properties.boundaryId));
+  const unplaced = [...features.values()].filter(feature => feature.properties.minZoom === policy.unplacedZoom);
+  const relaxed = [...features.values()].filter(feature => feature.properties.collisionRelaxed);
+  const unplacedBoundaries = new Set(unplaced.map(feature => feature.properties.boundaryId));
+  const relaxedBoundaries = new Set(relaxed.map(feature => feature.properties.boundaryId));
+  if (!audit || audit.boundaryCount !== boundaryIds.size || audit.placedBoundaryCount !== boundaryIds.size - unplacedBoundaries.size
+    || audit.unplacedBoundaryCount !== unplacedBoundaries.size || audit.placedFeatureCount !== features.size - unplaced.length
+    || audit.unplacedFeatureCount !== unplaced.length || audit.relaxedBoundaryCount !== relaxedBoundaries.size
+    || audit.relaxedFeatureCount !== relaxed.length) throw new Error('Invalid map label visibility audit counts.');
+  for (const [rows, expected, isRelaxed] of [[audit.unplaced, unplaced, false], [audit.relaxed, relaxed, true]]) {
+    const identities = new Set(), expectedById = new Map(expected.map(feature => [feature.id, feature]));
+    if (!Array.isArray(rows) || rows.length !== expected.length) throw new Error('Invalid map label visibility audit.');
+    for (const row of rows) {
+      const feature = expectedById.get(row?.id);
+      const keys = ['id', 'boundaryId', 'name', 'city', 'kind', ...(isRelaxed ? ['minZoom', 'maxZoom', 'textAnchor'] : [])];
+      if (!feature || identities.has(row.id) || keys.some(key => row[key] !== feature.properties[key])
+        || isRelaxed && (!Number.isInteger(row.conflictCohortPairs) || row.conflictCohortPairs < 0
+          || !Number.isFinite(row.overlapAreaPx2) || row.overlapAreaPx2 < 0)
+        || !isRelaxed && row.reason !== 'size-band-shorter-than-minimum') {
+        throw new Error('Invalid map label visibility audit entry.');
+      }
+      identities.add(row.id);
+    }
   }
   const townIds = new Set(), listed = new Set();
   for (const town of labels.towns) {

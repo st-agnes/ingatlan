@@ -96,6 +96,15 @@ jobs:
         run: npm install --prefix .local/ci-tools --no-save --no-package-lock --ignore-scripts --no-audit --no-fund yaml@2.8.2
       - name: Verify the embedded test catalog matches its source
         run: node scripts/gcp/export-demo-data.mjs --check
+      - name: Verify offline map-label scale and collision generation
+        if: fromJSON(needs.plan.outputs.selection).mode == 'full'
+        run: |
+          if ! python3 -c 'import ctypes.util; assert ctypes.util.find_library("geos_c")'; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends libgeos-c1t64
+          fi
+          python3 tests/map-label-visibility.test.py
+          python3 scripts/build-neighborhood-map.py --check
       - name: Verify all neighborhood geometry, municipality fixture points and generated runtime data
         run: |
           python3 scripts/import-neighborhoods.py --check

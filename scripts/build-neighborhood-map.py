@@ -14,6 +14,7 @@ import ctypes
 import ctypes.util
 import gzip
 import hashlib
+import importlib.util
 import json
 import math
 import re
@@ -48,6 +49,9 @@ REGIONAL_CENTRES = {'Békéscsaba', 'Debrecen', 'Eger', 'Győr', 'Kaposvár', 'K
                     'Tatabánya', 'Veszprém', 'Zalaegerszeg', 'Sopron', 'Dunaújváros', 'Érd'}
 ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII',
          'XIII', 'XIV', 'XV', 'XVI', 'XVII', 'XVIII', 'XIX', 'XX', 'XXI', 'XXII', 'XXIII']
+_visibility_spec = importlib.util.spec_from_file_location('map_label_visibility', Path(__file__).with_name('map-label-visibility.py'))
+visibility = importlib.util.module_from_spec(_visibility_spec)
+_visibility_spec.loader.exec_module(visibility)
 
 
 def encoded(value):
@@ -135,6 +139,7 @@ class Geos:
             'GEOSUnaryUnion_r': (pointer, [pointer, pointer]),
             'GEOSArea_r': (integer, [pointer, pointer, ctypes.POINTER(double)]),
             'GEOSPointOnSurface_r': (pointer, [pointer, pointer]),
+            'GEOSMinimumBoundingCircle_r': (pointer, [pointer, pointer, ctypes.POINTER(double), ctypes.POINTER(pointer)]),
             'GEOSCovers_r': (ctypes.c_char, [pointer, pointer, pointer]),
             'GEOSGeomGetX_r': (integer, [pointer, pointer, ctypes.POINTER(double)]),
             'GEOSGeomGetY_r': (integer, [pointer, pointer, ctypes.POINTER(double)]),
@@ -161,6 +166,28 @@ class Geos:
             return self.lib.GEOSisValid_r(self.context, handle) == b'\x01'
         finally:
             self.lib.GEOSGeom_destroy_r(self.context, handle)
+
+    def diameter_at_zoom_zero(self, geometry):
+        """Exact enclosing circle of every original vertex, in screen projection.
+
+        GEOS returns the exact minimum-circle radius separately from its
+        polygonal circle rendering. A normalized world is 512 CSS pixels wide
+        at zoom zero, so the circle's diameter is radius * 2 * 512. The centre
+        is deliberately discarded: verified interior label anchors stay intact.
+        """
+        source = self.read({'type': 'MultiPoint', 'coordinates': [visibility.project(point) for point in positions(geometry)]})
+        circle = None
+        centre, radius = ctypes.c_void_p(), ctypes.c_double()
+        try:
+            circle = self.lib.GEOSMinimumBoundingCircle_r(self.context, source, ctypes.byref(radius), ctypes.byref(centre))
+            diameter = radius.value * 1024
+            if not circle or not centre or not math.isfinite(diameter) or diameter <= 0:
+                raise ValueError('Could not measure an original-vertex minimum enclosing circle.')
+            return diameter
+        finally:
+            for handle in (circle, centre, source):
+                if handle:
+                    self.lib.GEOSGeom_destroy_r(self.context, handle)
 
     def handle_area(self, handle):
         result = ctypes.c_double()
@@ -327,10 +354,10 @@ def build_labels(source, named_nodes, municipality_features, display_groups, hie
     labels, outlines, towns, district_boundaries = [], {}, [], {}
     neighbourhood_labels = defaultdict(list)
 
-    def point_feature(identity, name, city, kind, point, minimum, priority, boundary_id, anchor_source, aliases=()):
+    def point_feature(identity, name, city, kind, point, priority, boundary_id, anchor_source, diameter, aliases=()):
         properties = {'id': identity, 'name': name, 'label': city if kind == 'city' else name + ' (' + city + ')',
-                      'city': city, 'kind': kind, 'minZoom': minimum, 'priority': priority,
-                      'boundaryId': boundary_id, 'anchorSource': anchor_source}
+                      'city': city, 'kind': kind, 'minZoom': visibility.POLICY['unplacedZoom'], 'priority': priority,
+                      'boundaryId': boundary_id, 'anchorSource': anchor_source, 'diameterAtZoom0': diameter}
         if aliases:
             properties['aliases'] = sorted(set(aliases))
         return {'type': 'Feature', 'id': identity, 'properties': properties,
@@ -349,15 +376,15 @@ def build_labels(source, named_nodes, municipality_features, display_groups, hie
             depth, parent = depth + 1, parents[parent]
         ward = city == 'Budapest' and name in [value + '. kerület' for value in ROMAN]
         broad = city == 'Budapest' and name in ('Buda', 'Pest')
-        minimum = 8 if broad else 10
         priority = 50 if broad else 70 if ward else 100 + depth * 10
-        label = point_feature(identity, name, city, 'neighborhood', point, minimum, priority, identity, anchor_source, aliases)
+        diameter = geos.diameter_at_zoom_zero(feature['geometry'])
+        label = point_feature(identity, name, city, 'neighborhood', point, priority, identity, anchor_source, diameter, aliases)
         labels.append(label)
         neighbourhood_labels[city].append(label)
         if ward:
             district_id = 'district:Budapest:' + str(ROMAN.index(name.split('.')[0]) + 1)
             district_boundaries[district_id] = identity
-            labels.append(point_feature(district_id, name, city, 'district', point, 10, 65, identity, anchor_source))
+            labels.append(point_feature(district_id, name, city, 'district', point, 65, identity, anchor_source, diameter))
 
     for city, feature in sorted(municipality_features.items()):
         identity = 'city:' + city
@@ -371,8 +398,9 @@ def build_labels(source, named_nodes, municipality_features, display_groups, hie
         if anchor_source == 'osm_name_point':
             anchor_source = 'verified_central_neighborhood'
         major = city in REGIONAL_CENTRES
-        minimum, priority = (6, 0) if city == 'Budapest' else (7, 10) if major else (9, 30)
-        labels.append(point_feature(identity, city, city, 'city', point, minimum, priority, identity, anchor_source))
+        priority = 0 if city == 'Budapest' else 10 if major else 30
+        diameter = geos.diameter_at_zoom_zero(original)
+        labels.append(point_feature(identity, city, city, 'city', point, priority, identity, anchor_source, diameter))
         box = bounds(original)
         content = encoded({'type': 'Feature', 'version': LABEL_VERSION, 'mapVersion': VERSION,
                            'id': identity, 'bbox': box,
@@ -388,12 +416,14 @@ def build_labels(source, named_nodes, municipality_features, display_groups, hie
     if counts != {'city': 3155, 'district': 23, 'neighborhood': 4308}:
         raise ValueError('The label registry must cover every canonical town, ward and neighborhood.')
     labels.sort(key=lambda feature: feature['id'])
+    visibility_policy, visibility_audit = visibility.assign_visibility(labels)
     coverage = geos.coverage([feature['geometry'] for feature in municipality_features.values()])
-    collection = {'schemaVersion': 1, 'type': 'FeatureCollection', 'version': LABEL_VERSION,
+    collection = {'schemaVersion': 2, 'type': 'FeatureCollection', 'version': LABEL_VERSION,
                   'mapVersion': VERSION, 'sourceSha256': SOURCE_SHA,
                   'municipalitiesSha256': MUNICIPALITIES_SHA, 'namedNodesSha256': NAMED_NODES_SHA,
                   'displayOnly': True, 'count': len(labels), 'counts': counts,
                   'features': labels, 'towns': towns,
+                  'visibilityPolicy': visibility_policy, 'visibilityAudit': visibility_audit,
                   'districtBoundaries': dict(sorted(district_boundaries.items())), 'coverage': coverage,
                   'attribution': ['© OpenStreetMap contributors (ODbL-1.0)',
                                   'Az összeállított városrészek forrásai: THIRD-PARTY-NOTICES.txt.'],
@@ -549,6 +579,12 @@ def main():
     print(f"Canonical labels: {labels['count']} ({labels['counts']}); "
           f"{len(labels['towns'])} lazy selected-town outlines; "
           f"{len(output['labels.json']):,} label bytes, {len(positions(labels['coverage']))} national coverage points.")
+    audit = labels['visibilityAudit']
+    print(f"Offline label visibility: {audit['placedBoundaryCount']}/{audit['boundaryCount']} boundaries placed; "
+          f"{audit['unplacedFeatureCount']} label IDs retained for text search at the unplaced [21,21] sentinel. "
+          'Names and reasons are recorded in labels.json visibilityAudit.unplaced.')
+    print(f"Least-conflict fixed-band fallback: {audit['relaxedFeatureCount']} labels "
+          f"({audit['relaxedBoundaryCount']} boundaries); IDs and conflict costs are recorded in visibilityAudit.relaxed.")
 
 
 if __name__ == '__main__':
