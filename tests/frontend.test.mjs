@@ -77,7 +77,15 @@ class Element {
 
 class Document {
  constructor(){this.visibilityState='visible';this.hidden=false;this.hasFocus=()=>!this.hidden;this.elements=new Map();this.handlers={};this.listeners=new Map();this.currentModal=null;this.modalSerial=0;this.focusEvents=[];for(const id of ['app','modal-root','toast'])this.elements.set(id,new Element(id,this));}
- get html(){return [...this.elements.entries()].filter(([id])=>['app','modal-root'].includes(id)).map(([,e])=>e.innerHTML).join('');}
+ get html(){
+  const app=this.elements.get('app')?.innerHTML,modal=this.elements.get('modal-root')?.innerHTML;
+  // Repeated selectors share immutable markup. Compare current root strings
+  // so nested innerHTML and direct _innerHTML writes also invalidate the cache.
+  if(this.cachedHtml===undefined||this.cachedAppHtml!==app||this.cachedModalHtml!==modal){
+   this.cachedAppHtml=app;this.cachedModalHtml=modal;this.cachedHtml=[app,modal].join('');
+  }
+  return this.cachedHtml;
+ }
  replaceContents(id,value){for(const rootId of ['app','modal-root']){const root=this.elements.get(rootId),html=root._innerHTML,opening=[...html.matchAll(/<([a-z][\w-]*)\b[^>]*>/gi)].find(match=>match[0].includes(`id="${id}"`)||match[0].includes(`id='${id}'`));if(!opening)continue;const start=opening.index+opening[0].length,tag=opening[1].toLowerCase();let depth=1,end=start;for(const token of html.slice(start).matchAll(new RegExp(`</?${tag}\\b[^>]*>`,'gi'))){depth+=token[0].startsWith('</')?-1:1;if(depth===0){end=start+token.index;break;}}const old=html.slice(start,end);for(const match of old.matchAll(/\bid=["']([^"']+)["']/g))this.elements.delete(match[1]);root._innerHTML=html.slice(0,start)+value+html.slice(end);return;}}
  getElementById(id){if(this.elements.has(id))return this.elements.get(id);const markup=this.html.match(new RegExp(`<[^>]*\\bid=["']${id}["'][^>]*>`))?.[0];if(!markup)return null;const full=markup.startsWith('<select')||markup.startsWith('<textarea')?this.html.match(new RegExp(`<${markup.startsWith('<select')?'select':'textarea'}[^>]*\\bid=["']${id}["'][^>]*>[\\s\\S]*?</${markup.startsWith('<select')?'select':'textarea'}>`))?.[0]||markup:markup;const element=new Element(id,this,full);this.elements.set(id,element);return element;}
  contains(node){return node?.doc===this;}
@@ -113,6 +121,33 @@ class Document {
  removeEventListener(type,handler,options){const capture=typeof options==='boolean'?options:!!options?.capture;this.listeners.set(type,(this.listeners.get(type)||[]).filter(item=>item.handler!==handler||item.capture!==capture));}
  listenerCount(type){return(this.listeners.get(type)||[]).length;}
 }
+test('DOM fixture markup stays fresh across root, nested and direct mutations while live fields remain current',()=>{
+ const doc=new Document(),app=doc.getElementById('app'),modal=doc.getElementById('modal-root');
+ assert.equal(doc.html,'');
+ app.innerHTML='<section id="left"><input id="field" value="first"><span id="removed"></span></section>';
+ modal.innerHTML='<div id="dialog"><span id="dialog-child"></span></div>';
+ assert.equal(doc.html,app.innerHTML+modal.innerHTML);
+ const originalField=doc.getElementById('field');assert.equal(originalField.parentElement.id,'left');
+ // The same IDs and equal-length strings must still replace stale structure.
+ app.innerHTML='<section id="rght"><input id="field" value="other"><span id="new-one"></span></section>';
+ assert.equal(doc.html,app.innerHTML+modal.innerHTML);
+ const currentField=doc.getElementById('field');assert.notEqual(currentField,originalField);
+ assert.equal(currentField.parentElement.id,'rght');assert.equal(currentField.value,'other');
+ assert.equal(doc.getElementById('removed'),null);assert.ok(doc.getElementById('new-one'));
+ currentField.value='edited live';currentField.hidden=true;
+ assert.equal(doc.getElementById('rght').querySelector('input'),currentField);
+ assert.equal(doc.getElementById('field').value,'edited live');assert.equal(currentField.offsetParent,null);
+ doc.getElementById('rght').innerHTML='<div id="nested"><input id="replacement" value="fresh"></div>';
+ assert.equal(doc.html,app.innerHTML+modal.innerHTML);assert.equal(doc.getElementById('field'),null);
+ assert.equal(doc.getElementById('replacement').parentElement.id,'nested');
+ doc.getElementById('nested').insertAdjacentHTML('afterbegin','<span id="inserted"></span>');
+ assert.match(doc.html,/<div id="nested"><span id="inserted"><\/span>/);
+ assert.equal(doc.getElementById('inserted').parentElement.id,'nested');
+ modal.innerHTML='';assert.equal(doc.html,app.innerHTML);
+ assert.equal(doc.getElementById('dialog-child'),null);assert.equal(doc.getElementById('dialog'),null);
+ assert.equal(doc.getElementById('replacement').value,'fresh');
+});
+
 async function setup(options={}){
  const storage={getItem:()=>options.initialRaw?JSON.stringify(options.initialRaw):null,setItem:()=>{}},demoModel=createModel(storage),document=new Document();
  // This minimal DOM fixture exercises the immediate legacy picker unless a
