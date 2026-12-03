@@ -292,7 +292,7 @@ Ez az eszköz a teszt API ellenőrzése és hitelesítés után dolgozik, nyugt�
 
 Az opcionális API-s feltöltő a fiókokat és a profilokat hozza létre, fiókonként 100 tesztkredittel. Az előkészített érdeklődéseket, párosításokat, üzeneteket és értesítéseket nem importálja; ezekhez a normál, beágyazott tesztadatokat használó telepítés szükséges.
 
-A megosztott példafiókok kitalált tesztadatokhoz tartoznak. Saját fiókot az **„Új fiókot hozok létre”** gombbal, névvel, e-mail-címmel és legalább 10 karakteres jelszóval is regisztrálhatsz; a sikeres regisztráció azonnal beléptet. Az ilyen saját fiók nulla kredittel indul; a **Krediteim** oldalon ingyenesen adhatsz hozzá tesztkreditet.
+A megosztott példafiókok kitalált tesztadatokhoz tartoznak. Saját fiókot az **„Új fiókot hozok létre”** gombbal, névvel, e-mail-címmel és legalább 6 karakteres jelszóval is regisztrálhatsz; a sikeres regisztráció azonnal beléptet. Az ilyen saját fiók nulla kredittel indul; a **Krediteim** oldalon ingyenesen adhatsz hozzá tesztkreditet.
 
 A Google Cloudra feltöltött frontend bejelentkezés előtt nyilvános, elsősorban keresési igényeket bemutató ajánlót jelenít meg. A hozzávetőleges régió IP-alapú becsléssel választható ki, helyhozzáférési engedélykérés nélkül; a régió kézzel is módosítható, sikertelen becslésnél országos példák jelennek meg. Az ajánlóban nincsenek elérhetőségek vagy pontos címek. A használathoz bejelentkezés vagy regisztráció szükséges; a fiókok, ingatlanok, keresések, párosítások és üzenetek a valódi tesztadatbázisba kerülnek. Az új fiók első lépésként saját keresést vagy ingatlant hozhat létre, majd aktiválhatja azt.
 

@@ -2930,12 +2930,16 @@ test('direct map entry requires a selected canonical place and cleans its render
 
 test('required registration phone explains its privacy while login remains independent of phone',async()=>{
  const t=await setup({hosted:true});await t.click({action:'auth-mode',mode:'register'});
- const phone=t.document.getElementById('f-phone');assert.ok(phone);assert.equal(phone.type,'tel');assert.equal(phone.required,true);assert.equal(phone.getAttribute('aria-describedby'),'f-phone-privacy');
+ const phone=t.document.getElementById('f-phone');assert.ok(phone);assert.equal(phone.type,'tel');assert.equal(phone.required,true);assert.equal(phone.getAttribute('aria-describedby'),'f-phone-privacy');assert.equal(phone.getAttribute('placeholder'),'pl. +36 30 123 4567');
+ assert.equal(t.document.getElementById('f-email').getAttribute('placeholder'),'pl. pelda@example.com');
  const helper=t.document.getElementById('f-phone-privacy');assert.ok(helper);const html=t.document.getElementById('app').innerHTML,fragment=html.slice(html.indexOf('id="f-phone-privacy"'),html.indexOf('id="f-phone-privacy"')+1000);
- assert.match(fragment,/<svg\b/);assert.match(fragment,/Telefonszámod csak azok számára válik láthatóvá, akikkel Te úgy döntesz, hogy fel akarod venni a kapcsolatot\./);
+ assert.match(fragment,/<svg\b/);assert.match(fragment,/<span>Csak azok számára válik láthatóvá, akikkel Te úgy döntesz, hogy fel akarod venni a kapcsolatot<\/span>/);
+ assert.match(html,/<div class="phone-label-row"><label\b[^>]*for="f-phone"[^>]*>[\s\S]*?<\/label><small id="f-phone-privacy" class="phone-privacy-help phone-privacy-inline">[\s\S]*?<\/small><\/div><input id="f-phone"/,'Registration places the description beside the phone label, above its input');
+ assert.match(html,/<\/form><p class="auth-required-legend"><span class="required-marker" aria-hidden="true">\*<\/span>: kötelezően kitöltendő mező<\/p><\/main>/,'The required-field explanation belongs at the bottom of registration');
+ const password=t.document.getElementById('f-password');assert.equal(password.getAttribute('minlength'),'6');assert.equal(password.getAttribute('placeholder'),'Legalább 6 karakter');password.value='Teszt';assert.equal(password.checkValidity(),false);password.value='Teszt6';assert.equal(password.checkValidity(),true);
  assert.doesNotMatch(html,/Tedd közzé, mit kínálsz vagy keresel\./,'Registration omits the redundant marketing introduction');
  await submitHostedAuth(t,{...hostedCredentials,name:'Új Teszt Anna',phone:'   '});await settle();assert.equal(t.connected.length,0);assert.ok(t.document.getElementById('hosted-auth-form'));assert.match(t.document.getElementById('auth-error').textContent,/telefonszám/iu);
- await t.click({action:'auth-mode',mode:'login'});assert.equal(t.document.getElementById('f-phone'),null);await submitHostedAuth(t,hostedCredentials);await settle();assert.equal(t.connected.length,1);assert.ok(t.document.getElementById('candidate'));
+ await t.click({action:'auth-mode',mode:'login'});assert.equal(t.document.getElementById('f-phone'),null);assert.equal(t.document.getElementById('f-password').getAttribute('minlength'),'6');assert.doesNotMatch(t.document.getElementById('app').innerHTML,/auth-required-legend/);await submitHostedAuth(t,hostedCredentials);await settle();assert.equal(t.connected.length,1);assert.ok(t.document.getElementById('candidate'));
 });
 
 test('search onboarding registration describes matching homes rather than only saving the profile',async()=>{

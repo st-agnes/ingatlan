@@ -31,7 +31,7 @@ public static class Rules
     }
     public static void Password(string? value)
     {
-        if (value is null || value.Length < 10 || value.Length > 128) throw new ApiException(400, "A jelszó 10–128 karakter hosszú legyen.");
+        if (value is null || value.Length < 6 || value.Length > 128) throw new ApiException(400, "A jelszó 6–128 karakter hosszú legyen.");
     }
     public static string PublicText(string? value, int max = 5000)
     {
