@@ -4,7 +4,7 @@ import {readFile,readdir} from 'node:fs/promises';
 import {gunzipSync,gzipSync} from 'node:zlib';
 import {createHash} from 'node:crypto';
 import {getLocation,locations} from '../dist/locations.js';
-import {geometryArea,neighborhoodZoom,chooseVisibleNeighborhoods,chooseSmallestFeature,pointInGeometry} from '../dist/location-map.js';
+import {geometryArea,neighborhoodZoom,chooseVisibleNeighborhoods,chooseSmallestFeature,pointInGeometry,chooseVisiblePlaceLabels} from '../dist/location-map.js';
 
 const root=new URL('../',import.meta.url),directory=new URL('dist/data/map/',root);
 const index=JSON.parse(await readFile(new URL('index.json',directory),'utf8'));
@@ -194,7 +194,7 @@ test('one click on a real visible Budapest overlap picks the smallest actual reg
 
 
 test('canonical clickable labels cover every town, district and neighborhood without country polygon downloads',()=>{
- assert.equal(labels.schemaVersion,1);assert.equal(labels.type,'FeatureCollection');assert.equal(labels.displayOnly,true);
+ assert.equal(labels.schemaVersion,2);assert.equal(labels.type,'FeatureCollection');assert.equal(labels.displayOnly,true);
  assert.equal(labels.mapVersion,index.version);assert.equal(labels.sourceSha256,index.sourceSha256);
  assert.equal(labels.municipalitiesSha256,index.municipalitiesSha256);
  assert.equal(labels.namedNodesSha256,'5c9193a72d4327e133f86d9c2625a4caeae3d21ec71d2575a3128b1d97931ecc');
@@ -210,7 +210,16 @@ test('canonical clickable labels cover every town, district and neighborhood wit
   assert.ok(feature.geometry.coordinates.every(Number.isFinite));
   assert.deepEqual(feature.properties.id,feature.id);assert.equal(feature.properties.city,location.city);
   assert.equal(feature.properties.kind,location.kind);assert.equal(feature.properties.name,location.kind==='city'?location.city:location.kind==='district'?location.district+' kerület':location.name);
-  assert.ok(Number.isInteger(feature.properties.minZoom)&&feature.properties.minZoom>=6&&feature.properties.minZoom<=18);
+  const {minZoom,maxZoom,diameterAtZoom0}=feature.properties;
+  assert.ok(Number.isFinite(diameterAtZoom0)&&diameterAtZoom0>0,feature.id+' needs a positive projected original-boundary circle diameter');
+  assert.ok(['top','bottom','left','right'].includes(feature.properties.textAnchor),feature.id+' needs one fixed offline text anchor');
+  assert.equal(typeof feature.properties.collisionRelaxed,'boolean',feature.id+' explicitly records whether collision fallback was needed');
+  assert.ok(Number.isFinite(minZoom)&&Number.isFinite(maxZoom));
+  if(minZoom===21)assert.equal(maxZoom,21,'Unplaced labels use an explicitly empty sentinel band');
+  else{
+   assert.ok(minZoom>=6&&maxZoom<=20.5&&maxZoom-minZoom>=2,feature.id+' must have a lasting supported scale band');
+   assert.ok(Number.isInteger(minZoom*2)&&Number.isInteger(maxZoom*2),'Scale bounds are quantized to half zooms');
+  }
   assert.ok(Number.isInteger(feature.properties.priority)&&feature.properties.priority>=0);
   assert.ok(['osm_name_point','verified_interior','verified_central_neighborhood'].includes(feature.properties.anchorSource));
   assert.ok(!Object.hasOwn(feature,'bbox')&&!Object.hasOwn(feature.properties,'geometry'));
@@ -235,7 +244,7 @@ test('each canonical neighborhood label lies inside both its original and displa
  assert.ok(interiorPoints>0,'Missing/unsuitable name points must still get safe canonical labels');
 });
 
-test('Budapest district aliases share a single boundary and point while preserving both canonical IDs',()=>{
+test('Budapest district aliases share a single boundary, point, projected circle and visibility band',()=>{
  const points=new Map(labels.features.map(feature=>[feature.id,feature]));
  assert.equal(Object.keys(labels.districtBoundaries).length,23);
  for(let number=1;number<=23;number++){
@@ -244,24 +253,132 @@ test('Budapest district aliases share a single boundary and point while preservi
   assert.equal(district.properties.kind,'district');assert.equal(neighborhood.properties.kind,'neighborhood');
   assert.equal(neighborhood.properties.city,'Budapest');assert.equal(district.properties.boundaryId,boundaryId);
   assert.deepEqual(district.geometry,neighborhood.geometry,'Equivalent names must not create duplicated displaced labels');
+  for(const key of ['diameterAtZoom0','minZoom','maxZoom','textAnchor','collisionRelaxed'])assert.equal(district.properties[key],neighborhood.properties[key],'Equivalent canonical names share '+key);
  }
 });
 
-test('semantic label priorities keep major cities and equal-level adjacent quarters available together',()=>{
+test('projected scale bands retain semantic priorities while separating wide areas from tiny neighborhoods',()=>{
  const points=new Map(labels.features.map(feature=>[feature.id,feature]));
- assert.equal(points.get('city:Budapest').properties.minZoom,6);
  for(const city of ['Debrecen','Szeged','Győr','Miskolc','Pécs','Sopron','Érd']){
-  assert.equal(points.get('city:'+city).properties.minZoom,7);
   assert.ok(points.get('city:'+city).properties.priority<points.get('city:Aba').properties.priority);
  }
- for(const city of ['Debrecen','Szeged']){
-  const peers=labels.features.filter(feature=>feature.properties.kind==='neighborhood'&&feature.properties.city===city);
-  assert.ok(peers.length>1);assert.ok(peers.every(feature=>feature.properties.minZoom===10),'Adjacent quarters are not split by relative surface size');
+ for(const name of ['Belváros','Nagyerdő','Újkert']){
+  const feature=labels.features.find(item=>item.properties.city==='Debrecen'&&item.properties.name===name);assert.ok(feature);
+  const rawMin=Math.ceil(Math.log2(110/feature.properties.diameterAtZoom0)*2-1e-10)/2;
+  assert.ok(rawMin>=11&&rawMin<=13,name+' is a real city-scale quarter');
+  assert.ok(feature.properties.minZoom>=rawMin&&feature.properties.minZoom<21,name+' cannot appear before its original geometry is large enough');
  }
+ const gardens=points.get('neighborhood:de94714f4ca845d9a750ec34');
+ assert.equal(gardens.properties.name,'City Gardens lakópark');
+ assert.ok(gardens.properties.minZoom>=14.5&&gardens.properties.maxZoom-gardens.properties.minZoom>=2,'The tiny development needs a close view and retains a usable band');
+ assert.ok(gardens.properties.diameterAtZoom0*2**12<20,'City Gardens is still only a few pixels wide at a city overview');
+ const bounds=index.focus['city:Debrecen'];
+ for(const zoom of [10,12]){
+  assert.ok(!chooseVisiblePlaceLabels(labels.features,bounds,zoom).some(feature=>feature.id===gardens.id),'City Gardens must be hidden in the Debrecen-wide view at zoom '+zoom);
+  assert.ok(!chooseVisiblePlaceLabels(labels.features,bounds,zoom,[gardens.id]).some(feature=>feature.id===gardens.id),'Selection cannot override the tiny-region scale band');
+ }
+ const city=points.get('city:Debrecen');
+ assert.ok(city.properties.minZoom<gardens.properties.minZoom,'The municipality becomes useful before its tiny development');
  for(const name of ['Buda','Pest']){
   const feature=labels.features.find(item=>item.properties.city==='Budapest'&&item.properties.name===name);
-  assert.equal(feature.properties.minZoom,8);
+  assert.ok(feature.properties.minZoom<gardens.properties.minZoom,'The large Budapest division is not assigned the tiny-area threshold');
  }
+});
+
+test('every sufficiently sized label remains reachable within projected-size bounds and a lasting half-open band',()=>{
+ const policy=labels.visibilityPolicy;
+ for(const [key,value]of Object.entries({version:'20261203-projected-scale-bands-v1',projection:'web-mercator',tileSize:512,zoomStep:.5,
+  minVisibleZoomSpan:2,maxMapZoom:20.5,minCityDiameterPx:40,minAreaDiameterPx:110,maxDiameterPx:1800,minZoom:6,maxZoom:20.5,unplacedZoom:21}))assert.equal(policy[key],value,key);
+ for(const feature of labels.features){
+  const p=feature.properties;
+  const minimum=p.kind==='city'?policy.minCityDiameterPx:policy.minAreaDiameterPx;
+  const rawMin=Math.max(policy.minZoom,Math.ceil(Math.log2(minimum/p.diameterAtZoom0)*2-1e-10)/2);
+  const rawMax=Math.min(policy.maxZoom,Math.floor(Math.log2(policy.maxDiameterPx/p.diameterAtZoom0)*2+1e-10)/2);
+  if(rawMax-rawMin<policy.minVisibleZoomSpan){
+   assert.equal(p.minZoom,21,feature.id+' has too little supported zoom range for a full visibility band');
+   assert.equal(p.maxZoom,21);continue;
+  }
+  assert.ok(p.maxZoom-p.minZoom>=policy.minVisibleZoomSpan,feature.id+' cannot be omitted merely because its name is crowded');
+  assert.ok(p.diameterAtZoom0*2**p.minZoom>=minimum-1e-7,feature.id+' begins before its original region reaches the required screen diameter');
+  assert.ok(p.diameterAtZoom0*2**p.maxZoom<=policy.maxDiameterPx+1e-7,feature.id+' outlives its maximum useful screen diameter');
+  for(const zoom of [p.minZoom,p.maxZoom-.125])assert.ok(chooseVisiblePlaceLabels([feature],[16,45.5,23.1,48.8],zoom).some(item=>item.id===feature.id),'A placed label is reachable within its own band');
+  assert.deepEqual(chooseVisiblePlaceLabels([feature],[16,45.5,23.1,48.8],p.maxZoom,[feature.id]),[],'Even a selected label leaves at its exclusive upper bound');
+ }
+});
+
+test('every projected circle is consistent with all original boundary vertices instead of simplified bounds',async()=>{
+ const municipalities=JSON.parse(gunzipSync(await readFile(new URL('data/neighborhoods/sources/country-osm/municipalities.geojson.gz',root))));
+ const towns=new Map();
+ for(const feature of municipalities.features){
+  const name=feature.properties.name,previous=towns.get(name);
+  if(!previous||geometryArea(feature.geometry)>geometryArea(previous.geometry))towns.set(name,feature);
+ }
+ const projectedBounds=geometry=>{
+  const bounds=[Infinity,Infinity,-Infinity,-Infinity];
+  for(const polygon of parts(geometry))for(const ring of polygon)for(const [lon,lat]of ring){
+   const x=(lon+180)/360,y=(1-Math.log(Math.tan(Math.PI/4+lat*Math.PI/360))/Math.PI)/2;
+   bounds[0]=Math.min(bounds[0],x);bounds[1]=Math.min(bounds[1],y);bounds[2]=Math.max(bounds[2],x);bounds[3]=Math.max(bounds[3],y);
+  }
+  return bounds;
+ };
+ const boundsById=new Map();
+ for(const feature of labels.features){
+  const p=feature.properties,boundary=p.boundaryId;
+  if(!boundsById.has(boundary)){
+   const geometry=p.kind==='city'?towns.get(p.city)?.geometry:original.get(boundary)?.geometry;assert.ok(geometry,boundary);
+   boundsById.set(boundary,projectedBounds(geometry));
+  }
+  const [west,south,east,north]=boundsById.get(boundary),width=(east-west)*512,height=(north-south)*512,diameter=p.diameterAtZoom0;
+  assert.ok(diameter+1e-8>=Math.max(width,height),feature.id+' circle cannot be narrower than its original projected extent');
+  assert.ok(diameter<=Math.hypot(width,height)+1e-8,feature.id+' minimum circle cannot exceed the circle around the original extent');
+ }
+ assert.equal(boundsById.size,7486-23,'Every canonical boundary is checked while aliases reuse the same circle');
+});
+
+test('unplaced bands are explicitly audited without removing any canonical IDs',()=>{
+ const audit=labels.visibilityAudit;assert.ok(audit&&Array.isArray(audit.unplaced));
+ const boundaries=new Map(labels.features.map(feature=>[feature.properties.boundaryId,feature]));
+ const unplaced=[...boundaries.values()].filter(feature=>feature.properties.minZoom===21);
+ const unplacedFeatures=labels.features.filter(feature=>feature.properties.minZoom===21);
+ assert.equal(audit.boundaryCount,boundaries.size);assert.equal(audit.placedBoundaryCount,boundaries.size-unplaced.length);
+ assert.equal(audit.unplacedBoundaryCount,unplaced.length);assert.equal(audit.placedFeatureCount,labels.features.length-unplacedFeatures.length);
+ assert.equal(audit.unplacedFeatureCount,unplacedFeatures.length);
+ assert.deepEqual(audit.unplaced.map(row=>row.id).sort(),unplacedFeatures.map(feature=>feature.id).sort());
+ const points=new Map(labels.features.map(feature=>[feature.id,feature]));
+ for(const row of audit.unplaced){
+  assert.equal(row.reason,'size-band-shorter-than-minimum','Only geometrically unsupported size bands may remain unplaced');assert.ok(getLocation(row.id));
+  assert.equal(row.boundaryId,points.get(row.id).properties.boundaryId);
+  assert.equal(points.get(row.id).properties.collisionRelaxed,false,'A size omission is distinct from collision fallback');
+ }
+ for(const name of ['Belváros','Nagyerdő','Vénkert','Újkert','City Gardens lakópark']){
+  const feature=labels.features.find(item=>item.properties.city==='Debrecen'&&item.properties.name===name);assert.ok(feature,name);
+  assert.ok(feature.properties.maxZoom-feature.properties.minZoom>=2,name+' must remain available at its supported map scale');
+ }
+ for(const [id,name]of [['neighborhood:1d2b456c978e01aed7446597','Rákospalota'],['neighborhood:324faa83002a900c38ac0e7e','Alag']]){
+  const feature=points.get(id);assert.equal(feature?.properties.name,name);
+  assert.ok(feature.properties.maxZoom-feature.properties.minZoom>=2,name+' remains available despite a crowded fixed anchor');
+  assert.ok(chooseVisiblePlaceLabels([feature],[16,45.5,23.1,48.8],feature.properties.minZoom).some(item=>item.id===id),name+' has an eligible map band');
+ }
+ assert.equal(audit.unplacedFeatureCount,3,'Only the three pinned geometries too small for a full zoom band remain unplaced');
+ assert.ok(audit.unplacedBoundaryCount<audit.boundaryCount*.05,'At least95% of canonical boundaries retain a supported map band');
+ assert.ok(unplacedFeatures.filter(feature=>feature.properties.kind==='neighborhood').length<canonical.length*.05,'Tiny or crowded exceptions cannot consume a substantial share of neighborhood map labels');
+});
+
+test('collision fallback is bounded and audited while preserving usable fixed bands',()=>{
+ const audit=labels.visibilityAudit,relaxed=labels.features.filter(feature=>feature.properties.collisionRelaxed);
+ assert.ok(Array.isArray(audit.relaxed));assert.equal(audit.relaxedFeatureCount,relaxed.length);
+ assert.equal(audit.relaxedBoundaryCount,new Set(relaxed.map(feature=>feature.properties.boundaryId)).size);
+ assert.deepEqual(audit.relaxed.map(row=>row.id),relaxed.map(feature=>feature.id).sort(),'Every fallback identity has one deterministic audit row');
+ const points=new Map(relaxed.map(feature=>[feature.id,feature]));
+ for(const row of audit.relaxed){
+  const feature=points.get(row.id);assert.ok(feature);
+  for(const key of ['boundaryId','name','city','kind','minZoom','maxZoom','textAnchor'])assert.equal(row[key],feature.properties[key],'Fallback audit retains '+key);
+  assert.ok(Number.isInteger(row.conflictCohortPairs)&&row.conflictCohortPairs>0,'An overlap exception records the conflicts in its chosen window');
+  assert.ok(Number.isFinite(row.overlapAreaPx2)&&row.overlapAreaPx2>=0,'The overlap cost is a finite projected screen area');
+  assert.ok(feature.properties.maxZoom-feature.properties.minZoom>=2,'Fallback never trades away the minimum usable zoom span');
+ }
+ assert.ok(audit.relaxedBoundaryCount<=audit.placedBoundaryCount*.05,'At least95% of placed boundaries retain a collision-clean schedule');
+ assert.ok(audit.relaxedFeatureCount<=audit.placedFeatureCount*.05,'Collision fallback remains limited to a small minority of map names');
 });
 
 test('all selected-town outlines are independently lazy, content-addressed, and retain source topology',async()=>{
