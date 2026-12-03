@@ -68,7 +68,7 @@ async function verifyViewport(browser, viewport) {
   });
   const interact = locator => viewport.touch ? locator.tap() : locator.click();
   const suffix = `${Date.now()}-${viewport.name}-${Math.random().toString(16).slice(2)}`;
-  const email = `hosted-${suffix}@example.test`, password = 'HostedTestPassword2026!';
+  const email = `hosted-${suffix}@example.test`, password = 'Teszt6';
   const title = `Felhős keresés – ${suffix}`;
   try {
     await page.goto(origin + '/#login', {waitUntil: 'domcontentloaded'});
@@ -86,9 +86,26 @@ async function verifyViewport(browser, viewport) {
     await page.locator('#f-name').fill(`Felhős Teszt ${viewport.name}`);
     assert.equal(await page.locator('#f-phone').evaluate(element=>element.required),true);
     assert.doesNotMatch(await page.locator('#hosted-auth-form').innerText(),/Tedd közzé, mit kínálsz vagy keresel\./);
-    const privacyIcon=await page.locator('#f-phone-privacy>svg').evaluate(element=>({width:element.getBoundingClientRect().width,height:element.getBoundingClientRect().height,stroke:Number.parseFloat(getComputedStyle(element).strokeWidth)}));
-    assert.ok(privacyIcon.width>=24&&privacyIcon.height>=24&&privacyIcon.stroke>=2,'The private-phone lock is prominent and readable on every screen size');
-    assert.match(await page.locator('#hosted-auth-form').innerText(),/Telefonszámod csak azok számára válik láthatóvá, akikkel Te úgy döntesz, hogy fel akarod venni a kapcsolatot\./);
+    const privacy=await page.locator('#f-phone-privacy').evaluate(helper=>{
+      const icon=helper.querySelector('svg'),row=helper.parentElement,label=row.querySelector('label'),input=document.getElementById('f-phone');
+      const labelBox=label.getBoundingClientRect(),helpBox=helper.getBoundingClientRect(),inputBox=input.getBoundingClientRect(),iconBox=icon.getBoundingClientRect();
+      return {text:helper.textContent,rowClass:row.className,labelFor:label.htmlFor,inputAfterRow:row.nextElementSibling===input,
+        beside:helpBox.left>=labelBox.right-1,above:helpBox.bottom<=inputBox.top+1&&labelBox.bottom<=inputBox.top+1,
+        width:iconBox.width,height:iconBox.height,color:getComputedStyle(helper).color,iconColor:getComputedStyle(icon).color,
+        pageWidth:document.documentElement.scrollWidth,viewportWidth:document.documentElement.clientWidth};
+    });
+    assert.equal(privacy.text,'Csak azok számára válik láthatóvá, akikkel Te úgy döntesz, hogy fel akarod venni a kapcsolatot');
+    assert.equal(privacy.rowClass,'phone-label-row');assert.equal(privacy.labelFor,'f-phone');assert.equal(privacy.inputAfterRow,true);
+    assert.ok(privacy.beside&&privacy.above,'The privacy explanation stays beside the label and above the input on every viewport');
+    assert.equal(privacy.width,18);assert.equal(privacy.height,18);assert.equal(privacy.iconColor,privacy.color);
+    const [red,green,blue]=privacy.color.match(/\d+/g).map(Number);assert.ok(red>green&&red>blue,'The privacy text and its smaller lock are red');
+    assert.ok(privacy.pageWidth<=privacy.viewportWidth+1,'The inline privacy explanation must not cause horizontal overflow');
+    assert.equal((await page.locator('.auth-required-legend').innerText()).trim(),'*: kötelezően kitöltendő mező');
+    assert.equal(await page.locator('.auth-required-legend').evaluate(element=>element.previousElementSibling.id==='hosted-auth-form'),true);
+    assert.equal(await page.locator('#f-password').getAttribute('minlength'),'6');
+    assert.equal(await page.locator('#f-phone').getAttribute('placeholder'),'pl. +36 30 123 4567');
+    assert.equal(await page.locator('#f-email').getAttribute('placeholder'),'pl. pelda@example.com');
+    assert.equal(await page.locator('#f-password').getAttribute('placeholder'),'Legalább 6 karakter');
     await page.locator('#f-phone').fill('+36 30 555 0147');
     await page.locator('#f-email').fill(email);
     await page.locator('#f-password').fill(password);

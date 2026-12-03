@@ -11,11 +11,13 @@ async function call(path, {token,method='GET',body,status=200}={}) {
   const raw=await response.text();let value;try{value=JSON.parse(raw)}catch{value=raw}
   assert.equal(response.status,status,`${method} ${path}: ${JSON.stringify(value)}`);return value;
 }
-async function account(name){return await call('/auth/register',{method:'POST',body:{name,email:`${name}-${run}@example.test`,password:'SmokePassword2026!',phone:'+36 30 555 9999'}})}
+async function account(name){return await call('/auth/register',{method:'POST',body:{name,email:`${name}-${run}@example.test`,password:'abc123',phone:'+36 30 555 9999'}})}
 // Exercise these once in the initial Development phase on MySQL 8.4.
 // The later TEST repeat shares its auth window with six hosted-browser actions.
 // Keep all validation cases without repeating them into that ten-request window.
 if((await call('/health')).deployment==='development'){
+ const shortPassword=await call('/auth/register',{method:'POST',status:400,body:{name:'Password validation',email:`password-short-${run}@example.test`,password:'abc12',phone:'+36 30 555 9999'}});
+ assert.match(shortPassword.message,/6–128/,'A five-character password must be rejected before creating the account');
  for(const [label,phone]of [['missing',undefined],['empty',''],['whitespace','   ']]){
   const rejected=await call('/auth/register',{method:'POST',status:400,body:{name:'Phone validation',email:`phone-${label}-${run}@example.test`,password:'SmokePassword2026!',...(phone===undefined?{}:{phone})}});
   assert.match(rejected.message,/telefonszám/iu,'A valid registration with only its phone absent must be rejected for that missing phone');
