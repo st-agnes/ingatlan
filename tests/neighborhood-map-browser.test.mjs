@@ -345,6 +345,24 @@ async function clickEmptyInterior(map, viewport) {
   }, labelLayers);
   await (viewport.touch ? canvas.tap({position}) : canvas.click({position}));
 }
+async function tapUncoveredMapBackground(page, map, viewport) {
+  const canvas = map.locator('canvas.maplibregl-canvas'); await canvas.scrollIntoViewIfNeeded();
+  const point = await map.locator('.location-map-canvas').evaluate((element, layers) => {
+    const instance = element.__mapBrowserInstance, canvas = instance.getCanvas(), rectangle = canvas.getBoundingClientRect();
+    const available = layers.filter(layer => instance.getLayer(layer));
+    for (const fractionY of [.85, .7, .55, .4, .25]) for (const fractionX of [.5, .75, .25]) {
+      const x = rectangle.width * fractionX, y = rectangle.height * fractionY;
+      const screenX = rectangle.left + x, screenY = rectangle.top + y;
+      if (screenX < 8 || screenY < 8 || screenX > innerWidth - 8 || screenY > innerHeight - 8
+        || document.elementFromPoint(screenX, screenY) !== canvas) continue;
+      if (!instance.queryRenderedFeatures([[x - 12, y - 12], [x + 12, y + 12]], {layers: available}).length) return {x: screenX, y: screenY};
+    }
+    throw new Error('No visible unobscured map background outside the selection popup and label hit areas');
+  }, labelLayers);
+  // Use the verified screen point so a locator's automatic scroll cannot move
+  // the popup over the chosen target between hit testing and the actual tap.
+  if (viewport.touch) await page.touchscreen.tap(point.x, point.y); else await page.mouse.click(point.x, point.y);
+}
 async function assertSourceLink(page, {landing = false} = {}) {
   const wrapper = page.locator(landing ? '.landing-location-source' : '#location-picker .location-source');
   assert.equal(await wrapper.innerText(), 'Források'); assert.equal(await wrapper.locator('a').count(), 1);
@@ -1078,7 +1096,7 @@ async function responsiveSelections(browser, viewport) {
         assert.equal(await chip(page, solymar.id, landing).count(), 0); assert.equal(await toggle.getAttribute('aria-expanded'), 'true', 'Removing a place keeps the other removal controls available');
         assert.notEqual(await page.evaluate(() => document.activeElement?.id), landing ? 'landing-location-input' : 'location-input', 'Removing from the compact list does not summon the mobile keyboard');
         await toggle.press('Escape'); assert.equal(await list.isHidden(), true);
-        await interact(viewport, toggle); await interact(viewport, map.locator('.location-map-heading')); assert.equal(await list.isHidden(), true, 'An outside map tap closes the selection popup');
+        await interact(viewport, toggle); await tapUncoveredMapBackground(page, map, viewport); assert.equal(await list.isHidden(), true, 'An unobscured outside map tap closes the selection popup');
         await page.setViewportSize({width: 800, height: 1100}); await assertPickerLayout(page, {width: 800}, {landing});
         assert.equal(await chips.locator('[data-remove-location]').count(), ids.length - 1, 'Responsive layout changes preserve all remaining choices');
         await page.setViewportSize({width: viewport.width, height: viewport.height}); await assertPickerLayout(page, viewport, {landing});
