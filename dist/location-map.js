@@ -775,7 +775,9 @@ export function createLocationMap(container, {selectedIds = [], getLocation, onS
     const size = `${canvas.clientWidth}:${canvas.clientHeight}:${window.devicePixelRatio || 1}`;
     const changed = size !== lastMapSize;
     if (changed) { lastMapSize = size; map.resize(); map.triggerRepaint(); }
-    if (pendingFitSelection) fitSelection(); else if (pendingFocus) focus(pendingFocus); else if (changed) scheduleViewport();
+    // A wizard step can hide a pending outline request and later reveal the
+    // exact same box. Resume viewport work even when no native resize is needed.
+    if (pendingFitSelection) fitSelection(); else if (pendingFocus) focus(pendingFocus); else scheduleViewport();
   }
   function scheduleResize() {
     if (disposed || resizeFrame) return;
