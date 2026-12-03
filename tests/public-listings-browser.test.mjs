@@ -224,7 +224,7 @@ async function verifySignedIn(browser,viewport){
   const privateText=await page.locator('#public-listing').innerText();assert.doesNotMatch(privateText,/Titkos közterület|12\/A|PRIVATE|private-owner@|47\.53312345|21\.62112345/);
   await interact(page.locator('[data-action="public-listing-map"]'));await page.locator('#listing-location-map.location-map-readonly canvas').waitFor();
   assert.equal(new URL(page.url()).hash,`#map-view/property/${propertyKey}`);assert.match(await page.locator('.listing-location-layout aside').innerText(),new RegExp(neighborhood.name||'Vénkert'));
-  assert.equal(await page.locator('.location-map-list').isHidden(),true,'A display map cannot add locations to a search');
+  assert.equal(await page.locator('.location-map-list,.location-map-options,.location-map-list-note').count(),0,'The display map has no separate visible-place list or list controls');
   await page.waitForFunction(()=>{const map=document.querySelector('#listing-location-map .location-map-canvas')?.__listingBrowserMap;return map?.loaded()&&!map.isMoving()&&map.getStyle().sources['otthonra-outlines']?.data?.features?.length>0;});
   const mapData=await page.locator('#listing-location-map .location-map-canvas').evaluate(element=>{const map=element.__listingBrowserMap;return {data:map.getStyle().sources['otthonra-outlines'].data,label:map.getLayoutProperty('otthonra-place-labels','text-field')};});
   assert.ok(mapData.data.features.some(feature=>(feature.id||feature.properties.id)===neighborhood.id));assert.deepEqual(mapData.label,['get','name']);assert.doesNotMatch(JSON.stringify(mapData),/47\.53312345|21\.62112345|PRIVATE/);

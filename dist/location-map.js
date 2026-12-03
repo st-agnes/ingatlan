@@ -9,7 +9,6 @@ const MAX_CITIES = 8;
 // Keep it in the renderer so camera moves never evict a label still on screen.
 const MAX_FEATURES = 10000;
 const LABEL_BOUNDS = Object.freeze([-180, -90, 180, 90]);
-const MAX_OPTIONS = 120;
 const MAX_CITY_POINTS = 200000;
 const MAX_SELECTED = MAX_SEARCH_LOCATIONS;
 const OUTLINE_CONCURRENCY = 4;
@@ -551,7 +550,7 @@ function expressionFilter(filter) {
 
 function suppressDuplicatePlaceLabels(map, coverage) {
   if (!coverage) return;
-  const localClasses = ['city', 'town', 'village', 'hamlet', 'borough', 'suburb', 'quarter', 'neighbourhood'];
+  const localClasses = ['city', 'town', 'village', 'hamlet', 'borough', 'suburb', 'quarter', 'neighbourhood', 'country'];
   for (const layer of map.getStyle().layers || []) {
     if (layer['source-layer'] !== 'place' || layer.type !== 'symbol') continue;
     map.setFilter(layer.id, ['all', expressionFilter(layer.filter), ['any',
@@ -571,25 +570,23 @@ export function createLocationMap(container, {selectedIds = [], getLocation, onS
   let pendingFocus = [...selected][0] || null, viewportAbort, bootAbort, timer, generation = 0;
   let pendingFitSelection = readOnly && selected.size > 0;
   let currentLabels = [], currentOutlines = [], failed = false, backgroundUnavailable = false, loading = false;
-  let lastOptions = null, lastLabelPayload = '', lastOutlinePayload = '', lastLabelFilter = '';
+  let lastLabelPayload = '', lastOutlinePayload = '', lastLabelFilter = '', lastMapSize = '';
+  let resizeFrame = 0;
   let labelZoomStops = [];
   let camera = {center: [19.5, 47.16], zoom: 7};
   const outlineCache = new Map();
   const labelSelection = new Map();
   container.classList.add('location-map');
-  container.innerHTML = '<div class="location-map-heading"><strong>Válassz a helynevekre kattintva</strong></div><div class="location-map-canvas" role="region" aria-label="Helyszínek térképes kiválasztása"></div><div class="location-map-status" role="status" aria-live="polite">Térkép betöltése…</div><button type="button" class="location-map-retry" hidden>Újrapróbálom</button><details class="location-map-list" hidden><summary>Látható helynevek</summary><div class="location-map-options"></div><p class="location-map-list-note" hidden>Nagyíts közelebb a további helynevekhez.</p></details>';
+  container.innerHTML = '<div class="location-map-heading"><strong>Válassz a helynevekre kattintva</strong></div><div class="location-map-canvas" role="region" aria-label="Helyszínek térképes kiválasztása"></div><div class="location-map-overlay"><div class="location-map-status" role="status" aria-live="polite">Térkép betöltése…</div><button type="button" class="location-map-retry" hidden>Újrapróbálom</button></div>';
   const canvas = container.querySelector('.location-map-canvas'), status = container.querySelector('.location-map-status');
-  const retry = container.querySelector('.location-map-retry'), options = container.querySelector('.location-map-options');
-  const details = container.querySelector('.location-map-list'), summary = details.querySelector('summary'), note = container.querySelector('.location-map-list-note');
+  const retry = container.querySelector('.location-map-retry');
   if (readOnly) {
     container.classList.add('location-map-readonly');
     container.querySelector('.location-map-heading strong').textContent = 'A hirdetés helyszínei';
     canvas.setAttribute('aria-label', 'A hirdetés helyszíneinek térképe');
-    // Loading/error UI must not resize the canvas and trigger another outline
-    // request, particularly when a large selection exceeds the file LRU.
-    const overlay = document.createElement('div'); overlay.className = 'location-map-overlay';
-    status.before(overlay); overlay.append(status, retry);
   }
+  // Status/retry are overlays in every mode. A label entering/leaving an edge
+  // must never resize its own viewport and start a resize/render feedback loop.
   const visible = () => !disposed && !document.hidden && canvas.getBoundingClientRect().width > 0 && canvas.getBoundingClientRect().height > 0;
   const tell = message => { if (!disposed && status.textContent !== message) status.textContent = message; };
   const fail = () => {
@@ -647,31 +644,14 @@ export function createLocationMap(container, {selectedIds = [], getLocation, onS
     }
     return [...unique.values()].filter(Boolean);
   }
-  function refreshOptions() {
-    if (!ready || !visible()) return;
-    if (readOnly) { details.hidden = true; if (!failed && !loading) tell(backgroundUnavailable ? 'A háttértérkép egy része most nem érhető el.' : ''); return; }
-    const features = renderedLabels().sort((left, right) => left.properties.label.localeCompare(right.properties.label, 'hu'));
-    const key = features.map(feature => `${feature.id}:${Number(selected.has(feature.id))}`).join('|');
-    if (key !== lastOptions) {
-      const focusedId = options.contains(document.activeElement) ? document.activeElement.dataset.mapLocationId : null;
-      lastOptions = key; options.replaceChildren();
-      for (const feature of features.slice(0, MAX_OPTIONS)) {
-        const button = document.createElement('button'); button.type = 'button'; button.className = 'location-map-option';
-        button.dataset.mapLocationId = feature.id;
-        if (feature.properties.kind === 'neighborhood') button.dataset.mapNeighborhoodId = feature.id;
-        button.textContent = feature.properties.label; button.classList.toggle('is-selected', selected.has(feature.id));
-        button.setAttribute('aria-pressed', String(selected.has(feature.id)));
-        button.setAttribute('aria-label', `${feature.properties.label} ${selected.has(feature.id) ? 'eltávolítása a keresésből' : 'hozzáadása a kereséshez'}`);
-        button.addEventListener('click', () => choose(feature.id)); options.append(button);
-      }
-      summary.textContent = `Látható helynevek (${features.length})`; details.hidden = !features.length;
-      note.hidden = features.length <= MAX_OPTIONS;
-      if (focusedId) [...options.children].find(button => button.dataset.mapLocationId === focusedId)?.focus({preventScroll: true});
-    }
-    if (failed || loading) return;
+  function refreshStatus() {
+    if (!ready || !visible() || failed || loading) return;
+    if (readOnly) { tell(backgroundUnavailable ? 'A háttértérkép egy része most nem érhető el.' : ''); return; }
     if (backgroundUnavailable) tell('A háttértérkép egy része most nem érhető el. A helynevekre továbbra is kattinthatsz.');
-    else if (!features.length) tell('Nagyíts rá egy településre a helynevek kiválasztásához.');
-    else tell(`${features.length} helynév látható.`);
+    else {
+      const count = renderedLabels().length;
+      tell(count ? `${count} helynév látható.` : 'Nagyíts rá egy településre a helynevek kiválasztásához.');
+    }
   }
   function selectAncestors(id) {
     const boundary = registry?.byId.get(id)?.properties.boundaryId || id;
@@ -697,7 +677,7 @@ export function createLocationMap(container, {selectedIds = [], getLocation, onS
   }
   function syncSelection() {
     if (disposed) return;
-    paintLabels(); paintOutlines(); lastOptions = null; refreshOptions(); scheduleViewport();
+    paintLabels(); paintOutlines(); refreshStatus(); scheduleViewport();
   }
   async function loadOutline(row, signal) {
     if (outlineCache.has(row.file)) {
@@ -731,7 +711,7 @@ export function createLocationMap(container, {selectedIds = [], getLocation, onS
     }
     loading = jobs.size > 0; failed = false; retry.hidden = true;
     if (loading) tell('A kiválasztott helyek körvonalának betöltése…');
-    else { currentOutlines = []; paintOutlines(); refreshOptions(); }
+    else { currentOutlines = []; paintOutlines(); refreshStatus(); }
     try {
       const rows = [...jobs.values()], requested = new Set(selectedBoundaries.map(item => item.label.properties.boundaryId));
       const allFeatures = new Map();
@@ -755,7 +735,7 @@ export function createLocationMap(container, {selectedIds = [], getLocation, onS
         const original = allFeatures.get(label.properties.boundaryId);
         return original ? [{...original, id, properties: {id}}] : [];
       });
-      loading = false; paintOutlines(); refreshOptions();
+      loading = false; paintOutlines(); refreshStatus();
     } catch { if (!disposed && !signal.aborted && request === generation) { viewportAbort.abort(); fail(); } }
   }
   function scheduleViewport() {
@@ -791,9 +771,17 @@ export function createLocationMap(container, {selectedIds = [], getLocation, onS
     scheduleViewport();
   }
   function resize() {
-    if (!map || !visible()) return;
-    map.resize();
+    if (!map || !ready || !visible()) return;
+    const size = `${canvas.clientWidth}:${canvas.clientHeight}:${window.devicePixelRatio || 1}`;
+    const changed = size !== lastMapSize;
+    if (changed) { lastMapSize = size; map.resize(); map.triggerRepaint(); }
+    // A wizard step can hide a pending outline request and later reveal the
+    // exact same box. Resume viewport work even when no native resize is needed.
     if (pendingFitSelection) fitSelection(); else if (pendingFocus) focus(pendingFocus); else scheduleViewport();
+  }
+  function scheduleResize() {
+    if (disposed || resizeFrame) return;
+    resizeFrame = requestAnimationFrame(() => { resizeFrame = 0; resize(); });
   }
   function click(event) {
     if (!ready || readOnly) return;
@@ -813,16 +801,16 @@ export function createLocationMap(container, {selectedIds = [], getLocation, onS
     if (!ready || readOnly) return;
     map.getCanvas().style.cursor = map.queryRenderedFeatures(event.point, {layers: LABEL_LAYERS}).length ? 'pointer' : '';
   }
-  const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(resize) : null;
+  const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(scheduleResize) : null;
   observer?.observe(canvas);
   const visibility = () => {
     if (document.hidden) { clearTimeout(timer); viewportAbort?.abort(); generation++; loading = false; }
-    else resize();
+    else { scheduleResize(); scheduleViewport(); }
   };
   const focusIn = () => map?.scrollZoom.enable();
   const focusOut = event => { if (!canvas.contains(event.relatedTarget)) map?.scrollZoom.disable(); };
   canvas.addEventListener('focusin', focusIn); canvas.addEventListener('focusout', focusOut);
-  document.addEventListener('visibilitychange', visibility); window.addEventListener('resize', resize);
+  document.addEventListener('visibilitychange', visibility); window.addEventListener('resize', scheduleResize);
   async function boot() {
     if (disposed || booting) return;
     booting = true; ready = false; failed = false; retry.hidden = true; tell('Térkép betöltése…');
@@ -833,16 +821,16 @@ export function createLocationMap(container, {selectedIds = [], getLocation, onS
         const center = map.getCenter(); camera = {center: [center.lng, center.lat], zoom: map.getZoom()};
         map.remove(); map = null;
       }
-      currentLabels = []; currentOutlines = []; options.replaceChildren(); details.hidden = true;
+      currentLabels = []; currentOutlines = []; lastMapSize = '';
       const [renderer, index] = await Promise.all([loadMapLibre(), getManifest()]);
       if (disposed) return;
       library = renderer; manifest = index;
       try { parents = validateNeighborhoodHierarchy(index.hierarchy, index, getLocation); registry = validatePlaceLabels(index.labels, index, getLocation); }
       catch (error) { manifestPromise = null; throw error; }
-      lastLabelPayload = ''; lastOutlinePayload = ''; lastLabelFilter = ''; lastOptions = null; labelSelection.clear();
+      lastLabelPayload = ''; lastOutlinePayload = ''; lastLabelFilter = ''; labelSelection.clear();
       labelZoomStops = [...new Set(registry.features.flatMap(feature => [feature.properties.minZoom, feature.properties.maxZoom]))].sort((a, b) => a - b);
       map = new library.Map({container: canvas, style: structuredClone(index.style), center: camera.center, zoom: camera.zoom,
-        minZoom: 6, maxZoom: 20.5, bearing: 0, pitch: 0, maxPitch: 0, dragRotate: false, pitchWithRotate: false,
+        minZoom: 6, maxZoom: 20.5, trackResize: false, bearing: 0, pitch: 0, maxPitch: 0, dragRotate: false, pitchWithRotate: false,
         touchPitch: false, scrollZoom: false, doubleClickZoom: false, fadeDuration: 0,
         attributionControl: false, locale: {'NavigationControl.ZoomIn': 'Nagyítás', 'NavigationControl.ZoomOut': 'Kicsinyítés', 'AttributionControl.ToggleAttribution': 'Források'}});
       map.touchZoomRotate.disableRotation();
@@ -870,7 +858,7 @@ export function createLocationMap(container, {selectedIds = [], getLocation, onS
         },
         onRemove() { attribution?.remove(); }
       }, 'bottom-right');
-      map.on('error', () => { if (!disposed) { backgroundUnavailable = true; if (ready && !failed) { retry.hidden = false; refreshOptions(); } } });
+      map.on('error', () => { if (!disposed) { backgroundUnavailable = true; if (ready && !failed) { retry.hidden = false; refreshStatus(); } } });
       await new Promise((resolve, reject) => {
         const timeout = setTimeout(() => finish(false), REQUEST_TIMEOUT);
         const loaded = () => finish(true), aborted = () => finish(false);
@@ -892,7 +880,7 @@ export function createLocationMap(container, {selectedIds = [], getLocation, onS
       ready = true; failed = false; booting = false;
       paintLabels();
       map.on('zoom', paintLabelVisibility);
-      map.on('moveend', scheduleViewport); map.on('idle', refreshOptions); map.on('click', click); map.on('mousemove', hover);
+      map.on('moveend', scheduleViewport); map.on('idle', refreshStatus); map.on('click', click); map.on('mousemove', hover);
       map.on('movestart', () => { viewportAbort?.abort(); generation++; loading = false; });
       if (pendingFitSelection) fitSelection(); else if (pendingFocus) focus(pendingFocus); else scheduleViewport();
       resize();
@@ -917,9 +905,9 @@ export function createLocationMap(container, {selectedIds = [], getLocation, onS
     fitSelection,
     destroy() {
       if (disposed) return;
-      disposed = true; generation++; clearTimeout(timer); viewportAbort?.abort(); bootAbort?.abort(); observer?.disconnect();
+      disposed = true; generation++; clearTimeout(timer); if (resizeFrame) cancelAnimationFrame(resizeFrame); viewportAbort?.abort(); bootAbort?.abort(); observer?.disconnect();
       canvas.removeEventListener('focusin', focusIn); canvas.removeEventListener('focusout', focusOut);
-      document.removeEventListener('visibilitychange', visibility); window.removeEventListener('resize', resize);
+      document.removeEventListener('visibilitychange', visibility); window.removeEventListener('resize', scheduleResize);
       retry.removeEventListener('click', retryClick); map?.remove(); outlineCache.clear(); currentLabels = []; currentOutlines = []; container.replaceChildren();
     }
   };

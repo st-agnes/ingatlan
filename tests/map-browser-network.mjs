@@ -20,8 +20,8 @@ export const mapTestStyle = Object.freeze({
 });
 
 // Minimal valid MVT, using actual protobuf encoding rather than replacing the
-// renderer. A single known HU point lets the real-style smoke test verify that
-// the converted `within` filter is evaluated against decoded vector features.
+// renderer. A known HU quarter and both Hungarian/foreign country points verify that
+// the converted `within` filters evaluate decoded vector features.
 const varint = value => {
   let number = BigInt(value); const bytes = [];
   do { const byte = Number(number & 127n); number >>= 7n; bytes.push(byte | (number ? 128 : 0)); } while (number);
@@ -35,15 +35,30 @@ function isolatedPlaceTile(url) {
   const match = new URL(url).pathname.match(/\/(\d+)\/(\d+)\/(\d+)\.pbf$/);
   if (!match) return Buffer.alloc(0);
   const [, z, tx, ty] = match.map(Number), count = 2 ** z;
-  const longitude = 21.611, latitude = 47.535, radians = latitude * Math.PI / 180;
-  const x = (longitude + 180) / 360 * count, y = (1 - Math.log(Math.tan(radians) + 1 / Math.cos(radians)) / Math.PI) / 2 * count;
-  if (Math.floor(x) !== tx || Math.floor(y) !== ty) return Buffer.alloc(0);
-  const geometry = packed([9, Math.round((x - tx) * 4096) * 2, Math.round((y - ty) * 4096) * 2]);
-  const feature = Buffer.concat([integer(1, 1), bytes(2, packed([0, 0, 1, 1, 2, 2, 3, 0])), integer(3, 1), bytes(4, geometry)]);
+  const rows = [
+    {id: 1, point: [21.611, 47.535], name: 'Browser-only basemap quarter', class: 'suburb', rank: 1, name_en: 'Browser-only basemap quarter'},
+    {id: 2, point: [19.1, 47.2], name: 'Magyarország', class: 'country', rank: 2, name_en: 'Hungary', iso_a2: 'HU'},
+    {id: 3, point: [19.1, 48.95], name: 'Slovensko', class: 'country', rank: 2, name_en: 'Slovakia', iso_a2: 'SK'}
+  ];
+  const keys = ['name', 'class', 'rank', 'name_en', 'iso_a2'], values = [], features = [];
+  for (const row of rows) {
+    const [longitude, latitude] = row.point, radians = latitude * Math.PI / 180;
+    const x = (longitude + 180) / 360 * count, y = (1 - Math.log(Math.tan(radians) + 1 / Math.cos(radians)) / Math.PI) / 2 * count;
+    if (Math.floor(x) !== tx || Math.floor(y) !== ty) continue;
+    const tags = [];
+    for (const key of keys) if (row[key] !== undefined) {
+      let value = values.findIndex(item => item === row[key]);
+      if (value < 0) {value = values.length; values.push(row[key]);}
+      tags.push(keys.indexOf(key), value);
+    }
+    const geometry = packed([9, Math.round((x - tx) * 4096) * 2, Math.round((y - ty) * 4096) * 2]);
+    features.push(Buffer.concat([integer(1, row.id), bytes(2, packed(tags)), integer(3, 1), bytes(4, geometry)]));
+  }
+  if (!features.length) return Buffer.alloc(0);
   const layer = Buffer.concat([
-    text(1, 'place'), bytes(2, feature),
-    ...['name', 'class', 'rank', 'name_en'].map(value => text(3, value)),
-    bytes(4, text(1, 'Browser-only basemap quarter')), bytes(4, text(1, 'suburb')), bytes(4, integer(4, 1)),
+    text(1, 'place'), ...features.map(feature => bytes(2, feature)),
+    ...keys.map(value => text(3, value)),
+    ...values.map(value => bytes(4, typeof value === 'number' ? integer(4, value) : text(1, value))),
     integer(5, 4096), integer(15, 2)
   ]);
   return bytes(3, layer);
