@@ -43,6 +43,14 @@ A teljes térképes teszt így a többi helyszínes teszttel párhuzamosan fut. 
 
 Az utcaindex külön teljesítménymérése az index, a hozzá tartozó build/generátor, adatforrás és mérőprogram változtatásainál fut. Egy másik backend-funkció vagy egy adatbázisteszt módosítása önmagában nem indítja el ezt a katalógusbetöltési mérést.
 
+## A Node-os felülettesztek futásideje
+
+A `tests/frontend.test.mjs` saját DOM-utánzattal ellenőrzi az alkalmazás felületi folyamatait. Az összesített HTML-t a két gyökérelem (`app`, `modal-root`) aktuális szövege alapján gyorsítótárazza. Így az elem- és szülőkeresések nem állítják elő újra ugyanazt a nagy HTML-szöveget. A cache a gyökér tartalmának változásakor frissül, beleértve a beágyazott `innerHTML` és az `insertAdjacentHTML` közvetlen írásait is. A mezőértékek, kijelölések, láthatóság és eseménykezelők továbbra is az élő tesztelemekből származnak.
+
+A 2026. december 3-i, Node 24.19.0-val végzett helyi mérésben ugyanaz a kert/légkondi teszt 13,34 másodpercről 0,713 másodpercre gyorsult. A teljes csomag 230 tesztje 19,5 másodperc alatt, kihagyás nélkül sikerült. Az eredeti 229 eset és meglévő segédfüggvényeik változatlanok; az új regresszió a gyorsítótár érvénytelenítését ellenőrzi gyökércsere, beágyazott módosítás és modáltörlés után.
+
+A normál futtatási parancs továbbra is `node tests/frontend.test.mjs`. A gyorsítás a tesztsegédkódot érinti; az alkalmazás működését, a tesztkiválasztás szabályait és a CI időkorlátjait nem változtatja meg.
+
 ## Merge és eredmény-újrafelhasználás
 
 A `main` új commitja saját CI-futást kap. Azonos **teljes Git-fa** esetén legfeljebb 24 órás sikeres tesztfutás eredménye újrafelhasználható. A munkafolyamat ellenőrzi a tárolót, workflow-t, a teszttervező kódot, a tényleges checkoutot, a legutóbbi futási kísérletet és az összes szükséges feladat sikerét.
