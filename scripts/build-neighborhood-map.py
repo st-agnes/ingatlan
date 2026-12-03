@@ -3,8 +3,9 @@
 
 The existing MySQL/search geometry is never rewritten. Native GEOS performs
 topology-preserving simplification for screen rendering; every polygon part and
-hole is retained. Requires libgeos_c (Ubuntu: libgeos-c1t64), no Python packages or
-network requests. The manifest has bounds only; actual layers are separate,
+hole is retained. Requires native GEOS 3.13.1 (system libgeos_c or the explicit
+OTTHONRA_MAP_GEOS_LIBRARY override), no Python packages or network requests at
+generation time. The manifest has bounds only; actual layers are separate,
 content-addressed municipality files loaded as the viewport reaches a city.
 Containment is computed offline from the original geometry into a separate
 small metadata file, never from polygon size or viewport position alone.
@@ -17,6 +18,7 @@ import hashlib
 import importlib.util
 import json
 import math
+import os
 import re
 import unicodedata
 from collections import defaultdict
@@ -41,6 +43,10 @@ HIERARCHY_POLICY = '20261121-neighborhood-containment-v1'
 MINIMUM_COVERAGE = 0.95
 MAXIMUM_CHILD_AREA_RATIO = 0.8
 LABEL_VERSION = '20261121-map-labels-v1-' + SOURCE_SHA[:12] + '-' + NAMED_NODES_SHA[:12]
+# Native simplification/point-on-surface output changes between GEOS releases.
+# Pin the release that produced the immutable town chunks, including --check.
+PINNED_GEOS_VERSION = '3.13.1'
+GEOS_LIBRARY_ENV = 'OTTHONRA_MAP_GEOS_LIBRARY'
 # These established regional centres get earlier, more prominent labels. This
 # is a display priority, never a claim about source population or city status.
 REGIONAL_CENTRES = {'Békéscsaba', 'Debrecen', 'Eger', 'Győr', 'Kaposvár', 'Kecskemét',
@@ -117,13 +123,40 @@ def quantized(geometry, digits):
     return {'type': geometry['type'], 'coordinates': visit(geometry['coordinates'])}
 
 
+def load_geos_library():
+    """Use a version-checked system GEOS or an explicitly pinned native library.
+
+    CI obtains the native libraries from a pinned binary wheel, without importing
+    its Python package. Its process-scoped LD_LIBRARY_PATH supplies the sibling
+    libgeos dependency; this generator itself remains stdlib plus native GEOS.
+    """
+    override = os.environ.get(GEOS_LIBRARY_ENV)
+    if override is not None:
+        path = Path(override)
+        if not path.is_absolute() or not path.is_file():
+            raise SystemExit(GEOS_LIBRARY_ENV + ' must name an existing absolute libgeos_c path.')
+        library = str(path)
+    else:
+        library = ctypes.util.find_library('geos_c')
+    if not library:
+        raise SystemExit('Map generation needs native GEOS ' + PINNED_GEOS_VERSION + '; set ' + GEOS_LIBRARY_ENV + '.')
+    try:
+        loaded = ctypes.CDLL(library)
+    except OSError as error:
+        raise SystemExit('Could not load the map GEOS library: ' + str(error)) from error
+    loaded.GEOSversion.argtypes = []
+    loaded.GEOSversion.restype = ctypes.c_char_p
+    version = loaded.GEOSversion().decode('ascii')
+    if version.split('-')[0] != PINNED_GEOS_VERSION:
+        raise SystemExit('Map assets require GEOS ' + PINNED_GEOS_VERSION + '; found ' + version
+                         + '. Set ' + GEOS_LIBRARY_ENV + ' to the pinned native library used in CI.')
+    return loaded
+
+
 class Geos:
     """Small owned-context wrapper; native handles always have matching frees."""
     def __init__(self):
-        library = ctypes.util.find_library('geos_c')
-        if not library:
-            raise SystemExit('Map generation needs libgeos_c; install the Ubuntu libgeos-c1t64 package.')
-        self.lib = ctypes.CDLL(library)
+        self.lib = load_geos_library()
         pointer, double, integer, string = ctypes.c_void_p, ctypes.c_double, ctypes.c_int, ctypes.c_char_p
         definitions = {
             'GEOS_init_r': (pointer, []), 'GEOS_finish_r': (None, [pointer]),

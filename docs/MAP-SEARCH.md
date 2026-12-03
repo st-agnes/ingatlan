@@ -41,6 +41,8 @@ A térkép display-only geometriát használ. Az ingatlanok valódi városrészt
 
 ## Előállítás és ellenőrzés
 
+A byte-azonos generáláshoz GEOS 3.13.1 szükséges. A CI ezt a rögzített Shapely 2.1.2 bináris csomagból tölti be, elkülönített buildkönyvtárból; a Shapely Python API-ját és függőségeit nem használja. Saját telepítésű azonos GEOS-verzió is megfelelő. Az OTTHONRA_MAP_GEOS_LIBRARY környezeti változóban az előre telepített libgeos_c-fájl abszolút útvonala adható meg. Ez csak a térképadatok fejlesztői előállításához és ellenőrzéséhez kell.
+
 Rögzített források:
 
 - `data/neighborhoods/search-areas.geojson.gz`: a 4308 keresési terület.

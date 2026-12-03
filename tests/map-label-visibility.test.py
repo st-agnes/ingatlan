@@ -3,8 +3,11 @@
 import copy
 import importlib.util
 import math
+import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -30,6 +33,36 @@ def label(identity, name='Quarter', kind='neighborhood', point=(19, 47), diamete
                            'priority': priority, 'boundaryId': boundary or identity,
                            'diameterAtZoom0': diameter or 110 / 2 ** 10},
             'geometry': {'type': 'Point', 'coordinates': list(point)}}
+
+
+class NativeVersionTests(unittest.TestCase):
+    def test_explicit_native_library_path_is_used_without_system_fallback(self):
+        native = SimpleNamespace(GEOSversion=mock.Mock(return_value=b'3.13.1-CAPI-1.19.2'))
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'libgeos_c-fixture.so'
+            path.touch()
+            with mock.patch.dict(builder.os.environ, {builder.GEOS_LIBRARY_ENV: str(path)}), \
+                    mock.patch.object(builder.ctypes, 'CDLL', return_value=native) as load_library, \
+                    mock.patch.object(builder.ctypes.util, 'find_library') as system_lookup:
+                self.assertIs(builder.load_geos_library(), native)
+                load_library.assert_called_once_with(str(path))
+                system_lookup.assert_not_called()
+
+    def test_old_native_version_fails_before_it_can_churn_generated_chunks(self):
+        native = SimpleNamespace(GEOSversion=mock.Mock(return_value=b'3.12.1-CAPI-1.18.1'))
+        with mock.patch.dict(builder.os.environ, {}, clear=True), \
+                mock.patch.object(builder.ctypes.util, 'find_library', return_value='libgeos_c.so.1'), \
+                mock.patch.object(builder.ctypes, 'CDLL', return_value=native):
+            with self.assertRaisesRegex(SystemExit, 'require GEOS 3.13.1; found 3.12.1'):
+                builder.load_geos_library()
+
+    def test_invalid_override_never_falls_back_to_another_library(self):
+        for path in ['relative/libgeos_c.so', '/does-not-exist/libgeos_c.so']:
+            with mock.patch.dict(builder.os.environ, {builder.GEOS_LIBRARY_ENV: path}), \
+                    mock.patch.object(builder.ctypes.util, 'find_library') as system_lookup:
+                with self.assertRaisesRegex(SystemExit, 'existing absolute'):
+                    builder.load_geos_library()
+                system_lookup.assert_not_called()
 
 
 class MinimumCircleTests(unittest.TestCase):

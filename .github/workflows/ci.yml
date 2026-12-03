@@ -99,10 +99,13 @@ jobs:
       - name: Verify offline map-label scale and collision generation
         if: fromJSON(needs.plan.outputs.selection).mode == 'full'
         run: |
-          if ! python3 -c 'import ctypes.util; assert ctypes.util.find_library("geos_c")'; then
-            sudo apt-get update -qq
-            sudo apt-get install -y --no-install-recommends libgeos-c1t64
-          fi
+          # Existing content-addressed geometry was generated with GEOS3.13.1.
+          # Use its pinned binary wheel instead of the runner's different GEOS.
+          python3 -m pip install --no-deps --only-binary=:all: --target .local/map-build-geos shapely==2.1.2
+          map_geos_directory="$PWD/.local/map-build-geos/shapely.libs"
+          export LD_LIBRARY_PATH="$map_geos_directory${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          OTTHONRA_MAP_GEOS_LIBRARY="$(python3 -c 'import glob,os; paths=glob.glob(".local/map-build-geos/shapely.libs/libgeos_c-*.so.*"); assert len(paths)==1; print(os.path.abspath(paths[0]))')"
+          export OTTHONRA_MAP_GEOS_LIBRARY
           python3 tests/map-label-visibility.test.py
           python3 scripts/build-neighborhood-map.py --check
       - name: Verify all neighborhood geometry, municipality fixture points and generated runtime data
