@@ -8,7 +8,7 @@ Alapállapotban helynevek és az alaptérkép látszanak. A választható nevek 
 
 A szöveges találat kiválasztása a településre, kerületre, utcára vagy városrészre nagyít. Térképes városrészválasztáskor az adott teljes város vagy az őt tartalmazó, korábban kijelölt nagyobb terület helyett a kisebb terület kerül a keresésbe. A többi választás és az 50-es helyszínkorlát megmarad. A térkép nem nyitja fel a telefon billentyűzetét.
 
-A gyors ismételt koppintás a kijelölést váltja, nem nagyítja vagy mozgatja közben a térképet. A nagyítás gombokkal, egérgörgővel és két ujjal érhető el. A feliratok körül biztosított kis érintési ráhagyás segíti a mobilos választást. Több közeli felirat esetén egyértelmű, állandó sorrend dönt; nincs utólagos választóablak. A helynevek opcionális listából, billentyűzettel is kijelölhetők.
+A gyors ismételt koppintás a kijelölést váltja, nem nagyítja vagy mozgatja közben a térképet. A nagyítás gombokkal, egérgörgővel és két ujjal érhető el. A feliratok körül biztosított kis érintési ráhagyás segíti a mobilos választást. Több közeli felirat esetén egyértelmű, állandó sorrend dönt; nincs utólagos választóablak. Külön láthatóhelynév-lista nincs; billentyűzettel a szöveges helyszínválasztó használható.
 
 A kiválasztott helyek kisebb címkéken jelennek meg. Mobilon az összesítés legfeljebb egy sor magas; a további helyek számát jelző gombbal a teljes lista külön megnyitható, és bármelyik hely eltávolítható. A lista bővülése nem tolja lefelé a térképet. Nagyobb képernyőn a címkék a szöveges kereső alatti oszlopban több sorba rendeződhetnek.
 
@@ -22,9 +22,11 @@ A feliratpontokat előre készítjük el. Ahol a rögzített OSM-helynév megfel
 
 A nevek elhelyezése a rögzített földrajzi ponthoz és az előre kiválasztott szöveghorgonyhoz kötött. A megjelenítő nem keres másik szabad pozíciót a feliratnak. Kijelöléskor csak a színe és kiemelése változik, a szöveg mérete, helye és ütközési sorrendje nem. Az azonos pontra eső település és városrész neve külön, állandó oldalon helyezkedik el. Nagyításkor a térkép vetülete természetesen változik, de a név nem vándorol a hely földrajzi pontjához képest.
 
-A magyarországi település- és városrésznevek alaptérképi feliratai helyett ezeket a saját, kanonikus neveket jelenítjük meg. Az utcák, utak és a többi háttértérképi elem továbbra is az OpenFreeMap rétegeiből származik. A Magyarországon kívüli alaptérképi helynevek megmaradnak.
+A magyarországi település- és városrésznevek alaptérképi feliratai helyett ezeket a saját, kanonikus neveket jelenítjük meg. Az utcák, utak és a többi háttértérképi elem továbbra is az OpenFreeMap rétegeiből származik. A Magyarországon kívüli alaptérképi helynevek megmaradnak. A Hungary országfeliratot a magyarországi országcímke elrejtésével szűrjük ki.
 
 A megjelenítési méret alapja az eredeti poligon összes csúcsát befoglaló legkisebb kör. Ezt a build a térkép Web Mercator-vetületében számítja ki. A nyilvántartott diameterAtZoom0 értékből a képernyőn látható átmérő CSS-pixelben: diameterAtZoom0 × 2^zoom. A települések legalább 40, a városrészek és kerületek legalább 110 pixel átmérőnél válhatnak láthatóvá; 1800 pixel fölött a nagy terület neve átadja a helyét a kisebbeknek. A tényleges tartomány az átfedések miatt később is kezdődhet. Egy elfogadott tartomány legalább két teljes zoomszint hosszú, fél zoomszintre igazított, balról zárt és jobbról nyílt. A kis területek eléréséhez a térkép 20,5-es zoomig közelíthető.
+
+Az állapotüzenet és az újrapróbálás gomb a térkép fölött jelenik meg, és nem vesz el helyet a rajzfelületből. A térképnek egyetlen alkalmazásoldali méretezési útja van: az értesítéseket képkockánként összevonjuk, és csak tényleges szélesség-, magasság- vagy pixelsűrűség-változáskor méretezzük újra a megjelenítőt. Így a széleken megjelenő vagy eltűnő nevek nem indíthatnak önmagukat fenntartó méretezési ciklust.
 
 A térkép display-only geometriát használ. Az ingatlanok valódi városrésztagságát továbbra is a teljes felbontású MySQL-geometriák és a meglévő térbeli/tagsági indexek döntik el. Az eladói pontos cím és a szerveroldali Google-geokódolás működése változatlan.
 

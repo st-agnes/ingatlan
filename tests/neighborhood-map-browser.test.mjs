@@ -715,6 +715,81 @@ async function geometrySizeZoomBands(browser, viewport) {
     console.log(`Neighborhood map scale bands ${viewport.name}: delayed tiny estate, fractional inclusive/exclusive boundaries, finite broad/close bands, retained selections/outlines and stable source passed.`);
   });
 }
+/** A label entering/leaving the bottom edge must not resize its own viewport.
+ * The old public flex layout let the rendered-name footer change canvas height,
+ * which alternately hid/revealed this same glyph and never reached idle. */
+async function zoomViewportQuiescence(browser, viewport) {
+  const f = await fixture(browser, viewport, {sizeBands: true}), {page} = f;
+  await inspect(f, viewport, 'zoom-viewport-quiescence', async () => {
+    const map = await openLandingMap(page, viewport), surface = map.locator('.location-map-canvas');
+    assert.equal(await map.locator('.location-map-list,.location-map-options,.location-map-option').count(), 0, 'The map has no rendered-place list or footer whose content could change its viewport');
+    await surface.evaluate((element, center) => {
+      const instance = element.__mapBrowserInstance;
+      instance.jumpTo({center, zoom: 12.5});
+      // Arrange the sole eligible quarter glyph just inside the bottom edge at
+      // its final zoom, while starting below its actual generated minimum.
+      const edgeCenter = instance.unproject([element.clientWidth / 2, 20]);
+      instance.jumpTo({center: edgeCenter, zoom: 11.75});
+    }, labelPoints.get(venkert.id));
+    await waitMapPaint(map, 11.75);
+    await surface.evaluate(element => {
+      const instance = element.__mapBrowserInstance, resize = instance.resize.bind(instance);
+      const stats = {resizeCalls: 0, renders: 0, idle: 0, samples: []};
+      instance.resize = (...args) => {stats.resizeCalls++; return resize(...args);};
+      const render = () => {stats.renders++; stats.samples.push({at: performance.now(), height: element.getBoundingClientRect().height, backingHeight: instance.getCanvas().height, loaded: instance.loaded()});};
+      instance.on('render', render); instance.on('idle', () => stats.idle++);
+      element.__mapZoomQuiescence = stats;
+      instance.easeTo({zoom: 12.5, duration: 280, essential: true});
+    });
+    await delay(1400);
+    const first = await surface.evaluate(element => ({...element.__mapZoomQuiescence, samples: undefined}));
+    await delay(420);
+    const settled = await surface.evaluate(element => {
+      const instance = element.__mapBrowserInstance, stats = element.__mapZoomQuiescence, gl = instance.getCanvas().getContext('webgl2');
+      return {resizeCalls: stats.resizeCalls, renders: stats.renders, idle: stats.idle,
+        heights: [...new Set(stats.samples.filter(row => row.at >= performance.now() - 650).map(row => row.height))],
+        loaded: instance.loaded(), moving: instance.isMoving(), contextLost: gl?.isContextLost(),
+        width: instance.getCanvas().width, height: instance.getCanvas().height};
+    });
+    assert.ok(settled.resizeCalls - first.resizeCalls <= 1, 'Zoom must stop triggering canvas resize after the camera settles: ' + JSON.stringify({first, settled}));
+    assert.ok(settled.renders - first.renders <= 2, 'The map must not keep rendering a blank feedback loop after zoom: ' + JSON.stringify({first, settled}));
+    assert.ok(settled.heights.length <= 1, 'Rendered label changes cannot alternate the settled canvas height: ' + JSON.stringify(settled));
+    assert.equal(settled.moving, false); assert.equal(settled.loaded, true); assert.ok(settled.idle >= 1);
+    assert.equal(settled.contextLost, false); assert.ok(settled.width > 0 && settled.height > 0);
+    const transient = await map.evaluate(element => {
+      const canvas = element.querySelector('.location-map-canvas'), status = element.querySelector('.location-map-status'), retry = element.querySelector('.location-map-retry');
+      const previous = {text: status.textContent, hidden: retry.hidden}, height = () => canvas.getBoundingClientRect().height;
+      const before = height();
+      status.textContent = 'A háttértérkép egy része most nem érhető el. A helynevekre továbbra is kattinthatsz.';
+      retry.hidden = false; const error = height(); retry.hidden = previous.hidden; status.textContent = previous.text;
+      return {before, error, restored: height()};
+    });
+    assert.ok(Math.abs(transient.error - transient.before) <= 1 && Math.abs(transient.restored - transient.before) <= 1,
+      'Status wrapping and retry visibility cannot resize the drawable map: ' + JSON.stringify(transient));
+    await centerTarget(map, venkert.id); await waitLabel(map, venkert.id);
+    const canvas = map.locator('canvas.maplibregl-canvas'), rectangle = await canvas.boundingBox();
+    const x = rectangle.x + rectangle.width / 2, y = rectangle.y + rectangle.height / 2;
+    if (viewport.touch) {
+      const session = await page.context().newCDPSession(page);
+      try {
+        await session.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x: x - 24, y}, {x: x + 24, y}]});
+        for (let step = 1; step <= 8; step++) {
+          const radius = 24 + step * 4;
+          await session.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: [{x: x - radius, y}, {x: x + radius, y}]});
+          await page.evaluate(() => new Promise(requestAnimationFrame));
+        }
+        await session.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+      } finally {await session.detach();}
+    } else {
+      await canvas.focus(); await page.mouse.move(x, y); await page.mouse.wheel(0, -180);
+    }
+    await waitMapPaint(map); await waitLabel(map, venkert.id);
+    await clickLabel(map, venkert.id, viewport); await chip(page, venkert.id, true).waitFor({state: 'attached'}); await assertOutline(map, venkert.id);
+    assert.deepEqual(await surface.evaluate(element => element.__mapBrowserErrors), [], 'Real wheel/pinch zoom and edge transitions must not lose the renderer');
+    console.log(`Neighborhood map zoom quiescence ${viewport.name}: edge-label transition, bounded resize/render work, stable status/retry geometry and real wheel/pinch zoom passed.`);
+  });
+}
+
 async function fixedSideAnchorLabels(browser, viewport) {
   const f = await fixture(browser, viewport, {sideAnchors: true}), {page} = f;
   await inspect(f, viewport, 'fixed-side-anchors', async () => {
@@ -845,12 +920,16 @@ async function failuresAndStaleReads(browser, viewport) {
     await chooseText(page, viewport, otherCity.id, 'Szeged', {landing: true}); await waitLabel(newMap, szeged.id); await assertOutline(newMap, otherCity.id);
     server.hold.release(); server.hold = null; await delay(350); await assertOutline(newMap, venkert.id, false);
     assert.ok(!((await placeState(newMap)).rendered.includes(venkert.id)), 'Late old-city data cannot repaint the new camera');
-    await page.locator('#landing-location-input').fill('Debrecen'); await page.locator('#landing-location-options [data-location-id]').first().waitFor(); await interact(viewport, newMap.locator('.location-map-status'));
+    await page.locator('#landing-location-input').fill('Debrecen'); await page.locator('#landing-location-options [data-location-id]').first().waitFor(); await interact(viewport, newMap.locator('.location-map-heading'));
     assert.equal(await page.locator('#landing-location-options').isHidden(), true); assert.equal(await page.locator('#landing-location-input').inputValue(), 'Debrecen');
     await f.context.route('https://tiles.openfreemap.org/test-map-tiles/**', route => route.fulfill({status: 503, contentType: 'text/plain', body: 'Isolated background tile outage'})); await zoom(newMap, viewport, 'in');
     await page.waitForFunction(() => document.querySelector('#landing-location-map .location-map-status')?.textContent.includes('háttértérkép'));
-    await newMap.locator('.location-map-list > summary').click(); const option = newMap.locator(`[data-map-neighborhood-id="${szeged.id}"]`); await option.waitFor(); await option.press('Enter'); await chip(page, szeged.id, true).waitFor({state: 'attached'});
-    await option.press('Enter'); assert.equal(await chip(page, szeged.id, true).count(), 0, 'Keyboard selection also removes the chosen place during a background outage');
+    assert.equal(await newMap.locator('.location-map-list,.location-map-options').count(), 0, 'A background outage does not introduce a rendered-place list');
+    const input = page.locator('#landing-location-input'); await input.fill('Belváros Szeged');
+    await page.locator(`#landing-location-options [data-location-id="${szeged.id}"]`).waitFor();
+    await input.press('ArrowDown'); await input.press('Enter'); await chip(page, szeged.id, true).waitFor({state: 'attached'});
+    await chip(page, szeged.id, true).press('Enter');
+    assert.equal(await chip(page, szeged.id, true).count(), 0, 'Keyboard autocomplete and chip removal remain usable during a background outage');
     console.log('Neighborhood map network desktop: failed outline retry, retained labels/text, stale response fences, outside dismissal, keyboard toggles and background outage passed.');
   });
 }
@@ -905,7 +984,30 @@ async function realLibertyStyle(browser, viewport) {
     await waitMapPaint(map); await waitLabel(map, venkert.id);
     await clickLabel(map, venkert.id, viewport); await chip(page, venkert.id, true).waitFor({state: 'attached'}); await assertOutline(map, venkert.id);
     assert.deepEqual(await map.locator('.location-map-canvas').evaluate(element => element.__mapBrowserErrors), []);
-    console.log('Neighborhood map real Liberty desktop: actual vector-layer filters, MVT decoding, within suppression and canonical label click passed.');
+    await map.locator('.location-map-canvas').evaluate((element, layers) => {
+      const instance = element.__mapBrowserInstance;
+      for (const id of layers) instance.setLayoutProperty(id, 'visibility', 'none');
+      instance.jumpTo({center: [19.1, 48.1], zoom: 7});
+    }, labelLayers);
+    await waitMapPaint(map, 7);
+    const countries = await map.locator('.location-map-canvas').evaluate(element => {
+      const instance = element.__mapBrowserInstance;
+      return {decoded: instance.querySourceFeatures('openmaptiles', {sourceLayer: 'place'}).map(feature => feature.properties.name_en),
+        rendered: instance.queryRenderedFeatures(undefined, {layers: ['label_country_1', 'label_country_2', 'label_country_3']}).map(feature => feature.properties.name_en),
+        filter: instance.getFilter('label_country_2')};
+    });
+    assert.ok(countries.decoded.includes('Hungary') && countries.decoded.includes('Slovakia'), 'The real MVT fixture must decode both the Hungarian and foreign country names');
+    assert.ok(!countries.rendered.includes('Hungary'), 'The Hungary basemap label is suppressed');
+    assert.ok(countries.rendered.includes('Slovakia'), 'Other countries remain visible outside the Hungarian coverage');
+    const countryOriginal = expectedLayers.find(layer => layer.id === 'label_country_2').filter;
+    await map.locator('.location-map-canvas').evaluate((element, filter) => element.__mapBrowserInstance.setFilter('label_country_2', filter), countryOriginal);
+    await waitMapPaint(map, 7);
+    const originalCountries = await map.locator('.location-map-canvas').evaluate(element => element.__mapBrowserInstance.queryRenderedFeatures(undefined, {layers: ['label_country_2']}).map(feature => feature.properties.name_en));
+    assert.ok(originalCountries.includes('Hungary') && originalCountries.includes('Slovakia'), 'The original Liberty country filter must actually draw both decoded countries as a positive control');
+    await map.locator('.location-map-canvas').evaluate((element, filter) => element.__mapBrowserInstance.setFilter('label_country_2', filter), countries.filter);
+    await waitMapPaint(map, 7);
+    assert.ok(!(await map.locator('.location-map-canvas').evaluate(element => element.__mapBrowserInstance.queryRenderedFeatures(undefined, {layers: ['label_country_2']}).map(feature => feature.properties.name_en))).includes('Hungary'));
+    console.log('Neighborhood map real Liberty desktop: actual vector-layer filters, MVT decoding, HU place/country suppression, foreign country preservation and canonical label click passed.');
   });
 }
 async function allSelectedTownOutlines(browser, viewport) {
@@ -976,7 +1078,7 @@ async function responsiveSelections(browser, viewport) {
         assert.equal(await chip(page, solymar.id, landing).count(), 0); assert.equal(await toggle.getAttribute('aria-expanded'), 'true', 'Removing a place keeps the other removal controls available');
         assert.notEqual(await page.evaluate(() => document.activeElement?.id), landing ? 'landing-location-input' : 'location-input', 'Removing from the compact list does not summon the mobile keyboard');
         await toggle.press('Escape'); assert.equal(await list.isHidden(), true);
-        await interact(viewport, toggle); await interact(viewport, map.locator('.location-map-status')); assert.equal(await list.isHidden(), true, 'An outside map tap closes the selection popup');
+        await interact(viewport, toggle); await interact(viewport, map.locator('.location-map-heading')); assert.equal(await list.isHidden(), true, 'An outside map tap closes the selection popup');
         await page.setViewportSize({width: 800, height: 1100}); await assertPickerLayout(page, {width: 800}, {landing});
         assert.equal(await chips.locator('[data-remove-location]').count(), ids.length - 1, 'Responsive layout changes preserve all remaining choices');
         await page.setViewportSize({width: viewport.width, height: viewport.height}); await assertPickerLayout(page, viewport, {landing});
@@ -1029,7 +1131,7 @@ async function readOnlyListingMap(browser,viewport){
     },{boxes:[debrecenBounds,solymarBounds]});
     assert.equal(framed.allVisible,true,'A read-only map initially frames every chosen region, including an unrelated town');
     assert.deepEqual(framed.text,['get','name'],'Read-only labels do not offer an add affordance');
-    assert.equal(await map.locator('.location-map-list').isVisible(),false);
+    assert.equal(await map.locator('.location-map-list,.location-map-options').count(),0,'Read-only maps have no location-choice list');
     const transientHeights=await map.evaluate(element=>{
       const canvas=element.querySelector('.location-map-canvas'),status=element.querySelector('.location-map-status'),retry=element.querySelector('.location-map-retry'),previous=status.textContent;
       const height=()=>canvas.getBoundingClientRect().height,empty=height();
@@ -1050,7 +1152,7 @@ async function readOnlyListingMap(browser,viewport){
 
 const browser = await chromium.launch({headless: true, ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? {executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE} : {}), args: ['--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader']}); let failed = 0;
 try {
-  for (const viewport of viewports) for (const test of [landingSelection, disjointZoomLevels, stablePanLabels, stableFractionalZoomLabels, geometrySizeZoomBands, budapestZoomLevels, ownedWizard, anonymousDraft, responsiveSelections, agglomerationSelection]) try {await test(browser, viewport);} catch (error) {failed++; console.error(`${test.name} ${viewport.name}: ${error.stack || error}`);}
+  for (const viewport of viewports) for (const test of [landingSelection, disjointZoomLevels, stablePanLabels, stableFractionalZoomLabels, geometrySizeZoomBands, zoomViewportQuiescence, budapestZoomLevels, ownedWizard, anonymousDraft, responsiveSelections, agglomerationSelection]) try {await test(browser, viewport);} catch (error) {failed++; console.error(`${test.name} ${viewport.name}: ${error.stack || error}`);}
   for (const test of [failuresAndStaleReads, narrowingAtLimit, realLibertyStyle, allSelectedTownOutlines, coincidentCityAndQuarter, fixedSideAnchorLabels, readOnlyListingMap]) try {await test(browser, viewports[0]);} catch (error) {failed++; console.error(`${test.name} desktop: ${error.stack || error}`);}
   for (const viewport of viewports.filter(viewport => viewport.name !== 'tablet')) try {await realCatalogueScaleBands(browser, viewport);} catch (error) {failed++; console.error(`realCatalogueScaleBands ${viewport.name}: ${error.stack || error}`);}
 } finally {await browser.close();}

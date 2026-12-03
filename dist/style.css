@@ -326,9 +326,8 @@ form label[for],.entity-wizard .location-search-controls>label{font-size:14px}
 .landing-map-page .landing-location-search{min-width:0;min-height:0;align-self:start;margin:0}
 .landing-map-page .location-map-mount{min-width:0;min-height:360px;height:100%}
 .landing-map-page .location-map{display:flex;flex-direction:column;height:100%;min-height:360px;margin:0}
-.landing-map-page .location-map:has(.location-map-list[open]){min-height:540px}
 .landing-map-page .location-map .location-map-canvas{flex:1;min-height:220px;height:auto}
-.landing-map-page .location-map-heading,.landing-map-page .location-map-status,.landing-map-page .location-map-list{flex:none}
+.landing-map-page .location-map-heading{flex:none}
 .landing-map-page .location-search-controls .location-selection-list{max-height:var(--location-list-height,none)}
 .landing-map-page .landing-search-row>.btn{padding-left:13px;padding-right:13px}
 
