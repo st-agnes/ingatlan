@@ -999,7 +999,7 @@ async function agglomerationSelection(browser, viewport) {
     await interact(viewport,page.locator(`[data-action="edit"][data-kind="search"][data-id="${searchId}"]`));
     const map=await readyMap(page,'#search-location-map');
     assert.equal(await page.locator('#location-chips .location-chip').count(),2,'Unedited groups remain compact in the picker');
-    await centerTarget(map,member);await zoomTo(map,viewport,17);await assertOutline(map,member);
+    await zoomTo(map,viewport,17);await centerTarget(map,member);await assertOutline(map,member);
     const selected=await map.locator('.location-map-canvas').evaluate((element,id)=>element.__mapBrowserInstance.getFeatureState({source:'otthonra-places',id}).selected,member);
     assert.equal(selected,true,'A member label is selected through its compact agglomeration');
     await clickLabel(map,member,viewport);
