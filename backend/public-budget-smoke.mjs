@@ -29,7 +29,7 @@ export async function checkPublicBudgets(call,{buyer,seller}){
  // This small municipality has no seeded fixture or other smoke scenario.
  // Reuse the public-listing accounts instead of increasing the auth burst.
  const town='Szuhafő',locationIds=['city:'+town];
- const propertyBody={title:'Külön árkeretek ingatlanpróbája',city:town,locationId:locationIds[0],type:'Lakás',
+ const propertyBody={condition:'Jó',floor:1,buildingFloors:3,hideStreet:true,hideHouseNumber:true,title:'Külön árkeretek ingatlanpróbája',city:town,locationId:locationIds[0],type:'Lakás',
   price:75_000_000,area:83.5,rooms:3.5,street:'OTTHONRA TEST',houseNumber:'84',postalCode:null,
   description:'Kitalált, kizárólag integrációs tesztelésre használt ingatlan.',balcony:false,elevator:false,images:[]};
  const primary=await call('/properties',{token:seller,method:'POST',body:propertyBody,status:201});

@@ -12,7 +12,7 @@ afterEach(()=>{globalThis.fetch=originalFetch;});
 const storage=()=>{const values=new Map();return {getItem:key=>values.get(key)||null,setItem:(key,value)=>values.set(key,value)};};
 const quarter=neighborhoods.find(value=>value.city==='Debrecen');
 const wrongQuarter=neighborhoods.find(value=>value.city===quarter.city&&value.id!==quarter.id);
-const home={id:'property',ownerId:'seller',locationId:'city:Debrecen',type:'Lakás',price:60,area:60,rooms:3,neighborhoodIds:[quarter.id]};
+const home={condition:'Jó',floor:1,buildingFloors:3,id:'property',ownerId:'seller',locationId:'city:Debrecen',type:'Lakás',price:60,area:60,rooms:3,neighborhoodIds:[quarter.id]};
 const search={id:'search',ownerId:'buyer',locationIds:[quarter.id],type:'Lakás'};
 const address={street:'Fiktív teszt utca',houseNumber:'42/A',postalCode:'4026'};
 const details={...address,latitude:47.5,longitude:21.6,geocodedAt:'2026-11-16T12:00:00Z',provider:'Google',quality:'ROOFTOP',geocodingStatus:'succeeded'};
@@ -51,7 +51,7 @@ test('neighborhood choices preserve canonical IDs, validate the 200-choice cap, 
 
 test('demo saves require an exact address and never trust supplied coordinates or neighborhood membership',()=>{
   const model=createModel(storage());
-  const input={title:'Új fiktív otthon',locationId:'city:Debrecen',price:60,area:60,rooms:3};
+  const input={condition:'Jó',floor:1,buildingFloors:3,title:'Új fiktív otthon',locationId:'city:Debrecen',price:60,area:60,rooms:3};
   assert.throws(()=>model.saveEntity('property',input),/utcáját és házszámát/);
   const saved=model.saveEntity('property',{...input,...address,neighborhood:quarter.name,neighborhoodIds:[quarter.id],latitude:1,longitude:2,addressDetails:details});
   assert.deepEqual(saved.neighborhoodIds,[]);

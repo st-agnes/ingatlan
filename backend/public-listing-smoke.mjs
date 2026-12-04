@@ -10,10 +10,10 @@ export async function checkPublicListingRefinements(call,baseProperty){
  const suffix=Date.now()+'-'+randomUUID(),accounts={};
  for(const role of ['buyer','seller']){
   const session=await call('/auth/register',{method:'POST',body:{name:'Publikus '+role,email:`public-${role}-${suffix}@example.test`,password:'PublicListingSmoke2026!',phone:'+36 20 555 0788'}});
-  accounts[role]={token:session.accessToken,id:session.user.id,email:session.user.email};
+  accounts[role]={token:session.accessToken,id:session.user.id,email:session.user.email,phone:session.user.phone};
  }
  const buyer=accounts.buyer.token,seller=accounts.seller.token;
- const base={...baseProperty,title:'Minden adattal bemutatott otthon',price:52345678,area:83.5,rooms:3.5,
+ const base={...baseProperty,hideStreet:true,hideHouseNumber:true,title:'Minden adattal bemutatott otthon',price:52345678,area:83.5,rooms:3.5,
   description:'Világos szobák és tágas konyha.',floor:10,buildingFloors:15,floorIsUpperRange:false,
   balcony:null,airConditioning:null,privateGarden:null,insulated:null,solarPanels:null,isAttic:null,
   energyRating:'A++',energyRatingScheme:'',street:'OTTHONRA TEST',houseNumber:'82',postalCode:null,
@@ -35,7 +35,7 @@ export async function checkPublicListingRefinements(call,baseProperty){
  for(const key of ['address','street','houseNumber'])assert.equal(detail.listing[key],'');
  const noPrivate=(item,ids=[])=>{
   const raw=JSON.stringify(item);
-  for(const value of [...ids,accounts.buyer.id,accounts.seller.id,accounts.buyer.email,accounts.seller.email,'+36 20 555 0788'])assert.ok(!raw.includes(value),'Anonymous detail must omit private identities and contacts');
+  for(const value of [...ids,accounts.buyer.id,accounts.seller.id,accounts.buyer.email,accounts.seller.email,accounts.buyer.phone,accounts.seller.phone])assert.ok(!raw.includes(value),'Anonymous detail must omit private identities and contacts');
   const visit=value=>{if(Array.isArray(value)){value.forEach(visit);return;}if(!value||typeof value!=='object')return;
    for(const [key,child]of Object.entries(value)){assert.ok(!['ownerId','userId','email','phone','addressDetails','latitude','longitude','position','coordinates','geocodingPlaceId','geocodingAddressKey','creationRequestId','creationRequestHash','creationRequestHashVersion'].includes(key),'Anonymous detail exposed '+key);visit(child);}};
   visit(item);
@@ -99,7 +99,8 @@ export async function checkPublicListingRefinements(call,baseProperty){
  const clonedSearch=await call('/searches',{token:buyer,method:'POST',body:cloneBody,status:201});
  const searchKey=source('search',clonedSearch.id),searchPath='/public/listings/search/'+searchKey;
  const searchDetail=await call(searchPath);noPrivate(searchDetail,[clonedSearch.id]);
- for(const key of ['minPrice','maxPrice','minArea','maxArea','minRooms','maxRooms','conditions','buildings','constructionAges','views','ceilingHeight','floors','balcony','elevator','excludeTopFloor','airConditioning','privateGarden','atticPreference','minEnergyRating','moveIn','financing','description'])assert.deepEqual(searchDetail.clonePrefill[key],cloneBody[key],key+' must round-trip into the anonymous search clone');
+ for(const key of ['minPrice','maxPrice','minArea','maxArea','minRooms','maxRooms','conditions','buildings','constructionAges','views','ceilingHeight','floors','balcony','elevator','excludeTopFloor','airConditioning','privateGarden','atticPreference','minEnergyRating','moveIn','financing'])assert.deepEqual(searchDetail.clonePrefill[key],cloneBody[key],key+' must round-trip into the anonymous search clone');
+ assert.equal(Object.hasOwn(searchDetail.clonePrefill,'description'),false,'Cloning a search must not reuse the original advertiser description');
  assert.deepEqual(searchDetail.clonePrefill.heatingTypes,['Gázkazán / cirkó','Hőszivattyú']);
  assert.deepEqual(searchDetail.clonePrefill.locations.map(row=>row.id),cloneBody.locationIds);
  assert.equal(Object.hasOwn(searchDetail.clonePrefill,'title'),false,'A copied profile receives a new automatic title');

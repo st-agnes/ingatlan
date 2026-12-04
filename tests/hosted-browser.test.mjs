@@ -99,16 +99,18 @@ async function verifyViewport(browser, viewport) {
     assert.doesNotMatch(await page.locator('#hosted-auth-form').innerText(),/Tedd közzé, mit kínálsz vagy keresel\./);
     for(const id of ['f-phone','f-email','f-lastName']){
       const privacy=await page.locator('#'+id+'-privacy').evaluate((helper,id)=>{
-        const icon=helper.querySelector('svg'),row=helper.parentElement,label=row.querySelector('label');
+        const icon=helper.querySelector('svg'),hint=helper.querySelector('span'),row=helper.parentElement,label=row.querySelector('label');
         const control=document.getElementById(id);
         const labelBox=label.getBoundingClientRect(),helpBox=helper.getBoundingClientRect(),inputBox=control.getBoundingClientRect(),iconBox=icon.getBoundingClientRect();
-        return {text:helper.textContent,rowClass:row.className,labelFor:label.htmlFor,inputAfterRow:row.nextElementSibling===control,
+        const hintBox=hint.getBoundingClientRect();
+        return {text:helper.textContent,hintClass:hint.className,hintWidth:hintBox.width,hintHeight:hintBox.height,rowClass:row.className,labelFor:label.htmlFor,inputAfterRow:row.nextElementSibling===control,
           beside:helpBox.left>=labelBox.right-1,wrapped:helpBox.top>=labelBox.bottom-1&&helpBox.left>=labelBox.left-1,
           above:helpBox.bottom<=inputBox.top+1&&labelBox.bottom<=inputBox.top+1,
           width:iconBox.width,height:iconBox.height,color:getComputedStyle(helper).color,iconColor:getComputedStyle(icon).color,
           pageWidth:document.documentElement.scrollWidth,viewportWidth:document.documentElement.clientWidth};
       },id);
       assert.equal(privacy.text,'Rejtve marad');
+      assert.equal(privacy.hintClass,'sr-only');assert.ok(privacy.hintWidth<=1&&privacy.hintHeight<=1,'Only the red lock remains visibly beside the registration field');
       assert.equal(privacy.rowClass,'phone-label-row');assert.equal(privacy.labelFor,id);assert.equal(privacy.inputAfterRow,true);
       assert.ok((privacy.beside||(id==='f-lastName'&&privacy.wrapped))&&privacy.above,
         'Privacy stays above the input; the two-column surname label may wrap its explanation on narrow screens');
@@ -116,7 +118,13 @@ async function verifyViewport(browser, viewport) {
       const [red,green,blue]=privacy.color.match(/\d+/g).map(Number);assert.ok(red>green&&red>blue,'The privacy text and its smaller lock are red');
       assert.ok(privacy.pageWidth<=privacy.viewportWidth+1,'The inline privacy explanation must not cause horizontal overflow');
     }
-    assert.equal(await page.locator('.registration-privacy-notice').innerText(),'Elérhetőségeid rejtve maradnak. Te döntöd el, hogy kivel akarod felvenni a kapcsolatot. Adataidat sem ingatlanirodáknak, sem egyéb harmadik személynek nem adjuk ki.');
+    assert.equal(await page.locator('.registration-privacy-notice').innerText(),'Elérhetőségeid rejtve maradnak. Te döntöd el, hogy kivel akarod felvenni a kapcsolatot. Adataidat sem ingatlanirodának, sem egyéb harmadik félnek nem adjuk ki.');
+    const noticeStyle=await page.locator('.registration-privacy-notice').evaluate(notice=>{
+      const style=getComputedStyle(notice),lock=getComputedStyle(notice.querySelector('svg')),label=getComputedStyle(document.querySelector('label[for="f-phone"]'));
+      return {color:style.color,lockColor:lock.color,size:parseFloat(style.fontSize),labelSize:parseFloat(label.fontSize),fieldColor:getComputedStyle(document.getElementById('f-phone-privacy')).color};
+    });
+    assert.equal(noticeStyle.color,noticeStyle.fieldColor);assert.equal(noticeStyle.lockColor,noticeStyle.fieldColor);
+    assert.ok(noticeStyle.size>12&&noticeStyle.size<noticeStyle.labelSize,'The shared red privacy explanation is slightly larger than before and smaller than field labels');
     assert.equal(await page.locator('.registration-privacy-notice>svg').count(),1);
     assert.equal(await page.locator('.registration-privacy-notice').evaluate(element=>element.nextElementSibling.id==='f-accountType'),true);
     assert.equal((await page.locator('.auth-required-legend').innerText()).trim(),'*: kötelezően kitöltendő mező');

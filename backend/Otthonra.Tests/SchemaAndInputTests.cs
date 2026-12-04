@@ -31,7 +31,7 @@ public class SchemaAndInputTests
     private static PropertyInput ValidPropertyInput() => new(
         "Világos otthon", "Budapest", "XIII.", "Újlipótváros", null,
         "Egy szerethető lakás.", "Lakás", 79_900_000m, 68m, 3m,
-        3, "Felújított", "Tégla", true, true, []);
+        3, "Felújított", "Tégla", true, true, [], BuildingFloors: 5);
 
     private static SearchInput ValidSearchInput() => new(
         "Az első otthonunk", "Budapest", ["XIII."], "Világos lakást keresünk.",

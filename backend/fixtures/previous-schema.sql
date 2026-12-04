@@ -3,6 +3,14 @@
 -- point and canonical location selection is preserved so the upgrade can enforce
 -- the new required spatial column and relation-only membership storage.
 -- No application deployment executes this file.
+-- mysql's stdin client can inherit a non-UTF-8 locale in CI. Decode Hungarian
+-- literals explicitly, otherwise the title predicate below silently matches no rows.
+SET NAMES utf8mb4;
+-- Remove the current mandatory-attribute checks before restoring the old optional schema.
+ALTER TABLE `Properties` DROP CHECK `CK_Properties_RequiredCondition`, DROP CHECK `CK_Properties_FloorMetadata`;
+-- Reproduce the initial release's genuinely unspecified seller metadata on one
+-- known row, keeping its ID, relationships, position and creation receipt.
+UPDATE `Properties` SET `Condition`='', `Floor`=NULL WHERE `Title`='Smoke lakás';
 -- Restore the former full-name storage only in this disposable CI fixture.
 -- The upgrade must split it again before dropping the legacy column.
 ALTER TABLE `Users` ADD COLUMN `Name` varchar(255) NOT NULL DEFAULT '';
@@ -88,4 +96,4 @@ ALTER TABLE `SearchRequests`
   DROP COLUMN `AirConditioning`, DROP COLUMN `PrivateGarden`,
   DROP COLUMN `PublicListingKey`, DROP COLUMN `AtticPreference`, DROP COLUMN `MinEnergyRating`, DROP COLUMN `PublicMaxPrice`;
 DELETE FROM `__OtthonraSchemaVersions`
-  WHERE `Version` IN ('20261102-locations-and-lot-area', '20261105-property-attributes', '20261106-seller-form-details', '20261107-account-types-and-reports', '20261107-interactions-and-report-reasons', '20261108-public-landing-and-like-refunds', '20261110-ranked-recommendation-indexes', '20261110-seller-feedback-and-insights', '20261111-continuous-seller-feedback', '20261116-neighborhood-address-search', '20261118-postal-street-search', '20261118-idempotent-entity-creation', '20261119-account-activity-notifications', '20261123-floor-and-garden-amenities', '20261124-raised-and-upper-floor-range', '20261124-public-listings-and-energy', '20261124-search-public-budget', '20261126-binary-canonical-location-keys', '20261129-single-source-location-storage', '20261130-derived-neighborhood-names');
+  WHERE `Version` IN ('20261102-locations-and-lot-area', '20261105-property-attributes', '20261106-seller-form-details', '20261107-account-types-and-reports', '20261107-interactions-and-report-reasons', '20261108-public-landing-and-like-refunds', '20261110-ranked-recommendation-indexes', '20261110-seller-feedback-and-insights', '20261111-continuous-seller-feedback', '20261116-neighborhood-address-search', '20261118-postal-street-search', '20261118-idempotent-entity-creation', '20261119-account-activity-notifications', '20261123-floor-and-garden-amenities', '20261124-raised-and-upper-floor-range', '20261124-public-listings-and-energy', '20261124-search-public-budget', '20261126-binary-canonical-location-keys', '20261129-single-source-location-storage', '20261130-derived-neighborhood-names', '20261204-required-property-attributes');

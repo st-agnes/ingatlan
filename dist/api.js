@@ -211,9 +211,9 @@ const inputText = value => value == null ? '' : String(value).trim();
 function requiredPhone(value) { return normalizeHungarianPhone(value); }
 
 const inputStrings = value => Array.isArray(value) ? value.map(inputText).filter(Boolean) : inputText(value).split(/[,\n]/).map(inputText).filter(Boolean);
-function propertyToApi(value, updating = false) {
+function propertyToApi(value, updating = false, replayingCreation = false) {
   const type = inputText(value.type) || 'Lakás';
-  const attributes = normalizePropertyAttributes({...value,type},{strict:true,allowLegacyUnknown:updating});
+  const attributes = normalizePropertyAttributes({...value,type},{strict:true,allowLegacyUnknown:updating,replayingCreation});
   const countsSupplied = [value.wholeRooms,value.halfRooms].some(count=>count != null && String(count).trim() !== '');
   const floor = type === 'Ház' ? null : attributes.floor;
   const images = Array.isArray(value.images) ? value.images.map(inputText).filter(Boolean) : inputText(value.images).split('\n').map(inputText).filter(Boolean);
@@ -548,7 +548,7 @@ export class ApiModel {
     // Keyed requests may replay a successful older receipt; the backend checks
     // that receipt before applying the current description policy to new data.
     if (!creationRequestId) assertDescriptionContactFree(data.description);
-    const payload=kind === 'property' ? propertyToApi(data,!!id) : searchToApi(data);
+    const payload=kind === 'property' ? propertyToApi(data,!!id,!!creationRequestId) : searchToApi(data);
     if (creationRequestId) {
       payload.creationRequestId=creationRequestId.toLowerCase();
       // An accepted old receipt must replay its original pre-alias heating labels.

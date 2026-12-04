@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace Otthonra.Api;
 
-/// <summary>Optional, canonical attributes shared by listing validation and matching.</summary>
+/// <summary>Canonical attributes shared by listing validation and matching.</summary>
 public static class PropertyAttributes
 {
     public static readonly string[] Conditions = ["Felújítandó", "Átlagos", "Jó", "Új/felújított"];
@@ -127,7 +127,7 @@ public static class PropertyAttributes
     };
     public static void Apply(Property property, PropertyInput input)
     {
-        property.Condition = ChoicePreservingLegacy(input.Condition, property.Condition, Conditions, "állapot", condition: true);
+        property.Condition = RequiredPropertyAttributes.Condition(input.Condition);
         property.Building = ChoicePreservingLegacy(input.Building, property.Building, Buildings, "falazat");
         property.ConstructionAge = Choice(input.ConstructionAge, ConstructionAges, "építési korcsoport");
         property.View = Choice(input.View, Views, "kilátás");

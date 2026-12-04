@@ -4,7 +4,8 @@ import {locations,MAX_SEARCH_LOCATIONS} from '../dist/locations.js';
 import { ApiModel, API_CONFIG_KEY, connectApi, getModel, disconnectApi, hostedMode, deploymentEnvironment, fetchLanding, fetchPublicListing, publicListingFromApi, detectLandingRegion, getListingMap, listingContextFromApi,listingProfilesFromApi,listingConnectionFromApi } from '../dist/api.js';
 
 const creditsTarget={page:'credits',entityKind:null,entityId:null,propertyId:null,searchRequestId:null,matchId:null};
-const exactAddress={street:'Fiktív teszt utca',houseNumber:'12',postalCode:'1234'};
+// Valid seller facts shared by unrelated write-flow fixtures; required-field tests override these explicitly.
+const exactAddress={condition:'Jó',floor:1,buildingFloors:12,street:'Fiktív teszt utca',houseNumber:'12',postalCode:'1234'};
 const originalFetch = globalThis.fetch;
 const originalStorage = globalThis.localStorage;
 const originalRuntime = globalThis.OTTHONRA_CONFIG;
@@ -316,7 +317,7 @@ test('all optional seller details round-trip through DTOs preserving null, false
  assert.deepEqual([body.insulated,body.airConditioning,body.solarPanels],[false,true,null]);
  for(const field of ['condition','building','constructionAge','view','ceilingHeight','floor','heatingType','insulated','energyRating','airConditioning','solarPanels','parkingType'])assert.deepEqual(result[field],body[field],field);
  const blank=await adapter().saveEntity('property',{...exactAddress,title:'Ismeretlen részletek',locationId:'city:Debrecen',type:'Lakás',price:40,area:50,rooms:2,insulated:'',airConditioning:'',solarPanels:''});
- assert.deepEqual([blank.condition,blank.building,blank.floor,blank.insulated,blank.airConditioning,blank.solarPanels],['','',null,null,null,null]);
+ assert.deepEqual([blank.condition,blank.building,blank.floor,blank.insulated,blank.airConditioning,blank.solarPanels],['Jó','',1,null,null,null]);
 });
 
 test('multiselect search attributes serialize as deduplicated arrays and can all be cleared',async()=>{
@@ -329,7 +330,7 @@ test('multiselect search attributes serialize as deduplicated arrays and can all
  assert.deepEqual([cleared.conditions,cleared.buildings,cleared.constructionAges,cleared.views,cleared.floors],[[],[],[],[],[]]);assert.equal(cleared.ceilingHeight,'');
 });
 
-test('new invalid enums and malformed selections are rejected before sending while an update can preserve server-owned legacy labels',async()=>{
+test('invalid enums and missing required facts reject before sending while valid conditions retain unrelated legacy wall labels',async()=>{
  const calls=routes({['/api/properties/'+ids.property]:options=>response({id:ids.property,...JSON.parse(options.body)})});
  const base={title:'Meglévő lakás',locationId:'city:Budapest',price:50,area:60,rooms:3};
  await assert.rejects(adapter().saveEntity('property',{...exactAddress,...base,view:'Ismeretlen'}),/Érvénytelen/);
@@ -338,8 +339,9 @@ test('new invalid enums and malformed selections are rejected before sending whi
  await assert.rejects(adapter().saveEntity('search',{title:'Hibás keresés',locationIds:['city:Budapest'],conditions:'Jó'}),/listaként/);
  await assert.rejects(adapter().saveEntity('search',{title:'Hibás keresés',locationIds:['city:Budapest'],floors:[12]}),/Érvénytelen/);
  assert.equal(calls.length,0);
- const updated=await adapter().saveEntity('property',{...exactAddress,...base,condition:'Régi egyedi állapot',building:'Régi egyedi szerkezet'},ids.property);
- assert.equal(updated.condition,'Régi egyedi állapot');assert.equal(updated.building,'Régi egyedi szerkezet');assert.equal(calls.length,1);
+ await assert.rejects(adapter().saveEntity('property',{...exactAddress,...base,condition:'Régi egyedi állapot',building:'Régi egyedi szerkezet'},ids.property),/Érvénytelen/);
+ const updated=await adapter().saveEntity('property',{...exactAddress,...base,condition:'Jó',building:'Régi egyedi szerkezet'},ids.property);
+ assert.equal(updated.condition,'Jó');assert.equal(updated.building,'Régi egyedi szerkezet');assert.equal(calls.length,1);
 });
 
 
@@ -903,11 +905,11 @@ test('anonymous detail reads whitelist every public field, convert prices once a
  base.listing.hideHouseNumber=false;assert.equal((await fetchPublicListing('property',key)).listing.address,'Titkos utca 18/A');
 });
 
-test('search detail cloning retains optional criteria and text without identities or repeated HUF conversion',async()=>{
+test('search detail cloning retains optional criteria without advertiser prose, identities or repeated HUF conversion',async()=>{
  const key='search-'+'b'.repeat(64),city=locations.find(x=>x.id==='city:Debrecen');globalThis.OTTHONRA_CONFIG={mode:'api'};globalThis.location={origin:'https://dev.otthonra.hu'};
  const source={type:'Lakás',locations:[city],minPrice:50000000,maxPrice:90000000,minArea:55,maxArea:95,minRooms:1.5,maxRooms:4,heatingTypes:['Gázcirkó'],atticPreference:'exclude',minEnergyRating:'C',description:'Világos otthont keresek.',moveIn:'Azonnal',financing:'Önerő',balcony:true};
  globalThis.fetch=async()=>response({kind:'search',key,sourceKey:key,title:'Keresésem',ownerFirstName:'Péter',listing:{...source,ownerId:'PRIVATE'},prefill:source,clonePrefill:source});
- const detail=await fetchPublicListing('search',key);assert.equal(detail.listing.maxPrice,90);assert.equal(detail.clonePrefill.maxPrice,90);assert.equal(detail.clonePrefill.minPrice,50);assert.equal(detail.clonePrefill.minRooms,1.5);assert.equal(detail.clonePrefill.description,source.description);assert.equal(detail.clonePrefill.atticPreference,'exclude');assert.equal(detail.clonePrefill.minEnergyRating,'C');assert.deepEqual(detail.clonePrefill.heatingTypes,['Gázkazán / cirkó']);assert.doesNotMatch(JSON.stringify(detail),/PRIVATE|ownerId/);
+ const detail=await fetchPublicListing('search',key);assert.equal(detail.listing.maxPrice,90);assert.equal(detail.clonePrefill.maxPrice,90);assert.equal(detail.clonePrefill.minPrice,50);assert.equal(detail.clonePrefill.minRooms,1.5);assert.equal(Object.hasOwn(detail.clonePrefill,'description'),false);assert.equal(detail.listing.description,source.description);assert.equal(detail.clonePrefill.atticPreference,'exclude');assert.equal(detail.clonePrefill.minEnergyRating,'C');assert.deepEqual(detail.clonePrefill.heatingTypes,['Gázkazán / cirkó']);assert.doesNotMatch(JSON.stringify(detail),/PRIVATE|ownerId/);
 });
 
 test('missing or malformed anonymous listings fail without demo fallback or private authentication',async()=>{
@@ -945,7 +947,7 @@ test('API adapter retains private budget only for the owner, including history a
 
 test('anonymous details and public search-copy seeds never reuse a supplied private cap',()=>{
  const key='search-'+'a'.repeat(64),value={kind:'search',sourceKey:key,title:'Védett keresés',listing:{type:'Lakás',locations:['Debrecen'],maxPrice:123456000,publicMaxPrice:70000000},prefill:{type:'Lakás',locations:[locations.find(x=>x.id==='city:Debrecen')],maxPrice:123456000,publicMaxPrice:70000000},clonePrefill:{type:'Lakás',locations:[locations.find(x=>x.id==='city:Debrecen')],maxPrice:123456000,publicMaxPrice:70000000}};
- const data=publicListingFromApi('search',key,value);assert.equal(data.listing.maxPrice,70);assert.equal(data.prefill.maxPrice,70);assert.equal(data.clonePrefill.maxPrice,70);assert.equal(data.clonePrefill.publicMaxPrice,70);
+ const data=publicListingFromApi('search',key,value);assert.equal(data.listing.maxPrice,70);assert.equal(data.prefill.maxPrice,70);assert.equal(data.clonePrefill.maxPrice,70);assert.equal(data.clonePrefill.publicMaxPrice,null);assert.equal(data.clonePrefill.hideMaxPrice,false);
  assert.equal(JSON.stringify(data).includes('123456000'),false);assert.equal(JSON.stringify(data).includes('123.456'),false);
 });
 
@@ -1095,4 +1097,35 @@ test('API feedback prompts preserve an explicit compound given name and discard 
  const prompt=await adapter().pendingFeedback();
  assert.equal(prompt.sellerFirstName,'Anna Mária');assert.equal(prompt.title,'Segíts Anna Máriának egy visszajelzéssel');
  assert.doesNotMatch(JSON.stringify(prompt),/PRIVATE FAMILY NAME|PRIVATE FULL NAME|sellerLastName/);
+});
+
+
+test('required seller facts block ordinary API writes while a frozen old receipt can retain its original missing fields',async()=>{
+ const calls=routes({'/api/properties':options=>response({id:ids.property,...JSON.parse(options.body)},201)});
+ const base={...exactAddress,title:'Kötelező eladói adatok',locationId:'city:Debrecen',type:'Lakás',price:40,area:50,rooms:2};
+ for(const field of ['condition','floor','buildingFloors'])for(const missing of [undefined,null,''])await assert.rejects(adapter().saveEntity('property',{...base,[field]:missing}),/kötelező/);
+ assert.equal(calls.length,0);
+ const saved=await adapter().saveEntity('property',{...base,floor:0,buildingFloors:0});assert.equal(saved.floor,0);assert.equal(saved.buildingFloors,0);
+ const old={...base,condition:undefined,floor:undefined,buildingFloors:undefined};
+ await adapter().saveEntity('property',old,undefined,{creationRequestId:'1252f520-aefe-4a9c-b1b6-932ef64fe38a'});
+ const replay=JSON.parse(calls.at(-1).body);assert.equal(replay.condition,'');assert.equal(replay.floor,null);assert.equal(replay.buildingFloors,null);
+});
+
+test('frozen plot creations retain historical floor wire values while ordinary plot saves clear irrelevant metadata',async()=>{
+ const calls=routes({'/api/properties':options=>response({id:ids.property,...JSON.parse(options.body)},201)});
+ const creationRequestId='1252f520-aefe-4a9c-b1b6-932ef64fe38a';
+ const old={...exactAddress,title:'Korábban elmentett telek',locationId:'city:Debrecen',type:'Telek',price:40,area:500,rooms:1,
+   floor:'9',buildingFloors:'12',floorIsUpperRange:'true',isAttic:'true'};
+ await adapter().saveEntity('property',old,undefined,{creationRequestId});
+ const replay=JSON.parse(calls.at(-1).body);
+ assert.deepEqual([replay.floor,replay.buildingFloors,replay.floorIsUpperRange,replay.isAttic],[9,12,true,true],
+   'The server must receive the original typed fields so an accepted old creation receipt retains its request hash');
+ assert.equal(replay.creationRequestId,creationRequestId);
+ await adapter().saveEntity('property',old);
+ const ordinary=JSON.parse(calls.at(-1).body);
+ assert.deepEqual([ordinary.floor,ordinary.buildingFloors,ordinary.floorIsUpperRange,ordinary.isAttic],[null,null,false,null]);
+ const before=calls.length;
+ await assert.rejects(adapter().saveEntity('property',{...old,floor:'invalid'},undefined,{creationRequestId}),/emelet|magasföldszint/);
+ await assert.rejects(adapter().saveEntity('property',{...old,buildingFloors:8},undefined,{creationRequestId}),/magasabb/);
+ assert.equal(calls.length,before,'Frozen relay still validates the historical field types and floor consistency');
 });

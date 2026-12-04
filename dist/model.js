@@ -123,7 +123,7 @@ function seed(now) {
     const street=demoStreets.find(value=>value.city==='Budapest'&&value.district===district&&value.streetName===preferredStreet);
     const addressDetails={street:street?.streetName??'Fiktív demó utca',streetId:street?.id??null,houseNumber:`99999/${++demoAddressNumber}`,postalCode:street?.postalCodes[0]??String(1001+districtNumber*10),
       latitude:point.latitude,longitude:point.longitude,geocodedAt:null,provider:'synthetic-demo',quality:'synthetic',geocodingStatus:'demo-synthetic'};
-    return {id,ownerId,title,city:'Budapest',district,neighborhood,type:'Lakás',price,area,rooms,floor:3,condition:'Felújított',building:'Tégla',balcony:true,balconyArea:6,elevator:true,description:'Világos, átgondolt elrendezésű otthon, kellemes környezetben. A nappalit nagy ablakok teszik igazán napfényessé. Kiváló közlekedés, kedvenc kávézók és zöldterületek néhány perc sétára.',images:[photos[image],photos[(image+1)%photos.length],photos[(image+2)%photos.length]],archived:false,createdAt:time,...extras,addressDetails,neighborhoodIds:[...point.membershipIds]};
+    return {id,ownerId,title,city:'Budapest',district,neighborhood,type:'Lakás',price,area,rooms,floor:3,buildingFloors:5,condition:'Új/felújított',building:'Tégla',balcony:true,balconyArea:6,elevator:true,description:'Világos, átgondolt elrendezésű otthon, kellemes környezetben. A nappalit nagy ablakok teszik igazán napfényessé. Kiváló közlekedés, kedvenc kávézók és zöldterületek néhány perc sétára.',images:[photos[image],photos[(image+1)%photos.length],photos[(image+2)%photos.length]],archived:false,createdAt:time,...extras,addressDetails,neighborhoodIds:[...point.membershipIds]};
   };
   const properties = [
     property('own-p1','me','Napfényes lakás a Bartók-negyedben','XI.','Szentimreváros',67.9,58,2,3),
@@ -220,7 +220,7 @@ function demoPublicCatalog() {
     ['district:Budapest:2','Ház',169,180,5,1000],
     ['district:Budapest:8','Lakás',28.9,25,1,null],
     ['district:Budapest:5','Lakás',219,150,5,null]
-  ].map(([id,type,price,area,rooms,lotArea],index)=>({id:'public-property-'+index,title:['Kertkapcsolatos otthon nyugodt környéken','Tágas családi otthon a zöldben','Kompakt városi otthon','Nagy terek a belváros szívében'][index],ownerId:index%2?'u2':'u1',type,price,area,rooms,wholeRooms:rooms,halfRooms:0,lotArea,location:getLocation(id)}));
+  ].map(([id,type,price,area,rooms,lotArea],index)=>({id:'public-property-'+index,title:['Kertkapcsolatos otthon nyugodt környéken','Tágas családi otthon a zöldben','Kompakt városi otthon','Nagy terek a belváros szívében'][index],ownerId:index%2?'u2':'u1',type,price,area,rooms,wholeRooms:rooms,halfRooms:0,lotArea,condition:'Jó',floor:type==='Lakás'?0:null,buildingFloors:type==='Lakás'?3:null,location:getLocation(id)}));
   const extraSearches=[['district:Budapest:6','Lakás',45,75,35,65,1.5,3],['district:Budapest:9','Lakás',80,140,70,110,3,5],['district:Budapest:19','Ház',40,80,65,120,2,4],['district:Budapest:23','Ház',70,150,110,210,4,7],['district:Budapest:11','Lakás',null,45,20,45,1,2],['district:Budapest:16','Ház',150,300,180,350,6,10]].map(([id,type,minPrice,maxPrice,minArea,maxArea,minRooms,maxRooms],index)=>({id:'public-search-extra-'+index,title:['Központi otthont szeretnék','Több helyet keresünk a családnak','Kertes házat keresünk','Nyugodt kertvárosba költöznénk','Kisebb otthon, nagy lehetőségek','Tágas családi otthont keresünk'][index],ownerId:index%2?'u4':'u5',type,minPrice,maxPrice,minArea,maxArea,minRooms,maxRooms,locations:[getLocation(id)],description:'Nyugodt otthont keresünk jól használható terekkel.'}));
   return {sample,searches:[...sample.searches,...searchExamples,...extraSearches],properties:[...sample.properties,...propertyExamples]};
 }
@@ -254,7 +254,7 @@ export function demoPublicListing(kind,key) {
     listing.street=normalized.hideStreet?'':String(entity.addressDetails?.street||'');listing.houseNumber=normalized.hideHouseNumber?'':String(entity.addressDetails?.houseNumber||'');listing.address=[listing.street,listing.houseNumber].filter(Boolean).join(' ');
   }else listing.locations=(entity.locations||[]).map(location=>location.label);
   const prefill=sanitizeTeaserPrefill(kind,kind==='property'?{...normalized,locations:[getLocation(entity.neighborhoodIds?.[0])||entity.location]}:normalized);
-  return {kind,key,sourceKey:key,title,ownerFirstName,ownerAccountType,listing,prefill,...(kind==='search'?{clonePrefill:{...prefill,description:String(entity.description||''),moveIn:String(entity.moveIn||''),financing:String(entity.financing||'')}}:{})};
+  return {kind,key,sourceKey:key,title,ownerFirstName,ownerAccountType,listing,prefill,...(kind==='search'?{clonePrefill:{...prefill,moveIn:String(entity.moveIn||''),financing:String(entity.financing||'')}}:{})};
 }
 
 const notificationPages = new Set(['incoming','messages','insights','credits']);

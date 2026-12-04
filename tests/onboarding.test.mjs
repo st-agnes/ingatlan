@@ -469,14 +469,16 @@ test('a completed demo creation receipt is acknowledged before newly tightened d
  assert.throws(()=>restored.saveEntity('search',legacy),/Elérhetőséget/,'A fresh create cannot use the old receipt exemption');
 });
 
-test('copying a public search has a distinct resumable origin and clones every optional criterion',()=>{
+test('copying a public search has a distinct resumable origin and clones criteria without its description',()=>{
  const sourceKey='search-'+'a'.repeat(64),origin=originFromSearchCopy(sourceKey);
  assert.deepEqual(origin,{kind:'search',key:sourceKey,mode:'copy'});
  assert.equal(normalizeDraftOrigin(origin,'property'),null);
  assert.equal(normalizeDraftOrigin({kind:'search',key:sourceKey},'search'),null);
  const original={locations:[city],type:'Lakás',minPrice:45,maxPrice:90,minArea:45,maxArea:120,minRooms:1.5,maxRooms:4.5,conditions:['Jó'],buildings:['Panel','Tégla'],floors:[0.5,9],heatingTypes:['Gázcirkó'],atticPreference:'exclude',minEnergyRating:'B',description:'Világos otthont keresünk.',moveIn:'Azonnal',financing:'Önerő',balcony:true,airConditioning:true,privateGarden:true};
  const data=prefillFromSearchClone({clonePrefill:original});
- for(const field of ['minPrice','maxPrice','minArea','maxArea','minRooms','maxRooms','conditions','buildings','atticPreference','minEnergyRating','description','moveIn','financing','balcony','airConditioning','privateGarden'])assert.deepEqual(data[field],original[field],field);
+ for(const field of ['minPrice','maxPrice','minArea','maxArea','minRooms','maxRooms','conditions','buildings','atticPreference','minEnergyRating','moveIn','financing','balcony','airConditioning','privateGarden'])assert.deepEqual(data[field],original[field],field);
+ assert.equal(Object.hasOwn(data,'description'),false,'The new search starts with its own description');
+ assert.equal(data.publicMaxPrice,null);assert.equal(data.hideMaxPrice,false);
  assert.deepEqual(data.floors,[0.5,8],'Legacy ninth-plus criteria clone into the current eighth-plus control');
  assert.deepEqual(data.heatingTypes,['Gázkazán / cirkó']);assert.deepEqual(data.locationIds,[city.id]);assert.match(data.title,/Debrecen/);
  const draft=createDraft('search',data,{origin,now:NOW});assert.equal(sameDraftOrigin(draft,'search',origin),true);
@@ -492,14 +494,23 @@ test('new privacy, certificate and attic fields plus incomplete other-floor choi
 
 
 test('private and public budgets persist in own drafts while public seeds and automatic names use only the public cap',()=>{
- const source={type:'Lakás',locationIds:['city:Debrecen'],locations:[getLocation('city:Debrecen')],maxPrice:80,publicMaxPrice:70,minArea:30};
+ const source={type:'Lakás',locationIds:['city:Debrecen'],locations:[getLocation('city:Debrecen')],maxPrice:80,publicMaxPrice:70,hideMaxPrice:true,minArea:30};
  const draft=createDraft('search',source,{now:NOW});
- assert.equal(draft.data.maxPrice,80);assert.equal(draft.data.publicMaxPrice,70);
+ assert.equal(draft.data.maxPrice,80);assert.equal(draft.data.publicMaxPrice,70);assert.equal(draft.data.hideMaxPrice,true);
  assert.match(suggestEntityTitle('search',source),/70 M Ft/);assert.doesNotMatch(suggestEntityTitle('search',source),/80 M Ft/);
  const seed=sanitizeTeaserPrefill('search',source);assert.equal(seed.maxPrice,70);assert.equal(Object.hasOwn(seed,'publicMaxPrice'),false);
- const copied=prefillFromSearchClone(source);assert.equal(copied.maxPrice,70);assert.equal(copied.publicMaxPrice,70);
+ const copied=prefillFromSearchClone(source);assert.equal(copied.maxPrice,70);assert.equal(copied.publicMaxPrice,null);assert.equal(copied.hideMaxPrice,false);
  const fromProperty=prefillFromTeaser('search',{prefill:{type:'Lakás',price:75,area:60,rooms:2,locations:[getLocation('city:Debrecen')]}});
- assert.equal(fromProperty.maxPrice,85);assert.equal(fromProperty.publicMaxPrice,85);
+ assert.equal(fromProperty.maxPrice,85);assert.equal(fromProperty.publicMaxPrice,null);assert.equal(fromProperty.hideMaxPrice,false);
+});
+
+test('editing a saved private-budget draft retains the hide switch without cloning it into new searches',()=>{
+ const storage=store(),source={locations:[city],locationIds:[city.id],type:'Lakás',maxPrice:80,publicMaxPrice:80,hideMaxPrice:true,description:'Saját megfogalmazás.'};
+ const original=createDraft('search',source,{now:NOW});saveDraft(original,storage);
+ const resumed=loadDraft(storage,{now:NOW});assert.equal(resumed.data.hideMaxPrice,true);assert.equal(resumed.data.publicMaxPrice,80);assert.equal(resumed.data.description,source.description);
+ const modified=updateDraft(resumed,{data:{...resumed.data,hideMaxPrice:false,publicMaxPrice:null}},{now:NOW});saveDraft(modified,storage);
+ const shown=loadDraft(storage,{now:NOW});assert.equal(shown.data.hideMaxPrice,false);assert.equal(shown.data.publicMaxPrice,null);assert.equal(shown.data.maxPrice,80);
+ const copy=prefillFromSearchClone(source);assert.equal(copy.maxPrice,80);assert.equal(copy.hideMaxPrice,false);assert.equal(copy.publicMaxPrice,null);assert.equal(Object.hasOwn(copy,'description'),false);
 });
 
 

@@ -141,7 +141,10 @@ async function verifyTeaserSeeds(browser,viewport){
   await page.goto(origin+'/',{waitUntil:'domcontentloaded'});await page.locator('.landing-property-card').waitFor();
   await interact(viewport,page.locator('.landing-property-card [data-action="onboarding-start"]'));await progress(page,0);assert.match(await page.locator('#location-chips').innerText(),/Vénkert/);assert.notEqual(await page.locator('#f-title').inputValue(),'A másik ember ingatlanhirdetése');
   await choosePropertyType(page,'Lakás',locator=>interact(viewport,locator));await progress(page,2);
-  for(const [name,value] of Object.entries({minPrice:'',maxPrice:'55',publicMaxPrice:'55',minArea:'50',maxArea:'',minRooms:'2.5',maxRooms:''}))assert.equal(await page.locator(`#f-${name}`).inputValue(),value,`Property teaser ${name}`);
+  for(const [name,value] of Object.entries({minPrice:'',maxPrice:'55',publicMaxPrice:'',minArea:'50',maxArea:'',minRooms:'2.5',maxRooms:''}))assert.equal(await page.locator(`#f-${name}`).inputValue(),value,`Property teaser ${name}`);
+  assert.equal(await page.locator('#f-hideMaxPrice').isChecked(),false,'A property-derived search starts with an openly displayed maximum');
+  assert.equal(await page.locator('#f-publicMaxPrice').isDisabled(),true);assert.equal(await page.locator('#public-max-price-field').isVisible(),false);
+  const searchDraft=await draft(page);assert.equal(searchDraft.data.publicMaxPrice,null);assert.equal(searchDraft.data.hideMaxPrice,false);assert.equal(Number(searchDraft.data.maxPrice),55);
   await assertNoSourcePrivacy(page);await interact(viewport,page.locator('[data-action="onboarding-abandon"]'));await page.locator('.landing-search-card').first().waitFor();
   await interact(viewport,page.locator('.landing-search-card [data-action="onboarding-start"]').first());await progress(page,0);assert.match(await page.locator('#location-chips').innerText(),/Debrecen/);assert.equal(await page.locator('#f-street').inputValue(),'');assert.equal(await page.locator('#f-houseNumber').inputValue(),'');
   await interact(viewport,page.locator('#editor-next'));await progress(page,0);assert.equal(await page.locator('#f-street').evaluate(element=>element.checkValidity()),false,'A teaser never supplies another property address');

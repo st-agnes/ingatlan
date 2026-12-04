@@ -16,7 +16,7 @@ public class TestDataSeedTests
     [Fact]
     public void EmbeddedCatalogBuildsTheEntireReadyDatasetWithRolesCreditsAndStableIds()
     {
-        Assert.Equal("20261204-test-fixtures-v14", TestDataSeed.CatalogVersion);
+        Assert.Equal("20261204-test-fixtures-v15", TestDataSeed.CatalogVersion);
         Assert.Equal(17, Plan.Users.Length);
         Assert.All(TestDataSeed.LoadCatalog().Users, definition => {
             Assert.False(string.IsNullOrWhiteSpace(definition.FirstName));
@@ -54,7 +54,20 @@ public class TestDataSeedTests
             .Concat(Plan.Decisions.Select(decision => decision.Id)).Concat(Plan.Matches.Select(match => match.Id))
             .Concat(Plan.Messages.Select(message => message.Id)).Concat(Plan.Notifications.Select(notification => notification.Id)).ToArray();
         Assert.Equal(ids.Length, ids.Distinct().Count());
-        Assert.All(Plan.Properties, property => Assert.Contains(Plan.Users, user => user.Id == property.OwnerId));
+        Assert.All(Plan.Properties, property => {
+            Assert.Contains(Plan.Users, user => user.Id == property.OwnerId);
+            Assert.Contains(property.Condition, PropertyAttributes.Conditions);
+            if (Rules.Normalize(property.Type) is "LAKAS" or "UZLETHELYISEG")
+            {
+                Assert.NotNull(property.Floor); Assert.NotNull(property.BuildingFloors);
+                Assert.True(PropertyAttributes.KnownFloor(property.Floor));
+                Assert.True(property.Floor <= PropertyAttributes.EffectiveTopFloor(property));
+            }
+            else if (Rules.Normalize(property.Type) is "HAZ" or "TELEK")
+            {
+                Assert.Null(property.Floor); Assert.Null(property.BuildingFloors);
+            }
+        });
         Assert.All(Plan.Searches, search => Assert.Contains(Plan.Users, user => user.Id == search.OwnerId));
     }
 
@@ -296,7 +309,7 @@ public class TestDataSeedTests
     [Fact]
     public void DeploymentHistoryKeysDistinguishRevisionsAndLocalCatalogVersions()
     {
-        Assert.Equal("local:20261204-test-fixtures-v14", TestDataSeed.RevisionKey(null, TestDataSeed.CatalogVersion));
+        Assert.Equal("local:20261204-test-fixtures-v15", TestDataSeed.RevisionKey(null, TestDataSeed.CatalogVersion));
         Assert.Equal("ci-fixtures-a", TestDataSeed.RevisionKey("ci-fixtures-a", TestDataSeed.CatalogVersion));
         Assert.NotEqual(TestDataSeed.RevisionKey("ci-fixtures-a", TestDataSeed.CatalogVersion), TestDataSeed.RevisionKey("ci-fixtures-b", TestDataSeed.CatalogVersion));
         Assert.NotEqual(TestDataSeed.RevisionKey(null, "catalog-v1"), TestDataSeed.RevisionKey(null, "catalog-v2"));

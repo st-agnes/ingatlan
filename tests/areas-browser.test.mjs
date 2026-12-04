@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {editorField,editorSave,editorStep,choosePropertyType,selectedLocationText,removeSelectedLocation,fillRoomBound} from './editor-browser-helpers.mjs';
+import {fillRequiredSellerAttributes,editorField,editorSave,editorStep,choosePropertyType,selectedLocationText,removeSelectedLocation,fillRoomBound} from './editor-browser-helpers.mjs';
 
 const modulePath=process.env.PLAYWRIGHT_MODULE;
 const playwrightUrl=modulePath?(modulePath.startsWith('file:')?modulePath:pathToFileURL(resolve(modulePath)).href):new URL('../.local/browser-tests/node_modules/playwright/index.mjs',import.meta.url).href;
@@ -75,7 +75,7 @@ async function verify(browser,viewport){
   await choose(page,interact,'city:Debrecen');assert.equal(await page.locator('#property-address-fields').isVisible(),true);await page.locator('#f-street').fill('Teszt utca');await page.locator('#f-houseNumber').fill('12/A');
   const propertyTitle=`Pontos településű ingatlan – ${viewport.name}`;await choosePropertyType(page,'Lakás',interact);
   await (await editorField(page,'#f-price')).fill('65');await (await editorField(page,'#f-area')).fill('62');await (await editorField(page,'#f-wholeRooms')).fill('3');await (await editorField(page,'#f-halfRooms')).fill('0');
-  await (await editorField(page,'#f-title')).fill(propertyTitle);await save(page,interact);
+  await fillRequiredSellerAttributes(page,interact);await (await editorField(page,'#f-title')).fill(propertyTitle);await save(page,interact);
   const property=(await readState(page)).properties.find(item=>item.title===propertyTitle);assert.ok(property);
   assert.equal(property.locationId,'city:Debrecen');
   assert.deepEqual(errors,[],'City-region selection must not emit frontend errors');

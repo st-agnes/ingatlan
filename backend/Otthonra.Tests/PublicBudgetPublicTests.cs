@@ -59,6 +59,7 @@ public class PublicBudgetPublicTests
         Assert.Equal(2, AssertOnlyPublicBudget(Json(teaser), 70_000_000m));
         var detail = PublicListings.Search(search, AccountTypes.Private, "Nagy Péter")!;
         Assert.Equal(3, AssertOnlyPublicBudget(Json(detail), 70_000_000m));
+        Assert.False(Json(detail).GetProperty("clonePrefill").TryGetProperty("description", out _));
         Assert.Equal(search.MinPrice, Json(detail).GetProperty("clonePrefill").GetProperty("minPrice").GetDecimal());
         Assert.Equal(search.MinArea, Json(detail).GetProperty("clonePrefill").GetProperty("minArea").GetDecimal());
         Assert.Equal(80_000_000m, search.MaxPrice);

@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createModel,isCompatible,STORAGE_KEY,demoLanding,demoPublicListing} from '../dist/model.js';
 import {locations, getLocation} from '../dist/locations.js';
-const exactAddress={street:'Fiktív teszt utca',houseNumber:'12',postalCode:'1234'};
+// Valid seller facts shared by unrelated write-flow fixtures; required-field tests override these explicitly.
+const exactAddress={condition:'Jó',floor:1,buildingFloors:12,street:'Fiktív teszt utca',houseNumber:'12',postalCode:'1234'};
 const store=()=>{const values=new Map();return{getItem:k=>values.get(k)||null,setItem:(k,v)=>values.set(k,v)}};
 const setup=()=>createModel(store(),()=>new Date('2026-10-31T12:00:00Z').toISOString());
 
@@ -161,7 +162,7 @@ test('house plot area survives save and reload and is cleared when changing to a
  const again=createModel(storage);assert.equal(again.getState().properties.find(property=>property.id===p.id).lotArea,750.5);
  assert.throws(()=>again.saveEntity('property',{...exactAddress,...p,lotArea:0},p.id),/telekméret/);
  assert.throws(()=>again.saveEntity('property',{...exactAddress,...p,lotArea:'hibás'},p.id),/telekméret/);
- const changed=again.saveEntity('property',{...exactAddress,...p,type:'Lakás'},p.id);assert.equal(changed.lotArea,null);
+ const changed=again.saveEntity('property',{...exactAddress,...p,type:'Lakás',floor:0,buildingFloors:3},p.id);assert.equal(changed.lotArea,null);
 });
 
 test('new optional property data and multiselect filters persist without turning unknown details into defaults',()=>{
@@ -172,9 +173,9 @@ test('new optional property data and multiselect filters persist without turning
  for(const field of ['condition','building','constructionAge','view','ceilingHeight','floor','heatingType','insulated','energyRating','airConditioning','solarPanels','parkingType'])assert.deepEqual(saved[field],p[field],field);
  assert.deepEqual(savedSearch.conditions,['Jó','Átlagos']);assert.deepEqual(savedSearch.floors,[0,8]);
  const blank=again.saveEntity('property',{...exactAddress,title:'Opcionális mezők nélkül',locationId:'city:Debrecen',type:'Lakás',price:40,area:50,rooms:2});
- assert.deepEqual([blank.condition,blank.building,blank.floor,blank.insulated,blank.airConditioning,blank.solarPanels],['','',null,null,null,null]);
- const cleared=again.saveEntity('property',{...exactAddress,...p,condition:'',building:'',constructionAge:'',view:'',ceilingHeight:'',floor:'',insulated:'',airConditioning:'',solarPanels:''},p.id);
- assert.deepEqual([cleared.floor,cleared.insulated,cleared.airConditioning,cleared.solarPanels],[null,null,null,null]);
+ assert.deepEqual([blank.condition,blank.building,blank.floor,blank.insulated,blank.airConditioning,blank.solarPanels],['Jó','',1,null,null,null]);
+ const cleared=again.saveEntity('property',{...exactAddress,...p,building:'',constructionAge:'',view:'',ceilingHeight:'',insulated:'',airConditioning:'',solarPanels:''},p.id);
+ assert.deepEqual([cleared.floor,cleared.insulated,cleared.airConditioning,cleared.solarPanels],[p.floor,null,null,null]);
 });
 
 test('new attributes constrain actual demo feeds, using OR within lists and rejecting missing seller data',()=>{
@@ -187,15 +188,17 @@ test('new attributes constrain actual demo feeds, using OR within lists and reje
  m.saveEntity('search',{...base,views:[],conditions:[],buildings:[],floors:[]},base.id);assert.equal(m.feed().length,all.length);
 });
 
-test('legacy custom condition and wall text survive reads and unrelated edits while new unknown labels fail',()=>{
+test('legacy custom facts remain readable but a save requires a canonical condition while unrelated wall text survives',()=>{
  const storage=store(),m=createModel(storage);m.buyDemoCredits(20);
  const raw=JSON.parse(storage.getItem(STORAGE_KEY)),own=raw.properties.find(item=>item.id==='own-p1');
  own.condition='Régi egyedi állapot';own.building='Régi egyedi falazat';
  storage.setItem(STORAGE_KEY,JSON.stringify(raw));
  const again=createModel(storage),before=again.getState(),existing=before.properties.find(item=>item.id===own.id);
  assert.equal(existing.condition,own.condition);assert.equal(existing.building,own.building);
- again.saveEntity('property',{...exactAddress,...existing,title:'Csak a név változott'},existing.id);
- assert.equal(again.getState().properties.find(item=>item.id===own.id).condition,own.condition);
+ assert.throws(()=>again.saveEntity('property',{...exactAddress,...existing,title:'Csak a név változott'},existing.id),/Érvénytelen/);
+ again.saveEntity('property',{...exactAddress,...existing,condition:'Jó',title:'Javított állapot'},existing.id);
+ assert.equal(again.getState().properties.find(item=>item.id===own.id).condition,'Jó');
+ assert.equal(again.getState().properties.find(item=>item.id===own.id).building,own.building);
  assert.equal(again.getState().credits,before.credits);assert.deepEqual(again.matches(),m.matches());
  assert.throws(()=>again.saveEntity('property',{...exactAddress,...existing,condition:'Más ismeretlen'},existing.id),/Érvénytelen/);
  assert.throws(()=>again.saveEntity('search',{title:'Hibás új szűrő',locationIds:['city:Budapest'],floors:[12]}),/Érvénytelen/);
@@ -1052,4 +1055,17 @@ test('demo feedback names come from canonical given names and never include the 
  storage.setItem(STORAGE_KEY,JSON.stringify(raw));
  const prompt=createModel(storage,()=>at).pendingFeedback();
  assert.equal(prompt.sellerFirstName,'Anna Mária');assert.equal(prompt.title,'Segíts Anna Máriának egy visszajelzéssel');assert.equal(JSON.stringify(prompt).includes('PRIVATE FAMILY NAME'),false);
+});
+
+
+test('demo seller saves reject missing required facts without changing stored profiles',()=>{
+ const storage=store(),model=createModel(storage),before=model.getState();
+ const base={...exactAddress,title:'Kötelező eladói adatok',locationId:'city:Debrecen',type:'Lakás',price:40,area:50,rooms:2};
+ for(const field of ['condition','floor','buildingFloors']){
+  for(const missing of [undefined,null,''])assert.throws(()=>model.saveEntity('property',{...base,[field]:missing}),/kötelező/);
+  assert.deepEqual(model.getState(),before);
+ }
+ const ground=model.saveEntity('property',{...base,floor:0,buildingFloors:0});assert.equal(ground.floor,0);assert.equal(ground.buildingFloors,0);
+ const house=model.saveEntity('property',{...base,type:'Ház',lotArea:300,floor:undefined,buildingFloors:undefined});assert.equal(house.floor,null);assert.equal(house.buildingFloors,null);
+ const plot=model.saveEntity('property',{...base,type:'Telek',floor:undefined,buildingFloors:undefined});assert.equal(plot.floor,null);assert.equal(plot.buildingFloors,null);
 });

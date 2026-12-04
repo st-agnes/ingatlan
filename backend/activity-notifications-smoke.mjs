@@ -91,7 +91,7 @@ for(const [name,phone]of [['Recipient Ági','+36 30 555 9011'],['Sender Péter',
 }
 const [recipient,sender,outsider]=owners;
 const criteria={locationIds:['city:Debrecen'],city:'Debrecen',type:'Lakás',minPrice:null,maxPrice:90000000,minArea:20,maxArea:null,minRooms:1,maxRooms:null,balcony:false,elevator:false};
-const listing={locationId:'city:Debrecen',city:'Debrecen',type:'Lakás',price:50000000,area:60,rooms:2,wholeRooms:2,halfRooms:0,balcony:false,elevator:false,images:[],street:'OTTHONRA TEST',houseNumber:'1',postalCode:null};
+const listing={condition:'Jó',floor:1,buildingFloors:3,hideStreet:true,hideHouseNumber:true,locationId:'city:Debrecen',city:'Debrecen',type:'Lakás',price:50000000,area:60,rooms:2,wholeRooms:2,halfRooms:0,balcony:false,elevator:false,images:[],street:'OTTHONRA TEST',houseNumber:'1',postalCode:null};
 const createSearch=(owner,title)=>api('/searches',{token:owner.token,method:'POST',body:{...criteria,title},status:201});
 const createProperty=(owner,title)=>api('/properties',{token:owner.token,method:'POST',body:{...listing,title},status:201});
 const searchA=await createSearch(recipient,'Éppen aktív keresés'),searchB=await createSearch(recipient,'Másik, nem aktív keresés'),searchC=await createSearch(recipient,'Később törölt keresés');

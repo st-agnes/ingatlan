@@ -67,7 +67,7 @@ async function optionalChoices(page,interact,kind){
  if(kind==='property'){
   for(const [name,value]of Object.entries({condition:'Jó',view:'Kertre néző',building:'Tégla',ceilingHeight:'3 m alatti'})){
    await setAttributeChoice(page,name,value,interact);const card=page.locator(`[data-attribute-name="${name}"][data-attribute-value="${value}"]`);assert.ok(await card.locator('svg').count());
-   await interact(card);assert.equal(await page.locator(`#f-${name}`).inputValue(),'','Clicking a selected optional card must clear the field');assert.equal(await card.getAttribute('aria-pressed'),'false');await verifyProgress(page,kind,3);await setAttributeChoice(page,name,value,interact);
+   await interact(card);assert.equal(await page.locator(`#f-${name}`).inputValue(),'','Clicking a selected illustrated card clears its value until it is chosen again');assert.equal(await card.getAttribute('aria-pressed'),'false');await verifyProgress(page,kind,3);await setAttributeChoice(page,name,value,interact);
   }
  }
  const valueBefore=kind==='property'?await page.locator('#f-building').inputValue():await page.locator('input[name="buildings"][value="Panel"]').isChecked();
@@ -181,7 +181,7 @@ async function createWizard(page,interact,kind,viewport){
 
 async function boundGeometry(page){
  return page.locator('#editor-step-2 .form-row').evaluateAll(rows=>rows.map(row=>[...row.querySelectorAll('.field')].map(field=>{
-  const input=field.querySelector('input:not([type="hidden"]),output,select,textarea'),label=field.querySelector('label');
+  const input=field.querySelector('input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]),output,select,textarea'),label=field.querySelector('label');
   if(!input||!label||input.id==='f-publicMaxPrice')return null;const box=input.getBoundingClientRect(),caption=label.getBoundingClientRect();
   return{id:input.id,left:box.left,right:box.right,top:box.top,bottom:box.bottom,labelHeight:caption.height};
  }).filter(Boolean)));

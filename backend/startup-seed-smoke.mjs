@@ -152,6 +152,15 @@ async function fresh(f){
   assert.equal(row.profile.firstName,user.firstName);assert.equal(row.profile.lastName,user.lastName);
   assert.equal(row.entities.properties.length,DEMO_FIXTURES.filter(item=>item.owner===user.key&&item.kind==='property').length);
   row.entities.properties.forEach(canonicalNeighborhoods);
+  for(const property of row.entities.properties){
+   assert.ok(['Felújítandó','Átlagos','Jó','Új/felújított'].includes(property.condition),'Every embedded seller fixture has its required canonical condition');
+   if(['Lakás','Üzlethelyiség'].includes(property.type)){
+    assert.ok(property.floor!==null&&Number.isFinite(property.floor),'A floor-bearing fixture has a known floor');
+    assert.ok(Number.isInteger(property.buildingFloors)&&property.buildingFloors>=0,'A floor-bearing fixture has a known building floor count');
+   }else if(['Ház','Telek'].includes(property.type)){
+    assert.equal(property.floor,null);assert.equal(property.buildingFloors,null,'House and land fixtures must not retain inapplicable apartment floor fields');
+   }
+  }
   assert.equal(row.entities.searchRequests.length,DEMO_FIXTURES.filter(item=>item.owner===user.key&&item.kind==='search').length);
   if(activity){assert.equal(row.entities.decisions.length,activity.decisions);assert.equal(row.matches.length,activity.matches);}else{assert.deepEqual(row.entities.decisions,[]);assert.deepEqual(row.matches,[]);}assert.deepEqual(row.entities.reportedOwnerIds,[]);
   assert.equal(row.ledger.length,activity?.ledger??(isSeller?2:1));assert.equal(row.ledger.reduce((sum,item)=>sum+item.amount,0),balance);

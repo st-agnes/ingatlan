@@ -9,8 +9,8 @@ public class PropertyAttributeTests
 {
     private static PropertyInput PropertyInput() => new(
         "Világos otthon", "Budapest", "XIII.", "Újlipótváros", null, "Kellemes otthon.",
-        "Lakás", 80_000_000m, 70m, 3m, null, null, null, false, false, [],
-        LocationId: "district:Budapest:13");
+        "Lakás", 80_000_000m, 70m, 3m, 2, "Jó", null, false, false, [],
+        LocationId: "district:Budapest:13", BuildingFloors: 5);
     private static SearchInput SearchInput() => new(
         "Otthont keresünk", "Budapest", null, "Világos lakást keresünk.", "Lakás",
         null, 100_000_000m, null, null, null, null, false, false, null, null,
@@ -27,13 +27,13 @@ public class PropertyAttributeTests
         item.EnumerateObject().Single(value => value.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Value;
 
     [Fact]
-    public void NoNewAttributeIsRequiredAndMissingSellerDetailsDoNotRestrictAnUnfilteredSearch()
+    public void RequiredSellerDetailsAndUnspecifiedOptionalDetailsDoNotRestrictAnUnfilteredSearch()
     {
         var (property, search) = Pair();
         Assert.True(Rules.Compatible(property, search));
-        Assert.Equal("", property.Condition); Assert.Equal("", property.Building);
+        Assert.Equal("Jó", property.Condition); Assert.Equal("", property.Building);
         Assert.Equal("", property.ConstructionAge); Assert.Equal("", property.View);
-        Assert.Equal("", property.CeilingHeight); Assert.Null(property.Floor);
+        Assert.Equal("", property.CeilingHeight); Assert.Equal(2m, property.Floor); Assert.Equal(5, property.BuildingFloors);
         Assert.Null(property.Insulated); Assert.Null(property.AirConditioning); Assert.Null(property.SolarPanels);
         Assert.Empty(Dto.Strings(search.ConditionsJson));
         Assert.Empty(Dto.Strings(search.BuildingsJson));
@@ -47,7 +47,7 @@ public class PropertyAttributeTests
         var (property, search) = Pair();
         Rules.Apply(property, PropertyInput() with {
             Condition = "Felújított", Building = "Panel", ConstructionAge = "31–40 év közötti",
-            View = "Kertre néző", CeilingHeight = "3 m alatti", Floor = 12
+            View = "Kertre néző", CeilingHeight = "3 m alatti", Floor = 12, BuildingFloors = 12
         });
         Rules.Apply(search, SearchInput() with {
             Conditions = ["Jó", "Új/felújított"], Buildings = ["Tégla", "Panel"],
@@ -71,6 +71,10 @@ public class PropertyAttributeTests
     public void EverySelectedAttributeRequiresKnownMatchingSellerData(string attribute)
     {
         var (property, search) = Pair();
+        // Matching still handles raw legacy/unknown data conservatively even
+        // though new apartment saves require these facts.
+        if (attribute == "condition") property.Condition = "";
+        if (attribute == "floor") property.Floor = null;
         var input = attribute switch
         {
             "condition" => SearchInput() with { Conditions = ["Jó"] },
@@ -135,18 +139,21 @@ public class PropertyAttributeTests
     }
 
     [Fact]
-    public void AnUnrecognizedLegacyValueCanBePreservedButCannotBeIntroducedOrMatchAnExplicitFilter()
+    public void UnknownLegacyConditionCannotBeResavedWhileOptionalLegacyBuildingCanBePreserved()
     {
         var (property, search) = Pair();
         property.Condition = "Korábbi egyéni állapot";
         property.Building = "Korábbi egyéni szerkezet";
-        Rules.Apply(property, PropertyInput() with { Condition = property.Condition, Building = property.Building });
+        Assert.Equal(400, Assert.Throws<ApiException>(() => Rules.Apply(property,
+            PropertyInput() with { Condition = property.Condition, Building = property.Building })).Status);
         Assert.Equal("Korábbi egyéni állapot", property.Condition);
         Assert.Equal("Korábbi egyéni szerkezet", property.Building);
         Assert.True(Rules.Compatible(property, search));
         Rules.Apply(search, SearchInput() with { Conditions = ["Jó"] });
         Assert.False(Rules.Compatible(property, search));
         Assert.Throws<ApiException>(() => Rules.Apply(new Property(), PropertyInput() with { Condition = property.Condition }));
+        Rules.Apply(property, PropertyInput() with { Building = property.Building });
+        Assert.Equal("Jó", property.Condition); Assert.Equal("Korábbi egyéni szerkezet", property.Building);
         Assert.Throws<ApiException>(() => Rules.Apply(property, PropertyInput() with { Building = "Másik ismeretlen" }));
     }
 

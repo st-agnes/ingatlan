@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {editorField,editorSave,editorStep,choosePropertyType,fillRoomBound,setAttributeChoice,setSellerFloor,setBuildingFloors,setEnergyRating,setHeatingRequirement,assertAddressPrivacyControls,assertNullableAmenities,assertSearchBudgetFields} from './editor-browser-helpers.mjs';
+import {fillRequiredSellerAttributes,editorField,editorSave,editorStep,choosePropertyType,fillRoomBound,setAttributeChoice,setSellerFloor,setBuildingFloors,setEnergyRating,setHeatingRequirement,assertAddressPrivacyControls,assertNullableAmenities,assertSearchBudgetFields} from './editor-browser-helpers.mjs';
 
 const modulePath=process.env.PLAYWRIGHT_MODULE;
 const playwrightUrl=modulePath?(modulePath.startsWith('file:')?modulePath:pathToFileURL(resolve(modulePath)).href):new URL('../.local/browser-tests/node_modules/playwright/index.mjs',import.meta.url).href;
@@ -47,12 +47,12 @@ async function verify(browser,viewport){
   for(const name of ['wholeRooms','halfRooms'])await verifyNumeric(await editorField(page,`#f-${name}`),{integer:true});
   await (await editorField(page,'#f-price')).fill('82.5');await (await editorField(page,'#f-area')).fill('64.5');await (await editorField(page,'#f-wholeRooms')).fill('0');await (await editorField(page,'#f-halfRooms')).fill('0');
   await interact(page.locator('#editor-next'));assert.equal(await page.locator('#editor-step-button-2').getAttribute('aria-current'),'step');assert.equal(await page.locator('#entity-form').count(),1);assert.equal((await state(page)).properties.some(value=>value.title===title),false,'zero rooms must not save or advance past room counts');
-  await (await editorField(page,'#f-wholeRooms')).fill('2');await (await editorField(page,'#f-halfRooms')).fill('3');await setSellerFloor(page,'-1',interact);await setAttributeChoice(page,'balcony','true',interact);await (await editorField(page,'#f-elevator')).check();
+  await (await editorField(page,'#f-wholeRooms')).fill('2');await (await editorField(page,'#f-halfRooms')).fill('3');await setSellerFloor(page,'-1',interact);await fillRequiredSellerAttributes(page,interact);await setAttributeChoice(page,'balcony','true',interact);await (await editorField(page,'#f-elevator')).check();
   await setBuildingFloors(page,'12',interact);await verifyNumeric(await editorField(page,'#f-buildingFloorsOther'),{integer:true});await setBuildingFloors(page,'4',interact);
   await assertNullableAmenities(page,interact);await setAttributeChoice(page,'balcony','true',interact);await setAttributeChoice(page,'privateGarden','true',interact);assert.equal(await page.locator('#f-sharedGarden').count(),0,'The retired shared-garden option must not be rendered');
   await setAttributeChoice(page,'heatingType','Nincs fűtés',interact);await setEnergyRating(page,'A',interact);
   for(const value of ['Garázs','Udvari beálló'])await (await editorField(page,`input[name="parkingTypes"][value="${value}"]`)).check();
-  await fitsModal(page);await (await editorField(page,'#f-title')).fill(title);await save(page,interact);
+  await fillRequiredSellerAttributes(page,interact);await fitsModal(page);await (await editorField(page,'#f-title')).fill(title);await save(page,interact);
   let property=(await state(page)).properties.find(value=>value.title===title);assert.ok(property);assert.equal(property.wholeRooms,2);assert.equal(property.halfRooms,3);assert.equal(property.rooms,3.5);assert.equal(property.floor,-1);assert.equal(property.buildingFloors,4);assert.equal(property.privateGarden,true);assert.equal(Object.hasOwn(property,'sharedGarden'),false);assert.equal(property.heatingType,'Nincs fűtés');assert.equal(Object.hasOwn(property,'secondaryHeatingType'),false);assert.equal(property.energyRating,'A');assert.equal(property.energyRatingScheme,'2023');assert.deepEqual([...property.parkingTypes].sort(),['Garázs','Udvari beálló'].sort());
   await page.evaluate(async id=>{const {STORAGE_KEY}=await import('/model.js'),raw=JSON.parse(localStorage.getItem(STORAGE_KEY));raw.properties.find(item=>item.id===id).secondaryHeatingType='Klíma';localStorage.setItem(STORAGE_KEY,JSON.stringify(raw));},property.id);
   await edit(page,interact,'property',property.id);assert.equal(await page.locator('#f-wholeRooms').inputValue(),'2');assert.equal(await page.locator('#f-halfRooms').inputValue(),'3');assert.equal(await page.locator('#f-heatingType').inputValue(),'Nincs fűtés');assert.equal(await page.locator('#f-secondaryHeatingType').count(),0);assert.equal(await page.locator('input[name="parkingTypes"][value="Garázs"]').isChecked(),true);

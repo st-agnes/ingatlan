@@ -110,7 +110,9 @@ if (databaseDeployment is null && builder.Configuration.GetValue<bool>("Database
     var db = scope.ServiceProvider.GetRequiredService<AppDb>();
     await db.Database.EnsureCreatedAsync();
     await MatchingGeography.EnsureSchemaAsync(db);
-    await SchemaUpgrade.ApplyAsync(db, discardUnlocatedProperties: deployment.IsTest && builder.Configuration.GetValue<bool>("Database:SeedTestFixtures"));
+    await SchemaUpgrade.ApplyAsync(db, discardUnlocatedProperties: deployment.IsTest && builder.Configuration.GetValue<bool>("Database:SeedTestFixtures"),
+        repairSyntheticPropertyAttributes: deployment.IsTest && builder.Configuration.GetValue<bool>("Database:SeedTestFixtures")
+            || development && builder.Configuration.GetValue<bool>("Database:SeedDemo"));
     await NeighborhoodData.InitializeAsync(db);
     await MatchingGeography.InitializeAsync(db);
     await StreetData.InitializeAsync(db);

@@ -1,4 +1,5 @@
 /** Public, fictional fixtures for the explicitly identified Google Cloud test site. */
+import {normalizeCondition} from '../../dist/attributes.js';
 export const DEMO_PASSWORD = 'OtthonraDemo2026!';
 
 const LEGACY_USERS = [
@@ -30,7 +31,7 @@ export const DEMO_PUBLIC_BUDGET_SCENARIO = Object.freeze({
 });
 const propertyDefaults = {
   neighborhood: '', address: '', description: fictional, type: 'Lakás', floor: 1,
-  condition: 'Jó állapotú', building: 'Tégla', balcony: false, elevator: false,
+  condition: 'Jó', building: 'Tégla', balcony: false, elevator: false,
   images: photos, archived: false, lotArea: null, hideStreet:true, hideHouseNumber:true
 };
 const searchDefaults = {
@@ -45,7 +46,7 @@ const LEGACY_FIXTURES = [
       ...propertyDefaults,
       title: 'Teszt · Napfényes otthon a Pozsonyi útnál', city: 'Budapest', district: 'XIII.',
       locationId: 'district:Budapest:13', neighborhood: 'Újlipótváros',
-      price: 79_900_000, area: 68, rooms: 3, floor: 3, condition: 'Felújított', balcony: true, elevator: true,
+      price: 79_900_000, area: 68, rooms: 3, floor: 3, condition: 'Új/felújított', balcony: true, elevator: true,
       description: fictional + 'Világos, háromszobás, erkélyes lakás egy liftes házban. A példa Anna budapesti keresésének megfelel.'
     }
   },
@@ -443,7 +444,20 @@ export function createDemoCatalog(batch = DEFAULT_BATCH) {
   // polygon membership; it never invokes Google to manufacture fixture data.
   let houseNumber = 0;
   for (const fixture of fixtures.filter(item => item.kind === 'property')) {
-    Object.assign(fixture.input, {street:'OTTHONRA TEST', houseNumber:String(++houseNumber), postalCode:null});
+    const input=fixture.input;
+    Object.assign(input, {street:'OTTHONRA TEST', houseNumber:String(++houseNumber), postalCode:null});
+    input.condition=normalizeCondition(input.condition,{strict:true});
+    if(!input.condition)throw new Error(`Missing condition in fictional property ${fixture.key}.`);
+    if(['Lakás','Üzlethelyiség'].includes(input.type)){
+      // All hosted fixtures use precise floors. Keep existing floors and add a
+      // plausible top floor; an attic is on the building's top level.
+      input.floor ??= 0;
+      input.buildingFloors=input.isAttic===true?Math.max(0,Math.ceil(input.floor)):
+        Math.max(0,Math.ceil(input.floor))+1+houseNumber%3;
+    }else{
+      input.floor=null; input.buildingFloors=null;
+      if(['Ház','Telek'].includes(input.type))input.isAttic=null;
+    }
   }
   const fixture = key => fixtures.find(item => item.key === key);
   // This pair deliberately matches the buyer's private budget while exceeding

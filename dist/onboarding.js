@@ -78,7 +78,7 @@ export function sameDraftOrigin(draft,entityKind,origin) {
 const textFields = {title:150, description:6000, type:40, city:120, district:20, locationId:200, address:500, neighborhood:180, street:180, houseNumber:32, postalCode:4, streetId:64, condition:80, building:80, constructionAge:80, view:80, ceilingHeight:80, heatingType:80, secondaryHeatingType:80, energyRating:20, energyRatingScheme:20, minEnergyRating:20, atticPreference:20, parkingType:200, moveIn:200, financing:300};
 const numericFields = ['price','area','rooms','wholeRooms','halfRooms','lotArea','floor','buildingFloors','minPrice','maxPrice','publicMaxPrice','minArea','maxArea','minRooms','maxRooms'];
 // sharedGarden is retained here only so old frozen creation payloads keep their receipt hash.
-const booleanFields = ['balcony','elevator','insulated','airConditioning','solarPanels','privateGarden','sharedGarden','floorIsUpperRange','excludeTopFloor','excludeGroundFloorAndBelow','hideStreet','hideHouseNumber','isAttic'];
+const booleanFields = ['balcony','elevator','insulated','airConditioning','solarPanels','privateGarden','sharedGarden','floorIsUpperRange','excludeTopFloor','excludeGroundFloorAndBelow','hideStreet','hideHouseNumber','hideMaxPrice','isAttic'];
 const listFields = ['locationIds','districts','conditions','buildings','constructionAges','views','floors','heatingTypes','parkingTypes','images'];
 /** Persist only editable form fields. Authentication and origin metadata never enter an entity payload. */
 export function sanitizeDraftData(value = {}, kind = 'search') {
@@ -283,7 +283,7 @@ export function prefillFromTeaser(targetKind,teaser,{locations}={}) {
     // Multiply by integer ratios before rounding: 50 * 1.1 is not exactly 55 in JS.
     const maxPrice=price!=null && price>0?Math.ceil(price*11/50)*5:null;
     const minArea=area!=null && area>0?Math.floor(area*9/50)*5:null;
-    Object.assign(data,{minPrice:null,maxPrice,publicMaxPrice:maxPrice,minArea:minArea>0?minArea:null,maxArea:null,minRooms:rooms,maxRooms:null});
+    Object.assign(data,{minPrice:null,maxPrice,publicMaxPrice:null,hideMaxPrice:false,minArea:minArea>0?minArea:null,maxArea:null,minRooms:rooms,maxRooms:null});
     for (const [field,plural,options,normalize] of [['condition','conditions',CONDITION_OPTIONS,normalizeCondition],['building','buildings',BUILDING_OPTIONS,normalizeBuilding],['constructionAge','constructionAges',CONSTRUCTION_AGE_OPTIONS],['view','views',VIEW_OPTIONS],['heatingType','heatingTypes',HEATING_OPTIONS,normalizeHeating]]) {
       const choice=knownChoice(source[field],options,normalize);data[plural]=choice?[choice]:[];
     }
@@ -314,14 +314,14 @@ export function prefillFromTeaser(targetKind,teaser,{locations}={}) {
   return sanitizeDraftData(data,targetKind);
 }
 
-/** Clone a public search's criteria without copying its identity or supplied title. */
+/** Clone public search criteria without identity, description or a hidden budget. */
 export function prefillFromSearchClone(teaser,{locations}={}) {
   const source=teaser?.clonePrefill&&typeof teaser.clonePrefill==='object'?teaser.clonePrefill:teaser?.prefill&&typeof teaser.prefill==='object'?teaser.prefill:teaser??{};
   const chosen=selectedLocations(source,locations);
   const data=sanitizeTeaserPrefill('search',{...source,locations:chosen});
   data.locationIds=chosen.map(location=>location.id);
-  data.publicMaxPrice=data.maxPrice;
-  for(const [field,limit]of [['description',6000],['moveIn',200],['financing',300]])if(typeof source[field]==='string')data[field]=text(source[field],limit);
+  data.publicMaxPrice=null;data.hideMaxPrice=false;
+  for(const [field,limit]of [['moveIn',200],['financing',300]])if(typeof source[field]==='string')data[field]=text(source[field],limit);
   data.title=suggestEntityTitle('search',data);
   return sanitizeDraftData(data,'search');
 }

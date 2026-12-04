@@ -22,12 +22,13 @@ const derivedNeighborhoodVersion='20261130-derived-neighborhood-names';
 const requestedAt=new Date(Date.now()-60000),timestamp=offset=>new Date(requestedAt.getTime()+offset).toISOString();
 const readUser='otthonra_init_readonly_ci',readPassword='ci-only-deployment-read-password';
 const children=new Set(),pause=milliseconds=>new Promise(done=>setTimeout(done,milliseconds));
-let readUserCreated=false;
+let readUserCreated=false,requiredPropertyWritesChecked=false;
 
-function query(sql,{admin=false}={}){
+function query(sql,{admin=false,captureErrors=false}={}){
  return execFileSync('docker',['exec','--env',`MYSQL_PWD=${admin?'ci-only-root-password':'ci-only-password'}`,container,
   'mysql',`--user=${admin?'root':'otthonra'}`,'--default-character-set=utf8mb4','--batch','--skip-column-names',
-  'otthonra_ci','--execute','SET SESSION group_concat_max_len=65536; '+sql],{encoding:'utf8',timeout:20000,maxBuffer:1024*1024}).trim();
+  'otthonra_ci','--execute','SET SESSION group_concat_max_len=65536; '+sql],{encoding:'utf8',timeout:20000,maxBuffer:1024*1024,
+   ...(captureErrors?{stdio:['ignore','pipe','pipe']}:{})}).trim();
 }
 function settings(id='ci-deployment-a',offset=0,extra={}){
  return {...process.env,ASPNETCORE_ENVIRONMENT:'Production',Deployment__Environment:'test',
@@ -133,7 +134,40 @@ function artifacts(){
   +"(SELECT CONCAT(Version,':',AreaCount,':',MemberCount,':',ImportedAt,':',PointsVersion) FROM __OtthonraMatchingGeography WHERE Id=1),"
   +"(SELECT GROUP_CONCAT(CONCAT(Version,':',AppliedAt) ORDER BY Version) FROM __OtthonraNotificationBackfills)");
 }
+function requiredPropertyStorage(){
+ assert.equal(query("SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND CONSTRAINT_TYPE='CHECK' AND CONSTRAINT_NAME IN ('CK_Properties_RequiredCondition','CK_Properties_FloorMetadata')"),'2','Fresh and upgraded SQL schemas must enforce the same mandatory seller attributes.');
+ assert.equal(query("SELECT COUNT(*) FROM Properties WHERE `Condition` IS NULL OR BINARY `Condition` NOT IN ('Felújítandó','Átlagos','Jó','Új/felújított') OR (Type IN ('Lakás','Üzlethelyiség') AND (Floor IS NULL OR BuildingFloors IS NULL)) OR (Type IN ('Ház','Telek') AND (Floor IS NOT NULL OR BuildingFloors IS NOT NULL))"),'0','Deployment initialization must leave every seller row valid for its property type.');
+ if(requiredPropertyWritesChecked)return;
+ const id=query("SELECT Id FROM Properties WHERE Type='Lakás' ORDER BY Id LIMIT 1");
+ assert.match(id,/^[a-f0-9-]{36}$/i,'The fixture must provide an apartment for actual SQL constraint checks.');
+ const snapshot=()=>query(`SELECT JSON_OBJECT('type',Type,'condition',\`Condition\`,'floor',Floor,'height',BuildingFloors,'upper',FloorIsUpperRange) FROM Properties WHERE Id='${id}'`);
+ const before=snapshot();
+ for(const [changes,constraint,label] of [
+  ["`Condition`=''",'CK_Properties_RequiredCondition','An unspecified seller condition'],
+  ["`Condition`='Felújított'",'CK_Properties_RequiredCondition','A noncanonical condition alias'],
+  ['Floor=NULL','CK_Properties_FloorMetadata','An apartment without its floor'],
+  ['BuildingFloors=NULL','CK_Properties_FloorMetadata','An apartment without the building floor count'],
+  ["Type='Üzlethelyiség',Floor=NULL",'CK_Properties_FloorMetadata','A commercial listing without its floor'],
+  ["Type='Ház',Floor=1,BuildingFloors=1,FloorIsUpperRange=FALSE",'CK_Properties_FloorMetadata','A house retaining inapplicable apartment floor fields']
+ ]){
+  let failure;
+  try{query(`START TRANSACTION; UPDATE Properties SET ${changes} WHERE Id='${id}'; ROLLBACK;`,{captureErrors:true});}
+  catch(error){failure=error;}
+  assert.ok(failure,`${label} must be rejected by MySQL itself.`);
+  const diagnostic=String(failure.stderr??'');
+  assert.ok(/\bERROR 3819\b/.test(diagnostic)&&diagnostic.includes(constraint),`${label} must fail specifically on the expected MySQL CHECK.`);
+  assert.equal(snapshot(),before,'A rejected SQL write must leave the fixture unchanged.');
+ }
+ // Both success and failure close an uncommitted connection or explicitly roll
+ // back. These probes cannot alter the prepared matching/activity scenarios.
+ for(const type of ['Ház','Telek']){
+  query(`START TRANSACTION; UPDATE Properties SET Type='${type}',Floor=NULL,BuildingFloors=NULL,FloorIsUpperRange=FALSE WHERE Id='${id}'; ROLLBACK;`);
+  assert.equal(snapshot(),before,'Valid inapplicable floor values must be accepted without changing the fixture.');
+ }
+ requiredPropertyWritesChecked=true;
+}
 function derivedNeighborhoodStorage(){
+ requiredPropertyStorage();
  assert.equal(query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND COLUMN_NAME='Neighborhood'"),'0','The completed initializer must remove duplicated neighborhood label storage.');
  assert.equal(query(`SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='${derivedNeighborhoodVersion}'`),'1','The repeatable drop must publish one schema receipt.');
  return query(`SELECT AppliedAt FROM __OtthonraSchemaVersions WHERE Version='${derivedNeighborhoodVersion}'`);
@@ -259,7 +293,7 @@ try{
  // Make an actual version-two creation receipt before reconstructing the old
  // scalar-label schema. The subsequent Production upgrade must retain it and
  // every existing point/relationship, without a TEST fixture reset hiding loss.
- const receiptInput={title:'Városrész séma teszt · kitalált cím',city:'Debrecen',district:'',locationId:'city:Debrecen',
+ const receiptInput={condition:'Jó',floor:1,buildingFloors:3,hideStreet:true,hideHouseNumber:true,title:'Városrész séma teszt · kitalált cím',city:'Debrecen',district:'',locationId:'city:Debrecen',
   type:'Lakás',price:50000000,area:65,rooms:3,street:'OTTHONRA TEST',houseNumber:'1',postalCode:null,
   balcony:false,elevator:false,images:[],creationRequestId:randomUUID()};
  let receiptProperty,receiptToken;

@@ -41,10 +41,10 @@ public sealed record DatabaseInitializationReceipt(string DeploymentId, string D
 /// <summary>One deployment-time writer; serving replicas only verify a few indexed receipt/metadata rows.</summary>
 public static class DatabaseDeployment
 {
-    public const string ProtocolVersion = "20261204-deployment-initialization-v4-structured-user-names";
+    public const string ProtocolVersion = "20261204-deployment-initialization-v5-required-property-attributes";
     public const string ReceiptTable = "__OtthonraDeploymentInitializations";
     // Packaging tests keep this tiny serving contract aligned with the embedded fixture header.
-    public const string ExpectedTestDataVersion = "20261204-test-fixtures-v14";
+    public const string ExpectedTestDataVersion = "20261204-test-fixtures-v15";
     private const int ReadTimeoutSeconds = 5;
 
     public static string ContractHashFor(string deploymentName, bool seedTestFixtures, bool seedDemo) =>
@@ -98,7 +98,8 @@ public static class DatabaseDeployment
             {
                 await db.Database.EnsureCreatedAsync(cancellationToken);
                 await MatchingGeography.EnsureSchemaAsync(db, cancellationToken);
-                await SchemaUpgrade.ApplyAsync(db, cancellationToken, discardUnlocatedProperties: settings.SeedTestFixtures);
+                await SchemaUpgrade.ApplyAsync(db, cancellationToken, discardUnlocatedProperties: settings.SeedTestFixtures,
+                    repairSyntheticPropertyAttributes: settings.SeedTestFixtures || settings.SeedDemo);
                 await NeighborhoodData.InitializeAsync(db, cancellationToken);
                 await MatchingGeography.InitializeAsync(db, cancellationToken);
                 await StreetData.InitializeAsync(db, cancellationToken);
@@ -207,7 +208,8 @@ public static class DatabaseDeployment
                     AND m.`SourceSha256`=r.`NeighborhoodVersion` AND a.`DatasetVersion`=r.`StreetVersion` AND a.`PolicyVersion`=@streetPolicy AND g.`Version`=r.`MatchingVersion` AND g.`PointsVersion`=r.`MatchingPointsVersion`
                     AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@schema)
                     AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@neighborhoodNamesSchema)
-                    AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@userNamesSchema)) AS `ArtifactsCurrent`
+                    AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@userNamesSchema)
+                    AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@requiredPropertySchema)) AS `ArtifactsCurrent`
             FROM `__OtthonraDeploymentInitializations` r
             LEFT JOIN `__OtthonraNeighborhoodDataset` n ON n.`Id`=1
             LEFT JOIN `__OtthonraNeighborhoodMembership` m ON m.`Id`=1
@@ -221,6 +223,7 @@ public static class DatabaseDeployment
         command.Parameters.AddWithValue("@schema", SchemaUpgrade.SingleSourceLocationsVersion);
         command.Parameters.AddWithValue("@neighborhoodNamesSchema", SchemaUpgrade.DerivedNeighborhoodNamesVersion);
         command.Parameters.AddWithValue("@userNamesSchema", SchemaUpgrade.UserNamesVersion);
+        command.Parameters.AddWithValue("@requiredPropertySchema", SchemaUpgrade.RequiredPropertyAttributesVersion);
         await using var reader = await command.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct)) throw new InvalidOperationException("The requested database deployment has not completed initialization.");
         var receipt = new DatabaseInitializationReceipt(reader.GetString(0), reader.GetString(1), reader.GetString(2),
