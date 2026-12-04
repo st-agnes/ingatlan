@@ -10,4 +10,5 @@ test('feedback choices are one-click categories with an explicit uncharged opt-o
 test('feedback request titles use safe Hungarian given names with the appropriate suffix',()=>{
  for(const [name,expected] of [['Anna','Annának'],['Eszter','Eszternek'],['Péter','Péternek'],['Bence','Bencének'],['Júlia','Júliának'],['Máté','Máténak'],['Zsófi','Zsófinak'],['Noémi','Noéminek'],['Kovács Anna','Annának']])assert.equal(feedbackTitle(name),`Segíts ${expected} egy visszajelzéssel`);
  for(const name of ['',null,'PRIVATE@EXAMPLE.HU','<script>','+36 30 123 4567'])assert.equal(feedbackTitle(name),'Segíts az eladónak egy visszajelzéssel');
+ assert.equal(feedbackTitle({firstName:'Anna Mária',lastName:'Titkosvezetéknév'}),'Segíts Anna Máriának egy visszajelzéssel');
 });

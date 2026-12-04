@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Reflection;
 using Otthonra.Api;
 using Xunit;
 
@@ -18,11 +19,37 @@ public sealed class PhoneRequirementTests
     }
 
     [Fact]
-    public void PhoneRetainsTheExistingLengthLimitAndTrimsOuterWhitespace()
+    public void PhoneNormalizesSupportedInputAndRetainsTheExistingLengthLimit()
     {
-        Assert.Equal("+36 30 555 0199", Rules.Phone("  +36 30 555 0199  "));
-        Assert.Equal(new string('1', 40), Rules.Phone(new string('1', 40)));
+        Assert.Equal("+36305550199", Rules.Phone("  +36 30 555 0199  "));
+        Assert.Equal("+36305550199", Rules.Phone("+36" + new string(' ', 27) + "30 5550199"));
         Assert.Equal(400, Assert.Throws<ApiException>(() => Rules.Phone(new string('1', 41))).Status);
+    }
+
+    public static IEnumerable<object?[]> SharedExamples()
+    {
+        using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Otthonra.Tests.HungarianPhoneCases.json")
+            ?? throw new InvalidOperationException("The shared Hungarian phone cases must be embedded.");
+        using var document = JsonDocument.Parse(stream);
+        foreach (var example in document.RootElement.EnumerateArray())
+            yield return [example.GetProperty("id").GetString(), example.GetProperty("input").GetString(), example.GetProperty("expected").GetString()];
+    }
+
+    [Theory]
+    [MemberData(nameof(SharedExamples))]
+    public void MobileValidationMatchesSharedClientAndApiExamples(string id, string? input, string? expected)
+    {
+        if (expected is not null)
+        {
+            Assert.Equal(expected, Rules.Phone(input));
+            Assert.Equal(expected, Rules.Phone(expected));
+        }
+        else
+        {
+            var error = Assert.Throws<ApiException>(() => Rules.Phone(input));
+            Assert.Equal(400, error.Status);
+            Assert.Contains("telefonszám", error.Message);
+        }
     }
 
     [Fact]

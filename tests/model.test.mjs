@@ -987,8 +987,8 @@ test('demo profile updates require a phone while legacy phone-less profiles rema
  const model=createModel(storage);assert.equal(model.getState().user.phone,'');
  for(const phone of ['', ' \t '])assert.throws(()=>model.updateProfile({phone}),/telefonszám/);
  assert.equal(model.getState().user.name,initial.user.name);assert.equal(model.getState().user.phone,'');
- const saved=model.updateProfile({phone:' +36 30 555 0199 '});assert.equal(saved.phone,'+36 30 555 0199');
- assert.equal(createModel(storage).getState().user.phone,'+36 30 555 0199');
+ const saved=model.updateProfile({phone:' +36 30 555 0199 '});assert.equal(saved.phone,'+36305550199');
+ assert.equal(createModel(storage).getState().user.phone,'+36305550199');
 });
 
 test('demo listing connections belong to the viewed reciprocal pair independently of active selection',()=>{
@@ -1014,4 +1014,42 @@ test('active-only matches scope leaves account-wide conversations available afte
  m.activate('property','own-p1');assert.deepEqual(m.matches({activeOnly:true}),[]);assert.deepEqual(m.matches().map(row=>row.id),all.map(row=>row.id));
  const original=all[0].messages.length;m.sendMessage(all[0].id,'A profilváltás után is elérem ezt a beszélgetést.');
  assert.equal(m.matches().find(row=>row.id===all[0].id).messages.length,original+1);
+});
+
+
+test('demo personal names have one canonical stored representation and allow clearing the optional family name',()=>{
+ const storage=store(),model=createModel(storage),before=model.reset(),raw=JSON.parse(storage.getItem(STORAGE_KEY));
+ assert.ok(raw.users.every(user=>typeof user.firstName==='string'&&typeof user.lastName==='string'&&!Object.hasOwn(user,'name')));
+ const saved=model.updateProfile({firstName:'Anna Mária',lastName:'',email:before.user.email,phone:'06 30 555 0199'});
+ assert.equal(saved.firstName,'Anna Mária');assert.equal(saved.lastName,'');assert.equal(saved.name,'Anna Mária');assert.equal(saved.phone,'+36305550199');
+ const stored=JSON.parse(storage.getItem(STORAGE_KEY)),person=stored.users.find(user=>user.id===stored.userId);
+ assert.equal(Object.hasOwn(person,'name'),false);assert.equal(Object.hasOwn(person,'displayName'),false);
+ assert.deepEqual(stored.decisions,raw.decisions);assert.deepEqual(stored.matches,raw.matches);assert.equal(stored.credits,raw.credits);
+ const reloaded=createModel(storage).getState().user;
+ assert.equal(reloaded.firstName,'Anna Mária');assert.equal(reloaded.lastName,'');assert.equal(reloaded.name,'Anna Mária');
+ assert.throws(()=>model.updateProfile({firstName:'',lastName:'Nagy'}),/keresztnév/);
+});
+
+test('demo upgrades legacy full names without losing identity and public cards expose only the declared given name',()=>{
+ const storage=store(),original=createModel(storage).reset(),raw=JSON.parse(storage.getItem(STORAGE_KEY));
+ const mine=raw.users.find(user=>user.id===raw.userId);delete mine.firstName;delete mine.lastName;mine.name='Nagy Anna';
+ const other=raw.users.find(user=>user.id==='u1');other.firstName='Péter Pál';other.lastName='PRIVATE FAMILY NAME';
+ storage.setItem(STORAGE_KEY,JSON.stringify(raw));
+ const model=createModel(storage),current=model.getState();
+ assert.equal(current.user.id,original.user.id);assert.equal(current.user.firstName,'Anna');assert.equal(current.user.lastName,'Nagy');assert.equal(current.user.name,'Nagy Anna');
+ assert.equal(current.credits,original.credits);assert.deepEqual(current.active,original.active);
+ const card=model.feed().find(item=>item.id==='p1');assert.equal(card.ownerFirstName,'Péter Pál');assert.equal(JSON.stringify(card).includes('PRIVATE FAMILY NAME'),false);
+ model.updateProfile({firstName:'Anna',lastName:'Nagy'});
+ assert.equal(JSON.parse(storage.getItem(STORAGE_KEY)).users.some(user=>Object.hasOwn(user,'name')),false);
+});
+
+
+test('demo feedback names come from canonical given names and never include the seller family name',()=>{
+ const at='2026-11-19T10:00:00.000Z',storage=store();createModel(storage,()=>at).reset();
+ const raw=JSON.parse(storage.getItem(STORAGE_KEY)),seller=raw.users.find(user=>user.id==='u1');seller.firstName='Anna Mária';seller.lastName='PRIVATE FAMILY NAME';
+ raw.feedbackPackages=[{id:'name-package',ownerId:'u1',propertyId:'p1',size:10,receivedCount:0,createdAt:at,expiresAt:'2026-12-03T10:00:00.000Z',refundedAt:null}];
+ raw.feedbackInvitations=[{id:'name-invitation',packageId:'name-package',propertyId:'p1',buyerId:'me',createdAt:at,expiresAt:'2026-11-19T10:15:00.000Z',answeredAt:null,reason:null}];
+ storage.setItem(STORAGE_KEY,JSON.stringify(raw));
+ const prompt=createModel(storage,()=>at).pendingFeedback();
+ assert.equal(prompt.sellerFirstName,'Anna Mária');assert.equal(prompt.title,'Segíts Anna Máriának egy visszajelzéssel');assert.equal(JSON.stringify(prompt).includes('PRIVATE FAMILY NAME'),false);
 });

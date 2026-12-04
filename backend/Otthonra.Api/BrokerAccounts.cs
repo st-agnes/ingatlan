@@ -81,7 +81,7 @@ public static class IncomingLikes
             select new IncomingLikeRow {
                 Decision = decision, Property = property, Search = search,
                 PropertyOwnerType = propertyOwner.AccountType, SearchOwnerType = searchOwner.AccountType,
-                PropertyOwnerName = propertyOwner.Name, SearchOwnerName = searchOwner.Name
+                PropertyOwnerFirstName = propertyOwner.FirstName, SearchOwnerFirstName = searchOwner.FirstName
             };
     }
 
@@ -101,8 +101,8 @@ public sealed class IncomingLikeRow
     public required SearchRequest Search { get; init; }
     public required string PropertyOwnerType { get; init; }
     public required string SearchOwnerType { get; init; }
-    public required string PropertyOwnerName { get; init; }
-    public required string SearchOwnerName { get; init; }
+    public required string PropertyOwnerFirstName { get; init; }
+    public required string SearchOwnerFirstName { get; init; }
 }
 
 public record ReportReceipt(Guid Id, bool Reported, Guid ReportedOwnerId, bool AlreadyReported,

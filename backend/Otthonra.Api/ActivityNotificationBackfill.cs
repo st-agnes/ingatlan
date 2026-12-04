@@ -39,7 +39,7 @@ public static class ActivityNotificationBackfill
             }
             await Pairs<Decision>("Decisions", "`Liked`=TRUE", d => d.PropertyId, d => d.SearchRequestId, (d, p, s, users) =>
                 p.OwnerId != s.OwnerId && (d.ActorKind == "property" && d.ActorUserId == p.OwnerId || d.ActorKind == "search" && d.ActorUserId == s.OwnerId)
-                    ? new[] { ActivityNotifications.IncomingLike(d, p, s, users.GetValueOrDefault(d.ActorUserId)?.Name ?? "") } : []);
+                    ? new[] { ActivityNotifications.IncomingLike(d, p, s, actorGivenName: users.GetValueOrDefault(d.ActorUserId)?.FirstName ?? "") } : []);
             await Pairs<Match>("Matches", "TRUE", m => m.PropertyId, m => m.SearchRequestId,
                 (m, p, s, _) => ActivityNotifications.MatchCreated(m, p, s));
             await Pages<Message>(db, "Messages", "TRUE", async rows => {

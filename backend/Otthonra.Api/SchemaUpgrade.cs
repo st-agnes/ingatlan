@@ -34,6 +34,7 @@ public static class SchemaUpgrade
     public const string CanonicalLocationKeysVersion = "20261126-binary-canonical-location-keys";
     public const string SingleSourceLocationsVersion = "20261129-single-source-location-storage";
     public const string DerivedNeighborhoodNamesVersion = "20261130-derived-neighborhood-names";
+    public const string UserNamesVersion = "20261204-structured-user-names";
     public const string DisposableResetPendingVersion = "20261129-location-reseed-pending";
     private static readonly (string Table, string Column, string Definition)[] Additions =
     [
@@ -58,6 +59,8 @@ public static class SchemaUpgrade
         ("Properties", "HalfRooms", "int NULL"),
         ("Properties", "ParkingTypesJson", "longtext NULL"),
         ("SearchRequests", "HeatingTypesJson", "longtext NULL"),
+        ("Users", "FirstName", "varchar(100) NOT NULL DEFAULT ''"),
+        ("Users", "LastName", "varchar(100) NOT NULL DEFAULT ''"),
         ("Users", "AccountType", "varchar(20) NOT NULL DEFAULT 'private'"),
         ("Decisions", "RefundedAt", "datetime(6) NULL"),
         ("CreditEntries", "RefundedDecisionId", "char(36) COLLATE ascii_general_ci NULL"),
@@ -117,6 +120,7 @@ public static class SchemaUpgrade
                 if (!exists)
                     await Execute(connection, $"ALTER TABLE `{addition.Table}` ADD COLUMN `{addition.Column}` {addition.Definition}", cancellationToken);
             }
+            await UpgradeUserNames(connection, cancellationToken);
             // Must precede any EF backfill: the current model reads Position
             // directly and no longer maps the two legacy scalar columns.
             await UpgradePropertyPositions(db, connection, discardUnlocatedProperties, cancellationToken);
@@ -353,6 +357,42 @@ public static class SchemaUpgrade
             }
             finally { if (openedHere) await db.Database.CloseConnectionAsync(); }
         }
+    }
+
+    private static async Task UpgradeUserNames(DbConnection connection, CancellationToken cancellationToken)
+    {
+        if (await HasColumn(connection, "Users", "Name", cancellationToken))
+        {
+            // Locked deployment-only pages preserve every account and resume after
+            // interrupted updates. Existing structured values are authoritative.
+            string? after = null;
+            while (true)
+            {
+                var rows = new List<(string Id, string Name)>();
+                await using (var command = connection.CreateCommand())
+                {
+                    command.CommandText = "SELECT `Id`,`Name` FROM `Users` WHERE `FirstName`='' AND (@after IS NULL OR `Id`>@after) ORDER BY `Id` LIMIT 500";
+                    var parameter = command.CreateParameter(); parameter.ParameterName = "@after"; parameter.Value = (object?)after ?? DBNull.Value; command.Parameters.Add(parameter);
+                    await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+                    while (await reader.ReadAsync(cancellationToken)) rows.Add((reader.GetString(0), reader.GetString(1)));
+                }
+                if (rows.Count == 0) break;
+                foreach (var row in rows)
+                {
+                    var names = UserNames.SplitLegacy(row.Name);
+                    if (names.FirstName.Length == 0 || names.FirstName.Length > 100 || names.LastName.Length > 100)
+                        throw new InvalidOperationException("An existing account name cannot be migrated into structured name fields.");
+                    await Execute(connection, "UPDATE `Users` SET `FirstName`=@first,`LastName`=@last WHERE `Id`=@id AND `FirstName`=''", cancellationToken,
+                        ("first", names.FirstName), ("last", names.LastName), ("id", row.Id));
+                }
+                after = rows[^1].Id;
+            }
+            // DDL commits independently. A retry sees the populated parts and
+            // safely finishes the drop before recording the version below.
+            await Execute(connection, "ALTER TABLE `Users` DROP COLUMN `Name`", cancellationToken);
+        }
+        await Execute(connection, "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`,`AppliedAt`) VALUES (@version,UTC_TIMESTAMP(6))",
+            cancellationToken, ("version", UserNamesVersion));
     }
 
     private static async Task<bool> HasColumn(DbConnection connection, string table, string column, CancellationToken cancellationToken) =>

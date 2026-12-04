@@ -1,4 +1,5 @@
-import {publicFirstName,publicTitle} from './public-profile.js';
+import {publicTitle} from './public-profile.js';
+import {publicUserFirstName} from './user-names.js';
 import {normalizeAccountType} from './accounts.js';
 import {FLOOR_OPTIONS,roomLabel} from './attributes.js';
 import {interestIconMarkup,decisionDockMarkup,INTEREST_SENT_MESSAGE} from './interest.js';
@@ -25,7 +26,7 @@ export function accountTypeIconMarkup(item){
  return `<span class="advertiser-info account-type-tag"><button type="button" class="account-type-icon account-badge ${agent?'agent-badge':'private-badge'}" data-action="account-type-info" data-account-help aria-label="${label}" title="${label}" aria-expanded="false">${symbol(agent?'agent':'person')}</button><span class="advertiser-tooltip" popover="manual" hidden data-account-help-panel role="tooltip">${label}</span></span>`;
 }
 export function publicAuthorMarkup(item,{className='',id='',contactAvailable=false}={}){
- const name=publicFirstName(item?.ownerFirstName);
+ const name=publicUserFirstName({firstName:item?.ownerFirstName});
  const label=name||'Hirdető';
  const author=contactAvailable?`<button type="button" class="owner-first-name public-author-name" data-action="public-listing-contact-info" aria-label="${esc(label)} elérhetőségei és beszélgetés">${esc(label)}${symbol('arrow')}</button>`:`<span class="owner-first-name">${esc(label)}</span>`;
  return `<span${id?` id="${esc(id)}"`:''} class="public-listing-author ${esc(className)}">${accountTypeIconMarkup(item)}${author}</span>`;

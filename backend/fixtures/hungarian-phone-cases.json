@@ -1,0 +1,267 @@
+[
+  {
+    "id": "international-mobile",
+    "input": "+36 30 555 0199",
+    "expected": "+36305550199"
+  },
+  {
+    "id": "international-compact",
+    "input": "+36305550199",
+    "expected": "+36305550199"
+  },
+  {
+    "id": "international-dial-prefix",
+    "input": "0036 30 555 0199",
+    "expected": "+36305550199"
+  },
+  {
+    "id": "domestic-prefix",
+    "input": "06 30 555 0199",
+    "expected": "+36305550199"
+  },
+  {
+    "id": "national-mobile",
+    "input": "30 555 0199",
+    "expected": "+36305550199"
+  },
+  {
+    "id": "parenthesized-network",
+    "input": "+36 (30) 555-0199",
+    "expected": "+36305550199"
+  },
+  {
+    "id": "parenthesized-domestic",
+    "input": "(06 30) 555 0199",
+    "expected": "+36305550199"
+  },
+  {
+    "id": "outer-whitespace",
+    "input": " \t+36 30 555 0199\r\n ",
+    "expected": "+36305550199"
+  },
+  {
+    "id": "nonbreaking-spaces",
+    "input": "+36 30 555 0199",
+    "expected": "+36305550199"
+  },
+  {
+    "id": "narrow-spaces",
+    "input": "+36 30 555 0199",
+    "expected": "+36305550199"
+  },
+  {
+    "id": "network-20",
+    "input": "06-20-555-0199",
+    "expected": "+36205550199"
+  },
+  {
+    "id": "network-31",
+    "input": "+36 31 555 0199",
+    "expected": "+36315550199"
+  },
+  {
+    "id": "network-50",
+    "input": "0036 (50) 155 0199",
+    "expected": "+36501550199"
+  },
+  {
+    "id": "network-70",
+    "input": "70 555 0199",
+    "expected": "+36705550199"
+  },
+  {
+    "id": "missing",
+    "input": null,
+    "expected": null
+  },
+  {
+    "id": "empty",
+    "input": "",
+    "expected": null
+  },
+  {
+    "id": "whitespace",
+    "input": " \t\r\n ",
+    "expected": null
+  },
+  {
+    "id": "non-phone",
+    "input": "telefonszám",
+    "expected": null
+  },
+  {
+    "id": "foreign-country",
+    "input": "+44 20 7946 0958",
+    "expected": null
+  },
+  {
+    "id": "foreign-neighbor",
+    "input": "+43 660 1234567",
+    "expected": null
+  },
+  {
+    "id": "foreign-domestic-length",
+    "input": "0049 30 5550199",
+    "expected": null
+  },
+  {
+    "id": "budapest-landline",
+    "input": "+36 1 555 0199",
+    "expected": null
+  },
+  {
+    "id": "regional-landline",
+    "input": "06 52 555 199",
+    "expected": null
+  },
+  {
+    "id": "nomadic",
+    "input": "+36 21 555 0199",
+    "expected": null
+  },
+  {
+    "id": "reserved-network",
+    "input": "+36 60 555 0199",
+    "expected": null
+  },
+  {
+    "id": "unknown-network",
+    "input": "+36 99 555 0199",
+    "expected": null
+  },
+  {
+    "id": "premium-rate",
+    "input": "06 90 555 199",
+    "expected": null
+  },
+  {
+    "id": "freephone",
+    "input": "06 80 555 199",
+    "expected": null
+  },
+  {
+    "id": "machine-number",
+    "input": "+36 71 1234567890",
+    "expected": null
+  },
+  {
+    "id": "missing-subscriber-digit",
+    "input": "+36 30 555 019",
+    "expected": null
+  },
+  {
+    "id": "extra-subscriber-digit",
+    "input": "+36 30 555 01999",
+    "expected": null
+  },
+  {
+    "id": "country-code-without-prefix",
+    "input": "36305550199",
+    "expected": null
+  },
+  {
+    "id": "double-country",
+    "input": "+36 36 30 555 0199",
+    "expected": null
+  },
+  {
+    "id": "country-and-trunk-prefix",
+    "input": "+36 06 30 555 0199",
+    "expected": null
+  },
+  {
+    "id": "extension",
+    "input": "+36 30 555 0199 x123",
+    "expected": null
+  },
+  {
+    "id": "unicode-digits",
+    "input": "+36 30 ５５５ ０１９９",
+    "expected": null
+  },
+  {
+    "id": "unexpected-period",
+    "input": "+36 30 555.0199",
+    "expected": null
+  },
+  {
+    "id": "slash",
+    "input": "+36 30/5550199",
+    "expected": null
+  },
+  {
+    "id": "semicolon",
+    "input": "+36 30 5550199;123",
+    "expected": null
+  },
+  {
+    "id": "internal-newline",
+    "input": "+36 30\n5550199",
+    "expected": null
+  },
+  {
+    "id": "internal-tab",
+    "input": "+36 30\t5550199",
+    "expected": null
+  },
+  {
+    "id": "unexpected-unicode-prefix",
+    "input": "﻿+36 30 5550199",
+    "expected": null
+  },
+  {
+    "id": "double-plus",
+    "input": "++36 30 555 0199",
+    "expected": null
+  },
+  {
+    "id": "embedded-plus",
+    "input": "+36 30 +5550199",
+    "expected": null
+  },
+  {
+    "id": "missing-open-parenthesis",
+    "input": "+36 30) 5550199",
+    "expected": null
+  },
+  {
+    "id": "missing-close-parenthesis",
+    "input": "+36 (30 5550199",
+    "expected": null
+  },
+  {
+    "id": "nested-parentheses",
+    "input": "+36 ((30)) 5550199",
+    "expected": null
+  },
+  {
+    "id": "empty-parentheses",
+    "input": "+36 () 30 5550199",
+    "expected": null
+  },
+  {
+    "id": "leading-dash",
+    "input": "-+36 30 5550199",
+    "expected": null
+  },
+  {
+    "id": "trailing-dash",
+    "input": "+36 30 5550199-",
+    "expected": null
+  },
+  {
+    "id": "double-dash",
+    "input": "+36 30--5550199",
+    "expected": null
+  },
+  {
+    "id": "separated-double-dash",
+    "input": "+36 30- -5550199",
+    "expected": null
+  },
+  {
+    "id": "overlong",
+    "input": "+36                            30 555 0199",
+    "expected": null
+  }
+]

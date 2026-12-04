@@ -1,10 +1,11 @@
 {
-  "version": "20261130-test-fixtures-v13",
+  "version": "20261204-test-fixtures-v14",
   "password": "OtthonraDemo2026!",
   "users": [
     {
       "key": "anna",
-      "name": "Kovács Anna",
+      "lastName": "Kovács",
+      "firstName": "Anna",
       "email": "anna@otthonra.local",
       "phone": "+36 30 555 0101",
       "active": {
@@ -15,7 +16,8 @@
     },
     {
       "key": "peter",
-      "name": "Nagy Péter",
+      "lastName": "Nagy",
+      "firstName": "Péter",
       "email": "peter@otthonra.local",
       "phone": "+36 30 555 0102",
       "active": {
@@ -26,7 +28,8 @@
     },
     {
       "key": "eszter",
-      "name": "Szabó Eszter",
+      "lastName": "Szabó",
+      "firstName": "Eszter",
       "email": "eszter@otthonra.local",
       "phone": "+36 30 555 0103",
       "active": {
@@ -37,7 +40,8 @@
     },
     {
       "key": "daniel-kozvetito",
-      "name": "Varga Dániel",
+      "lastName": "Varga",
+      "firstName": "Dániel",
       "email": "daniel.kozvetito@otthonra.local",
       "phone": "+36 30 555 0111",
       "accountType": "agent",
@@ -48,7 +52,8 @@
     },
     {
       "key": "kata-kozvetito",
-      "name": "Kiss Kata",
+      "lastName": "Kiss",
+      "firstName": "Kata",
       "email": "kata.kozvetito@otthonra.local",
       "phone": "+36 30 555 0112",
       "accountType": "agent",
@@ -59,7 +64,8 @@
     },
     {
       "key": "gabor-kozvetito",
-      "name": "Farkas Gábor",
+      "lastName": "Farkas",
+      "firstName": "Gábor",
       "email": "gabor.kozvetito@otthonra.local",
       "phone": "+36 30 555 0113",
       "accountType": "agent",
@@ -70,7 +76,8 @@
     },
     {
       "key": "reka",
-      "name": "Tóth Réka",
+      "lastName": "Tóth",
+      "firstName": "Réka",
       "email": "reka@otthonra.local",
       "phone": "+36 30 555 0114",
       "accountType": "private",
@@ -81,7 +88,8 @@
     },
     {
       "key": "bence",
-      "name": "Németh Bence",
+      "lastName": "Németh",
+      "firstName": "Bence",
       "email": "bence@otthonra.local",
       "phone": "+36 30 555 0115",
       "accountType": "private",
@@ -92,7 +100,8 @@
     },
     {
       "key": "julia",
-      "name": "Molnár Júlia",
+      "lastName": "Molnár",
+      "firstName": "Júlia",
       "email": "julia@otthonra.local",
       "phone": "+36 30 555 0116",
       "accountType": "private",
@@ -103,7 +112,8 @@
     },
     {
       "key": "marton",
-      "name": "Varga Márton",
+      "lastName": "Varga",
+      "firstName": "Márton",
       "email": "marton@otthonra.local",
       "phone": "+36 30 555 0117",
       "accountType": "private",
@@ -114,7 +124,8 @@
     },
     {
       "key": "lilla",
-      "name": "Szabó Lilla",
+      "lastName": "Szabó",
+      "firstName": "Lilla",
       "email": "lilla@otthonra.local",
       "phone": "+36 30 555 0118",
       "accountType": "private",
@@ -125,7 +136,8 @@
     },
     {
       "key": "balazs",
-      "name": "Kiss Balázs",
+      "lastName": "Kiss",
+      "firstName": "Balázs",
       "email": "balazs@otthonra.local",
       "phone": "+36 30 555 0119",
       "accountType": "private",
@@ -136,7 +148,8 @@
     },
     {
       "key": "feedbackseller",
-      "name": "Teszt Péter",
+      "lastName": "Teszt",
+      "firstName": "Péter",
       "email": "visszajelzes-elado@otthonra.local",
       "phone": "+36 30 555 0201",
       "accountType": "private",
@@ -147,7 +160,8 @@
     },
     {
       "key": "feedbackbuyer",
-      "name": "Teszt Anna",
+      "lastName": "Teszt",
+      "firstName": "Anna",
       "email": "visszajelzes-kereso@otthonra.local",
       "phone": "+36 30 555 0202",
       "accountType": "private",
@@ -158,7 +172,8 @@
     },
     {
       "key": "activitybuyer",
-      "name": "Teszt Dóra",
+      "lastName": "Teszt",
+      "firstName": "Dóra",
       "email": "aktivitas-kereso@otthonra.local",
       "phone": "+36 30 555 0310",
       "accountType": "private",
@@ -170,7 +185,8 @@
     },
     {
       "key": "activityseller",
-      "name": "Teszt Áron",
+      "lastName": "Teszt",
+      "firstName": "Áron",
       "email": "aktivitas-elado@otthonra.local",
       "phone": "+36 30 555 0320",
       "accountType": "private",
@@ -182,7 +198,8 @@
     },
     {
       "key": "activityagent",
-      "name": "Teszt Nóra",
+      "lastName": "Teszt",
+      "firstName": "Nóra",
       "email": "aktivitas-ingatlanos@otthonra.local",
       "phone": "+36 30 555 0330",
       "accountType": "agent",

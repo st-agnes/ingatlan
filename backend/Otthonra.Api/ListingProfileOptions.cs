@@ -37,13 +37,13 @@ public static class ListingProfileOptions
             {
                 targetProperty = await db.Properties.AsNoTracking().SingleOrDefaultAsync(row => row.PublicListingKey == key && !row.Archived, cancellationToken);
                 targetOwner = targetProperty is null ? null : await db.Users.AsNoTracking().SingleOrDefaultAsync(row => row.Id == targetProperty.OwnerId, cancellationToken);
-                if (targetProperty is null || targetOwner is null || PublicListings.Property(targetProperty, targetOwner.AccountType, targetOwner.Name) is null) return Results.NotFound();
+                if (targetProperty is null || targetOwner is null || PublicListings.Property(targetProperty, targetOwner.AccountType, ownerGivenName: targetOwner.FirstName) is null) return Results.NotFound();
             }
             else
             {
                 targetSearch = await db.SearchRequests.AsNoTracking().SingleOrDefaultAsync(row => row.PublicListingKey == key && !row.Archived, cancellationToken);
                 targetOwner = targetSearch is null ? null : await db.Users.AsNoTracking().SingleOrDefaultAsync(row => row.Id == targetSearch.OwnerId, cancellationToken);
-                if (targetSearch is null || targetOwner is null || PublicListings.Search(targetSearch, targetOwner.AccountType, targetOwner.Name) is null) return Results.NotFound();
+                if (targetSearch is null || targetOwner is null || PublicListings.Search(targetSearch, targetOwner.AccountType, ownerGivenName: targetOwner.FirstName) is null) return Results.NotFound();
             }
             ListingProfileOptionsPage Empty(string reason) => new(opposite, [], 0, page.Offset, page.Limit, false, reason);
             if (targetOwner.Id == user.Id) return Results.Ok(Empty("own_listing"));

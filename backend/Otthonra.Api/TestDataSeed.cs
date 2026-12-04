@@ -73,9 +73,10 @@ public static class TestDataSeed
                 throw new InvalidOperationException("Duplicate test account key or email.");
             var startingCredits = definition.StartingCredits ?? 100;
             if (startingCredits is < 100 or > 10000) throw new InvalidOperationException("Invalid initial fixture credit allocation.");
+            var names = UserNames.Input(definition.FirstName, definition.LastName, definition.Name);
             var user = new User {
                 Id = StableId("user:" + definition.Key),
-                Name = Rules.Required(definition.Name, "test account name", 100), Email = email,
+                FirstName = names.FirstName, LastName = names.LastName, Email = email,
                 Phone = Rules.Optional(definition.Phone, 40),
                 AccountType = AccountTypes.RegistrationType(definition.AccountType),
                 PasswordHash = Passwords.Hash(catalog.Password), Credits = startingCredits, CreatedAt = now
@@ -342,7 +343,7 @@ public static class TestDataSeed
 public sealed record TestFixtureCatalog(string Version, string Password, TestFixtureUser[] Users, TestFixture[] Fixtures,
     TestFeedbackScenario[]? FeedbackScenarios = null, TestActivityScenario[]? ActivityScenarios = null);
 public sealed record TestFeedbackScenario(string Key, string Seller, string Buyer, string Property, string Search, int Size);
-public sealed record TestFixtureUser(string Key, string Name, string Email, string? Phone, string? AccountType, TestFixtureActive Active, int? StartingCredits = null);
+public sealed record TestFixtureUser(string Key, string? Name, string Email, string? Phone, string? AccountType, TestFixtureActive Active, int? StartingCredits = null, string? FirstName = null, string? LastName = null);
 public sealed record TestFixtureActive(string Kind, string Key);
 public sealed record TestFixture(string Key, string Owner, string Kind, JsonElement Input);
 public sealed record TestDataPlan(string Version, User[] Users, Property[] Properties, SearchRequest[] Searches, CreditEntry[] Credits)

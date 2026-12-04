@@ -12,7 +12,7 @@ if (process.env.CI !== 'true' || origin.protocol !== 'http:'
   throw new Error('Run matching smoke only against a disposable loopback CI API.');
 }
 const suffix = randomUUID();
-const privatePhone = '+36 30 555 8801';
+const privatePhone = '+36305558801';
 const feedTimes = [];
 async function api(path, {token, method='GET', body, status=200}={}) {
  body=withTestAddress(path,method,body);

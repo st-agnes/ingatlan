@@ -7,9 +7,9 @@ public static class Seed
     public static async Task Run(AppDb db)
     {
         if (await db.Users.AnyAsync()) return;
-        var buyer = new User { Name = "Kovács Anna", Email = "anna@otthonra.local", Phone = "+36 30 555 0101", PasswordHash = Passwords.Hash("OtthonraDemo2026!"), Credits = 50 };
-        var seller = new User { Name = "Nagy Péter", Email = "peter@otthonra.local", Phone = "+36 30 555 0102", PasswordHash = Passwords.Hash("OtthonraDemo2026!"), Credits = 50 };
-        var third = new User { Name = "Szabó Eszter", Email = "eszter@otthonra.local", Phone = "+36 30 555 0103", PasswordHash = Passwords.Hash("OtthonraDemo2026!"), Credits = 50 };
+        var buyer = new User { FirstName = "Anna", LastName = "Kovács", Email = "anna@otthonra.local", Phone = "+36 30 555 0101", PasswordHash = Passwords.Hash("OtthonraDemo2026!"), Credits = 50 };
+        var seller = new User { FirstName = "Péter", LastName = "Nagy", Email = "peter@otthonra.local", Phone = "+36 30 555 0102", PasswordHash = Passwords.Hash("OtthonraDemo2026!"), Credits = 50 };
+        var third = new User { FirstName = "Eszter", LastName = "Szabó", Email = "eszter@otthonra.local", Phone = "+36 30 555 0103", PasswordHash = Passwords.Hash("OtthonraDemo2026!"), Credits = 50 };
         db.Users.AddRange(buyer, seller, third);
         var search = new SearchRequest { OwnerId = buyer.Id, Title = "Világos otthon Újlipótvárosban", City = "Budapest", DistrictsJson = "[\"XIII.\",\"II.\"]", Type = "Lakás", MinPrice = 45_000_000, MaxPrice = 100_000_000, MinArea = 45, MaxArea = 100, MinRooms = 2, MaxRooms = 4, Financing = "Önerő és előminősített lakáshitel", Description = "Ketten költöznénk, hosszú távra keresünk egy szerethető otthont.", MoveIn = "3 hónapon belül" };
         var search2 = new SearchRequest { OwnerId = third.Id, Title = "Erkélyes lakást keresek Budán", City = "Budapest", DistrictsJson = "[\"II.\",\"XIII.\"]", Type = "Lakás", MinPrice = 40_000_000, MaxPrice = 110_000_000, MinArea = 40, MaxArea = 100, MinRooms = 2, MaxRooms = 4, Balcony = true, Financing = "Készpénzes vásárlás", Description = "Csendes, zöld környéken keresek napfényes lakást." };

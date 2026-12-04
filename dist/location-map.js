@@ -635,23 +635,11 @@ export function createLocationMap(container, {selectedIds = [], getLocation, onS
     const payload = JSON.stringify(features.map(feature => feature.id));
     if (payload !== lastOutlinePayload) { lastOutlinePayload = payload; map.getSource(OUTLINE_SOURCE).setData({type: 'FeatureCollection', features}); }
   }
-  function renderedLabels() {
-    if (!ready || disposed) return [];
-    const current = new Set(currentLabels.map(feature => feature.id)), unique = new Map();
-    for (const feature of map.queryRenderedFeatures(undefined, {layers: LABEL_LAYERS})) {
-      const id = feature.properties?.id;
-      if (current.has(id) && !unique.has(id)) unique.set(id, registry.byId.get(id));
-    }
-    return [...unique.values()].filter(Boolean);
-  }
   function refreshStatus() {
     if (!ready || !visible() || failed || loading) return;
     if (readOnly) { tell(backgroundUnavailable ? 'A háttértérkép egy része most nem érhető el.' : ''); return; }
     if (backgroundUnavailable) tell('A háttértérkép egy része most nem érhető el. A helynevekre továbbra is kattinthatsz.');
-    else {
-      const count = renderedLabels().length;
-      tell(count ? `${count} helynév látható.` : 'Nagyíts rá egy településre a helynevek kiválasztásához.');
-    }
+    else tell('');
   }
   function selectAncestors(id) {
     const boundary = registry?.byId.get(id)?.properties.boundaryId || id;
@@ -663,7 +651,7 @@ export function createLocationMap(container, {selectedIds = [], getLocation, onS
   }
   function choose(id) {
     if (!ready || disposed || readOnly || !registry?.byId.has(id)) return;
-    const location = getLocation(id), wasSelected = selected.has(id), revision = selectionRevision;
+    const revision = selectionRevision;
     const ancestorIds = selectAncestors(id);
     const nextIds = toggleMapLocation(choices, id, {ancestorIds});
     if (!nextIds) { tell(`Legfeljebb ${MAX_SELECTED} helyszínt választhatsz.`); return; }
@@ -672,7 +660,7 @@ export function createLocationMap(container, {selectedIds = [], getLocation, onS
       if (selectionRevision === revision) {
         choices = nextIds; selected = new Set(expandLocationSelections(choices));
       }
-      syncSelection(); tell(`${location.label} ${wasSelected ? 'eltávolítva a keresésből.' : 'hozzáadva a kereséshez.'}`);
+      syncSelection();
     } catch { tell('A helyszínt most nem sikerült hozzáadni. Próbáld újra, vagy válaszd ki a keresőmezőben.'); }
   }
   function syncSelection() {
@@ -710,7 +698,7 @@ export function createLocationMap(container, {selectedIds = [], getLocation, onS
       if (row) jobs.set(row.file, {...row, town: location.kind === 'city'});
     }
     loading = jobs.size > 0; failed = false; retry.hidden = true;
-    if (loading) tell('A kiválasztott helyek körvonalának betöltése…');
+    if (loading) tell('');
     else { currentOutlines = []; paintOutlines(); refreshStatus(); }
     try {
       const rows = [...jobs.values()], requested = new Set(selectedBoundaries.map(item => item.label.properties.boundaryId));

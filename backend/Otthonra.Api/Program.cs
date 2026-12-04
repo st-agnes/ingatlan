@@ -159,9 +159,10 @@ auth.MapPost("/register", async (RegisterInput input, AppDb db) =>
 {
     Rules.Password(input.Password);
     var phone = Rules.Phone(input.Phone);
+    var names = UserNames.Input(input.FirstName, input.LastName, input.Name);
     var email = Rules.Email(input.Email);
     if (await db.Users.AnyAsync(x => x.Email == email)) throw new ApiException(409, "Ezzel az e-mail-címmel már létezik fiók.");
-    var user = new User { Name = Rules.Required(input.Name, "név", 100), Email = email, Phone = phone, PasswordHash = Passwords.Hash(input.Password), AccountType = AccountTypes.RegistrationType(input.AccountType) };
+    var user = new User { FirstName = names.FirstName, LastName = names.LastName, Email = email, Phone = phone, PasswordHash = Passwords.Hash(input.Password), AccountType = AccountTypes.RegistrationType(input.AccountType) };
     db.Users.Add(user); await db.SaveChangesAsync(); return Results.Ok(Session(user));
 });
 auth.MapPost("/login", async (LoginInput input, AppDb db) =>
@@ -190,7 +191,7 @@ api.MapPut("/me", async (ProfileInput input, AppDb db, ClaimsPrincipal principal
 {
     var user = await CurrentUser(db, principal); var email = Rules.Email(input.Email); var phone = Rules.Phone(input.Phone);
     if (await db.Users.AnyAsync(x => x.Id != user.Id && x.Email == email)) throw new ApiException(409, "Ez az e-mail-cím már foglalt.");
-    user.Name = Rules.Required(input.Name, "név", 100); user.Email = email; user.Phone = phone;
+    UserNames.Apply(user, UserNames.Input(input.FirstName, input.LastName, input.Name)); user.Email = email; user.Phone = phone;
     await db.SaveChangesAsync(); return Results.Ok(Dto.Profile(user));
 });
 api.MapGet("/me/entities", async (bool? includeDecisions, AppDb db, ClaimsPrincipal principal, LikeRefundService refunds, CancellationToken cancellationToken) =>
@@ -215,13 +216,13 @@ api.MapGet("/me/entities", async (bool? includeDecisions, AppDb db, ClaimsPrinci
             actorId = row.Decision.ActorKind == "property" ? row.Decision.PropertyId : row.Decision.SearchRequestId,
             row.Decision.PropertyId, searchId = row.Decision.SearchRequestId, row.Decision.SearchRequestId,
             row.Decision.Liked, row.Decision.Charged, row.Decision.RefundedAt, row.Decision.CreatedAt,
-            property = Dto.Property(row.Property, ownerAccountType: ownerProfiles[row.Property.OwnerId].AccountType, ownerName: ownerProfiles[row.Property.OwnerId].Name), search = Dto.Search(row.Search, ownerProfiles[row.Search.OwnerId].AccountType, ownerProfiles[row.Search.OwnerId].Name, own: row.Search.OwnerId == user.Id)
+            property = Dto.Property(row.Property, ownerAccountType: ownerProfiles[row.Property.OwnerId].AccountType, ownerGivenName: ownerProfiles[row.Property.OwnerId].FirstName), search = Dto.Search(row.Search, ownerProfiles[row.Search.OwnerId].AccountType, ownerGivenName: ownerProfiles[row.Search.OwnerId].FirstName, own: row.Search.OwnerId == user.Id)
         }).ToArray();
     }
     var reportedOwnerIds = await db.UserReports.AsNoTracking().Where(report => report.ReporterId == user.Id).Select(report => report.ReportedUserId).Distinct().ToListAsync();
     var reportedEntities = await db.UserReports.AsNoTracking().Where(report => report.ReporterId == user.Id)
         .Select(report => new { report.EntityKind, report.EntityId, report.Reason }).ToListAsync();
-    return Results.Ok(new { properties = properties.Select(p => Dto.Property(p, true, user.AccountType, user.Name)), searchRequests = searches.Select(s => Dto.Search(s, user.AccountType, user.Name, own: true)), decisions, decisionsIncluded, reportedOwnerIds, reportedEntities, active = user.ActiveKind is null ? null : new { kind = user.ActiveKind, id = user.ActiveEntityId } });
+    return Results.Ok(new { properties = properties.Select(p => Dto.Property(p, true, user.AccountType, ownerGivenName: user.FirstName)), searchRequests = searches.Select(s => Dto.Search(s, user.AccountType, own: true, ownerGivenName: user.FirstName)), decisions, decisionsIncluded, reportedOwnerIds, reportedEntities, active = user.ActiveKind is null ? null : new { kind = user.ActiveKind, id = user.ActiveEntityId } });
 });
 api.MapPut("/me/active", async (ActiveInput input, AppDb db, ClaimsPrincipal principal) =>
 {
@@ -230,7 +231,7 @@ api.MapPut("/me/active", async (ActiveInput input, AppDb db, ClaimsPrincipal pri
     if (!owned) throw new ApiException(404, "Az entitás nem található vagy nem aktiválható.");
     user.ActiveKind = kind; user.ActiveEntityId = input.Id; await db.SaveChangesAsync(); return Results.Ok(new { kind, id = input.Id });
 });
-api.MapGet("/properties", async (AppDb db, ClaimsPrincipal principal) => { var user = await CurrentUser(db, principal); var items = await db.Properties.AsNoTracking().Where(x => x.OwnerId == user.Id && !x.Archived).ToListAsync(); return Results.Ok(items.Select(p => Dto.Property(p, true, user.AccountType, user.Name))); });
+api.MapGet("/properties", async (AppDb db, ClaimsPrincipal principal) => { var user = await CurrentUser(db, principal); var items = await db.Properties.AsNoTracking().Where(x => x.OwnerId == user.Id && !x.Archived).ToListAsync(); return Results.Ok(items.Select(p => Dto.Property(p, true, user.AccountType, ownerGivenName: user.FirstName))); });
 api.MapPost("/properties", async (PropertyInput input, AppDb db, ClaimsPrincipal principal, PropertyGeocodingService geocoding, CancellationToken cancellationToken) =>
 {
     await using var creation = await EntityCreation.BeginAsync(db, principal.UserId(), input, cancellationToken);
@@ -245,7 +246,7 @@ api.MapPost("/properties", async (PropertyInput input, AppDb db, ClaimsPrincipal
         {
             EntityCreation.VerifyPropertyReplay(previous, input, creation.RequestHash);
             await creation.CommitAsync(cancellationToken);
-            return Results.Ok(Dto.Property(previous, true, owner.AccountType, owner.Name));
+            return Results.Ok(Dto.Property(previous, true, owner.AccountType, ownerGivenName: owner.FirstName));
         }
     }
     var p = new Property { OwnerId = owner.Id, CreationRequestId = creation.RequestId, CreationRequestHash = creation.RequestHash, CreationRequestHashVersion = 2 };
@@ -254,7 +255,7 @@ api.MapPost("/properties", async (PropertyInput input, AppDb db, ClaimsPrincipal
     await AssignNeighborhoods(db, p, cancellationToken);
     db.Properties.Add(p); await db.SaveChangesAsync(cancellationToken);
     await creation.CommitAsync(cancellationToken);
-    return Results.Created($"/api/properties/{p.Id}", Dto.Property(p, true, owner.AccountType, owner.Name));
+    return Results.Created($"/api/properties/{p.Id}", Dto.Property(p, true, owner.AccountType, ownerGivenName: owner.FirstName));
 }).RequireRateLimiting("property-write");
 api.MapPut("/properties/{id:guid}", async (Guid id, PropertyInput input, AppDb db, ClaimsPrincipal principal, PropertyGeocodingService geocoding, CancellationToken cancellationToken) =>
 {
@@ -269,14 +270,14 @@ api.MapPut("/properties/{id:guid}", async (Guid id, PropertyInput input, AppDb d
         nameof(Property.Position), nameof(Property.GeocodedAt), nameof(Property.GeocodingProvider),
         nameof(Property.GeocodingPlaceId), nameof(Property.GeocodingQuality), nameof(Property.GeocodingAddressKey) }) db.Entry(p).Property(field).IsModified = true;
     await ClearArchivedActive(db, uid, p.Id, p.Archived); await db.SaveChangesAsync(cancellationToken);
-    var owner = await CurrentUser(db, principal); return Results.Ok(Dto.Property(p, true, owner.AccountType, owner.Name));
+    var owner = await CurrentUser(db, principal); return Results.Ok(Dto.Property(p, true, owner.AccountType, ownerGivenName: owner.FirstName));
 }).RequireRateLimiting("property-write");
 api.MapDelete("/properties/{id:guid}", async (Guid id, AppDb db, ClaimsPrincipal principal) =>
 {
     var uid = principal.UserId(); var p = await db.Properties.SingleOrDefaultAsync(x => x.Id == id && x.OwnerId == uid) ?? throw new ApiException(404, "Az ingatlan nem található.");
     p.Archived = true; await ClearArchivedActive(db, uid, id, true); await db.SaveChangesAsync(); return Results.NoContent();
 });
-api.MapGet("/searches", async (AppDb db, ClaimsPrincipal principal) => { var user = await CurrentUser(db, principal); var items = await db.SearchRequests.AsNoTracking().Where(x => x.OwnerId == user.Id && !x.Archived).ToListAsync(); return Results.Ok(items.Select(s => Dto.Search(s, user.AccountType, user.Name, own: true))); });
+api.MapGet("/searches", async (AppDb db, ClaimsPrincipal principal) => { var user = await CurrentUser(db, principal); var items = await db.SearchRequests.AsNoTracking().Where(x => x.OwnerId == user.Id && !x.Archived).ToListAsync(); return Results.Ok(items.Select(s => Dto.Search(s, user.AccountType, own: true, ownerGivenName: user.FirstName))); });
 api.MapPost("/searches", async (SearchInput input, AppDb db, ClaimsPrincipal principal, CancellationToken cancellationToken) =>
 {
     await using var creation = await EntityCreation.BeginAsync(db, principal.UserId(), input, cancellationToken);
@@ -289,19 +290,19 @@ api.MapPost("/searches", async (SearchInput input, AppDb db, ClaimsPrincipal pri
         {
             EntityCreation.VerifyReplay(previous.CreationRequestHash, creation.RequestHash);
             await creation.CommitAsync(cancellationToken);
-            return Results.Ok(Dto.Search(previous, owner.AccountType, owner.Name, own: true));
+            return Results.Ok(Dto.Search(previous, owner.AccountType, own: true, ownerGivenName: owner.FirstName));
         }
     }
     var s = new SearchRequest { OwnerId = owner.Id, CreationRequestId = creation.RequestId, CreationRequestHash = creation.RequestHash };
     Rules.Apply(s, input);
     db.SearchRequests.Add(s); await db.SaveChangesAsync(cancellationToken);
     await creation.CommitAsync(cancellationToken);
-    return Results.Created($"/api/searches/{s.Id}", Dto.Search(s, owner.AccountType, owner.Name, own: true));
+    return Results.Created($"/api/searches/{s.Id}", Dto.Search(s, owner.AccountType, own: true, ownerGivenName: owner.FirstName));
 });
 api.MapPut("/searches/{id:guid}", async (Guid id, SearchInput input, AppDb db, ClaimsPrincipal principal) =>
 {
     var uid = principal.UserId(); var s = await db.SearchRequests.SingleOrDefaultAsync(x => x.Id == id && x.OwnerId == uid && !x.Archived) ?? throw new ApiException(404, "A keresési igény nem található.");
-    Rules.Apply(s, input); await ClearArchivedActive(db, uid, id, s.Archived); await db.SaveChangesAsync(); var owner = await CurrentUser(db, principal); return Results.Ok(Dto.Search(s, owner.AccountType, owner.Name, own: true));
+    Rules.Apply(s, input); await ClearArchivedActive(db, uid, id, s.Archived); await db.SaveChangesAsync(); var owner = await CurrentUser(db, principal); return Results.Ok(Dto.Search(s, owner.AccountType, own: true, ownerGivenName: owner.FirstName));
 });
 api.MapDelete("/searches/{id:guid}", async (Guid id, AppDb db, ClaimsPrincipal principal) =>
 {
@@ -335,8 +336,8 @@ api.MapGet("/incoming-likes", async (int? offset, int? limit, AppDb db, ClaimsPr
         var prepared = MatchingRanking.Prepare(row.Search, sellerPerspective: kind == "property");
         var evaluation = evaluations[(row.Property.Id, row.Search.Id)];
         var compatible = evaluation.Eligible;
-        return new IncomingLikeItem(Dto.Property(row.Property, ownerAccountType: row.PropertyOwnerType, ownerName: row.PropertyOwnerName),
-            Dto.Search(row.Search, row.SearchOwnerType, row.SearchOwnerName, own: kind == "search"), row.Property.Id, row.Search.Id,
+        return new IncomingLikeItem(Dto.Property(row.Property, ownerAccountType: row.PropertyOwnerType, ownerGivenName: row.PropertyOwnerFirstName),
+            Dto.Search(row.Search, row.SearchOwnerType, ownerGivenName: row.SearchOwnerFirstName, own: kind == "search"), row.Property.Id, row.Search.Id,
             compatible ? evaluation.Score : 0,
             compatible ? evaluation.Reasons : [], true, row.Decision.CreatedAt,
             null, null, compatible,
@@ -427,7 +428,7 @@ api.MapGet("/matches", async (bool? activeOnly, AppDb db, ClaimsPrincipal princi
         var partnerId = row.Property.OwnerId == uid ? row.Search.OwnerId : row.Property.OwnerId;
         var contact = await db.Users.AsNoTracking().SingleAsync(x => x.Id == partnerId);
         var messages = await db.Messages.AsNoTracking().Where(x => x.MatchId == row.Match.Id).OrderBy(x => x.CreatedAt).ToListAsync();
-        results.Add(new { row.Match.Id, row.Match.CreatedAt, property = Dto.Property(row.Property, row.Property.OwnerId == uid, ownerProfiles[row.Property.OwnerId].AccountType, ownerProfiles[row.Property.OwnerId].Name, includeOwnedLocationDetails: row.Property.OwnerId == uid), searchRequest = Dto.Search(row.Search, ownerProfiles[row.Search.OwnerId].AccountType, ownerProfiles[row.Search.OwnerId].Name, own: row.Search.OwnerId == uid), contact = new { contact.Id, contact.Name, contact.Email, contact.Phone, contact.AccountType }, messages = messages.Select(Dto.Message), unread = 0 });
+        results.Add(new { row.Match.Id, row.Match.CreatedAt, property = Dto.Property(row.Property, row.Property.OwnerId == uid, ownerProfiles[row.Property.OwnerId].AccountType, ownerGivenName: ownerProfiles[row.Property.OwnerId].FirstName, includeOwnedLocationDetails: row.Property.OwnerId == uid), searchRequest = Dto.Search(row.Search, ownerProfiles[row.Search.OwnerId].AccountType, ownerGivenName: ownerProfiles[row.Search.OwnerId].FirstName, own: row.Search.OwnerId == uid), contact = new { contact.Id, contact.Name, contact.Email, contact.Phone, contact.AccountType }, messages = messages.Select(Dto.Message), unread = 0 });
     }
     return Results.Ok(results);
 });
@@ -496,10 +497,10 @@ static async Task<Dictionary<Guid, PublicOwnerSummary>> OwnerProfiles(AppDb db, 
     var ids = ownerIds.Distinct().ToArray();
     if (ids.Length == 0) return new Dictionary<Guid, PublicOwnerSummary>();
     var rows = await db.Users.AsNoTracking().Where(user => ids.Contains(user.Id))
-        .Select(user => new { user.Id, user.AccountType, user.Name }).ToListAsync();
-    return rows.ToDictionary(user => user.Id, user => new PublicOwnerSummary(user.AccountType, user.Name));
+        .Select(user => new { user.Id, user.AccountType, user.FirstName }).ToListAsync();
+    return rows.ToDictionary(user => user.Id, user => new PublicOwnerSummary(user.AccountType, user.FirstName));
 }
-public sealed record PublicOwnerSummary(string AccountType, string Name);
+public sealed record PublicOwnerSummary(string AccountType, string FirstName);
 public record FeedItem(object Property, object SearchRequest, Guid PropertyId, Guid SearchRequestId, int CompatibilityScore,
     string[] Reasons, bool LikedYou, bool IsExact = true, decimal ValueForMoney = 0, int SearchSpecificity = 0, MatchCriterion[]? MatchDetails = null);
 public record IncomingLikeItem(object Property, object SearchRequest, Guid PropertyId, Guid SearchRequestId,

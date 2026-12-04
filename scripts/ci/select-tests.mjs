@@ -48,7 +48,7 @@ assign([
   'tests/model.test.mjs', 'tests/feedback.test.mjs', 'tests/seller-feedback-model.test.mjs',
   'tests/matching.test.mjs', 'tests/public-profile.test.mjs', 'tests/smoke-privacy.test.mjs',
   'tests/frontend.test.mjs', 'tests/api.test.mjs', 'tests/seller-feedback-api.test.mjs',
-  'tests/accounts.test.mjs', 'tests/development.test.mjs', 'tests/locations.test.mjs',
+  'tests/accounts.test.mjs', 'tests/phone-number.test.mjs', 'tests/user-names.test.mjs', 'tests/development.test.mjs', 'tests/locations.test.mjs',
   'tests/neighborhood-client.test.mjs', 'tests/neighborhood-map.test.mjs',
   'tests/neighborhood-map-data.test.mjs', 'tests/street-client.test.mjs',
   'tests/street-index-performance.test.mjs', 'tests/street-search-browser.test.mjs',

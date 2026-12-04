@@ -69,6 +69,7 @@ async function verifyViewport(browser, viewport) {
   const interact = locator => viewport.touch ? locator.tap() : locator.click();
   const suffix = `${Date.now()}-${viewport.name}-${Math.random().toString(16).slice(2)}`;
   const email = `hosted-${suffix}@example.test`, password = 'Teszt6';
+  const firstName='Anna',lastName=viewport.name==='mobile'?'':'Titkosvezetéknév';
   const title = `Felhős keresés – ${suffix}`;
   try {
     await page.goto(origin + '/#login', {waitUntil: 'domcontentloaded'});
@@ -83,23 +84,39 @@ async function verifyViewport(browser, viewport) {
     await interact(page.locator('[data-action="auth-mode"][data-mode="register"]'));
     assert.equal(new URL(page.url()).hash, '#register', 'The registration action must switch the auth route');
     await page.getByRole('heading', {name: 'Hozd létre a fiókodat.', exact: true}).waitFor();
-    await page.locator('#f-name').fill(`Felhős Teszt ${viewport.name}`);
+    await page.locator('#f-name').fill(firstName);
+    await page.locator('#f-lastName').fill(lastName);
+    assert.equal(await page.locator('#f-name').getAttribute('name'),'firstName');
+    assert.equal(await page.locator('#f-name').evaluate(element=>element.required),true);
+    assert.equal(await page.locator('#f-lastName').getAttribute('name'),'lastName');
+    assert.equal(await page.locator('#f-lastName').evaluate(element=>element.required),false);
+    const nameLayout=await page.locator('.registration-name-row').evaluate(row=>{
+      const last=row.querySelector('[name="lastName"]').getBoundingClientRect(),first=row.querySelector('[name="firstName"]').getBoundingClientRect();
+      return {ordered:last.left<first.left,aligned:Math.abs(last.top-first.top)<=1};
+    });
+    assert.ok(nameLayout.ordered&&nameLayout.aligned,'Family name and given name stay side by side, with aligned inputs');
     assert.equal(await page.locator('#f-phone').evaluate(element=>element.required),true);
     assert.doesNotMatch(await page.locator('#hosted-auth-form').innerText(),/Tedd közzé, mit kínálsz vagy keresel\./);
-    const privacy=await page.locator('#f-phone-privacy').evaluate(helper=>{
-      const icon=helper.querySelector('svg'),row=helper.parentElement,label=row.querySelector('label'),input=document.getElementById('f-phone');
-      const labelBox=label.getBoundingClientRect(),helpBox=helper.getBoundingClientRect(),inputBox=input.getBoundingClientRect(),iconBox=icon.getBoundingClientRect();
-      return {text:helper.textContent,rowClass:row.className,labelFor:label.htmlFor,inputAfterRow:row.nextElementSibling===input,
-        beside:helpBox.left>=labelBox.right-1,above:helpBox.bottom<=inputBox.top+1&&labelBox.bottom<=inputBox.top+1,
-        width:iconBox.width,height:iconBox.height,color:getComputedStyle(helper).color,iconColor:getComputedStyle(icon).color,
-        pageWidth:document.documentElement.scrollWidth,viewportWidth:document.documentElement.clientWidth};
-    });
-    assert.equal(privacy.text,'Csak azok számára válik láthatóvá, akikkel Te úgy döntesz, hogy fel akarod venni a kapcsolatot');
-    assert.equal(privacy.rowClass,'phone-label-row');assert.equal(privacy.labelFor,'f-phone');assert.equal(privacy.inputAfterRow,true);
-    assert.ok(privacy.beside&&privacy.above,'The privacy explanation stays beside the label and above the input on every viewport');
-    assert.equal(privacy.width,18);assert.equal(privacy.height,18);assert.equal(privacy.iconColor,privacy.color);
-    const [red,green,blue]=privacy.color.match(/\d+/g).map(Number);assert.ok(red>green&&red>blue,'The privacy text and its smaller lock are red');
-    assert.ok(privacy.pageWidth<=privacy.viewportWidth+1,'The inline privacy explanation must not cause horizontal overflow');
+    for(const id of ['f-phone','f-email','f-lastName']){
+      const privacy=await page.locator('#'+id+'-privacy').evaluate((helper,id)=>{
+        const icon=helper.querySelector('svg'),row=helper.parentElement,label=row.querySelector('label');
+        const control=document.getElementById(id);
+        const labelBox=label.getBoundingClientRect(),helpBox=helper.getBoundingClientRect(),inputBox=control.getBoundingClientRect(),iconBox=icon.getBoundingClientRect();
+        return {text:helper.textContent,rowClass:row.className,labelFor:label.htmlFor,inputAfterRow:row.nextElementSibling===control,
+          beside:helpBox.left>=labelBox.right-1,above:helpBox.bottom<=inputBox.top+1&&labelBox.bottom<=inputBox.top+1,
+          width:iconBox.width,height:iconBox.height,color:getComputedStyle(helper).color,iconColor:getComputedStyle(icon).color,
+          pageWidth:document.documentElement.scrollWidth,viewportWidth:document.documentElement.clientWidth};
+      },id);
+      assert.equal(privacy.text,'Rejtve marad');
+      assert.equal(privacy.rowClass,'phone-label-row');assert.equal(privacy.labelFor,id);assert.equal(privacy.inputAfterRow,true);
+      assert.ok(privacy.beside&&privacy.above,'The privacy explanation stays beside the label and above the input on every viewport');
+      assert.equal(privacy.width,18);assert.equal(privacy.height,18);assert.equal(privacy.iconColor,privacy.color);
+      const [red,green,blue]=privacy.color.match(/\d+/g).map(Number);assert.ok(red>green&&red>blue,'The privacy text and its smaller lock are red');
+      assert.ok(privacy.pageWidth<=privacy.viewportWidth+1,'The inline privacy explanation must not cause horizontal overflow');
+    }
+    assert.equal(await page.locator('.registration-privacy-notice').innerText(),'Elérhetőségeid rejtve maradnak. Te döntöd el, hogy kivel akarod felvenni a kapcsolatot. Adataidat sem ingatlanirodáknak, sem egyéb harmadik személynek nem adjuk ki.');
+    assert.equal(await page.locator('.registration-privacy-notice>svg').count(),1);
+    assert.equal(await page.locator('.registration-privacy-notice').evaluate(element=>element.nextElementSibling.id==='f-accountType'),true);
     assert.equal((await page.locator('.auth-required-legend').innerText()).trim(),'*: kötelezően kitöltendő mező');
     assert.equal(await page.locator('.auth-required-legend').evaluate(element=>element.previousElementSibling.id==='hosted-auth-form'),true);
     assert.equal(await page.locator('#f-password').getAttribute('minlength'),'6');
@@ -116,6 +133,8 @@ async function verifyViewport(browser, viewport) {
     assert.equal(await page.locator('#hosted-auth-form').count(), 0);
     const fresh = await serverState(page);
     assert.equal(fresh.user.email, email);
+    assert.equal(fresh.user.firstName,firstName);assert.equal(fresh.user.lastName,lastName);
+    assert.equal(fresh.user.name,[lastName,firstName].filter(Boolean).join(' '));
     assert.equal(fresh.credits, 0);
     assert.equal(fresh.active.id, null);
     assert.equal(fresh.searches.length, 0);
@@ -141,6 +160,12 @@ async function verifyViewport(browser, viewport) {
     assert.deepEqual(saved.locationIds, ['city:Debrecen', 'district:Budapest:5']);
     assert.equal(saved.minPrice, null); assert.equal(saved.maxArea, null); assert.equal(saved.maxRooms, null);
     assert.equal(savedState.active.id, null, 'Saving must not implicitly activate the search');
+    const publicListing=await page.evaluate(async key=>{
+      const response=await fetch('/api/public/listings/search/'+encodeURIComponent(key));
+      return {status:response.status,body:await response.json()};
+    },saved.publicListingKey);
+    assert.equal(publicListing.status,200);assert.equal(publicListing.body.ownerFirstName,firstName);
+    assert.equal(JSON.stringify(publicListing.body).includes('Titkosvezetéknév'),false,'A public listing must never reveal the private family name');
     const activation = page.waitForResponse(response => new URL(response.url()).pathname === '/api/me/active' && response.request().method() === 'PUT');
     await interact(page.getByRole('button', {name: 'Ingatlanok felfedezése', exact: true}));
     assert.equal((await activation).status(), 200);

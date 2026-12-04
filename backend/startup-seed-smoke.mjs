@@ -63,7 +63,7 @@ async function seededLanding(){
  const locationKeys=['id','label','city','district','kind','settlementCount','streetName','postalCodes'].sort();
  const publishedOwners={property:new Map(),search:new Map()};
  for(const fixture of DEMO_FIXTURES){
-  const owner=DEMO_USERS.find(user=>user.key===fixture.owner),firstName=owner.name.trim().split(/\s+/).at(-1);
+  const owner=DEMO_USERS.find(user=>user.key===fixture.owner),firstName=owner.firstName;
   const owners=publishedOwners[fixture.kind].get(fixture.input.title)??new Set();
   owners.add(firstName);publishedOwners[fixture.kind].set(fixture.input.title,owners);
  }
@@ -118,7 +118,7 @@ async function seededLanding(){
   const serialized=JSON.stringify(page),ownerFirstNames=[...page.searches,...page.properties].map(card=>card.ownerFirstName);
   // A user-written advertisement title may contain a name; identity comes only from ownerFirstName.
   // The per-card check above still requires the exact given name of that advertisement's actual owner.
-  for(const user of DEMO_USERS){assert.ok(!serialized.includes(user.email));if(user.phone)assert.ok(!serialized.includes(user.phone));assert.ok(!ownerFirstNames.includes(user.name),'Anonymous advertiser identity must expose first names without full registered names');}
+  for(const user of DEMO_USERS){assert.ok(!serialized.includes(user.email));if(user.phone)assert.ok(!serialized.includes(user.phone));assert.ok(!ownerFirstNames.includes([user.lastName,user.firstName].filter(Boolean).join(' ')),'Anonymous advertiser identity must expose first names without full registered names');}
  }
  for(const region of regions)check(await api('/public/landing?region='+region.id),region);
  const region=regions.find(region=>region.id==='HU321'),searchSamples=new Set(),propertySamples=new Set(),allSearches=[],allProperties=[];
@@ -149,6 +149,7 @@ async function fresh(f){
  for(const row of rows){
   const user=accounts.find(user=>user.key===row.key),isTrial=scenarioKeys.has(user.key),isSeller=user.key===scenario.seller,activity=activityExpected[row.key],balance=activity?.credits??(isSeller?90:100);
   assert.equal(row.profile.accountType,user.accountType??'private');assert.equal(row.profile.credits,balance);
+  assert.equal(row.profile.firstName,user.firstName);assert.equal(row.profile.lastName,user.lastName);
   assert.equal(row.entities.properties.length,DEMO_FIXTURES.filter(item=>item.owner===user.key&&item.kind==='property').length);
   row.entities.properties.forEach(canonicalNeighborhoods);
   assert.equal(row.entities.searchRequests.length,DEMO_FIXTURES.filter(item=>item.owner===user.key&&item.kind==='search').length);
@@ -163,7 +164,7 @@ async function fresh(f){
   if(isTrial)assert.equal(feed.items.length,1,'The feedback trial starts at its sole exact counterpart');
   assert.equal(feed.likeCost,user.active.kind==='property'?2:user.accountType==='agent'?1:0);
   const counterpart=item=>user.active.kind==='property'?item.searchRequest:item.property;
-  const publicFirstNames=new Set(DEMO_USERS.map(person=>person.name.trim().split(/\s+/).at(-1)));
+  const publicFirstNames=new Set(DEMO_USERS.map(person=>person.firstName));
   assert.ok(feed.items.every(item=>publicFirstNames.has(counterpart(item).ownerFirstName)),
    'Seeded discovery must show the owner first name, not the full contact name');
   if(user.accountType==='agent')assert.ok(feed.items.every(item=>counterpart(item).ownerAccountType==='private'),'Agents must see private counterparties only');
@@ -307,7 +308,7 @@ if(mode==='--initial'){
 }else{
  const f=JSON.parse(await readFile(fixturePath,'utf8'));
  if(mode==='--reset'){
-  const rows=await fresh(f);for(const row of rows){const user=accounts.find(user=>user.key===row.key);assert.equal(row.profile.id,f.ids[row.key]);assert.equal(row.profile.name,user.name);}
+  const rows=await fresh(f);for(const row of rows){const user=accounts.find(user=>user.key===row.key);assert.equal(row.profile.id,f.ids[row.key]);assert.equal(row.profile.firstName,user.firstName);assert.equal(row.profile.lastName,user.lastName);assert.equal(row.profile.name,[user.lastName,user.firstName].filter(Boolean).join(' '));}
   const agency=rows.find(row=>row.key===agent.key),peter=rows.find(row=>row.key==='peter'),property=entity(peter,catalog('peter-pozsonyi')),search=entity(agency,catalog(agent.active.key));
   await api('/me',{token:f.tokens[agent.key],method:'PUT',body:{name:'Later revision work',email:agency.profile.email,phone:agency.profile.phone}});
   assert.equal((await api('/decisions',{token:f.tokens[agent.key],method:'POST',body:{propertyId:property.id,searchRequestId:search.id,liked:true}})).charged,1);

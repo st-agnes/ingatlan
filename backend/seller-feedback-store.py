@@ -207,7 +207,7 @@ elif mode == 'capacity':
     for number in range(9):
         user_id, search_id, decision_id, invitation_id = [str(uuid.uuid4()) for _ in range(4)]
         synthetic.append({'userId': user_id, 'searchId': search_id, 'decisionId': decision_id, 'invitationId': invitation_id})
-        statements.append(clone('Users', users['buyer'], {'Id': literal(user_id), 'Name': literal('Határ Teszt'), 'Email': literal(f'feedback-boundary-{user_id}@example.test'), 'Phone': "''", 'Credits': '0', 'ActiveKind': 'NULL', 'ActiveEntityId': 'NULL', 'FeedbackPassCounter': '0'}))
+        statements.append(clone('Users', users['buyer'], {'Id': literal(user_id), 'FirstName': literal('Teszt'), 'LastName': literal('Határ'), 'Email': literal(f'feedback-boundary-{user_id}@example.test'), 'Phone': "''", 'Credits': '0', 'ActiveKind': 'NULL', 'ActiveEntityId': 'NULL', 'FeedbackPassCounter': '0'}))
         public_key = 'search-' + hashlib.sha256(('otthonra:landing-source:v1:search:' + uuid.UUID(search_id).hex).encode()).hexdigest()
         statements.append(clone('SearchRequests', source_search, {'Id': literal(search_id), 'OwnerId': literal(user_id), 'PublicListingKey': literal(public_key)}))
         statements.append(f"INSERT INTO SearchLocations(SearchRequestId,LocationId) SELECT '{search_id}',LocationId FROM SearchLocations WHERE SearchRequestId='{source_search}'")

@@ -105,7 +105,7 @@ export async function seedTestData({config, batch = DEFAULT_BATCH, fetchImpl = f
       // Register first for a new batch: one authentication request per missing
       // account, rather than a guaranteed failed login followed by registration.
       session = await request('/api/auth/register', {method: 'POST', accepted: [200, 201, 409], body: {
-        name: account.name, email: account.email, password: DEMO_PASSWORD, phone: account.phone,
+        firstName: account.firstName, lastName: account.lastName, email: account.email, password: DEMO_PASSWORD, phone: account.phone,
         accountType: account.accountType ?? 'private'
       }});
       if (session.status === 409) {

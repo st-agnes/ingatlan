@@ -87,14 +87,14 @@ public static class RecommendationFeed
         var searches=await db.SearchRequests.AsNoTracking().Where(search=>searchIds.Contains(search.Id)).ToDictionaryAsync(search=>search.Id,cancellationToken);
         var ownerIds=properties.Values.Select(property=>property.OwnerId).Concat(searches.Values.Select(search=>search.OwnerId)).Distinct().ToArray();
         var owners=await db.Users.AsNoTracking().Where(owner=>ownerIds.Contains(owner.Id))
-            .Select(owner=>new{owner.Id,owner.Name,owner.AccountType}).ToDictionaryAsync(owner=>owner.Id,cancellationToken);
+            .Select(owner=>new{owner.Id,owner.FirstName,owner.AccountType}).ToDictionaryAsync(owner=>owner.Id,cancellationToken);
         var prepared=searches.Values.ToDictionary(search=>search.Id,search=>MatchingRanking.Prepare(search,sellerPerspective:!buyer));
         return candidates.Select(candidate=>{
             var property=properties[candidate.PropertyId];var search=searches[candidate.SearchRequestId];
             var seller=owners[property.OwnerId];var seeker=owners[search.OwnerId];
             var evaluation=MatchingRanking.Evaluate(property,prepared[search.Id],locationDistanceKm:candidate.LocationDistanceKm);
-            return new FeedItem(Dto.Property(property,!buyer,seller.AccountType,seller.Name),
-                Dto.Search(search,seeker.AccountType,seeker.Name,own:buyer),property.Id,search.Id,
+            return new FeedItem(Dto.Property(property,!buyer,seller.AccountType,ownerGivenName:seller.FirstName),
+                Dto.Search(search,seeker.AccountType,own:buyer,ownerGivenName:seeker.FirstName),property.Id,search.Id,
                 candidate.Score,evaluation.Reasons,candidate.LikedYou,candidate.IsExact,candidate.ValueForMoney,candidate.Specificity,evaluation.MatchDetails);
         }).ToArray();
     }

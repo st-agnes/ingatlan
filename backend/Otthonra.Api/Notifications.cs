@@ -160,8 +160,8 @@ public static class RefundEndpoints
         var evaluation = await MatchingPairEvaluation.EvaluateAsync(db, property, search,
             sellerPerspective: row.EntityKind == "property", cancellationToken: ct);
         var compatible = evaluation.Eligible;
-        var item = new IncomingLikeItem(Dto.Property(property, ownerAccountType: seller.AccountType, ownerName: seller.Name),
-            Dto.Search(search, buyer.AccountType, buyer.Name, own: row.EntityKind == "search"), property.Id, search.Id, compatible ? evaluation.Score : 0,
+        var item = new IncomingLikeItem(Dto.Property(property, ownerAccountType: seller.AccountType, ownerGivenName: seller.FirstName),
+            Dto.Search(search, buyer.AccountType, own: row.EntityKind == "search", ownerGivenName: buyer.FirstName), property.Id, search.Id, compatible ? evaluation.Score : 0,
             compatible ? evaluation.Reasons : [], true, incoming.CreatedAt, own is null ? null : own.Liked ? "liked" : "passed", match?.Id,
             compatible, evaluation.IsExact, MatchingRanking.ValueForMoney(property), prepared.Specificity, compatible ? evaluation.MatchDetails : []);
         return Result(true, true, item);

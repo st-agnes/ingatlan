@@ -71,10 +71,23 @@ test('every canonical account has a fictional phone usable by the required regis
  }
 });
 
+test('canonical test accounts store explicit given and family names without a duplicate full name',()=>{
+ for(const batch of [DEFAULT_BATCH,'names-trial']){
+  for(const user of createDemoCatalog(batch).users){
+   assert.equal(typeof user.firstName,'string',user.key);assert.ok(user.firstName.trim(),user.key);
+   assert.equal(typeof user.lastName,'string',user.key);
+   assert.equal(Object.hasOwn(user,'name'),false,'The full display name is derived from the structured fields');
+   assert.doesNotMatch(user.firstName+user.lastName,/names-trial/,'Batch identifiers do not become part of a person’s name');
+  }
+ }
+ const anna=createDemoCatalog().users.find(user=>user.key==='anna');
+ assert.equal(anna.firstName,'Anna');assert.equal(anna.lastName,'Kovács');
+});
+
 test('original accounts, active selections and original criteria survive the explicit neighborhood and fictional address corrections',()=>{
  const catalog=createDemoCatalog();
  assert.equal(DEMO_PASSWORD,'OtthonraDemo2026!');
- const legacyUsers=catalog.users.filter(user=>oldUsers.includes(user.key)).map(({accountType,...user})=>{assert.equal(accountType,'private');return user;});
+ const legacyUsers=catalog.users.filter(user=>oldUsers.includes(user.key)).map(user=>{assert.equal(user.accountType,'private');return {key:user.key,name:[user.lastName,user.firstName].filter(Boolean).join(' '),email:user.email,phone:user.phone,active:user.active};});
  assert.equal(hash(legacyUsers),'6e6e71428372a5f3fca6303b5ad32e6b1308e79b4e439b73c917e12190cf52a8');
  const legacyFixtures=catalog.fixtures.filter(fixture=>oldFixtures.includes(fixture.key)).map(fixture=>{
   const {street,houseNumber,postalCode,hideStreet,hideHouseNumber,...input}=fixture.input;
@@ -214,8 +227,8 @@ test('named batches have new account and fixture identities while keeping the or
   assert.equal(next.fixtures.find(fixture=>fixture.key===key)?.owner,ownerKey,'Named batches must preserve their own scenario links');
  }
  assert.deepEqual(createDemoCatalog('november-uj'),next,'A named batch must stay deterministic across reruns');
- next.users[3].name='Edited in caller';next.fixtures[10].input.images.push('https://example.test/image.jpg');
- assert.notEqual(createDemoCatalog('november-uj').users[3].name,next.users[3].name);
+ next.users[3].firstName='Edited in caller';next.fixtures[10].input.images.push('https://example.test/image.jpg');
+ assert.notEqual(createDemoCatalog('november-uj').users[3].firstName,next.users[3].firstName);
  assert.equal(createDemoCatalog('november-uj').fixtures[10].input.images.length,2,'Caller mutations must not leak into later batches');
  for(const batch of ['',null,1,'UPPER','bad batch','../other','a'.repeat(33),'-start'])assert.throws(()=>createDemoCatalog(batch));
  assert.doesNotThrow(()=>createDemoCatalog('a'.repeat(32)));

@@ -128,6 +128,8 @@ jobs:
           node tests/api.test.mjs
           node tests/seller-feedback-api.test.mjs
           node tests/accounts.test.mjs
+          node tests/phone-number.test.mjs
+          node tests/user-names.test.mjs
           node tests/development.test.mjs
           node tests/locations.test.mjs
           node tests/neighborhood-client.test.mjs
