@@ -3,6 +3,9 @@
 -- point and canonical location selection is preserved so the upgrade can enforce
 -- the new required spatial column and relation-only membership storage.
 -- No application deployment executes this file.
+-- mysql's stdin client can inherit a non-UTF-8 locale in CI. Decode Hungarian
+-- literals explicitly, otherwise the title predicate below silently matches no rows.
+SET NAMES utf8mb4;
 -- Remove the current mandatory-attribute checks before restoring the old optional schema.
 ALTER TABLE `Properties` DROP CHECK `CK_Properties_RequiredCondition`, DROP CHECK `CK_Properties_FloorMetadata`;
 -- Reproduce the initial release's genuinely unspecified seller metadata on one
