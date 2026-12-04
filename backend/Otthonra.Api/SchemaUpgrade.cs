@@ -374,7 +374,9 @@ public static class SchemaUpgrade
                     command.CommandText = "SELECT `Id`,`Name` FROM `Users` WHERE `FirstName`='' AND (@after IS NULL OR `Id`>@after) ORDER BY `Id` LIMIT 500";
                     var parameter = command.CreateParameter(); parameter.ParameterName = "@after"; parameter.Value = (object?)after ?? DBNull.Value; command.Parameters.Add(parameter);
                     await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-                    while (await reader.ReadAsync(cancellationToken)) rows.Add((reader.GetString(0), reader.GetString(1)));
+                    // MySqlConnector materializes CHAR(36) identifiers as Guid.
+                    // Use the canonical stored text format for the next page and UPDATE.
+                    while (await reader.ReadAsync(cancellationToken)) rows.Add((reader.GetGuid(0).ToString("D"), reader.GetString(1)));
                 }
                 if (rows.Count == 0) break;
                 foreach (var row in rows)

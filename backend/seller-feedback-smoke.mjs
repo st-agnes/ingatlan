@@ -67,7 +67,7 @@ if(mode==='--setup'){
  const suffix=randomUUID(),f={tokens:{},ids:{},emails:{},properties:{},packages:{},requests:{},phone:'+36 30 555 0861'};
  for(const [key,name,accountType]of [['seller','Nagy Péter','private'],['buyer','Kovács Anna','private'],['other','Szabó Eszter','agent']]){
   const email=`feedback-${key}-${suffix}@example.test`,session=await api('/auth/register',{method:'POST',body:{name,email,password:'FeedbackSmoke2026!',phone:f.phone,accountType}});
-  f.tokens[key]=session.accessToken;f.ids[key]=session.user.id;f.emails[key]=email;
+  f.tokens[key]=session.accessToken;f.ids[key]=session.user.id;f.emails[key]=email;f.phone=session.user.phone;
  }
  for(const key of ['main',...Array.from({length:7},(_,i)=>`reason${i+1}`),'pendingExpiry','plan20','plan50','capacity'])f.properties[key]=await createProperty(f.tokens.seller,`Visszajelzési próba ${key}`);
  f.ownProperty=await createProperty(f.tokens.buyer,'Saját ingatlan a jogosultsági próbához');
