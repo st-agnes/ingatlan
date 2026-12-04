@@ -53,7 +53,7 @@ public static class PublicListingConnections
             orderby match.CreatedAt descending, match.Id descending
             select new ListingConnectionRow(match.Id, match.CreatedAt,
                 property.Id, property.Title, property.PublicListingKey, search.Id, search.Title, search.PublicListingKey,
-                contact.Id, contact.Name, contact.Email, contact.Phone, contact.AccountType);
+                contact.Id, contact.LastName == "" ? contact.FirstName : contact.LastName + " " + contact.FirstName, contact.Email, contact.Phone, contact.AccountType);
     }
 
     public static ListingConnection From(ListingConnectionRow? row) => row is null ? new(false) : new(true, row.MatchId,

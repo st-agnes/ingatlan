@@ -28,17 +28,17 @@ public static class PublicListings
                 var row = await (from property in db.Properties.AsNoTracking()
                     join owner in db.Users.AsNoTracking() on property.OwnerId equals owner.Id
                     where !property.Archived && property.PublicListingKey == key
-                    select new { Property = property, owner.Name, owner.AccountType })
+                    select new { Property = property, owner.FirstName, owner.AccountType })
                     .SingleOrDefaultAsync(cancellationToken);
-                var listing = row is null ? null : Property(row.Property, row.AccountType, row.Name);
+                var listing = row is null ? null : Property(row.Property, row.AccountType, ownerGivenName: row.FirstName);
                 return listing is null ? Results.NotFound() : Results.Ok(listing);
             }
             var result = await (from search in db.SearchRequests.AsNoTracking()
                 join owner in db.Users.AsNoTracking() on search.OwnerId equals owner.Id
                 where !search.Archived && search.PublicListingKey == key
-                select new { Search = search, owner.Name, owner.AccountType })
+                select new { Search = search, owner.FirstName, owner.AccountType })
                 .SingleOrDefaultAsync(cancellationToken);
-            var detail = result is null ? null : Search(result.Search, result.AccountType, result.Name);
+            var detail = result is null ? null : Search(result.Search, result.AccountType, ownerGivenName: result.FirstName);
             return detail is null ? Results.NotFound() : Results.Ok(detail);
         }).AllowAnonymous();
         return endpoints;
@@ -84,9 +84,9 @@ public static class PublicListings
         catch (JsonException) { return []; }
     }
 
-    public static PublicListingDetail? Property(Property property, string? accountType, string? ownerName = null)
+    public static PublicListingDetail? Property(Property property, string? accountType, string? ownerName = null, string? ownerGivenName = null)
     {
-        var teaser = PublicLanding.PropertyTeaser(property, accountType, ownerName)?.Teaser;
+        var teaser = PublicLanding.PropertyTeaser(property, accountType, ownerName, ownerGivenName)?.Teaser;
         if (teaser?.Prefill is not { } seed) return null;
         var location = LocationCatalog.ForProperty(property)!;
         var house = teaser.Type == "Ház";
@@ -115,9 +115,9 @@ public static class PublicListings
         return new("property", teaser.SourceKey, teaser.SourceKey, teaser.Title, teaser.OwnerFirstName, teaser.OwnerAccountType, listing, seed);
     }
 
-    public static PublicListingDetail? Search(SearchRequest search, string? accountType, string? ownerName = null)
+    public static PublicListingDetail? Search(SearchRequest search, string? accountType, string? ownerName = null, string? ownerGivenName = null)
     {
-        var teaser = PublicLanding.SearchTeaser(search, accountType, ownerName)?.Teaser;
+        var teaser = PublicLanding.SearchTeaser(search, accountType, ownerName, ownerGivenName)?.Teaser;
         if (teaser?.Prefill is not { } seed) return null;
         var description = Description(search.Description);
         var moveIn = Text(search.MoveIn); var financing = Text(search.Financing);

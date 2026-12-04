@@ -1,6 +1,8 @@
 import {assertDescriptionContactFree,containsContactDetails} from './contact-policy.js';
+import {normalizeUserNames,userDisplayName,publicUserFirstName} from './user-names.js';
+import {normalizeHungarianPhone} from './phone-number.js';
 import { model as demoModel, demoLanding, demoPublicListing } from './model.js';
-import {publicFirstName,publicTitle} from './public-profile.js';
+import {publicTitle} from './public-profile.js';
 import {FEEDBACK_OPTIONS,FEEDBACK_PACKAGE_SIZES,FEEDBACK_QUESTION,feedbackTitle} from './feedback.js';
 import { regions } from './regions-data.js';
 import {searchSpecificity} from './matching.js';
@@ -154,7 +156,7 @@ function propertyFromApi(value, own = false) {
   const visibleStreet=!hideStreet?inputText(value.street):'',visibleNumber=!hideHouseNumber?inputText(value.houseNumber):'';
   const publicAddress=visibleStreet?[visibleStreet,visibleNumber].filter(Boolean).join(' '):!hideStreet&&!hideHouseNumber?inputText(value.address):'';
   return normalizePropertyAttributes({
-    id: String(value.id), publicListingKey:originFromListing('property',value.publicListingKey)?.key??null, ownerId: String(value.ownerId ?? value.userId ?? ''), ownerAccountType:normalizeAccountType(value.ownerAccountType), ownerFirstName:publicFirstName(value.ownerFirstName),
+    id: String(value.id), publicListingKey:originFromListing('property',value.publicListingKey)?.key??null, ownerId: String(value.ownerId ?? value.userId ?? ''), ownerAccountType:normalizeAccountType(value.ownerAccountType), ownerFirstName:publicUserFirstName({firstName:value.ownerFirstName}),
     title: value.title || '', locationId:location?.id ?? declaredId ?? '', location:clone(location), city: location?.city ?? value.city ?? '', district: location ? location.district || '' : value.district ?? '', neighborhood: value.neighborhood || '', address: own ? value.address || '' : publicAddress,hideStreet,hideHouseNumber,...(!own&&!hideStreet?{street:visibleStreet,...(!hideHouseNumber?{houseNumber:visibleNumber}:{})}:{}), description: value.description || '', createdAt: value.createdAt,
     neighborhoodIds: [...new Set((Array.isArray(value.neighborhoodIds) ? value.neighborhoodIds : []).filter(id => getLocation(id)?.kind === 'neighborhood'))],
     ...(own ? {addressDetails:privateAddressFromApi(value.addressDetails)} : {}),
@@ -177,7 +179,7 @@ function searchFromApi(value,own=false) {
   const declaredIds = value.locationIds != null ? clone(value.locationIds) : Array.isArray(value.locations) ? value.locations.map(location=>location?.id) : null;
   const locationIds = declaredIds == null || Array.isArray(declaredIds) && !declaredIds.length ? locations.map(location=>location.id) : declaredIds;
   const search = normalizeSearchAttributes({
-    id: String(value.id), publicListingKey:originFromListing('search',value.publicListingKey)?.key??null, ownerId: String(value.ownerId ?? value.userId ?? ''), ownerAccountType:normalizeAccountType(value.ownerAccountType), ownerFirstName:publicFirstName(value.ownerFirstName),
+    id: String(value.id), publicListingKey:originFromListing('search',value.publicListingKey)?.key??null, ownerId: String(value.ownerId ?? value.userId ?? ''), ownerAccountType:normalizeAccountType(value.ownerAccountType), ownerFirstName:publicUserFirstName({firstName:value.ownerFirstName}),
     title: value.title || '', locationIds, locations:clone(locations), city: locations[0]?.city ?? value.city ?? '', districts: locations.filter(location=>location.city===locations[0]?.city&&location.district).map(location=>location.district), description: value.description || '', moveIn: value.moveIn || '', buyerName: value.buyerName || '', financing: value.financing || '', avatar: value.avatar || '', createdAt: value.createdAt,
     type: value.type || value.propertyType || 'Lakás',
     minPrice: millions(value.minPriceHuf ?? value.minPrice ?? null), maxPrice: millions(!own&&value.publicMaxPrice!=null?value.publicMaxPrice:value.maxPriceHuf ?? value.maxPrice ?? null),
@@ -206,13 +208,8 @@ function inputNumber(value, name, nullable = false) {
 }
 const inputBoolean = value => value === true || value === 1 || ['true', '1', 'on'].includes(String(value).toLowerCase());
 const inputText = value => value == null ? '' : String(value).trim();
-function requiredPhone(value) {
-  if(typeof value!=='string')throw new Error('A telefonszám megadása kötelező.');
-  const phone=inputText(value);
-  if(!phone)throw new Error('A telefonszám megadása kötelező.');
-  if(phone.length>40)throw new Error('A telefonszám legfeljebb 40 karakter lehet.');
-  return phone;
-}
+function requiredPhone(value) { return normalizeHungarianPhone(value); }
+
 const inputStrings = value => Array.isArray(value) ? value.map(inputText).filter(Boolean) : inputText(value).split(/[,\n]/).map(inputText).filter(Boolean);
 function propertyToApi(value, updating = false) {
   const type = inputText(value.type) || 'Lakás';
@@ -336,8 +333,8 @@ function feedbackPackageFromApi(value) {
 }
 function feedbackPromptFromApi(value) {
   if(!value||typeof value!=='object'||typeof value.id!=='string'||!value.id||typeof value.propertyId!=='string'||!value.propertyId)return null;
-  const sellerFirstName=publicFirstName(value.sellerFirstName);
-  return {id:value.id,propertyId:value.propertyId,sellerFirstName,title:feedbackTitle(sellerFirstName),question:FEEDBACK_QUESTION,
+  const sellerFirstName=publicUserFirstName({firstName:value.sellerFirstName});
+  return {id:value.id,propertyId:value.propertyId,sellerFirstName,title:feedbackTitle({firstName:sellerFirstName}),question:FEEDBACK_QUESTION,
     options:FEEDBACK_OPTIONS.map(option=>({...option})),expiresAt:value.expiresAt};
 }
 function propertyInsightsFromApi(value) {
@@ -404,7 +401,7 @@ export class ApiModel {
     this.active = active;
     const decisionsLoaded=requestDecisions&&entities.decisionsIncluded!==false;
     return {
-      user: { accountType:normalizeAccountType(user.accountType), id: String(user.id), name: user.name || user.displayName || '', email: user.email || '', phone: user.phone || user.phoneNumber || '', avatar: user.avatar || initials(user.name || user.displayName) },
+      user: { accountType:normalizeAccountType(user.accountType), id: String(user.id), ...normalizeUserNames(user), name: userDisplayName(user), email: user.email || '', phone: user.phone || user.phoneNumber || '', avatar: user.avatar || initials(userDisplayName(user)) },
       credits: Number(profile.credits ?? profile.creditBalance ?? profile.balance ?? user.credits ?? 0), active,
       properties: rows(entities.properties).map(value=>propertyFromApi(value,String(value.ownerId ?? value.userId ?? '')===this.userId)), searches: rows(entities.searches || entities.searchRequests).map(value=>searchFromApi(value,String(value.ownerId??value.userId??'')===this.userId)),
       decisions: decisionsLoaded?rows(entities.decisions || profile.decisions).map(d=>({...Object.fromEntries(Object.entries(clone(d)).filter(([key])=>key!=='searchRequest')),id:String(d.id),actorId:String(d.actorId),propertyId:String(d.propertyId),searchId:String(d.searchId??d.searchRequestId),property:propertyFromApi(d.property,String(d.property?.ownerId)===this.userId),search:searchFromApi(d.search??d.searchRequest,String((d.search??d.searchRequest)?.ownerId)===this.userId)})):[],decisionsLoaded,
@@ -575,7 +572,7 @@ export class ApiModel {
     if(!['property','search'].includes(entityKind)||typeof entityId!=='string'||!entityId.trim())throw new Error('Érvénytelen jelentési profil.');
     return this.call('/reports','POST',{entityKind,entityId,reason:normalizeReportReason(reason)});
   }
-  async updateProfile(data) { return this.call('/me', 'PUT', { name: data.name, email: data.email, phone: requiredPhone(data.phone) }); }
+  async updateProfile(data) { return this.call('/me', 'PUT', { ...normalizeUserNames(data,{strict:true}), email: data.email, phone: requiredPhone(data.phone) }); }
   async buyDemoCredits(amount) { return this.call('/credits/demo-topup', 'POST', { amount: Number(amount) }); }
   async createCheckout(amount) {
     const creditAmount = inputNumber(amount, 'kreditmennyiség');
@@ -613,7 +610,7 @@ export function publicListingFromApi(kind,key,value,{pricesInHuf=true}={}) {
   const source=value.listing&&typeof value.listing==='object'?value.listing:{};
   const prefill=sanitizeTeaserPrefill(kind,value.prefill,{pricesInHuf});
   const price=v=>pricesInHuf?millions(nullableNumber(v)):nullableNumber(v);
-  const common={title:containsContactDetails(value.title||source.title)?(kind==='property'?'Eladó ingatlan':'Ingatlant keresnek'):publicTitle(value.title||source.title,kind==='property'?'Eladó ingatlan':'Ingatlant keresnek'),type:inputText(source.type),description:typeof source.description==='string'&&!containsContactDetails(source.description)?source.description.slice(0,6000):'',ownerFirstName:publicFirstName(value.ownerFirstName),ownerAccountType:normalizeAccountType(value.ownerAccountType)};
+  const common={title:containsContactDetails(value.title||source.title)?(kind==='property'?'Eladó ingatlan':'Ingatlant keresnek'):publicTitle(value.title||source.title,kind==='property'?'Eladó ingatlan':'Ingatlant keresnek'),type:inputText(source.type),description:typeof source.description==='string'&&!containsContactDetails(source.description)?source.description.slice(0,6000):'',ownerFirstName:publicUserFirstName({firstName:value.ownerFirstName}),ownerAccountType:normalizeAccountType(value.ownerAccountType)};
   let listing;
   if(kind==='property'){
     const p=normalizePropertyAttributes({...source});
@@ -729,8 +726,8 @@ function landingFromApi(value) {
   const publicType=value=>['Lakás','Ház','Telek','Nyaraló','Garázs','Iroda','Üzlethelyiség','Egyéb'].includes(value)?value:'Ingatlan';
   return {
     regions:regions.map(region=>({...region})),region:clone(region),scope:region?'region':'national',
-    searches:rows(value?.searches).slice(0,16).map((item,index)=>({key:String(item.key??`search-${index+1}`),sourceKey:originFromListing('search',item.sourceKey)?.key??null,href:publicListingHref('search',item.sourceKey),title:publicTitle(item.title,'Ingatlant keresnek'),type:publicType(item.type),locations:(Array.isArray(item.locations)?item.locations:[]).filter(location=>typeof location==='string').slice(0,MAX_SEARCH_LOCATIONS),minPrice:millions(nullableNumber(item.minPrice)),maxPrice:millions(nullableNumber(item.publicMaxPrice??item.maxPrice)),minArea:nullableNumber(item.minArea),maxArea:nullableNumber(item.maxArea),minRooms:nullableNumber(item.minRooms),maxRooms:nullableNumber(item.maxRooms),ownerAccountType:normalizeAccountType(item.ownerAccountType),ownerFirstName:publicFirstName(item.ownerFirstName),prefill:sanitizeTeaserPrefill('search',item.prefill,{pricesInHuf:true})})),
-    properties:rows(value?.properties).slice(0,8).map((item,index)=>({key:String(item.key??`property-${index+1}`),sourceKey:originFromListing('property',item.sourceKey)?.key??null,href:publicListingHref('property',item.sourceKey),image:publicImage(item.image),title:publicTitle(item.title,'Eladó ingatlan'),type:publicType(item.type),location:String(item.location||''),price:millions(nullableNumber(item.price)),area:nullableNumber(item.area),wholeRooms:nullableNumber(item.wholeRooms),halfRooms:nullableNumber(item.halfRooms),rooms:nullableNumber(item.rooms),lotArea:nullableNumber(item.lotArea),ownerAccountType:normalizeAccountType(item.ownerAccountType),ownerFirstName:publicFirstName(item.ownerFirstName),prefill:sanitizeTeaserPrefill('property',item.prefill,{pricesInHuf:true})}))
+    searches:rows(value?.searches).slice(0,16).map((item,index)=>({key:String(item.key??`search-${index+1}`),sourceKey:originFromListing('search',item.sourceKey)?.key??null,href:publicListingHref('search',item.sourceKey),title:publicTitle(item.title,'Ingatlant keresnek'),type:publicType(item.type),locations:(Array.isArray(item.locations)?item.locations:[]).filter(location=>typeof location==='string').slice(0,MAX_SEARCH_LOCATIONS),minPrice:millions(nullableNumber(item.minPrice)),maxPrice:millions(nullableNumber(item.publicMaxPrice??item.maxPrice)),minArea:nullableNumber(item.minArea),maxArea:nullableNumber(item.maxArea),minRooms:nullableNumber(item.minRooms),maxRooms:nullableNumber(item.maxRooms),ownerAccountType:normalizeAccountType(item.ownerAccountType),ownerFirstName:publicUserFirstName({firstName:item.ownerFirstName}),prefill:sanitizeTeaserPrefill('search',item.prefill,{pricesInHuf:true})})),
+    properties:rows(value?.properties).slice(0,8).map((item,index)=>({key:String(item.key??`property-${index+1}`),sourceKey:originFromListing('property',item.sourceKey)?.key??null,href:publicListingHref('property',item.sourceKey),image:publicImage(item.image),title:publicTitle(item.title,'Eladó ingatlan'),type:publicType(item.type),location:String(item.location||''),price:millions(nullableNumber(item.price)),area:nullableNumber(item.area),wholeRooms:nullableNumber(item.wholeRooms),halfRooms:nullableNumber(item.halfRooms),rooms:nullableNumber(item.rooms),lotArea:nullableNumber(item.lotArea),ownerAccountType:normalizeAccountType(item.ownerAccountType),ownerFirstName:publicUserFirstName({firstName:item.ownerFirstName}),prefill:sanitizeTeaserPrefill('property',item.prefill,{pricesInHuf:true})}))
   };
 }
 export async function fetchLanding({region,signal}={}) {
@@ -766,7 +763,7 @@ export function getModel() {
 export async function connectApi(baseUrl, email, password, registerData) {
   const base = apiBase(baseUrl);
   if (hostedMode() && base !== hostedApiBase()) throw new Error('Ehhez a munkatérhez a saját webcímén jelentkezhetsz be.');
-  const registration=registerData?{...registerData,accountType:normalizeAccountType(registerData.accountType,{strict:true}),phone:requiredPhone(registerData.phone)}:{};
+  const registration=registerData?{...normalizeUserNames(registerData,{strict:true}),accountType:normalizeAccountType(registerData.accountType,{strict:true}),phone:requiredPhone(registerData.phone)}:{};
   const attempt=beginAuthAttempt();
   const result = await request(base, null, registerData ? '/auth/register' : '/auth/login', 'POST', { ...registration, email: String(email).trim(), password: String(password) });
   requireCurrentAuthAttempt(attempt);

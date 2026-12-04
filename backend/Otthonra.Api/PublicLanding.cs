@@ -66,7 +66,7 @@ public static class PublicLanding
     };
     private static decimal? SafeBound(decimal? value) => value >= 0 ? value : null;
 
-    public static (LandingSearchTeaser Teaser, string[] Regions)? SearchTeaser(SearchRequest search, string? accountType, string? ownerName = null)
+    public static (LandingSearchTeaser Teaser, string[] Regions)? SearchTeaser(SearchRequest search, string? accountType, string? ownerName = null, string? ownerGivenName = null)
     {
         if (search.Archived) return null;
         Location[] locations;
@@ -77,11 +77,11 @@ public static class PublicLanding
         return (new LandingSearchTeaser("", PublicListings.Title(search.Title, SearchTitle(type)), type,
             locations.Select(location => location.Label).ToArray(), SafeBound(search.MinPrice), SafeBound(SearchBudgets.PublicMaximum(search)),
             SafeBound(search.MinArea), SafeBound(search.MaxArea), SafeBound(search.MinRooms), SafeBound(search.MaxRooms),
-            AccountTypes.PublicType(accountType), PublicProfile.FirstName(ownerName), LandingPrefill.Search(search, locations),
+            AccountTypes.PublicType(accountType), ownerGivenName is null ? PublicProfile.FirstName(ownerName) : PublicProfile.GivenName(ownerGivenName), LandingPrefill.Search(search, locations),
             SourceKey("search", search.Id)), RegionCatalog.ForLocations(locations));
     }
 
-    public static (LandingPropertyTeaser Teaser, string[] Regions)? PropertyTeaser(Property property, string? accountType, string? ownerName = null)
+    public static (LandingPropertyTeaser Teaser, string[] Regions)? PropertyTeaser(Property property, string? accountType, string? ownerName = null, string? ownerGivenName = null)
     {
         if (property.Archived || property.Price <= 0 || property.Area <= 0 || property.Rooms < 0) return null;
         // A declared unknown identity must not become a public listing through
@@ -94,7 +94,7 @@ public static class PublicLanding
         return (new LandingPropertyTeaser("", PublicListings.Title(property.Title, "Eladó " + type.ToLowerInvariant()), type, location.Label,
             property.Price, property.Area, rooms.WholeRooms >= 0 ? rooms.WholeRooms : null,
             rooms.HalfRooms >= 0 ? rooms.HalfRooms : null, property.Rooms,
-            type == "Ház" ? SafeBound(property.LotArea) : null, AccountTypes.PublicType(accountType), PublicProfile.FirstName(ownerName),
+            type == "Ház" ? SafeBound(property.LotArea) : null, AccountTypes.PublicType(accountType), ownerGivenName is null ? PublicProfile.FirstName(ownerName) : PublicProfile.GivenName(ownerGivenName),
             LandingPrefill.Property(property, location), SourceKey("property", property.Id), PublicListings.Images(property.ImagesJson).FirstOrDefault() ?? ""),
             RegionCatalog.ForLocation(location));
     }
@@ -118,9 +118,9 @@ public sealed class PublicLandingSnapshot
             .ToDictionary(id => id, _ => new Content(new Random(random.Next())), StringComparer.Ordinal);
     }
 
-    public void Add(SearchRequest search, string? accountType, string? ownerName = null)
+    public void Add(SearchRequest search, string? accountType, string? ownerName = null, string? ownerGivenName = null)
     {
-        if (PublicLanding.SearchTeaser(search, accountType, ownerName) is not { } item) return;
+        if (PublicLanding.SearchTeaser(search, accountType, ownerName, ownerGivenName) is not { } item) return;
         var candidate = new LandingCandidate<LandingSearchTeaser>(search.Id, item.Teaser, LandingTraits.From(item.Teaser));
         foreach (var id in item.Regions.Prepend(""))
         {
@@ -128,9 +128,9 @@ public sealed class PublicLandingSnapshot
             lock (content.Gate) content.Searches.Add(candidate);
         }
     }
-    public void Add(Property property, string? accountType, string? ownerName = null)
+    public void Add(Property property, string? accountType, string? ownerName = null, string? ownerGivenName = null)
     {
-        if (PublicLanding.PropertyTeaser(property, accountType, ownerName) is not { } item) return;
+        if (PublicLanding.PropertyTeaser(property, accountType, ownerName, ownerGivenName) is not { } item) return;
         var candidate = new LandingCandidate<LandingPropertyTeaser>(property.Id, item.Teaser, LandingTraits.From(item.Teaser));
         foreach (var id in item.Regions.Prepend(""))
         {
@@ -190,7 +190,7 @@ public sealed class PublicLandingCache
             s.`FloorsJson`,s.`HeatingTypesJson`,s.`Balcony`,s.`Elevator`,
             s.`ExcludeTopFloor`,s.`ExcludeGroundFloorAndBelow`,s.`AirConditioning`,
             s.`PrivateGarden`,s.`AtticPreference`,s.`MinEnergyRating`,s.`Title`,
-            u.`Name`,u.`AccountType`,
+            u.`FirstName`,u.`AccountType`,
             COALESCE((SELECT JSON_ARRAYAGG(JSON_OBJECT('id',l.`LocationId`,'order',l.`SortOrder`))
                 FROM `SearchLocations` l WHERE l.`SearchRequestId`=s.`Id`),JSON_ARRAY()) AS `LocationRows`
         FROM `SearchRequests` s JOIN `Users` u ON u.`Id`=s.`OwnerId`
@@ -203,7 +203,7 @@ public sealed class PublicLandingCache
             p.`ConstructionAge`,p.`View`,p.`CeilingHeight`,p.`Floor`,p.`FloorIsUpperRange`,
             p.`BuildingFloors`,p.`AirConditioning`,p.`PrivateGarden`,p.`HeatingType`,
             p.`Balcony`,p.`Elevator`,p.`Title`,p.`ImagesJson`,p.`IsAttic`,
-            p.`EnergyRating`,p.`EnergyRatingScheme`,u.`Name`,u.`AccountType`,
+            p.`EnergyRating`,p.`EnergyRatingScheme`,u.`FirstName`,u.`AccountType`,
             COALESCE((SELECT JSON_ARRAYAGG(n.`NeighborhoodId`) FROM `PropertyNeighborhoods` n
                 WHERE n.`PropertyId`=p.`Id`),JSON_ARRAY()) AS `NeighborhoodIdsJson`
         FROM `Properties` p JOIN `Users` u ON u.`Id`=p.`OwnerId`
@@ -249,7 +249,7 @@ public sealed class PublicLandingCache
                         SearchRequestId = search.Id, LocationId = row.GetProperty("id").GetString()!,
                         SortOrder = row.GetProperty("order").GetInt32()
                     }).ToList();
-                    snapshot.Add(search, Text(reader, "AccountType"), Text(reader, "Name"));
+                    snapshot.Add(search, Text(reader, "AccountType"), ownerGivenName: Text(reader, "FirstName"));
                 }
             }
             await using (var command = connection.CreateCommand())
@@ -274,7 +274,7 @@ public sealed class PublicLandingCache
                         Elevator = Flag(reader, "Elevator"), Title = Text(reader, "Title"), ImagesJson = Text(reader, "ImagesJson"),
                         IsAttic = NullableFlag(reader, "IsAttic"), EnergyRating = Text(reader, "EnergyRating"),
                         EnergyRatingScheme = Text(reader, "EnergyRatingScheme"), NeighborhoodIdsJson = Text(reader, "NeighborhoodIdsJson")
-                    }, Text(reader, "AccountType"), Text(reader, "Name"));
+                    }, Text(reader, "AccountType"), ownerGivenName: Text(reader, "FirstName"));
             }
         }
         finally { if (opened) await db.Database.CloseConnectionAsync(); }

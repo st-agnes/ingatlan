@@ -3,6 +3,11 @@
 -- point and canonical location selection is preserved so the upgrade can enforce
 -- the new required spatial column and relation-only membership storage.
 -- No application deployment executes this file.
+-- Restore the former full-name storage only in this disposable CI fixture.
+-- The upgrade must split it again before dropping the legacy column.
+ALTER TABLE `Users` ADD COLUMN `Name` varchar(255) NOT NULL DEFAULT '';
+UPDATE `Users` SET `Name`=TRIM(CONCAT_WS(' ',NULLIF(`LastName`,''),`FirstName`));
+ALTER TABLE `Users` DROP COLUMN `FirstName`, DROP COLUMN `LastName`;
 -- Restore the old duplicated label only in this stopped disposable fixture.
 -- Its deliberately stale value must disappear with the deployment-only drop.
 ALTER TABLE `Properties` ADD COLUMN `Neighborhood` varchar(255) NOT NULL DEFAULT 'Nagyerdő környéke';

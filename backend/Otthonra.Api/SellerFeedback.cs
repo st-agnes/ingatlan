@@ -40,9 +40,9 @@ public static class SellerFeedbackPolicy
         package.RefundedAt, package.RefundedCredits,
         !IsPeriodActive(package, now) ? "expired" : package.ReceivedCount >= package.Size ? "completed" : "active");
 
-    public static string PromptTitle(string? name)
+    public static string PromptTitle(string? name, bool givenNameProvided = false)
     {
-        var givenName = PublicProfile.FirstName(name);
+        var givenName = givenNameProvided ? PublicProfile.GivenName(name) : PublicProfile.FirstName(name);
         if (givenName.Length == 0) return "Segíts az eladónak egy visszajelzéssel";
         string dative;
         if (givenName.EndsWith('a')) dative = givenName[..^1] + "ának";
@@ -252,7 +252,7 @@ public static class SellerFeedback
             ExpiresAt = new[] { now.AddMinutes(SellerFeedbackPolicy.InvitationMinutes), package.ExpiresAt }.Min() };
         db.FeedbackInvitations.Add(invitation);
         buyer.FeedbackPassCounter = 0;
-        var ownerName = await db.Users.AsNoTracking().Where(row => row.Id == package.OwnerId).Select(row => row.Name).SingleAsync(cancellationToken);
+        var ownerName = await db.Users.AsNoTracking().Where(row => row.Id == package.OwnerId).Select(row => row.FirstName).SingleAsync(cancellationToken);
         return Prompt(invitation, ownerName);
     }
 
@@ -264,14 +264,14 @@ public static class SellerFeedback
             where invitation.BuyerId == buyerId && invitation.AnsweredAt == null && invitation.ExpiresAt > now
                 && package.ExpiresAt > now && package.RefundedAt == null && package.ReceivedCount < package.Size
             orderby invitation.CreatedAt, invitation.Id
-            select new { Invitation = invitation, owner.Name }).FirstOrDefaultAsync(cancellationToken);
-        return row is null ? null : Prompt(row.Invitation, row.Name);
+            select new { Invitation = invitation, owner.FirstName }).FirstOrDefaultAsync(cancellationToken);
+        return row is null ? null : Prompt(row.Invitation, row.FirstName);
     }
 
     private static FeedbackPrompt Prompt(FeedbackInvitation invitation, string ownerName)
     {
-        var firstName = PublicProfile.FirstName(ownerName);
-        return new(invitation.Id, invitation.PropertyId, firstName, SellerFeedbackPolicy.PromptTitle(firstName),
+        var firstName = PublicProfile.GivenName(ownerName);
+        return new(invitation.Id, invitation.PropertyId, firstName, SellerFeedbackPolicy.PromptTitle(firstName, givenNameProvided: true),
             "Miért nem tetszett az ingatlan?", SellerFeedbackPolicy.Options, invitation.ExpiresAt);
     }
     private static async Task<Property> OwnedPropertyAsync(AppDb db, Guid id, Guid uid, CancellationToken cancellationToken) =>

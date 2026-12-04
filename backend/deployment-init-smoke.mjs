@@ -117,10 +117,10 @@ async function rejectsServing(env){
   assert.equal(await listening(5000),false);
  }finally{await stop(processState);}
 }
-function sentinel(){return query("SELECT Name,Credits FROM Users WHERE Email='anna@otthonra.local'");}
+function sentinel(){return query("SELECT CONCAT_WS(' ',NULLIF(LastName,''),FirstName),Credits FROM Users WHERE Email='anna@otthonra.local'");}
 function changeSentinel(name,credits){
  assert.match(name,/^[a-z -]+$/);assert.ok(Number.isInteger(credits)&&credits>0);
- query(`UPDATE Users SET Name='${name}',Credits=${credits} WHERE Email='anna@otthonra.local'`);
+ query(`UPDATE Users SET FirstName='${name}',LastName='',Credits=${credits} WHERE Email='anna@otthonra.local'`);
  assert.equal(sentinel(),`${name}\t${credits}`);
 }
 function receipts(){return query('SELECT DeploymentId,DeploymentImage,ContractHash,RequestedAt,CompletedAt,DeploymentName,SeedTestFixtures,SeedDemo,TestDataVersion FROM __OtthonraDeploymentInitializations ORDER BY DeploymentId');}
@@ -229,7 +229,7 @@ try{
 
  await initialize(settings('ci-deployment-b',1000));
  const anna=catalog.users.find(user=>user.email==='anna@otthonra.local');
- assert.equal(sentinel(),`${anna.name}\t${anna.startingCredits??100}`,'A new deployment must restore the fixtures even when the catalog version is unchanged.');
+ assert.equal(sentinel(),`${[anna.lastName,anna.firstName].filter(Boolean).join(' ')}\t${anna.startingCredits??100}`,'A new deployment must restore the fixtures even when the catalog version is unchanged.');
  assert.equal(query("SELECT COUNT(*) FROM __OtthonraTestSeeds WHERE RevisionId='ci-deployment-b'"),'1');
  changeSentinel('ci newer deployment sentinel',776);
  const bReceipt=receipts(),bArtifacts=artifacts();
@@ -375,7 +375,7 @@ DELIMITER ;
  }finally{query('DROP TRIGGER ci_location_reseed_failure',{admin:true});}
  await serve(local,async()=>{
   assert.equal(query('SELECT COUNT(*) FROM Users'),String(catalog.users.length),'The same recorded revision must reseed after an interrupted migration cleanup.');
-  assert.equal(sentinel(),`${anna.name}\t${anna.startingCredits??100}`,'Recovery must restore actual fixture content, not only the expected table counts.');
+  assert.equal(sentinel(),`${[anna.lastName,anna.firstName].filter(Boolean).join(' ')}\t${anna.startingCredits??100}`,'Recovery must restore actual fixture content, not only the expected table counts.');
   assert.equal(query('SELECT COUNT(*) FROM Properties'),String(catalog.fixtures.filter(row=>row.kind==='property').length));
   assert.equal(query("SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='20261129-location-reseed-pending'"),'0','Only a committed successful seed may clear the pending marker.');
   assert.equal(query('SELECT GROUP_CONCAT(RevisionId ORDER BY RevisionId) FROM __OtthonraTestSeeds'),seedHistory,'Recovery must reuse the original revision instead of inventing a new one.');

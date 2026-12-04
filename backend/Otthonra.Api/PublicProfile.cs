@@ -20,6 +20,13 @@ public static class PublicProfile
     }
     private static bool HasContact(string value) => Email.IsMatch(value) || Link.IsMatch(value) || Phone.IsMatch(value);
 
+    public static string GivenName(string? firstName)
+    {
+        var value = Clean(firstName);
+        if (value.Length == 0 || value.Length > 100 || value.Contains('@') || value.Contains('<') || value.Contains('>') || HasContact(value)) return "";
+        return value.Split(' ', StringSplitOptions.RemoveEmptyEntries).All(word => NameToken.IsMatch(word)) ? value : "";
+    }
+
     public static string FirstName(string? name)
     {
         var value = Clean(name);

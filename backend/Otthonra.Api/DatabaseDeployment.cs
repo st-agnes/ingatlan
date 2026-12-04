@@ -41,10 +41,10 @@ public sealed record DatabaseInitializationReceipt(string DeploymentId, string D
 /// <summary>One deployment-time writer; serving replicas only verify a few indexed receipt/metadata rows.</summary>
 public static class DatabaseDeployment
 {
-    public const string ProtocolVersion = "20261130-deployment-initialization-v3-derived-neighborhood-names";
+    public const string ProtocolVersion = "20261204-deployment-initialization-v4-structured-user-names";
     public const string ReceiptTable = "__OtthonraDeploymentInitializations";
     // Packaging tests keep this tiny serving contract aligned with the embedded fixture header.
-    public const string ExpectedTestDataVersion = "20261130-test-fixtures-v13";
+    public const string ExpectedTestDataVersion = "20261204-test-fixtures-v14";
     private const int ReadTimeoutSeconds = 5;
 
     public static string ContractHashFor(string deploymentName, bool seedTestFixtures, bool seedDemo) =>
@@ -206,7 +206,8 @@ public static class DatabaseDeployment
                 (n.`SourceSha256`=r.`NeighborhoodVersion` AND n.`FeatureCount`=@neighborhoodCount
                     AND m.`SourceSha256`=r.`NeighborhoodVersion` AND a.`DatasetVersion`=r.`StreetVersion` AND a.`PolicyVersion`=@streetPolicy AND g.`Version`=r.`MatchingVersion` AND g.`PointsVersion`=r.`MatchingPointsVersion`
                     AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@schema)
-                    AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@neighborhoodNamesSchema)) AS `ArtifactsCurrent`
+                    AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@neighborhoodNamesSchema)
+                    AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@userNamesSchema)) AS `ArtifactsCurrent`
             FROM `__OtthonraDeploymentInitializations` r
             LEFT JOIN `__OtthonraNeighborhoodDataset` n ON n.`Id`=1
             LEFT JOIN `__OtthonraNeighborhoodMembership` m ON m.`Id`=1
@@ -219,6 +220,7 @@ public static class DatabaseDeployment
         command.Parameters.AddWithValue("@streetPolicy", StreetData.AssociationPolicy);
         command.Parameters.AddWithValue("@schema", SchemaUpgrade.SingleSourceLocationsVersion);
         command.Parameters.AddWithValue("@neighborhoodNamesSchema", SchemaUpgrade.DerivedNeighborhoodNamesVersion);
+        command.Parameters.AddWithValue("@userNamesSchema", SchemaUpgrade.UserNamesVersion);
         await using var reader = await command.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct)) throw new InvalidOperationException("The requested database deployment has not completed initialization.");
         var receipt = new DatabaseInitializationReceipt(reader.GetString(0), reader.GetString(1), reader.GetString(2),

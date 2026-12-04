@@ -36,13 +36,13 @@ public static class PublicListingContext
             {
                 property = await db.Properties.AsNoTracking().SingleOrDefaultAsync(row => row.PublicListingKey == key && !row.Archived, cancellationToken);
                 targetOwner = property is null ? null : await db.Users.AsNoTracking().SingleOrDefaultAsync(row => row.Id == property.OwnerId, cancellationToken);
-                if (property is null || targetOwner is null || PublicListings.Property(property, targetOwner.AccountType, targetOwner.Name) is null) return Results.NotFound();
+                if (property is null || targetOwner is null || PublicListings.Property(property, targetOwner.AccountType, ownerGivenName: targetOwner.FirstName) is null) return Results.NotFound();
             }
             else
             {
                 search = await db.SearchRequests.AsNoTracking().SingleOrDefaultAsync(row => row.PublicListingKey == key && !row.Archived, cancellationToken);
                 targetOwner = search is null ? null : await db.Users.AsNoTracking().SingleOrDefaultAsync(row => row.Id == search.OwnerId, cancellationToken);
-                if (search is null || targetOwner is null || PublicListings.Search(search, targetOwner.AccountType, targetOwner.Name) is null) return Results.NotFound();
+                if (search is null || targetOwner is null || PublicListings.Search(search, targetOwner.AccountType, ownerGivenName: targetOwner.FirstName) is null) return Results.NotFound();
             }
 
             Property? activeProperty = null; SearchRequest? activeSearch = null;
@@ -66,8 +66,8 @@ public static class PublicListingContext
             var seller = buyer ? targetOwner : user; var seeker = buyer ? user : targetOwner;
             // Even the owned property is deliberately stripped of coordinates on
             // this compact page context. Its full editor DTO stays owner-only.
-            var item = new FeedItem(SafeCard(Dto.Property(property, false, seller.AccountType, seller.Name), property.Title, property.Description, "Eladó ingatlan"),
-                SafeCard(Dto.Search(search, seeker.AccountType, seeker.Name, own: buyer), search.Title, search.Description, "Keresési igény"), property.Id, search.Id,
+            var item = new FeedItem(SafeCard(Dto.Property(property, false, seller.AccountType, ownerGivenName: seller.FirstName), property.Title, property.Description, "Eladó ingatlan"),
+                SafeCard(Dto.Search(search, seeker.AccountType, own: buyer, ownerGivenName: seeker.FirstName), search.Title, search.Description, "Keresési igény"), property.Id, search.Id,
                 evaluation.Score, evaluation.Reasons, likedYou, evaluation.IsExact,
                 MatchingRanking.ValueForMoney(property), MatchingRanking.Prepare(search, sellerPerspective: !buyer).Specificity, evaluation.MatchDetails);
             var myDecision = prior is null ? null : prior.Liked ? "liked" : "passed";

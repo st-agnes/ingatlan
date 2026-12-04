@@ -2,9 +2,9 @@
 export const DEMO_PASSWORD = 'OtthonraDemo2026!';
 
 const LEGACY_USERS = [
-  {key: 'anna', name: 'Kovács Anna', email: 'anna@otthonra.local', phone: '+36 30 555 0101', active: {kind: 'search', key: 'anna-budapest'}},
-  {key: 'peter', name: 'Nagy Péter', email: 'peter@otthonra.local', phone: '+36 30 555 0102', active: {kind: 'property', key: 'peter-pozsonyi'}},
-  {key: 'eszter', name: 'Szabó Eszter', email: 'eszter@otthonra.local', phone: '+36 30 555 0103', active: {kind: 'search', key: 'eszter-buda'}}
+  {key: 'anna', lastName:'Kovács', firstName:'Anna', email: 'anna@otthonra.local', phone: '+36 30 555 0101', active: {kind: 'search', key: 'anna-budapest'}},
+  {key: 'peter', lastName:'Nagy', firstName:'Péter', email: 'peter@otthonra.local', phone: '+36 30 555 0102', active: {kind: 'property', key: 'peter-pozsonyi'}},
+  {key: 'eszter', lastName:'Szabó', firstName:'Eszter', email: 'eszter@otthonra.local', phone: '+36 30 555 0103', active: {kind: 'search', key: 'eszter-buda'}}
 ];
 
 const photos = [
@@ -136,17 +136,18 @@ const LEGACY_FIXTURES = [
 /** Stable batches add new counterparties without resetting any existing decision. */
 export const DEFAULT_BATCH = 'alap';
 const extraUsers = [
-  {key:'daniel-kozvetito', name:'Varga Dániel', email:'daniel.kozvetito', accountType:'agent'},
-  {key:'kata-kozvetito', name:'Kiss Kata', email:'kata.kozvetito', accountType:'agent'},
-  {key:'gabor-kozvetito', name:'Farkas Gábor', email:'gabor.kozvetito', accountType:'agent'},
-  {key:'reka', name:'Tóth Réka', email:'reka', accountType:'private'},
-  {key:'bence', name:'Németh Bence', email:'bence', accountType:'private'},
-  {key:'julia', name:'Molnár Júlia', email:'julia', accountType:'private'},
-  {key:'marton', name:'Varga Márton', email:'marton', accountType:'private'},
-  {key:'lilla', name:'Szabó Lilla', email:'lilla', accountType:'private'},
-  {key:'balazs', name:'Kiss Balázs', email:'balazs', accountType:'private'}
+  {key:'daniel-kozvetito', lastName:'Varga', firstName:'Dániel', email:'daniel.kozvetito', accountType:'agent'},
+  {key:'kata-kozvetito', lastName:'Kiss', firstName:'Kata', email:'kata.kozvetito', accountType:'agent'},
+  {key:'gabor-kozvetito', lastName:'Farkas', firstName:'Gábor', email:'gabor.kozvetito', accountType:'agent'},
+  {key:'reka', lastName:'Tóth', firstName:'Réka', email:'reka', accountType:'private'},
+  {key:'bence', lastName:'Németh', firstName:'Bence', email:'bence', accountType:'private'},
+  {key:'julia', lastName:'Molnár', firstName:'Júlia', email:'julia', accountType:'private'},
+  {key:'marton', lastName:'Varga', firstName:'Márton', email:'marton', accountType:'private'},
+  {key:'lilla', lastName:'Szabó', firstName:'Lilla', email:'lilla', accountType:'private'},
+  {key:'balazs', lastName:'Kiss', firstName:'Balázs', email:'balazs', accountType:'private'}
 ];
 const copy = value => JSON.parse(JSON.stringify(value));
+const displayName = user => [user.lastName, user.firstName].filter(Boolean).join(' ');
 
 const propertyExtras = (slot, ownerIndex) => ({
   condition:['Jó','Új/felújított','Átlagos','Felújítandó'][(slot + ownerIndex) % 4],
@@ -209,7 +210,7 @@ export function createDemoCatalog(batch = DEFAULT_BATCH) {
     const firstSearch = `${owner}-budapest-search-1`;
     const kind = definition.accountType === 'agent' || ownerIndex % 2 === 0 ? 'search' : 'property';
     users.push({
-      key:owner, name:definition.name + titleSuffix,
+      key:owner, lastName:definition.lastName, firstName:definition.firstName,
       email:`${definition.email}${batch === DEFAULT_BATCH ? '' : `+${batch}`}@otthonra.local`,
       phone:`+36 30 555 ${String(111 + ownerIndex).padStart(4,'0')}`,
       accountType:definition.accountType,
@@ -349,8 +350,8 @@ export function createDemoCatalog(batch = DEFAULT_BATCH) {
   const seller = 'feedbackseller' + keySuffix, buyer = 'feedbackbuyer' + keySuffix;
   const propertyKey = 'feedback-demo-property' + keySuffix, searchKey = 'feedback-demo-search' + keySuffix;
   users.push(
-    {key:seller,name:'Teszt Péter' + titleSuffix,email:`visszajelzes-elado${batch === DEFAULT_BATCH ? '' : `+${batch}`}@otthonra.local`,phone:'+36 30 555 0201',accountType:'private',active:{kind:'property',key:propertyKey}},
-    {key:buyer,name:'Teszt Anna' + titleSuffix,email:`visszajelzes-kereso${batch === DEFAULT_BATCH ? '' : `+${batch}`}@otthonra.local`,phone:'+36 30 555 0202',accountType:'private',active:{kind:'search',key:searchKey}}
+    {key:seller,lastName:'Teszt', firstName:'Péter',email:`visszajelzes-elado${batch === DEFAULT_BATCH ? '' : `+${batch}`}@otthonra.local`,phone:'+36 30 555 0201',accountType:'private',active:{kind:'property',key:propertyKey}},
+    {key:buyer,lastName:'Teszt', firstName:'Anna',email:`visszajelzes-kereso${batch === DEFAULT_BATCH ? '' : `+${batch}`}@otthonra.local`,phone:'+36 30 555 0202',accountType:'private',active:{kind:'search',key:searchKey}}
   );
   fixtures.push(
     {key:propertyKey,owner:seller,kind:'property',input:{...copy(propertyDefaults),title:'Visszajelzés-próba · Tisza-tavi nyaraló' + titleSuffix,
@@ -364,23 +365,23 @@ export function createDemoCatalog(batch = DEFAULT_BATCH) {
   // Named workspaces contain real test activity immediately after a
   // startup seed. The optional API importer still imports these profiles only.
   const activityUsers = [
-    {key:'activitybuyer',name:'Teszt Dóra',email:'aktivitas-kereso',accountType:'private',activeKind:'search'},
-    {key:'activityseller',name:'Teszt Áron',email:'aktivitas-elado',accountType:'private',activeKind:'property'},
-    {key:'activityagent',name:'Teszt Nóra',email:'aktivitas-ingatlanos',accountType:'agent',activeKind:'search'}
+    {key:'activitybuyer',lastName:'Teszt', firstName:'Dóra',email:'aktivitas-kereso',accountType:'private',activeKind:'search'},
+    {key:'activityseller',lastName:'Teszt', firstName:'Áron',email:'aktivitas-elado',accountType:'private',activeKind:'property'},
+    {key:'activityagent',lastName:'Teszt', firstName:'Nóra',email:'aktivitas-ingatlanos',accountType:'agent',activeKind:'search'}
   ];
   const activityKey = key => key + keySuffix;
   for (const [index, definition] of activityUsers.entries()) {
     const owner=activityKey(definition.key);
-    users.push({key:owner,name:definition.name+titleSuffix,email:`${definition.email}${batch === DEFAULT_BATCH ? '' : `+${batch}`}@otthonra.local`,
+    users.push({key:owner,lastName:definition.lastName,firstName:definition.firstName,email:`${definition.email}${batch === DEFAULT_BATCH ? '' : `+${batch}`}@otthonra.local`,
       phone:`+36 30 555 03${index+1}0`,accountType:definition.accountType,startingCredits:500,
       active:{kind:definition.activeKind,key:activityKey(`${definition.key}-${definition.activeKind}-1`)}});
     for (const number of [1,2]) {
       fixtures.push({key:activityKey(`${definition.key}-property-${number}`),owner,kind:'property',input:{...copy(propertyDefaults),
-        title:`Aktivitás-próba · ${definition.name} ${number}. lakása${titleSuffix}`,city:'Budapest',district:'XIII.',locationId:'district:Budapest:13',
+        title:`Aktivitás-próba · ${displayName(definition)} ${number}. lakása${titleSuffix}`,city:'Budapest',district:'XIII.',locationId:'district:Budapest:13',
         neighborhood:'Újlipótváros',price:68_000_000+(number-1)*4_000_000,area:62+(number-1)*6,rooms:3,wholeRooms:3,halfRooms:0,
         floor:2,balcony:true,elevator:true,description:fictional+'Előkészített érdeklődésekkel és értesítésekkel kipróbálható lakás.'}});
       fixtures.push({key:activityKey(`${definition.key}-search-${number}`),owner,kind:'search',input:{...copy(searchDefaults),
-        title:`Aktivitás-próba · ${definition.name} ${number}. keresése${titleSuffix}`,city:'Budapest',districts:['XIII.'],locationIds:['district:Budapest:13'],
+        title:`Aktivitás-próba · ${displayName(definition)} ${number}. keresése${titleSuffix}`,city:'Budapest',districts:['XIII.'],locationIds:['district:Budapest:13'],
         maxPrice:100_000_000,minArea:40,minRooms:2,description:fictional+'Előkészített beérkező érdeklődésekhez és profilváltó értesítésekhez tartozó keresés.'}});
     }
   }

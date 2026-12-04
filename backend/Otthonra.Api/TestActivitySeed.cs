@@ -52,7 +52,7 @@ public static class TestActivitySeed
                     Id = TestDataSeed.StableId($"activity-charge:{scenario.Key}:{kind}"), UserId = actor.Id,
                     Amount = -cost, DecisionId = decision.Id, Description = "Előkészített tesztérdeklődés", CreatedAt = at
                 });
-                Add(ActivityNotifications.IncomingLike(decision, property, search, actor.Name), scenario.ReadIncoming);
+                Add(ActivityNotifications.IncomingLike(decision, property, search, actorGivenName: actor.FirstName), scenario.ReadIncoming);
             }
             if (scenario.Actors.Length == 1)
             {

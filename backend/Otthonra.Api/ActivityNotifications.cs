@@ -13,10 +13,10 @@ public static class ActivityNotifications
         EntityKind = ownKind, EntityId = ownKind == "property" ? property.Id : search.Id,
         PropertyId = property.Id, SearchRequestId = search.Id, MatchId = matchId, Text = text, CreatedAt = at
     };
-    public static UserNotification IncomingLike(Decision decision, Property property, SearchRequest search, string actorName = "")
+    public static UserNotification IncomingLike(Decision decision, Property property, SearchRequest search, string actorName = "", string? actorGivenName = null)
     {
         var ownKind = decision.ActorKind == "property" ? "search" : "property";
-        var name = PublicProfile.FirstName(actorName); if (name.Length == 0) name = "Valaki";
+        var name = actorGivenName is null ? PublicProfile.FirstName(actorName) : PublicProfile.GivenName(actorGivenName); if (name.Length == 0) name = "Valaki";
         var title = ownKind == "property" ? Title(property.Title, "ingatlanod") : Title(search.Title, "keresésed");
         return Pair("incoming_like", decision.Id, ownKind == "property" ? property.OwnerId : search.OwnerId,
             ownKind, property, search, $"{name} kedvelte a(z) „{title}” profilodat.", decision.CreatedAt);
@@ -99,7 +99,7 @@ public static class ActivityNotifications
             if (p is null || s is null || p.OwnerId == s.OwnerId || !(decision.ActorKind == "property" && decision.ActorUserId == p.OwnerId
                 || decision.ActorKind == "search" && decision.ActorUserId == s.OwnerId)) continue;
             var actor = await Find<User>(decision.ActorUserId);
-            Add(IncomingLike(decision, p, s, actor?.Name ?? ""));
+            Add(IncomingLike(decision, p, s, actorGivenName: actor?.FirstName ?? ""));
         }
         foreach (var match in matches)
         {

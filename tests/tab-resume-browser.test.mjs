@@ -38,7 +38,7 @@ async function fixture(browser,viewport,{guest=false}={}){
  await context.route(`${origin}/runtime-config.js`,route=>route.fulfill({status:200,contentType:'text/javascript',body:'globalThis.OTTHONRA_CONFIG=Object.freeze({mode:"api",environment:"test"});'}));
  await context.route(`${origin}/api/**`,async route=>{
   const request=route.request(),url=new URL(request.url()),path=url.pathname.slice(4),method=request.method(),token=request.headers().authorization;
-  const b=token==='Bearer resume-session-b',userId=b?id.userB:id.userA,profile=server.profiles[b?'b':'a'],name=profile.name;
+  const b=token==='Bearer resume-session-b',userId=b?id.userB:id.userA,profile=server.profiles[b?'b':'a'];
   const json=async(data,status=200)=>{try{return await route.fulfill({status,contentType:'application/json',body:JSON.stringify(data)});}catch(error){if(!/closed|handled|intercept|abort/i.test(String(error)))throw error;}};
   if(method==='GET')server.gets.push({path,token});else server.posts.push({path,method,body:request.postDataJSON()});
   // Capture account data at request start so late A responses cannot accidentally become B responses.
@@ -46,8 +46,8 @@ async function fixture(browser,viewport,{guest=false}={}){
   if(path==='/public/landing')return json({regions:[],region:null,scope:'national',searches:[],properties:[]});
   if(path==='/locations')return json({items:/Debrecen/i.test(url.searchParams.get('q')||'')?[city]:[]});
   if(path==='/streets')return json({items:[]});
-  if(path==='/me'&&method==='PUT'){const body=request.postDataJSON();server.profiles[b?'b':'a']={name:body.name,email:body.email,phone:body.phone};return json({id:userId,...server.profiles[b?'b':'a'],accountType:'private'});}
-  if(path==='/me'&&method==='GET')response={id:userId,name,email:profile.email,phone:profile.phone,accountType:'private',credits:100,unreadNotificationCount:0};
+  if(path==='/me'&&method==='PUT'){const body=request.postDataJSON(),{firstName,lastName,email,phone}=body;server.profiles[b?'b':'a']={firstName,lastName,name:[lastName,firstName].filter(Boolean).join(' '),email,phone};return json({id:userId,...server.profiles[b?'b':'a'],accountType:'private'});}
+  if(path==='/me'&&method==='GET')response={id:userId,...profile,accountType:'private',credits:100,unreadNotificationCount:0};
   else if(path==='/me/entities')response={properties:[property(id.owned,userId,b?'NEW_ACCOUNT_PROPERTY_CANARY':'OLD_ACCOUNT_PROPERTY_CANARY')],searchRequests:[search(userId)],active:{kind:'search',id:id.search},decisions:[],reportedOwnerIds:[],reportedEntities:[]};
   else if(path==='/credits/ledger'||path==='/matches')response={items:[]};
   else if(path==='/feedback/pending')response={feedbackPrompt:server.feedbackPrompt?structuredClone(server.feedbackPrompt):null};
@@ -96,18 +96,20 @@ async function readResponsiveness(browser,viewport){
   await eventually(()=>server.gets.length>before,'Returning to a stale authenticated tab should begin one readonly refresh');
   const refreshCalls=server.gets.slice(before);assert.ok(refreshCalls.filter(item=>item.path==='/me').length<=1,'A visible/focus/pageshow burst must not issue multiple account refreshes');
   await navigate(page,viewport,'settings');await page.locator('#profile-form').waitFor({timeout:1500});
-  await page.locator('#f-name').fill('Még nem mentett név');await page.locator('#f-phone').fill('+36 30 555 0149');
+  await page.locator('#f-name').fill('Még nem mentett név');await page.locator('#f-lastName').fill('Megőrzendő vezetéknév');await page.locator('#f-phone').fill('+36 30 555 0149');
   await page.evaluate(()=>{globalThis.profileNode=document.getElementById('profile-form');});
   server.readGate.release();server.readGate=null;
   await page.locator('#workspace-refresh-status').waitFor({state:'hidden',timeout:5000});
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   assert.equal(await page.locator('#f-name').inputValue(),'Még nem mentett név','Late readonly data must preserve a dirty settings form');
+  assert.equal(await page.locator('#f-lastName').inputValue(),'Megőrzendő vezetéknév','Late readonly data must preserve the separate family name too');
   assert.equal(await page.evaluate(()=>globalThis.profileNode===document.getElementById('profile-form')),true,'Refreshing must preserve input focus and mounted form nodes');
   const profileSaved=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/me'&&response.request().method()==='PUT');
   await interact(viewport,page.locator('#profile-form button[type="submit"]'));assert.equal((await profileSaved).status(),200);
   await page.locator('#workspace-refresh-status').waitFor({state:'hidden',timeout:5000});
-  const profileWrites=server.posts.filter(item=>item.path==='/me'&&item.method==='PUT');assert.equal(profileWrites.length,1);assert.deepEqual(profileWrites[0].body,{name:'Még nem mentett név',email:'a@example.test',phone:'+36 30 555 0149'});assert.equal(server.profiles.a.name,'Még nem mentett név','A real submit Event must retain its form before awaiting refresh');
+  const profileWrites=server.posts.filter(item=>item.path==='/me'&&item.method==='PUT');assert.equal(profileWrites.length,1);assert.deepEqual(profileWrites[0].body,{firstName:'Még nem mentett név',lastName:'Megőrzendő vezetéknév',email:'a@example.test',phone:'+36305550149'});assert.equal(server.profiles.a.name,'Megőrzendő vezetéknév Még nem mentett név','A real submit Event must retain both name fields before awaiting refresh');
   assert.equal(await page.locator('#f-name').inputValue(),'Még nem mentett név');
+  assert.equal(await page.locator('#f-lastName').inputValue(),'Megőrzendő vezetéknév');
   server.readGate=gate();await freezeResume(page,{advanceClock:true});
   await navigate(page,viewport,'properties');await page.locator('.page-heading [data-action="new"]').waitFor({timeout:1500});
   await interact(viewport,page.locator('.page-heading [data-action="new"]'));await page.locator('#entity-form').waitFor({timeout:1500});

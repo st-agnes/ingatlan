@@ -15,6 +15,8 @@ import * as energyRatingHelpers from '../dist/energy-rating.js';
 import * as publicListingHelpers from '../dist/public-listings.js';
 import * as interestHelpers from '../dist/interest.js';
 import * as matchingPresentationHelpers from '../dist/matching-presentation.js';
+import * as userNameHelpers from '../dist/user-names.js';
+import * as phoneNumberHelpers from '../dist/phone-number.js';
 import {fetchPublicListing as fetchApiPublicListing} from '../dist/api.js';
 
 
@@ -165,7 +167,7 @@ async function setup(options={}){
   document,console,Intl,Date:options.Date||Date,Promise,URL,URLSearchParams,AbortController,Event:class{constructor(type,{bubbles=false}={}){this.type=type;this.bubbles=bubbles;this.defaultPrevented=false;}preventDefault(){this.defaultPrevented=true;}stopPropagation(){this.propagationStopped=true;}},IntersectionObserver:options.IntersectionObserver,ResizeObserver:options.ResizeObserver,visualViewport:options.visualViewport,innerWidth:options.innerWidth,innerHeight:options.innerHeight,setTimeout:(callback,delay)=>{if(options.captureTimers)timers.push({callback,delay});return timers.length;},clearTimeout:()=>{},
   history,location:{get hash(){return currentHash;},set hash(value){const next=value?(value.startsWith('#')?value:'#'+value):'';if(next===currentHash)return;currentHash=next;historyEntries.splice(++historyIndex);historyEntries.push({hash:currentHash,state:null});if(options.dispatchHashChanges)Promise.resolve().then(()=>windowEvents.hashchange?.());},search:'',origin:'https://test.example'},window:{history,scrollTo:()=>{},matchMedia:()=>({matches:!!options.mobile}),addEventListener:(type,handler)=>{const listeners=windowListeners.get(type)||[];listeners.push(handler);windowListeners.set(type,listeners);windowEvents[type]=event=>{const pending=[...(windowListeners.get(type)||[])].map(callback=>callback(event)).filter(value=>value?.then);return pending.length?Promise.all(pending):undefined;};},removeEventListener:(type,handler)=>{windowListeners.set(type,(windowListeners.get(type)||[]).filter(listener=>listener!==handler));}},
   OTTHONRA_CONFIG:options.hosted?{mode:'api',environment:options.environment||'test'}:{mode:'demo',environment:'local'},
-  searchLocations,getLocation,resolveLegacyLocations,MAX_SEARCH_LOCATIONS,toggleMapLocation,...propertyAttributes,...attributeCardArt,...accountHelpers,...feedbackHelpers,...contactPolicy,...energyRatingHelpers,...publicListingHelpers,...interestHelpers,...matchingPresentationHelpers,...Object.fromEntries(Object.entries(onboardingHelpers).filter(([name])=>!['loadDraft','saveDraft','clearDraft'].includes(name))),
+  searchLocations,getLocation,resolveLegacyLocations,MAX_SEARCH_LOCATIONS,toggleMapLocation,...propertyAttributes,...attributeCardArt,...accountHelpers,...feedbackHelpers,...contactPolicy,...energyRatingHelpers,...publicListingHelpers,...interestHelpers,...matchingPresentationHelpers,...userNameHelpers,...phoneNumberHelpers,...Object.fromEntries(Object.entries(onboardingHelpers).filter(([name])=>!['loadDraft','saveDraft','clearDraft'].includes(name))),
   loadDraft:()=>onboardingHelpers.loadDraft(ctx.localStorage),saveDraft:draft=>onboardingHelpers.saveDraft(draft,ctx.localStorage),clearDraft:id=>onboardingHelpers.clearDraft(id,ctx.localStorage),
   findPublicLocations:async(query,limit,options)=>searchLocations(query,limit,options),findPublicStreets:async()=>[],API_CONFIG_KEY:'otthonra.api',
   hostedMode:()=>!!options.hosted,deploymentEnvironment:()=>options.hosted?(options.environment||'test'):'local',
@@ -334,7 +336,7 @@ test('a same-page header activation retires an older form refresh before adoptin
 test('buyer like opens mutual-match dialog; seller activation and recommendation debit exactly two credits',async()=>{const t=await setup();await t.click({action:'like'});assert.match(t.document.getElementById('modal-root').innerHTML,/Kölcsönös az érdeklődés/);assert.equal(t.model.getState().credits,24);await t.click({action:'activate-one',kind:'property',id:'own-p1'});assert.match(t.document.getElementById('app').innerHTML,/<span class="decision-like-caption"><span>Vegyük fel a kapcsolatot!<\/span><small>2 kredit<\/small>/);await t.click({action:'like'});assert.equal(t.model.getState().credits,22);assert.equal(t.model.getState().ledger.filter(x=>x.type==='seller_like').length,1);});
 test('passing removes a candidate persistently from current feed',async()=>{const t=await setup(),id=t.model.feed()[0].id;await t.click({action:'pass'});assert.equal(t.model.feed().some(x=>x.id===id),false);assert.equal(t.model.getState().credits,24);});
 test('every navigation page renders, settings inputs have unique IDs',async()=>{const t=await setup();for(const page of ['matches','messages','properties','searches','credits','settings']){await t.click({page});assert.doesNotMatch(t.document.getElementById('app').innerHTML,/Nem érhető el a munkatér/);}const html=t.document.getElementById('app').innerHTML;const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]);assert.equal(new Set(ids).size,ids.length,'all IDs within settings must be unique');assert.match(html,/for="api-email"/);});
-test('new search form creates a saved entity and profile form persists changes',async()=>{const t=await setup();await t.click({page:'searches'});await t.click({action:'new',kind:'search'});let form=t.document.getElementById('entity-form');chooseLocation(t,'district:Budapest:11');form.values={title:'Kertvárosi terveink',type:'Lakás',minPrice:'30',maxPrice:'65',minArea:'40',maxArea:'75',minRooms:'2',maxRooms:'4',description:'Zöld környezetben keresünk.',moveIn:'Rugalmas'};submitEntity(t,form.values);await settle();assert.equal(t.model.getState().searches.some(x=>x.title==='Kertvárosi terveink'),true);await t.click({page:'settings'});form=t.document.getElementById('profile-form');form.values={name:'Teszt Anna',email:'anna@test.hu',phone:'+36 30 123 4567'};form.handlers.submit({preventDefault(){},currentTarget:form});await settle();assert.equal(t.model.getState().user.name,'Teszt Anna');});
+test('new search form creates a saved entity and profile form persists changes',async()=>{const t=await setup();await t.click({page:'searches'});await t.click({action:'new',kind:'search'});let form=t.document.getElementById('entity-form');chooseLocation(t,'district:Budapest:11');form.values={title:'Kertvárosi terveink',type:'Lakás',minPrice:'30',maxPrice:'65',minArea:'40',maxArea:'75',minRooms:'2',maxRooms:'4',description:'Zöld környezetben keresünk.',moveIn:'Rugalmas'};submitEntity(t,form.values);await settle();assert.equal(t.model.getState().searches.some(x=>x.title==='Kertvárosi terveink'),true);await t.click({page:'settings'});form=t.document.getElementById('profile-form');form.values={firstName:'Anna',lastName:'Teszt',email:'anna@test.hu',phone:'+36 30 123 4567'};form.handlers.submit({preventDefault(){},currentTarget:form});await settle();assert.equal(t.model.getState().user.name,'Teszt Anna');});
 test('matched conversations distinguish both profiles while matches show only the active profile',async()=>{
  const t=await setup(),rows=t.model.matches(),userId=t.model.getState().user.id;
  await t.click({page:'messages'});let html=t.document.getElementById('app').innerHTML;
@@ -555,7 +557,7 @@ test('hosted login uses the current origin and waits for authentication before o
  assert.doesNotMatch(html,/Demó munkatér|Vissza a demóhoz/);
 });
 
-test('hosted registration sends profile details to the same-origin API without server selection',async()=>{
+test('hosted registration accepts a given name without a family name and validates phones before the API',async()=>{
  const t=await setup({hosted:true});
  await t.click({action:'auth-mode',mode:'register'});
  const html=t.document.getElementById('app').innerHTML;
@@ -563,10 +565,14 @@ test('hosted registration sends profile details to the same-origin API without s
  assert.ok(t.document.getElementById('f-name'));
  assert.ok(t.document.getElementById('f-phone'));
  assert.doesNotMatch(html,/name="baseUrl"/);
- await submitHostedAuth(t,{...hostedCredentials,name:'Új Teszt Anna',phone:'+36 30 123 4567'});await settle();
+ await submitHostedAuth(t,{...hostedCredentials,firstName:'',lastName:'Titkos Vezetéknév',phone:'+36 30 123 4567'});await settle();
+ assert.equal(t.connected.length,0);assert.match(t.document.getElementById('auth-error').textContent,/keresztnév/iu);
+ await submitHostedAuth(t,{...hostedCredentials,firstName:'Anna',lastName:'',phone:'+44 7700 900123'});await settle();
+ assert.equal(t.connected.length,0);assert.match(t.document.getElementById('auth-error').textContent,/magyar.*telefonszám/iu);
+ await submitHostedAuth(t,{...hostedCredentials,firstName:'Anna',lastName:'',phone:'06 30 123 4567'});await settle();
  assert.equal(t.connected.length,1);
  assert.equal(t.connected[0][0],'https://test.example');
- assert.deepEqual(JSON.parse(JSON.stringify(t.connected[0][3])),{name:'Új Teszt Anna',phone:'+36 30 123 4567',accountType:'private'});
+ assert.deepEqual(JSON.parse(JSON.stringify(t.connected[0][3])),{firstName:'Anna',lastName:'',phone:'+36301234567',accountType:'private'});
  assert.equal(t.getSelectedModel(),t.model);
 });
 
@@ -860,10 +866,10 @@ async function advanceToRecommendation(t,predicate){
 test('hosted and settings registration both offer account types and send the selected agent role',async()=>{
  const hosted=await setup({hosted:true});await hosted.click({action:'auth-mode',mode:'register'});
  const registration=hosted.document.getElementById('app').innerHTML;assert.match(registration,/id="f-accountType"/);assert.match(registration,/name="accountType" value="private" type="radio"/);assert.match(registration,/name="accountType" value="agent" type="radio"/);assert.match(registration,/Magánszemély/);assert.match(registration,/Ingatlanközvetítő/);assert.doesNotMatch(registration,/<select[^>]*accountType/);
- await submitHostedAuth(hosted,{...hostedCredentials,name:'Közvetítő Anna',phone:'+36 30 555 0199',accountType:'agent'});await settle();assert.equal(hosted.connected[0][3].accountType,'agent');
+ await submitHostedAuth(hosted,{...hostedCredentials,firstName:'Anna',lastName:'Közvetítő',phone:'+36 30 555 0199',accountType:'agent'});await settle();assert.equal(hosted.connected[0][3].accountType,'agent');
  const legacy=await setup();await legacy.click({page:'settings'});const choices=legacy.document.getElementById('api-accountType');assert.ok(choices);assert.equal(legacy.document.getElementById('api-accountType-private').checked,true);assert.equal(legacy.document.getElementById('api-accountType-agent').checked,false);
  legacy.document.getElementById('register-toggle').handlers.change({target:{checked:true}});assert.doesNotMatch(legacy.document.getElementById('register-name').className,/hidden/);assert.equal(legacy.document.getElementById('f-registerPhone').required,true);assert.equal(legacy.document.getElementById('f-registerPhone').type,'tel');assert.equal(legacy.document.getElementById('f-registerPhone').getAttribute('aria-describedby'),'f-registerPhone-privacy');
- const form=legacy.document.getElementById('api-form');form.values={baseUrl:'https://api.example.test',email:'agent@example.test',password:'LongPassword2026!',register:'on',registerName:'Közvetítő Eszter',registerPhone:'+36 30 555 0198',accountType:'agent'};form.handlers.submit({preventDefault(){},currentTarget:form});await settle();assert.equal(legacy.connected[0][3].accountType,'agent');assert.equal(legacy.connected[0][3].phone,'+36 30 555 0198');
+ const form=legacy.document.getElementById('api-form');form.values={baseUrl:'https://api.example.test',email:'agent@example.test',password:'LongPassword2026!',register:'on',registerFirstName:'Eszter',registerLastName:'Közvetítő',registerPhone:'+36 30 555 0198',accountType:'agent'};form.handlers.submit({preventDefault(){},currentTarget:form});await settle();assert.equal(legacy.connected[0][3].accountType,'agent');assert.equal(legacy.connected[0][3].phone,'+36305550198');
 });
 test('foreign owner labels are explicit while agent-owned workspace cards, summaries and activation choices hide them',async()=>{
  const t=await setup();assert.match(t.document.getElementById('app').innerHTML,/account-badge private-badge/);
@@ -1651,7 +1657,7 @@ test('completed onboarding saves once after matching authentication and waits fo
  const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',data));
  let saves=0,activated=0,received;
  const t=await setup({hosted:true,hash:'#register',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},apiOverrides:{saveEntity:async(...args)=>{saves++;received=args;return{id:'saved-guest-search',...data};},activate:async()=>{activated++;}}});
- const form=t.document.getElementById('hosted-auth-form');form.values={name:'Nagy Anna',phone:'+36 30 555 0197',email:'anna@example.hu',password:'secret-password-123',accountType:'private'};
+ const form=t.document.getElementById('hosted-auth-form');form.values={firstName:'Anna',lastName:'Nagy',phone:'+36 30 555 0197',email:'anna@example.hu',password:'secret-password-123',accountType:'private'};
  await form.handlers.submit({preventDefault(){},currentTarget:form});
  assert.equal(saves,1);assert.equal(activated,0);assert.equal(received[0],'search');assert.equal(received[3].creationRequestId,draft.creationRequestId);
  assert.equal(t.regionStorage.has(onboardingHelpers.DRAFT_STORAGE_KEY),false);assert.equal(t.ctx.location.hash,'#searches');
@@ -1664,7 +1670,7 @@ test('failed completed-draft save preserves a stable request and retries only fo
  const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',data),'anna@example.hu');
  const requests=[];let fail=true;
  const t=await setup({hosted:true,hash:'#register',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},apiOverrides:{saveEntity:async(kind,payload,id,options)=>{requests.push(options.creationRequestId);if(fail)throw new Error('Ideiglenes hiba');return{id:'retry-saved',...payload};}}});
- const form=t.document.getElementById('hosted-auth-form');form.values={name:'Nagy Anna',phone:'+36 30 555 0197',email:'anna@example.hu',password:'secret-password-123',accountType:'private'};
+ const form=t.document.getElementById('hosted-auth-form');form.values={firstName:'Anna',lastName:'Nagy',phone:'+36 30 555 0197',email:'anna@example.hu',password:'secret-password-123',accountType:'private'};
  await form.handlers.submit({preventDefault(){},currentTarget:form});
  assert.match(t.document.getElementById('onboarding-save-error').innerHTML||t.document.getElementById('app').innerHTML,/Ideiglenes hiba/);
  const pending=JSON.parse(t.regionStorage.get(onboardingHelpers.DRAFT_STORAGE_KEY));assert.equal(pending.phase,'saving');assert.equal(pending.ownerId,'me');assert.equal(pending.expectedEmail,'anna@example.hu');
@@ -1686,7 +1692,7 @@ test('an account change during draft save retains the bound receipt and hides th
  const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',data),'anna@example.hu');
  let resolveSave,started=false;
  const t=await setup({hosted:true,hash:'#register',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},apiOverrides:{saveEntity:async()=>{started=true;return await new Promise(resolve=>{resolveSave=resolve;});}}});
- const form=t.document.getElementById('hosted-auth-form');form.values={name:'Nagy Anna',phone:'+36 30 555 0197',email:'anna@example.hu',password:'secret-password-123',accountType:'private'};
+ const form=t.document.getElementById('hosted-auth-form');form.values={firstName:'Anna',lastName:'Nagy',phone:'+36 30 555 0197',email:'anna@example.hu',password:'secret-password-123',accountType:'private'};
  const submitted=form.handlers.submit({preventDefault(){},currentTarget:form});await settle();assert.equal(started,true);
  t.regionStorage.set('otthonra.api','different-session');resolveSave({id:'old-account-search',...data});await submitted;
  const preserved=JSON.parse(t.regionStorage.get(onboardingHelpers.DRAFT_STORAGE_KEY));assert.equal(preserved.ownerId,'me');assert.equal(preserved.creationRequestId,draft.creationRequestId);
@@ -1844,7 +1850,7 @@ test('an uncertain save result keeps the completed payload frozen when browser n
  const data={title:'Bizonytalan válaszú keresés',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:90,minArea:40,minRooms:null};
  const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',data),'anna@example.hu');
  const t=await setup({hosted:true,hash:'#register',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},apiOverrides:{saveEntity:async()=>{throw Object.assign(new Error('A válasz elveszett'),{status:503});}}});
- const form=t.document.getElementById('hosted-auth-form');form.values={name:'Nagy Anna',phone:'+36 30 555 0197',email:'anna@example.hu',password:'secret-password-123',accountType:'private'};await form.handlers.submit({preventDefault(){},currentTarget:form});
+ const form=t.document.getElementById('hosted-auth-form');form.values={firstName:'Anna',lastName:'Nagy',phone:'+36 30 555 0197',email:'anna@example.hu',password:'secret-password-123',accountType:'private'};await form.handlers.submit({preventDefault(){},currentTarget:form});
  assert.doesNotMatch(t.document.getElementById('app').innerHTML,/data-action="onboarding-edit"/);
  t.ctx.location.hash='#onboarding';await t.ui.render();assert.equal(t.document.getElementById('entity-form'),null);assert.match(t.document.getElementById('app').innerHTML,/data-action="onboarding-save-retry"/);
  const preserved=JSON.parse(t.regionStorage.get(onboardingHelpers.DRAFT_STORAGE_KEY));assert.equal(preserved.phase,'saving');assert.deepEqual(preserved.completedData,data);assert.equal(preserved.creationRequestId,draft.creationRequestId);
@@ -1863,7 +1869,7 @@ test('a stale authentication form cannot replace a newer draft from another tab'
  const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',{title:'Régi keresés'}));
  const newer=onboardingHelpers.createDraft('property',{title:'Másik lapon elkezdett ingatlan'});
  const t=await setup({hosted:true,hash:'#register',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)}});
- const form=t.document.getElementById('hosted-auth-form');t.regionStorage.set(onboardingHelpers.DRAFT_STORAGE_KEY,JSON.stringify(newer));form.values={name:'Nagy Anna',phone:'+36 30 555 0197',email:'anna@example.hu',password:'secret-password-123',accountType:'private'};
+ const form=t.document.getElementById('hosted-auth-form');t.regionStorage.set(onboardingHelpers.DRAFT_STORAGE_KEY,JSON.stringify(newer));form.values={firstName:'Anna',lastName:'Nagy',phone:'+36 30 555 0197',email:'anna@example.hu',password:'secret-password-123',accountType:'private'};
  await form.handlers.submit({preventDefault(){},currentTarget:form});assert.equal(t.connected.length,0);assert.deepEqual(JSON.parse(t.regionStorage.get(onboardingHelpers.DRAFT_STORAGE_KEY)),newer);assert.match(t.document.getElementById('auth-error').textContent,/másik lapon megváltozott/);
 });
 
@@ -1872,7 +1878,7 @@ test('a completed draft changed during account lookup is never replaced by its o
  const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',data),'anna@example.hu');
  const baseline=await createModel({getItem:()=>null,setItem:()=>{}}).getState();let resolveState,reads=0,writes=0;
  const t=await setup({hosted:true,hash:'#register',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},apiOverrides:{getState:async()=>++reads===1?await new Promise(resolve=>{resolveState=resolve;}):baseline,saveEntity:async()=>{writes++;return{id:'unexpected',...data};}}});
- const form=t.document.getElementById('hosted-auth-form');form.values={name:'Nagy Anna',phone:'+36 30 555 0197',email:'anna@example.hu',password:'secret-password-123',accountType:'private'};const submitted=form.handlers.submit({preventDefault(){},currentTarget:form});await settle();
+ const form=t.document.getElementById('hosted-auth-form');form.values={firstName:'Anna',lastName:'Nagy',phone:'+36 30 555 0197',email:'anna@example.hu',password:'secret-password-123',accountType:'private'};const submitted=form.handlers.submit({preventDefault(){},currentTarget:form});await settle();
  const current=JSON.parse(t.regionStorage.get(onboardingHelpers.DRAFT_STORAGE_KEY));const updated=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.updateDraft(current,{phase:'editing',data:{title:'Másik lapon javított keresés'}}),'anna@example.hu');t.regionStorage.set(onboardingHelpers.DRAFT_STORAGE_KEY,JSON.stringify(updated));resolveState(baseline);await submitted;
  assert.equal(writes,0);assert.deepEqual(JSON.parse(t.regionStorage.get(onboardingHelpers.DRAFT_STORAGE_KEY)),updated);
 });
@@ -1881,7 +1887,7 @@ test('a successful old save cannot clear a newly reopened same-key editing draft
  const data={title:'Mentés közben javított keresés',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:90,minArea:40,minRooms:null};
  const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',data),'anna@example.hu');let resolveSave;
  const t=await setup({hosted:true,hash:'#register',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},apiOverrides:{saveEntity:async()=>await new Promise(resolve=>{resolveSave=resolve;})}});
- const form=t.document.getElementById('hosted-auth-form');form.values={name:'Nagy Anna',phone:'+36 30 555 0197',email:'anna@example.hu',password:'secret-password-123',accountType:'private'};const submitted=form.handlers.submit({preventDefault(){},currentTarget:form});await settle();
+ const form=t.document.getElementById('hosted-auth-form');form.values={firstName:'Anna',lastName:'Nagy',phone:'+36 30 555 0197',email:'anna@example.hu',password:'secret-password-123',accountType:'private'};const submitted=form.handlers.submit({preventDefault(){},currentTarget:form});await settle();
  const pending=JSON.parse(t.regionStorage.get(onboardingHelpers.DRAFT_STORAGE_KEY));const editing=onboardingHelpers.updateDraft(pending,{phase:'editing',data:{title:'Új, megőrzendő szerkesztés'}});t.regionStorage.set(onboardingHelpers.DRAFT_STORAGE_KEY,JSON.stringify(editing));resolveSave({id:'old-success',...data});await submitted;
  const preserved=JSON.parse(t.regionStorage.get(onboardingHelpers.DRAFT_STORAGE_KEY));assert.equal(preserved.id,editing.id);assert.equal(preserved.phase,'editing');assert.equal(preserved.creationRequestId,editing.creationRequestId);assert.equal(preserved.data.title,'Új, megőrzendő szerkesztés');assert.equal(preserved.completedData,undefined);assert.doesNotMatch(t.document.getElementById('modal-root').innerHTML,/old-success/);
 });
@@ -1890,7 +1896,7 @@ test('an expired session during draft saving requests login and preserves the co
  const data={title:'Lejárt munkamenettel mentett keresés',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:90,minArea:40,minRooms:null};
  const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',data),'anna@example.hu');
  const t=await setup({hosted:true,hash:'#register',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},apiOverrides:{saveEntity:async()=>{throw Object.assign(new Error('A munkameneted lejárt.'),{status:401});}}});
- const form=t.document.getElementById('hosted-auth-form');form.values={name:'Nagy Anna',phone:'+36 30 555 0197',email:'anna@example.hu',password:'secret-password-123',accountType:'private'};await form.handlers.submit({preventDefault(){},currentTarget:form});
+ const form=t.document.getElementById('hosted-auth-form');form.values={firstName:'Anna',lastName:'Nagy',phone:'+36 30 555 0197',email:'anna@example.hu',password:'secret-password-123',accountType:'private'};await form.handlers.submit({preventDefault(){},currentTarget:form});
  assert.equal(t.ctx.location.hash,'#login');assert.equal(t.disconnected.length,1);assert.ok(t.document.getElementById('hosted-auth-form'));assert.match(t.document.getElementById('app').innerHTML,/munkameneted lejárt/);
  const saved=JSON.parse(t.regionStorage.get(onboardingHelpers.DRAFT_STORAGE_KEY));assert.equal(saved.phase,'saving');assert.equal(saved.creationRequestId,draft.creationRequestId);assert.deepEqual(saved.completedData,data);
 });
@@ -1946,7 +1952,7 @@ async function finishReplacementSearch(t,source,title){
  const replacement=storedOnboarding(t);await advanceEditor(t,5);
  const name=t.document.getElementById('f-title');name.value=title;name.handlers.input({target:name});t.document.getElementById('entity-form').handlers.input({target:name});
  await submitEditor(t);assert.equal(t.ctx.location.hash,'#register','A replacement wizard must remain usable while the abandoned request is pending');
- const form=t.document.getElementById('hosted-auth-form');form.values={name:'Nagy Anna',phone:'+36 30 555 0197',email:'anna@example.hu',password:'secret-password-123',accountType:'private'};await form.handlers.submit({preventDefault(){},currentTarget:form});
+ const form=t.document.getElementById('hosted-auth-form');form.values={firstName:'Anna',lastName:'Nagy',phone:'+36 30 555 0197',email:'anna@example.hu',password:'secret-password-123',accountType:'private'};await form.handlers.submit({preventDefault(){},currentTarget:form});
  return replacement;
 }
 
@@ -1959,7 +1965,7 @@ test('an abandoned POST response cannot block, clear or navigate over a complete
   const t=await setup({hosted:true,hash:'#register',fetchLanding:async()=>({...landingFixture(''),properties:[first,second]}),regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(initial)},apiOverrides:{saveEntity:async(kind,payload,id,options)=>{
    writes.push(options.creationRequestId);if(options.creationRequestId===initial.creationRequestId)return await new Promise((resolve,reject)=>{resolveOld=resolve;rejectOld=reject;});return{id:'new-source-saved',...payload};
   }}});
-  const form=t.document.getElementById('hosted-auth-form');form.values={name:'Nagy Anna',phone:'+36 30 555 0197',email:'anna@example.hu',password:'secret-password-123',accountType:'private'};const submitted=form.handlers.submit({preventDefault(){},currentTarget:form});await settle();assert.equal(typeof resolveOld,'function');
+  const form=t.document.getElementById('hosted-auth-form');form.values={firstName:'Anna',lastName:'Nagy',phone:'+36 30 555 0197',email:'anna@example.hu',password:'secret-password-123',accountType:'private'};const submitted=form.handlers.submit({preventDefault(){},currentTarget:form});await settle();assert.equal(typeof resolveOld,'function');
   const replacement=await finishReplacementSearch(t,second,'Az új forráshoz mentett keresésem');
   assert.notEqual(replacement.id,initial.id);assert.deepEqual(writes,[initial.creationRequestId,replacement.creationRequestId]);assert.equal(storedOnboarding(t),null);assert.equal(t.ctx.location.hash,'#searches');
   const app=t.document.getElementById('app').innerHTML,confirmation=t.document.getElementById('modal-root').innerHTML;assert.match(confirmation,/Az új forráshoz mentett keresésem/);
@@ -1974,7 +1980,7 @@ test('an abandoned account lookup cannot create or disturb the replacement saved
  const initial=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',data,{origin:onboardingHelpers.originFromListing('property',first.sourceKey)}),'anna@example.hu');
  const baseline=await createModel({getItem:()=>null,setItem:()=>{}}).getState();let reads=0,resolveOld;const writes=[];
  const t=await setup({hosted:true,hash:'#register',fetchLanding:async()=>({...landingFixture(''),properties:[first,second]}),regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(initial)},apiOverrides:{getState:async()=>++reads===1?await new Promise(resolve=>{resolveOld=resolve;}):baseline,saveEntity:async(kind,payload,id,options)=>{writes.push(options.creationRequestId);return{id:'replacement-after-lookup',...payload};}}});
- const form=t.document.getElementById('hosted-auth-form');form.values={name:'Nagy Anna',phone:'+36 30 555 0197',email:'anna@example.hu',password:'secret-password-123',accountType:'private'};const submitted=form.handlers.submit({preventDefault(){},currentTarget:form});await settle();assert.equal(typeof resolveOld,'function');
+ const form=t.document.getElementById('hosted-auth-form');form.values={firstName:'Anna',lastName:'Nagy',phone:'+36 30 555 0197',email:'anna@example.hu',password:'secret-password-123',accountType:'private'};const submitted=form.handlers.submit({preventDefault(){},currentTarget:form});await settle();assert.equal(typeof resolveOld,'function');
  const replacement=await finishReplacementSearch(t,second,'Mentés a gyorsabb új kereséshez');assert.deepEqual(writes,[replacement.creationRequestId]);assert.equal(storedOnboarding(t),null);const confirmation=t.document.getElementById('modal-root').innerHTML;assert.match(confirmation,/Mentés a gyorsabb új kereséshez/);
  resolveOld(baseline);await submitted;await settle();assert.deepEqual(writes,[replacement.creationRequestId]);assert.equal(storedOnboarding(t),null);assert.equal(t.ctx.location.hash,'#searches');assert.equal(t.document.getElementById('modal-root').innerHTML,confirmation);
 });
@@ -1988,9 +1994,9 @@ test('an abandoned save completion cannot unlock a replacement authentication or
   const t=await setup({hosted:true,hash:'#register',fetchLanding:async()=>({...landingFixture(''),properties:[first,second]}),regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(initial)},connectApi:async()=>{authCount++;if(stage==='authentication'&&authCount===2)await new Promise(resolve=>{releaseAuth=resolve;});},apiOverrides:{saveEntity:async(kind,payload,id,options)=>{
    writes.push(options.creationRequestId);if(options.creationRequestId===initial.creationRequestId)return await new Promise((resolve,reject)=>{resolveOld=resolve;rejectOld=reject;});return await new Promise(resolve=>{resolveNew=()=>resolve({id:'current-pending-source-saved',...payload});});
   }}});
-  const oldForm=t.document.getElementById('hosted-auth-form');oldForm.values={name:'Nagy Anna',phone:'+36 30 555 0197',email:'anna@example.hu',password:'secret-password-123',accountType:'private'};const oldSubmitted=oldForm.handlers.submit({preventDefault(){},currentTarget:oldForm});await settle();assert.equal(typeof resolveOld,'function');
+  const oldForm=t.document.getElementById('hosted-auth-form');oldForm.values={firstName:'Anna',lastName:'Nagy',phone:'+36 30 555 0197',email:'anna@example.hu',password:'secret-password-123',accountType:'private'};const oldSubmitted=oldForm.handlers.submit({preventDefault(){},currentTarget:oldForm});await settle();assert.equal(typeof resolveOld,'function');
   await t.click({action:'landing'});await t.click({action:'onboarding-start',kind:'search',source:second.key});const replacement=storedOnboarding(t);await advanceEditor(t,5);await submitEditor(t);assert.equal(t.ctx.location.hash,'#register');
-  const newForm=t.document.getElementById('hosted-auth-form');newForm.values={name:'Nagy Anna',phone:'+36 30 555 0197',email:'anna@example.hu',password:'secret-password-123',accountType:'private'};const newSubmitted=newForm.handlers.submit({preventDefault(){},currentTarget:newForm});await settle();
+  const newForm=t.document.getElementById('hosted-auth-form');newForm.values={firstName:'Anna',lastName:'Nagy',phone:'+36 30 555 0197',email:'anna@example.hu',password:'secret-password-123',accountType:'private'};const newSubmitted=newForm.handlers.submit({preventDefault(){},currentTarget:newForm});await settle();
   if(stage==='authentication')assert.equal(typeof releaseAuth,'function');else assert.equal(typeof resolveNew,'function');
   if(outcome==='success')resolveOld({id:'obsolete-success',...data});else rejectOld(Object.assign(new Error('obsolete request failed'),{status:503}));await oldSubmitted;await settle();
   assert.equal(storedOnboarding(t).id,replacement.id);assert.equal(authCount,2);assert.doesNotMatch(t.document.getElementById('app').innerHTML,/obsolete request failed|obsolete-success/);
@@ -2115,7 +2121,7 @@ test('profile save captures its form before awaiting and preserves newer edits a
  const baseline=await createModel({getItem:()=>null,setItem:()=>{}}).getState();let current=baseline,release;const writes=[];
  const t=await setup({hosted:true,authenticated:true,hash:'#settings',apiOverrides:{getState:async()=>current,updateProfile:async data=>{writes.push(data);return await new Promise(resolve=>{release=()=>{current={...baseline,user:{...baseline.user,...data}};resolve(current.user);};});}}});
  const form=t.document.getElementById('profile-form'),name=t.document.getElementById('f-name');name.value='Első, beküldött név';inputEvent(t,name);
- const event={preventDefault(){},currentTarget:form};form.handlers.submit(event);event.currentTarget=null;await settle();assert.equal(typeof release,'function');assert.equal(writes[0].name,'Első, beküldött név');
+ const event={preventDefault(){},currentTarget:form};form.handlers.submit(event);event.currentTarget=null;await settle();assert.equal(typeof release,'function');assert.equal(writes[0].firstName,'Első, beküldött név');
  name.value='Közben tovább szerkesztett név';inputEvent(t,name);release();await settle();
  assert.equal(t.document.getElementById('profile-form'),form);assert.equal(name.value,'Közben tovább szerkesztett név');assert.equal(form.dataset.unsaved,'true','Acknowledging the submitted snapshot must not mark a newer edit as already saved');assert.match(t.document.getElementById('toast').textContent,/profiladataidat elmentettük/);
 });
@@ -2699,7 +2705,7 @@ test('legacy room limits below one remain unchanged until a counter action choos
 test('seller address stays hidden before a city and both selected city and street reopen through edit controls',async()=>{
  const t=await setup();t.ui.openEditor('property');
  const address=t.document.getElementById('property-address-fields'),street=t.document.getElementById('f-street'),number=t.document.getElementById('f-houseNumber');
- assert.equal(address.hidden,true);assert.equal(street.type,'search');assert.match(t.document.html,/Add el az ingatlanod!/);assert.equal(t.document.getElementById('street-help'),null);
+ assert.equal(address.hidden,true);assert.equal(street.type,'search');assert.match(t.document.html,/Milyen ingatlanod van\?/);assert.equal(t.document.getElementById('street-help'),null);
  await editorAction(t,'editor-next');assert.equal(editorStep(t),0,'A missing canonical city cannot advance to the next topic');
  chooseLocation(t,'city:Debrecen');assert.equal(address.hidden,false);assert.equal(t.document.getElementById('property-location-query').hidden,true);
  street.value='Szabadon megadott köz';inputEvent(t,street);number.value='12/A';
@@ -2932,13 +2938,23 @@ test('required registration phone explains its privacy while login remains indep
  const t=await setup({hosted:true});await t.click({action:'auth-mode',mode:'register'});
  const phone=t.document.getElementById('f-phone');assert.ok(phone);assert.equal(phone.type,'tel');assert.equal(phone.required,true);assert.equal(phone.getAttribute('aria-describedby'),'f-phone-privacy');assert.equal(phone.getAttribute('placeholder'),'pl. +36 30 123 4567');
  assert.equal(t.document.getElementById('f-email').getAttribute('placeholder'),'pl. pelda@example.com');
+ const firstName=t.document.getElementById('f-name'),lastName=t.document.getElementById('f-lastName');
+ assert.equal(firstName.name,'firstName');assert.equal(firstName.required,true);assert.equal(lastName.name,'lastName');assert.equal(lastName.required,false);
  const helper=t.document.getElementById('f-phone-privacy');assert.ok(helper);const html=t.document.getElementById('app').innerHTML,fragment=html.slice(html.indexOf('id="f-phone-privacy"'),html.indexOf('id="f-phone-privacy"')+1000);
- assert.match(fragment,/<svg\b/);assert.match(fragment,/<span>Csak azok számára válik láthatóvá, akikkel Te úgy döntesz, hogy fel akarod venni a kapcsolatot<\/span>/);
+ assert.match(fragment,/<svg\b/);assert.match(fragment,/<span>Rejtve marad<\/span>/);
+ for(const id of ['f-phone','f-email','f-lastName']){
+  assert.equal(t.document.getElementById(id).getAttribute('aria-describedby'),id+'-privacy');assert.ok(t.document.getElementById(id+'-privacy'));
+  const start=html.indexOf('id="'+id+'-privacy"'),end=html.indexOf('</small>',start),hint=html.slice(start,end);
+  assert.match(hint,/<svg\b/);assert.match(hint,/<span>Rejtve marad<\/span>/);
+ }
+ assert.match(html,/<div class="form-row registration-name-row">[\s\S]*?name="lastName"[\s\S]*?name="firstName"/,'Family and given names share a row in Hungarian name order');
+ const notice=html.indexOf('class="registration-privacy-notice"'),roles=html.indexOf('id="f-accountType"');assert.ok(notice>0&&notice<roles);
+ assert.match(html,/Elérhetőségeid rejtve maradnak\. Te döntöd el, hogy kivel akarod felvenni a kapcsolatot\. Adataidat sem ingatlanirodáknak, sem egyéb harmadik személynek nem adjuk ki\./);
  assert.match(html,/<div class="phone-label-row"><label\b[^>]*for="f-phone"[^>]*>[\s\S]*?<\/label><small id="f-phone-privacy" class="phone-privacy-help phone-privacy-inline">[\s\S]*?<\/small><\/div><input id="f-phone"/,'Registration places the description beside the phone label, above its input');
  assert.match(html,/<\/form><p class="auth-required-legend"><span class="required-marker" aria-hidden="true">\*<\/span>: kötelezően kitöltendő mező<\/p><\/main>/,'The required-field explanation belongs at the bottom of registration');
  const password=t.document.getElementById('f-password');assert.equal(password.getAttribute('minlength'),'6');assert.equal(password.getAttribute('placeholder'),'Legalább 6 karakter');password.value='Teszt';assert.equal(password.checkValidity(),false);password.value='Teszt6';assert.equal(password.checkValidity(),true);
  assert.doesNotMatch(html,/Tedd közzé, mit kínálsz vagy keresel\./,'Registration omits the redundant marketing introduction');
- await submitHostedAuth(t,{...hostedCredentials,name:'Új Teszt Anna',phone:'   '});await settle();assert.equal(t.connected.length,0);assert.ok(t.document.getElementById('hosted-auth-form'));assert.match(t.document.getElementById('auth-error').textContent,/telefonszám/iu);
+ await submitHostedAuth(t,{...hostedCredentials,firstName:'Anna',lastName:'Új Teszt',phone:'   '});await settle();assert.equal(t.connected.length,0);assert.ok(t.document.getElementById('hosted-auth-form'));assert.match(t.document.getElementById('auth-error').textContent,/telefonszám/iu);
  await t.click({action:'auth-mode',mode:'login'});assert.equal(t.document.getElementById('f-phone'),null);assert.equal(t.document.getElementById('f-password').getAttribute('minlength'),'6');assert.doesNotMatch(t.document.getElementById('app').innerHTML,/auth-required-legend/);await submitHostedAuth(t,hostedCredentials);await settle();assert.equal(t.connected.length,1);assert.ok(t.document.getElementById('candidate'));
 });
 

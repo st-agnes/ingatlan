@@ -1,3 +1,4 @@
+import {publicUserFirstName} from './user-names.js';
 import {publicFirstName} from './public-profile.js';
 
 export const FEEDBACK_QUESTION='Miért nem tetszett az ingatlan?';
@@ -18,7 +19,7 @@ export const FEEDBACK_OPTIONS=Object.freeze([
 
 /** Hungarian name suffixes; contact-bearing or missing names use a neutral title. */
 export function feedbackTitle(input){
-  const name=publicFirstName(input);
+  const name=input&&typeof input==='object'?publicUserFirstName(input):publicFirstName(input);
   if(!name)return 'Segíts az eladónak egy visszajelzéssel';
   const vowels=[...name.toLocaleLowerCase('hu')].filter(letter=>'aáoóuúeöőüű'.includes(letter));
   const suffix=name.toLocaleLowerCase('hu')!=='noémi'&&vowels.length&&'aáoóuú'.includes(vowels.at(-1))?'nak':'nek';

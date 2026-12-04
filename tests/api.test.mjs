@@ -286,7 +286,7 @@ test('hosted registration and logout use a verified same-origin API session',asy
   const calls=routes(accountRoutes({'/api/auth/register':{accessToken:'new-user-token'}}));
   const api=await connectApi(globalThis.location.origin,'anna@example.hu','password1234',{name:'Teszt Anna',phone:' +36 30 555 0199 '});
   assert.equal(api.baseUrl,globalThis.location.origin);assert.equal(api.mode,'api');
-  assert.deepEqual(JSON.parse(calls[0].body),{name:'Teszt Anna',phone:'+36 30 555 0199',accountType:'private',email:'anna@example.hu',password:'password1234'});
+  assert.deepEqual(JSON.parse(calls[0].body),{firstName:'Anna',lastName:'Teszt',phone:'+36305550199',accountType:'private',email:'anna@example.hu',password:'password1234'});
   const saved=JSON.parse(globalThis.localStorage.getItem(API_CONFIG_KEY));
   assert.deepEqual(saved,{baseUrl:'https://test.example.hu',token:'new-user-token'});
   assert.equal(getModel().mode,'api');assert.equal(disconnectApi(),null);assert.equal(getModel(),null);
@@ -956,12 +956,12 @@ test('registration and profile writes require a trimmed phone without sending em
  }
  assert.equal(calls.length,0,'Invalid registration does not send credentials or replace a session');
  const api=await connectApi('https://api.example.hu','phone@example.hu','password1234',{name:'Telefonszámos Anna',phone:'  +36 30 555 0199  '});
- assert.equal(JSON.parse(calls[0].body).phone,'+36 30 555 0199');
+ assert.equal(JSON.parse(calls[0].body).phone,'+36305550199');
  const before=calls.length;
  for(const phone of [undefined,null,'','  '])await assert.rejects(api.updateProfile({name:'Telefonszámos Anna',email:'phone@example.hu',phone}),/telefonszám/);
  assert.equal(calls.length,before);
  await api.updateProfile({name:'Telefonszámos Anna',email:'phone@example.hu',phone:' +36 30 555 0188 '});
- assert.equal(JSON.parse(calls.at(-1).body).phone,'+36 30 555 0188');
+ assert.equal(JSON.parse(calls.at(-1).body).phone,'+36305550188');
 });
 
 test('listing context retains authoritative scores, pair identifiers and safe public links',async()=>{
@@ -1064,4 +1064,35 @@ test('active-only match requests are explicit and default conversation reads rem
  const seen=[];globalThis.fetch=async url=>{seen.push(new URL(url));return response([match]);};
  const api=adapter();assert.equal((await api.matches({activeOnly:true}))[0].id,ids.match);assert.equal(seen[0].pathname,'/api/matches');assert.equal(seen[0].search,'?activeOnly=true');
  assert.equal((await api.matches())[0].partner.name,match.contact.name);assert.equal(seen[1].search,'');
+});
+
+
+test('structured registration accepts a given name without a family name and sends only canonical names',async()=>{
+ globalThis.localStorage=storage();
+ const current={...profile,firstName:'Á',lastName:'',name:'Stale private name'};
+ const calls=routes(accountRoutes({'/api/auth/register':{accessToken:'structured-names-token'},'/api/me':current}));
+ const api=await connectApi('https://api.example.hu','anna@example.hu','abc123',{firstName:' Á ',lastName:'',name:'Ignore this old full name',phone:'06 30 555 0199'});
+ assert.deepEqual(JSON.parse(calls[0].body),{firstName:'Á',lastName:'',accountType:'private',phone:'+36305550199',email:'anna@example.hu',password:'abc123'});
+ const user=(await api.getState()).user;
+ assert.equal(user.firstName,'Á');assert.equal(user.lastName,'');assert.equal(user.name,'Á');
+ const before=calls.length;
+ await assert.rejects(connectApi('https://api.example.hu','anna@example.hu','abc123',{firstName:'',lastName:'Nagy',name:'Old fallback',phone:'+36305550199'}),/keresztnév/);
+ assert.equal(calls.length,before,'An explicit missing given name cannot fall back to the old full-name field');
+ await api.updateProfile({firstName:'Anna Mária',lastName:'',email:'anna@example.hu',phone:'+36305550199'});
+ assert.deepEqual(JSON.parse(calls.at(-1).body),{firstName:'Anna Mária',lastName:'',email:'anna@example.hu',phone:'+36305550199'});
+});
+
+test('API cards preserve a declared multiword given name without admitting family-name fields',async()=>{
+ const calls=routes(accountRoutes({'/api/feed':{items:[{...property,ownerFirstName:'Anna Mária',ownerLastName:'PRIVATE FAMILY NAME',lastName:'PRIVATE FAMILY NAME'}]}}));
+ const api=adapter(),card=(await api.feed())[0];
+ assert.ok(calls.length);assert.equal(card.ownerFirstName,'Anna Mária');
+ assert.equal(JSON.stringify(card).includes('PRIVATE FAMILY NAME'),false);
+});
+
+
+test('API feedback prompts preserve an explicit compound given name and discard private surname fields',async()=>{
+ routes({'/api/feedback/pending':{feedbackPrompt:{id:'feedback-name',propertyId:ids.property,sellerFirstName:'Anna Mária',sellerLastName:'PRIVATE FAMILY NAME',name:'PRIVATE FULL NAME',expiresAt:'2026-12-10T12:15:00Z'}}});
+ const prompt=await adapter().pendingFeedback();
+ assert.equal(prompt.sellerFirstName,'Anna Mária');assert.equal(prompt.title,'Segíts Anna Máriának egy visszajelzéssel');
+ assert.doesNotMatch(JSON.stringify(prompt),/PRIVATE FAMILY NAME|PRIVATE FULL NAME|sellerLastName/);
 });

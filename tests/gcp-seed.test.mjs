@@ -36,7 +36,7 @@ function server() {
     users.set(email, user);
     return user;
   }
-  const profile = user => ({id: user.id, email: user.email, name: user.name, phone: user.phone,
+  const profile = user => ({id: user.id, email: user.email, name: user.name, firstName:user.firstName, lastName:user.lastName, phone: user.phone,
     credits: user.credits, activeKind: user.activeKind, activeEntityId: user.activeEntityId,
     ...(options.profileAccountTypes ? {accountType: user.accountType} : {})});
   const session = user => ({accessToken: `private-test-token:${user.email}`, expiresIn: 43200, user: profile(user)});
@@ -57,7 +57,7 @@ function server() {
     }
     if (url.pathname === '/api/auth/register') {
       if (users.has(body.email)) return json({message: 'Already registered'}, 409);
-      return json(session(addUser(body.email, {name: body.name, phone: body.phone ?? '', password: body.password, accountType: body.accountType ?? 'private'})));
+      return json(session(addUser(body.email, {firstName:body.firstName,lastName:body.lastName,name:[body.lastName,body.firstName].filter(Boolean).join(' '), phone: body.phone ?? '', password: body.password, accountType: body.accountType ?? 'private'})));
     }
     const token = new Headers(init.headers).get('Authorization');
     const user = [...users.values()].find(user => token === `Bearer private-test-token:${user.email}`);
@@ -321,7 +321,13 @@ test('new accounts register once with their catalog type and use a paced authent
   assert.ok(auth.every(call => call.path === '/api/auth/register'));
   assert.deepEqual(clock.waits, [61000]);
   assert.equal([...mock.users.values()].filter(user => user.accountType === 'agent').length, DEMO_USERS.filter(user => user.accountType === 'agent').length);
-  for (const account of DEMO_USERS) assert.equal(mock.users.get(account.email).accountType, account.accountType ?? 'private');
+  for (const account of DEMO_USERS) {
+    const user=mock.users.get(account.email);
+    assert.equal(user.accountType, account.accountType ?? 'private');
+    assert.equal(user.firstName,account.firstName);assert.equal(user.lastName,account.lastName);
+    const registration=auth.find(call=>call.body.email===account.email);
+    assert.equal(Object.hasOwn(registration.body,'name'),false,'The importer sends the canonical structured name fields');
+  }
 });
 
 test('a server without account types fails before creating fixtures or registering an agent', async () => {

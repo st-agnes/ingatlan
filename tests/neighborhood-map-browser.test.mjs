@@ -535,6 +535,7 @@ async function landingSelection(browser, viewport) {
     await page.goto(`${origin}/#landing`, {waitUntil:'domcontentloaded'});await page.locator('#landing-results[aria-busy="false"]').waitFor();
     assert.deepEqual(server.mapNetworkRequests, [], 'The ordinary landing makes no map provider or geometry requests before an explicit map action');
     const map = await openLandingMap(page, viewport);
+    assert.equal(await map.locator('.location-map-status').textContent(), '', 'The ready map shows no visible-place count or zoom hint');
     assert.deepEqual(await outlineIds(map), [], 'An unselected map shows labels with no area outlines');
     const labelFormat=await map.locator('.location-map-canvas').evaluate(element=>element.__mapBrowserInstance.getLayoutProperty('otthonra-place-labels','text-field'));assert.ok(JSON.stringify(labelFormat).includes('+ '),'Every selectable label carries a visible, constant click indicator');
     assert.equal(server.requests.filter(path => /\/(city|town)-/.test(path)).length, 0, 'A country view never downloads all area geometry');
@@ -548,6 +549,7 @@ async function landingSelection(browser, viewport) {
     assert.equal(await chip(page, venkert.id, true).count(), 0, 'A named tap selects that place even when its polygon is larger and overlaps another');
     assert.equal(await chip(page, city.id, true).count(), 0, 'Selecting a named quarter narrows the town filter');
     await assertOutline(map, sestakert.id); await assertOutline(map, venkert.id, false);
+    assert.equal(await map.locator('.location-map-status').textContent(), '', 'Selecting a label adds its chip and outline without an extra status caption');
     assert.equal(await map.locator('.maplibregl-popup,.location-map-overlap').count(), 0, 'A label tap needs no secondary choice');
     const before = await page.locator('#landing-location-chips').innerText(); await clickEmptyInterior(map, viewport);
     assert.equal(await page.locator('#landing-location-chips').innerText(), before, 'Empty polygon interiors do not select arbitrary overlapping regions');
@@ -559,6 +561,7 @@ async function landingSelection(browser, viewport) {
     assert.equal(selectedBox.selected, true, 'A real glyph tap updates selected paint state');
     assertSameLabelBox(selectedBox, unselectedBox, 'Selecting a label cannot move or resize its glyph hit box');
     await clickLabel(map, tocoskert.id, viewport); assert.equal(await chip(page, tocoskert.id, true).count(), 0); await assertOutline(map, tocoskert.id, false);
+    assert.equal(await map.locator('.location-map-status').textContent(), '', 'Deselecting a label leaves the map status empty');
     const deselectedBox = await renderedLabelBox(map, tocoskert.id);
     assert.equal(deselectedBox.selected, false);
     assertSameLabelBox(deselectedBox, unselectedBox, 'Deselecting restores the original label at its original point');

@@ -16,8 +16,14 @@ public class TestDataSeedTests
     [Fact]
     public void EmbeddedCatalogBuildsTheEntireReadyDatasetWithRolesCreditsAndStableIds()
     {
-        Assert.Equal("20261130-test-fixtures-v13", TestDataSeed.CatalogVersion);
+        Assert.Equal("20261204-test-fixtures-v14", TestDataSeed.CatalogVersion);
         Assert.Equal(17, Plan.Users.Length);
+        Assert.All(TestDataSeed.LoadCatalog().Users, definition => {
+            Assert.False(string.IsNullOrWhiteSpace(definition.FirstName));
+            var user = Assert.Single(Plan.Users, user => user.Id == TestDataSeed.StableId("user:" + definition.Key));
+            Assert.Equal(definition.FirstName, user.FirstName);
+            Assert.Equal(definition.LastName ?? "", user.LastName);
+        });
         Assert.Equal(4, Plan.Users.Count(user => user.AccountType == AccountTypes.Agent));
         Assert.Equal(481, Plan.Properties.Length);
         Assert.Equal(499, Plan.Searches.Length);
@@ -290,7 +296,7 @@ public class TestDataSeedTests
     [Fact]
     public void DeploymentHistoryKeysDistinguishRevisionsAndLocalCatalogVersions()
     {
-        Assert.Equal("local:20261130-test-fixtures-v13", TestDataSeed.RevisionKey(null, TestDataSeed.CatalogVersion));
+        Assert.Equal("local:20261204-test-fixtures-v14", TestDataSeed.RevisionKey(null, TestDataSeed.CatalogVersion));
         Assert.Equal("ci-fixtures-a", TestDataSeed.RevisionKey("ci-fixtures-a", TestDataSeed.CatalogVersion));
         Assert.NotEqual(TestDataSeed.RevisionKey("ci-fixtures-a", TestDataSeed.CatalogVersion), TestDataSeed.RevisionKey("ci-fixtures-b", TestDataSeed.CatalogVersion));
         Assert.NotEqual(TestDataSeed.RevisionKey(null, "catalog-v1"), TestDataSeed.RevisionKey(null, "catalog-v2"));

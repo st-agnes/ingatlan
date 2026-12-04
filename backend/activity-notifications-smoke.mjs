@@ -87,7 +87,7 @@ const suffix=randomUUID(),owners=[];
 for(const [name,phone]of [['Recipient Ági','+36 30 555 9011'],['Sender Péter','+36 30 555 9022'],['Outsider Anna','+36 30 555 9033']]){
  const email=`activity-${owners.length}-${suffix}@example.test`;
  const session=await api('/auth/register',{method:'POST',body:{name,email,phone,password:'NotificationIntegration2026!',accountType:'private'}});
- owners.push({id:guid(session.user.id),token:session.accessToken,email,phone});
+ owners.push({id:guid(session.user.id),token:session.accessToken,email,phone:session.user.phone});
 }
 const [recipient,sender,outsider]=owners;
 const criteria={locationIds:['city:Debrecen'],city:'Debrecen',type:'Lakás',minPrice:null,maxPrice:90000000,minArea:20,maxArea:null,minRooms:1,maxRooms:null,balcony:false,elevator:false};

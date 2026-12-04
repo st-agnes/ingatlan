@@ -24,6 +24,11 @@ const [buyer,seller,buyerEntities,sellerEntities,matches,sellerMatches,ledger]=a
  get('/matches',fixture.buyerToken),get('/matches',fixture.sellerToken),get('/credits/ledger',fixture.sellerToken)
 ]);
 assert.equal(buyer.id,fixture.buyerId);assert.equal(seller.id,fixture.sellerId);
+for(const [profile,legacyName]of [[buyer,'Buyer'],[seller,'Seller']]){
+ assert.equal(profile.firstName,legacyName,'The native MySQL upgrade must migrate the original given name for the unchanged CHAR(36) user ID');
+ assert.equal(profile.lastName,'','A legacy single-part name must not gain an invented surname');
+ assert.equal(profile.name,legacyName,'The computed own display name must survive migration and repeated initialization');
+}
 assert.equal(buyer.accountType,'private','An existing account defaults to private without changing other profile data');
 assert.equal(seller.accountType,'private');
 assert.deepEqual(buyerEntities.reportedOwnerIds,[],'A pre-reporting account has no reported owners');
@@ -42,6 +47,7 @@ assert.equal(property.hideStreet,true);assert.equal(property.hideHouseNumber,tru
 assert.equal(property.isAttic,null);assert.equal(property.energyRatingScheme,'');
 const publicKey='property-'+createHash('sha256').update('otthonra:landing-source:v1:property:'+property.id.replaceAll('-','').toLowerCase()).digest('hex');
 const publicDetail=await get('/public/listings/property/'+publicKey);
+assert.equal(publicDetail.ownerFirstName,seller.firstName,'The public listing must use the migrated canonical given name');
 canonicalNeighborhoods(publicDetail.listing);
 assert.equal(publicDetail.sourceKey,publicKey,'A repeated schema upgrade must backfill the existing stable public URL');
 assert.equal(publicDetail.listing.address,'');assert.equal(publicDetail.listing.street,'');assert.equal(publicDetail.listing.houseNumber,'');
@@ -80,6 +86,7 @@ assert.equal(search.minPrice,null);assert.equal(search.maxArea,null);assert.equa
 assert.equal(search.publicMaxPrice,null,'The additive upgrade leaves an old maximum public through the compatible null fallback');
 const publicSearchKey='search-'+createHash('sha256').update('otthonra:landing-source:v1:search:'+search.id.replaceAll('-','').toLowerCase()).digest('hex');
 const publicSearch=await get('/public/listings/search/'+publicSearchKey);
+assert.equal(publicSearch.ownerFirstName,buyer.firstName,'A public search must use the migrated canonical given name');
 assert.equal(publicSearch.listing.maxPrice,search.maxPrice,'A legacy search retains its previous public budget without inventing a private/public difference');
 assert.equal(publicSearch.clonePrefill.maxPrice,search.maxPrice);
 assert.equal(Object.hasOwn(publicSearch.listing,'publicMaxPrice'),false,'Legacy public DTOs do not gain owner-only budget metadata');
