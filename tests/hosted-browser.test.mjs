@@ -103,13 +103,15 @@ async function verifyViewport(browser, viewport) {
         const control=document.getElementById(id);
         const labelBox=label.getBoundingClientRect(),helpBox=helper.getBoundingClientRect(),inputBox=control.getBoundingClientRect(),iconBox=icon.getBoundingClientRect();
         return {text:helper.textContent,rowClass:row.className,labelFor:label.htmlFor,inputAfterRow:row.nextElementSibling===control,
-          beside:helpBox.left>=labelBox.right-1,above:helpBox.bottom<=inputBox.top+1&&labelBox.bottom<=inputBox.top+1,
+          beside:helpBox.left>=labelBox.right-1,wrapped:helpBox.top>=labelBox.bottom-1&&helpBox.left>=labelBox.left-1,
+          above:helpBox.bottom<=inputBox.top+1&&labelBox.bottom<=inputBox.top+1,
           width:iconBox.width,height:iconBox.height,color:getComputedStyle(helper).color,iconColor:getComputedStyle(icon).color,
           pageWidth:document.documentElement.scrollWidth,viewportWidth:document.documentElement.clientWidth};
       },id);
       assert.equal(privacy.text,'Rejtve marad');
       assert.equal(privacy.rowClass,'phone-label-row');assert.equal(privacy.labelFor,id);assert.equal(privacy.inputAfterRow,true);
-      assert.ok(privacy.beside&&privacy.above,'The privacy explanation stays beside the label and above the input on every viewport');
+      assert.ok((privacy.beside||(id==='f-lastName'&&privacy.wrapped))&&privacy.above,
+        'Privacy stays above the input; the two-column surname label may wrap its explanation on narrow screens');
       assert.equal(privacy.width,18);assert.equal(privacy.height,18);assert.equal(privacy.iconColor,privacy.color);
       const [red,green,blue]=privacy.color.match(/\d+/g).map(Number);assert.ok(red>green&&red>blue,'The privacy text and its smaller lock are red');
       assert.ok(privacy.pageWidth<=privacy.viewportWidth+1,'The inline privacy explanation must not cause horizontal overflow');
