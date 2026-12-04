@@ -28,7 +28,7 @@ public sealed class LocationRelationshipConcurrencyTests
             LocationIdsJson = JsonSerializer.Serialize(originalPlaces) };
         var property = new Property { OwnerId = owner.Id, Title = "Eredeti ingatlan", City = "Debrecen",
             LocationId = "city:Debrecen", Latitude = 47.53, Longitude = 21.62,
-            Price = 60_000_000m, Area = 60m, Rooms = 3m,
+            Price = 60_000_000m, Area = 60m, Rooms = 3m, Condition = "Jó", Floor = 2m, BuildingFloors = 5,
             NeighborhoodIdsJson = JsonSerializer.Serialize(originalNeighborhoods) };
 
         await using var setup = Context();

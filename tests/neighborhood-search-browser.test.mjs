@@ -137,8 +137,8 @@ async function addressFlow(browser,viewport){
   assert.equal(geometry.length,2,'The user enters street and house number, without an additional postcode field');
   assert.ok(geometry.every(box=>box.width>=100&&box.left>=0&&box.right<=viewport.width),'Both address fields remain readable inside the viewport');
   await choosePropertyType(page,'Lakás',interact);await (await editorField(page,'#f-price')).fill('85');await (await editorField(page,'#f-area')).fill('65');await (await editorField(page,'#f-wholeRooms')).fill('2');await (await editorField(page,'#f-halfRooms')).fill('1');
-  await setAttributeChoice(page,'insulated','false',interact);
-  await fillRequiredSellerAttributes(page,interact);await fits(page);await (await editorField(page,'#f-title')).fill(`Pontos című otthon – ${viewport.name}`);await editorSave(page,interact);
+  await fillRequiredSellerAttributes(page,interact);await setAttributeChoice(page,'insulated','false',interact);
+  await fits(page);await (await editorField(page,'#f-title')).fill(`Pontos című otthon – ${viewport.name}`);await editorSave(page,interact);
   await page.locator('#entity-form[aria-busy="true"]').waitFor();assert.equal(await page.locator('#editor-save').isDisabled(),true);assert.match(await page.locator('#editor-save-status').innerText(),/cím ellenőrzése/);
   assert.equal(properties.length,1,'A pending provider response must not announce a saved profile');
   releaseFailure();await page.locator('#editor-save-status.is-error').waitFor();

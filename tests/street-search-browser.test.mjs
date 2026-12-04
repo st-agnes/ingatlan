@@ -27,7 +27,7 @@ async function offline(){
  const {setup,chooseLocation,key,submitEntity}=await import('data:text/javascript;base64,'+Buffer.from(harness).toString('base64'));
  const pick=(list,id)=>{const target={dataset:{locationId:id},closest:()=>target};list.handlers.click({target});};
  const type=(input,value)=>{input.value=value;input.handlers.input();};
- const values={title:'Utcaválasztós ingatlan',street:csapo.streetName,houseNumber:'12/A',postalCode:'',type:'Lakás',price:'65',area:'60',wholeRooms:'2',halfRooms:'0',floor:'',images:''};
+ const values={title:'Utcaválasztós ingatlan',street:csapo.streetName,houseNumber:'12/A',postalCode:'',type:'Lakás',price:'65',area:'60',wholeRooms:'2',halfRooms:'0',condition:'Jó',floor:'0',buildingFloors:'3',images:''};
  let releaseOld,releaseNew,saved;
  const search=await setup({hosted:true,authenticated:true,captureTimers:true,apiOverrides:{findLocations:query=>new Promise(resolve=>{if(query==='régi')releaseOld=resolve;else releaseNew=resolve;}),saveEntity:async(kind,data)=>{saved={kind,...data,id:'saved-street-search'};return saved;}}});
  search.ui.openEditor('search');const input=search.document.getElementById('location-input'),list=search.document.getElementById('location-options');
