@@ -69,6 +69,8 @@ public static class Rules
         var location = LocationCatalog.ResolvePropertyInput(i.LocationId, i.City, i.District);
         p.LocationId = location.Id; p.City = location.City; p.District = location.District ?? "";
         var house = Normalize(p.Type) == "HAZ";
+        var excludesFloor = RequiredPropertyAttributes.ExcludesFloor(p.Type);
+        RequiredPropertyAttributes.ValidateFloor(i);
         var explicitRoomCounts = i.WholeRooms.HasValue || i.HalfRooms.HasValue;
         var wholeRooms = i.WholeRooms ?? 0;
         var halfRooms = i.HalfRooms ?? 0;
@@ -76,7 +78,7 @@ public static class Rules
         if (i.Price <= 0 || i.Price > 1_000_000_000_000m || i.Area <= 0 || i.Area > 1_000_000 || rooms <= 0 || rooms > 1000
             || wholeRooms < 0 || wholeRooms > 1000 || halfRooms < 0 || halfRooms > 1000
             || i.Rooms < 0 || explicitRoomCounts && i.Rooms > 0 && i.Rooms != rooms
-            || !house && (i.Floor.HasValue && !PropertyAttributes.KnownFloor(i.Floor) || (i.Floor < -1 && i.Floor != p.Floor)
+            || !excludesFloor && (i.Floor.HasValue && !PropertyAttributes.KnownFloor(i.Floor) || (i.Floor < -1 && i.Floor != p.Floor)
                 || i.BuildingFloors < 0 || i.BuildingFloors > 200
                 || i.Floor > i.BuildingFloors && !(i.Floor == .5m && i.BuildingFloors == 0)
                 || i.FloorIsUpperRange && i.Floor != 9m))
@@ -86,12 +88,12 @@ public static class Rules
         var savedCounts = explicitRoomCounts ? (WholeRooms: (int?)wholeRooms, HalfRooms: (int?)halfRooms)
             : rooms == p.Rooms && (p.WholeRooms.HasValue || p.HalfRooms.HasValue) ? RoomCounts(p)
             : LegacyRoomCounts(rooms);
-        p.Price = i.Price; p.Area = i.Area; p.Rooms = rooms; p.Floor = house ? null : i.Floor;
-        p.FloorIsUpperRange = !house && i.FloorIsUpperRange;
+        p.Price = i.Price; p.Area = i.Area; p.Rooms = rooms; p.Floor = excludesFloor ? null : i.Floor;
+        p.FloorIsUpperRange = !excludesFloor && i.FloorIsUpperRange;
         p.IsAttic = house ? null : i.IsAttic;
         p.HideStreet = i.HideStreet ?? p.HideStreet;
         p.HideHouseNumber = p.HideStreet || (i.HideHouseNumber ?? p.HideHouseNumber);
-        p.BuildingFloors = house ? null : i.BuildingFloors;
+        p.BuildingFloors = excludesFloor ? null : i.BuildingFloors;
         var flat = Normalize(p.Type) == "LAKAS";
         p.PrivateGarden = flat ? i.PrivateGarden : null;
         p.WholeRooms = savedCounts.WholeRooms;

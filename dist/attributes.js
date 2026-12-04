@@ -129,14 +129,17 @@ function activeAttributes(value) {
   return result;
 }
 /** Normalize without mutating the entity; unknown old labels survive reads. */
-export function normalizePropertyAttributes(value = {}, {strict = false, previous, allowLegacyUnknown = false} = {}) {
+export function normalizePropertyAttributes(value = {}, {strict = false, previous, allowLegacyUnknown = false, replayingCreation = false} = {}) {
   value=activeAttributes(value);
   const legacyOptions = field => ({strict,allowUnknown:allowLegacyUnknown || (!!previous && text(value[field]) === text(previous[field]))});
   const parkingTypes = parkingSelections(value,{strict,previous,allowLegacyUnknown});
-  const house = normalized(value.type) === 'haz', apartment = normalized(value.type) === 'lakas';
-  const floor = strict && house ? null : floorNumber(value.floor,strict,allowLegacyUnknown || (!!previous && value.floor != null && Number(value.floor) === Number(previous.floor)));
-  const buildingFloors = house ? null : buildingFloorNumber(value.buildingFloors,strict);
-  const upperRange = !house && nullableBoolean(value.floorIsUpperRange,strict) === true;
+  const type=normalized(value.type),house = type === 'haz', apartment = type === 'lakas';
+  // Frozen creations must relay the old typed request to its existing receipt.
+  // Old plot forms retained these fields; ordinary plot writes clear them.
+  const irrelevantFloors=house||type==='telek'&&!replayingCreation,requiredFloors=apartment||type==='uzlethelyiseg';
+  const floor = strict && irrelevantFloors ? null : floorNumber(value.floor,strict,allowLegacyUnknown || (!!previous && value.floor != null && Number(value.floor) === Number(previous.floor)));
+  const buildingFloors = irrelevantFloors ? null : buildingFloorNumber(value.buildingFloors,strict);
+  const upperRange = !irrelevantFloors && nullableBoolean(value.floorIsUpperRange,strict) === true;
   const hideStreet = nullableBoolean(value.hideStreet,strict) !== false;
   const hideHouseNumber = hideStreet || nullableBoolean(value.hideHouseNumber,strict) !== false;
   const energyRating = optionalText(value.energyRating,20,strict);
@@ -145,15 +148,21 @@ export function normalizePropertyAttributes(value = {}, {strict = false, previou
   if (strict && energyRatingScheme === '2023' && energyRating && energyIndex(energyRating)<0) throw new Error('Válassz érvényes energetikai kategóriát.');
   if (strict && upperRange && floor !== 9) throw new Error('A 9 vagy afölötti jelöléshez a csoportosított emeletet válaszd.');
   if (strict && floor != null && buildingFloors != null && floor > buildingFloors && !(floor === 0.5 && buildingFloors === 0)) throw new Error('Az ingatlan emelete nem lehet magasabb az épület legfelső emeleténél.');
+  const condition=normalizeCondition(value.condition,{strict});
+  if(strict&&!replayingCreation){
+    if(!condition)throw new Error('Az ingatlan állapotának megadása kötelező.');
+    if(requiredFloors&&floor==null)throw new Error('Az emelet megadása kötelező.');
+    if(requiredFloors&&buildingFloors==null)throw new Error('Az épület emeleteinek számát kötelező megadni.');
+  }
   return {
     ...normalizePropertyRooms(value,{strict,previous}),
-    condition:normalizeCondition(value.condition,legacyOptions('condition')),
+    condition,
     building:normalizeBuilding(value.building,legacyOptions('building')),
     constructionAge:choice(value.constructionAge,CONSTRUCTION_AGE_OPTIONS,{strict}),
     view:choice(value.view,VIEW_OPTIONS,{strict}),
     ceilingHeight:choice(value.ceilingHeight,CEILING_HEIGHT_OPTIONS,{strict}),
     floor, buildingFloors, floorIsUpperRange:upperRange && floor === 9,
-    hideStreet,hideHouseNumber,isAttic:house ? null : nullableBoolean(value.isAttic,strict),
+    hideStreet,hideHouseNumber,isAttic:irrelevantFloors ? null : nullableBoolean(value.isAttic,strict),
     balcony:strict && house ? null : nullableBoolean(value.balcony==='on'?true:value.balcony,strict),
     privateGarden:apartment ? nullableBoolean(value.privateGarden,strict) : null,
     heatingType:normalizeHeating(optionalText(value.heatingType,80,strict),legacyOptions('heatingType')),

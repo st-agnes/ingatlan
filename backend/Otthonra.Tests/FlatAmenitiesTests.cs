@@ -9,9 +9,9 @@ public class FlatAmenitiesTests
 {
     private static PropertyInput PropertyInput() => new(
         "Világos otthon", "Debrecen", null, null, null, "Otthon a városban.",
-        "Lakás", 75_000_000m, 65m, 2.5m, 2, null, null, false, false, [],
+        "Lakás", 75_000_000m, 65m, 2.5m, 2, "Jó", null, false, false, [],
         LocationId: "city:Debrecen", WholeRooms: 2, HalfRooms: 1,
-        Street: "Fiktív teszt utca", HouseNumber: "12");
+        Street: "Fiktív teszt utca", HouseNumber: "12", BuildingFloors: 5);
     private static SearchInput SearchInput() => new(
         "Városi otthont keresek", "Debrecen", [], "Világos otthont keresek.",
         "Lakás", null, 90_000_000m, 50m, null, 2m, null, false, false, "Rugalmas", "",
@@ -31,13 +31,12 @@ public class FlatAmenitiesTests
         JsonSerializer.SerializeToElement(value).EnumerateObject(), field => field.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
 
     [Theory]
-    [InlineData(null, null)]
     [InlineData(0, 0)]
     [InlineData(-1, 0)]
     [InlineData(2, 2)]
     [InlineData(2, 5)]
     [InlineData(200, 200)]
-    public void BuildingFloorsIsOptionalAndMeansTheHighestAboveGroundFloor(int? floor, int? buildingFloors)
+    public void RequiredBuildingFloorsMeansTheHighestAboveGroundFloor(int? floor, int? buildingFloors)
     {
         var p = new Property();
         Rules.Apply(p, PropertyInput() with { Floor = floor, BuildingFloors = buildingFloors });
@@ -45,8 +44,18 @@ public class FlatAmenitiesTests
     }
 
     [Theory]
-    [InlineData(null, -1)]
-    [InlineData(null, 201)]
+    [InlineData(null, null)]
+    [InlineData(null, 5)]
+    [InlineData(2, null)]
+    public void ApartmentSavesRequireBothTheFloorAndBuildingHeight(int? floor, int? buildingFloors)
+    {
+        Assert.Equal(400, Assert.Throws<ApiException>(() => Rules.Apply(new Property(),
+            PropertyInput() with { Floor = floor, BuildingFloors = buildingFloors })).Status);
+    }
+
+    [Theory]
+    [InlineData(0, -1)]
+    [InlineData(2, 201)]
     [InlineData(3, 2)]
     [InlineData(1, 0)]
     public void InvalidBuildingHeightOrAFloorAboveTheBuildingIsRejected(int? floor, int buildingFloors)
@@ -78,14 +87,14 @@ public class FlatAmenitiesTests
     [InlineData("Ház")]
     [InlineData("Telek")]
     [InlineData("Iroda")]
-    public void NonFlatSavesClearGardenFieldsAndHousesAlsoClearFloorRestrictions(string type)
+    public void NonFlatSavesClearGardenFieldsAndHousesAndPlotsAlsoClearFloorData(string type)
     {
         var p = new Property { PrivateGarden = true, BuildingFloors = 5 };
         var house = type == "Ház";
         Rules.Apply(p, PropertyInput() with { Type = type, LotArea = 600, Floor = house ? -100 : 2,
             BuildingFloors = house ? 999 : 5, PrivateGarden = true, SharedGarden = true, AirConditioning = true });
         Assert.Null(p.PrivateGarden); Assert.True(p.AirConditioning);
-        if (house) { Assert.Null(p.Floor); Assert.Null(p.BuildingFloors); }
+        if (house || type == "Telek") { Assert.Null(p.Floor); Assert.Null(p.BuildingFloors); }
         else Assert.Equal(5, p.BuildingFloors);
         var q = new SearchRequest();
         Rules.Apply(q, SearchInput() with { Type = type, PrivateGarden = true, SharedGarden = true,
@@ -230,7 +239,7 @@ public class FlatAmenitiesTests
     [Fact]
     public void RequestFingerprintsPreserveOldDefaultPayloadsButBindEveryNewNondefaultChoice()
     {
-        var p = PropertyInput(); var q = SearchInput();
+        var p = PropertyInput() with { Condition = null, BuildingFloors = null }; var q = SearchInput();
         // These are the canonical fingerprints of these exact pre-feature record payloads.
         Assert.Equal("4110FFF3F97EA4DB0432948C1C583B930FA64785A3DC056FA93F07124B887FDC", EntityCreation.RequestHash(p));
         Assert.Equal("A4CF6F2AA6CBB19D047E765004ECF81600893C9B8381508B10F6C7A1B8FACA27", EntityCreation.RequestHash(q));
@@ -248,7 +257,7 @@ public class FlatAmenitiesTests
     {
         // Canonical fingerprints of the same pre-retirement input record payloads.
         // Keep the raw legacy field until creation replay has been authenticated.
-        var p = PropertyInput() with { SharedGarden = true, CreationRequestId = Guid.NewGuid() };
+        var p = PropertyInput() with { Condition = null, BuildingFloors = null, SharedGarden = true, CreationRequestId = Guid.NewGuid() };
         var q = SearchInput() with { SharedGarden = true, CreationRequestId = Guid.NewGuid() };
         const string propertyHash = "60ABEBA3EA46EF43B97D09874FBB099016FA6806232A09C3682BE1933928F72F";
         const string searchHash = "C01F6A17B6A1C1E65FC83052C16A39116A5E703F531499D3EEA70EF4B8D1C39D";
@@ -257,7 +266,7 @@ public class FlatAmenitiesTests
         Assert.Equal("53CCF6905B225D8C090B4CDDC2EC96A8B697FFDF515A4D978EAB251B7BAF0654",
             EntityCreation.RequestHash(p with { SharedGarden = false }));
         var home = new Property(); var wanted = new SearchRequest();
-        Rules.Apply(home, p); Rules.Apply(wanted, q);
+        Rules.Apply(home, p with { Condition = "Jó", BuildingFloors = 5 }); Rules.Apply(wanted, q);
         AssertMissing(Dto.Property(home), "sharedGarden"); AssertMissing(Dto.Search(wanted), "sharedGarden");
         Assert.True(p.SharedGarden); Assert.True(q.SharedGarden);
         EntityCreation.VerifyReplay(propertyHash, EntityCreation.RequestHash(p));

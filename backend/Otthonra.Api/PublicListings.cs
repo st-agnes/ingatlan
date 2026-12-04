@@ -137,7 +137,6 @@ public static class PublicListings
         var clone = JsonSerializer.SerializeToElement(seed, WebJson).EnumerateObject()
             .ToDictionary(value => value.Name, value => (object?)value.Value.Clone(), StringComparer.Ordinal);
         clone["moveIn"] = moveIn; clone["financing"] = financing;
-        clone["description"] = description;
         return new("search", teaser.SourceKey, teaser.SourceKey, teaser.Title, teaser.OwnerFirstName, teaser.OwnerAccountType, listing, seed, clone);
     }
 }

@@ -29,7 +29,7 @@ await call('/me',{method:'PUT',token:b,status:400,body:{name:buyer.user.name,ema
 assert.equal((await call('/me',{token:b})).phone,buyer.user.phone,'Rejecting an empty phone must preserve the stored contact');
 const suggestions=await call('/locations?q=Debr');
 assert.ok((Array.isArray(suggestions)?suggestions:suggestions.items).some(item=>item.id==='city:Debrecen'));
-const propertyBody={title:'Smoke lakás',locationId:'district:Budapest:13',city:'Budapest',district:'XIII.',type:'Lakás',price:80000000,area:60,rooms:3,floor:2,address:'OTTHONRA TEST 1',description:'Világos és csendes.',condition:'Felújított',building:'Tégla',balcony:true,elevator:true,images:[]};
+const propertyBody={buildingFloors:4,hideStreet:true,hideHouseNumber:true,title:'Smoke lakás',locationId:'district:Budapest:13',city:'Budapest',district:'XIII.',type:'Lakás',price:80000000,area:60,rooms:3,floor:2,address:'OTTHONRA TEST 1',description:'Világos és csendes.',condition:'Felújított',building:'Tégla',balcony:true,elevator:true,images:[]};
 const searchBody={title:'Smoke keresés',city:'Budapest',districts:['XIII.'],locationIds:['district:Budapest:13'],type:'Lakás',minPrice:null,maxPrice:90000000,minArea:50,maxArea:null,minRooms:2,maxRooms:null,balcony:true,elevator:true};
 const property=await call('/properties',{method:'POST',token:s,status:201,body:propertyBody});
 const search=await call('/searches',{method:'POST',token:b,status:201,body:searchBody});

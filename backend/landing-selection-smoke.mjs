@@ -29,7 +29,7 @@ if(mode==='--setup'){
   // The mandatory Iroda stratum exercises contact-bearing title suppression
   // on every response; the other strata must preserve actual ordinary titles.
   const unsafe=type==='Iroda';
-  const property=await api('/properties',{token:previous.tokens.seller,status:201,body:{title:unsafe?propertyTitle+' '+contactText:propertyTitle,description:marker,address:marker,locationId:'city:'+city,city,type,price,area,rooms,wholeRooms:rooms,halfRooms:0,lotArea:type==='Ház'?400:null,floor:type==='Ház'?null:1,balcony:false,elevator:false,images:[]}});
+  const property=await api('/properties',{token:previous.tokens.seller,status:201,body:{condition:'Jó',buildingFloors:type==='Ház'?null:3,hideStreet:true,hideHouseNumber:true,title:unsafe?propertyTitle+' '+contactText:propertyTitle,description:marker,address:marker,locationId:'city:'+city,city,type,price,area,rooms,wholeRooms:rooms,halfRooms:0,lotArea:type==='Ház'?400:null,floor:type==='Ház'?null:1,balcony:false,elevator:false,images:[]}});
   const search=await api('/searches',{token:previous.tokens.buyer,status:201,body:{title:unsafe?searchTitle+' '+contactText:searchTitle,description:marker,locationIds:['city:'+city],city,type,minPrice:null,maxPrice:price,minArea:Math.max(20,area-10),maxArea:area+15,minRooms:Math.max(1,rooms-1),maxRooms:rooms+1,balcony:false,elevator:false}});
   expected.property.push({title:unsafe?'Eladó iroda':propertyTitle,type,ownerFirstName:'Péter'});
   expected.search.push({title:unsafe?'Irodát keres':searchTitle,type,ownerFirstName:'Anna'});

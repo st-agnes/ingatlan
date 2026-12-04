@@ -58,6 +58,15 @@ export async function setBuildingFloors(page, value, interact) {
   return setFloorCards(page, 'buildingFloors', value, interact);
 }
 
+/** Explicit valid seller setup for scenarios whose subject is unrelated to building attributes. */
+export async function fillRequiredSellerAttributes(page, interact, {condition = 'Jó', floor = '1', buildingFloors = '4'} = {}) {
+  if (!await page.locator('#f-condition').inputValue()) await setAttributeChoice(page, 'condition', condition, interact);
+  if (['Lakás', 'Üzlethelyiség'].includes(await page.locator('#f-type').inputValue())) {
+    if (!await page.locator('#f-buildingFloors').inputValue()) await setBuildingFloors(page, buildingFloors, interact);
+    if (!await page.locator('#f-floor').inputValue()) await setSellerFloor(page, floor, interact);
+  }
+}
+
 async function setFloorCards(page, name, value, interact) {
   const input = await editorField(page, '#f-' + name, interact), target = value == null ? '' : String(value), before = await input.inputValue();
   if (before === target) return input;
@@ -130,11 +139,12 @@ export async function assertAddressPrivacyControls(page, interact, {city = 'Debr
   const addressGeometry=await page.locator('#f-houseNumber').evaluate(input=>({input:input.getBoundingClientRect().left,label:document.querySelector('label[for="f-houseNumber"]').getBoundingClientRect().left}));
   assert.ok(Math.abs(addressGeometry.input-addressGeometry.label)<=1,'The house-number label is aligned with the other field labels');
   const street = page.locator('#f-hideStreet'), house = page.locator('#f-hideHouseNumber');
-  assert.equal(await street.isChecked(), true);assert.equal(await house.isChecked(), true);assert.equal(await house.isEnabled(), true, 'The house-number privacy choice remains active while the street is hidden');
-  await house.uncheck();assert.equal(await house.isChecked(), false);assert.equal(await street.isChecked(), false, 'Showing the house number must automatically show the street');
+  assert.equal(await street.isChecked(), false);assert.equal(await house.isChecked(), false);assert.equal(await house.isVisible(), false, 'New seller addresses start public and the extra house-number privacy choice stays hidden');
+  assert.equal((await street.evaluate(input=>input.labels[0].textContent)).trim(),'Elrejtés');assert.equal((await house.evaluate(input=>input.labels[0].textContent)).trim(),'Elrejtés');
   await street.check();assert.equal(await house.isChecked(), true);assert.equal(await house.isEnabled(), true, 'Hiding the street checks the house number without disabling it');
-  await street.uncheck();assert.equal(await house.isEnabled(), true);assert.equal(await house.isChecked(), true, 'Showing only the street must not silently expose the house number');
-  await house.uncheck();assert.equal(await street.isChecked(), false);assert.equal(await house.isChecked(), false);
+  assert.equal(await house.isVisible(), true);
+  await house.uncheck();assert.equal(await house.isChecked(), false);assert.equal(await street.isChecked(), false, 'Showing the house number must automatically show the street');assert.equal(await house.isVisible(),false);
+  await street.check();await street.uncheck();assert.equal(await house.isVisible(),false,'Turning street hiding off removes the dependent house-number control');
   await street.check();assert.equal(await house.isChecked(), true);assert.equal(await house.isEnabled(), true);
   const streetBefore = await page.locator('#f-street').inputValue(), numberBefore = await page.locator('#f-houseNumber').inputValue();
   await press(page, page.locator('#property-location-edit'), interact);
@@ -163,13 +173,15 @@ export async function assertNullableAmenities(page, interact) {
   }
 }
 
-/** Buyer budget inputs disclose their audience and keep the public cap beneath the private cap. */
+/** A buyer deliberately enables the alternate displayed budget, with required visible input. */
 export async function assertSearchBudgetFields(page, interact) {
- const maximum = await editorField(page, '#f-maxPrice', interact), publicMaximum = page.locator('#f-publicMaxPrice');
- assert.equal(await maximum.evaluate(input => input.required), true);assert.equal(await publicMaximum.evaluate(input => input.required), false);
- assert.equal(await maximum.getAttribute('aria-describedby'), 'maxPrice-help');assert.equal(await publicMaximum.getAttribute('aria-describedby'), 'publicMaxPrice-help');
- assert.match(await page.locator('#maxPrice-help').innerText(), /csak te.*algoritmus/iu);assert.match(await page.locator('#publicMaxPrice-help').innerText(), /eladók/iu);
- assert.match(await page.locator('label[for="f-maxPrice"]').innerText(), /Privát/);assert.match(await page.locator('label[for="f-publicMaxPrice"]').innerText(), /Publikus/);
+ const maximum = await editorField(page, '#f-maxPrice', interact), publicMaximum = page.locator('#f-publicMaxPrice'),hide=page.locator('#f-hideMaxPrice');
+ assert.equal(await maximum.evaluate(input => input.required), true);assert.equal(await hide.isChecked(),false);
+ assert.equal(await page.locator('#public-max-price-field').isVisible(),false);assert.equal(await publicMaximum.isEnabled(),false);assert.equal(await page.locator('#maxPrice-lock').isVisible(),false);
+ assert.equal(await page.locator('#maxPrice-help,#publicMaxPrice-help').count(),0,'The former explanatory paragraphs no longer occupy the budget topic');
+ assert.doesNotMatch(await page.locator('label[for="f-maxPrice"]').innerText(), /Privát/);assert.equal((await hide.evaluate(input=>input.labels[0].textContent)).trim(),'Elrejtés');
+ await hide.check();assert.equal(await publicMaximum.isEnabled(),true);assert.equal(await publicMaximum.evaluate(input=>input.required),true);assert.equal(await page.locator('#maxPrice-lock').isVisible(),true);
+ assert.match(await page.locator('label[for="f-publicMaxPrice"]').innerText(),/Megjelenített maximum ár/);
  const privateBox = await maximum.boundingBox(), publicBox = await publicMaximum.boundingBox();assert.ok(privateBox && publicBox && publicBox.y >= privateBox.y + privateBox.height, 'The public maximum remains directly below the private maximum at every viewport');
 }
 

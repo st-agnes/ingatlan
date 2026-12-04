@@ -64,7 +64,7 @@ if(mode==='--verify'){
  for(const [key,accountType] of [['a1','agent'],['a2','agent'],['b1','private'],['b2','private']]){
   const session=await api('/auth/register',{method:'POST',body:{name:displayNames[key],email:`interaction-${key}-${suffix}@example.test`,password:'InteractionSmoke2026!',phone:'+36 30 555 0888',accountType}});tokens[key]=session.accessToken;ids[key]=session.user.id;
  }
- const property={title:'Interakciós API-próba',locationId:'city:Őriszentpéter',city:'Őriszentpéter',district:'',type:'Lakás',price:55000000,area:77,rooms:3.5,wholeRooms:2,halfRooms:3,floor:2,address:'Private test street 10',images:[],balcony:false,elevator:false};
+ const property={condition:'Jó',buildingFloors:3,hideStreet:true,hideHouseNumber:true,title:'Interakciós API-próba',locationId:'city:Őriszentpéter',city:'Őriszentpéter',district:'',type:'Lakás',price:55000000,area:77,rooms:3.5,wholeRooms:2,halfRooms:3,floor:2,address:'Private test street 10',images:[],balcony:false,elevator:false};
  const search={title:'Interakciós keresés',locationIds:['city:Őriszentpéter'],city:'Őriszentpéter',type:'Lakás',maxPrice:70000000,minArea:60,maxArea:100,minRooms:3,maxRooms:4,balcony:false,elevator:false};
  const entities={};for(const key of Object.keys(tokens))entities[key]={p:await api('/properties',{token:tokens[key],method:'POST',body:{...property,title:property.title+' '+key},status:201}),s:await api('/searches',{token:tokens[key],method:'POST',body:{...search,title:search.title+' '+key},status:201})};
  const empty=await api('/incoming-likes',{token:tokens.b2});assert.equal(empty.active,null);assert.deepEqual(empty.items,[]);assert.equal(empty.total,0);await pendingBadge(tokens.b2,0);

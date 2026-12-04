@@ -44,7 +44,7 @@ const town = 'Abádszalók';
 const propertyBase = {
   title:'Matching property fixture', city:town, district:'', locationId:`city:${town}`,
   type:'Nyaraló', price:80_000_000, area:80, rooms:3, floor:2,
-  condition:'Jó', building:'Tégla', address:'OTTHONRA TEST 1',
+  condition:'Jó', buildingFloors:3, hideStreet:true, hideHouseNumber:true, building:'Tégla', address:'OTTHONRA TEST 1',
   description:'Kitalált integrációs tesztadat.', balcony:false, elevator:false, images:[]
 };
 const searchBase = {

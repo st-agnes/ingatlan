@@ -144,7 +144,7 @@ test('over 200 raw location IDs stay invalid before duplicate removal in API and
 test('API property inputs carry selected street IDs but never authoritative coordinates or memberships',async()=>{
   const selected=registerLocations([street('9')])[0];let body;
   globalThis.fetch=async(url,options)=>{body=JSON.parse(options.body);return response({...property,...body,addressDetails:{streetId:selected.id,street:body.street,houseNumber:body.houseNumber,postalCode:body.postalCode}});};
-  const saved=await api().saveEntity('property',{title:'Saját lakás',locationId:'district:Budapest:11',streetId:selected.id,street:selected.streetName,houseNumber:'12',postalCode:'1111',price:60,area:60,rooms:3,latitude:47,longitude:19,neighborhoodIds:['forged']});
+  const saved=await api().saveEntity('property',{condition:'Jó',floor:1,buildingFloors:3,title:'Saját lakás',locationId:'district:Budapest:11',streetId:selected.id,street:selected.streetName,houseNumber:'12',postalCode:'1111',price:60,area:60,rooms:3,latitude:47,longitude:19,neighborhoodIds:['forged']});
   assert.equal(body.streetId,selected.id);assert.equal(saved.addressDetails.streetId,selected.id);
   for(const key of ['latitude','longitude','addressDetails','neighborhoodIds'])assert.equal(key in body,false,key);
   assert.equal('streetId' in saved,false);
@@ -177,7 +177,7 @@ test('demo loads the full street catalogue only after a search picker requests i
 test('demo street binding derives only an exact known source choice, derives its ward and clears stale addresses',()=>{
   const values=storage();const selected=street('c',{streetName:'Egyedi fixture utca',label:'Budapest XI. kerület, Egyedi fixture utca'});
   const model=createModel(values,()=> '2026-11-18T12:00:00Z',{streetCatalog:[selected]});
-  const input={title:'Új saját lakás',locationId:'city:Budapest',street:selected.streetName,houseNumber:'12',postalCode:'1111',price:60,area:60,rooms:3};
+  const input={condition:'Jó',floor:1,buildingFloors:3,title:'Új saját lakás',locationId:'city:Budapest',street:selected.streetName,houseNumber:'12',postalCode:'1111',price:60,area:60,rooms:3};
   const saved=model.saveEntity('property',input);
   assert.equal(saved.addressDetails.streetId,selected.id);assert.equal(saved.locationId,'district:Budapest:11');assert.equal('streetId' in saved,false);
   const raw=JSON.parse(values.getItem(STORAGE_KEY));assert.equal(raw.properties.find(item=>item.id===saved.id).streetId,selected.id);

@@ -43,6 +43,8 @@ const property=sellerEntities.properties.find(item=>item.id===fixture.propertyId
 assert.ok(property);assert.equal(property.ownerAccountType,'private');assert.equal(property.city,'Budapest');assert.equal(property.district,'XIII.');
 assert.equal(property.locationId,'district:Budapest:13');assert.equal(property.location.id,'district:Budapest:13');
 assert.equal(property.address,'OTTHONRA TEST 1');assert.equal(property.lotArea,null);
+assert.equal(property.condition,'Átlagos','The disposable legacy row with an unspecified condition must be completed before the new SQL check');
+assert.equal(property.floor,0);assert.equal(property.buildingFloors,0,'The opted-in TEST repair must complete the original unknown floor without deleting related business rows');
 assert.equal(property.hideStreet,true);assert.equal(property.hideHouseNumber,true);
 assert.equal(property.isAttic,null);assert.equal(property.energyRatingScheme,'');
 const publicKey='property-'+createHash('sha256').update('otthonra:landing-source:v1:property:'+property.id.replaceAll('-','').toLowerCase()).digest('hex');
@@ -68,6 +70,13 @@ assert.equal(property.halfRooms,0,'A legacy integer room total derives no half r
 assert.equal(Object.hasOwn(property,'secondaryHeatingType'),false,'Retired heating metadata must not return in the upgraded schema');
 for(const oldProperty of sellerEntities.properties) {
  assert.equal(oldProperty.ownerAccountType,'private');
+ assert.ok(['Felújítandó','Átlagos','Jó','Új/felújított'].includes(oldProperty.condition),'The old-schema upgrade must canonicalize the required seller condition');
+ if(['Lakás','Üzlethelyiség'].includes(oldProperty.type)){
+  assert.ok(oldProperty.floor!==null&&Number.isFinite(oldProperty.floor),'The authorized TEST upgrade must complete missing floors before enforcing the required metadata');
+  assert.ok(Number.isInteger(oldProperty.buildingFloors)&&(oldProperty.buildingFloors>=Math.max(0,Math.ceil(oldProperty.floor))||oldProperty.floor===0.5&&oldProperty.buildingFloors===0),'The completed top floor must contain the retained property floor');
+ }else if(['Ház','Telek'].includes(oldProperty.type)){
+  assert.equal(oldProperty.floor,null);assert.equal(oldProperty.buildingFloors,null);
+ }
  const halfSteps=oldProperty.rooms*2;
  if(Number.isInteger(halfSteps)) {
   assert.equal(oldProperty.wholeRooms,Math.floor(oldProperty.rooms),`Legacy whole-room derivation failed for ${oldProperty.id}`);

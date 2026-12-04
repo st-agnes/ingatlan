@@ -9,8 +9,8 @@ public class SellerFormTests
 {
     private static PropertyInput Input() => new(
         "Világos otthon", "Debrecen", null, null, null, "Szerethető otthon.",
-        "Lakás", 80_000_000m, 70m, 3m, 2, null, null, true, true, [],
-        LocationId: "city:Debrecen");
+        "Lakás", 80_000_000m, 70m, 3m, 2, "Jó", null, true, true, [],
+        LocationId: "city:Debrecen", BuildingFloors: 5);
     private static JsonElement Field(JsonElement item, string name) =>
         item.EnumerateObject().Single(value => value.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Value;
 

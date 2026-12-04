@@ -25,7 +25,7 @@ public class LocationTests
     private static PropertyInput PropertyInputAt(string id, string type = "Lakás", decimal? lotArea = null) => new(
         "Világos otthon", "Debrecen", null, null, null, "Egy szerethető otthon.",
         type, 75_000_000m, 62m, 3m, 1, "Jó állapotú", "Tégla", false, false, [],
-        LocationId: id, LotArea: lotArea);
+        LocationId: id, LotArea: lotArea, BuildingFloors: 5);
 
     private static SearchInput SearchInputAt(string[] ids) => new(
         "Közös otthonunk", "Debrecen", null, "Otthont keresünk.", "Lakás",

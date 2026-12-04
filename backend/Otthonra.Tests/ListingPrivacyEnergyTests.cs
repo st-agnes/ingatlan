@@ -8,8 +8,8 @@ namespace Otthonra.Tests;
 public sealed class ListingPrivacyEnergyTests
 {
     private static PropertyInput Input() => new("Városi otthon", "Debrecen", null, null, null,
-        "Világos, nyugodt otthon.", "Lakás", 65_000_000m, 70m, 3m, 2m, null, null,
-        false, false, [], LocationId: "city:Debrecen", Street: "Fiktív teszt utca", HouseNumber: "12");
+        "Világos, nyugodt otthon.", "Lakás", 65_000_000m, 70m, 3m, 2m, "Jó", null,
+        false, false, [], LocationId: "city:Debrecen", Street: "Fiktív teszt utca", HouseNumber: "12", BuildingFloors: 5);
     private static SearchInput Wanted() => new("Otthont keresek", "Debrecen", [], "Nyugodt otthont keresek.",
         "Lakás", null, null, null, null, null, null, false, false, null, null, LocationIds: ["city:Debrecen"]);
     private static (Property Property, SearchRequest Search) Pair()

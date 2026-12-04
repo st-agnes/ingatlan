@@ -35,6 +35,7 @@ public static class SchemaUpgrade
     public const string SingleSourceLocationsVersion = "20261129-single-source-location-storage";
     public const string DerivedNeighborhoodNamesVersion = "20261130-derived-neighborhood-names";
     public const string UserNamesVersion = "20261204-structured-user-names";
+    public const string RequiredPropertyAttributesVersion = "20261204-required-property-attributes";
     public const string DisposableResetPendingVersion = "20261129-location-reseed-pending";
     private static readonly (string Table, string Column, string Definition)[] Additions =
     [
@@ -100,7 +101,8 @@ public static class SchemaUpgrade
         ("SearchRequests", "PublicMaxPrice", "decimal(18,2) NULL")
     ];
 
-    public static async Task ApplyAsync(AppDb db, CancellationToken cancellationToken = default, bool discardUnlocatedProperties = false)
+    public static async Task ApplyAsync(AppDb db, CancellationToken cancellationToken = default, bool discardUnlocatedProperties = false,
+        bool repairSyntheticPropertyAttributes = false)
     {
         var connection = db.Database.GetDbConnection();
         var openedHere = connection.State != ConnectionState.Open;
@@ -130,6 +132,7 @@ public static class SchemaUpgrade
                 "SELECT DATA_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Properties' AND COLUMN_NAME = 'Floor'", cancellationToken));
             if (floorType is not "decimal")
                 await Execute(connection, "ALTER TABLE `Properties` MODIFY COLUMN `Floor` decimal(4,1) NULL", cancellationToken);
+            await UpgradeRequiredPropertyAttributes(connection, repairSyntheticPropertyAttributes, cancellationToken);
             var balconyNullable = Convert.ToString(await Scalar(connection,
                 "SELECT IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Properties' AND COLUMN_NAME = 'Balcony'", cancellationToken));
             if (balconyNullable == "NO")
@@ -357,6 +360,54 @@ public static class SchemaUpgrade
             }
             finally { if (openedHere) await db.Database.CloseConnectionAsync(); }
         }
+    }
+
+    private static async Task UpgradeRequiredPropertyAttributes(DbConnection connection, bool repairSynthetic, CancellationToken cancellationToken)
+    {
+        if (Convert.ToInt32(await Scalar(connection,
+            "SELECT COUNT(*) FROM `__OtthonraSchemaVersions` WHERE `Version`=@version", cancellationToken,
+            ("version", RequiredPropertyAttributesVersion))) != 0) return;
+
+        string? after = null;
+        while (true)
+        {
+            var rows = new List<(string Id, string Type, string Condition, decimal? Floor, int? Height, bool Upper)>();
+            await using (var command = connection.CreateCommand())
+            {
+                command.CommandText = "SELECT `Id`,`Type`,`Condition`,`Floor`,`BuildingFloors`,`FloorIsUpperRange` FROM `Properties` WHERE @after IS NULL OR `Id`>@after ORDER BY `Id` LIMIT 500";
+                var parameter = command.CreateParameter(); parameter.ParameterName = "@after"; parameter.Value = (object?)after ?? DBNull.Value; command.Parameters.Add(parameter);
+                await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+                while (await reader.ReadAsync(cancellationToken))
+                    rows.Add((reader.GetGuid(0).ToString("D"), reader.GetString(1), reader.IsDBNull(2) ? "" : reader.GetString(2),
+                        reader.IsDBNull(3) ? null : reader.GetDecimal(3), reader.IsDBNull(4) ? null : reader.GetInt32(4), reader.GetBoolean(5)));
+            }
+            if (rows.Count == 0) break;
+            foreach (var row in rows)
+            {
+                var (condition, floor, height, upper) = RequiredPropertyAttributes.UpgradeExisting(
+                    row.Type, row.Condition, row.Floor, row.Height, row.Upper, repairSynthetic);
+                if (condition == row.Condition && floor == row.Floor && height == row.Height && upper == row.Upper) continue;
+                await using var update = connection.CreateCommand();
+                update.CommandText = "UPDATE `Properties` SET `Condition`=@condition,`Floor`=@floor,`BuildingFloors`=@height,`FloorIsUpperRange`=@upper WHERE `Id`=@id";
+                foreach (var (name, value) in new (string, object?)[] { ("condition", condition), ("floor", floor), ("height", height), ("upper", upper), ("id", row.Id) })
+                {
+                    var parameter = update.CreateParameter(); parameter.ParameterName = "@" + name; parameter.Value = value ?? DBNull.Value; update.Parameters.Add(parameter);
+                }
+                await update.ExecuteNonQueryAsync(cancellationToken);
+            }
+            after = rows[^1].Id;
+        }
+        foreach (var (name, expression) in new[] {
+            (RequiredPropertyAttributes.ConditionConstraint, RequiredPropertyAttributes.ConditionSql),
+            (RequiredPropertyAttributes.FloorConstraint, RequiredPropertyAttributes.FloorSql) })
+        {
+            var exists = Convert.ToInt32(await Scalar(connection,
+                "SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND CONSTRAINT_NAME=@name AND CONSTRAINT_TYPE='CHECK'",
+                cancellationToken, ("name", name))) != 0;
+            if (!exists) await Execute(connection, $"ALTER TABLE `Properties` ADD CONSTRAINT `{name}` CHECK ({expression})", cancellationToken);
+        }
+        await Execute(connection, "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`,`AppliedAt`) VALUES (@version,UTC_TIMESTAMP(6))",
+            cancellationToken, ("version", RequiredPropertyAttributesVersion));
     }
 
     private static async Task UpgradeUserNames(DbConnection connection, CancellationToken cancellationToken)

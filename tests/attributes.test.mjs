@@ -5,7 +5,9 @@ import {
   normalizeCondition,normalizeHeating,normalizeBuilding,normalizePropertyAttributes,normalizePropertyRooms,roomLabel,normalizeSearchAttributes,attributesCompatible
 } from '../dist/attributes.js';
 
-import {ENERGY_RATINGS,ENERGY_SLIDER_OPTIONS,energyIndex,energySliderIndex,knownEnergyRating,meetsEnergyMinimum} from '../dist/energy-rating.js';
+import {ENERGY_RATINGS,ENERGY_SLIDER_OPTIONS,ENERGY_EMPTY_BACKGROUND,energyIndex,energySliderIndex,knownEnergyRating,meetsEnergyMinimum} from '../dist/energy-rating.js';
+
+const completeProperty=value=>({type:'Lakás',condition:'Jó',floor:0,buildingFloors:12,...value});
 
 const property = {condition:'Jó',building:'Tégla',constructionAge:'10–30 év közötti',view:'Kertre néző',ceilingHeight:'3 m alatti',floor:3};
 const search = {conditions:['Jó','Átlagos'],buildings:['Panel','Tégla'],constructionAges:['10–30 év közötti','31–40 év közötti'],views:['Kertre néző','Panorámás'],ceilingHeight:'3 m alatti',floors:[0,3]};
@@ -64,22 +66,23 @@ test('optional booleans distinguish unknown from explicit no and text fields ret
   const blank=normalizePropertyAttributes({title:'Kept'});
   assert.equal(blank.title,'Kept');assert.equal(blank.floor,null);assert.equal(blank.condition,'');assert.equal(blank.building,'');
   assert.deepEqual([blank.insulated,blank.airConditioning,blank.solarPanels],[null,null,null]);
-  const value=normalizePropertyAttributes({insulated:'false',airConditioning:'true',solarPanels:false,heatingType:' Hőszivattyú ',energyRating:'BB',parkingTypes:['Garázs'],floor:0},{strict:true});
+  const value=normalizePropertyAttributes(completeProperty({insulated:'false',airConditioning:'true',solarPanels:false,heatingType:' Hőszivattyú ',energyRating:'BB',parkingTypes:['Garázs'],floor:0}),{strict:true});
   assert.deepEqual([value.insulated,value.airConditioning,value.solarPanels],[false,true,false]);
   assert.equal(value.heatingType,'Hőszivattyú');assert.equal(value.energyRating,'BB');assert.equal(value.floor,0);
-  assert.equal(normalizePropertyAttributes({floor:' '},{strict:true}).floor,null);
+  assert.throws(()=>normalizePropertyAttributes(completeProperty({floor:' '}),{strict:true}),/emelet.*kötelező/);
 });
 
 test('strict writes reject unknown options, malformed arrays, invalid floors and oversized or contact-bearing extras',()=>{
   for(const value of [{condition:'Ismeretlen'},{building:'Titkos falazat'},{view:'Bármerre'},{constructionAge:'2000'},{ceilingHeight:'3 méter'},{floor:1.5},{floor:201},{insulated:'maybe'},{heatingType:'x'.repeat(81)},{energyRating:'x'.repeat(21)},{parkingType:'x'.repeat(81)},{heatingType:'anna@example.hu'}]) {
-    assert.throws(()=>normalizePropertyAttributes(value,{strict:true}),undefined,JSON.stringify(value));
+    assert.throws(()=>normalizePropertyAttributes(completeProperty(value),{strict:true}),undefined,JSON.stringify(value));
   }
   for(const value of [{conditions:'Jó'},{buildings:['Ismeretlen']},{constructionAges:['Új']},{views:['A házra']},{ceilingHeight:'magas'},{floors:[null]},{floors:[12]},{floors:[' ']}]) {
     assert.throws(()=>normalizeSearchAttributes(value,{strict:true}),undefined,JSON.stringify(value));
   }
   const previous={condition:'Régi egyedi állapot',building:'Régi egyedi falazat'};
-  assert.equal(normalizePropertyAttributes(previous,{strict:true,previous}).condition,previous.condition);
-  assert.throws(()=>normalizePropertyAttributes({...previous,condition:'Más ismeretlen'},{strict:true,previous}),/Érvénytelen/);
+  assert.throws(()=>normalizePropertyAttributes(completeProperty(previous),{strict:true,previous}),/Érvénytelen/);
+  assert.equal(normalizePropertyAttributes(completeProperty({...previous,condition:'Jó'}),{strict:true,previous}).building,previous.building);
+  assert.throws(()=>normalizePropertyAttributes(completeProperty({...previous,condition:'Más ismeretlen'}),{strict:true,previous}),/Érvénytelen/);
 });
 
 
@@ -91,7 +94,7 @@ test('strict malformed selections cannot silently clear filters or reinterpret b
   }
   assert.throws(()=>normalizeSearchAttributes({conditions:['Jó','']},{strict:true}),/Érvénytelen/,'a valid choice must not hide a malformed element');
   for(const floor of [false,true]) {
-    assert.throws(()=>normalizePropertyAttributes({floor},{strict:true}),/emelet|magasföldszint/);
+    assert.throws(()=>normalizePropertyAttributes(completeProperty({floor}),{strict:true}),/emelet|magasföldszint/);
     assert.throws(()=>normalizeSearchAttributes({floors:[floor]},{strict:true}),/Érvénytelen/);
     assert.throws(()=>normalizeSearchAttributes({floors:[0,floor]},{strict:true}),/Érvénytelen/);
     assert.equal(normalizePropertyAttributes({floor}).floor,null,'a malformed stored boolean is not ground or first floor');
@@ -102,14 +105,14 @@ test('strict malformed selections cannot silently clear filters or reinterpret b
 
 
 test('new lower basement values are rejected while unchanged legacy floors remain editable',()=>{
-  assert.throws(()=>normalizePropertyAttributes({floor:-2},{strict:true}),/emelet|magasföldszint/);
-  assert.throws(()=>normalizePropertyAttributes({floor:-5},{strict:true}),/emelet|magasföldszint/);
+  assert.throws(()=>normalizePropertyAttributes(completeProperty({floor:-2}),{strict:true}),/emelet|magasföldszint/);
+  assert.throws(()=>normalizePropertyAttributes(completeProperty({floor:-5}),{strict:true}),/emelet|magasföldszint/);
   assert.equal(normalizePropertyAttributes({floor:-2}).floor,-2,'reading old rows does not rewrite their stored floor');
-  assert.equal(normalizePropertyAttributes({floor:'-2'},{strict:true,previous:{floor:-2}}).floor,-2,'an unrelated local edit can retain its exact old floor');
-  assert.throws(()=>normalizePropertyAttributes({floor:-3},{strict:true,previous:{floor:-2}}),/emelet|magasföldszint/);
-  assert.equal(normalizePropertyAttributes({floor:-2},{strict:true,allowLegacyUnknown:true}).floor,-2,'API updates can relay the old floor for authoritative server comparison');
-  assert.equal(normalizePropertyAttributes({floor:-1},{strict:true}).floor,-1);
-  assert.equal(normalizePropertyAttributes({floor:12},{strict:true}).floor,12);
+  assert.equal(normalizePropertyAttributes(completeProperty({floor:'-2'}),{strict:true,previous:{floor:-2}}).floor,-2,'an unrelated local edit can retain its exact old floor');
+  assert.throws(()=>normalizePropertyAttributes(completeProperty({floor:-3}),{strict:true,previous:{floor:-2}}),/emelet|magasföldszint/);
+  assert.equal(normalizePropertyAttributes(completeProperty({floor:-2}),{strict:true,allowLegacyUnknown:true}).floor,-2,'API updates can relay the old floor for authoritative server comparison');
+  assert.equal(normalizePropertyAttributes(completeProperty({floor:-1}),{strict:true}).floor,-1);
+  assert.equal(normalizePropertyAttributes(completeProperty({floor:12}),{strict:true}).floor,12);
 });
 
 test('explicit whole and half room counts preserve their composition and weighted total',()=>{
@@ -138,13 +141,13 @@ test('legacy room totals derive only exact half steps and retain an existing exp
 
 test('heating selections share canonical options and filter primary heating without confusing unknown with none',()=>{
  assert.equal(HEATING_OPTIONS.length,13);assert.ok(HEATING_OPTIONS.includes('Nincs fűtés'));
- const value=normalizePropertyAttributes({heatingType:'hőszivattyú',secondaryHeatingType:'klíma'},{strict:true});
+ const value=normalizePropertyAttributes(completeProperty({heatingType:'hőszivattyú',secondaryHeatingType:'klíma'}),{strict:true});
  assert.equal(value.heatingType,'Hőszivattyú');assert.equal(Object.hasOwn(value,'secondaryHeatingType'),false);
  const old={heatingType:'Hőszivattyú és padlófűtés'};
  assert.equal(normalizePropertyAttributes(old).heatingType,old.heatingType);
- assert.equal(normalizePropertyAttributes(old,{strict:true,previous:old}).heatingType,old.heatingType);
- assert.throws(()=>normalizePropertyAttributes(old,{strict:true}),/Érvénytelen/);
- assert.equal(Object.hasOwn(normalizePropertyAttributes({secondaryHeatingType:'Régi egyedi'},{strict:true}),'secondaryHeatingType'),false);
+ assert.equal(normalizePropertyAttributes(completeProperty(old),{strict:true,previous:old}).heatingType,old.heatingType);
+ assert.throws(()=>normalizePropertyAttributes(completeProperty(old),{strict:true}),/Érvénytelen/);
+ assert.equal(Object.hasOwn(normalizePropertyAttributes(completeProperty({secondaryHeatingType:'Régi egyedi'}),{strict:true}),'secondaryHeatingType'),false);
  assert.deepEqual(normalizeSearchAttributes({heatingTypes:['klíma','Klíma','Hőszivattyú']},{strict:true}).heatingTypes,['Fűtő klíma','Hőszivattyú']);
  assert.equal(attributesCompatible(value,{heatingTypes:['Hőszivattyú','Nincs fűtés']}),true);
  assert.equal(attributesCompatible(value,{heatingTypes:['Klíma']}),false,'supplementary heating does not satisfy a primary-heating filter');
@@ -155,21 +158,21 @@ test('heating selections share canonical options and filter primary heating with
 
 test('multiple parking choices deduplicate, clear explicitly and preserve a legacy description as one choice',()=>{
  assert.equal(PARKING_OPTIONS.length,7);
- const value=normalizePropertyAttributes({parkingTypes:['Garázs','Utcai parkolás','Garázs']},{strict:true});
+ const value=normalizePropertyAttributes(completeProperty({parkingTypes:['Garázs','Utcai parkolás','Garázs']}),{strict:true});
  assert.deepEqual(value.parkingTypes,['Garázs','Utcai parkolás']);assert.equal(value.parkingType,'Garázs, Utcai parkolás');
- assert.deepEqual(normalizePropertyAttributes({parkingType:value.parkingType},{strict:true,previous:value}).parkingTypes,value.parkingTypes,'old clients retain a known existing multi-selection');
- assert.deepEqual(normalizePropertyAttributes({parkingType:'Garázs',parkingTypes:[]},{strict:true}).parkingTypes,[]);
+ assert.deepEqual(normalizePropertyAttributes(completeProperty({parkingType:value.parkingType}),{strict:true,previous:value}).parkingTypes,value.parkingTypes,'old clients retain a known existing multi-selection');
+ assert.deepEqual(normalizePropertyAttributes(completeProperty({parkingType:'Garázs',parkingTypes:[]}),{strict:true}).parkingTypes,[]);
  const old={parkingType:'Saját garázs, kapubeállóval'};
  const read=normalizePropertyAttributes(old);assert.deepEqual(read.parkingTypes,[old.parkingType]);
- assert.deepEqual(normalizePropertyAttributes({...read},{strict:true,previous:read}).parkingTypes,[old.parkingType]);
- assert.throws(()=>normalizePropertyAttributes(old,{strict:true}),/Érvénytelen/);
- for(const parkingTypes of ['Garázs',[''],[null],['Ismeretlen'],Array(21).fill('Garázs')])assert.throws(()=>normalizePropertyAttributes({parkingTypes},{strict:true}));
+ assert.deepEqual(normalizePropertyAttributes(completeProperty({...read,condition:'Jó',floor:0,buildingFloors:3}),{strict:true,previous:read}).parkingTypes,[old.parkingType]);
+ assert.throws(()=>normalizePropertyAttributes(completeProperty(old),{strict:true}),/Érvénytelen/);
+ for(const parkingTypes of ['Garázs',[''],[null],['Ismeretlen'],Array(21).fill('Garázs')])assert.throws(()=>normalizePropertyAttributes(completeProperty({parkingTypes}),{strict:true}));
 });
 
 test('house saves clear irrelevant floor constraints while old rows remain readable',()=>{
  const property={type:'Ház',floor:3,balcony:true,elevator:true};
  assert.equal(normalizePropertyAttributes(property).floor,3);
- assert.equal(normalizePropertyAttributes({...property,floor:'invalid'},{strict:true}).floor,null);
+ assert.equal(normalizePropertyAttributes(completeProperty({...property,floor:'invalid'}),{strict:true}).floor,null);
  const search={type:'Ház',floors:[3],balcony:true,elevator:true};
  assert.deepEqual(normalizeSearchAttributes(search).floors,[3]);
  const saved=normalizeSearchAttributes(search,{strict:true});
@@ -177,14 +180,14 @@ test('house saves clear irrelevant floor constraints while old rows remain reada
  assert.equal(attributesCompatible({type:'Ház',floor:null},search),true);
 });
 
-test('building height is optional, bounded and consistent with a known property floor',()=>{
- const p=normalizePropertyAttributes({type:'Lakás',floor:'0',buildingFloors:'0',privateGarden:false,sharedGarden:'true'},{strict:true});
+test('building height is required where relevant, bounded and consistent with a known property floor',()=>{
+ const p=normalizePropertyAttributes(completeProperty({type:'Lakás',floor:'0',buildingFloors:'0',privateGarden:false,sharedGarden:'true'}),{strict:true});
  assert.equal(p.floor,0);assert.equal(p.buildingFloors,0);assert.equal(p.privateGarden,false);assert.equal(Object.hasOwn(p,'sharedGarden'),false);
- for(const buildingFloors of [true,-1,1.5,201,'invalid'])assert.throws(()=>normalizePropertyAttributes({type:'Lakás',buildingFloors},{strict:true}),/épület/);
- assert.throws(()=>normalizePropertyAttributes({type:'Lakás',floor:3,buildingFloors:2},{strict:true}),/magasabb/);
- assert.equal(normalizePropertyAttributes({type:'Lakás',floor:3},{strict:true}).buildingFloors,null);
- assert.equal(normalizePropertyAttributes({type:'Lakás',floor:-1,buildingFloors:0},{strict:true}).buildingFloors,0);
- assert.equal(normalizePropertyAttributes({type:'Ház',floor:8,buildingFloors:3,privateGarden:true,sharedGarden:true},{strict:true}).buildingFloors,null);
+ for(const buildingFloors of [true,-1,1.5,201,'invalid'])assert.throws(()=>normalizePropertyAttributes(completeProperty({type:'Lakás',buildingFloors}),{strict:true}),/épület/);
+ assert.throws(()=>normalizePropertyAttributes(completeProperty({type:'Lakás',floor:3,buildingFloors:2}),{strict:true}),/magasabb/);
+ assert.throws(()=>normalizePropertyAttributes({type:'Lakás',condition:'Jó',floor:3},{strict:true}),/épület.*kötelező/);
+ assert.equal(normalizePropertyAttributes(completeProperty({type:'Lakás',floor:-1,buildingFloors:0}),{strict:true}).buildingFloors,0);
+ assert.equal(normalizePropertyAttributes(completeProperty({type:'Ház',floor:8,buildingFloors:3,privateGarden:true,sharedGarden:true}),{strict:true}).buildingFloors,null);
 });
 
 test('search amenities retain a private garden and ignore the retired shared garden option',()=>{
@@ -194,7 +197,7 @@ test('search amenities retain a private garden and ignore the retired shared gar
  assert.equal(attributesCompatible(p,{type:'Lakás',privateGarden:true}),true);
  assert.equal(attributesCompatible(p,{type:'Lakás',sharedGarden:true}),true);
  assert.equal(Object.hasOwn(normalizeSearchAttributes({type:'Lakás',sharedGarden:true},{strict:true}),'sharedGarden'),false);
- assert.equal(Object.hasOwn(normalizePropertyAttributes({type:'Lakás',sharedGarden:true},{strict:true}),'sharedGarden'),false);
+ assert.equal(Object.hasOwn(normalizePropertyAttributes(completeProperty({type:'Lakás',sharedGarden:true}),{strict:true}),'sharedGarden'),false);
  assert.equal(attributesCompatible({type:'Lakás'},{type:'Lakás',privateGarden:true}),false);
  for(const type of ['Ház','Telek','Iroda']){
   const property=normalizePropertyAttributes({type,privateGarden:true,sharedGarden:false});
@@ -214,20 +217,20 @@ test('exact attribute compatibility requires known non-top and above-ground fact
 
 
 test('raised ground and grouped upper floors preserve exact legacy values and top-floor uncertainty',()=>{
- const raised=normalizePropertyAttributes({type:'Lakás',floor:'0.5',buildingFloors:'0'},{strict:true});
+ const raised=normalizePropertyAttributes(completeProperty({type:'Lakás',floor:'0.5',buildingFloors:'0'}),{strict:true});
  assert.equal(raised.floor,0.5);assert.equal(raised.floorIsUpperRange,false);
  assert.equal(attributesCompatible(raised,{type:'Lakás',floors:[0.5],excludeGroundFloorAndBelow:true}),true);
  assert.equal(attributesCompatible(raised,{type:'Lakás',excludeTopFloor:true}),false);
  assert.equal(attributesCompatible({...raised,buildingFloors:1},{type:'Lakás',excludeTopFloor:true}),true);
- const range=normalizePropertyAttributes({type:'Lakás',floor:9,floorIsUpperRange:true,buildingFloors:12},{strict:true});
+ const range=normalizePropertyAttributes(completeProperty({type:'Lakás',floor:9,floorIsUpperRange:true,buildingFloors:12}),{strict:true});
  assert.equal(attributesCompatible(range,{type:'Lakás',floors:[9]}),true);
  assert.equal(attributesCompatible(range,{type:'Lakás',excludeTopFloor:true}),false);
- assert.equal(normalizePropertyAttributes({floor:12,buildingFloors:12},{strict:true}).floor,12);
- assert.equal(normalizePropertyAttributes({floor:12},{strict:true}).floorIsUpperRange,false);
- assert.throws(()=>normalizePropertyAttributes({floor:8,floorIsUpperRange:true},{strict:true}),/9 vagy/);
- assert.throws(()=>normalizePropertyAttributes({floor:1.5},{strict:true}),/emelet/);
+ assert.equal(normalizePropertyAttributes(completeProperty({floor:12,buildingFloors:12}),{strict:true}).floor,12);
+ assert.equal(normalizePropertyAttributes(completeProperty({floor:12}),{strict:true}).floorIsUpperRange,false);
+ assert.throws(()=>normalizePropertyAttributes(completeProperty({floor:8,floorIsUpperRange:true}),{strict:true}),/9 vagy/);
+ assert.throws(()=>normalizePropertyAttributes(completeProperty({floor:1.5}),{strict:true}),/emelet/);
  assert.deepEqual(normalizeSearchAttributes({floors:[8,9,10,11,0.5]},{strict:true}).floors,[8,0.5]);
- assert.equal(normalizePropertyAttributes({type:'Ház',floor:9,floorIsUpperRange:true},{strict:true}).floorIsUpperRange,false);
+ assert.equal(normalizePropertyAttributes(completeProperty({type:'Ház',floor:9,floorIsUpperRange:true}),{strict:true}).floorIsUpperRange,false);
 });
 
 test('accepted heating aliases merge overlapping gas names and discard retired secondary metadata',()=>{
@@ -236,33 +239,36 @@ test('accepted heating aliases merge overlapping gas names and discard retired s
  assert.equal(normalizeHeating('Klíma',{strict:true}),'Fűtő klíma');
  assert.equal(normalizeHeating('Vegyes tüzelésű kazán',{strict:true}),'Fa- / vegyes tüzelésű kazán');
  assert.equal(normalizeHeating('Cserépkályha',{strict:true}),'Kályha / cserépkályha');
- assert.equal(Object.hasOwn(normalizePropertyAttributes({secondaryHeatingType:'Klíma'},{strict:true}),'secondaryHeatingType'),false);
+ assert.equal(Object.hasOwn(normalizePropertyAttributes(completeProperty({secondaryHeatingType:'Klíma'}),{strict:true}),'secondaryHeatingType'),false);
 });
 
 test('seller privacy defaults preserve hidden legacy addresses and nullable amenities distinguish absent from unknown',()=>{
  for(const value of [null,false,true]){
-  const p=normalizePropertyAttributes({type:'Lakás',balcony:value,airConditioning:value,privateGarden:value,insulated:value,solarPanels:value},{strict:true});
+  const p=normalizePropertyAttributes(completeProperty({type:'Lakás',balcony:value,airConditioning:value,privateGarden:value,insulated:value,solarPanels:value}),{strict:true});
   for(const key of ['balcony','airConditioning','privateGarden','insulated','solarPanels'])assert.equal(p[key],value,key);
  }
  assert.equal(normalizePropertyAttributes({}).hideStreet,true);assert.equal(normalizePropertyAttributes({}).hideHouseNumber,true);
- const visible=normalizePropertyAttributes({hideStreet:false,hideHouseNumber:false},{strict:true});assert.equal(visible.hideHouseNumber,false);
- assert.equal(normalizePropertyAttributes({hideStreet:true,hideHouseNumber:false},{strict:true}).hideHouseNumber,true);
- assert.throws(()=>normalizePropertyAttributes({hideStreet:'invalid'},{strict:true}),/igen, nem/);
- assert.equal(normalizePropertyAttributes({type:'Ház',balcony:true,isAttic:true},{strict:true}).balcony,null);
+ const visible=normalizePropertyAttributes(completeProperty({hideStreet:false,hideHouseNumber:false}),{strict:true});assert.equal(visible.hideHouseNumber,false);
+ assert.equal(normalizePropertyAttributes(completeProperty({hideStreet:true,hideHouseNumber:false}),{strict:true}).hideHouseNumber,true);
+ assert.throws(()=>normalizePropertyAttributes(completeProperty({hideStreet:'invalid'}),{strict:true}),/igen, nem/);
+ assert.equal(normalizePropertyAttributes(completeProperty({type:'Ház',balcony:true,isAttic:true}),{strict:true}).balcony,null);
 });
 
 test('current energy classes use a worst-to-best slider and never infer a legacy certificate scheme',()=>{
  assert.deepEqual(ENERGY_RATINGS,['I','H','G','F','E','D','C','B','A','A+','A++','A+++']);
- assert.equal(ENERGY_SLIDER_OPTIONS.length,13);assert.equal(ENERGY_SLIDER_OPTIONS[0].color,'#ffffff');
+ assert.equal(ENERGY_SLIDER_OPTIONS.length,13);assert.equal(ENERGY_SLIDER_OPTIONS[0].label,'Nem adom meg');
+ assert.match(ENERGY_EMPTY_BACKGROUND,/repeating-linear-gradient/);assert.equal(ENERGY_SLIDER_OPTIONS[0].background,ENERGY_EMPTY_BACKGROUND);
+ assert.notEqual(ENERGY_SLIDER_OPTIONS[0].color,'#ffffff');
  for(const [index,energyRating]of ENERGY_RATINGS.entries()){
+  assert.equal(ENERGY_SLIDER_OPTIONS[index+1].background,ENERGY_SLIDER_OPTIONS[index+1].color,'Known certificate classes retain their ordinary color rather than the unspecified pattern');
   assert.equal(energyIndex(energyRating),index);assert.equal(energySliderIndex(energyRating,'2023'),index+1);
   assert.equal(knownEnergyRating({energyRating,energyRatingScheme:'2023'}),index);
   assert.equal(meetsEnergyMinimum({energyRating,energyRatingScheme:'2023'},energyRating),true);
  }
  assert.equal(energySliderIndex('A',''),0);assert.equal(knownEnergyRating({energyRating:'AA'}),-1);
  assert.equal(meetsEnergyMinimum({energyRating:'A+++'},'C'),false);
- assert.equal(normalizePropertyAttributes({energyRating:'AA'},{strict:true}).energyRating,'AA');
- assert.throws(()=>normalizePropertyAttributes({energyRating:'AA',energyRatingScheme:'2023'},{strict:true}),/energetikai/);
+ assert.equal(normalizePropertyAttributes(completeProperty({energyRating:'AA'}),{strict:true}).energyRating,'AA');
+ assert.throws(()=>normalizePropertyAttributes(completeProperty({energyRating:'AA',energyRatingScheme:'2023'}),{strict:true}),/energetikai/);
  assert.throws(()=>normalizeSearchAttributes({minEnergyRating:'AA'},{strict:true}),/energetikai/);
 });
 
@@ -281,4 +287,20 @@ test('an attic choice is an alternative to selected floors while exclusions rema
  assert.equal(attributesCompatible({floor:3,isAttic:false},{...search,atticPreference:'exclude'}),true);
  assert.equal(attributesCompatible({floor:0,isAttic:true},{...search,excludeGroundFloorAndBelow:true}),false);
  assert.equal(attributesCompatible({floor:7,buildingFloors:7,isAttic:true},{...search,excludeTopFloor:true}),false);
+});
+
+
+test('seller writes require canonical condition and applicable floor facts without changing unknown reads',()=>{
+ for(const condition of [undefined,null,'','   '])assert.throws(()=>normalizePropertyAttributes({type:'Ház',condition},{strict:true}),/állapot.*kötelező/);
+ for(const type of ['Lakás','Üzlethelyiség']){
+  for(const floor of [undefined,null,''])assert.throws(()=>normalizePropertyAttributes({type,condition:'Jó',floor,buildingFloors:3},{strict:true}),/emelet.*kötelező/);
+  for(const buildingFloors of [undefined,null,''])assert.throws(()=>normalizePropertyAttributes({type,condition:'Jó',floor:0,buildingFloors},{strict:true}),/épület.*kötelező/);
+  const ground=normalizePropertyAttributes({type,condition:'Átlagos',floor:0,buildingFloors:0},{strict:true});assert.equal(ground.floor,0);assert.equal(ground.buildingFloors,0);
+ }
+ for(const type of ['Ház','Telek']){
+  const value=normalizePropertyAttributes({type,condition:'Jó',floor:'invalid',buildingFloors:'invalid',floorIsUpperRange:true},{strict:true});
+  assert.equal(value.floor,null);assert.equal(value.buildingFloors,null);assert.equal(value.floorIsUpperRange,false);
+ }
+ const unknown=normalizePropertyAttributes({type:'Lakás'});assert.equal(unknown.condition,'');assert.equal(unknown.floor,null);assert.equal(unknown.buildingFloors,null);
+ assert.throws(()=>normalizePropertyAttributes({type:'Lakás',condition:'Régi egyedi állapot',floor:0,buildingFloors:0},{strict:true,allowLegacyUnknown:true}),/Érvénytelen/);
 });

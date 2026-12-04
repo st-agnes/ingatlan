@@ -363,7 +363,7 @@ form label[for],.entity-wizard .location-search-controls>label{font-size:14px}
 .registration-name-row>.field>input{align-self:start}
 .registration-name-row .phone-label-row{flex-wrap:wrap;gap:2px 8px}
 .registration-name-row .phone-privacy-inline{flex:0 0 auto;white-space:nowrap}
-.registration-privacy-notice{display:flex;align-items:flex-start;gap:8px;margin:0 0 22px;color:#a54332;font-size:12px;line-height:1.6}
+.registration-privacy-notice{display:flex;align-items:flex-start;gap:8px;margin:0 0 22px;color:#a54332;font-size:13px;line-height:1.6}
 .registration-privacy-notice>svg{flex:0 0 18px;width:18px;height:18px;margin-top:1px;color:inherit;stroke-width:2.2}
 .discovery-decision-dock .decision-like-caption{min-width:0;max-width:100%;text-align:center}
 .discovery-decision-dock .decision-like-caption>span{min-width:0;max-width:100%;padding-inline:1px;white-space:normal;overflow-wrap:anywhere;hyphens:auto;line-height:1.3}
@@ -574,3 +574,25 @@ form label[for],.entity-wizard .location-search-controls>label{font-size:14px}
 @media(min-width:721px) and (max-width:1150px){.topbar{padding-left:24px;padding-right:24px;gap:12px}.topbar-right>.workspace{display:none}}
 @media(min-width:721px) and (max-width:1000px){.topbar{grid-template-columns:minmax(0,1fr) auto;padding-top:12px;padding-bottom:12px}.topbar>.breadcrumb{grid-column:1;grid-row:1}.topbar>.topbar-right{grid-column:2;grid-row:1}.workspace-active-profile{grid-column:1/-1;grid-row:2}}
 @media(max-width:720px){.topbar{grid-template-columns:34px minmax(0,1fr) auto;gap:10px 8px;min-height:0;padding:12px 20px}.topbar>.mobile-menu{grid-column:1;grid-row:1;margin-right:0}.topbar>.breadcrumb{grid-column:2;grid-row:1;margin-right:0;font-size:11px}.topbar>.topbar-right{grid-column:3;grid-row:1;gap:7px}.topbar-right>.workspace{display:none}.workspace-active-profile{grid-column:1/-1;grid-row:2;padding:9px 10px;gap:8px}.workspace-profile-icon{width:29px;height:29px}.workspace-profile-title{font-size:13px}.workspace-profile-copy>.strip-label{font-size:9px}.workspace-profile-switch{min-height:34px;padding:6px 7px;font-size:10px}.workspace-credit-balance{font-size:10px;gap:3px}.workspace-credit-balance .credits-word{display:none}.topbar-right .topbar-avatar{width:29px;height:29px}.topbar-right .icon-button{width:30px;height:30px}}
+
+/* Compact private-field labels, optional public budget and neutral energy state. */
+.settings-panel .registration-privacy-notice{color:#a54332;font-size:13px;line-height:1.65}
+.settings-panel .registration-privacy-notice>svg{color:#a54332}
+.entity-wizard .search-budget-row{grid-template-rows:auto auto auto auto}
+.entity-wizard .search-budget-row>.field,.entity-wizard .search-budget-maxima>.field{grid-row:span 2}
+.budget-label-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;min-width:0}
+.budget-label-row>label{margin:0;line-height:1.5}
+.budget-label-row>label:first-child{display:flex;align-items:center;flex-wrap:wrap;gap:3px}
+.budget-label-row .budget-hide-choice{display:inline-flex;flex:0 0 auto;align-items:center;gap:6px;white-space:nowrap;font-size:13px;font-weight:400;cursor:pointer}
+.entity-wizard .search-budget-row .budget-hide-choice input{width:16px;height:16px;min-height:16px;margin:0;padding:0;accent-color:var(--green)}
+.private-field-lock{display:inline-flex;align-items:center;color:#a54332}
+.private-field-lock>svg{width:18px;height:18px;stroke-width:2.2}
+.private-field-lock[hidden],#public-max-price-field[hidden]{display:none!important}
+.entity-wizard .energy-rating-color{width:34px;height:16px;border-radius:2px;border-color:#aab3a4}
+.property-address-grid{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(190px,1fr);column-gap:18px;align-items:start}
+.property-address-grid>.field{min-width:0}
+.property-address-grid .address-label-row{flex-wrap:nowrap;align-items:center;gap:8px;min-height:26px}
+.property-address-grid .address-label-row>label{white-space:nowrap}
+.property-address-grid .address-visibility-choice{flex:0 0 auto;gap:5px;font-size:12px!important}
+#house-number-visibility[hidden]{display:none!important}
+@media(max-width:720px){.property-address-grid{grid-template-columns:minmax(0,1fr);column-gap:0}.property-address-grid .property-address-row{width:min(100%,230px)}}

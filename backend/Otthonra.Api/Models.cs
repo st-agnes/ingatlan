@@ -300,7 +300,11 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
         SellerFeedbackSchema.Configure(b);
         b.Entity<User>().ToTable("Users");
         b.Entity<UserReport>().ToTable("UserReports");
-        b.Entity<Property>().ToTable("Properties");
+        b.Entity<Property>().ToTable("Properties", table =>
+        {
+            table.HasCheckConstraint(RequiredPropertyAttributes.ConditionConstraint, RequiredPropertyAttributes.ConditionSql);
+            table.HasCheckConstraint(RequiredPropertyAttributes.FloorConstraint, RequiredPropertyAttributes.FloorSql);
+        });
         b.Entity<Property>().Property(property => property.Position).HasColumnType("point")
             .HasSpatialReferenceSystem(4326).IsRequired().UsePropertyAccessMode(PropertyAccessMode.Property);
         b.Entity<Property>().HasIndex(property => property.Position).HasDatabaseName("SX_Properties_Position").IsSpatial();

@@ -5,7 +5,7 @@ import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {DEFAULT_BATCH, createDemoCatalog, DEMO_USERS, DEMO_FIXTURES, DEMO_PASSWORD, FEEDBACK_TEST_SCENARIO, DEMO_NEIGHBORHOOD_SCENARIO, DEMO_STREET_SCENARIO, DEMO_PUBLIC_BUDGET_SCENARIO, DEMO_ACTIVITY_SCENARIOS} from '../scripts/gcp/demo-data.mjs';
 import {getLocation, isPropertyLocation, locations} from '../dist/locations.js';
-import {normalizePropertyAttributes, normalizeSearchAttributes} from '../dist/attributes.js';
+import {CONDITION_OPTIONS, normalizePropertyAttributes, normalizeSearchAttributes} from '../dist/attributes.js';
 import {isCompatible} from '../dist/model.js';
 import {canInteract} from '../dist/accounts.js';
 import {ENERGY_RATINGS} from '../dist/energy-rating.js';
@@ -84,13 +84,17 @@ test('canonical test accounts store explicit given and family names without a du
  assert.equal(anna.firstName,'Anna');assert.equal(anna.lastName,'Kovács');
 });
 
-test('original accounts, active selections and original criteria survive the explicit neighborhood and fictional address corrections',()=>{
+test('original accounts, active selections and original criteria survive explicit neighborhood, required-attribute and fictional address corrections',()=>{
  const catalog=createDemoCatalog();
  assert.equal(DEMO_PASSWORD,'OtthonraDemo2026!');
  const legacyUsers=catalog.users.filter(user=>oldUsers.includes(user.key)).map(user=>{assert.equal(user.accountType,'private');return {key:user.key,name:[user.lastName,user.firstName].filter(Boolean).join(' '),email:user.email,phone:user.phone,active:user.active};});
  assert.equal(hash(legacyUsers),'6e6e71428372a5f3fca6303b5ad32e6b1308e79b4e439b73c917e12190cf52a8');
  const legacyFixtures=catalog.fixtures.filter(fixture=>oldFixtures.includes(fixture.key)).map(fixture=>{
-  const {street,houseNumber,postalCode,hideStreet,hideHouseNumber,...input}=fixture.input;
+  const {street,houseNumber,postalCode,hideStreet,hideHouseNumber,buildingFloors,isAttic,...input}=fixture.input;
+  if(fixture.kind==='property'){
+   assert.ok(CONDITION_OPTIONS.includes(input.condition));
+   input.condition=fixture.key==='peter-pozsonyi'?'Felújított':'Jó állapotú'; // Only the canonical condition spelling intentionally changed.
+  }
   if(fixture.key==='peter-debrecen'){
    assert.equal(input.neighborhood,'Nagyerdő','The original Debrecen fixture now names its intended canonical quarter');
    input.neighborhood='Nagyerdő környéke'; // Normalize only this intentional correction for the frozen legacy baseline.
@@ -170,6 +174,11 @@ test('all fixture locations, categories, room compositions and house requirement
    assert.equal(Object.hasOwn(input,'neighborhoodIds'),false,'Fixture membership must come from MySQL polygon checks');
    assert.ok(isPropertyLocation(getLocation(input.locationId)),fixture.key);
    const normalized=normalizePropertyAttributes(input,{strict:true});
+   assert.ok(CONDITION_OPTIONS.includes(input.condition),fixture.key+' requires a canonical condition');
+   if(['Lakás','Üzlethelyiség'].includes(input.type)){
+    assert.ok(Number.isInteger(input.floor)||input.floor===0.5,fixture.key+' requires a precise floor');
+    assert.ok(Number.isInteger(input.buildingFloors)&&input.buildingFloors>=Math.max(0,Math.ceil(input.floor)),fixture.key+' requires a consistent building floor count');
+   }else{assert.equal(input.floor,null);assert.equal(input.buildingFloors,null);}
    assert.equal(normalized.rooms,input.rooms);assert.ok(input.price>0);assert.ok(input.area>0);assert.ok(input.rooms>0);
    assert.ok(input.images.every(url=>new URL(url).protocol==='https:'));
    if(input.type==='Ház'){assert.ok(input.lotArea>0);assert.equal(input.floor,null);assert.equal(input.balcony,false);assert.equal(input.elevator,false);}

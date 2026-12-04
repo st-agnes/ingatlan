@@ -70,7 +70,7 @@ if(mode==='--setup'){
   const session=await api('/auth/register',{method:'POST',body:{name:displayNames[key],email:`refund-${key}-${suffix}@example.test`,password:'RefundIntegration2026!',phone:'+36 30 555 0777',accountType}});tokens[key]=session.accessToken;ids[key]=session.user.id;
  }
  for(const key of ['seller','agent'])await api('/credits/demo-topup',{token:tokens[key],method:'POST',body:{amount:20}});
- const property={title:'Napfényes otthon az Őrségben',description:secret,locationId:'city:Őriszentpéter',city:'Őriszentpéter',district:'',type:'Lakás',price:55000000,area:77,rooms:3,wholeRooms:3,halfRooms:0,floor:2,address:secret+' street 10',images:[],balcony:false,elevator:false};
+ const property={condition:'Jó',buildingFloors:3,hideStreet:true,hideHouseNumber:true,title:'Napfényes otthon az Őrségben',description:secret,locationId:'city:Őriszentpéter',city:'Őriszentpéter',district:'',type:'Lakás',price:55000000,area:77,rooms:3,wholeRooms:3,halfRooms:0,floor:2,address:secret+' street 10',images:[],balcony:false,elevator:false};
  const criteria={title:'Tágas otthont keresek több városban',description:secret,locationIds:['city:Őriszentpéter','city:Debrecen'],city:'Őriszentpéter',type:'Lakás',maxPrice:70000000,minArea:60,maxArea:100,minRooms:2,maxRooms:4,balcony:false,elevator:false};
  const search=await api('/searches',{token:tokens.buyer,method:'POST',body:criteria,status:201});
  const agentSearch=await api('/searches',{token:tokens.agent,method:'POST',body:criteria,status:201});

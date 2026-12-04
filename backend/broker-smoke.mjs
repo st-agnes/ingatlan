@@ -44,7 +44,7 @@ if(process.argv[3]==='--verify'){
  assert.equal(a.user.accountType,'agent');assert.equal(s.user.accountType,'private');assert.equal(b.user.accountType,'private');
  const logged=await call('/auth/login',{method:'POST',body:{email:a.user.email,password}});assert.equal(logged.user.accountType,'agent');
  const flip=await call('/me',{token:agent,method:'PUT',body:{name:a.user.name,email:a.user.email,phone:a.user.phone,accountType:'private'}});assert.equal(flip.accountType,'agent','Profile writes must not turn paid agent searches into free private searches');
- const propertyBody={title:'Közvetítői elszámolás API-próba',locationId:'city:Debrecen',city:'Debrecen',district:'',type:'Lakás',price:40000000,area:80,rooms:3,wholeRooms:3,halfRooms:0,balcony:false,elevator:false,images:[]};
+ const propertyBody={condition:'Jó',floor:1,buildingFloors:3,hideStreet:true,hideHouseNumber:true,title:'Közvetítői elszámolás API-próba',locationId:'city:Debrecen',city:'Debrecen',district:'',type:'Lakás',price:40000000,area:80,rooms:3,wholeRooms:3,halfRooms:0,balcony:false,elevator:false,images:[]};
  const searchBody={title:'Közvetítői keresés API-próba',locationIds:['city:Debrecen'],city:'Debrecen',type:'Lakás',minPrice:null,maxPrice:60000000,minArea:70,maxArea:null,minRooms:3,maxRooms:null,balcony:false,elevator:false};
  const property=await call('/properties',{token:seller,method:'POST',body:{...propertyBody,ownerAccountType:'agent'},status:201});assert.equal(property.ownerAccountType,'private');
  const agentProperty=await call('/properties',{token:agent,method:'POST',body:{...propertyBody,ownerAccountType:'private'},status:201});assert.equal(agentProperty.ownerAccountType,'agent');

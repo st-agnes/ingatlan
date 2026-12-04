@@ -160,7 +160,7 @@ if(mode==='--stale') {
   const suffix=Date.now()+'-'+Math.random().toString(16).slice(2);
   const account=async name=>(await api('/auth/register',{method:'POST',body:{name:'Neighborhood '+name,email:`neighborhood-${name}-${suffix}@example.test`,password:'NeighborhoodSmoke2026!',phone:'+36 30 555 0804'}})).accessToken;
   const buyer=await account('buyer'),seller=await account('seller'),outsider=await account('outsider');
-  const propertyBody={title:'Városrész API teszt · kitalált cím',city:'Debrecen',district:'',locationId:'city:Debrecen',type:'Lakás',price:50000000,area:65,rooms:3,
+  const propertyBody={condition:'Jó',floor:1,buildingFloors:3,hideStreet:true,hideHouseNumber:true,title:'Városrész API teszt · kitalált cím',city:'Debrecen',district:'',locationId:'city:Debrecen',type:'Lakás',price:50000000,area:65,rooms:3,
     street:'OTTHONRA TEST',houseNumber:'1',postalCode:null,balcony:false,elevator:false,images:[]};
   const {street,houseNumber,...withoutAddress}=propertyBody;
   await api('/properties',{token:seller,method:'POST',body:{...withoutAddress,houseNumber},status:400});

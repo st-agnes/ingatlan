@@ -30,7 +30,7 @@ function notificationSnapshot({visitThrough,...snapshot}){return snapshot;}
 const decide=(token,p,s,liked=false,status=200)=>api('/decisions',{token,method:'POST',body:{propertyId:p.id,searchRequestId:s.id,liked},status});
 const impression=(token,p,s,status=200)=>api('/impressions',{token,method:'POST',body:{propertyId:p.id,searchRequestId:s.id},status});
 const criteria={title:'Pontos otthont keresünk a környéken',locationIds:['city:Kaszaper'],city:'Kaszaper',type:'Lakás',maxPrice:70000000,minArea:40,maxArea:90,minRooms:2,maxRooms:5,balcony:false,elevator:false};
-const property={title:'Világos otthon a településen',locationId:'city:Kaszaper',city:'Kaszaper',type:'Lakás',price:55000000,area:65,rooms:3,wholeRooms:3,halfRooms:0,images:[],balcony:false,elevator:false,address:'Private feedback fixture street',description:'Private feedback fixture description'};
+const property={condition:'Jó',floor:1,buildingFloors:3,hideStreet:true,hideHouseNumber:true,title:'Világos otthon a településen',locationId:'city:Kaszaper',city:'Kaszaper',type:'Lakás',price:55000000,area:65,rooms:3,wholeRooms:3,halfRooms:0,images:[],balcony:false,elevator:false,address:'Private feedback fixture street',description:'Private feedback fixture description'};
 const createSearch=(token,title,overrides={})=>api('/searches',{token,method:'POST',body:{...criteria,title,...overrides},status:201});
 const createProperty=(token,title)=>api('/properties',{token,method:'POST',body:{...property,title},status:201});
 const zeroStats={uniqueViewers:0,buyerLikes:0,sellerLikes:0,matchedViewers:0,matchRate:0};

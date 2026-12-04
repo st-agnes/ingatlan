@@ -173,7 +173,7 @@ public class PublicListingsTests
     }
 
     [Fact]
-    public void SearchCloneContainsEveryCriterionWithoutPrivateIdentityOrForcedBounds()
+    public void SearchCloneContainsCriteriaWithoutDescriptionPrivateIdentityOrForcedBounds()
     {
         var search = Search(); var detail = PublicListings.Search(search, AccountTypes.Private, "Nagy Péter")!;
         var root = Json(detail); var clone = root.GetProperty("clonePrefill");
@@ -189,7 +189,7 @@ public class PublicListingsTests
         Assert.Equal("C", clone.GetProperty("minEnergyRating").GetString());
         Assert.Equal(search.MoveIn, clone.GetProperty("moveIn").GetString());
         Assert.Equal(search.Financing, clone.GetProperty("financing").GetString());
-        Assert.Equal(search.Description, clone.GetProperty("description").GetString());
+        Assert.False(clone.TryGetProperty("description", out _));
         Assert.Equal(search.Description, root.GetProperty("listing").GetProperty("description").GetString());
         Assert.DoesNotContain("title", clone.EnumerateObject().Select(value => value.Name));
         foreach (var secret in new[] { search.Id.ToString(), search.OwnerId.ToString(), "Nagy Péter", "private-search-receipt" })
@@ -224,7 +224,7 @@ public class PublicListingsTests
         var publicSearch = Json(PublicListings.Search(search, AccountTypes.Private)!);
         Assert.Equal("", publicProperty.GetProperty("listing").GetProperty("description").GetString());
         Assert.Equal("", publicSearch.GetProperty("listing").GetProperty("description").GetString());
-        Assert.Equal("", publicSearch.GetProperty("clonePrefill").GetProperty("description").GetString());
+        Assert.False(publicSearch.GetProperty("clonePrefill").TryGetProperty("description", out _));
         Assert.NotEqual(contact, publicProperty.GetProperty("title").GetString());
         Assert.NotEqual(contact, publicSearch.GetProperty("title").GetString());
     }
