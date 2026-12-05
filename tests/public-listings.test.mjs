@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {listingHref,parsePublicListingRoute,publicAuthorMarkup,publicSearchCard,publicPropertyCard,publicListingMarkup,publicListingError,visibleListingAddress,safeListingImages,listingContextMarkup,listingProfileOptionsMarkup} from '../dist/public-listings.js';
+import {listingHref,parsePublicListingRoute,createPublicRouteLocation,publicAuthorMarkup,publicSearchCard,publicPropertyCard,publicListingMarkup,publicListingError,visibleListingAddress,safeListingImages,listingContextMarkup,listingProfileOptionsMarkup} from '../dist/public-listings.js';
 import {interestIconMarkup,decisionDockMarkup,INTEREST_SENT_MESSAGE} from '../dist/interest.js';
 import {matchComparisonMarkup} from '../dist/matching-presentation.js';
 
@@ -13,7 +13,10 @@ const property={kind:'property',key,sourceKey:key,title:'Világos otthon <szöve
  images:['https://example.test/one.jpg','https://example.test/two.jpg'],phone:'private-phone',email:'private-email',creationRequestHash:'private-hash',ownerId:'private-owner'
 }};
 test('public listing routes remain stable and reject unrelated or executable paths',()=>{
- assert.equal(listingHref('property',key),'#listing/property/'+key);
+ assert.equal(listingHref('property',key),'/ingatlan/'+key);
+ assert.equal(listingHref('search',searchKey),'/kereses/'+searchKey);
+ assert.deepEqual(parsePublicListingRoute('/ingatlan/'+key),{kind:'property',key});
+ assert.deepEqual(parsePublicListingRoute('/kereses/'+searchKey+'/'),{kind:'search',key:searchKey});
  assert.deepEqual(parsePublicListingRoute('#listing/search/'+searchKey),{kind:'search',key:searchKey});
  for(const route of ['#discover','#listing/user/a','#listing/property/a?b=x','#listing/property/%3Cscript%3E','#listing/property/'+ 'a'.repeat(101)])assert.equal(parsePublicListingRoute(route),null);
  assert.equal(listingHref('user',key),'');assert.equal(listingHref('property','javascript:alert(1)'),'');
@@ -32,7 +35,7 @@ test('author identity is an icon with an accessible explanation, never an inline
 });
 test('teaser cards use the actual title, a full-card destination and a separate prominent creation action',()=>{
  const markup=publicSearchCard({key:searchKey,sourceKey:searchKey,title:'Kertes otthont keresek',ownerFirstName:'Anna',locations:['Debrecen'],type:'Ház',maxPrice:95,minArea:85,minRooms:3});
- assert.match(markup,/h3 class="landing-ad-title"><a class="landing-title-link" href="#listing\/search\/[^" ]+">Kertes otthont keresek<\/a><\/h3>/);assert.match(markup,/class="landing-card-open"[^>]*tabindex="-1" aria-hidden="true"/);assert.match(markup,/href="#listing\/search\//);
+ assert.match(markup,/h3 class="landing-ad-title"><a class="landing-title-link" href="\/kereses\/[^" ]+">Kertes otthont keresek<\/a><\/h3>/);assert.match(markup,/class="landing-card-open"[^>]*tabindex="-1" aria-hidden="true"/);assert.match(markup,/href="\/kereses\//);
  assert.match(markup,/data-action="onboarding-start" data-kind="property"/);assert.match(markup,/Ilyen ingatlanom van/);
  assert.doesNotMatch(markup,/Anna házat keres/);assert.match(markup,/listing-card-owner/);
 });
@@ -40,7 +43,7 @@ test('teaser titles remain escaped inside their explicit listing links',()=>{
  for(const [kind,render,sourceKey] of [['search',publicSearchCard,searchKey],['property',publicPropertyCard,key]]){
   const markup=render({sourceKey,title:'Otthon & kert <b>kép</b>',ownerFirstName:'Anna',locations:['Debrecen'],location:'Debrecen',price:80});
   const title=markup.match(/<h3 class="landing-ad-title">([\s\S]*?)<\/h3>/)?.[1];
-  assert.ok(title);assert.match(title,new RegExp('href="#listing/'+kind+'/'));assert.match(title,/Otthon &amp; kert kép/);assert.doesNotMatch(title,/<b>|<img|<script|onerror=/);
+  assert.ok(title);assert.match(title,new RegExp('href="/'+(kind==='property'?'ingatlan':'kereses')+'/'));assert.match(title,/Otthon &amp; kert kép/);assert.doesNotMatch(title,/<b>|<img|<script|onerror=/);
  }
 });
 test('property cards show a valid supplied photo and reject executable image schemes',()=>{
@@ -235,4 +238,15 @@ test('only a connected signed-in advertiser name becomes a contact action withou
  const author=publicAuthorMarkup({ownerFirstName:'Anna',ownerAccountType:'private'},{contactAvailable:true});
  assert.match(author,/Anna elérhetőségei és beszélgetés/);assert.equal((author.match(/<button\b/g)||[]).length,2,'Contact and account explanation are sibling buttons');
  const ordinary=publicAuthorMarkup({ownerFirstName:'Anna'});assert.equal((ordinary.match(/<span\b/g)||[]).length,(ordinary.match(/<\/span>/g)||[]).length,'Account icons do not close an ancestor span');
+});
+
+
+test('clean public routes keep app identities without adding a fragment and preserve campaign attribution on exit',()=>{
+ const location={pathname:'/ingatlan/'+key,search:'?utm_source=google&utm_campaign=elado',hash:''},writes=[],history={state:{origin:'discover'},replaceState(state,_title,url){writes.push({state,url});const target=new URL(url,'https://otthonra.example');Object.assign(location,{pathname:target.pathname,search:target.search,hash:target.hash});},pushState(state,_title,url){this.replaceState(state,_title,url);}};
+ let notifications=0;const route=createPublicRouteLocation(location,history,()=>notifications++);
+ assert.equal(route.hash,'#listing/property/'+key);route.normalize();assert.equal(writes.length,0,'A clean listing URL must stay clean');
+ route.hash='discover';assert.equal(writes[0].url,'/?utm_source=google&utm_campaign=elado#discover');assert.equal(route.hash,'#discover');assert.equal(notifications,1);
+ location.pathname='/otthonkeresoknek/';location.hash='';assert.equal(route.hash,'#campaign/buyer');
+ location.pathname='/eladoknak/';assert.equal(route.hash,'#campaign/seller');
+ location.hash='#register';route.normalize();assert.equal(location.pathname,'/');assert.equal(location.search,'?utm_source=google&utm_campaign=elado');assert.equal(route.hash,'#register');
 });

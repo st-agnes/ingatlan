@@ -143,6 +143,8 @@ jobs:
           node tests/attributes.test.mjs
           node tests/contact-policy.test.mjs
           node tests/public-listings.test.mjs
+          node tests/campaign-pages.test.mjs
+          node tests/public-pages.test.mjs
           node tests/listing-navigation.test.mjs
           node tests/gcp-deployment.test.mjs
           node tests/gcp-verification.test.mjs
@@ -252,7 +254,7 @@ jobs:
       - name: Test every demo and isolated API browser scenario
         run: |
           mkdir -p .local/browser-tests
-          python3 -m http.server 3000 --directory dist --bind 127.0.0.1 > .local/browser-tests/static-server.log 2>&1 &
+          WEB_PORT=3000 node scripts/serve-web.mjs > .local/browser-tests/static-server.log 2>&1 &
           static_frontend_pid=$!
           trap 'kill "$static_frontend_pid" 2>/dev/null || true' EXIT
           node --input-type=module - <<'JS'
@@ -661,6 +663,8 @@ jobs:
           node backend/landing-selection-smoke.mjs http://127.0.0.1:3000 --setup
           node scripts/dev.mjs --restart
           node backend/landing-selection-smoke.mjs http://127.0.0.1:3000 --verify
+      - name: Verify public SEO HTML, privacy, real 404 responses and dev indexing protection
+        run: node backend/public-seo-smoke.mjs http://127.0.0.1:3000
       - name: Start the API with the hosted test configuration
         run: |
           node scripts/dev.mjs --stop
@@ -674,8 +678,9 @@ jobs:
       - name: Verify ordinary Production never exposes free credits
         run: |
           node scripts/dev.mjs --stop
-          ASPNETCORE_ENVIRONMENT=Production Deployment__Environment=production Geocoding__EnableTestGeocoder=false Database__SeedDemo=false node scripts/dev.mjs --background
+          ASPNETCORE_ENVIRONMENT=Production Deployment__Environment=production Geocoding__EnableTestGeocoder=false Database__SeedDemo=false Seo__IndexingEnabled=true Seo__PublicOrigin=https://otthonra.example node scripts/dev.mjs --background
           node backend/deployment-smoke.mjs http://127.0.0.1:3000 production
+          node backend/public-seo-smoke.mjs http://127.0.0.1:3000 --production
       - name: Verify embedded test fixtures and safe resets per deployment revision
         run: |
           node scripts/dev.mjs --stop

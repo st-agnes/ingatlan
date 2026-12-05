@@ -7,7 +7,7 @@ const origin = 'https://otthonra-dev-120611818277.web.app';
 const health = {status:'ready', deployment:'test', testCreditsEnabled:true, testDataVersion:TEST_FIXTURE_VERSION};
 const runtime = 'globalThis.OTTHONRA_CONFIG = Object.freeze({mode: "api", environment: "test"});';
 const home = '<script src="/runtime-config.js"></script>';
-const response = (path, value = health) => new Response(path === '/' ? home : path === '/runtime-config.js' ? runtime : JSON.stringify(value));
+const response = (path, value = health) => new Response(path === '/' ? home : path === '/runtime-config.js' ? runtime : JSON.stringify(value), {headers:{'X-Robots-Tag':'noindex, nofollow'}});
 
 function harness({fetchResponse = (url) => response(url.pathname), attempts = 3} = {}) {
   const calls = [], logs = [], waits = [];
@@ -37,6 +37,18 @@ test('a previous pinned fixture version during release propagation must become c
   assert.match(h.logs[0],new RegExp(`testDataVersion=${old} \\(expected ${TEST_FIXTURE_VERSION}\\)`));
   const checksUrls=h.calls.filter(call=>call.url.pathname==='/api/health').map(call=>call.url.href);
   assert.equal(new Set(checksUrls).size,2,'Retries must not reuse the stale URL');
+});
+
+test('a hosted dev release must retain both noindex and nofollow, including after propagation retries', async () => {
+  for (const header of [null, 'nofollow', 'index, follow', 'noindex']) {
+    const h = harness({attempts:1, fetchResponse:url=>url.pathname==='/'
+      ? new Response(home, {headers:header===null?{}:{'X-Robots-Tag':header}}) : response(url.pathname)});
+    await assert.rejects(h.run(), /development search indexing protection is missing/);
+  }
+  let homeReads=0;
+  const h = harness({fetchResponse:url=>url.pathname==='/' && ++homeReads===1 ? new Response(home) : response(url.pathname)});
+  assert.equal((await h.run()).attempts,2);
+  assert.deepEqual(h.waits,[5]);
 });
 
 test('a permanently old API remains a failed deployment with the exact received and expected versions',async()=>{

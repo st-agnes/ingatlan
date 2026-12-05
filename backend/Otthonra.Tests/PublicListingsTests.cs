@@ -59,7 +59,7 @@ public class PublicListingsTests
             Assert.DoesNotContain(secret, json);
         foreach (var forbidden in new[] { "ownerId", "id", "addressDetails", "latitude", "longitude", "provider", "email", "phone", "creationRequestHash", "creationRequestId" })
             Assert.DoesNotContain(forbidden, listing.EnumerateObject().Select(value => value.Name));
-        Assert.Equal("#listing/property/" + detail.SourceKey, detail.Href);
+        Assert.Equal("/ingatlan/" + detail.SourceKey, detail.Href);
         Assert.Equal("#listing/property/" + detail.SourceKey, PublicLanding.PropertyTeaser(property, AccountTypes.Private)!.Value.Teaser.Href);
     }
 

@@ -13,6 +13,7 @@ const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=
 const server=createServer(async(req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('X-Otthonra-Development','web');
+  res.setHeader('X-Robots-Tag','noindex, nofollow');
   let pathname,parsed;
   try {parsed=new URL(req.url,'http://localhost');pathname=decodeURIComponent(parsed.pathname);}catch{res.writeHead(400).end();return;}
   if(pathname==='/__dev/health') {
@@ -21,7 +22,7 @@ const server=createServer(async(req,res)=>{
     res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Content-Length':Buffer.byteLength(body),'Cache-Control':'no-store'});
     res.end(req.method==='HEAD'?'':body);return;
   }
-  if(pathname==='/api'||pathname.startsWith('/api/')) {
+  if(pathname==='/api'||pathname.startsWith('/api/')||/^\/(?:ingatlan|kereses)\/[^/]+\/?$/.test(pathname)||/^\/sitemap\.xml$|^\/sitemaps\/[^/]+\.xml$/.test(pathname)) {
     const destination=new URL(upstream);destination.pathname=parsed.pathname;destination.search=parsed.search;destination.hash='';
     const proxy=proxyRequest(destination,{method:req.method,headers:{...req.headers,host:upstream.host}},reply=>{
       reply.on('error',()=>res.destroy());
@@ -38,7 +39,7 @@ const server=createServer(async(req,res)=>{
   }
   if(!['GET','HEAD'].includes(req.method)){res.writeHead(405,{'Allow':'GET, HEAD'}).end();return;}
   if(pathname.includes('\0')||pathname.includes('\\')){res.writeHead(400).end();return;}
-  const target=resolve(root,'.'+(pathname==='/'?'/index.html':pathname));
+  const target=resolve(root,'.'+(pathname==='/'||/^\/(?:eladoknak|otthonkeresoknek)\/?$/.test(pathname)?'/index.html':pathname));
   if(!target.startsWith(resolve(root)+sep)){res.writeHead(403).end();return;}
   try {
     const details=await stat(target);if(!details.isFile()){res.writeHead(404).end();return;}
