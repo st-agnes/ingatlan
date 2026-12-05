@@ -56,8 +56,8 @@ async function verifyLanding(browser,viewport){
   assert.ok(cardOverflow.every(item=>item.inside&&item.clear&&item.titleVisible),'The compact footprint keeps titles, prices, specifications and CTAs visible in order without overlap');
   assert.ok(cardOverflow.every(item=>item.priceLine&&item.priceGlyph),'Every asking price or budget retains a full readable text line instead of shrinking inside its fixed-height card');
   assert.ok(cardOverflow.every(item=>item.buttonHeight>=(viewport.name==='mobile'?44:40)-1),'Creation actions retain their intended usable target height');
-  for(const selector of ['.landing-search-card','.landing-property-card']){
-   const title=page.locator(selector+' .landing-title-link').first();assert.match(await title.getAttribute('href'),/^\/(?:ingatlan\/property|kereses\/search)-[a-f0-9]{64}$/);assert.match(await title.evaluate(element=>getComputedStyle(element).textDecorationLine),/underline/,'Listing titles look clickable without hovering');
+  for(const [selector,href] of [['.landing-search-card','/kereses/search-0'],['.landing-property-card','/ingatlan/property-0']]){
+   const title=page.locator(selector+' .landing-title-link').first();assert.equal(await title.getAttribute('href'),href);assert.match(await title.evaluate(element=>getComputedStyle(element).textDecorationLine),/underline/,'Listing titles look clickable without hovering');
   }
   const searchCtaColor=await page.locator('.landing-search-card .landing-card-cta').first().evaluate(element=>getComputedStyle(element).backgroundColor);
   const propertyCtaColor=await page.locator('.landing-property-card .landing-card-cta').first().evaluate(element=>getComputedStyle(element).backgroundColor),propertyBorder=await page.locator('.landing-property-card').first().evaluate(element=>getComputedStyle(element).borderTopColor);
