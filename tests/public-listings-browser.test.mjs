@@ -2,7 +2,8 @@
 import {mockMapTiles} from './map-browser-network.mjs';
 import {editorField,editorStep,editorSave,choosePropertyType} from './editor-browser-helpers.mjs';
 import assert from 'node:assert/strict';
-import {mkdir} from 'node:fs/promises';
+import {mkdir,readFile} from 'node:fs/promises';
+import {parsePublicListingRoute} from '../dist/public-listings.js';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {getLocation,locations} from '../dist/locations.js';
@@ -41,10 +42,17 @@ function landing(){
   searches:Array.from({length:16},(_,index)=>({key:'search-'+index,sourceKey:index===0?searchKey:key('search',index%2?'e':'b'),title:index?'Másik otthont keresünk':'Zöld környéken keresünk otthont',ownerFirstName:'Péter',ownerAccountType:'agent',type:'Lakás',locations:[city.label],minPrice:50000000,maxPrice:70000000,minArea:45,maxArea:90,minRooms:2,maxRooms:4,prefill:searchCriteria})),
   properties:Array.from({length:8},(_,index)=>({key:'property-'+index,sourceKey:index===0?propertyKey:key('property',index%2?'c':'d'),title:index?'Másik eladó otthon':'Világos <b>otthon</b> és csend',ownerFirstName:'Anna',ownerAccountType:'private',type:'Lakás',location:city.label,price:50000000,area:60,rooms:2.5,image:images[0],prefill:propertyDetail().prefill}))};
 }
+const publicShell=await readFile(new URL('../dist/index.html',import.meta.url),'utf8');
+const listingRoute=page=>{const url=new URL(page.url());return parsePublicListingRoute(url.hash||url.pathname);};
+async function mockPublicDocuments(context){
+ // The browser suite isolates client/API flows; real SSR HTML is verified by
+ // the native API suite. Reloads still exercise the new path-based router.
+ await context.route(new RegExp('^'+origin.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'/(?:ingatlan|kereses)/[^/?]+(?:\\?.*)?$'),route=>route.fulfill({contentType:'text/html; charset=utf-8',body:publicShell}));
+}
 const loadDraft=page=>page.evaluate(async()=>(await import('/onboarding.js')).loadDraft());
 async function verify(browser,viewport){
  const context=await browser.newContext({viewport:{width:viewport.width,height:viewport.height},hasTouch:viewport.touch,reducedMotion:'reduce'});
- await mockMapTiles(context);
+ await mockMapTiles(context);await mockPublicDocuments(context);
  await context.route('https://fonts.googleapis.com/**',route=>route.abort());await context.route('https://fonts.gstatic.com/**',route=>route.abort());
  await context.route('https://get.geojs.io/**',route=>route.fulfill({contentType:'application/json',body:'{"country_code":"XX"}'}));
  await context.route('https://images.example.test/**',route=>route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aGRAAAAAASUVORK5CYII=','base64')}));
@@ -67,13 +75,13 @@ async function verify(browser,viewport){
   assert.equal(await page.locator('.landing-search-card').count(),16);assert.equal(await page.locator('.landing-property-card').count(),8);
   await mkdir('.local/browser-tests/screenshots',{recursive:true});await page.locator('.landing-search-card').first().scrollIntoViewIfNeeded();await page.screenshot({path:resolve('.local/browser-tests/screenshots',`public-listings-landing-${viewport.name}.png`)});
   const card=page.locator('.landing-property-card').first(),link=card.locator('h3 a.landing-title-link');
-  assert.equal(await link.getAttribute('href'),`#listing/property/${propertyKey}`);assert.match(await card.locator('h3').innerText(),/Világos/);
+  assert.equal(await link.getAttribute('href'),`/ingatlan/${propertyKey}`);assert.match(await card.locator('h3').innerText(),/Világos/);
   assert.match(await link.evaluate(element=>getComputedStyle(element).textDecorationLine),/underline/);assert.equal(await card.locator('a.landing-card-open').getAttribute('tabindex'),'-1','The whole-card destination does not duplicate the title in keyboard tab order');
   const owner=card.locator('.public-listing-author'),ownerBox=await owner.boundingBox(),titleBox=await card.locator('h3').boundingBox();assert.ok(ownerBox&&titleBox&&ownerBox.y<titleBox.y,'The advertiser is a compact upper-right detail above the actual title');
   const role=card.locator('[data-account-help]');assert.equal(await role.getAttribute('aria-label'),'Magánszemély');assert.equal((await role.innerText()).trim(),'','Account type is represented by an icon');
   const before=page.url();await interact(role);assert.equal(page.url(),before,'Opening the account explanation must not follow the card link');assert.equal(await role.getAttribute('aria-expanded'),'true');assert.equal(await card.locator('[data-account-help-panel]').isVisible(),true);
-  await interact(role);await interact(link);await page.locator('#public-listing').waitFor();
-  assert.equal(new URL(page.url()).hash,`#listing/property/${propertyKey}`);assert.match(await page.locator('#public-listing h1').innerText(),/Világos/);assert.equal(await page.locator('#public-listing h1 img,#public-listing h1 b').count(),0,'User titles are plain text');
+  await interact(role);await interact(link);await page.locator('#public-listing').waitFor();assert.equal(new URL(page.url()).pathname,`/ingatlan/${propertyKey}`);assert.equal(new URL(page.url()).hash,'','A public card opens its genuine path without a fragment');
+  assert.deepEqual(listingRoute(page),{kind:'property',key:propertyKey});assert.match(await page.locator('#public-listing h1').innerText(),/Világos/);assert.equal(await page.locator('#public-listing h1 img,#public-listing h1 b').count(),0,'User titles are plain text');
   const text=await page.locator('#public-listing').innerText();assert.match(text,/Vénkert/);assert.match(text,/Hőszivattyú/);assert.match(text,/Energetikai tanúsítvány/);assert.match(text,/A\+/);assert.match(text,/Világos nappali/);assert.match(text.replace(/\s/g,''),/50000000Ft/);
   assert.doesNotMatch(text,/Titkos közterület|12\/A|PRIVATE|private-owner@|47\.53312345|21\.62112345/,'A hidden address and internal metadata must never appear on a public detail page');
   assert.deepEqual(await page.locator('.public-listing-gallery img').evaluateAll(nodes=>nodes.map(node=>node.src)),images,'The complete safe photo collection is visible without registration');assert.equal(await page.locator('img[src^="javascript:"]').count(),0);
@@ -94,6 +102,19 @@ async function verify(browser,viewport){
   await detail('search',searchKey);await interact(page.locator('#public-listing [data-action="onboarding-copy-search"]').first());await page.locator('#entity-form').waitFor();draft=await loadDraft(page);assert.equal(draft.id,copyId,'A repeated copy action resumes the matching draft without asking');assert.equal(draft.data.description,'Ezt a keresést a saját igényeimre módosítottam.');
   await detail('search',searchKey);await interact(page.locator('#public-listing [data-action="onboarding-start"]').first());await page.locator('#entity-form').waitFor();draft=await loadDraft(page);assert.equal(draft.kind,'property');assert.notEqual(draft.id,copyId,'Selling to a search is a different draft origin from copying that search');assert.equal(draft.data.locationId,city.id);assert.ok(draft.data.price==null||draft.data.price==='','A range must not invent a seller price');assert.ok(draft.data.area==null||draft.data.area==='','A range must not invent a seller area');assert.equal(draft.data.condition??'','','Multiple acceptable conditions must not invent one seller condition');assert.equal(draft.data.building,'Tégla');assert.equal(draft.data.heatingType,'Hőszivattyú');assert.ok(draft.data.isAttic==null,'A floor-or-attic search must not impose an attic on a seller draft');
   await page.goto(`${origin}/#listing/property/${missingKey}`,{waitUntil:'domcontentloaded'});await page.locator('.public-listing-error').waitFor();assert.match(await page.locator('.public-listing-error').innerText(),/már nem elérhető/);assert.equal(await page.locator('#hosted-auth-form').count(),0,'An unavailable public listing does not force visitors to log in');
+  for(const [path,kind,headline]of [['/eladoknak/','property','A vevőd már tudja'],['/otthonkeresoknek/','search','Ne a hirdetéseket böngészd']]){
+   await page.goto(origin+path+'?utm_source=google&utm_campaign=audience-test',{waitUntil:'domcontentloaded'});await page.locator('#campaign-title').waitFor();
+   assert.match(await page.locator('#campaign-title').innerText(),new RegExp(headline));assert.equal(new URL(page.url()).searchParams.get('utm_campaign'),'audience-test');
+   assert.equal(await page.locator('.campaign-hero .campaign-primary').getAttribute('data-kind'),kind);
+   const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1);assert.equal(overflow,false,'Campaign layout must fit this viewport');
+   await page.screenshot({path:resolve('.local/browser-tests/screenshots',`campaign-${kind}-${viewport.name}.png`),fullPage:true});
+   await interact(page.locator('.campaign-hero .campaign-primary'));await page.locator('#entity-form').waitFor();
+   assert.equal(new URL(page.url()).pathname,'/','Starting a draft leaves the public campaign path');assert.equal(new URL(page.url()).searchParams.get('utm_campaign'),'audience-test');
+   assert.equal(await page.locator('#editor-header h2').innerText(),kind==='property'?'Milyen ingatlanod van?':'Milyen otthonra vágysz?');
+   assert.equal(await page.locator('#hosted-auth-form').count(),0,'The campaign starts the appropriate wizard before asking for registration');
+   await page.goto(origin+'/#onboarding?kind='+kind,{waitUntil:'domcontentloaded'});await page.locator('#entity-form').waitFor();
+   assert.equal(await page.locator('#editor-header h2').innerText(),kind==='property'?'Milyen ingatlanod van?':'Milyen otthonra vágysz?','A genuine campaign CTA destination also works when opened directly');
+  }
   assert.ok(requests.filter(request=>request.path.startsWith('/public/')).length>=6);assert.ok(requests.every(request=>request.method==='GET'&&!request.authorization),'Public viewing and draft entry need no credentials or writes');assert.deepEqual(unhandled,[]);assert.deepEqual(errors,[]);
   const fit=await page.locator('body').evaluate(element=>element.scrollWidth<=innerWidth+1);assert.equal(fit,true,'Public detail and error pages fit the viewport');
   console.log(`Public listings ${viewport.name}: whole-card navigation, named icon roles, complete anonymous details/photos, address visibility, clone/opposite drafts, resumption and unavailable listings passed.`);
@@ -103,7 +124,7 @@ async function verify(browser,viewport){
 /** Signed-in pages exercise the same DOM/routes as public visitors, with an authenticated pair context. */
 async function verifySignedIn(browser,viewport){
  const context=await browser.newContext({viewport:{width:viewport.width,height:viewport.height},hasTouch:viewport.touch,reducedMotion:'reduce'});
- await mockMapTiles(context);
+ await mockMapTiles(context);await mockPublicDocuments(context);
  await context.addInitScript(origin=>localStorage.setItem('otthonra.api',JSON.stringify({baseUrl:origin,token:'public-listing-browser-session'})),origin);
  await context.route('https://fonts.googleapis.com/**',route=>route.abort());await context.route('https://fonts.gstatic.com/**',route=>route.abort());
  await context.route('https://images.example.test/**',route=>route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aGRAAAAAASUVORK5CYII=','base64')}));
@@ -176,7 +197,7 @@ async function verifySignedIn(browser,viewport){
   assert.equal(await page.locator('.card-actions [data-action="like"] [data-icon="contact"] [data-part="phone"]').count(),1);assert.equal(await page.locator('.card-actions [data-action="like"] [data-icon="contact"] [data-part="message"]').count(),1);
   const locationStyle=await page.locator('#candidate .listing-location-name').evaluate(element=>({size:parseFloat(getComputedStyle(element).fontSize),underline:getComputedStyle(element).textDecorationLine}));assert.ok(locationStyle.size>=14);assert.match(locationStyle.underline,/underline/);assert.match(await page.locator('#candidate .listing-location-link').innerText(),/Térképen/);
   server.connectionGate=new Promise(resolve=>{server.releaseConnection=resolve;});await interact(discoveryTitle);await page.locator('.public-listing-context').waitFor();assert.equal(await page.locator('.public-listing-contact').isEnabled(),true,'A slow optional connection lookup cannot block the listing or decision controls');server.releaseConnection();server.connectionGate=null;server.releaseConnection=null;
-  assert.equal(new URL(page.url()).hash,`#listing/property/${propertyKey}`);assert.match(await page.locator('.public-listing-context').innerText(),/Saját aktív keresésem/);assert.match(await page.locator('.public-listing-match-score').innerText(),/100%/);
+  assert.deepEqual(listingRoute(page),{kind:'property',key:propertyKey});assert.match(await page.locator('.public-listing-context').innerText(),/Saját aktív keresésem/);assert.match(await page.locator('.public-listing-match-score').innerText(),/100%/);
   assert.equal(await page.locator('#public-listing > :last-child').getAttribute('id'),'public-listing-profile','The active profile follows the entire advertisement');
   assert.equal(await page.locator('.public-listing-heading .public-listing-context').count(),0);
   assert.match(await page.locator('.public-listing-relevance-header h3').innerText(),/Relevancia ehhez az ingatlanhoz/);
@@ -203,14 +224,14 @@ async function verifySignedIn(browser,viewport){
   assert.match(await page.locator(`.listing-profile-option[data-id="${ids.alternateSearch}"] .listing-profile-option-score`).innerText(),/73%/);assert.match(await page.locator(`.listing-profile-option[data-id="${wrongTypeSearch.id}"] .listing-profile-option-score`).innerText(),/0%/);
   await interact(page.locator('[data-action="public-listing-profiles-more"]'));await page.waitForFunction(()=>document.querySelectorAll('.listing-profile-option').length===51);assert.equal(await page.locator('[data-action="public-listing-profiles-more"]').count(),0);
   await interact(page.locator('.listing-profile-options-actions [data-action="close"]'));assert.equal(server.activations.length,0,'Cancelling or reading more profiles cannot activate a profile');assert.equal(server.decisions.length,0);
-  await switchProfile('search',ids.alternateSearch);assert.equal(new URL(page.url()).hash,`#listing/property/${propertyKey}`);assert.match(await page.locator('.public-listing-match-score').innerText(),/73%/);assert.equal(await page.locator('[data-action="public-listing-approximate"]').count(),0);assert.equal(await page.locator('.public-listing-decisions [data-action="public-listing-decision"]:enabled').count(),2);assert.deepEqual(server.activations.at(-1),{kind:'search',id:ids.alternateSearch});
+  await switchProfile('search',ids.alternateSearch);assert.deepEqual(listingRoute(page),{kind:'property',key:propertyKey});assert.match(await page.locator('.public-listing-match-score').innerText(),/73%/);assert.equal(await page.locator('[data-action="public-listing-approximate"]').count(),0);assert.equal(await page.locator('.public-listing-decisions [data-action="public-listing-decision"]:enabled').count(),2);assert.deepEqual(server.activations.at(-1),{kind:'search',id:ids.alternateSearch});
   assert.match(await page.locator('.public-listing-relevance .match-different').innerText(),/75 M Ft/);assert.doesNotMatch(await page.locator('.public-listing-relevance .match-different').innerText(),/Legfeljebb 70 M Ft/);
   assert.equal(await page.locator('.public-listing-relevance [data-criterion="floor"]').count(),1);assert.match(await page.locator('.public-listing-relevance [data-criterion="floor"]').innerText(),/Nem megfelelő emelet/);
   await switchProfile('search',ids.search);assert.match(await page.locator('.public-listing-match-score').innerText(),/100%/);assert.equal(server.credits,20);assert.equal(server.decisions.length,0,'Changing context only reads compatibility; it cannot send interest or debit credits');
   await interact(page.locator('.public-listing-context [data-action="public-listing-new-profile"]'));await page.locator('#entity-form').waitFor();
   await page.locator('#location-input').fill('Debrecen');await interact(page.locator(`#location-options [data-location-id="${city.id}"]`));await choosePropertyType(page,'Lakás',interact);await (await editorField(page,'#f-maxPrice',interact)).fill('95');await (await editorField(page,'#f-minArea',interact)).fill('45');await editorSave(page,interact);
   await page.waitForFunction(previous=>{const title=document.querySelector('.public-listing-context h2')?.textContent;return title&&title!==previous&&!document.getElementById('entity-form');},ownSearch.title);
-  assert.equal(server.creations.length,1);assert.equal(await page.locator('.public-listing-context h2').innerText(),server.creations[0].title);assert.equal(server.active.id,ids.createdSearch);assert.deepEqual(server.activations.at(-1),{kind:'search',id:ids.createdSearch});assert.equal(new URL(page.url()).hash,`#listing/property/${propertyKey}`);assert.equal(server.decisions.length,0);assert.equal(server.credits,20);await switchProfile('search',ids.search);
+  assert.equal(server.creations.length,1);assert.equal(await page.locator('.public-listing-context h2').innerText(),server.creations[0].title);assert.equal(server.active.id,ids.createdSearch);assert.deepEqual(server.activations.at(-1),{kind:'search',id:ids.createdSearch});assert.deepEqual(listingRoute(page),{kind:'property',key:propertyKey});assert.equal(server.decisions.length,0);assert.equal(server.credits,20);await switchProfile('search',ids.search);
   await page.goBack();await page.locator('#candidate').waitFor();assert.equal(new URL(page.url()).hash,'#discover','The browser back button returns to discovery');
   await interact(page.locator('#candidate .listing-title-link'));await page.locator('.public-listing-context').waitFor();
   await interact(page.locator('[data-action="public-listing-decision"][data-liked="false"]'));await page.waitForURL('**/#discover');await page.getByRole('heading',{name:'Nincs több ajánlás egyelőre.',exact:true}).waitFor();
@@ -230,10 +251,10 @@ async function verifySignedIn(browser,viewport){
   const mapData=await page.locator('#listing-location-map .location-map-canvas').evaluate(element=>{const map=element.__listingBrowserMap;return {data:map.getStyle().sources['otthonra-outlines'].data,label:map.getLayoutProperty('otthonra-place-labels','text-field')};});
   assert.ok(mapData.data.features.some(feature=>(feature.id||feature.properties.id)===neighborhood.id));assert.deepEqual(mapData.label,['get','name']);assert.doesNotMatch(JSON.stringify(mapData),/47\.53312345|21\.62112345|PRIVATE/);
   const readonlyBefore=JSON.stringify(mapData.data);await interact(page.locator('#listing-location-map canvas'));const readonlyAfter=await page.locator('#listing-location-map .location-map-canvas').evaluate(element=>JSON.stringify(element.__listingBrowserMap.getStyle().sources['otthonra-outlines'].data));assert.equal(readonlyAfter,readonlyBefore,'Map clicks cannot change the disclosed location');
-  await interact(page.locator('[data-action="listing-map-back"]'));await page.locator('.public-listing-context').waitFor();assert.equal(new URL(page.url()).hash,`#listing/property/${propertyKey}`);
+  await interact(page.locator('[data-action="listing-map-back"]'));await page.locator('.public-listing-context').waitFor();assert.deepEqual(listingRoute(page),{kind:'property',key:propertyKey});
   server.partial=false;server.active={kind:'property',id:ids.property};server.prior.delete('search');
   await page.goto(`${origin}/#incoming`,{waitUntil:'domcontentloaded'});await page.locator('.incoming-card').waitFor();await interact(page.locator('.incoming-card h3 a'));await page.locator('.public-listing-context').waitFor();
-  assert.equal(new URL(page.url()).hash,`#listing/search/${searchKey}`);assert.match(await page.locator('.public-listing-context').innerText(),/Saját eladó ingatlanom/);assert.match(await page.locator('.public-listing-decisions .decision-like-caption').innerText(),/Vegyük fel a kapcsolatot!\s+2 kredit/);
+  assert.deepEqual(listingRoute(page),{kind:'search',key:searchKey});assert.match(await page.locator('.public-listing-context').innerText(),/Saját eladó ingatlanom/);assert.match(await page.locator('.public-listing-decisions .decision-like-caption').innerText(),/Vegyük fel a kapcsolatot!\s+2 kredit/);
   assert.match(await page.locator('.public-listing-relevance-header h3').innerText(),/Relevancia ehhez a kereséshez/);
   await openProfiles();assert.equal(await page.locator('.listing-profile-option').count(),2);assert.equal(await page.locator('.listing-profile-option[data-kind="search"]').count(),0);assert.match(await page.locator(`.listing-profile-option[data-id="${ids.alternateProperty}"] .listing-profile-option-score`).innerText(),/86%/);await interact(page.locator(`.listing-profile-option[data-id="${ids.alternateProperty}"]`));await page.waitForFunction(()=>document.querySelector('.public-listing-match-score')?.textContent.includes('86%'));assert.match(await page.locator('.public-listing-context h2').innerText(),/Másik saját ingatlanom/);await switchProfile('property',ids.property);assert.equal(server.credits,20);
   const cost=await page.locator('.public-listing-decisions .decision-like-caption small').boundingBox(),caption=await page.locator('.public-listing-decisions .decision-like-caption>span').first().boundingBox();assert.ok(cost&&caption&&Math.abs(cost.x+cost.width/2-caption.x-caption.width/2)<2,'Seller credit cost remains centered under the action caption');

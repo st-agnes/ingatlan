@@ -71,6 +71,8 @@ builder.Services.AddApiResponseCompression();
 builder.Services.AddLikeRefunds(builder.Configuration);
 builder.Services.AddSellerFeedback();
 builder.Services.AddPublicLanding(builder.Configuration);
+builder.Services.AddSingleton(SeoSettings.From(builder.Configuration, deployment));
+builder.Services.AddPublicSitemaps();
 builder.Services.AddPropertyGeocoding(builder.Configuration, builder.Environment);
 // Bulk integration flows use an explicitly enabled, reserved-address synthetic
 // provider. Real Google writes retain their independent, lower request budget.
@@ -92,6 +94,9 @@ app.Use(async (context, next) =>
 {
     context.Response.Headers["X-Content-Type-Options"] = "nosniff";
     context.Response.Headers["Cache-Control"] = "no-store";
+    // API, private and error responses are never search documents. Only the
+    // explicitly enabled production public-HTML endpoints override this default.
+    context.Response.Headers["X-Robots-Tag"] = PublicSeo.ExcludedRobots;
     try { await next(); }
     catch (ApiException e) { context.Response.StatusCode = e.Status; await context.Response.WriteAsJsonAsync(new { message = e.Message }); }
     catch (DbUpdateException e) { app.Logger.LogWarning(e, "Database write rejected"); context.Response.StatusCode = 409; await context.Response.WriteAsJsonAsync(new { message = "Az adat közben megváltozott, vagy már létezik. Frissítsd az oldalt, és próbáld újra." }); }
@@ -127,6 +132,8 @@ if (databaseDeployment is null && builder.Configuration.GetValue<bool>("Database
 app.MapLikeRefunds();
 app.MapPublicLanding();
 app.MapPublicListings();
+app.MapPublicSeoListings();
+app.MapPublicSitemaps();
 app.MapListingContextEndpoints();
 app.MapListingProfileOptionsEndpoints();
 app.MapGet("/api/locations", (string? q, int? limit, string? kind) => Results.Ok(new { items = LocationCatalog.Search(q, limit ?? 8, kind) }));

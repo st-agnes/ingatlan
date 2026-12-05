@@ -286,7 +286,7 @@ async function verifyDock(page,interact,kind,viewport){
  }
  const beforeDetails=await state(page),candidateTitle=await page.locator('#candidate h2').innerText();
  await interact(page.locator('#candidate .listing-title-link'));await page.locator('#public-listing').waitFor();
- assert.match(new URL(page.url()).hash,new RegExp(`^#listing/${kind==='search'?'property':'search'}/`));assert.equal(await page.locator('.modal').count(),0,'Details opens a separate public page');
+ assert.match(new URL(page.url()).pathname,new RegExp(`^/${kind==='search'?'ingatlan/property':'kereses/search'}-[a-f0-9]{64}$`));assert.equal(new URL(page.url()).hash,'','Public listing navigation uses a clean URL without a fragment');assert.equal(await page.locator('.modal').count(),0,'Details opens a separate public page');
  const publicDock=page.locator('.public-listing-decision-dock'),detailActions=publicDock.locator('[data-action="public-listing-decision"]');
  assert.equal(await detailActions.count(),2,'The public page retains the same two decision actions as discovery');
  assert.equal(await publicDock.evaluate(element=>getComputedStyle(element).position),'fixed');assert.equal(await page.locator('.public-listing-context [data-action="public-listing-decision"]').count(),0,'The fixed actions belong to the viewed listing, outside the active-profile block');

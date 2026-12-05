@@ -22,6 +22,8 @@ const config = Object.freeze({
 });
 const required = ['index.html','app.js','attribute-card-art.js','contact-policy.js','phone-number.js','user-names.js','energy-rating.js','interest.js','public-listings.js','public-listings.css','style.css','api.js','model.js','matching.js','matching-presentation.js','public-profile.js','feedback.js','onboarding.js','locations.js','locations-data.js','agglomerations-data.js','neighborhoods-data.js','neighborhood-demo-points.js','street-demo-data.js','data/streets.json.gz','regions-data.js','attributes.js','accounts.js','runtime-config.js','data/settlements.json','data/agglomerations.json','THIRD-PARTY-NOTICES.txt'];
 required.push('location-map.js', 'location-map.css', 'data/map/index.json', 'data/map/hierarchy.json', 'data/map/labels.json', 'data/map/style.json', 'vendor/maplibre/maplibre-gl.mjs', 'vendor/maplibre/maplibre-gl-worker.mjs', 'vendor/maplibre/maplibre-gl.css', 'vendor/maplibre/LICENSE.txt', 'vendor/maplibre/provenance.json');
+required.push('campaign-pages.js','campaign-pages.css');
+const realIndex = await readFile(join(root,'dist/index.html'),'utf8');
 const vendorAssets = new Map(await Promise.all(required.filter(name => name.startsWith('vendor/maplibre/')).map(async name => [name, await readFile(join(root, 'dist', name))])));
 const mapLayer = JSON.stringify({type:'FeatureCollection', features:[]});
 const mapLayerName = `city-${createHash('sha256').update(mapLayer).digest('hex').slice(0,20)}.json`;
@@ -62,7 +64,7 @@ async function fixture(run) {
   const output = join(workspace, 'site');
   for (const name of required) {
     await mkdir(join(source, name, '..'), {recursive: true});
-    await writeFile(join(source, name), vendorAssets.get(name) ?? (name === 'runtime-config.js' ? 'globalThis.OTTHONRA_CONFIG={mode:"demo"};' : `fixture: ${name}`));
+    await writeFile(join(source, name), vendorAssets.get(name) ?? (name === 'index.html' ? realIndex : name === 'runtime-config.js' ? 'globalThis.OTTHONRA_CONFIG={mode:"demo"};' : `fixture: ${name}`));
   }
   await writeFile(join(source, 'data/map', mapLayerName), mapLayer);
   await writeFile(join(source, 'data/map/index.json'), JSON.stringify({schemaVersion:1,version:mapVersion,sourceSha256:'a'.repeat(64),municipalitiesSha256:'b'.repeat(64),count:1,focus:{[areaId]:bounds,[townId]:bounds},cities:[{city:'Debrecen',file:mapLayerName,count:1}]}));
@@ -95,7 +97,7 @@ test('a public deployment manifest rejects accidental credential fields', () => 
   }
 });
 
-test('one pinned rewrite covers exactly the API namespace without concurrent updates of the same Run service', () => {
+test('one pinned rewrite covers API and dynamic SEO paths without concurrent updates of the same Run service', () => {
   const value = hostingConfig(config).hosting;
   assert.equal(value.site, config.siteId);
   // Firebase CLI pins once per rewrite, including repeated references to the
@@ -108,7 +110,8 @@ test('one pinned rewrite covers exactly the API namespace without concurrent upd
   for (const path of ['/api','/api/','/api/health','/api/auth/login','/api/locations?q=Budapest']) {
     assert.equal(pattern.test(path), true, `API route missing: ${path}`);
   }
-  for (const path of ['/','/apix','/api-extra','/API/health','/runtime-config.js','/assets/api/image.jpg']) {
+  for (const path of ['/ingatlan/property-abc','/kereses/search-abc','/sitemap.xml','/sitemaps/static.xml','/sitemaps/properties-1.xml','/sitemaps/searches-2.xml']) assert.equal(pattern.test(path),true,path);
+  for (const path of ['/','/apix','/api-extra','/API/health','/runtime-config.js','/assets/api/image.jpg','/eladoknak/','/otthonkeresoknek/','/ingatlan/a/b','/sitemap.xmlx']) {
     assert.equal(pattern.test(path), false, `Frontend route wrongly sent to API: ${path}`);
   }
   const headers = Object.fromEntries(value.headers[0].headers.map(header => [header.key, header.value]));
@@ -142,6 +145,15 @@ test('frontend packaging enables the real hosted test API while preserving the s
     assert.deepEqual((await readdir(output)).sort(), ['firebase.json','public']);
     assert.ok(!(await readdir(join(output, 'public/data'))).includes('neighborhoods.json.gz'));
     assert.deepEqual(JSON.parse(await readFile(join(output, 'firebase.json'), 'utf8')), hostingConfig(config));
+    for (const path of ['index.html','eladoknak/index.html','otthonkeresoknek/index.html']) {
+      const html=await readFile(join(output,'public',path),'utf8');
+      assert.match(html,/<meta name="robots" content="noindex, nofollow">/);
+      assert.match(html,/<h1[\s>]/);
+      assert.doesNotMatch(html,/<link rel="canonical"/);
+    }
+    const robots=await readFile(join(output,'public/robots.txt'),'utf8');
+    assert.doesNotMatch(robots,/^Disallow:\s*\/$|Sitemap:/m);
+    assert.equal(await readFile(join(source,'index.html'),'utf8'),realIndex,'Deploy-time SEO generation must not mutate the source HTML');
   });
 });
 

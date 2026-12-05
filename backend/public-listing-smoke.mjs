@@ -30,7 +30,7 @@ export async function checkPublicListingRefinements(call,baseProperty){
  assert.equal((await call(propertyContext,{token:buyer})).unavailableReason,'no_active_profile');
  let detail=await call(publicPath);
  assert.equal(detail.key,propertyKey);assert.equal(detail.sourceKey,propertyKey);assert.equal(detail.kind,'property');
- assert.equal(detail.href,'#listing/property/'+propertyKey);
+ assert.equal(detail.href,'/ingatlan/'+propertyKey);
  assert.equal(detail.listing.title,base.title);assert.deepEqual(detail.listing.images,base.images);
  for(const key of ['address','street','houseNumber'])assert.equal(detail.listing[key],'');
  const noPrivate=(item,ids=[])=>{

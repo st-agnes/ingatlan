@@ -33,7 +33,13 @@ export async function verifyTestDeployment({origin, hosting = false, fetchImpl =
           headers: {'Cache-Control': 'no-cache, no-store', Pragma: 'no-cache'}, signal: AbortSignal.timeout(timeoutMs)});
         if (response.status !== 200) return {path, status: response.status, failures: [`${path}: HTTP ${response.status}`]};
         const text = await response.text();
-        if (path === '/') return {path, failures: /runtime-config\.js/.test(text) ? [] : ['/: runtime-config.js script is missing']};
+        if (path === '/') {
+          const directives = (response.headers.get('x-robots-tag') ?? '').toLowerCase().split(/[,;\s]+/);
+          return {path, failures: [
+            ...(/runtime-config\.js/.test(text) ? [] : ['/: runtime-config.js script is missing']),
+            ...(directives.includes('noindex') && directives.includes('nofollow') ? [] : ['/: development search indexing protection is missing'])
+          ]};
+        }
         if (path === '/runtime-config.js') return {path, failures: [
           ...(/\bmode:\s*["']api["']/.test(text) ? [] : ['/runtime-config.js: API mode is missing']),
           ...(/\benvironment:\s*["']test["']/.test(text) ? [] : ['/runtime-config.js: test environment is missing'])

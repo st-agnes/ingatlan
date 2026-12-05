@@ -2,6 +2,7 @@ import {cp, lstat, mkdir, readFile, readdir, rm, writeFile} from 'node:fs/promis
 import {dirname, extname, join, resolve} from 'node:path';
 import {createHash} from 'node:crypto';
 import {fileURLToPath, pathToFileURL} from 'node:url';
+import {publicPages} from '../public-pages.mjs';
 
 const projectRoot = fileURLToPath(new URL('../../', import.meta.url));
 const expected = {
@@ -14,6 +15,7 @@ for (const file of ['location-map.js', 'location-map.css', 'data/map/index.json'
 // Old vendored assets may remain during the renderer transition, but the new
 // map cannot be published with a missing module, worker, stylesheet or licence.
 const optionalCodeFiles = new Set(['vendor/leaflet/leaflet.js', 'vendor/leaflet/leaflet.css', 'vendor/leaflet/LICENSE']);
+for (const name of ['campaign-pages.js','campaign-pages.css']) codeFiles.add(name);
 const mapCityFile = /^data\/map\/city-[a-f0-9]{20}\.json$/;
 const mapTownFile = /^data\/map\/town-[a-f0-9]{20}\.json$/;
 // Verified from the integrity-checked public npm 6.19.0 archive. Pin the bytes
@@ -74,10 +76,9 @@ export function hostingConfig(config) {
     ]}, {source: '**/*.mjs', headers: [
       {key: 'Content-Type', value: 'text/javascript; charset=utf-8'}
     ]}],
-    // Firebase CLI 14.17.0 pins each rewrite independently and updates duplicate
-    // services concurrently. One regex covers both /api and its descendants,
-    // avoiding conflicting replacements of the same Cloud Run service.
-    rewrites: [{regex: '^/api(/.*)?$', run: {
+    // Keep every dynamic public/API path in ONE pinned rewrite: Firebase CLI
+    // replaces the same service concurrently if separate rewrites repeat it.
+    rewrites: [{regex: '^/(api(/.*)?|ingatlan/[^/]+/?|kereses/[^/]+/?|sitemap\\.xml|sitemaps/[^/]+\\.xml)$', run: {
       serviceId: config.serviceName, region: config.region, pinTag: true
     }}]
   }};
@@ -337,6 +338,13 @@ export async function prepareSite({config, source = join(projectRoot, 'dist'), o
     await cp(file.path, destination);
   }
   await writeFile(join(target, 'public/runtime-config.js'), 'globalThis.OTTHONRA_CONFIG = Object.freeze({mode: "api", environment: "test"});\n');
+  // The dev generator is deliberately unable to enable production indexing.
+  // Campaign copy and SEO metadata exist in the first HTML response, before JS.
+  for (const [name, html] of publicPages(await readFile(join(source, 'index.html'), 'utf8'), {environment:'test'})) {
+    const destination = join(target, 'public', name);
+    await mkdir(dirname(destination), {recursive:true});
+    await writeFile(destination, html);
+  }
   await writeFile(join(target, 'firebase.json'), JSON.stringify(hostingConfig(config), null, 2) + '\n');
   return {directory: target, url: `https://${config.siteId}.web.app`};
 }

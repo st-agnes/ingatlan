@@ -7,7 +7,7 @@ namespace Otthonra.Api;
 public sealed record PublicListingDetail(string Kind, string Key, string SourceKey, string Title,
     string OwnerFirstName, string OwnerAccountType, object Listing, object Prefill, object? ClonePrefill = null)
 {
-    public string Href => "#listing/" + Kind + "/" + SourceKey;
+    public string Href => PublicSeo.Path(Kind, SourceKey);
 }
 
 public static class PublicListings
@@ -22,26 +22,32 @@ public static class PublicListings
             // Privacy switches and deletion must take effect on the next read,
             // including when the browser revisits a previously shared URL.
             context.Response.Headers.CacheControl = "no-store";
-            if (!ValidKey(kind, key)) return Results.NotFound();
-            if (kind == "property")
-            {
-                var row = await (from property in db.Properties.AsNoTracking()
-                    join owner in db.Users.AsNoTracking() on property.OwnerId equals owner.Id
-                    where !property.Archived && property.PublicListingKey == key
-                    select new { Property = property, owner.FirstName, owner.AccountType })
-                    .SingleOrDefaultAsync(cancellationToken);
-                var listing = row is null ? null : Property(row.Property, row.AccountType, ownerGivenName: row.FirstName);
-                return listing is null ? Results.NotFound() : Results.Ok(listing);
-            }
-            var result = await (from search in db.SearchRequests.AsNoTracking()
-                join owner in db.Users.AsNoTracking() on search.OwnerId equals owner.Id
-                where !search.Archived && search.PublicListingKey == key
-                select new { Search = search, owner.FirstName, owner.AccountType })
-                .SingleOrDefaultAsync(cancellationToken);
-            var detail = result is null ? null : Search(result.Search, result.AccountType, ownerGivenName: result.FirstName);
+            var detail = await FindAsync(kind, key, db, cancellationToken);
             return detail is null ? Results.NotFound() : Results.Ok(detail);
         }).AllowAnonymous();
         return endpoints;
+    }
+
+    // Both the anonymous JSON endpoint and crawler-readable HTML must use this
+    // exact current projection. Never render an owned DTO or cache private fields.
+    public static async Task<PublicListingDetail?> FindAsync(string kind, string key, AppDb db, CancellationToken cancellationToken)
+    {
+        if (!ValidKey(kind, key)) return null;
+        if (kind == "property")
+        {
+            var row = await (from property in db.Properties.AsNoTracking()
+                join owner in db.Users.AsNoTracking() on property.OwnerId equals owner.Id
+                where !property.Archived && property.PublicListingKey == key
+                select new { Property = property, owner.FirstName, owner.AccountType })
+                .SingleOrDefaultAsync(cancellationToken);
+            return row is null ? null : Property(row.Property, row.AccountType, ownerGivenName: row.FirstName);
+        }
+        var result = await (from search in db.SearchRequests.AsNoTracking()
+            join owner in db.Users.AsNoTracking() on search.OwnerId equals owner.Id
+            where !search.Archived && search.PublicListingKey == key
+            select new { Search = search, owner.FirstName, owner.AccountType })
+            .SingleOrDefaultAsync(cancellationToken);
+        return result is null ? null : Search(result.Search, result.AccountType, ownerGivenName: result.FirstName);
     }
 
     public static bool ValidKey(string kind, string? key) => kind is "property" or "search"

@@ -15,11 +15,37 @@ const places=item=>Array.isArray(item.locations)?item.locations.map(value=>typeo
 
 export function listingHref(kind,key){
  if(!['property','search'].includes(kind)||typeof key!=='string'||!/^[a-z0-9-]{1,100}$/i.test(key))return '';
- return `#listing/${kind}/${encodeURIComponent(key)}`;
+ return `/${kind==='property'?'ingatlan':'kereses'}/${encodeURIComponent(key)}`;
 }
 export function parsePublicListingRoute(hash=''){
- const match=String(hash).match(/^#?listing\/(property|search)\/([a-z0-9-]{1,100})$/i);
- return match?{kind:match[1].toLowerCase(),key:match[2]}:null;
+ const value=String(hash),legacy=value.match(/^#?listing\/(property|search)\/([a-z0-9-]{1,100})$/i),path=value.match(/^\/(ingatlan|kereses)\/([a-z0-9-]{1,100})\/?$/i);
+ if(legacy)return {kind:legacy[1].toLowerCase(),key:legacy[2]};
+ return path?{kind:path[1].toLowerCase()==='ingatlan'?'property':'search',key:path[2]}:null;
+}
+// Keep the established in-app route identifiers without exposing fragments on
+// the new public URLs. Native hash navigation from a public path returns to the
+// application root, while the previous clean listing remains in browser history.
+export function createPublicRouteLocation(location,history,notify=()=>{}){
+ const campaign=path=>/^\/eladoknak\/?$/.test(path)?'seller':/^\/otthonkeresoknek\/?$/.test(path)?'buyer':null;
+ return {
+  get hash(){
+   if(location.hash)return location.hash;
+   const listing=parsePublicListingRoute(location.pathname||'');
+   if(listing)return `#listing/${listing.kind}/${listing.key}`;
+   const audience=campaign(location.pathname||'');return audience?`#campaign/${audience}`:'';
+  },
+  set hash(value){
+   const hash=value?(String(value).startsWith('#')?String(value):'#'+value):'';
+   if(typeof location.pathname==='string'&&location.pathname!=='/'){
+    history.pushState(null,'','/'+(location.search||'')+hash);notify();
+   }else location.hash=hash;
+  },
+  normalize(){
+   if(typeof location.pathname==='string'&&location.pathname!=='/'&&location.hash){
+    history.replaceState(history.state,'','/'+(location.search||'')+location.hash);
+   }
+  }
+ };
 }
 export function accountTypeIconMarkup(item){
  const agent=normalizeAccountType(item?.ownerAccountType)==='agent',label=agent?'Ingatlanközvetítő':'Magánszemély';
