@@ -80,7 +80,8 @@ public class PublicSeoTests
     {
         var home = Home(); var detail = PublicListings.Property(home, AccountTypes.Private, ownerGivenName: "Anna")!;
         var html = PublicSeo.Page(detail, Settings()); var text = WebUtility.HtmlDecode(html);
-        foreach (var fact in new[] { home.Title, home.Description, "Anna", "Debrecen", "48123456 Ft", "65 m²", "2,5", "Magasföldszint", "Jó" }) Assert.Contains(fact, text);
+        foreach (var fact in new[] { detail.Title, home.Description, "Anna", "Debrecen", "48123456 Ft", "65 m²", "2,5", "Magasföldszint", "Jó" }) Assert.Contains(fact, text);
+        Assert.DoesNotContain("<otthon>", detail.Title, StringComparison.Ordinal);
         Assert.Contains("<h1>", html); Assert.Contains("property=\"og:title\"", html);
         Assert.Contains("rel=\"canonical\" href=\"https://otthonra.example.com/ingatlan/", html);
         Assert.Contains("name=\"robots\" content=\"index, follow, max-image-preview:large\"", html);
@@ -110,16 +111,25 @@ public class PublicSeoTests
     public void HtmlAndJsonLdEscapeHostileTitlesAndDoNotEmitFakeRichResultTypes()
     {
         var home = Home(); home.Title = "Otthon </script><script>alert('x')</script> & fény";
-        var html = PublicSeo.Page(PublicListings.Property(home, AccountTypes.Private)!, Settings());
+        var detail = PublicListings.Property(home, AccountTypes.Private)!;
+        var html = PublicSeo.Page(detail, Settings());
         Assert.DoesNotContain("<script>alert", html);
         Assert.Contains("&lt;", html); Assert.Contains("&amp;", html);
         var start = html.IndexOf("<script type=\"application/ld+json\">", StringComparison.Ordinal) + "<script type=\"application/ld+json\">".Length;
         var finish = html.IndexOf("</script>", start, StringComparison.Ordinal);
         var schema = JsonDocument.Parse(html[start..finish]).RootElement;
         Assert.Equal("WebPage", schema.GetProperty("@type").GetString());
-        Assert.Equal(home.Title, schema.GetProperty("name").GetString());
+        Assert.Equal(detail.Title, schema.GetProperty("name").GetString());
         Assert.Equal("ImageObject", schema.GetProperty("primaryImageOfPage").GetProperty("@type").GetString());
         Assert.False(schema.TryGetProperty("aggregateRating", out _));
+        // The anonymous projection cleans title markup first; the HTML renderer
+        // must independently contain it if handed an adversarial public record.
+        var hostileHtml = PublicSeo.Page(detail with { Title = home.Title }, Settings());
+        Assert.DoesNotContain("<script>alert", hostileHtml);
+        var hostileStart = hostileHtml.IndexOf("<script type=\"application/ld+json\">", StringComparison.Ordinal) + "<script type=\"application/ld+json\">".Length;
+        var hostileFinish = hostileHtml.IndexOf("</script>", hostileStart, StringComparison.Ordinal);
+        var hostileSchema = JsonDocument.Parse(hostileHtml[hostileStart..hostileFinish]).RootElement;
+        Assert.Equal(home.Title, hostileSchema.GetProperty("name").GetString());
     }
 
     [Fact]

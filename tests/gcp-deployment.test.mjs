@@ -413,6 +413,16 @@ test('staging cannot overwrite the source or escape the ignored deployment direc
   });
 });
 
+test('invalid initial HTML cannot destroy the previous staged release', async () => {
+  await fixture(async ({source, output}) => {
+    await mkdir(output);
+    await writeFile(join(output,'sentinel'),'previous-release');
+    await writeFile(join(source,'index.html'),'<html><head></head><body>Missing application mount</body></html>');
+    await assert.rejects(prepareSite({config,source,output}),/HTML template is incomplete/);
+    assert.equal(await readFile(join(output,'sentinel'),'utf8'),'previous-release');
+  });
+});
+
 test('a symlinked staging directory cannot expose or remove files outside deployment staging', async () => {
   await fixture(async ({source, output, workspace}) => {
     const protectedFolder = await mkdtemp(join(tmpdir(), 'otthonra-protected-'));

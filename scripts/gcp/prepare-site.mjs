@@ -2,7 +2,6 @@ import {cp, lstat, mkdir, readFile, readdir, rm, writeFile} from 'node:fs/promis
 import {dirname, extname, join, resolve} from 'node:path';
 import {createHash} from 'node:crypto';
 import {fileURLToPath, pathToFileURL} from 'node:url';
-import {publicPages} from '../public-pages.mjs';
 
 const projectRoot = fileURLToPath(new URL('../../', import.meta.url));
 const expected = {
@@ -329,6 +328,10 @@ export async function prepareSite({config, source = join(projectRoot, 'dist'), o
     }
   }
   await validateMapLabels(source, filesByKey, mapIndex);
+  // Config-only consumers do not need the HTML generator or frontend modules.
+  // Validate generated pages before replacing an existing staging directory.
+  const {publicPages} = await import('../public-pages.mjs');
+  const pages = publicPages(await readFile(join(source, 'index.html'), 'utf8'), {environment:'test'});
   // Validate the entire tree first, then replace only this ignored staging directory.
   await rm(target, {recursive: true, force: true});
   await mkdir(join(target, 'public'), {recursive: true});
@@ -340,7 +343,7 @@ export async function prepareSite({config, source = join(projectRoot, 'dist'), o
   await writeFile(join(target, 'public/runtime-config.js'), 'globalThis.OTTHONRA_CONFIG = Object.freeze({mode: "api", environment: "test"});\n');
   // The dev generator is deliberately unable to enable production indexing.
   // Campaign copy and SEO metadata exist in the first HTML response, before JS.
-  for (const [name, html] of publicPages(await readFile(join(source, 'index.html'), 'utf8'), {environment:'test'})) {
+  for (const [name, html] of pages) {
     const destination = join(target, 'public', name);
     await mkdir(dirname(destination), {recursive:true});
     await writeFile(destination, html);

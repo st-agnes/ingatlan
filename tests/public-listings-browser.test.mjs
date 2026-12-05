@@ -191,7 +191,7 @@ async function verifySignedIn(browser,viewport){
  const interact=locator=>viewport.touch?locator.tap():locator.click(),publicPage=async(kind,sourceKey)=>{await page.goto(`${origin}/#listing/${kind}/${sourceKey}`,{waitUntil:'domcontentloaded'});await page.locator('.public-listing-context').waitFor();};
  try{
   await page.goto(`${origin}/#discover`,{waitUntil:'domcontentloaded'});await page.locator('#candidate').waitFor();
-  const discoveryTitle=page.locator('#candidate .listing-title-link');assert.equal(await discoveryTitle.getAttribute('href'),`#listing/property/${propertyKey}`);
+  const discoveryTitle=page.locator('#candidate .listing-title-link');assert.equal(await discoveryTitle.getAttribute('href'),`/ingatlan/${propertyKey}`);
   assert.match(await discoveryTitle.evaluate(element=>getComputedStyle(element).textDecorationLine),/underline/,'The title has a permanent link affordance before the first tap');
   assert.equal((await page.locator('.decision-labels').innerText()).replace(/\s+/g,' ').trim(),'Nem az igazi Vegyük fel a kapcsolatot!');
   assert.equal(await page.locator('.card-actions [data-action="like"] [data-icon="contact"] [data-part="phone"]').count(),1);assert.equal(await page.locator('.card-actions [data-action="like"] [data-icon="contact"] [data-part="message"]').count(),1);
