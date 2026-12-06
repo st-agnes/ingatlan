@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {readFile,mkdir,mkdtemp,writeFile,rm,access} from 'node:fs/promises';
+import {readFile,mkdir,mkdtemp,writeFile,rm,access,readdir} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
 import {createRequire} from 'node:module';
 import {join} from 'node:path';
@@ -63,14 +63,59 @@ test('four static browser shards retain every existing suite once and leave actu
  const files=Object.values(BROWSER_GROUPS).flat();
  assert.equal(new Set(files).size,files.length);assert.deepEqual(files.toSorted(),browserFiles.toSorted());
  for(const file of files)await access(new URL(file,root));
- const main=runText(jobs['build-and-test']);
+ const main=runText(jobs['build-and-test']),hosted=runText(jobs['onboarding-integration']);
  for(const file of files)assert.ok(!main.includes(`node ${file} `),file+' must not be repeated in a database matrix');
  for(const file of ['tests/hosted-browser.test.mjs','tests/feedback-scenario-browser.test.mjs']){
-  assert.match(main,new RegExp('node '+file.replaceAll('.','\\.')+' http://127\\.0\\.0\\.1:3000'));
+  assert.match(hosted,new RegExp('node '+file.replaceAll('.','\\.')+' http://127\\.0\\.0\\.1:3000'));
+  assert.ok(!main.includes(file),'The native schema and ranking job must not own '+file);
   assert.ok(!files.includes(file));
  }
  assert.deepEqual(jobs['build-and-test'].strategy.matrix.mysql,['8.4']);
  assert.equal(jobs['build-and-test'].name,'Build and test (MySQL ${{ matrix.mysql }})');
+});
+
+test('real UI flows run once in the scoped integration job with their current API and prepared feedback fixtures',()=>{
+ const job=jobs['onboarding-integration'],steps=job.steps;
+ assert.equal(job.name,'Hosted UI and onboarding API integration');
+ assert.equal(job.env.ASPNETCORE_ENVIRONMENT,'Production');assert.equal(job.env.Deployment__Environment,'test');
+ assert.equal(String(job.env.Database__SeedDemo),'false');assert.equal(String(job.env.Database__SeedTestFixtures),'false');
+ assert.equal(String(job.env.Credits__EnableDemoTopup),'true');
+ const browserJobs=Object.entries(jobs).filter(([,value])=>value.steps?.some(step=>step.uses==='./.github/actions/ci-node'&&String(step.with?.browser)==='true')).map(([id])=>id).sort();
+ assert.deepEqual(browserJobs,['browser-tests','onboarding-integration']);
+ const hostedFiles=['tests/hosted-browser.test.mjs','tests/feedback-scenario-browser.test.mjs'];
+ for(const file of hostedFiles){
+  const executions=Object.entries(jobs).flatMap(([id,value])=>(value.steps||[]).flatMap(step=>(step.run||'').split('\n').filter(line=>line.trim()===`node ${file} http://127.0.0.1:3000`).map(()=>id)));
+  assert.deepEqual(executions,['onboarding-integration'],file+' must keep exactly one real API browser execution');
+ }
+ const index=file=>steps.findIndex(step=>step.run?.includes(`node ${file} `));
+ const hostedIndex=index(hostedFiles[0]),feedbackIndex=index(hostedFiles[1]);
+ const legacyIndex=steps.findIndex(step=>step.run?.includes('backend/activity-notifications-store.py')&&step.run.includes('--prepare-upgrade'));
+ assert.ok(legacyIndex>=0&&legacyIndex<hostedIndex&&hostedIndex<feedbackIndex,'Finish existing API/store/upgrade proofs before hosted UI and fixture reset');
+ assert.match(steps[legacyIndex].run,/node scripts\/dev\.mjs --restart\s+node backend\/activity-notifications-smoke\.mjs http:\/\/127\.0\.0\.1:3000 --verify\s+python3 backend\/activity-notifications-store\.py/);
+ assert.equal(steps[hostedIndex].run.trim(),'node tests/hosted-browser.test.mjs http://127.0.0.1:3000','The ready API from the final activity restart must be reused without another startup');
+ assert.doesNotMatch(steps[hostedIndex].run,/SeedTestFixtures=true|K_REVISION=/,'Hosted registration must retain the ordinary unseeded test environment');
+ assert.match(steps[feedbackIndex].run,/node scripts\/dev\.mjs --stop\s+Database__SeedTestFixtures=true K_REVISION=ci-ui-fixtures node scripts\/dev\.mjs --background\s+node tests\/feedback-scenario-browser\.test\.mjs/);
+ const screenshots=steps.find(step=>step.uses==='actions/upload-artifact@v4');
+ assert.equal(screenshots.if,'failure()');
+ for(const prefix of ['onboarding','hosted','feedback-scenario'])assert.ok(screenshots.with.path.includes(`/screenshots/${prefix}-*.png`),prefix);
+ const cleanup=steps.find(step=>step.name==='Stop onboarding integration supervisor');assert.equal(cleanup.if,'always()');
+ // Moving the two hosted suites must not add API startups to the former
+ // combined budget: 4 onboarding + 30 native starts/restarts before the split.
+ const apiStarts=id=>runText(jobs[id]).split('\n').filter(line=>!line.trim().startsWith('#')&&/\bnode scripts\/dev\.mjs --(?:background|restart)\b/.test(line)).length;
+ assert.equal(apiStarts('onboarding-integration'),5);assert.equal(apiStarts('build-and-test'),29);
+ assert.equal(apiStarts('onboarding-integration')+apiStarts('build-and-test'),34,'The scoped UI job must not increase total API startups');
+});
+
+test('offline Node contracts run exactly once under static checks, without an API build dependency',()=>{
+ const commands=runText(jobs['static-checks']).split('\n').map(line=>line.trim()).filter(line=>/^node tests\/[^\s]+\.mjs(?:\s|$)/.test(line));
+ assert.ok(commands.includes('node tests/onboarding.test.mjs'));assert.ok(commands.includes('node tests/gcp-deployment.test.mjs'));
+ assert.equal(new Set(commands).size,commands.length,'The static suite must not repeat its own offline contracts');
+ for(const command of commands){
+  const owners=Object.entries(jobs).flatMap(([id,job])=>runText(job).split('\n').filter(line=>line.trim()===command).map(()=>id));
+  assert.deepEqual(owners,['static-checks'],command+' must not be repeated inside a MySQL job');
+ }
+ assert.match(runText(jobs['onboarding-integration']),/dotnet build backend\/Otthonra.Api\/Otthonra.Api.csproj --no-restore/);
+ assert.doesNotMatch(runText(jobs['onboarding-integration']),/node tests\/(?:onboarding|gcp-deployment)\.test\.mjs/);
 });
 
 test('every database service has real credentials, health checks, ports and an isolated application environment',()=>{
@@ -109,6 +154,69 @@ test('backend matrices retain actual authentication, schema upgrades, matching, 
  for(const mode of ['--initial','--preserved','--reset','--production'])assert.ok(main.includes('startup-seed-smoke.mjs http://127.0.0.1:3000 '+mode),mode);
  assert.ok(main.includes('K_REVISION=ci-fixtures-a')&&main.includes('K_REVISION=ci-fixtures-b'));
  assert.ok(main.indexOf('backend/fixtures/previous-schema.sql')<main.indexOf('backend/upgrade-smoke.mjs'));
+ for(const file of ['tests/development-smoke.mjs','backend/neighborhood-smoke.mjs','backend/matching-smoke.mjs',
+  'backend/seller-feedback-smoke.mjs','backend/upgrade-smoke.mjs','backend/attributes-smoke.mjs','backend/areas-smoke.mjs',
+  'backend/seller-form-smoke.mjs','backend/broker-smoke.mjs','backend/interaction-smoke.mjs',
+  'backend/landing-refund-smoke.mjs','backend/landing-selection-smoke.mjs','backend/deployment-init-smoke.mjs']){
+  const owners=Object.entries(jobs).filter(([,value])=>runText(value).includes(`node ${file}`)).map(([id])=>id);
+  assert.deepEqual(owners,['build-and-test'],file+' must retain one native backend owner, including all of its existing modes/restarts');
+ }
+});
+
+test('API unit and real database facts use complementary filters on the existing build without leaking database configuration',async()=>{
+ const steps=jobs['build-and-test'].steps;
+ const unit=steps.find(step=>step.name==='Run API unit tests without database configuration');
+ const database=steps.find(step=>step.name==='Run database-dependent .NET tests on MySQL');
+ const proof=steps.find(step=>step.name==='Verify disjoint API unit and database test results');
+ assert.ok(unit&&database&&proof);
+ const unitCommand='env -u ConnectionStrings__MySql -u OTTHONRA_TEST_MYSQL_CACHING_SHA2 -u OTTHONRA_TEST_MYSQL_USER -u OTTHONRA_TEST_MYSQL_PASSWORD dotnet test backend/Otthonra.Tests/Otthonra.Tests.csproj --configuration Release --no-build --filter "Layer!=Database" --logger "trx;LogFileName=api-unit-tests.trx"';
+ assert.equal(unit.run.trim(),unitCommand);
+ assert.match(database.run,/dotnet test backend\/Otthonra.Tests\/Otthonra.Tests.csproj --configuration Release --no-build --filter "Layer=Database" --logger "trx;LogFileName=database-tests.trx"/);
+ assert.match(database.run,/The database tests must be enabled rather than skipped/);
+ assert.ok(steps.indexOf(unit)<steps.indexOf(database)&&steps.indexOf(database)<steps.indexOf(proof));
+ assert.equal((runText(jobs['build-and-test']).match(/\bdotnet test backend\/Otthonra.Tests\/Otthonra.Tests.csproj/g)||[]).length,2,'Each case belongs to one of two complementary executions without another build');
+ const facts=[];
+ for(const entry of await readdir(new URL('backend/Otthonra.Tests/',root),{withFileTypes:true})){
+  if(!entry.isFile()||!entry.name.endsWith('.cs'))continue;
+  const source=await readFile(new URL('backend/Otthonra.Tests/'+entry.name,root),'utf8');
+  for(const match of source.matchAll(/\[MySqlCachingSha2Fact\]([\s\S]*?)public async Task (\w+)\(/g)){
+   assert.match(match[1],/\[Trait\("Layer", "Database"\)\]/,entry.name+' must classify every real MySQL fact');
+   facts.push(match[2]);
+  }
+ }
+ assert.deepEqual(facts.sort(),[
+  'FreshCachingSha2AuthenticationOverLoopbackTcpRequiresPublicKeyRetrieval',
+  'MySqlCanonicalPrimaryKeysKeepKomloAndKomloDistinct',
+  'StaleEditorsRestoreTheirExplicitLocationListsWithoutResurrectingOtherEditorsLinks'
+ ]);
+});
+
+test('the actual TRX partition proof rejects lost, repeated, skipped or cross-layer cases',async()=>{
+ const script=jobs['build-and-test'].steps.find(step=>step.name==='Verify disjoint API unit and database test results').run.match(/python3 - <<'PY'\n([\s\S]*?)\nPY/)[1];
+ const directory=await mkdtemp(join(tmpdir(),'otthonra-ci-dotnet-partition-'));
+ const path=join(directory,'backend/Otthonra.Tests/TestResults');await mkdir(path,{recursive:true});
+ const database=[
+  'Otthonra.Tests.LocationRelationshipConcurrencyTests.StaleEditorsRestoreTheirExplicitLocationListsWithoutResurrectingOtherEditorsLinks',
+  'Otthonra.Tests.CloudSqlProxyAuthenticationTests.FreshCachingSha2AuthenticationOverLoopbackTcpRequiresPublicKeyRetrieval',
+  'Otthonra.Tests.MatchingGeographyTests.MySqlCanonicalPrimaryKeysKeepKomloAndKomloDistinct'
+ ];
+ const unit=Array.from({length:5},(_,i)=>'Otthonra.Tests.MatchingGeographyTests.PureGeography'+i);
+ unit.push('Otthonra.Tests.ExampleTests.ApiBehavior');
+ const xml=(names,outcome='Passed')=>`<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010"><TestDefinitions>${names.map((name,i)=>`<UnitTest id="${i}"><TestMethod className="${name.slice(0,name.lastIndexOf('.'))}" name="${name.slice(name.lastIndexOf('.')+1)}"/></UnitTest>`).join('')}</TestDefinitions><Results>${names.map((_,i)=>`<UnitTestResult testId="${i}" outcome="${i===0?outcome:'Passed'}"/>`).join('')}</Results></TestRun>`;
+ const execute=()=>execFileSync('python3',['-c',script],{cwd:directory,encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:5000});
+ try{
+  await writeFile(join(path,'api-unit-tests.trx'),xml(unit));await writeFile(join(path,'database-tests.trx'),xml(database));
+  assert.match(execute(),/API unit cases: 6; database facts: 3; no overlap or skipped cases/);
+  for(const rows of [database.slice(1),[...database,database[0]]]){
+   await writeFile(join(path,'database-tests.trx'),xml(rows));assert.throws(execute);
+  }
+  await writeFile(join(path,'database-tests.trx'),xml(database,'NotExecuted'));assert.throws(execute);
+  await writeFile(join(path,'database-tests.trx'),xml(database));
+  for(const rows of [[...unit,database[0]],unit.slice(1),[]]){
+   await writeFile(join(path,'api-unit-tests.trx'),xml(rows));assert.throws(execute);
+  }
+  await writeFile(join(path,'api-unit-tests.trx'),xml(unit,'NotExecuted'));assert.throws(execute);
+ }finally{await rm(directory,{recursive:true,force:true});}
 });
 
 test('dependency caches never cache build output and receipts overwrite only their explicit safe proof file',async()=>{

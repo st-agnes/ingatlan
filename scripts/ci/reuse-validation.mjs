@@ -20,13 +20,13 @@ export const REQUIRED_JOB_NAMES = Object.freeze([
   'Static checks','Container packaging',
   ...BROWSER_GROUP_IDS.map(group=>`Browser regression (${group})`),
   'Guided forms and discovery controls',
-  'Postal street MySQL integration','Anonymous onboarding browser and MySQL integration',
+  'Postal street MySQL integration','Hosted UI and onboarding API integration',
   'Build and test (MySQL 8.4)','Test data importer (MySQL 8.4)'
 ]);
 export const FULL_SELECTION = Object.freeze({mode:'full',jobs:Object.freeze([...CI_JOB_IDS]),browserGroups:Object.freeze([...BROWSER_GROUP_IDS])});
 const JOB_NAMES = Object.freeze({'static-checks':'Static checks','container-package':'Container packaging',
   [GUIDED_JOB]:'Guided forms and discovery controls','postal-street-integration':'Postal street MySQL integration',
-  'onboarding-integration':'Anonymous onboarding browser and MySQL integration',
+  'onboarding-integration':'Hosted UI and onboarding API integration',
   'build-and-test':'Build and test (MySQL 8.4)','seed-importer':'Test data importer (MySQL 8.4)'});
 const HASH = /^[a-f0-9]{40}$/;
 const MAX_ARCHIVE_BYTES = 64*1024;

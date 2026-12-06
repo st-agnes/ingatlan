@@ -15,6 +15,7 @@ public sealed class MySqlCachingSha2FactAttribute : FactAttribute
 public class CloudSqlProxyAuthenticationTests
 {
     [MySqlCachingSha2Fact]
+    [Trait("Layer", "Database")]
     public async Task FreshCachingSha2AuthenticationOverLoopbackTcpRequiresPublicKeyRetrieval()
     {
         // The controlled Cloud SQL Auth Proxy presents a local TCP endpoint.

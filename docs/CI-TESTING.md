@@ -14,13 +14,25 @@ A pontos, verziókezelt függőségi szabályok a `scripts/ci/select-tests.mjs` 
 | Térkép stílusa | Statikus ellenőrzések és az érintett térképes / onboarding böngészőcsoportok |
 | `location-map.js` | Statikus ellenőrzések és mind a négy böngészőcsoport: a modul a demo térbeli illesztésében is szerepel |
 | Általános stíluslap | Statikus ellenőrzések és a négy böngészőcsoport; nincs adatbázis-migrációs futás |
-| Közös alkalmazásvezérlő | Böngészőcsoportok és a valódi API-val futó, kapcsolódó integrációk |
+| Kampányoldalak szövege és stílusa (`campaign-pages.js`, `campaign-pages.css`) | Statikus, előállított HTML-/Hosting- és onboarding böngészős ellenőrzések; nincs MySQL |
+| Közös alkalmazásvezérlő (`app.js`) | Statikus ellenőrzések és a négy böngészőcsoport; nincs API-/MySQL-integráció |
+| Böngészős API-kliens (`api.js`), modell-, piszkozat-, illesztési és egyéb közös felületi segédek | Statikus ellenőrzések és a négy böngészőcsoport; nincs API-/MySQL-integráció |
+| Besorolt, generált böngészős JavaScript-adatmodulok | Statikus kanonikusadat-/generátor-/paritásellenőrzések és a négy böngészőcsoport; nincs MySQL |
+| Érdeklődési gombok és illusztrációk (`interest.js`, `attribute-card-art.js`) | Statikus ellenőrzések és az érintett böngészőcsoportok; nincs API-/MySQL-integráció |
 | Ismert böngészős vagy .NET-teszt módosítása | Az adott tesztet futtató csoport és a használt tesztsegédek összes fogyasztója |
-| Backend, közös adat-/API-szerződés, generátor, konfiguráció, CI vagy ismeretlen új fájl | Teljes tesztkészlet MySQL 8.4-en |
+| Backend, szerver által használt kanonikus JSON/GZ, generátor, szerveroldali API-szerződés, Hosting-konfiguráció (`runtime-config.js`, `index.html`), CI vagy ismeretlen új fájl | Teljes tesztkészlet MySQL 8.4-en |
 
-Vegyes változtatásnál a szükséges csoportok uniója fut. Egy korábban nem besorolt fájl teljes ellenőrzést kér, ezért új függőséget nem lehet véletlenül teszt nélkül bevezetni. A meglévő tesztesetek megmaradnak.
+Vegyes változtatásnál a szükséges csoportok uniója fut. Egy korábban nem besorolt fájl továbbra is teljes ellenőrzést kér, ezért új függőséget nem lehet véletlenül teszt nélkül bevezetni. A meglévő tesztesetek megmaradnak.
 
-Az egyszerűbb felületi változtatásoknál nem indul feleslegesen Docker API-build, MySQL-szolgáltatás, sémafrissítés vagy a hitelesítési korlátokra váró opcionális adatimportáló. A közös alkalmazáskód módosítása szélesebb tesztelést indokol, mint egy különálló stíluslapé.
+Új fájl vagy átnevezés esetén ugyanabban a PR-ben felül kell vizsgálni és rögzíteni a tesztbesorolást is. Az elkülönített felületi fájl megkapja az összes érintett csoportját; a közös backend-, adat- vagy konfigurációs fájl kifejezetten teljes ellenőrzést tarthat meg. A fájlkiterjesztés önmagában nem alap a tesztek kihagyására.
+
+A statikus készletellenőrzés az aktív felületi és tesztfájlok között jelzi a hiányzó besorolást. A workflow tesztjeinek ellenőrzése külön figyel arra, hogy egy hiányzó bejegyzést ne lehessen a „teljes tesztelés mindent tartalmaz” tartalékszabállyal elfedni. A CI szabályainak változtatása — beleértve ezt az átszervezést — teljes tesztfutást igényel.
+
+A besorolt felületi változtatások statikus ellenőrzéseket és az összes érintett böngészős esetet kapják. Az `app.js` önálló módosítása sem indít API-buildet, MySQL-szolgáltatást vagy integrációs tesztet. Ugyanez vonatkozik a besorolt, közös böngészős modulokra: a modellre, piszkozatkezelésre, illesztésre, fiók-/attribútumkezelésre, telefonszám-, név- és elérhetőség-segédekre, valamint a generált böngészős JavaScript-adatmodulokra.
+
+A `dist/api.js` a böngészőben futó API-kliensadapter: HTTP-kéréseket és válaszokat kezel. A C# API-szerver nem olvassa ezt a fájlt vagy a fenti böngészős modulokat. A szerver kódjának, adatszerződéseinek vagy általa használt kanonikus adatainak változtatása továbbra is elindítja a megfelelő valódi API-/adattárolási integrációkat, illetve a teljes tesztkészletet.
+
+A statikus kanonikusadat-, generátor- és paritásellenőrzések minden érintett felületi futásban megmaradnak. Ha például egy attribútum-normalizálás módosítja az előállítandó tesztadatokat, az `export-demo-data.mjs --check` hibát jelez a kanonikus backend JSON újragenerálásáig. A JSON módosítása már teljes ellenőrzést választ. A szerver által használt JSON/GZ, a generátorok és a Hosting indítási konfigurációi szintén teljes tesztelést tartanak meg.
 
 ## A változtatási lista megbízhatósága
 
@@ -39,9 +51,21 @@ A statikus ellenőrzések és a Docker/proxy csomagolás külön feladatok. A de
 - `workspace`: profilok, döntések, párosítások, visszajelzések és üzenetek;
 - `onboarding`: landing, publikus adatlapok, piszkozatok, értesítések és tab-visszatérés.
 
-A teljes térképes teszt így a többi helyszínes teszttel párhuzamosan fut. A valódi frontend–API kapcsolatot ellenőrző hosted tesztek és minden séma-, hitelesítési, kredit-, versenyhelyzet- és adatmegőrzési ellenőrzés továbbra is szerepel a MySQL 8.4-es integrációban. Az opcionális API-importáló saját ideiglenes adatbázist kap; a tényleges hitelesítési várakozásait nem rövidítjük.
+A teljes térképes teszt így a többi helyszínes teszttel párhuzamosan fut. A valódi felület–API integráció külön, az `onboarding-integration` feladatban marad: a meglévő API-/adatmegőrzési ellenőrzések után a `tests/hosted-browser.test.mjs` valódi regisztrációt, bejelentkezést, mentést, aktiválást és újratöltés utáni adatmegőrzést ellenőriz, majd a `tests/feedback-scenario-browser.test.mjs` a valódi visszajelzési folyamatot járja végig. Ehhez külön ideiglenes MySQL 8.4-adatbázis tartozik. Ezt a feladatot a kapcsolódó backend-/adatszerződés-változás, a teljes és a megfelelő kézi futtatás választja ki; az `app.js` önálló változása nem.
+
+Ezek a böngészős esetek a nagy `build-and-test` feladatból kerültek át, és továbbra is pontosan egyszer futnak. A séma-, hitelesítési, kredit-, versenyhelyzet-, illesztési és tesztadat-életciklus-ellenőrzések megmaradnak a backend integrációs csoportjaiban. Az opcionális API-importáló saját ideiglenes adatbázist kap; a tényleges hitelesítési várakozásait nem rövidítjük.
+
+Az átszervezés meglévő eseteket helyez át, ismételt tesztfutásokat nem ad hozzá. A futásidő megőrzését vagy javulását tényleges, befejezett Actions-futásokon kell ellenőrizni: a teljes CI idejét és az áthelyezett csoportok idejét is össze kell vetni a korábbi teljes futással. A statikus terv és a helyi tesztek sikere önmagában nem igazol rövidebb teljes CI-időt.
 
 Az utcaindex külön teljesítménymérése az index, a hozzá tartozó build/generátor, adatforrás és mérőprogram változtatásainál fut. Egy másik backend-funkció vagy egy adatbázisteszt módosítása önmagában nem indítja el ezt a katalógusbetöltési mérést.
+
+## A .NET unit- és adatbázisos tesztréteg
+
+A `build-and-test` feladaton belül ugyanaz a már lefordított tesztassembly két, egymást kiegészítő szűrővel fut. A `Layer!=Database` a unitréteget választja ki, tényleges MySQL-kapcsolati és hitelesítési környezeti változók nélkül. Utána a `Layer=Database` az ideiglenes adatbázis beállításaival futtatja a valódi MySQL-t használó eseteket. Ez logikai rétegszétválasztás ugyanabban a CI-feladatban: nem hoz létre új futtatógépet vagy szolgáltatást, és nem fordítja újra az assemblyt.
+
+A valódi adatbázist használó `[Fact]` metódusok kötelező jelölése `[Trait("Layer", "Database")]`. Jelenleg három ilyen eset van, egy-egy a `LocationRelationshipConcurrencyTests`, `CloudSqlProxyAuthenticationTests` és `MatchingGeographyTests` osztályban. A `MatchingGeographyTests` öt tiszta számítási esete a unitrétegben marad. Új adatbázisos esetnél a jelölést és az ellenőrzött készletet együtt kell frissíteni.
+
+A TRX-eredmények ellenőrzése megköveteli a három adatbázisos eset sikerét, kihagyás nélkül, és azt, hogy egyetlen eset se szerepeljen mindkét szűrt futásban. A meglévő esetek így továbbra is egyszer futnak. A teljes CI futásidejére vonatkozó következtetést ennél a szétválasztásnál is a befejezett Actions-mérés alapján kell levonni.
 
 ## A Node-os felülettesztek futásideje
 

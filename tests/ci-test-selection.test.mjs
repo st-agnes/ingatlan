@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {access, readFile} from 'node:fs/promises';
+import {access, readFile, readdir} from 'node:fs/promises';
 import {posix} from 'node:path';
 import {BROWSER_GROUPS} from '../scripts/ci/browser-runner.mjs';
-import {CI_JOB_IDS, BROWSER_GROUP_IDS, MAX_CHANGED_PATHS, TEST_OWNERS, selectTests} from '../scripts/ci/select-tests.mjs';
+import {CI_JOB_IDS, BROWSER_GROUP_IDS, MAX_CHANGED_PATHS, TEST_OWNERS, SOURCE_OWNERS, FULL_VALIDATION_PATHS, classifyPath, selectTests} from '../scripts/ci/select-tests.mjs';
 
 const root = new URL('../', import.meta.url);
 const selected = (...paths) => selectTests({paths});
@@ -51,12 +51,32 @@ test('public listing presentation includes signed-in discovery consumers', () =>
   }
 });
 
-test('shared application shell retains actual hosted DOM and onboarding contracts', () => {
-  const plan = selected('dist/app.js');
+test('frontend controllers select frontend contracts and browsers without API or database jobs', () => {
+  for (const path of ['dist/app.js', 'dist/interest.js', 'dist/attribute-card-art.js']) {
+    const plan = selected(path);
+    assert.equal(plan.mode, 'selected');
+    assert.deepEqual(plan.jobs, ['static-checks', 'browser-tests'], path);
+    assert.deepEqual(plan.browserGroups, path === 'dist/interest.js' ? ['workspace', 'onboarding'] : [...BROWSER_GROUP_IDS]);
+  }
+});
+
+test('campaign presentation selects prerender, packaging and public-browser checks without SQL', () => {
+  for (const path of ['dist/campaign-pages.js', 'dist/campaign-pages.css']) {
+    const plan = selected(path);
+    assert.equal(plan.mode, 'selected');
+    assert.deepEqual(plan.jobs, ['static-checks', 'browser-tests']);
+    assert.deepEqual(plan.browserGroups, ['onboarding']);
+  }
+  for (const path of ['tests/campaign-pages.test.mjs', 'tests/public-pages.test.mjs', 'tests/onboarding.test.mjs', 'tests/gcp-deployment.test.mjs']) {
+    assert.deepEqual(selected(path).jobs, ['static-checks'], path);
+  }
+});
+
+test('the actual buyer campaign change set never selects API, schema, catalogue or importer jobs', () => {
+  const plan = selected('dist/app.js', 'dist/campaign-pages.js', 'dist/campaign-pages.css', 'tests/frontend.test.mjs', 'tests/public-listings-browser.test.mjs');
   assert.equal(plan.mode, 'selected');
-  assert.deepEqual(plan.jobs, ['static-checks', 'browser-tests', 'onboarding-integration', 'build-and-test']);
+  assert.deepEqual(plan.jobs, ['static-checks', 'browser-tests']);
   assert.deepEqual(plan.browserGroups, [...BROWSER_GROUP_IDS]);
-  assert.ok(!plan.jobs.includes('container-package') && !plan.jobs.includes('seed-importer'));
 });
 
 test('shared styles exercise all browser layouts without starting a database', () => {
@@ -76,10 +96,6 @@ test('documentation retains static policy checks and skips heavy groups', () => 
 
 test('shared contracts, backend, catalogues, generators and configuration fail closed', () => {
   for (const path of [
-    'dist/model.js', 'dist/api.js', 'dist/matching.js', 'dist/onboarding.js',
-    'dist/locations.js', 'dist/attributes.js', 'dist/accounts.js', 'dist/public-profile.js',
-    'dist/locations-data.js', 'dist/regions-data.js', 'dist/agglomerations-data.js',
-    'dist/neighborhoods-data.js', 'dist/neighborhood-demo-points.js', 'dist/street-demo-data.js',
     'dist/data/settlements.json', 'dist/data/map/index.json', 'dist/data/map/town-deleted.json',
     'backend/Otthonra.Api/Program.cs', 'backend/Otthonra.Tests/Otthonra.Tests.csproj',
     'backend/Otthonra.Api/Data/test-fixtures.json', 'backend/fixtures/matching-ranking-cases.json',
@@ -88,6 +104,22 @@ test('shared contracts, backend, catalogues, generators and configuration fail c
     'dist/runtime-config.js', 'dist/index.html', 'global.json', 'NuGet.Config',
     'docker-compose.yml', '.devcontainer/devcontainer.json', 'firebase.json'
   ]) fullCoverage(selected(path));
+});
+
+test('all reviewed browser implementations stay in their layer including the HTTP adapter and generated browser data', () => {
+  for (const path of [
+    'dist/model.js', 'dist/api.js', 'dist/matching.js', 'dist/onboarding.js',
+    'dist/locations.js', 'dist/attributes.js', 'dist/accounts.js', 'dist/public-profile.js',
+    'dist/contact-policy.js', 'dist/energy-rating.js', 'dist/feedback.js',
+    'dist/phone-number.js', 'dist/user-names.js',
+    'dist/locations-data.js', 'dist/regions-data.js', 'dist/agglomerations-data.js',
+    'dist/neighborhoods-data.js', 'dist/neighborhood-demo-points.js', 'dist/street-demo-data.js'
+  ]) {
+    const plan = selected(path);
+    assert.equal(plan.mode, 'selected', path);
+    assert.deepEqual(plan.jobs, ['static-checks', 'browser-tests'], path);
+    assert.deepEqual(plan.browserGroups, [...BROWSER_GROUP_IDS], path);
+  }
 });
 
 test('every CI workflow and policy change forces full validation', () => {
@@ -106,8 +138,9 @@ test('test-only changes select each actual owner, including dual-use offline sui
   assert.deepEqual(selected('tests/model.test.mjs').jobs, ['static-checks']);
   assert.deepEqual(selected('tests/street-search-browser.test.mjs').jobs, ['static-checks', 'browser-tests']);
   assert.deepEqual(selected('tests/street-search-browser.test.mjs').browserGroups, ['locations']);
-  assert.deepEqual(selected('tests/gcp-deployment.test.mjs').jobs, ['static-checks', 'onboarding-integration']);
-  assert.deepEqual(selected('tests/hosted-browser.test.mjs').jobs, ['build-and-test']);
+  assert.deepEqual(selected('tests/gcp-deployment.test.mjs').jobs, ['static-checks']);
+  assert.deepEqual(selected('tests/hosted-browser.test.mjs').jobs, ['onboarding-integration']);
+  assert.deepEqual(selected('tests/feedback-scenario-browser.test.mjs').jobs, ['onboarding-integration']);
   assert.deepEqual(selected('backend/seed-smoke.mjs').jobs, ['seed-importer']);
   assert.deepEqual(selected('backend/Otthonra.Tests/MatchingTests.cs').jobs, ['build-and-test']);
   assert.deepEqual(selected('backend/Otthonra.Tests/LegacyStreetCatalogReference.cs').jobs, ['build-and-test']);
@@ -119,7 +152,7 @@ test('shared test helpers retain all consumers including actual hosted browsers'
   for (const path of ['tests/editor-browser-helpers.mjs', 'tests/map-browser-network.mjs']) {
     const plan = selected(path);
     assert.equal(plan.mode, 'selected');
-    assert.deepEqual(plan.jobs, ['static-checks', 'browser-tests', 'build-and-test']);
+    assert.deepEqual(plan.jobs, ['static-checks', 'browser-tests', 'onboarding-integration']);
     assert.deepEqual(plan.browserGroups, [...BROWSER_GROUP_IDS]);
   }
   assert.deepEqual(selected('backend/smoke-address.mjs').jobs,
@@ -132,7 +165,7 @@ test('unions include both rename paths and preserve deleted-path dependencies', 
   // cannot inherit the narrower ownership of the previous name.
   fullCoverage(selected('dist/location-map.css', 'dist/new-map.css'));
   const plan = selected('tests/neighborhood-map-browser.test.mjs', 'tests/hosted-browser.test.mjs');
-  assert.deepEqual(plan.jobs, ['browser-tests', 'build-and-test']);
+  assert.deepEqual(plan.jobs, ['browser-tests', 'onboarding-integration']);
   assert.deepEqual(plan.browserGroups, ['map']);
   fullCoverage(selected('backend/Otthonra.Api/DeletedController.cs'));
 });
@@ -174,6 +207,30 @@ test('plans have deterministic bounded whitelists and independent mutable result
   assert.ok(!selected(...paths).jobs.includes('untrusted'));
 });
 
+test('active frontend and test files have reviewed ownership instead of silently taking full fallback', async () => {
+  const paths = [];
+  async function visit(directory) {
+    for (const entry of await readdir(new URL(directory+'/', root), {withFileTypes: true})) {
+      const path=directory+'/'+entry.name;
+      if (entry.isDirectory() && !['dist/assets','dist/data','dist/vendor'].includes(path) && !['bin','obj'].includes(entry.name)) await visit(path);
+      else if (entry.isFile() && /\.(?:js|mjs|css|html|py|cs)$/.test(entry.name)) paths.push(path);
+      assert.ok(paths.length <= MAX_CHANGED_PATHS, 'The reviewed source inventory must stay bounded');
+    }
+  }
+  for (const directory of ['dist', 'tests', 'backend/Otthonra.Tests']) await visit(directory);
+  const missing = paths.filter(path => classifyPath(path).kind === 'unknown');
+  assert.deepEqual(missing, [], 'New or renamed frontend/test files need an explicit CI classification in the same PR: '+missing.join(', '));
+  const declared = [...Object.keys(TEST_OWNERS), ...Object.keys(SOURCE_OWNERS), ...FULL_VALIDATION_PATHS];
+  assert.equal(new Set(declared).size, declared.length, 'A path must have exactly one reviewed owner');
+  for (const path of declared) await access(new URL(path, root));
+  for (const path of ['dist/unclassified-new-control.js', 'tests/unclassified-new-test.test.mjs']) {
+    assert.equal(classifyPath(path).kind, 'unknown', 'A new filename cannot inherit a narrower plan by extension');
+    const plan = selected(path);fullCoverage(plan);
+    assert.ok(plan.reason.includes(path), 'The CI plan must identify the missing classification');
+  }
+  assert.equal(classifyPath('dist/runtime-config.js').kind, 'full', 'Reviewed hosting configuration stays distinct from a missing classification');
+});
+
 test('browser inventory preserves every existing case exactly once and owns its exact group', async () => {
   assert.deepEqual(Object.keys(BROWSER_GROUPS).sort(), [...BROWSER_GROUP_IDS].sort());
   const files = Object.values(BROWSER_GROUPS).flat();
@@ -212,6 +269,12 @@ test('the actual workflow and transitive local test imports retain every job own
     visited.add(key);
     const source = await readFile(new URL(path, root), 'utf8');
     const plan = selected(path);
+    const classification = classifyPath(path);
+    assert.notEqual(classification.kind, 'unknown', `${path} needs explicit CI ownership; a full fallback must not hide an omission`);
+    if (classification.kind === 'full') {
+      assert.equal(path, 'tests/map-label-visibility.test.py', 'Only the explicitly full-run generator check may be a full-owned executed test');
+      assert.ok(workflow.includes("if: fromJSON(needs.plan.outputs.selection).mode == 'full'"), 'The map generator regression remains full-run only');
+    } else if (classification.kind !== 'policy') assert.equal(plan.mode, 'selected', path);
     assert.ok(plan.jobs.includes(job), `${path} must retain ${job}`);
     if (group) assert.ok(plan.browserGroups.includes(group), `${path} must retain ${group}`);
     for (const match of source.matchAll(/(?:from\s*|import\s*\()\s*['"](\.[^'"]+\.mjs)['"]/g)) {

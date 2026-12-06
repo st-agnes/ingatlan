@@ -53,6 +53,7 @@ public sealed class MatchingGeographyTests
     }
 
     [MySqlCachingSha2Fact]
+    [Trait("Layer", "Database")]
     public async Task MySqlCanonicalPrimaryKeysKeepKomloAndKomloDistinct()
     {
         // Exercise the actual MySQL identity collation on both CI engine
