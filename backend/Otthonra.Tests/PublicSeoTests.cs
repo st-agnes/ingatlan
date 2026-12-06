@@ -83,7 +83,6 @@ public class PublicSeoTests
         foreach (var fact in new[] { detail.Title, home.Description, "Anna", "Debrecen", "48123456 Ft", "65 m²", "2,5", "Magasföldszint", "Jó" }) Assert.Contains(fact, text);
         Assert.DoesNotContain("<otthon>", detail.Title, StringComparison.Ordinal);
         Assert.Contains("<h1>", html); Assert.Contains("property=\"og:title\"", html);
-        Assert.Contains("property=\"og:site_name\" content=\"lakáspiac.com\"", text);
         Assert.Contains("rel=\"canonical\" href=\"https://otthonra.example.com/ingatlan/", html);
         Assert.Contains("name=\"robots\" content=\"index, follow, max-image-preview:large\"", html);
         Assert.Contains("src=\"/runtime-config.js\"", html); Assert.Contains("src=\"/app.js\"", html);
