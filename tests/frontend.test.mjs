@@ -3044,6 +3044,36 @@ test('campaign pages start the correct anonymous wizard and preserve the campaig
  }
 });
 
+test('buyer campaign location search validates canonical choices and starts the second wizard step',async()=>{
+ const t=await setup({hosted:true,pathname:'/otthonkeresoknek/',search:'?utm_source=google&utm_campaign=buyer',mockMaps:true,captureTimers:true});
+ const form=t.document.getElementById('landing-search-form'),input=t.document.getElementById('landing-location-input');
+ assert.ok(form);assert.ok(t.document.getElementById('landing-open-map'));assert.equal(t.maps.length,0);assert.equal(t.landingCalls.length,0);
+ form.handlers.submit({preventDefault(){},currentTarget:form});await settle();
+ assert.equal(storedOnboarding(t),null);assert.match(t.document.getElementById('landing-location-error').textContent,/helyszín/iu);
+ await choosePublicLocation(t,'city:Debrecen');await choosePublicLocation(t,'city:Szeged');
+ input.value='kiválasztatlan helyszín';input.handlers.input();form.handlers.submit({preventDefault(){},currentTarget:form});await settle();
+ assert.equal(storedOnboarding(t),null);assert.match(t.document.getElementById('landing-location-error').textContent,/javasolt helyszínek/);
+ input.value='';input.handlers.input();form.handlers.submit({preventDefault(){},currentTarget:form});await settle();
+ assert.deepEqual(storedOnboarding(t).data.locationIds,['city:Debrecen','city:Szeged']);assert.equal(editorStep(t),1);
+ assert.equal(t.ctx.location.pathname,'/');assert.equal(t.ctx.location.search,'?utm_source=google&utm_campaign=buyer');
+ await t.ctx.history.back();await settle();
+ assert.equal(t.ctx.location.pathname,'/otthonkeresoknek/');assert.equal(t.document.getElementById('landing-location-input').value,'');
+ assert.equal(t.document.getElementById('landing-location-chips').innerHTML,'');
+});
+
+test('buyer campaign map preserves its places and unfinished query on browser Back and cleans stale callbacks',async()=>{
+ const t=await setup({hosted:true,pathname:'/otthonkeresoknek/',search:'?utm_campaign=buyer-map',mockMaps:true,captureTimers:true});
+ await choosePublicLocation(t,'city:Debrecen');await t.click({action:'landing-map'});await settle();
+ assert.equal(t.ctx.location.hash,'#map-search');assert.equal(t.ctx.location.search,'?utm_campaign=buyer-map');
+ const map=activeMap(t,'landing-location-map'),venkert=debrecenQuarter('Vénkert');assert.deepEqual(map.ids,['city:Debrecen']);
+ assert.equal(map.select(venkert.id),true);const input=t.document.getElementById('landing-location-input');input.value='még szerkesztett keresés';input.handlers.input();
+ await t.ctx.history.back();await settle();
+ assert.equal(t.ctx.location.pathname,'/otthonkeresoknek/');assert.equal(t.ctx.location.hash,'');assert.equal(t.ctx.location.search,'?utm_campaign=buyer-map');
+ assert.equal(t.document.getElementById('landing-location-input').value,'még szerkesztett keresés');assert.match(t.document.getElementById('landing-location-chips').innerHTML,/Vénkert/);
+ assert.equal(map.disposed,true);assert.equal(map.select('city:Szeged'),false);assert.equal(t.document.getElementById('landing-location-map'),null);
+ assert.equal(t.landingCalls.length,0,'The buyer search does not need the public teaser or coarse-region request');
+});
+
 test('seller campaign shares coarse county detection, saved selection and public search cards with the landing',async()=>{
  const t=await setup({hosted:true,pathname:'/eladoknak/',detectLandingRegion:async()=> 'HU321'});await settle();
  const select=t.document.getElementById('seller-campaign-region');assert.ok(select);assert.equal(select.value,'HU321');
