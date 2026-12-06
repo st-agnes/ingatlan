@@ -596,3 +596,8 @@ form label[for],.entity-wizard .location-search-controls>label{font-size:14px}
 .property-address-grid .address-visibility-choice{flex:0 0 auto;gap:5px;font-size:12px!important}
 #house-number-visibility[hidden]{display:none!important}
 @media(max-width:720px){.property-address-grid{grid-template-columns:minmax(0,1fr);column-gap:0}.property-address-grid .property-address-row{width:min(100%,230px)}}
+
+/* Keep the display name and its domain suffix together inside the brand flex row. */
+.brand-name{white-space:nowrap}.brand .brand-name .brand-dot{margin-left:0}
+.sidebar .brand{font-size:23px;padding-left:0;gap:7px}.sidebar .brand-mark,.sidebar .brand-mark svg{width:26px;height:29px}
+@media(max-width:720px){.landing-header .brand{font-size:clamp(18px,5vw,24px);gap:6px}.landing-header .brand-mark{display:none}}
