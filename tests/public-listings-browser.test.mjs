@@ -71,7 +71,7 @@ async function verify(browser,viewport){
  const interact=locator=>viewport.touch?locator.tap():locator.click();
  const detail=async(kind,sourceKey)=>{await page.goto(`${origin}/#listing/${kind}/${sourceKey}`,{waitUntil:'domcontentloaded'});await page.locator('#public-listing').waitFor();};
  try{
-  await page.goto(`${origin}/#landing`,{waitUntil:'domcontentloaded'});await page.locator('.landing-search-card').first().waitFor();
+  await page.goto(`${origin}/#landing`,{waitUntil:'domcontentloaded'});await page.waitForFunction(()=>document.querySelector('#landing-region')?.value==='HU321'&&document.querySelector('#landing-results')?.getAttribute('aria-busy')==='false');
   assert.equal(await page.locator('.landing-search-card').count(),16);assert.equal(await page.locator('.landing-property-card').count(),8);
   await mkdir('.local/browser-tests/screenshots',{recursive:true});await page.locator('.landing-search-card').first().scrollIntoViewIfNeeded();await page.screenshot({path:resolve('.local/browser-tests/screenshots',`public-listings-landing-${viewport.name}.png`)});
   const card=page.locator('.landing-property-card').first(),link=card.locator('h3 a.landing-title-link');
