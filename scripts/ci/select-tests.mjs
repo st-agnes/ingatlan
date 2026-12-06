@@ -1,5 +1,5 @@
 // This is an allowlist of reviewed dependency boundaries, not an extension-based
-// frontend/backend guess. New code files and shared contracts require full validation.
+// frontend/backend guess. Unclassified files and shared contracts require full validation.
 // The caller must supply BOTH paths for renames and all paths for deletions.
 export const CI_JOB_IDS = Object.freeze([
   'static-checks', 'container-package', 'browser-tests',
@@ -54,6 +54,7 @@ assign([
   'tests/street-index-performance.test.mjs', 'tests/street-search-browser.test.mjs',
   'tests/areas.test.mjs', 'tests/regions.test.mjs', 'tests/attributes.test.mjs',
   'tests/contact-policy.test.mjs', 'tests/public-listings.test.mjs',
+  'tests/campaign-pages.test.mjs', 'tests/public-pages.test.mjs',
   'tests/listing-navigation.test.mjs', 'tests/gcp-deployment.test.mjs',
   'tests/gcp-verification.test.mjs', 'tests/gcp-ci-validation.test.mjs',
   'tests/gcp-run-config.test.mjs', 'tests/gcp-initializer.test.mjs',
@@ -63,10 +64,10 @@ assign([
   'tests/neighborhood-runtime-data.test.py', 'tests/street-data.test.py'
 ], ['static-checks']);
 for (const [group, paths] of Object.entries(browserTests)) assign(paths, [], [group]);
-assign(['tests/onboarding.test.mjs', 'tests/gcp-deployment.test.mjs'], ['onboarding-integration']);
+assign(['tests/onboarding.test.mjs'], ['static-checks']);
+assign(['tests/hosted-browser.test.mjs', 'tests/feedback-scenario-browser.test.mjs'], ['onboarding-integration']);
 assign([
-  'tests/development-smoke.mjs', 'tests/hosted-browser.test.mjs',
-  'tests/feedback-scenario-browser.test.mjs', 'backend/fixtures/previous-schema.sql',
+  'tests/development-smoke.mjs', 'backend/fixtures/previous-schema.sql',
   'backend/smoke.mjs', 'backend/neighborhood-smoke.mjs', 'backend/matching-smoke.mjs',
   'backend/matching-store-smoke.py', 'backend/seller-feedback-smoke.mjs',
   'backend/seller-feedback-store.py', 'backend/upgrade-smoke.mjs',
@@ -76,7 +77,7 @@ assign([
   'backend/landing-refund-smoke.mjs', 'backend/refund-store-smoke.py',
   'backend/landing-selection-smoke.mjs', 'backend/deployment-smoke.mjs',
   'backend/deployment-init-smoke.mjs', 'backend/form-refinements-smoke.mjs',
-  'backend/public-listing-smoke.mjs', 'backend/public-budget-smoke.mjs'
+  'backend/public-listing-smoke.mjs', 'backend/public-budget-smoke.mjs', 'backend/public-seo-smoke.mjs'
 ], ['build-and-test']);
 assign([
   'backend/startup-seed-smoke.mjs', 'backend/startup-seed-store.py',
@@ -100,24 +101,24 @@ assign([
   'LocationRelationshipConcurrencyTests', 'LocationStorageSchemaTests', 'LocationTests',
   'MatchingGeographyTests', 'MatchingRankingTests', 'MatchingTests',
   'NeighborhoodMatchingTests', 'NeighborhoodRuntimeDataTests', 'NotificationVisitsTests',
-  'PaymentSignatureTests', 'PhoneRequirementTests', 'PrebuiltStreetCatalogParityTests',
+  'PasswordValidationTests', 'PaymentSignatureTests', 'PhoneRequirementTests', 'PrebuiltStreetCatalogParityTests',
   'PrebuiltStreetIndexFormatTests', 'PropertyAttributeTests', 'PropertyGeocodingTests',
   'PublicBudgetPublicTests', 'PublicBudgetTests', 'PublicLandingTests',
   'PublicListingConnectionsTests', 'PublicListingContextTests', 'PublicListingsTests',
-  'PublicProfileTests', 'RecommendationQueryTests', 'SchemaAndInputTests',
+  'PublicProfileTests', 'PublicSeoTests', 'PublicSitemapTests', 'RecommendationQueryTests', 'RequiredPropertyAttributesTests', 'SchemaAndInputTests',
   'SearchLocationIndexTests', 'SellerFeedbackPolicyTests', 'SellerFeedbackSchemaTests',
   'SellerFormTests', 'StreetCatalogTests', 'StreetMatchingTests',
-  'TestActivitySeedTests', 'TestDataSeedTests'
+  'TestActivitySeedTests', 'TestDataSeedTests', 'UserNameTests'
 ].map(name => `backend/Otthonra.Tests/${name}.cs`), ['build-and-test']);
 assign(['backend/smoke-address.mjs'], ['postal-street-integration', 'onboarding-integration', 'build-and-test']);
 assign(['backend/smoke-privacy.mjs'], ['static-checks', 'build-and-test']);
-assign(['tests/editor-browser-helpers.mjs', 'tests/map-browser-network.mjs'], ['static-checks', 'build-and-test'], BROWSER_GROUP_IDS);
+assign(['tests/editor-browser-helpers.mjs', 'tests/map-browser-network.mjs'], ['static-checks', 'onboarding-integration'], BROWSER_GROUP_IDS);
 
 // Export the inventory so its coverage can be checked against the real workflow
 // and browser runner. The planner itself never reads repository files or APIs.
 export const TEST_OWNERS = Object.freeze(tests);
 
-const sourceOwners = Object.freeze({
+export const SOURCE_OWNERS = Object.freeze({
   // This module also supplies demo matching geometry. Exercise every client
   // consumer plus the static matching/model contracts, without starting SQL.
   'dist/location-map.js': ownership(['static-checks'], BROWSER_GROUP_IDS),
@@ -130,12 +131,45 @@ const sourceOwners = Object.freeze({
   'dist/public-listings.js': ownership(['static-checks'], ['workspace', 'onboarding']),
   'dist/public-listings.css': ownership(['static-checks'], ['workspace', 'onboarding']),
   'dist/matching-presentation.js': ownership(['static-checks'], ['workspace', 'onboarding']),
-  'dist/interest.js': ownership(['static-checks', 'build-and-test'], ['workspace', 'onboarding']),
-  // The shared application shell also hosts real API authentication and forms.
-  'dist/app.js': ownership(['static-checks', 'onboarding-integration', 'build-and-test'], BROWSER_GROUP_IDS),
+  'dist/interest.js': ownership(['static-checks'], ['workspace', 'onboarding']),
+  // Frontend controls are verified against simulated API contracts. Real API,
+  // persistence and full-stack checks have their own backend/contract ownership.
+  'dist/app.js': ownership(['static-checks'], BROWSER_GROUP_IDS),
   'dist/style.css': ownership(['static-checks'], BROWSER_GROUP_IDS),
-  'dist/attribute-card-art.js': ownership(['static-checks', 'build-and-test'], BROWSER_GROUP_IDS)
+  'dist/attribute-card-art.js': ownership(['static-checks'], BROWSER_GROUP_IDS),
+  // Deployment prerendering and client campaign rendering share this pure
+  // presentation module. Static checks include actual Hosting fixture packaging.
+  'dist/campaign-pages.js': ownership(['static-checks'], ['onboarding']),
+  'dist/campaign-pages.css': ownership(['static-checks'], ['onboarding']),
+  // These are browser implementations, not server-consumed API/schema inputs.
+  // Static checks include client model/adapter contracts and generated-data
+  // parity; exercise all client consumers without starting a real API or SQL.
+  ...Object.fromEntries([
+    'dist/accounts.js', 'dist/agglomerations-data.js', 'dist/api.js',
+    'dist/attributes.js', 'dist/contact-policy.js', 'dist/energy-rating.js',
+    'dist/feedback.js', 'dist/locations-data.js', 'dist/locations.js',
+    'dist/matching.js', 'dist/model.js', 'dist/neighborhood-demo-points.js',
+    'dist/neighborhoods-data.js', 'dist/onboarding.js', 'dist/phone-number.js',
+    'dist/public-profile.js', 'dist/regions-data.js', 'dist/street-demo-data.js',
+    'dist/user-names.js'
+  ].map(path => [path, ownership(['static-checks'], BROWSER_GROUP_IDS)]))
 });
+
+// Explicit conservative ownership distinguishes reviewed full dependencies from
+// an accidentally omitted new UI/test file. Research tests remain full-only.
+export const FULL_VALIDATION_PATHS = Object.freeze([
+  'dist/index.html', 'dist/runtime-config.js',
+  'tests/map-label-visibility.test.py', 'tests/neighborhood-barriers.test.py',
+  'tests/neighborhood-country.test.py', 'tests/neighborhood-estimates.test.py',
+  'tests/neighborhood-national-fetch.test.py', 'tests/neighborhood-supplement.test.py',
+  'tests/neighborhoods-association.test.mjs', 'tests/neighborhoods-browser.test.mjs',
+  'tests/neighborhoods-country.test.mjs', 'tests/neighborhoods-fetch.test.mjs',
+  'tests/neighborhoods-manual-budapest.test.mjs', 'tests/neighborhoods-manual.test.mjs',
+  'tests/neighborhoods-national.test.mjs', 'tests/neighborhoods-nationwide-report.test.mjs',
+  'tests/neighborhoods-osm.test.mjs', 'tests/neighborhoods-report.test.mjs',
+  'tests/neighborhoods-search-areas.test.py', 'tests/neighborhoods-secondary.test.mjs',
+  'tests/neighborhoods-semantic.test.mjs', 'tests/neighborhoods.test.mjs'
+]);
 
 function result(mode, selection, reason) {
   return {mode, jobs: [...selection.jobs], browserGroups: [...selection.browserGroups], reason};
@@ -160,6 +194,15 @@ function documentationPath(path) {
     'dist/vendor/maplibre/LICENSE.txt'].includes(path)
     || /^docs\/.+\.(?:md|txt)$/.test(path);
 }
+export function classifyPath(path) {
+  if (!validPath(path)) return {kind: 'unknown'};
+  if (policyPath(path)) return {kind: 'policy'};
+  if (FULL_VALIDATION_PATHS.includes(path)) return {kind: 'full'};
+  const owner = (Object.hasOwn(TEST_OWNERS, path) ? TEST_OWNERS[path] : null)
+    ?? (Object.hasOwn(SOURCE_OWNERS, path) ? SOURCE_OWNERS[path] : null)
+    ?? (documentationPath(path) ? ownership(['static-checks']) : null);
+  return owner ? {kind: 'selected', owner} : {kind: 'unknown'};
+}
 function forcedReason(reason) {
   return typeof reason === 'string' && reason.trim() && reason.length <= 180
     && !/[\x00-\x1f\x7f]/.test(reason) ? reason.trim() : 'Full validation was explicitly requested.';
@@ -182,10 +225,10 @@ export function selectTests(options = {}) {
   if (changedPaths.some(policyPath)) return full('CI policy, workflow, or validation tooling changed.');
   const selectedJobs = new Set(), selectedGroups = new Set();
   for (const path of changedPaths) {
-    const owner = (Object.hasOwn(TEST_OWNERS, path) ? TEST_OWNERS[path] : null)
-      ?? (Object.hasOwn(sourceOwners, path) ? sourceOwners[path] : null)
-      ?? (documentationPath(path) ? ownership(['static-checks']) : null);
-    if (!owner) return full('A changed path has shared or unreviewed dependencies.');
+    const classification = classifyPath(path);
+    if (classification.kind === 'full') return full('Reviewed shared dependencies require full validation.');
+    if (classification.kind !== 'selected') return full(`A changed path has no reviewed CI classification: ${path.slice(0,100)}.`);
+    const {owner} = classification;
     for (const job of owner.jobs) selectedJobs.add(job);
     for (const group of owner.browserGroups) selectedGroups.add(group);
   }

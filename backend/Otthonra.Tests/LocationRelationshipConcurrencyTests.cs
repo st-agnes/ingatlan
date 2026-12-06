@@ -9,6 +9,7 @@ namespace Otthonra.Tests;
 public sealed class LocationRelationshipConcurrencyTests
 {
     [MySqlCachingSha2Fact]
+    [Trait("Layer", "Database")]
     public async Task StaleEditorsRestoreTheirExplicitLocationListsWithoutResurrectingOtherEditorsLinks()
     {
         var connectionString = Environment.GetEnvironmentVariable("ConnectionStrings__MySql");
