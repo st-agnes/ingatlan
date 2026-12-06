@@ -30,7 +30,7 @@ export function publicDocument(template, {title, description, path, content}, po
     `<title>${escape(title)}</title>`,
     `<meta name="description" content="${escape(description)}">`,
     `<meta name="robots" content="${policy.indexable ? 'index, follow' : 'noindex, nofollow'}">`,
-    `<meta property="og:type" content="website"><meta property="og:site_name" content="Otthonra"><meta property="og:locale" content="hu_HU">`,
+    `<meta property="og:type" content="website"><meta property="og:site_name" content="lakáspiac.com"><meta property="og:locale" content="hu_HU">`,
     `<meta property="og:title" content="${escape(title)}"><meta property="og:description" content="${escape(description)}">`,
     `<meta name="twitter:card" content="summary"><meta name="twitter:title" content="${escape(title)}"><meta name="twitter:description" content="${escape(description)}">`,
     ...(canonical ? [`<link rel="canonical" href="${escape(canonical)}"><meta property="og:url" content="${escape(canonical)}">`] : [])
@@ -47,9 +47,9 @@ export function publicPages(template, options = {}) {
   const policy = publicSitePolicy(options);
   const pages = new Map();
   pages.set('index.html', publicDocument(template, {
-    path: '/', title: 'Otthonra – Találj otthont, érd el a vevőidet',
-    description: 'Eladnád az ingatlanod vagy otthont keresel? Az Otthonra a pontos igények és a kölcsönös érdeklődés alapján kapcsol össze, kéretlen megkeresések nélkül.',
-    content: '<main class="campaign-page"><a class="campaign-brand" href="/">Otthonra</a><h1>Találj otthont, érd el a vevőidet!</h1><p>Ingatlanok és otthonkeresők egymásra találnak a pontos igények alapján.</p><section><h2>Ingatlant adnál el?</h2><p>Érd el a potenciális vevőidet, ismerd meg a piaci igényeket, és kérj valódi visszajelzést kéretlen telefonok nélkül.</p><a href="/eladoknak/">Megnézem, hogyan működik eladóként</a></section><section><h2>Otthont keresel?</h2><p>Tedd közzé a pontos igényeidet, maradj inkognitóban, és ne görgesd újra ugyanazokat a hirdetéseket.</p><a href="/otthonkeresoknek/">Megnézem, hogyan működik keresőként</a></section></main>'
+    path: '/', title: 'lakáspiac.com – Találj otthont, érd el a vevőidet',
+    description: 'Eladnád az ingatlanod vagy otthont keresel? A lakáspiac.com a pontos igények és a kölcsönös érdeklődés alapján kapcsol össze, kéretlen megkeresések nélkül.',
+    content: '<main class="campaign-page"><a class="campaign-brand" href="/">lakáspiac.com</a><h1>Találj otthont, érd el a vevőidet!</h1><p>Ingatlanok és otthonkeresők egymásra találnak a pontos igények alapján.</p><section><h2>Ingatlant adnál el?</h2><p>Érd el a potenciális vevőidet, ismerd meg a piaci igényeket, és kérj valódi visszajelzést kéretlen telefonok nélkül.</p><a href="/eladoknak/">Megnézem, hogyan működik eladóként</a></section><section><h2>Otthont keresel?</h2><p>Tedd közzé a pontos igényeidet, maradj inkognitóban, és ne görgesd újra ugyanazokat a hirdetéseket.</p><a href="/otthonkeresoknek/">Megnézem, hogyan működik keresőként</a></section></main>'
   }, policy));
   for (const audience of ['seller','buyer']) {
     const meta = campaignMetadata(audience);

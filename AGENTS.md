@@ -2,6 +2,8 @@
 
 This is Otthonra, a Hungarian real-estate matching application. The backend is .NET 8 with EF Core/Pomelo and MySQL 8. The browser frontend is buildless native JavaScript/CSS in `dist/`; no npm install or frontend compilation is needed.
 
+The user-facing brand is `lakáspiac.com`. Keep existing Otthonra namespaces, storage/history keys, API/configuration identifiers, test-account addresses and Cloud resource names; only display copy and public metadata use the new brand. The ordinary Hungarian word “otthonra” is not a brand reference.
+
 ## Prepare and run
 
 - The `.devcontainer/` configuration supplies the .NET SDK, Node.js 22, and MySQL, then runs the setup/start commands automatically.

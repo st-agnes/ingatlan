@@ -80,7 +80,7 @@ public static class PublicSeo
     {
         var property = detail.Kind == "property";
         var item = JsonSerializer.SerializeToElement(detail.Listing, WebJson);
-        var title = detail.Title + " | Otthonra";
+        var title = detail.Title + " | lakáspiac.com";
         var location = Places(item, property);
         var summary = property ? Number(item, "price", " Ft") : Range(item, "minPrice", "maxPrice", " Ft");
         var description = Short(string.Join(" · ", new[] { detail.Title, location, summary, Text(item, "description") }.Where(Present)), 180);
@@ -89,7 +89,7 @@ public static class PublicSeo
         var robots = settings.Indexable ? IncludedRobots : ExcludedRobots;
         var head = new StringBuilder();
         head.Append(Meta("description", description)).Append(Meta("robots", robots))
-            .Append(PropertyMeta("og:type", "website")).Append(PropertyMeta("og:site_name", "Otthonra"))
+            .Append(PropertyMeta("og:type", "website")).Append(PropertyMeta("og:site_name", "lakáspiac.com"))
             .Append(PropertyMeta("og:locale", "hu_HU")).Append(PropertyMeta("og:title", title))
             .Append(PropertyMeta("og:description", description)).Append(Meta("twitter:card", images.Length > 0 ? "summary_large_image" : "summary"))
             .Append(Meta("twitter:title", title)).Append(Meta("twitter:description", description));
@@ -102,7 +102,7 @@ public static class PublicSeo
         // The default JSON encoder escapes HTML delimiters, including a hostile
         // closing script tag. No entity, prefill, contact or private budget is serialized.
         head.Append("<script type=\"application/ld+json\">").Append(JsonSerializer.Serialize(schema, WebJson)).Append("</script>");
-        var body = new StringBuilder("<div class=\"landing public-listing-page\"><header class=\"landing-header public-listing-header\"><a class=\"brand\" href=\"/\">otthonra<span class=\"brand-dot\">.</span></a><nav aria-label=\"Navigáció\"><a class=\"btn btn-outline\" href=\"/\">Vissza a kezdőoldalra</a><a class=\"btn btn-dark\" href=\"/#login\">Bejelentkezés</a></nav></header><main id=\"public-listing\" class=\"public-listing-main\"><header class=\"public-listing-heading\">");
+        var body = new StringBuilder("<div class=\"landing public-listing-page\"><header class=\"landing-header public-listing-header\"><a class=\"brand\" href=\"/\"><span class=\"brand-name\">lakáspiac<span class=\"brand-dot\">.com</span></span></a><nav aria-label=\"Navigáció\"><a class=\"btn btn-outline\" href=\"/\">Vissza a kezdőoldalra</a><a class=\"btn btn-dark\" href=\"/#login\">Bejelentkezés</a></nav></header><main id=\"public-listing\" class=\"public-listing-main\"><header class=\"public-listing-heading\">");
         body.Append("<span class=\"public-listing-kind\">").Append(property ? "Eladó ingatlan" : "Keresési igény").Append("</span><h1>").Append(E(detail.Title)).Append("</h1>")
             .Append("<p class=\"public-listing-place\">").Append(E(location)).Append("</p>");
         var address = Text(item, "address");
@@ -130,7 +130,7 @@ public static class PublicSeo
         return Shell(title, head.ToString(), body.ToString());
     }
 
-    public static string MissingPage() => Shell("A hirdetés nem található | Otthonra", Meta("robots", ExcludedRobots),
+    public static string MissingPage() => Shell("A hirdetés nem található | lakáspiac.com", Meta("robots", ExcludedRobots),
         "<main class=\"public-listing-main\"><h1>A hirdetés nem található</h1><p>Lehet, hogy a hirdető már eltávolította vagy archiválta.</p><a class=\"btn btn-dark\" href=\"/\">Vissza a kezdőoldalra</a></main>");
 
     private static string Shell(string title, string metadata, string body) => "<!DOCTYPE html><html lang=\"hu\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"theme-color\" content=\"#fbfaf7\"><title>" + E(title) + "</title>" + metadata
