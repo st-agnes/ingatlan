@@ -449,6 +449,7 @@ function startSearchCopy(sourceKey){
 }
 let landingRegions=[],landingData=null,landingError='',landingLoading=false,landingStarted=false,landingRequest=0,landingManualGeneration=0,landingRegion='';
 const isPublicListing=()=>!!parsePublicListingRoute(routeLocation.hash);
+const isSellerCampaign=()=>routeLocation.hash==='#campaign/seller';
 const isMapSearch=()=>routeLocation.hash==='#map-search';
 const isPublicLanding=()=>!routeLocation.hash.startsWith('#campaign/')&&!isMapSearch()&&!isMapView()&&!isPublicListing()&&!isOnboarding()&&(routeLocation.hash==='#landing'||(hosted&&!model&&!['#login','#register'].includes(routeLocation.hash)));
 function rememberLandingRegion(id){try{if(id)globalThis.localStorage?.setItem(publicRegionStorageKey,id);else globalThis.localStorage?.removeItem(publicRegionStorageKey);}catch{}}
@@ -471,7 +472,7 @@ function landingActiveProfileMarkup(){
  const price=kind==='property'?`${num(entity.price)} M Ft`:rangeLabel(entity.minPrice,entity.maxPrice,'M Ft');
  return `<div class="landing-active-profile" aria-label="Aktív profil: ${esc(entity.title)}"><span class="landing-active-profile-icon">${icon(kind==='property'?'home':'search')}</span><span class="landing-active-profile-copy"><small>Aktív ${kind==='property'?'ingatlanod':'keresésed'}</small><strong title="${esc(entity.title)}">${esc(entity.title)}</strong><span>${esc([entity.type,locationLabel(entity),price].filter(Boolean).join(' · '))}</span></span>${discovery}</div>`;
 }
-function landingFinalActionMarkup(){return model?`<a class="btn btn-orange" href="#discover" data-page="discover">Tovább a felfedezéshez ${icon('arrow')}</a>`:`<button class="btn btn-orange" ${landingAuth('register')}>Csatlakozom az Otthonrához ${icon('arrow')}</button>`;}
+function landingFinalActionMarkup(){return model?`<a class="btn btn-orange" href="#discover" data-page="discover">Tovább a felfedezéshez ${icon('arrow')}</a>`:`<button class="btn btn-orange" ${landingAuth('register')}>Csatlakozom a lakáspiac.com-hoz ${icon('arrow')}</button>`;}
 function landingFooterSessionMarkup(){return model?'<a href="#discover" data-page="discover">Felfedezés</a>':`<button ${landingAuth('login')}>Már van fiókom · Bejelentkezés</button>`;}
 function paintLandingSession(){
  if(!isPublicLanding())return;
@@ -605,7 +606,29 @@ function drawMapSearchPage(){
  document.getElementById('app').innerHTML=`<div class="landing landing-map-page"><header class="landing-map-header"><a class="brand" href="#landing" data-action="landing"><span class="brand-name">lakáspiac<span class="brand-dot">.com</span></span></a><button id="map-search-back" type="button" class="btn btn-outline" data-action="landing">← Vissza a főoldalra</button></header><main id="map-search-page" class="landing-map-main" aria-label="Térképes helyszínválasztás"><div class="location-search-layout landing-location-layout landing-map-search-layout">${landingPickerMarkup({mapPage:true})}<div id="landing-location-map" class="search-location-map location-map-mount" aria-label="Keresési helyszínek térképe"><p role="status">A térkép betöltése…</p></div></div></main></div>`;
  bindLandingPicker();
 }
+function paintSellerCampaignShowcase(){
+ if(!isSellerCampaign())return;
+ const select=document.getElementById('seller-campaign-region'),results=document.getElementById('seller-campaign-results');
+ if(!select||!results)return;
+ const options='<option value="">Egész Magyarország</option>'+landingRegions.map(region=>`<option value="${esc(region.id)}">${esc(region.label)}</option>`).join('');
+ if(select.innerHTML!==options)select.innerHTML=options;
+ select.value=landingRegion;
+ results.setAttribute('aria-busy',String(landingLoading));
+ results.innerHTML=landingError?`<div class="landing-empty" role="status"><h3>A válogatás most nem elérhető.</h3><p>${esc(landingError)}</p><button class="btn btn-outline" data-action="landing-retry">Újrapróbálom</button></div>`
+  :landingLoading||!landingData?'<p class="landing-loading" role="status">Összegyűjtjük a keresési igényeket…</p>'
+  :landingData.searches?.length?`<div class="landing-search-grid campaign-search-grid">${landingData.searches.slice(0,4).map(landingSearchCard).join('')}</div>`
+  :`<div class="landing-empty"><h3>${landingRegion?'Ebben a vármegyében még nincs keresési igény.':'Még nincs nyilvános keresési igény.'}</h3>${landingRegion?'<p>Válassz másik vármegyét, vagy nézd meg az országos válogatást.</p><button class="btn btn-outline" data-action="landing-national">Országos válogatás</button>':''}</div>`;
+}
+function bindSellerCampaign(){
+ document.getElementById('seller-campaign-region')?.addEventListener('change',event=>{
+  const id=event.currentTarget.value;if(id&&!landingRegions.some(region=>region.id===id))return;
+  landingManualGeneration++;rememberLandingRegion(id);void loadLanding(id);
+ });
+ paintSellerCampaignShowcase();
+ void landingPage();
+}
 function drawLanding(){
+ if(isSellerCampaign()){paintSellerCampaignShowcase();return;}
  if(!isPublicLanding())return;
  const mountedLandingInput=document.getElementById('landing-location-input');if(mountedLandingInput)landingQuery=mountedLandingInput.value;
  landingPickerCleanup?.();landingPickerCleanup=null;
@@ -849,7 +872,7 @@ async function render(options={}){
  syncNotificationMenuVisit();
  if(!isPublicListing()&&!isPublicLanding()&&!routeLocation.hash.startsWith('#campaign/'))document.querySelector('meta[name="robots"]')?.setAttribute('content','noindex, nofollow');
  const campaign=routeLocation.hash.match(/^#campaign\/(seller|buyer)$/)?.[1];
- if(campaign){renderVersion++;cancelWorkspaceRead();cancelPublicListingRequest();cancelListingMap();cancelNotificationOpens();impressionObserver?.disconnect();cleanupPublicEditor();closeModal(true);publicPageMetadata(campaignMetadata(campaign));document.getElementById('app').innerHTML=campaignPage(campaign);if(model){const login=document.querySelector('.campaign-header a[href="/#login"]');if(login){login.href='/#discover';login.textContent='Felfedezés';}}return true;}
+ if(campaign){renderVersion++;cancelWorkspaceRead();cancelPublicListingRequest();cancelListingMap();cancelNotificationOpens();impressionObserver?.disconnect();cleanupPublicEditor();closeModal(true);publicPageMetadata(campaignMetadata(campaign));document.getElementById('app').innerHTML=campaignPage(campaign);if(model){const login=document.querySelector('.campaign-header a[href="/#login"]');if(login){login.href='/#discover';login.textContent='Felfedezés';}}if(campaign==='seller')bindSellerCampaign();return true;}
  if(isMapView()){renderVersion++;cancelPublicListingRequest();cancelNotificationOpens();cancelWorkspaceRead();impressionObserver?.disconnect();impressionObserver=null;if(feedbackPrompt){deferredFeedbackPrompt=feedbackPrompt;feedbackPrompt=null;}cleanupPublicEditor();closeModal(true);await listingMapPage();return true;}
  cancelListingMap();
  if(isMapSearch()){renderVersion++;cancelPublicListingRequest();cancelNotificationOpens();cancelWorkspaceRead();impressionObserver?.disconnect();impressionObserver=null;if(feedbackPrompt){deferredFeedbackPrompt=feedbackPrompt;feedbackPrompt=null;}if(document.getElementById('map-search-page'))return true;cleanupPublicEditor();closeModal(true);drawMapSearchPage();return true;}

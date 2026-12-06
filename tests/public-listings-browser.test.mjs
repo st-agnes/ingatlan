@@ -37,8 +37,8 @@ function searchDetail(){
   privateMaxPrice:80000000,ownerId:'PRIVATE SEARCH OWNER',email:'private-search@example.test',phone:'+36 20 765 4321'};
  return{kind:'search',key:searchKey,sourceKey:searchKey,title:'Zöld környéken keresünk otthont',ownerFirstName:'Péter',ownerAccountType:'agent',listing,prefill:searchCriteria,clonePrefill:{...searchCriteria,description:listing.description,moveIn:listing.moveIn,financing:listing.financing}};
 }
-function landing(){
- return{regions:[{id:'HU321',label:'Hajdú-Bihar'}],region:null,scope:'national',
+function landing(regionId){
+ return{regions:[{id:'HU321',label:'Hajdú-Bihar'}],region:regionId==='HU321'?{id:'HU321',label:'Hajdú-Bihar'}:null,scope:regionId==='HU321'?'region':'national',
   searches:Array.from({length:16},(_,index)=>({key:'search-'+index,sourceKey:index===0?searchKey:key('search',index%2?'e':'b'),title:index?'Másik otthont keresünk':'Zöld környéken keresünk otthont',ownerFirstName:'Péter',ownerAccountType:'agent',type:'Lakás',locations:[city.label],minPrice:50000000,maxPrice:70000000,minArea:45,maxArea:90,minRooms:2,maxRooms:4,prefill:searchCriteria})),
   properties:Array.from({length:8},(_,index)=>({key:'property-'+index,sourceKey:index===0?propertyKey:key('property',index%2?'c':'d'),title:index?'Másik eladó otthon':'Világos <b>otthon</b> és csend',ownerFirstName:'Anna',ownerAccountType:'private',type:'Lakás',location:city.label,price:50000000,area:60,rooms:2.5,image:images[0],prefill:propertyDetail().prefill}))};
 }
@@ -54,14 +54,14 @@ async function verify(browser,viewport){
  const context=await browser.newContext({viewport:{width:viewport.width,height:viewport.height},hasTouch:viewport.touch,reducedMotion:'reduce'});
  await mockMapTiles(context);await mockPublicDocuments(context);
  await context.route('https://fonts.googleapis.com/**',route=>route.abort());await context.route('https://fonts.gstatic.com/**',route=>route.abort());
- await context.route('https://get.geojs.io/**',route=>route.fulfill({contentType:'application/json',body:'{"country_code":"XX"}'}));
+ await context.route('https://get.geojs.io/**',route=>route.fulfill({contentType:'application/json',body:'{"country_code":"HU","region":"Hajdu-Bihar"}'}));
  await context.route('https://images.example.test/**',route=>route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aGRAAAAAASUVORK5CYII=','base64')}));
  await context.route(`${origin}/runtime-config.js`,route=>route.fulfill({contentType:'text/javascript',body:'globalThis.OTTHONRA_CONFIG=Object.freeze({mode:"api",environment:"test"});'}));
  const requests=[],unhandled=[],errors=[];
  await context.route(`${origin}/api/**`,route=>{
   const request=route.request(),url=new URL(request.url()),path=url.pathname.slice(4);requests.push({path,method:request.method(),authorization:request.headers().authorization});
   const json=(body,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(body)});
-  if(path==='/public/landing')return json(landing());
+  if(path==='/public/landing')return json(landing(url.searchParams.get('region')));
   if(path.endsWith('/map')&&path.startsWith('/public/listings/')){const [,kind,sourceKey]=path.slice('/public/'.length).split('/');return sourceKey===missingKey?json({},404):json({kind,available:true,locationIds:[city.id],externalUrl:sourceKey===visibleKey?'https://www.google.com/maps/search/?api=1&query=Debrecen%20Titkos%20k%C3%B6zter%C3%BClet%2012%2FA':null});}
   if(path.startsWith('/public/listings/')){const [,kind,sourceKey]=path.slice('/public/'.length).split('/');if(sourceKey===missingKey)return json({message:'Nem található.'},404);if(kind==='search'&&sourceKey===searchKey)return json(searchDetail());if(kind==='property'&&[propertyKey,streetOnlyKey,visibleKey].includes(sourceKey))return json(propertyDetail(sourceKey));return json({},404);}
   if(path==='/locations')return json({items:[city]});if(path==='/streets')return json({items:[]});
@@ -71,7 +71,7 @@ async function verify(browser,viewport){
  const interact=locator=>viewport.touch?locator.tap():locator.click();
  const detail=async(kind,sourceKey)=>{await page.goto(`${origin}/#listing/${kind}/${sourceKey}`,{waitUntil:'domcontentloaded'});await page.locator('#public-listing').waitFor();};
  try{
-  await page.goto(`${origin}/#landing`,{waitUntil:'domcontentloaded'});await page.locator('.landing-search-card').first().waitFor();
+  await page.goto(`${origin}/#landing`,{waitUntil:'domcontentloaded'});await page.waitForFunction(()=>document.querySelector('#landing-region')?.value==='HU321'&&document.querySelector('#landing-results')?.getAttribute('aria-busy')==='false');
   assert.equal(await page.locator('.landing-search-card').count(),16);assert.equal(await page.locator('.landing-property-card').count(),8);
   await mkdir('.local/browser-tests/screenshots',{recursive:true});await page.locator('.landing-search-card').first().scrollIntoViewIfNeeded();await page.screenshot({path:resolve('.local/browser-tests/screenshots',`public-listings-landing-${viewport.name}.png`)});
   const card=page.locator('.landing-property-card').first(),link=card.locator('h3 a.landing-title-link');
@@ -102,10 +102,17 @@ async function verify(browser,viewport){
   await detail('search',searchKey);await interact(page.locator('#public-listing [data-action="onboarding-copy-search"]').first());await page.locator('#entity-form').waitFor();draft=await loadDraft(page);assert.equal(draft.id,copyId,'A repeated copy action resumes the matching draft without asking');assert.equal(draft.data.description,'Ezt a keresést a saját igényeimre módosítottam.');
   await detail('search',searchKey);await interact(page.locator('#public-listing [data-action="onboarding-start"]').first());await page.locator('#entity-form').waitFor();draft=await loadDraft(page);assert.equal(draft.kind,'property');assert.notEqual(draft.id,copyId,'Selling to a search is a different draft origin from copying that search');assert.equal(draft.data.locationId,city.id);assert.ok(draft.data.price==null||draft.data.price==='','A range must not invent a seller price');assert.ok(draft.data.area==null||draft.data.area==='','A range must not invent a seller area');assert.equal(draft.data.condition??'','','Multiple acceptable conditions must not invent one seller condition');assert.equal(draft.data.building,'Tégla');assert.equal(draft.data.heatingType,'Hőszivattyú');assert.ok(draft.data.isAttic==null,'A floor-or-attic search must not impose an attic on a seller draft');
   await page.goto(`${origin}/#listing/property/${missingKey}`,{waitUntil:'domcontentloaded'});await page.locator('.public-listing-error').waitFor();assert.match(await page.locator('.public-listing-error').innerText(),/már nem elérhető/);assert.equal(await page.locator('#hosted-auth-form').count(),0,'An unavailable public listing does not force visitors to log in');
-  for(const [path,kind,headline]of [['/eladoknak/','property','A vevőd már tudja'],['/otthonkeresoknek/','search','Ne a hirdetéseket böngészd']]){
+  for(const [path,kind,headline]of [['/eladoknak/','property','Unod a passzív várakozást'],['/otthonkeresoknek/','search','Ne a hirdetéseket böngészd']]){
    await page.goto(origin+path+'?utm_source=google&utm_campaign=audience-test',{waitUntil:'domcontentloaded'});await page.locator('#campaign-title').waitFor();
    assert.match(await page.locator('#campaign-title').innerText(),new RegExp(headline));assert.equal(new URL(page.url()).searchParams.get('utm_campaign'),'audience-test');
    assert.equal(await page.locator('.campaign-hero .campaign-primary').getAttribute('data-kind'),kind);
+   if(kind==='property'){
+    const region=page.locator('#seller-campaign-region');await page.waitForFunction(()=>document.querySelector('#seller-campaign-region')?.value==='HU321'&&document.querySelector('#seller-campaign-results')?.getAttribute('aria-busy')==='false');
+    assert.equal(await page.locator('#seller-campaign-results .landing-search-card').count(),4);assert.equal(await page.locator('.campaign-hero-image,.campaign-privacy,.campaign-how>div>p:not(.eyebrow)').count(),0);
+    assert.equal((await page.locator('.campaign-hero .campaign-primary').innerText()).trim(),'Ingyenes hirdetésfeladás');assert.equal((await page.locator('.campaign-closing .campaign-primary').innerText()).trim(),'Milyen ingatlanod van?');
+    await region.focus();await region.selectOption('');await page.waitForFunction(()=>document.querySelector('#seller-campaign-region')?.value===''&&document.querySelector('#seller-campaign-results')?.getAttribute('aria-busy')==='false');
+    assert.equal(await region.evaluate(element=>element===document.activeElement),true,'Changing the county retains the focused picker');
+   }
    const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1);assert.equal(overflow,false,'Campaign layout must fit this viewport');
    await page.screenshot({path:resolve('.local/browser-tests/screenshots',`campaign-${kind}-${viewport.name}.png`),fullPage:true});
    await interact(page.locator('.campaign-hero .campaign-primary'));await page.locator('#entity-form').waitFor();
