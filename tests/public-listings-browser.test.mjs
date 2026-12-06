@@ -102,7 +102,7 @@ async function verify(browser,viewport){
   await detail('search',searchKey);await interact(page.locator('#public-listing [data-action="onboarding-copy-search"]').first());await page.locator('#entity-form').waitFor();draft=await loadDraft(page);assert.equal(draft.id,copyId,'A repeated copy action resumes the matching draft without asking');assert.equal(draft.data.description,'Ezt a keresést a saját igényeimre módosítottam.');
   await detail('search',searchKey);await interact(page.locator('#public-listing [data-action="onboarding-start"]').first());await page.locator('#entity-form').waitFor();draft=await loadDraft(page);assert.equal(draft.kind,'property');assert.notEqual(draft.id,copyId,'Selling to a search is a different draft origin from copying that search');assert.equal(draft.data.locationId,city.id);assert.ok(draft.data.price==null||draft.data.price==='','A range must not invent a seller price');assert.ok(draft.data.area==null||draft.data.area==='','A range must not invent a seller area');assert.equal(draft.data.condition??'','','Multiple acceptable conditions must not invent one seller condition');assert.equal(draft.data.building,'Tégla');assert.equal(draft.data.heatingType,'Hőszivattyú');assert.ok(draft.data.isAttic==null,'A floor-or-attic search must not impose an attic on a seller draft');
   await page.goto(`${origin}/#listing/property/${missingKey}`,{waitUntil:'domcontentloaded'});await page.locator('.public-listing-error').waitFor();assert.match(await page.locator('.public-listing-error').innerText(),/már nem elérhető/);assert.equal(await page.locator('#hosted-auth-form').count(),0,'An unavailable public listing does not force visitors to log in');
-  for(const [path,kind,headline]of [['/eladoknak/','property','Unod a passzív várakozást'],['/otthonkeresoknek/','search','Ne a hirdetéseket böngészd']]){
+  for(const [path,kind,headline]of [['/eladoknak/','property','Unod a passzív várakozást'],['/otthonkeresoknek/','search','Találd meg a számodra legmegfelelőbb ingatlant!']]){
    await page.goto(origin+path+'?utm_source=google&utm_campaign=audience-test',{waitUntil:'domcontentloaded'});await page.locator('#campaign-title').waitFor();
    assert.match(await page.locator('#campaign-title').innerText(),new RegExp(headline));assert.equal(new URL(page.url()).searchParams.get('utm_campaign'),'audience-test');
    assert.equal(await page.locator('.campaign-hero .campaign-primary').getAttribute('data-kind'),kind);
@@ -112,6 +112,21 @@ async function verify(browser,viewport){
     assert.equal((await page.locator('.campaign-hero .campaign-primary').innerText()).trim(),'Ingyenes hirdetésfeladás');assert.equal((await page.locator('.campaign-closing .campaign-primary').innerText()).trim(),'Milyen ingatlanod van?');
     await region.focus();await region.selectOption('');await page.waitForFunction(()=>document.querySelector('#seller-campaign-region')?.value===''&&document.querySelector('#seller-campaign-results')?.getAttribute('aria-busy')==='false');
     assert.equal(await region.evaluate(element=>element===document.activeElement),true,'Changing the county retains the focused picker');
+   }else{
+    assert.equal(await page.locator('.campaign-lead,.campaign-how>div>p:not(.eyebrow)').count(),0);
+    assert.equal(await page.locator('.campaign-hero .campaign-benefits article').count(),6);
+    const field=page.locator('#landing-location-input'),search=page.locator('#landing-search-form'),titleBox=await page.locator('#campaign-title').boundingBox(),fieldBox=await field.boundingBox();
+    assert.ok(titleBox&&fieldBox&&fieldBox.y>titleBox.y,'The buyer location search follows the campaign headline');
+    await interact(search.locator('[type="submit"]'));assert.equal(new URL(page.url()).pathname,path);assert.match(await page.locator('#landing-location-error').innerText(),/helyszín/iu);
+    await field.fill('Debrecen');await interact(page.locator('#landing-location-options [data-location-id="'+city.id+'"]').first());
+    await interact(page.locator('#landing-open-map'));await page.locator('#map-search-page').waitFor();
+    assert.equal(new URL(page.url()).searchParams.get('utm_campaign'),'audience-test');assert.match(await page.locator('#landing-location-chips').innerText(),/Debrecen/);
+    await page.goBack();await page.locator('#buyer-campaign-search #landing-location-input').waitFor();assert.equal(new URL(page.url()).pathname,path);
+    assert.match(await page.locator('#landing-location-chips').innerText(),/Debrecen/);
+    await interact(page.locator('#landing-search-form [type="submit"]'));await page.locator('#entity-form').waitFor();
+    const selectedDraft=await loadDraft(page);assert.deepEqual(selectedDraft.data.locationIds,[city.id]);assert.equal(selectedDraft.step,1);
+    assert.equal(new URL(page.url()).searchParams.get('utm_campaign'),'audience-test');
+    await page.goBack();await page.locator('#buyer-campaign-search #landing-location-input').waitFor();assert.equal(await page.locator('#landing-location-input').inputValue(),'');assert.equal((await page.locator('#landing-location-chips').innerText()).trim(),'');
    }
    const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1);assert.equal(overflow,false,'Campaign layout must fit this viewport');
    await page.screenshot({path:resolve('.local/browser-tests/screenshots',`campaign-${kind}-${viewport.name}.png`),fullPage:true});

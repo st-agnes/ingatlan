@@ -627,6 +627,11 @@ function bindSellerCampaign(){
  paintSellerCampaignShowcase();
  void landingPage();
 }
+function bindBuyerCampaign(){
+ const search=document.getElementById('buyer-campaign-search');if(!search)return;
+ search.innerHTML=landingPickerMarkup();
+ bindLandingPicker();
+}
 function drawLanding(){
  if(isSellerCampaign()){paintSellerCampaignShowcase();return;}
  if(!isPublicLanding())return;
@@ -872,7 +877,7 @@ async function render(options={}){
  syncNotificationMenuVisit();
  if(!isPublicListing()&&!isPublicLanding()&&!routeLocation.hash.startsWith('#campaign/'))document.querySelector('meta[name="robots"]')?.setAttribute('content','noindex, nofollow');
  const campaign=routeLocation.hash.match(/^#campaign\/(seller|buyer)$/)?.[1];
- if(campaign){renderVersion++;cancelWorkspaceRead();cancelPublicListingRequest();cancelListingMap();cancelNotificationOpens();impressionObserver?.disconnect();cleanupPublicEditor();closeModal(true);publicPageMetadata(campaignMetadata(campaign));document.getElementById('app').innerHTML=campaignPage(campaign);if(model){const login=document.querySelector('.campaign-header a[href="/#login"]');if(login){login.href='/#discover';login.textContent='Felfedezés';}}if(campaign==='seller')bindSellerCampaign();return true;}
+ if(campaign){renderVersion++;cancelWorkspaceRead();cancelPublicListingRequest();cancelListingMap();cancelNotificationOpens();impressionObserver?.disconnect();cleanupPublicEditor();closeModal(true);publicPageMetadata(campaignMetadata(campaign));document.getElementById('app').innerHTML=campaignPage(campaign);if(model){const login=document.querySelector('.campaign-header a[href="/#login"]');if(login){login.href='/#discover';login.textContent='Felfedezés';}}if(campaign==='seller')bindSellerCampaign();else bindBuyerCampaign();return true;}
  if(isMapView()){renderVersion++;cancelPublicListingRequest();cancelNotificationOpens();cancelWorkspaceRead();impressionObserver?.disconnect();impressionObserver=null;if(feedbackPrompt){deferredFeedbackPrompt=feedbackPrompt;feedbackPrompt=null;}cleanupPublicEditor();closeModal(true);await listingMapPage();return true;}
  cancelListingMap();
  if(isMapSearch()){renderVersion++;cancelPublicListingRequest();cancelNotificationOpens();cancelWorkspaceRead();impressionObserver?.disconnect();impressionObserver=null;if(feedbackPrompt){deferredFeedbackPrompt=feedbackPrompt;feedbackPrompt=null;}if(document.getElementById('map-search-page'))return true;cleanupPublicEditor();closeModal(true);drawMapSearchPage();return true;}
