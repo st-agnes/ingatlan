@@ -3044,6 +3044,36 @@ test('campaign pages start the correct anonymous wizard and preserve the campaig
  }
 });
 
+test('seller campaign shares coarse county detection, saved selection and public search cards with the landing',async()=>{
+ const t=await setup({hosted:true,pathname:'/eladoknak/',detectLandingRegion:async()=> 'HU321'});await settle();
+ const select=t.document.getElementById('seller-campaign-region');assert.ok(select);assert.equal(select.value,'HU321');
+ assert.deepEqual(JSON.parse(JSON.stringify(t.landingCalls)),[{},{region:'HU321'}]);
+ assert.match(t.document.getElementById('seller-campaign-results').innerHTML,/Debrecen|Kertes otthont keresünk/);
+ assert.doesNotMatch(t.document.getElementById('seller-campaign-results').innerHTML,/landing-property-card/);
+ select.value='HU232';await select.handlers.change({currentTarget:select});await settle();
+ assert.equal(t.document.getElementById('seller-campaign-region'),select,'Refreshing demand keeps the county picker node');
+ assert.equal(t.regionStorage.get('otthonra.landing.region'),'HU232');
+ assert.match(t.document.getElementById('seller-campaign-results').innerHTML,/Ebben a vármegyében még nincs keresési igény/);
+ await t.click({action:'landing-national'});assert.equal(select.value,'');assert.match(t.document.getElementById('seller-campaign-results').innerHTML,/landing-search-card/);
+ const saved=await setup({hosted:true,pathname:'/eladoknak/',regionStorage:{'otthonra.landing.region':'HU321'},detectLandingRegion:async()=>{throw new Error('An explicit county must not need geolocation');}});await settle();
+ assert.equal(saved.document.getElementById('seller-campaign-region').value,'HU321');
+ const buyer=await setup({hosted:true,pathname:'/otthonkeresoknek/'});await settle();assert.equal(buyer.landingCalls.length,0,'The buyer campaign keeps its existing static content');
+});
+
+test('seller campaign fences stale county and geolocation responses and cannot redraw an opened wizard',async()=>{
+ let geoResolve;const geo=new Promise(resolve=>{geoResolve=resolve}),pending=[];
+ const t=await setup({hosted:true,pathname:'/eladoknak/',detectLandingRegion:()=>geo,fetchLanding:input=>input.region?new Promise(resolve=>pending.push({region:input.region,resolve})):landingFixture()});await settle();
+ const select=t.document.getElementById('seller-campaign-region');
+ select.value='HU110';select.handlers.change({currentTarget:select});select.value='HU321';select.handlers.change({currentTarget:select});
+ assert.equal(pending.length,2);pending[1].resolve(landingFixture('HU321'));await settle();pending[0].resolve(landingFixture('HU110'));await settle();
+ assert.equal(select.value,'HU321');assert.match(t.document.getElementById('seller-campaign-results').innerHTML,/Debrecen/);
+ geoResolve('HU110');await settle();assert.equal(pending.length,2,'A late coarse location cannot override a manual county');
+ select.value='HU110';select.handlers.change({currentTarget:select});assert.equal(pending.length,3);
+ await t.click({action:'onboarding-start',kind:'property'});const form=t.document.getElementById('entity-form');assert.ok(form);
+ pending[2].resolve(landingFixture('HU110'));await settle();
+ assert.equal(t.document.getElementById('entity-form'),form);assert.equal(t.document.getElementById('seller-campaign-showcase'),null);assert.equal(t.ctx.location.hash,'#onboarding');
+});
+
 test('direct campaign CTA destinations select the requested anonymous wizard kind before registration',async()=>{
  for(const kind of ['property','search']){
   const t=await setup({hosted:true,hash:'#onboarding?kind='+kind});
