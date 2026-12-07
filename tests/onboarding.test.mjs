@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createDraft,updateDraft,saveDraft,loadDraft,clearDraft,prepareDraftForAuth,bindDraft,prepareDraftSave,markDraftSaved,prefillFromTeaser,suggestEntityTitle,sanitizeTeaserPrefill,normalizeDraftOrigin,originFromListing,originFromSearchCopy,prefillFromSearchClone,originFromLocations,originBlank,sameDraftOrigin,isEmptySearchDraft,DRAFT_STORAGE_KEY,DRAFT_TTL_MS,DRAFT_EDITOR_LAYOUT_VERSION} from '../dist/onboarding.js';
+import {createDraft,updateDraft,saveDraft,loadDraft,clearDraft,prepareDraftForAuth,releaseDraftAuthEmail,bindDraft,prepareDraftSave,markDraftSaved,prefillFromTeaser,suggestEntityTitle,sanitizeTeaserPrefill,normalizeDraftOrigin,originFromListing,originFromSearchCopy,prefillFromSearchClone,originFromLocations,originBlank,sameDraftOrigin,isEmptySearchDraft,DRAFT_STORAGE_KEY,DRAFT_TTL_MS,DRAFT_EDITOR_LAYOUT_VERSION} from '../dist/onboarding.js';
 import {getLocation,locations,MAX_SEARCH_LOCATIONS} from '../dist/locations.js';
 import {createModel,STORAGE_KEY,demoLanding} from '../dist/model.js';
 import {ApiModel,findPublicLocations,findPublicStreets,fetchLanding,getModel,connectApi,disconnectApi,API_CONFIG_KEY,AUTH_ATTEMPT_KEY} from '../dist/api.js';
@@ -198,6 +198,16 @@ test('draft binding refuses another account or another registration address',()=
   assert.throws(()=>prepareDraftSave(draft,{id:'other',email:'other@example.hu'},{now:NOW}),/másik fiók/);
   assert.throws(()=>prepareDraftForAuth(draft,'other@example.hu',{now:NOW}),/másik e-mail/);
   const bound=bindDraft(draft,USER,{now:NOW});assert.throws(()=>prepareDraftSave(bound,{id:'different-account',email:USER.email},{now:NOW}),/másik fiók/);
+});
+
+test('a definite rejected registration can release only its unowned tentative email without changing the creation receipt',()=>{
+  const original=prepareDraftForAuth(createDraft('search',{title:'Megőrzött keresés',locationIds:[city.id],maxPrice:80},{now:NOW}),USER.email,{now:NOW});
+  const released=releaseDraftAuthEmail(original,' ANNA@EXAMPLE.HU ',{now:NOW});
+  assert.equal(released.expectedEmail,undefined);assert.equal(released.phase,'awaiting-auth');assert.equal(released.id,original.id);assert.equal(released.creationRequestId,original.creationRequestId);assert.deepEqual(released.completedData,original.completedData);assert.equal(original.expectedEmail,USER.email);
+  assert.equal(prepareDraftForAuth(released,'corrected@example.hu',{now:NOW}).expectedEmail,'corrected@example.hu');
+  assert.throws(()=>releaseDraftAuthEmail(original,'another@example.hu',{now:NOW}),/fiókhoz/);
+  assert.throws(()=>releaseDraftAuthEmail(bindDraft(original,USER,{now:NOW}),USER.email,{now:NOW}),/fiókhoz/);
+  assert.throws(()=>releaseDraftAuthEmail(prepareDraftSave(original,USER,{now:NOW}),USER.email,{now:NOW}),/fiókhoz/);
 });
 
 test('listing-origin drafts retain one opaque source identity across edits, reload and authentication',()=>{

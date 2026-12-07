@@ -540,7 +540,7 @@ test('hosted visitors can open labelled login without a demo workspace or API ad
  const t=await setup({hosted:true});
  const html=t.document.getElementById('app').innerHTML;
  assert.match(html,/Tesztkörnyezet/);
- assert.match(html,/Jelentkezz be az Otthonrába/);
+ assert.match(html,/Jelentkezz be a lakáspiac.com-ra/);
  assert.ok(t.document.getElementById('hosted-auth-form'));
  assert.ok(t.document.getElementById('f-email'));
  assert.ok(t.document.getElementById('f-password'));
@@ -771,7 +771,7 @@ test('search city-region choices show settlement counts and preserve compact IDs
  const t=await setup();t.ui.openEditor('search');
  const html=t.document.getElementById('modal-root').innerHTML;
  assert.doesNotMatch(html,/A településszám a központot is tartalmazza|Települést, városrészt vagy utcát/);
- assert.match(html,/<small class="location-source"><a href="\/THIRD-PARTY-NOTICES\.txt"[^>]*>Források<\/a><\/small>/);
+ assert.doesNotMatch(html,/class="location-source"/);assert.match(html,/<footer class="form-sources-footer">/);
  assert.doesNotMatch(html,/class="neighborhood-source"|Városkörnyékek:|Magyar Posta Partner Extra/);
  chooseLocation(t,'area:Debrecen');chooseLocation(t,'city:Solymár');
  let chips=t.document.getElementById('location-chips');
@@ -977,7 +977,9 @@ test('incoming view offers direct partial replies while absent profiles and inco
 
 test('hosted root is a public demand-focused landing with independent login and registration routes',async()=>{
  const t=await setup({hosted:true,hash:''}),html=t.document.getElementById('app').innerHTML;
- assert.match(html,/Unod a passzív várakozást és a kéretlen telefonokat\?/);assert.match(html,/Érd el a vevőidet egy kattintással!/);assert.match(html,/Tedd közzé a keresési igényed és maradj inkognitóban!/);assert.match(html,/Nézd meg, mit keresnek a vevők/);assert.ok(html.indexOf('landing-search-card')<html.indexOf('landing-property-card'));assert.match(html,/Megtalálom a vevőmet/);assert.match(html,/Megtalálom az otthonom/);assert.match(html,/Illusztráció/);assert.match(html,/geojs.io\/privacy/);assert.ok(html.indexOf('landing-property-card')<html.indexOf('class="landing-how"'),'Both teaser types precede the longer explanation');assert.doesNotMatch(html,/landing-region-status|landing-region-note|aria-describedby="landing-region-note"|Hozzávetőleges régió|Bármikor választhatsz másikat/);assert.equal(t.document.getElementById('hosted-auth-form'),null);assert.equal(t.getSelectedModel(),null);assert.doesNotMatch(html,/sidebar|api-email|Demó munkatér/);
+ for(const audience of ['seller','buyer'])for(const {title,copy} of campaignHelpers.campaignBenefits(audience)){assert.ok(html.includes(title));assert.ok(html.includes(copy));}
+ assert.match(html,/Hogyan működik\?/);assert.match(html,/Nézd meg, ki kínál olyat, amit keresel, vagy ki keres olyat, amit kínálsz/);
+ assert.match(html,/Unod a passzív várakozást és a kéretlen telefonokat\?/);assert.match(html,/Érd el a vevőidet egy kattintással!/);assert.doesNotMatch(html,/Tedd közzé a keresési igényed és maradj inkognitóban!/);assert.match(html,/Jelenleg ingatlant keresnek/);assert.match(html,/Eladó ingatlanok/);assert.ok(html.indexOf('landing-search-card')<html.indexOf('landing-property-card'));assert.match(html,/Megtalálom a vevőmet/);assert.doesNotMatch(html,/Megtalálom az otthonom|Lásd, mire van kereslet|Elérhetőségek csak kölcsönös érdeklődéskor|Eladó ingatlanod van\?|Te otthont keresel\?/);assert.match(html,/Illusztráció/);assert.match(html,/geojs.io\/privacy/);assert.ok(html.indexOf('landing-property-card')<html.indexOf('class="landing-how"'),'Both teaser types precede the longer explanation');assert.doesNotMatch(html,/landing-region-status|landing-region-note|aria-describedby="landing-region-note"|Hozzávetőleges régió|Bármikor választhatsz másikat/);assert.equal(t.document.getElementById('hosted-auth-form'),null);assert.equal(t.getSelectedModel(),null);assert.doesNotMatch(html,/sidebar|api-email|Demó munkatér/);
  await t.click({action:'auth-mode',mode:'register'});assert.equal(t.ctx.location.hash,'#register');assert.ok(t.document.getElementById('f-name'));await t.click({action:'landing'});assert.equal(t.ctx.location.hash,'#landing');assert.ok(t.document.getElementById('landing-region'));await t.click({action:'auth-mode',mode:'login'});assert.equal(t.ctx.location.hash,'#login');assert.equal(t.document.getElementById('f-name'),null);assert.ok(t.document.getElementById('hosted-auth-form'));
 });
 test('local landing preview does not alter the saved demo workspace',async()=>{
@@ -1701,6 +1703,34 @@ test('failed completed-draft save preserves a stable request and retries only fo
  assert.deepEqual(requests,[draft.creationRequestId,draft.creationRequestId]);assert.equal(t.regionStorage.has(onboardingHelpers.DRAFT_STORAGE_KEY),false);
 });
 
+test('registration conflict lets the same form correct its email and save its unchanged draft exactly once',async()=>{
+ const data={title:'Az eredeti keresésem',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:80,minArea:40};
+ const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',data));let auths=0;const saves=[];
+ const t=await setup({hosted:true,hash:'#register',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},connectApi:async()=>{if(++auths===1)throw Object.assign(apiError('Ezzel az e-mail-címmel már létezik fiók.',409),{registrationRejected:true});},apiOverrides:{saveEntity:async(kind,payload,id,options)=>{saves.push({kind,payload,key:options.creationRequestId});return{id:'corrected-email-search',...payload};}}});
+ const form=t.document.getElementById('hosted-auth-form');form.values={...hostedCredentials,email:'existing@example.hu',firstName:'Anna',phone:'+36 30 555 0197'};
+ await form.handlers.submit({preventDefault(){},currentTarget:form});
+ const error=t.document.getElementById('auth-error');assert.equal(error.getAttribute('class'),'auth-error');assert.equal(error.getAttribute('role'),'alert');assert.equal(t.document.activeElement,error);assert.match(error.textContent,/már létezik/);
+ assert.equal(storedOnboarding(t).expectedEmail,undefined);assert.deepEqual(storedOnboarding(t).completedData,draft.completedData);assert.equal(storedOnboarding(t).creationRequestId,draft.creationRequestId);assert.equal(saves.length,0);assert.equal(t.document.getElementById('hosted-auth-form'),form);
+ form.values.email='anna@example.hu';await form.handlers.submit({preventDefault(){},currentTarget:form});
+ assert.equal(auths,2);assert.equal(saves.length,1);assert.equal(saves[0].key,draft.creationRequestId);assert.deepEqual(saves[0].payload,draft.completedData);assert.equal(storedOnboarding(t),null);assert.equal(t.ctx.location.hash,'#searches');
+});
+
+test('the same auth form can retry an uncertain error with its original email without accepting another account',async()=>{
+ const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',{title:'Megmaradt keresés',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:80}));let auths=0,saves=0;
+ const t=await setup({hosted:true,hash:'#register',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},connectApi:async()=>{if(++auths===1)throw apiError('Átmeneti hiba',503);},apiOverrides:{saveEntity:async(kind,payload)=>{saves++;return{id:'same-email-retry',...payload};}}});
+ const form=t.document.getElementById('hosted-auth-form');form.values={...hostedCredentials,firstName:'Anna',phone:'+36 30 555 0197',email:'anna@example.hu'};await form.handlers.submit({preventDefault(){},currentTarget:form});assert.equal(storedOnboarding(t).expectedEmail,'anna@example.hu');
+ form.values.email='another@example.hu';await form.handlers.submit({preventDefault(){},currentTarget:form});assert.equal(auths,1);assert.match(t.document.getElementById('auth-error').textContent,/eredetileg/);assert.doesNotMatch(t.document.getElementById('auth-error').textContent,/másik lapon/);
+ form.values.email='anna@example.hu';await form.handlers.submit({preventDefault(){},currentTarget:form});assert.equal(auths,2);assert.equal(saves,1);assert.equal(storedOnboarding(t),null);
+});
+
+test('a late registration conflict preserves a same-identity draft edited in another tab',async()=>{
+ const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',{title:'Eredeti keresés',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:80}));let reject;
+ const t=await setup({hosted:true,hash:'#register',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},connectApi:async()=>await new Promise((resolve,rejectRequest)=>{reject=()=>rejectRequest(Object.assign(apiError('Ezzel az e-mail-címmel már létezik fiók.',409),{registrationRejected:true}));})});
+ const form=t.document.getElementById('hosted-auth-form');form.values={...hostedCredentials,firstName:'Anna',phone:'+36 30 555 0197'};const submitted=form.handlers.submit({preventDefault(){},currentTarget:form});await settle();
+ const latest=storedOnboarding(t),updated=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.updateDraft(latest,{phase:'editing',data:{title:'Másik lapon javított keresés'}}),hostedCredentials.email);t.regionStorage.set(onboardingHelpers.DRAFT_STORAGE_KEY,JSON.stringify(updated));reject();await submitted;
+ assert.deepEqual(storedOnboarding(t),updated);await form.handlers.submit({preventDefault(){},currentTarget:form});assert.equal(t.connected.length,1);assert.match(t.document.getElementById('auth-error').textContent,/másik lapon megváltozott/);assert.deepEqual(storedOnboarding(t),updated);
+});
+
 test('a stale guest editor cannot overwrite a draft completed in another tab',async()=>{
  const draft=onboardingHelpers.createDraft('search',{title:'Eredeti piszkozat',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:90,minArea:40,minRooms:null},{editor:{locations:[getLocation('city:Debrecen')],titleGenerated:false}});
  const t=await setup({hosted:true,hash:'#onboarding',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)}});
@@ -1857,6 +1887,24 @@ test('recent search is below the landing picker, escapes its details and resumes
  const html=t.document.getElementById('app').innerHTML,markup=recentSearchMarkup(t);assert.ok(html.indexOf('id="landing-recent-search-slot"')>html.indexOf('id="landing-search-form"'));assert.match(markup,/Legutóbbi keresésed/);assert.match(markup,/Saját &lt;keresés&gt; &amp; terv/);assert.match(markup,/Debrecen/);assert.doesNotMatch(markup,/<keresés>|property-[a-f0-9]{64}/);
  await t.click({action:'onboarding-resume-draft',id:existing.id});assert.equal(editorStep(t),3);assert.equal(storedOnboarding(t).id,existing.id);
  await t.click({action:'landing'});const replacement=onboardingHelpers.createDraft('property',{title:'Másik lapon készült ingatlan'});t.regionStorage.set(onboardingHelpers.DRAFT_STORAGE_KEY,JSON.stringify(replacement));await t.click({action:'onboarding-resume-draft',id:existing.id});assert.equal(t.ctx.location.hash,'#landing');assert.equal(t.document.getElementById('entity-form'),null);assert.equal(storedOnboarding(t).id,replacement.id);
+});
+
+test('recent search fits whole place names on one line and counts only the hidden places',async()=>{
+ const observers=[];class ResizeObserver{constructor(callback){this.callback=callback;observers.push(this);}observe(element){this.element=element;}disconnect(){this.disconnected=true;}}
+ const locations=['city:Debrecen','city:Szeged','city:Solymár'].map(getLocation),existing=onboardingHelpers.createDraft('search',{title:'Több helyen keresek',type:'Lakás',locationIds:locations.map(item=>item.id)},{editor:{locations}});
+ const t=await setup({hosted:true,hash:'#landing',ResizeObserver,regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(existing)}});
+ const summary=t.document.getElementById('landing-recent-search-places'),names=t.document.getElementById('landing-recent-search-place-names'),more=t.document.getElementById('landing-recent-search-place-more'),observer=observers.findLast(item=>item.element===summary);
+ assert.ok(observer);summary.clientWidth=500;
+ Object.defineProperty(names,'scrollWidth',{get(){return this.textContent.length*6;}});
+ Object.defineProperty(names,'clientWidth',{get(){const available=summary.clientWidth-(more.hidden?0:more.textContent.length*4+4);return Math.max(0,Math.min(this.scrollWidth,available));}});
+ observer.callback();assert.equal(names.textContent,'Debrecen, Szeged, Solymár');assert.equal(more.hidden,true);
+ summary.clientWidth=120;observer.callback();assert.equal(names.textContent,'Debrecen');assert.equal(more.hidden,false);assert.equal(more.textContent,'+ 2 helyszín');
+ assert.match(t.document.getElementById('landing-recent-search-resume').getAttribute('aria-label'),/Debrecen, Szeged, Solymár/,'The full list stays accessible');
+ summary.clientWidth=500;observer.callback();assert.equal(names.textContent,'Debrecen, Szeged, Solymár');assert.equal(more.hidden,true);assert.equal(more.textContent,'');
+ const newer=onboardingHelpers.createDraft('search',{title:'Egy helyszínes új keresés',locationIds:['city:Szeged']});t.regionStorage.set(onboardingHelpers.DRAFT_STORAGE_KEY,JSON.stringify(newer));await t.windowEvents.storage({type:'storage',key:onboardingHelpers.DRAFT_STORAGE_KEY});assert.equal(observer.disconnected,true,'Replacing the recent draft disposes its old width observer');
+ names.textContent='old detached content';observer.callback();assert.equal(names.textContent,'old detached content','Late callbacks cannot alter a replaced summary');
+ const current=t.document.getElementById('landing-recent-search-places'),currentObserver=observers.findLast(item=>item.element===current);assert.ok(currentObserver);
+ await t.click({action:'onboarding-resume-draft',id:newer.id});assert.equal(currentObserver.disconnected,true,'Leaving the landing disposes the recent summary observer');
 });
 
 test('recent search follows cross-tab storage, focus and pageshow without showing property, expired or consumed drafts',async()=>{
@@ -2239,14 +2287,14 @@ test('guest search map removal persists to its draft and does not restore the re
  assert.doesNotMatch(reloaded.document.getElementById('location-chips').innerHTML,/Vénkert/);
 });
 
-test('landing and guest search/property pickers show one compact source link with complete notices retained',async()=>{
+test('landing and guest search/property pickers keep sources in footers instead of below inputs',async()=>{
  const t=await setup({hosted:true,hash:'#landing',mockMaps:true});await settle();
- const assertCompact=html=>{assert.equal((html.match(/>Források<\/a>/g)||[]).length,1);assert.match(html,/href="\/THIRD-PARTY-NOTICES\.txt"[^>]*>Források/);assert.doesNotMatch(html,/Városkörnyékek:|Városrészek: <a|Utcák: <a|Magyar Posta Partner Extra/);};
+ const assertCompact=html=>{assert.equal((html.match(/>Források<\/a>/g)||[]).length,1);assert.match(html,/href="\/THIRD-PARTY-NOTICES\.txt"[^>]*>Források/);assert.doesNotMatch(html,/landing-location-source|class="location-source"|street-source|neighborhood-source|Városkörnyékek:|Városrészek: <a|Utcák: <a|Magyar Posta Partner Extra/);};
  assertCompact(t.document.getElementById('app').innerHTML);
  t.ui.startOnboarding('search',null,[getLocation('city:Debrecen')]);await settle();assertCompact(t.document.getElementById('app').innerHTML);
  await t.click({action:'landing'});t.ui.startOnboarding('property',null,[]);await settle();assertCompact(t.document.getElementById('app').innerHTML);
- assert.ok(t.document.getElementById('street-source'),'The address input keeps its accessible source description target');
- assert.match(t.document.getElementById('f-street').getAttribute('aria-describedby'),/street-source/);
+ assert.equal(t.document.getElementById('street-source'),null);
+ assert.doesNotMatch(t.document.getElementById('f-street').getAttribute('aria-describedby')||'',/street-source/);
  const notices=await fs.readFile(new URL('../dist/THIRD-PARTY-NOTICES.txt',import.meta.url),'utf8');
  for(const provider of ['KSH','OpenStreetMap contributors','Magyar Posta'])assert.ok(notices.includes(provider),provider+' attribution must remain available from the single source link');
 });
@@ -2708,7 +2756,7 @@ test('mandatory form fields have stars while optional labels and dynamic house f
    chooseEditorType(t,'Ház');assert.equal(lot.required,true);assert.equal(lot.disabled,false);assert.equal(marker.hidden,false,'Choosing a house shows the mandatory plot marker');
    chooseEditorType(t,'Lakás');assert.equal(lot.required,false);assert.equal(lot.disabled,true);assert.equal(marker.hidden,true,'Leaving house type removes the obsolete mandatory marker');
   }else{
-   assert.ok(t.document.html.includes('Keresés neve (ez fog megjelenni az ingatlan-tulajdonosoknak)'));
+   assert.ok(t.document.html.includes('Keresés címe (ez fog megjelenni az ingatlan-tulajdonosoknak)'));
    const comfort=t.document.getElementById('editor-step-4');assert.ok(comfort);for(const caption of ['Legyen erkély','Legyen légkondi','Legyen saját kert'])assert.ok(t.document.html.includes(caption),caption);
    assert.match(t.document.html,/<h3\b[^>]*>Kényelem<\/h3>/);
   }

@@ -321,7 +321,7 @@ export async function assertEditorNavigation(page,{scroll=false,lastField=false}
  assert.doesNotMatch(await page.locator('#entity-form').innerText(),/Később folytatom|Csak azt jelöld meg, ami fontos/);
  await assertRequiredFieldLabels(page);
  const index=await page.locator('.editor-step:visible').getAttribute('data-editor-step');
- if(index==='5'&&await page.locator('#f-maxPrice').count())assert.equal((await page.locator('label[for="f-title"]').innerText()).trim(),'Keresés neve (ez fog megjelenni az ingatlan-tulajdonosoknak)');
+ if(index==='5'&&await page.locator('#f-maxPrice').count())assert.equal((await page.locator('label[for="f-title"]').innerText()).trim(),'Keresés címe (ez fog megjelenni az ingatlan-tulajdonosoknak)');
  if(index==='2'){
   const titles=proof.headings.filter(heading=>heading.tag==='H3');
   assert.deepEqual(titles.map(heading=>heading.text),['Ár','Méret'],'Price and size have separate visible section headings');

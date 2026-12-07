@@ -765,7 +765,15 @@ export async function connectApi(baseUrl, email, password, registerData) {
   if (hostedMode() && base !== hostedApiBase()) throw new Error('Ehhez a munkatérhez a saját webcímén jelentkezhetsz be.');
   const registration=registerData?{...normalizeUserNames(registerData,{strict:true}),accountType:normalizeAccountType(registerData.accountType,{strict:true}),phone:requiredPhone(registerData.phone)}:{};
   const attempt=beginAuthAttempt();
-  const result = await request(base, null, registerData ? '/auth/register' : '/auth/login', 'POST', { ...registration, email: String(email).trim(), password: String(password) });
+  let result;
+  try { result = await request(base, null, registerData ? '/auth/register' : '/auth/login', 'POST', { ...registration, email: String(email).trim(), password: String(password) }); }
+  catch (error) {
+    requireCurrentAuthAttempt(attempt);
+    // A known registration conflict cannot have created or authenticated this
+    // account. Never attach this proof to failures in the later account lookup.
+    if (registerData && error.status===409) error.registrationRejected=true;
+    throw error;
+  }
   requireCurrentAuthAttempt(attempt);
   const token = result?.token || result?.accessToken;
   if (!token) throw new Error('Az API nem küldött hitelesítési tokent.');

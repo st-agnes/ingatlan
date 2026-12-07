@@ -202,6 +202,13 @@ export function prepareDraftForAuth(draft,expectedEmail,{now}={}) {
   }
   result.phase='awaiting-auth';return result;
 }
+// Only the caller with a definite rejected authentication response may release
+// this tentative email. A verified owner or an uncertain entity save stays bound.
+export function releaseDraftAuthEmail(draft,rejectedEmail,{now}={}) {
+  const result=touch(requiredDraft(draft),now);
+  if (result.phase!=='awaiting-auth' || result.ownerId || !result.expectedEmail || result.expectedEmail!==email(rejectedEmail)) throw new Error('A piszkozat ehhez a fiókhoz van kötve.');
+  delete result.expectedEmail;return result;
+}
 export function bindDraft(draft,user,{now}={}) {
   const result=touch(requiredDraft(draft),now),ownerId=typeof user?.id === 'string'?user.id:'';
   if (!ownerId || !email(user?.email)) throw new Error('A vázlat mentéséhez jelentkezz be.');

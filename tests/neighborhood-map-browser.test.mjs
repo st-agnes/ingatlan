@@ -364,11 +364,11 @@ async function tapUncoveredMapBackground(page, map, viewport) {
   if (viewport.touch) await page.touchscreen.tap(point.x, point.y); else await page.mouse.click(point.x, point.y);
 }
 async function assertSourceLink(page, {landing = false} = {}) {
-  const wrapper = page.locator(landing ? '.landing-location-source' : '#location-picker .location-source');
-  assert.equal(await wrapper.innerText(), 'Források'); assert.equal(await wrapper.locator('a').count(), 1);
-  assert.equal(await wrapper.locator('a').getAttribute('href'), '/THIRD-PARTY-NOTICES.txt');
-  assert.equal(await page.locator('#location-picker .neighborhood-source,#location-picker .street-source').count(), 0);
+  assert.equal(await page.locator('.landing-location-source,#location-picker .location-source,#location-picker .neighborhood-source,#street-source').count(), 0);
+  const footer = page.locator(landing ? '.landing-map-footer' : '.form-sources-footer');
+  assert.equal(await footer.locator('a').getAttribute('href'), '/THIRD-PARTY-NOTICES.txt');
 }
+
 function gate() {let release; const promise = new Promise(resolve => {release = resolve;}); return {promise, release};}
 async function readyMap(page, selector) {
   const map = page.locator(selector); await map.locator('.location-map-canvas.maplibregl-map').waitFor();
