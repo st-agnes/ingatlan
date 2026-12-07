@@ -44,7 +44,7 @@
 .campaign-seller .campaign-showcase .compact-listing-card .landing-budget{margin:0 0 3px}.campaign-seller .campaign-showcase .compact-listing-card .landing-budget strong{font-size:15px}
 .campaign-seller .campaign-showcase .compact-listing-card .landing-search-specs{min-height:30px;max-height:30px;margin:2px 0 5px;font-size:10px;line-height:1.35;gap:2px}
 .campaign-seller .campaign-showcase .compact-listing-card .landing-card-cta{min-height:36px;margin-bottom:8px;padding:7px;font-size:10px;gap:4px}.campaign-seller .campaign-showcase .landing-card-cta svg{width:13px;height:13px}
-.campaign-showcase-cta{display:flex;align-items:center;justify-content:center;gap:12px;width:100%;min-height:48px;margin-top:16px;padding:13px 15px;text-align:center;text-decoration:none;font-size:14px;line-height:1.4}.campaign-showcase-cta svg{width:18px;height:18px}
+.campaign-showcase-cta{display:flex;align-items:center;justify-content:center;gap:12px;width:100%;min-height:48px;margin-top:16px;padding:13px 15px;text-align:center;text-decoration:none;white-space:normal;font-size:14px;line-height:1.4}.campaign-showcase-cta svg{width:18px;height:18px}
 .campaign-results-status{font-size:15px;line-height:1.65;color:#59665d;margin:0;padding:24px 0}.campaign-showcase [aria-busy="true"]{min-height:240px}.campaign-showcase .landing-empty{padding:24px 10px;font-size:14px}
 @container(min-width:560px){.campaign-seller .campaign-showcase .campaign-search-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 

@@ -117,6 +117,7 @@ async function verify(browser,viewport){
     await region.focus();await region.selectOption('');await page.waitForFunction(()=>document.querySelector('#seller-campaign-region')?.value===''&&document.querySelector('#seller-campaign-results')?.getAttribute('aria-busy')==='false');
     assert.equal(await region.evaluate(element=>element===document.activeElement),true,'Changing the county retains the focused picker');
     const showcase=page.locator('.campaign-showcase-cta');assert.equal((await showcase.innerText()).trim(),'Megnézem az ingatlanomhoz passzoló keresőket');
+    assert.ok(await showcase.evaluate(element=>{const box=element.getBoundingClientRect(),range=document.createRange();range.selectNodeContents(element);return element.scrollWidth<=element.clientWidth+1&&[...range.getClientRects()].every(rect=>rect.left>=box.left-1&&rect.right<=box.right+1);}), 'The showcase CTA text and arrow stay inside the button at every viewport');
     await interact(showcase);await page.locator('#entity-form').waitFor();assert.equal((await loadDraft(page)).kind,'property');
     await page.goBack();await page.locator('#seller-campaign-region').waitFor();
    }else{
