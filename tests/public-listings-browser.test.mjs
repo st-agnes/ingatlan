@@ -14,6 +14,7 @@ const {chromium}=await import(playwrightUrl);
 const origin=new URL(process.argv[2]||'http://127.0.0.1:3000').origin;
 const viewports=[{name:'desktop',width:1280,height:900,touch:false},{name:'tablet',width:800,height:1100,touch:true},{name:'mobile',width:390,height:844,touch:true}];
 const city=getLocation('city:Debrecen');
+const campaignPlaces=[city,...['city:Szeged','city:Solymár','city:Pilisvörösvár','city:Hajdúböszörmény','city:Hajdúszoboszló','city:Hajdúsámson'].map(getLocation)];
 const key=(kind,letter)=>`${kind}-${letter.repeat(64)}`;
 const propertyKey=key('property','a'),searchKey=key('search','b'),streetOnlyKey=key('property','c'),visibleKey=key('property','d'),missingKey=key('property','f');
 const interestSent='Elküldtük érdeklődésedet! Most a másik félen a sor, hogy felvegyétek a kapcsolatot.';
@@ -38,7 +39,7 @@ function searchDetail(){
  return{kind:'search',key:searchKey,sourceKey:searchKey,title:'Zöld környéken keresünk otthont',ownerFirstName:'Péter',ownerAccountType:'agent',listing,prefill:searchCriteria,clonePrefill:{...searchCriteria,description:listing.description,moveIn:listing.moveIn,financing:listing.financing}};
 }
 function landing(regionId){
- return{regions:[{id:'HU321',label:'Hajdú-Bihar'}],region:regionId==='HU321'?{id:'HU321',label:'Hajdú-Bihar'}:null,scope:regionId==='HU321'?'region':'national',
+ return{regions:[{id:'HU321',label:'Hajdú-Bihar vármegye'}],region:regionId==='HU321'?{id:'HU321',label:'Hajdú-Bihar vármegye'}:null,scope:regionId==='HU321'?'region':'national',
   searches:Array.from({length:16},(_,index)=>({key:'search-'+index,sourceKey:index===0?searchKey:key('search',index%2?'e':'b'),title:index?'Másik otthont keresünk':'Zöld környéken keresünk otthont',ownerFirstName:'Péter',ownerAccountType:'agent',type:'Lakás',locations:[city.label],minPrice:50000000,maxPrice:70000000,minArea:45,maxArea:90,minRooms:2,maxRooms:4,prefill:searchCriteria})),
   properties:Array.from({length:8},(_,index)=>({key:'property-'+index,sourceKey:index===0?propertyKey:key('property',index%2?'c':'d'),title:index?'Másik eladó otthon':'Világos <b>otthon</b> és csend',ownerFirstName:'Anna',ownerAccountType:'private',type:'Lakás',location:city.label,price:50000000,area:60,rooms:2.5,image:images[0],prefill:propertyDetail().prefill}))};
 }
@@ -64,7 +65,7 @@ async function verify(browser,viewport){
   if(path==='/public/landing')return json(landing(url.searchParams.get('region')));
   if(path.endsWith('/map')&&path.startsWith('/public/listings/')){const [,kind,sourceKey]=path.slice('/public/'.length).split('/');return sourceKey===missingKey?json({},404):json({kind,available:true,locationIds:[city.id],externalUrl:sourceKey===visibleKey?'https://www.google.com/maps/search/?api=1&query=Debrecen%20Titkos%20k%C3%B6zter%C3%BClet%2012%2FA':null});}
   if(path.startsWith('/public/listings/')){const [,kind,sourceKey]=path.slice('/public/'.length).split('/');if(sourceKey===missingKey)return json({message:'Nem található.'},404);if(kind==='search'&&sourceKey===searchKey)return json(searchDetail());if(kind==='property'&&[propertyKey,streetOnlyKey,visibleKey].includes(sourceKey))return json(propertyDetail(sourceKey));return json({},404);}
-  if(path==='/locations')return json({items:[city]});if(path==='/streets')return json({items:[]});
+  if(path==='/locations')return json({items:campaignPlaces.filter(item=>item.label.toLocaleLowerCase('hu').includes((url.searchParams.get('q')||'').toLocaleLowerCase('hu')))});if(path==='/streets')return json({items:[]});
   unhandled.push(request.method()+' '+path);return json({message:'Unexpected public browser fixture route'},404);
  });
  const page=await context.newPage();page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));
@@ -105,20 +106,36 @@ async function verify(browser,viewport){
   for(const [path,kind,headline]of [['/eladoknak/','property','Unod a passzív várakozást'],['/otthonkeresoknek/','search','Találd meg a számodra legmegfelelőbb ingatlant!']]){
    await page.goto(origin+path+'?utm_source=google&utm_campaign=audience-test',{waitUntil:'domcontentloaded'});await page.locator('#campaign-title').waitFor();
    assert.match(await page.locator('#campaign-title').innerText(),new RegExp(headline));assert.equal(new URL(page.url()).searchParams.get('utm_campaign'),'audience-test');
-   assert.equal(await page.locator('.campaign-hero .campaign-primary').getAttribute('data-kind'),kind);
+   assert.equal(await page.locator('.campaign-hero-copy .campaign-primary').getAttribute('data-kind'),kind);
    if(kind==='property'){
     const region=page.locator('#seller-campaign-region');await page.waitForFunction(()=>document.querySelector('#seller-campaign-region')?.value==='HU321'&&document.querySelector('#seller-campaign-results')?.getAttribute('aria-busy')==='false');
-    assert.equal(await page.locator('#seller-campaign-results .landing-search-card').count(),4);assert.equal(await page.locator('.campaign-hero-image,.campaign-privacy,.campaign-how>div>p:not(.eyebrow)').count(),0);
-    assert.equal((await page.locator('.campaign-hero .campaign-primary').innerText()).trim(),'Ingyenes hirdetésfeladás');assert.equal((await page.locator('.campaign-closing .campaign-primary').innerText()).trim(),'Milyen ingatlanod van?');
+    assert.equal(await page.locator('#seller-campaign-results .landing-search-card').count(),8);assert.equal(await page.locator('.campaign-hero-image,.campaign-privacy,.campaign-lead,.campaign-text-link').count(),0);
+    assert.equal((await page.locator('.campaign-hero-copy .campaign-primary').innerText()).trim(),'Ingyenes hirdetésfeladás');assert.equal((await page.locator('.campaign-closing .campaign-primary').innerText()).trim(),'Milyen ingatlanod van?');
+    assert.equal(await region.locator('option[value="HU321"]').innerText(),'Hajdú-Bihar');
+    assert.equal(await page.locator('.campaign-closing .campaign-how ol li').count(),3);assert.equal(await page.locator('.campaign-how').count(),1);
+    assert.equal(await page.locator('.campaign-title-accent').innerText(),'Keresd meg a vevődet te magad!');
     await region.focus();await region.selectOption('');await page.waitForFunction(()=>document.querySelector('#seller-campaign-region')?.value===''&&document.querySelector('#seller-campaign-results')?.getAttribute('aria-busy')==='false');
     assert.equal(await region.evaluate(element=>element===document.activeElement),true,'Changing the county retains the focused picker');
+    const showcase=page.locator('.campaign-showcase-cta');assert.equal((await showcase.innerText()).trim(),'Megnézem az ingatlanomhoz passzoló keresőket');
+    await interact(showcase);await page.locator('#entity-form').waitFor();assert.equal((await loadDraft(page)).kind,'property');
+    await page.goBack();await page.locator('#seller-campaign-region').waitFor();
    }else{
-    assert.equal(await page.locator('.campaign-lead,.campaign-how>div>p:not(.eyebrow)').count(),0);
+    assert.equal(await page.locator('.campaign-lead,.campaign-privacy,.campaign-text-link,.landing-location-source').count(),0);
     assert.equal(await page.locator('.campaign-hero .campaign-benefits article').count(),6);
     const field=page.locator('#landing-location-input'),search=page.locator('#landing-search-form'),titleBox=await page.locator('#campaign-title').boundingBox(),fieldBox=await field.boundingBox();
     assert.ok(titleBox&&fieldBox&&fieldBox.y>titleBox.y,'The buyer location search follows the campaign headline');
+    const chips=page.locator('#landing-location-chips');assert.equal(await chips.evaluate(element=>element.getBoundingClientRect().height),0,'An empty selection reserves no extra row');
     await interact(search.locator('[type="submit"]'));assert.equal(new URL(page.url()).pathname,path);assert.match(await page.locator('#landing-location-error').innerText(),/helyszín/iu);
     await field.fill('Debrecen');await interact(page.locator('#landing-location-options [data-location-id="'+city.id+'"]').first());
+    const toggle=page.locator('#landing-location-chips-toggle'),remove=id=>page.locator('#landing-location-chips [data-remove-location="'+id+'"]');
+    assert.equal(await toggle.isVisible(),false);assert.equal(await remove(city.id).isVisible(),true,'A single place can be removed directly');
+    await interact(remove(city.id));assert.equal((await chips.innerText()).trim(),'');
+    for(const place of campaignPlaces){await field.fill(place.label);await interact(page.locator('#landing-location-options [data-location-id="'+place.id+'"]').first());if(place.id===campaignPlaces[1].id){assert.equal(await toggle.isVisible(),false,'Two short places remain directly removable');await page.screenshot({path:resolve('.local/browser-tests/screenshots',`campaign-search-inline-places-${viewport.name}.png`)});}}
+    await page.waitForFunction(()=>document.querySelector('#landing-location-chips')?.classList.contains('is-overflowing'));
+    assert.equal(await toggle.isVisible(),true);assert.equal(await remove(city.id).isVisible(),false);await interact(toggle);
+    assert.equal(await remove(city.id).isVisible(),true);assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+    for(const place of campaignPlaces.slice(1).reverse())await interact(remove(place.id));
+    assert.equal(await toggle.isVisible(),false);assert.equal(await remove(city.id).isVisible(),true,'Removing places returns to the direct inline list');
     await interact(page.locator('#landing-open-map'));await page.locator('#map-search-page').waitFor();
     assert.equal(new URL(page.url()).searchParams.get('utm_campaign'),'audience-test');assert.match(await page.locator('#landing-location-chips').innerText(),/Debrecen/);
     await page.goBack();await page.locator('#buyer-campaign-search #landing-location-input').waitFor();assert.equal(new URL(page.url()).pathname,path);
@@ -128,9 +145,11 @@ async function verify(browser,viewport){
     assert.equal(new URL(page.url()).searchParams.get('utm_campaign'),'audience-test');
     await page.goBack();await page.locator('#buyer-campaign-search #landing-location-input').waitFor();assert.equal(await page.locator('#landing-location-input').inputValue(),'');assert.equal((await page.locator('#landing-location-chips').innerText()).trim(),'');
    }
+   assert.equal(await page.locator('.campaign-footer a[href="/#landing"]').count(),0);
+   assert.doesNotMatch(await page.locator('.campaign-how').innerText(),/Három lépés/);
    const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1);assert.equal(overflow,false,'Campaign layout must fit this viewport');
    await page.screenshot({path:resolve('.local/browser-tests/screenshots',`campaign-${kind}-${viewport.name}.png`),fullPage:true});
-   await interact(page.locator('.campaign-hero .campaign-primary'));await page.locator('#entity-form').waitFor();
+   await interact(page.locator('.campaign-hero-copy .campaign-primary'));await page.locator('#entity-form').waitFor();
    assert.equal(new URL(page.url()).pathname,'/','Starting a draft leaves the public campaign path');assert.equal(new URL(page.url()).searchParams.get('utm_campaign'),'audience-test');
    assert.equal(await page.locator('#editor-header h2').innerText(),kind==='property'?'Milyen ingatlanod van?':'Milyen otthonra vágysz?');
    assert.equal(await page.locator('#hosted-auth-form').count(),0,'The campaign starts the appropriate wizard before asking for registration');
