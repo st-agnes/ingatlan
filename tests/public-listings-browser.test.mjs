@@ -51,6 +51,16 @@ async function mockPublicDocuments(context){
  await context.route(new RegExp('^'+origin.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'/(?:ingatlan|kereses)/[^/?]+(?:\\?.*)?$'),route=>route.fulfill({contentType:'text/html; charset=utf-8',body:publicShell}));
 }
 const loadDraft=page=>page.evaluate(async()=>(await import('/onboarding.js')).loadDraft());
+async function assertCompactCardGeometry(page){
+ const cards=await page.locator('.landing-showcase .compact-listing-card').evaluateAll(elements=>elements.map(element=>{
+  const box=element.getBoundingClientRect(),cta=element.querySelector('.landing-card-cta').getBoundingClientRect(),owner=element.querySelector('.listing-card-owner'),name=owner.querySelector('.owner-first-name'),button=owner.querySelector('.account-type-icon'),svg=button.querySelector('svg'),pill=owner.getBoundingClientRect(),nameBox=name.getBoundingClientRect(),buttonBox=button.getBoundingClientRect(),glyph=svg.getBoundingClientRect();
+  return {ctaInside:cta.top>=box.top-1&&cta.bottom<=box.bottom+1,iconInside:glyph.left>=buttonBox.left&&glyph.right<=buttonBox.right&&glyph.top>=buttonBox.top&&glyph.bottom<=buttonBox.bottom,nameCentered:Math.abs((nameBox.top+nameBox.bottom-pill.top-pill.bottom)/2)<=2,iconCentered:Math.abs((buttonBox.top+buttonBox.bottom-pill.top-pill.bottom)/2)<=2,pill:getComputedStyle(owner).backgroundColor};
+ }));
+ assert.ok(cards.length>0);assert.ok(cards.every(card=>card.ctaInside),'Every card CTA stays within its compact card, including tablet campaigns');
+ assert.ok(cards.every(card=>card.iconInside),'Private and agent SVG icons fit inside their circular controls');
+ assert.ok(cards.every(card=>card.nameCentered&&card.iconCentered),'Advertiser name and icon are vertically centered in the same pill');
+ assert.ok(cards.every(card=>!['transparent','rgba(0, 0, 0, 0)'].includes(card.pill)),'Search and property advertisers share the rounded pill');
+}
 async function verify(browser,viewport){
  const context=await browser.newContext({viewport:{width:viewport.width,height:viewport.height},hasTouch:viewport.touch,reducedMotion:'reduce'});
  await mockMapTiles(context);await mockPublicDocuments(context);
@@ -74,6 +84,10 @@ async function verify(browser,viewport){
  try{
   await page.goto(`${origin}/#landing`,{waitUntil:'domcontentloaded'});await page.waitForFunction(()=>document.querySelector('#landing-region')?.value==='HU321'&&document.querySelector('#landing-results')?.getAttribute('aria-busy')==='false');
   assert.equal(await page.locator('.landing-search-card').count(),16);assert.equal(await page.locator('.landing-property-card').count(),8);
+  assert.equal(await page.locator('#landing-demands-title').innerText(),'Jelenleg ingatlant keresnek');assert.equal(await page.locator('#landing-properties-title').innerText(),'Eladó ingatlanok');
+  assert.equal(await page.locator('.landing-location-source,.location-source,.street-source,.landing-buyer-hook,.landing-hero-actions [data-intent="search"]').count(),0);
+  await assertCompactCardGeometry(page);
+
   await mkdir('.local/browser-tests/screenshots',{recursive:true});await page.locator('.landing-search-card').first().scrollIntoViewIfNeeded();await page.screenshot({path:resolve('.local/browser-tests/screenshots',`public-listings-landing-${viewport.name}.png`)});
   const card=page.locator('.landing-property-card').first(),link=card.locator('h3 a.landing-title-link');
   assert.equal(await link.getAttribute('href'),`/ingatlan/${propertyKey}`);assert.match(await card.locator('h3').innerText(),/Világos/);
@@ -109,6 +123,7 @@ async function verify(browser,viewport){
    assert.equal(await page.locator('.campaign-hero-copy .campaign-primary').getAttribute('data-kind'),kind);
    if(kind==='property'){
     const region=page.locator('#seller-campaign-region');await page.waitForFunction(()=>document.querySelector('#seller-campaign-region')?.value==='HU321'&&document.querySelector('#seller-campaign-results')?.getAttribute('aria-busy')==='false');
+    await assertCompactCardGeometry(page);
     assert.equal(await page.locator('#seller-campaign-results .landing-search-card').count(),8);assert.equal(await page.locator('.campaign-hero-image,.campaign-privacy,.campaign-lead,.campaign-text-link').count(),0);
     assert.equal((await page.locator('.campaign-hero-copy .campaign-primary').innerText()).trim(),'Ingyenes hirdetésfeladás');assert.equal((await page.locator('.campaign-closing .campaign-primary').innerText()).trim(),'Milyen ingatlanod van?');
     assert.equal(await region.locator('option[value="HU321"]').innerText(),'Hajdú-Bihar');
@@ -157,6 +172,13 @@ async function verify(browser,viewport){
    await page.goto(origin+'/#onboarding?kind='+kind,{waitUntil:'domcontentloaded'});await page.locator('#entity-form').waitFor();
    assert.equal(await page.locator('#editor-header h2').innerText(),kind==='property'?'Milyen ingatlanod van?':'Milyen otthonra vágysz?','A genuine campaign CTA destination also works when opened directly');
   }
+  await page.evaluate(async ids=>{const drafts=await import('/onboarding.js'),places=await import('/locations.js');drafts.saveDraft(drafts.createDraft('search',{title:'Több környéken keresek',type:'Lakás',locationIds:ids},{editor:{locations:ids.map(places.getLocation)}}));},campaignPlaces.map(place=>place.id));
+  await page.goto(origin+'/#landing',{waitUntil:'domcontentloaded'});await page.locator('#landing-recent-search-places').waitFor();
+  const recent=page.locator('#landing-recent-search-places'),summary=await recent.evaluate(element=>{const names=element.querySelector('.landing-recent-search-place-names'),more=element.querySelector('.landing-recent-search-place-more'),text=document.createRange();text.selectNodeContents(names);const lines=[...text.getClientRects()].filter(rect=>rect.width>0);return {oneLine:lines.length<=1,inside:element.scrollWidth<=element.clientWidth+1,names:names.textContent,more:more.textContent,collapsed:!more.hidden};});
+  assert.ok(summary.oneLine&&summary.inside,'Recent search places occupy one line without overflowing: '+JSON.stringify(summary));
+  if(summary.collapsed){assert.match(summary.more,/^\+ [1-7] helyszín$/);const shown=summary.names?summary.names.split(', ').length:0;assert.equal(summary.more,`+ ${campaignPlaces.length-shown} helyszín`);}else assert.equal(summary.names,campaignPlaces.map(place=>place.label).join(', '),'When every place fits, no count is needed');
+  for(const place of campaignPlaces)assert.ok((await page.locator('#landing-recent-search-resume').getAttribute('aria-label')).includes(place.label),'Every original place remains accessible');
+  await page.screenshot({path:resolve('.local/browser-tests/screenshots',`recent-search-${viewport.name}.png`)});
   assert.ok(requests.filter(request=>request.path.startsWith('/public/')).length>=6);assert.ok(requests.every(request=>request.method==='GET'&&!request.authorization),'Public viewing and draft entry need no credentials or writes');assert.deepEqual(unhandled,[]);assert.deepEqual(errors,[]);
   const fit=await page.locator('body').evaluate(element=>element.scrollWidth<=innerWidth+1);assert.equal(fit,true,'Public detail and error pages fit the viewport');
   console.log(`Public listings ${viewport.name}: whole-card navigation, named icon roles, complete anonymous details/photos, address visibility, clone/opposite drafts, resumption and unavailable listings passed.`);

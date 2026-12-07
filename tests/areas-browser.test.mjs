@@ -35,8 +35,8 @@ async function verify(browser,viewport){
  const interact=locator=>viewport.touch?locator.tap():locator.click();
  try{
   await newEntity(page,interact,'search');
-  assert.equal(await page.locator('.location-source a').getAttribute('href'),'/THIRD-PARTY-NOTICES.txt');
-  assert.equal(await page.locator('.location-source').innerText(),'Források');
+  assert.equal(await page.locator('.location-source,.street-source').count(),0);
+  assert.equal(await page.locator('.form-sources-footer a').getAttribute('href'),'/THIRD-PARTY-NOTICES.txt');
   await query(page,'Debrecen');
   const debrecen=page.locator('#location-options [data-location-id="area:Debrecen"]');
   assert.match(await debrecen.innerText(),/Debrecen és környéke \(13 település\)/);

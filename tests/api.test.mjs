@@ -93,6 +93,30 @@ test('authentication accepts accessToken and saves no password after verifying a
   assert.notEqual(getModel().mode, 'api');
 });
 
+test('only a current rejected registration response proves that an unowned draft email can be corrected',async()=>{
+  globalThis.localStorage=storage();
+  const registration={firstName:'Anna',phone:'+36301234567'};
+  routes({'/api/auth/register':()=>response({message:'Ezzel az e-mail-címmel már létezik fiók.'},409)});
+  await assert.rejects(connectApi('https://api.example.hu','existing@example.hu','password123',registration),error=>error.status===409&&error.registrationRejected===true);
+  assert.equal(globalThis.localStorage.getItem(API_CONFIG_KEY),null);
+  routes({'/api/auth/register':()=>response({message:'Bizonytalan szerverhiba'},503)});
+  await assert.rejects(connectApi('https://api.example.hu','anna@example.hu','password123',registration),error=>error.status===503&&!error.registrationRejected);
+  routes(accountRoutes({'/api/auth/register':{accessToken:'registered-token'},'/api/me':()=>response({message:'Account lookup conflict'},409)}));
+  await assert.rejects(connectApi('https://api.example.hu','anna@example.hu','password123',registration),error=>error.status===409&&!error.registrationRejected);
+  assert.equal(globalThis.localStorage.getItem(API_CONFIG_KEY),null,'A failed verification must not publish the unverified session');
+  routes({'/api/auth/login':()=>response({message:'Login conflict'},409)});
+  await assert.rejects(connectApi('https://api.example.hu','anna@example.hu','password123'),error=>error.status===409&&!error.registrationRejected);
+});
+
+test('a stale rejected registration cannot release another tab’s newer authentication binding',async()=>{
+  globalThis.localStorage=storage();let rejectOld;
+  routes(accountRoutes({'/api/auth/register':()=>new Promise(resolve=>{rejectOld=()=>resolve(response({message:'Email already exists'},409));}),'/api/auth/login':{accessToken:'new-session'}}));
+  const old=connectApi('https://api.example.hu','old@example.hu','password123',{firstName:'Anna',phone:'+36301234567'});
+  await connectApi('https://api.example.hu','anna@example.hu','password123');rejectOld();
+  await assert.rejects(old,error=>error.code==='AUTH_ATTEMPT_SUPERSEDED'&&!error.registrationRejected);
+  assert.equal(JSON.parse(globalThis.localStorage.getItem(API_CONFIG_KEY)).token,'new-session');
+});
+
 test('workspace snapshots omit credit history explicitly while balances, ownership and incoming counts remain fresh',async()=>{
  let credits=24,pending=62;
  const calls=routes(accountRoutes({'/api/me':()=>response({...profile,credits,pendingIncomingLikeCount:pending}),
