@@ -450,6 +450,7 @@ function startSearchCopy(sourceKey){
 let landingRegions=[],landingData=null,landingError='',landingLoading=false,landingStarted=false,landingRequest=0,landingManualGeneration=0,landingRegion='';
 const isPublicListing=()=>!!parsePublicListingRoute(routeLocation.hash);
 const isSellerCampaign=()=>routeLocation.hash==='#campaign/seller';
+const isBuyerCampaign=()=>routeLocation.hash==='#campaign/buyer';
 const isMapSearch=()=>routeLocation.hash==='#map-search';
 const isPublicLanding=()=>!routeLocation.hash.startsWith('#campaign/')&&!isMapSearch()&&!isMapView()&&!isPublicListing()&&!isOnboarding()&&(routeLocation.hash==='#landing'||(hosted&&!model&&!['#login','#register'].includes(routeLocation.hash)));
 function rememberLandingRegion(id){try{if(id)globalThis.localStorage?.setItem(publicRegionStorageKey,id);else globalThis.localStorage?.removeItem(publicRegionStorageKey);}catch{}}
@@ -529,18 +530,28 @@ function refreshRecentSearch(){
 const locationSourcesLink='<a href="/THIRD-PARTY-NOTICES.txt" target="_blank" rel="noopener noreferrer">Források</a>';
 // The full, removable list stays in the DOM; only its mobile presentation folds.
 // Keeping a reserved summary row prevents map taps from moving the map itself.
-function createLocationSelection(chips,{compact=true}={}){
- let expanded=false,count=0,disposed=false;
+function createLocationSelection(chips,{compact=true,inlineUntilOverflow=false}={}){
+ let expanded=false,count=0,disposed=false,overflow=false;
  const buttonId=`${chips.id}-toggle`,listId=`${chips.id}-list`;
- const setExpanded=value=>{expanded=!!value&&count>0;chips.classList.toggle('is-expanded',expanded);document.getElementById(buttonId)?.setAttribute('aria-expanded',String(expanded));};
+ const setExpanded=value=>{expanded=!!value&&count>0&&(!inlineUntilOverflow||overflow);chips.classList.toggle('is-expanded',expanded);document.getElementById(buttonId)?.setAttribute('aria-expanded',String(expanded));};
  const measure=()=>{
   if(disposed)return;
+  // Measure the actual row, rather than guessing from the number of choices.
+  // The full accessible list is preserved regardless of summary truncation.
+  if(inlineUntilOverflow){
+   const list=chips.querySelector('.location-selection-list');
+   // Measure the same intrinsic one-line row in both inline and popup modes.
+   // Restoring styles before paint prevents resize/selection mode oscillation.
+   chips.classList.add('is-measuring');
+   overflow=count>1&&list?.clientWidth>0&&list.scrollWidth>list.clientWidth+1;
+   chips.classList.remove('is-measuring');
+   chips.classList.toggle('is-overflowing',overflow);
+   if(!overflow)setExpanded(false);
+  }
   const names=chips.querySelector('.location-selection-names'),more=chips.querySelector('.location-selection-more');
   if(!names||!more)return;
   more.hidden=true;
-  // Measure the actual row, rather than guessing from the number of choices.
-  // The full accessible list is preserved regardless of summary truncation.
-  const overflow=count>1&&names.clientWidth>0&&names.scrollWidth>names.clientWidth+1;
+  if(!inlineUntilOverflow)overflow=count>1&&names.clientWidth>0&&names.scrollWidth>names.clientWidth+1;
   more.textContent=overflow?`(${count} helyszín)`:'';more.hidden=!overflow;
  };
  const observer=compact&&typeof ResizeObserver==='function'?new ResizeObserver(measure):null;
@@ -548,12 +559,13 @@ function createLocationSelection(chips,{compact=true}={}){
  if(compact)document.fonts?.ready?.then(measure);
  if(compact){
   chips.classList.add('compact-location-chips');chips.setAttribute('tabindex','-1');
+  if(inlineUntilOverflow)chips.classList.add('adaptive-location-chips');
   chips.addEventListener('click',event=>{if(event.target.closest('[data-location-selection-toggle]')?.dataset.locationSelectionToggle!==undefined)setExpanded(!expanded);});
   chips.addEventListener('keydown',event=>{if(event.key==='Escape'&&expanded){event.preventDefault();setExpanded(false);document.getElementById(buttonId)?.focus();}});
  }
  return {
   draw(locations){
-   count=locations.length;if(!count)expanded=false;
+   count=locations.length;if(!count){expanded=false;overflow=false;chips.classList.remove('is-overflowing');}
    const items=locations.map(item=>`<span class="location-chip"><span class="location-chip-label">${esc(item.label)}${locationKindBadge(item)}</span><button type="button" data-remove-location="${esc(item.id)}" aria-label="${esc(item.label)} eltávolítása">${icon('close')}</button></span>`).join('');
    chips.innerHTML=!count?'':compact?`<button id="${esc(buttonId)}" type="button" class="location-selection-toggle" data-location-selection-toggle aria-expanded="${expanded}" aria-controls="${esc(listId)}" aria-label="Kiválasztott helyszínek (${count}), megtekintés és módosítás"><span class="location-selection-names">${esc(locations.map(item=>item.label).join(', '))}</span><span class="location-selection-more" hidden></span>${icon('chevron')}</button><div id="${esc(listId)}" class="location-selection-list" role="group" aria-label="Kiválasztott helyszínek módosítása">${items}</div>`:items;
    setExpanded(expanded);measure();
@@ -561,7 +573,11 @@ function createLocationSelection(chips,{compact=true}={}){
   destroy(){disposed=true;observer?.disconnect();},
   close(){setExpanded(false);},
   focusAfterRemove(input){
-   if(compact&&window.matchMedia?.('(max-width:767px)').matches){(document.getElementById(buttonId)||chips).focus();}
+   if(inlineUntilOverflow){
+    const next=(!overflow||expanded)?chips.querySelector('[data-remove-location]'):null;
+    (next||(overflow?document.getElementById(buttonId):chips)||chips).focus();
+   }
+   else if(compact&&window.matchMedia?.('(max-width:767px)').matches){(document.getElementById(buttonId)||chips).focus();}
    else input.focus();
   }
  };
@@ -597,8 +613,8 @@ function mountSearchLocationMap(container,{selectedIds=[],onSelect,readOnly=fals
  load();
  return {setSelection(nextIds,options={}){if(!current())return;ids=[...nextIds];if(options.focusId)focusId=options.focusId;else if(focusId&&!ids.includes(focusId))focusId='';controller?.setSelection([...ids],options);selectionHeight();},fitSelection(){controller?.fitSelection();},destroy(){disposed=true;loadVersion++;sizeObserver?.disconnect();window.removeEventListener('resize',selectionHeight);controller?.destroy();controller=null;}};
 }
-function landingPickerMarkup({mapPage=false}={}){
- return `<form id="landing-search-form" class="landing-location-search location-search-controls"><div id="landing-location-picker" class="location-picker"><label class="sr-only" for="landing-location-input">Hol keresel?</label><div class="landing-search-row"><div class="location-input-wrap"><input id="landing-location-input" type="search" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="landing-location-options" autocomplete="off" placeholder="Hol keresel?" aria-required="true" aria-describedby="landing-location-error"><div id="landing-location-options" class="location-suggestions" role="listbox" aria-label="Keresési helyszínek" hidden></div></div><button type="submit" class="btn btn-dark">${icon('search')}Keresés</button>${mapPage?'':`<button id="landing-open-map" type="button" class="btn btn-outline" data-action="landing-map">${icon('map')}Térkép</button>`}</div><div id="landing-location-chips" class="location-chips" aria-label="Kiválasztott helyszínek"></div><small id="landing-location-error" class="location-error" role="alert"></small></div><small class="landing-location-source">${locationSourcesLink}</small></form>`;
+function landingPickerMarkup({mapPage=false,showSources=true}={}){
+ return `<form id="landing-search-form" class="landing-location-search location-search-controls"><div id="landing-location-picker" class="location-picker"><label class="sr-only" for="landing-location-input">Hol keresel?</label><div class="landing-search-row"><div class="location-input-wrap"><input id="landing-location-input" type="search" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="landing-location-options" autocomplete="off" placeholder="Hol keresel?" aria-required="true" aria-describedby="landing-location-error"><div id="landing-location-options" class="location-suggestions" role="listbox" aria-label="Keresési helyszínek" hidden></div></div><button type="submit" class="btn btn-dark">${icon('search')}Keresés</button>${mapPage?'':`<button id="landing-open-map" type="button" class="btn btn-outline" data-action="landing-map">${icon('map')}Térkép</button>`}</div><div id="landing-location-chips" class="location-chips" aria-label="Kiválasztott helyszínek"></div><small id="landing-location-error" class="location-error" role="alert"></small></div>${showSources?`<small class="landing-location-source">${locationSourcesLink}</small>`:''}</form>`;
 }
 function drawMapSearchPage(){
  cleanupPublicEditor();
@@ -610,13 +626,13 @@ function paintSellerCampaignShowcase(){
  if(!isSellerCampaign())return;
  const select=document.getElementById('seller-campaign-region'),results=document.getElementById('seller-campaign-results');
  if(!select||!results)return;
- const options='<option value="">Egész Magyarország</option>'+landingRegions.map(region=>`<option value="${esc(region.id)}">${esc(region.label)}</option>`).join('');
+ const options='<option value="">Egész Magyarország</option>'+landingRegions.map(region=>`<option value="${esc(region.id)}">${esc(String(region.label||'').replace(/\s+vármegye$/iu,''))}</option>`).join('');
  if(select.innerHTML!==options)select.innerHTML=options;
  select.value=landingRegion;
  results.setAttribute('aria-busy',String(landingLoading));
  results.innerHTML=landingError?`<div class="landing-empty" role="status"><h3>A válogatás most nem elérhető.</h3><p>${esc(landingError)}</p><button class="btn btn-outline" data-action="landing-retry">Újrapróbálom</button></div>`
   :landingLoading||!landingData?'<p class="landing-loading" role="status">Összegyűjtjük a keresési igényeket…</p>'
-  :landingData.searches?.length?`<div class="landing-search-grid campaign-search-grid">${landingData.searches.slice(0,4).map(landingSearchCard).join('')}</div>`
+  :landingData.searches?.length?`<div class="landing-search-grid campaign-search-grid">${landingData.searches.slice(0,8).map(landingSearchCard).join('')}</div>`
   :`<div class="landing-empty"><h3>${landingRegion?'Ebben a vármegyében még nincs keresési igény.':'Még nincs nyilvános keresési igény.'}</h3>${landingRegion?'<p>Válassz másik vármegyét, vagy nézd meg az országos válogatást.</p><button class="btn btn-outline" data-action="landing-national">Országos válogatás</button>':''}</div>`;
 }
 function bindSellerCampaign(){
@@ -629,7 +645,7 @@ function bindSellerCampaign(){
 }
 function bindBuyerCampaign(){
  const search=document.getElementById('buyer-campaign-search');if(!search)return;
- search.innerHTML=landingPickerMarkup();
+ search.innerHTML=landingPickerMarkup({showSources:false});
  bindLandingPicker();
 }
 function drawLanding(){
@@ -665,7 +681,7 @@ function bindLandingPicker(){
  const picker=document.getElementById('landing-location-picker'),input=document.getElementById('landing-location-input'),list=document.getElementById('landing-location-options'),chips=document.getElementById('landing-location-chips'),form=document.getElementById('landing-search-form'),error=document.getElementById('landing-location-error');
  if(!picker||!form)return;input.value=landingQuery;
  let locationMap;
- const selection=createLocationSelection(chips);
+ const selection=createLocationSelection(chips,{inlineUntilOverflow:isBuyerCampaign()});
  const draw=(focusId='')=>{selection.draw(landingSelected);locationMap?.setSelection(landingSelected.map(item=>item.id),focusId?{focusId}:{});};
  const choose=(item,{fromMap=false,ancestorIds=[]}={})=>{
   if(fromMap){

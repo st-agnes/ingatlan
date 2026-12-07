@@ -16,7 +16,7 @@ test('each audience has readable public content and a direct no-auth wizard entr
     }
     for (const [,asset] of html.matchAll(/src="(\/assets\/[^"?]+)"/g)) await access(new URL('../dist'+asset,import.meta.url));
     assert.doesNotMatch(html,/<script|googletagmanager|google-analytics|doubleclick|gtag\(/i,'Campaign content must not activate tracking or advertising');
-    assert.match(html,/kölcsönös érdeklődés/i);
+    assert.match(html,/kölcsönös (?:az )?érdeklődés/i);
   }
   assert.equal(campaignAudience('/eladoknak/extra'),null);
   assert.throws(()=>campaignPage('unknown'));

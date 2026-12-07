@@ -3075,10 +3075,13 @@ test('buyer campaign map preserves its places and unfinished query on browser Ba
 });
 
 test('seller campaign shares coarse county detection, saved selection and public search cards with the landing',async()=>{
- const t=await setup({hosted:true,pathname:'/eladoknak/',detectLandingRegion:async()=> 'HU321'});await settle();
+ const fetchDemand=({region}={})=>{const data=landingFixture(region);return {...data,regions:data.regions.map(row=>({...row,label:row.label+(row.id==='HU110'?'':' vármegye')})),searches:data.searches.length?Array.from({length:12},(_,i)=>({...data.searches[0],title:'Kertes otthont keresünk '+i})):[]};};
+ const t=await setup({hosted:true,pathname:'/eladoknak/',detectLandingRegion:async()=> 'HU321',fetchLanding:fetchDemand});await settle();
  const select=t.document.getElementById('seller-campaign-region');assert.ok(select);assert.equal(select.value,'HU321');
  assert.deepEqual(JSON.parse(JSON.stringify(t.landingCalls)),[{},{region:'HU321'}]);
  assert.match(t.document.getElementById('seller-campaign-results').innerHTML,/Debrecen|Kertes otthont keresünk/);
+ assert.equal((t.document.getElementById('seller-campaign-results').innerHTML.match(/class="landing-search-card compact-listing-card"/g)||[]).length,8);
+ assert.doesNotMatch(select.innerHTML,/vármegye/iu,'The county field label already supplies the suffix');
  assert.doesNotMatch(t.document.getElementById('seller-campaign-results').innerHTML,/landing-property-card/);
  select.value='HU232';await select.handlers.change({currentTarget:select});await settle();
  assert.equal(t.document.getElementById('seller-campaign-region'),select,'Refreshing demand keeps the county picker node');
@@ -3088,6 +3091,26 @@ test('seller campaign shares coarse county detection, saved selection and public
  const saved=await setup({hosted:true,pathname:'/eladoknak/',regionStorage:{'otthonra.landing.region':'HU321'},detectLandingRegion:async()=>{throw new Error('An explicit county must not need geolocation');}});await settle();
  assert.equal(saved.document.getElementById('seller-campaign-region').value,'HU321');
  const buyer=await setup({hosted:true,pathname:'/otthonkeresoknek/'});await settle();assert.equal(buyer.landingCalls.length,0,'The buyer campaign keeps its existing static content');
+});
+
+test('buyer campaign keeps fitting places directly removable and folds only actual row overflow',async()=>{
+ const observers=[];class ResizeObserver{constructor(callback){this.callback=callback;observers.push(this);}observe(element){this.element=element;}disconnect(){this.disconnected=true;}}
+ const t=await setup({hosted:true,pathname:'/otthonkeresoknek/',mobile:true,captureTimers:true,ResizeObserver});
+ const chips=t.document.getElementById('landing-location-chips');assert.ok(chips.classList.contains('adaptive-location-chips'));assert.equal(chips.innerHTML,'');
+ assert.doesNotMatch(t.document.getElementById('buyer-campaign-search').innerHTML,/landing-location-source/);
+ await choosePublicLocation(t,'city:Debrecen');assert.equal(chips.classList.contains('is-overflowing'),false);
+ removeSelectedPlace(chips,'city:Debrecen');assert.equal(chips.innerHTML,'');assert.equal(t.document.activeElement,chips);
+ await choosePublicLocation(t,'city:Debrecen');await choosePublicLocation(t,'city:Szeged');
+ const observer=observers.find(item=>item.element===chips),list=chips.querySelector('.location-selection-list');assert.ok(observer);
+ list.clientWidth=300;list.scrollWidth=240;observer.callback();assert.equal(chips.classList.contains('is-overflowing'),false);
+ list.clientWidth=180;list.scrollWidth=240;observer.callback();assert.equal(chips.classList.contains('is-overflowing'),true);
+ toggleSelectedPlaces(t,chips);assert.equal(chips.classList.contains('is-expanded'),true);
+ observer.callback();assert.equal(chips.classList.contains('is-overflowing'),true,'An opened panel uses the same one-line measurement');
+ assert.equal(chips.classList.contains('is-measuring'),false,'The temporary measurement state never survives a callback');
+ list.clientWidth=400;observer.callback();assert.equal(chips.classList.contains('is-overflowing'),false);assert.equal(chips.classList.contains('is-expanded'),false);
+ removeSelectedPlace(chips,'city:Debrecen');assert.notEqual(t.document.activeElement.id,'landing-location-chips-toggle','An inline removal never focuses a hidden summary control');
+ removeSelectedPlace(chips,'city:Szeged');assert.equal(chips.innerHTML,'');assert.equal(chips.classList.contains('is-overflowing'),false);
+ await t.click({action:'onboarding-start',kind:'search'});assert.equal(observer.disconnected,true);
 });
 
 test('seller campaign fences stale county and geolocation responses and cannot redraw an opened wizard',async()=>{
