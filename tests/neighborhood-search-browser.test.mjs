@@ -62,7 +62,7 @@ async function searchFlow(browser,viewport){
   await (await editorField(page,'#f-maxPrice')).fill('130');await (await editorField(page,'#f-minArea')).fill('40');await fillRoomBound(page,'minRooms','1',interact);
   await (await editorField(page,'input[name="heatingTypes"][value="Hőszivattyú"]')).check();
   await fits(page);await (await editorField(page,'#f-title')).fill(title);await editorSave(page,interact);
-  await page.getByRole('heading',{name:'Elkészült a keresési igényed.',exact:true}).waitFor();
+  await page.getByRole('heading',{name:'Elkészült a keresésed.',exact:true}).waitFor();
   let saved=(await demoState(page)).searches.find(item=>item.title===title);assert.ok(saved);
   assert.deepEqual(saved.locationIds,[quarters[0].id,quarters[1].id,'city:Solymár']);
   const previousActive=(await demoState(page)).active;
@@ -97,7 +97,7 @@ async function addressFlow(browser,viewport){
  const failureGate=new Promise(resolve=>{releaseFailure=resolve;});
  const owner={id:'mock-owner',name:'Teszt Anna',email:'anna@example.test',accountType:'private'};
  const properties=[{id:'legacy-property',ownerId:owner.id,title:'Korábbi című ingatlan',locationId:'city:Debrecen',city:'Debrecen',type:'Lakás',price:65000000,area:60,wholeRooms:2,halfRooms:0,rooms:2,address:'Korábban megadott cím 3.'}];
- const search={id:'mock-search',ownerId:owner.id,title:'Teszt keresési igény',locationIds:['city:Debrecen'],type:'Lakás',maxPrice:130000000,minArea:40,minRooms:2};
+ const search={id:'mock-search',ownerId:owner.id,title:'Teszt keresés',locationIds:['city:Debrecen'],type:'Lakás',maxPrice:130000000,minArea:40,minRooms:2};
  const writes=[];
  await context.route(`${origin}/api/**`,async route=>{
   const request=route.request(),url=new URL(request.url()),path=url.pathname;

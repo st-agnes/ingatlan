@@ -616,3 +616,28 @@ form label[for],.entity-wizard .location-search-controls>label{font-size:14px}
 .form-sources-footer{margin:24px 0 0;text-align:center;font-size:11px;color:#6b7564}.form-sources-footer a,.landing-map-footer a{text-decoration:underline;text-underline-offset:3px}
 .landing-map-footer{flex:none;padding:6px 24px 12px;font-size:11px;color:#6b7564;text-align:right}
 @media(max-width:720px){.landing-seller-intro{align-items:flex-start;flex-direction:column;gap:10px;margin-bottom:16px}.landing-seller-intro>p{font-size:14px}.landing-showcase .landing-section-heading{min-height:48px}.landing-showcase .landing-demand-footer .landing-text-link{font-size:14px;white-space:normal}.landing-how h3{font-size:17px}.landing-how p{font-size:14px}}
+
+/* Every search picker exposes removable places until its actual row overflows. */
+.compact-location-chips.adaptive-location-chips{position:relative;display:block;height:auto;min-height:36px;margin:6px 0 0}
+.compact-location-chips.adaptive-location-chips:empty{display:none;height:0;min-height:0;margin:0}
+.adaptive-location-chips>.location-selection-toggle{display:none}
+.adaptive-location-chips>.location-selection-list{display:flex;position:static;flex-wrap:nowrap;gap:5px;width:100%;max-height:none;overflow:hidden;padding:0;border:0;border-radius:0;background:transparent;box-shadow:none}
+.adaptive-location-chips .location-chip{flex:0 0 auto;max-width:100%;min-width:0}.adaptive-location-chips .location-chip-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.adaptive-location-chips .location-chip button{flex:none;width:30px;height:30px}.adaptive-location-chips .location-chip button:focus-visible{outline:2px solid #6c8b59;outline-offset:-2px}
+.adaptive-location-chips.is-overflowing>.location-selection-toggle{display:flex;align-items:center;gap:7px;width:100%;height:36px;padding:4px 7px;border:1px solid #d8e3d8;border-radius:7px;background:#edf3eb;color:#31543f;text-align:left;font-size:11px;line-height:1.4;white-space:nowrap}
+.adaptive-location-chips.is-overflowing>.location-selection-toggle>svg{width:13px;height:13px}.adaptive-location-chips .location-selection-names{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}.adaptive-location-chips .location-selection-more{flex:none;font-size:10px;white-space:nowrap}
+.adaptive-location-chips.is-overflowing>.location-selection-list{display:none;position:absolute;top:calc(100% + 5px);left:0;right:0;z-index:31;flex-wrap:wrap;max-height:min(250px,40dvh);overflow:auto;overscroll-behavior:contain;padding:7px;border:1px solid #d8e3d8;border-radius:9px;background:#fff;box-shadow:0 10px 28px #263c2526}
+.adaptive-location-chips.is-overflowing.is-expanded>.location-selection-list{display:flex}
+.adaptive-location-chips.is-measuring>.location-selection-list{display:flex!important;position:absolute!important;left:0;right:0;top:0;width:100%;flex-wrap:nowrap!important;visibility:hidden!important;pointer-events:none;max-height:none!important;height:auto;overflow:hidden!important;padding:0!important;border:0!important;border-radius:0;background:transparent;box-shadow:none!important}
+.adaptive-location-chips.is-measuring .location-chip{flex:0 0 auto;max-width:none!important}.adaptive-location-chips.is-measuring .location-chip-label{overflow:visible!important}
+@media(min-width:768px){.landing-main .landing-text-search{width:min(840px,calc(100% - 48px));margin-left:auto;margin-right:auto}.campaign-buyer .buyer-campaign-search{width:min(840px,calc(100% - 32px));margin-left:auto;margin-right:auto}.campaign-buyer .buyer-campaign-search .landing-location-search{width:100%;max-width:none}}
+
+/* Messages belong to the active profile; only the counterpart needs a summary. */
+.conversation-profile-pair.is-single{grid-template-columns:minmax(0,1fr)}
+
+/* Navigation and current-profile links stay clear without widening the header. */
+.landing-seller-intro{display:block}.landing-seller-intro>p{max-width:none}.landing-seller-intro .landing-hero-actions{display:inline;margin-left:10px;vertical-align:middle}.landing-seller-intro .btn{display:inline-flex;vertical-align:middle;margin:5px 0}
+.landing .landing-header .landing-register{background:#b64f30;border-color:#b64f30;color:#fff;font-weight:700;box-shadow:0 3px 10px #b75e3020}.landing .landing-header .landing-register:hover{background:#9f4026;border-color:#9f4026}
+.workspace-profile-title[href],.own-profile-link[href] strong,.public-listing-context-summary .own-profile-link[href]{color:#35543c;text-decoration:underline;text-decoration-thickness:1.5px;text-underline-offset:3px;cursor:pointer}
+.own-profile-link[href]:focus-visible,.workspace-profile-title[href]:focus-visible{outline:2px solid #6c8b59;outline-offset:3px;border-radius:3px}
+.own-profile-link[aria-disabled=true],.workspace-profile-title[aria-disabled=true]{cursor:default}
+.sidebar .nav-button{overflow-wrap:anywhere;line-height:1.45}.sidebar .nav-button>svg{flex:none}

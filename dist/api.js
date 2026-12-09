@@ -673,7 +673,7 @@ export function listingConnectionFromApi(kind,key,value={}) {
   const text=(value,max)=>typeof value==='string'?value.trim().slice(0,max):'';
   const profile=(value,profileKind)=>{
     if(!value||!text(value.id,150)||!originFromListing(profileKind,value.publicListingKey))return null;
-    return {id:text(value.id,150),title:publicTitle(value.title,profileKind==='property'?'Eladó ingatlan':'Keresési igény'),publicListingKey:value.publicListingKey};
+    return {id:text(value.id,150),title:publicTitle(value.title,profileKind==='property'?'Eladó ingatlan':'Keresés'),publicListingKey:value.publicListingKey};
   };
   const property=profile(value.property,'property'),searchRequest=profile(value.searchRequest,'search');
   const target=kind==='property'?property:searchRequest,matchId=text(value.matchId,150),id=text(value.contact?.id,150);

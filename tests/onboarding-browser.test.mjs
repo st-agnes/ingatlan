@@ -93,6 +93,11 @@ async function verifyWizardAuth(browser,viewport){
   await page.locator('#landing-location-input').fill('Debrecen');await page.locator('#landing-location-options [role="option"]').first().waitFor();
   await page.locator('#landing-location-input').press('ArrowDown');await page.locator('#landing-location-input').press('Enter');
   await page.locator('#landing-location-chips .location-chip').waitFor({state:'attached'});
+  assert.equal(await page.locator('#landing-location-chips [data-location-selection-toggle]').isVisible(),false,'Homepage choices use the same direct one-row controls as campaign choices while they fit');
+  const firstPlace=page.locator('#landing-location-chips [data-remove-location]').first(),firstPlaceId=await firstPlace.getAttribute('data-remove-location');
+  assert.equal(await firstPlace.isVisible(),true);await interact(viewport,firstPlace);
+  assert.equal(await page.locator('#landing-location-chips .location-chip').count(),0,'A fitting homepage place is removable in one action');
+  await page.locator('#landing-location-input').fill('Debrecen');await interact(viewport,page.locator('#landing-location-options [data-location-id="'+firstPlaceId+'"]').first());
   for(let selected=1;selected<=2;selected++){const geometry=await landingGeometry(page);assert.ok(geometry.chipsTop>=geometry.inputBottom-1,'Selected locations belong below the query');assert.ok(Math.abs(geometry.offset-initialGeometry.offset)<=1,'Adding location chips must not move the button relative to the input');if(selected===1){await page.locator('#landing-location-input').fill('Debrecen');await page.locator('#landing-location-options [role="option"]').first().waitFor();await page.locator('#landing-location-input').press('ArrowDown');await page.locator('#landing-location-input').press('Enter');await page.waitForFunction(()=>document.querySelectorAll('#landing-location-chips .location-chip').length===2);}}
   await interact(viewport,page.locator('#landing-search-form button[type="submit"]'));await progress(page,1);
   assert.equal((await draft(page)).data.locationIds.length,2,'Handoff copies every choice into the new draft');

@@ -164,7 +164,7 @@ async function verifyViewport(browser, viewport) {
     const save = page.waitForResponse(response => new URL(response.url()).pathname === '/api/searches' && response.request().method() === 'POST');
     await editorSave(page, interact);
     assert.equal((await save).status(), 201);
-    await page.getByRole('heading', {name: 'Elkészült a keresési igényed.', exact: true}).waitFor();
+    await page.getByRole('heading', {name: 'Elkészült a keresésed.', exact: true}).waitFor();
     const savedState = await serverState(page), saved = savedState.searches.find(item => item.title === title);
     assert.ok(saved, 'The saved search must exist in MySQL before confirmation');
     assert.deepEqual(saved.locationIds, ['city:Debrecen', 'district:Budapest:5']);

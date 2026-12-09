@@ -23,7 +23,7 @@ async function query(page,value){await (await editorField(page,'#location-input'
 async function choose(page,interact,id){await interact(page.locator(`#location-options [data-location-id="${id}"]`));assert.equal(await page.locator('#location-input').inputValue(),'');}
 async function save(page,interact,isNewSearch=false){
  await editorSave(page,interact);
- if(isNewSearch){await page.getByRole('heading',{name:'Elkészült a keresési igényed.',exact:true}).waitFor();await interact(page.locator('.search-created-actions [data-action="close"]'));}
+ if(isNewSearch){await page.getByRole('heading',{name:'Elkészült a keresésed.',exact:true}).waitFor();await interact(page.locator('.search-created-actions [data-action="close"]'));}
  await page.locator('#entity-form').waitFor({state:'detached'});
 }
 async function verify(browser,viewport){
@@ -41,6 +41,9 @@ async function verify(browser,viewport){
   const debrecen=page.locator('#location-options [data-location-id="area:Debrecen"]');
   assert.match(await debrecen.innerText(),/Debrecen és környéke \(13 település\)/);
   await choose(page,interact,'area:Debrecen');
+  assert.equal(await page.locator('#location-chips [data-location-selection-toggle]').isVisible(),false,'One long region name stays directly editable rather than opening a disclosure');
+  assert.equal(await page.locator('#location-chips [data-remove-location="area:Debrecen"]').isVisible(),true,'The remove button remains reachable beside an ellipsized region label');
+  assert.ok(await page.locator('#location-chips').evaluate(element=>element.getBoundingClientRect().height<=36.5),'A single region occupies only one row');
   await query(page,'Budapest');
   const budapest=page.locator('#location-options [data-location-id="area:Budapest"]');
   assert.match(await budapest.innerText(),/Budapest és környéke \(81 település\)/);

@@ -331,7 +331,7 @@ test('public seed normalization converts HUF once, strips private data and gener
 });
 
 test('demo creation requests survive reload and another tab without duplicating or accepting changed payload',()=>{
-  const storage=store(),first=createModel(storage),otherTab=createModel(storage),data={title:'Új keresési igény',locationIds:[city.id],maxPrice:80,minRooms:null,floors:[11]};
+  const storage=store(),first=createModel(storage),otherTab=createModel(storage),data={title:'Új keresés',locationIds:[city.id],maxPrice:80,minRooms:null,floors:[11]};
   const before=first.getState().searches.length,saved=first.saveEntity('search',data,undefined,{creationRequestId:requestId});assert.deepEqual(saved.floors,[8],'Persisted current selection changes without changing the original creation signature');
   const replay=otherTab.saveEntity('search',{...data},undefined,{creationRequestId:requestId});assert.equal(replay.id,saved.id);assert.equal(otherTab.getState().searches.length,before+1);
   assert.equal(createModel(storage).saveEntity('search',data,undefined,{creationRequestId:requestId}).id,saved.id);

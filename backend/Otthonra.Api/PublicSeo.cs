@@ -103,7 +103,7 @@ public static class PublicSeo
         // closing script tag. No entity, prefill, contact or private budget is serialized.
         head.Append("<script type=\"application/ld+json\">").Append(JsonSerializer.Serialize(schema, WebJson)).Append("</script>");
         var body = new StringBuilder("<div class=\"landing public-listing-page\"><header class=\"landing-header public-listing-header\"><a class=\"brand\" href=\"/\"><span class=\"brand-name\">lakáspiac<span class=\"brand-dot\">.com</span></span></a><nav aria-label=\"Navigáció\"><a class=\"btn btn-outline\" href=\"/\">Vissza a kezdőoldalra</a><a class=\"btn btn-dark\" href=\"/#login\">Bejelentkezés</a></nav></header><main id=\"public-listing\" class=\"public-listing-main\"><header class=\"public-listing-heading\">");
-        body.Append("<span class=\"public-listing-kind\">").Append(property ? "Eladó ingatlan" : "Keresési igény").Append("</span><h1>").Append(E(detail.Title)).Append("</h1>")
+        body.Append("<span class=\"public-listing-kind\">").Append(property ? "Eladó ingatlan" : "Keresés").Append("</span><h1>").Append(E(detail.Title)).Append("</h1>")
             .Append("<p class=\"public-listing-place\">").Append(E(location)).Append("</p>");
         var address = Text(item, "address");
         if (property && Present(address)) body.Append("<p class=\"public-listing-address\">").Append(E(address)).Append("</p>");
