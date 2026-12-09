@@ -6,6 +6,15 @@ import {checkPublicBudgets,verifyPublicBudgets} from './public-budget-smoke.mjs'
 const source=(kind,id)=>kind+'-'+createHash('sha256').update(`otthonra:landing-source:v1:${kind}:${id.replaceAll('-','').toLowerCase()}`).digest('hex');
 const fields=['hideStreet','hideHouseNumber','isAttic','energyRating','energyRatingScheme','balcony','airConditioning','privateGarden','insulated','solarPanels'];
 
+async function checkOwnListingContext(call,path,token,activeKind){
+ const context=await call(path,{token});
+ assert.equal(context.available,false);assert.equal(context.unavailableReason,'own_listing');
+ assert.equal(context.active?.kind??null,activeKind);assert.equal(context.item,null);
+ assert.equal(context.canDecide,false);assert.equal(context.myDecision,null);assert.equal(context.matchId,null);
+ assert.doesNotMatch(JSON.stringify(context),/"(?:email|phone|contact|addressDetails|latitude|longitude|position|geocodingPlaceId)"\s*:/,'Own-listing status must not load a counterpart or contact/geocoding payload');
+ return context;
+}
+
 export async function checkPublicListingRefinements(call,baseProperty){
  const suffix=Date.now()+'-'+randomUUID(),accounts={};
  for(const role of ['buyer','seller']){
@@ -28,6 +37,9 @@ export async function checkPublicListingRefinements(call,baseProperty){
  assert.equal(property.publicListingKey,propertyKey);
  await call(propertyContext,{status:401});
  assert.equal((await call(propertyContext,{token:buyer})).unavailableReason,'no_active_profile');
+ await checkOwnListingContext(call,propertyContext,seller,null);
+ await call('/me/active',{token:seller,method:'PUT',body:{kind:'property',id:property.id}});
+ await checkOwnListingContext(call,propertyContext,seller,'property');
  let detail=await call(publicPath);
  assert.equal(detail.key,propertyKey);assert.equal(detail.sourceKey,propertyKey);assert.equal(detail.kind,'property');
  assert.equal(detail.href,'/ingatlan/'+propertyKey);
@@ -50,7 +62,10 @@ export async function checkPublicListingRefinements(call,baseProperty){
   balcony:false,elevator:false,atticPreference:'only',minEnergyRating:'B',description:'Tágas, világos otthont keresek.'};
  let search=await call('/searches',{token:buyer,method:'POST',body:criteria,status:201});
  assert.equal(search.publicListingKey,source('search',search.id));
+ const ownSearchContext='/listings/search/'+search.publicListingKey+'/context';
+ await checkOwnListingContext(call,ownSearchContext,buyer,null);
  await call('/me/active',{token:buyer,method:'PUT',body:{kind:'search',id:search.id}});
+ await checkOwnListingContext(call,ownSearchContext,buyer,'search');
  const has=async()=> (await call('/feed',{token:buyer})).items.some(item=>item.propertyId===property.id);
  assert.equal(await has(),false,'Unknown attic and unmarked legacy energy cannot satisfy explicit criteria');
  const modern={...base,isAttic:true,energyRating:'A+',energyRatingScheme:'2023',balcony:false,airConditioning:false,privateGarden:false,insulated:false,solarPanels:false,hideStreet:false,hideHouseNumber:false};
@@ -106,7 +121,7 @@ export async function checkPublicListingRefinements(call,baseProperty){
  assert.equal(Object.hasOwn(searchDetail.clonePrefill,'title'),false,'A copied profile receives a new automatic title');
  map=await call(searchPath+'/map');assert.deepEqual(map.locationIds,cloneBody.locationIds);assert.equal(map.externalUrl,null);noPrivate(map,[clonedSearch.id]);
  await call('/me/active',{token:buyer,method:'PUT',body:{kind:'search',id:clonedSearch.id}});
- listingContext=await call('/listings/search/'+searchKey+'/context',{token:buyer});assert.equal(listingContext.available,false);assert.equal(listingContext.unavailableReason,'opposite_profile_required');assert.equal(listingContext.item,null);
+ await checkOwnListingContext(call,'/listings/search/'+searchKey+'/context',buyer,'search');
  await call('/searches/'+clonedSearch.id,{token:buyer,method:'PUT',body:{...criteria,atticPreference:'exclude',balcony:true}});
  await call('/decisions',{token:buyer,method:'POST',body:{propertyId:property.id,searchRequestId:clonedSearch.id,liked:false}});
  listingContext=await call(propertyContext,{token:buyer});assert.equal(listingContext.myDecision,'passed');assert.equal(listingContext.canDecide,false);assert.equal(listingContext.unavailableReason,'already_passed');
@@ -222,8 +237,12 @@ async function checkListingBudgetContexts(call,budget){
  for(const row of [partial,buyerPartial])await call('/searches/'+row.id,{token:buyer,method:'DELETE',status:204});
  await call('/searches/'+exact.id,{token:buyer,method:'DELETE',status:204});
  const selfSearch=await call('/searches',{token:seller,method:'POST',body:{title:'Saját profil nem lehet partner',city:ownSearch.city,locationIds:ownSearch.locationIds,type:ownSearch.type,balcony:false,elevator:false},status:201});
+ const selfSearchPath='/listings/search/'+source('search',selfSearch.id)+'/context';
+ await checkOwnListingContext(call,selfSearchPath,seller,'property');
+ const foreignSameKind=await call(selfSearchPath,{token:buyer});assert.equal(foreignSameKind.unavailableReason,'opposite_profile_required');assert.equal(foreignSameKind.item,null,'An unrelated same-kind listing still requires an opposite profile');
  await call('/me/active',{token:seller,method:'PUT',body:{kind:'search',id:selfSearch.id}});
- const self=await call(propertyPath,{token:seller});assert.equal(self.available,false);assert.equal(self.unavailableReason,'own_listing');assert.equal(self.item,null);
+ await checkOwnListingContext(call,selfSearchPath,seller,'search');
+ await checkOwnListingContext(call,propertyPath,seller,'search');
  await call('/searches/'+selfSearch.id,{token:seller,method:'DELETE',status:204});
  await call('/me/active',{token:seller,method:'PUT',body:{kind:'property',id:propertyId}});
  const streets=(await call('/locations?q='+encodeURIComponent('Budapest Nádor')+'&kind=search&limit=25')).items.filter(row=>row.kind==='street');assert.ok(streets.length);

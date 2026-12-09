@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import fs from 'node:fs/promises';
-import {listingHref,parsePublicListingRoute,publicListingMarkup,publicListingLoading,publicListingError,listingProfileOptionsMarkup,publicAuthorMarkup} from '../dist/public-listings.js';
+import {listingHref,parsePublicListingRoute,publicListingMarkup,listingDecisionMarkup,publicListingLoading,publicListingError,listingProfileOptionsMarkup,publicAuthorMarkup} from '../dist/public-listings.js';
 import * as interestHelpers from '../dist/interest.js';
 
 const source=await fs.readFile(new URL('../dist/app.js',import.meta.url),'utf8');
@@ -16,7 +16,7 @@ const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{reso
 function harness(overrides={}){
  const app={innerHTML:''},inserted=[],buttons=[{disabled:false},{disabled:false}],calls={render:[],decisions:[],toasts:[],push:[],replace:[],back:0,expired:[],credits:0,scroll:0,activations:[],profiles:[],editors:[],modals:[],retiredConversations:0};let modal=null;
  const ctx=vm.createContext({console,Promise,AbortController,location:{hash:route},session:'session-a',busy:false,state:{user:{id:'viewer'}},modalCleanup:null,incoming:[],incomingPage:null,workspaceCacheModel:null,workspaceCacheSession:null,imageIndex:0,page:'discover',tab:'recommended',feedbackPrompt:null,deferredFeedbackPrompt:null,matches:[],
-  listingHref,parsePublicListingRoute,publicListingMarkup,publicListingLoading,publicListingError,listingProfileOptionsMarkup,publicAuthorMarkup,publicPageMetadata:metadata=>{ctx.document.title=metadata.title;},...interestHelpers,
+  listingHref,parsePublicListingRoute,publicListingMarkup,listingDecisionMarkup,publicListingLoading,publicListingError,listingProfileOptionsMarkup,publicAuthorMarkup,publicPageMetadata:metadata=>{ctx.document.title=metadata.title;},...interestHelpers,
   document:{title:'',getElementById(id){if(id==='app')return app;if(id==='public-listing'&&app.innerHTML.includes('id="public-listing"'))return {insertAdjacentHTML:(_position,value)=>inserted.push(value)};return null;},querySelector:selector=>selector==='.modal'?modal:null,querySelectorAll:()=>buttons},
   model:{getState:async()=>({active:{kind:'search',id:'active-search'}}),decide:async(item,liked,options)=>{calls.decisions.push({item,liked,options});return {}; }},
   onboardingSessionKey:()=>ctx.session,sameActive:(a,b)=>a?.id===b?.id&&a?.kind===b?.kind,fetchPublicListing:async()=>detail,getListingContext:async()=>context,getListingProfiles:async(...args)=>{calls.profiles.push(args);return {kind:'search',items:[{profile:context.active,score:100,isExact:true,compatible:true,isActive:true},{profile:{...context.active,id:'second-search',title:'Másik keresésem'},score:73,isExact:false,compatible:true,isActive:false}],total:2,offset:0,limit:50,hasMore:false};},getListingMap:async()=>({kind:'property',available:true,locationIds:['city:Debrecen'],externalUrl:null}),
@@ -40,6 +40,20 @@ test('a full listing uses its own pair and returns a discovery decision to disco
 test('interest confirmation uses the same exact message when a match is created',async()=>{
  const h=harness();h.setView();h.ctx.model.decide=async()=>({match:{id:'matched-pair'}});
  await h.api.decidePublicListing(true);assert.deepEqual(h.calls.toasts,[[interestHelpers.INTEREST_SENT_MESSAGE]]);
+});
+test('a new mutual interest on a directly opened listing offers authorized contact methods immediately',async()=>{
+ const h=harness(),celebrations=[];h.ctx.history.state=null;h.setView();h.ctx.celebrate=(...args)=>celebrations.push(args);
+ h.ctx.model.decide=async()=>({matchId:'existing-match'});h.ctx.model.getListingConnection=async()=>connectedReceipt();
+ await h.api.decidePublicListing(true);assert.equal(celebrations.length,1);assert.equal(celebrations[0][0].partner.email,'anna@example.test');assert.equal(celebrations[0][1].publicListing,true);assert.equal(h.ctx.location.hash,route);assert.equal(h.calls.activations.length,0);
+});
+test('late direct-listing match contacts do not replace a newly opened dialog',async()=>{
+ const h=harness(),pending=deferred(),celebrations=[];h.ctx.history.state=null;h.setView();h.ctx.celebrate=(...args)=>celebrations.push(args);
+ h.ctx.model.decide=async()=>({matchId:'existing-match'});h.ctx.model.getListingConnection=async()=>pending.promise;
+ const decision=h.api.decidePublicListing(true);await settleConnection();h.ctx.openModal('A newly opened dialog');pending.resolve(connectedReceipt());await decision;assert.equal(celebrations.length,0);assert.equal(h.calls.decisions.length,0,'The decision stub is never replayed');
+});
+test('confirmed ownership is independent of an active-profile change during detail loading',async()=>{
+ const h=harness({getListingContext:async()=>({...context,unavailableReason:'own_listing',active:{kind:'property',id:'previous-active'}})});
+ await h.api.publicListingPage();assert.match(h.app.innerHTML,/Ez a saját ingatlanod/);assert.doesNotMatch(h.app.innerHTML,/Melyik keresésedhez|public-listing-context|public-listing-invitation|Az aktív profil adatai most nem tölthetők be/);
 });
 
 test('a directly viewed partial listing is actionable even when unseen exact recommendations remain',async()=>{
@@ -178,17 +192,38 @@ test('own listings, forbidden agent pairs and signed-out viewers never open a pr
 const connectedReceipt=()=>({connected:true,matchId:'existing-match',contact:{id:'partner',name:'Kapcsolat Anna',email:'anna@example.test',phone:'+36 30 555 0191',accountType:'private'},property:{id:'target-property',title:detail.title,publicListingKey:key},searchRequest:{id:'owned-search',title:'A kapcsolódó keresésem',publicListingKey:'search-'+'b'.repeat(64)}});
 const settleConnection=()=>new Promise(resolve=>setImmediate(resolve));
 
-test('an optional slow connection never delays detail actions and only patches the author when ready',async()=>{
- const pending=deferred(),author={outerHTML:''},stateOptions=[],h=harness();
+test('an optional slow connection never delays details and patches only author and decision dock when ready',async()=>{
+ const pending=deferred(),author={outerHTML:''},dock={outerHTML:''},stateOptions=[],h=harness();
  const original=h.ctx.document.getElementById;h.ctx.document.getElementById=id=>id==='public-listing-author'?author:original(id);
+ const query=h.ctx.document.querySelector;h.ctx.document.querySelector=selector=>selector==='.public-listing-decision-dock'?dock:query(selector);
  h.ctx.model.getListingConnection=async()=>pending.promise;h.ctx.model.getState=async options=>{stateOptions.push(options);return {user:{id:'viewer'},active:{kind:'search',id:'active-search'}};};
  assert.equal(await h.api.publicListingPage(),true);const painted=h.app.innerHTML;
  assert.match(painted,/data-action="public-listing-decision"/);assert.doesNotMatch(painted,/public-listing-contact-info|anna@example.test/);
  assert.equal(stateOptions[0].includeLedger,false);assert.equal(stateOptions[0].includeDecisions,false);
  pending.resolve(connectedReceipt());await settleConnection();
- assert.equal(h.app.innerHTML,painted,'Author enhancement must not remount the page or its decision controls');
+ assert.equal(h.app.innerHTML,painted,'Optional contact enhancement never remounts the listing or active-profile controls');
  assert.match(author.outerHTML,/public-listing-contact-info/);assert.doesNotMatch(author.outerHTML,/anna@example.test|555 0191|Kapcsolat Anna/);
+ assert.match(dock.outerHTML,/public-listing-mutual-dock/);assert.doesNotMatch(dock.outerHTML,/public-listing-decision"/);
  assert.equal(h.api.view.connection.matchId,'existing-match');
+});
+test('contact action reuses an in-flight authorized lookup and fences navigation before opening',async()=>{
+ for(const navigate of ['none','route','modal']){
+  const h=harness(),pending=deferred(),contacts=[];let reads=0;
+  h.ctx.model.getListingConnection=async()=>{reads++;return pending.promise;};h.ctx.openContact=(...args)=>contacts.push(args);h.setView({context:{...context,matchId:'existing-match'}});
+  const first=h.api.loadPublicListingConnection(h.api.view),opening=h.api.openPublicListingContact();assert.equal(reads,1);
+  if(navigate==='route')h.ctx.location.hash='#landing';if(navigate==='modal')h.ctx.openModal('A newly opened dialog');pending.resolve(connectedReceipt());await Promise.all([first,opening]);
+  assert.equal(contacts.length,navigate==='none'?1:0);assert.equal(h.calls.activations.length,0);assert.equal(h.calls.decisions.length,0);
+ }
+});
+test('a disconnected optional lookup leaves existing decision controls untouched',async()=>{
+ const h=harness(),dock={outerHTML:'Unchanged decision controls'},query=h.ctx.document.querySelector;
+ h.ctx.document.querySelector=selector=>selector==='.public-listing-decision-dock'?dock:query(selector);h.ctx.model.getListingConnection=async()=>({connected:false});
+ await h.api.publicListingPage();await settleConnection();assert.equal(dock.outerHTML,'Unchanged decision controls');assert.equal(h.api.view.connection,null);
+});
+test('a failed optional contact lookup remains retryable without exposing stale contact data',async()=>{
+ const h=harness(),contacts=[];h.setView({context:{...context,matchId:'existing-match'}});h.ctx.openContact=(...args)=>contacts.push(args);
+ h.ctx.model.getListingConnection=async()=>{throw new Error('Temporary outage');};await h.api.openPublicListingContact();assert.equal(contacts.length,0);assert.equal(h.calls.toasts.length,1);
+ h.ctx.model.getListingConnection=async()=>connectedReceipt();await h.api.openPublicListingContact();assert.equal(contacts.length,1);assert.equal(contacts[0][0],'existing-match');
 });
 
 test('existing connection contacts work independently of active kind but never for a signed-out viewer',async()=>{

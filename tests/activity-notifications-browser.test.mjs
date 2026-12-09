@@ -230,6 +230,22 @@ async function deletionAndUnavailable(browser,viewport){
  },`delete-${viewport.name}`);
 }
 
+async function headerPopupWorkflow(browser,viewport){
+ const t=await fixture(browser,viewport),{page,server}=t;
+ await inspect(t,async()=>{
+  await page.goto(origin+'/#settings',{waitUntil:'domcontentloaded'});await page.locator('#profile-form').waitFor();await page.locator('#workspace-refresh-status').waitFor({state:'hidden'});
+  const field=page.locator('#f-name');await field.fill('Nem mentett keresztnevem');const activeBefore={...server.active};
+  assert.equal(await page.locator('#notifications-top-button').getAttribute('data-page'),null);await interact(viewport,page.locator('#notifications-top-button'));await page.locator('#notification-popup-list').waitFor();await badge(page,0);
+  assert.equal(new URL(page.url()).hash,'#settings');assert.equal(await field.inputValue(),'Nem mentett keresztnevem');assert.equal(server.visits.length,1);assert.equal(server.reads.length,0);assert.deepEqual(server.active,activeBefore);
+  const popup=page.locator('#notification-popup-panel');assert.equal(await popup.locator('[data-notification-id]').count(),9);assert.doesNotMatch(await popup.innerText(),/PRIVATE_FOREIGN_CONTACT|PRIVATE_FOREIGN_PHONE/);
+  await interact(viewport,popup.locator(`[data-notification-id="${notices.credit}"] [data-action="notification-read"]`));await eventually(()=>server.reads.includes(notices.credit),'Popup read reaches the same authorized notification API');
+  await page.keyboard.press('Escape');await popup.waitFor({state:'detached'});assert.equal(new URL(page.url()).hash,'#settings');assert.equal(await field.inputValue(),'Nem mentett keresztnevem');assert.equal(await page.locator('.main').getAttribute('inert'),null);
+  await interact(viewport,page.locator('#notifications-top-button'));await page.locator('#notification-popup-list').waitFor();await eventually(()=>server.visits.length===2,'Each deliberate popup opening acknowledges its rendered page boundary');
+  await interact(viewport,page.locator(`#notification-popup-panel [data-notification-id="${notices.credit}"] [data-action="notification-open"]`));await page.waitForFunction(()=>location.hash==='#credits');await page.locator('#notification-popup-panel').waitFor({state:'detached'});assert.deepEqual(server.active,activeBefore);
+  console.log(`Activity notifications popup ${viewport.name}: retained settings draft, independent overlay, menu visit, explicit reads, Escape and deliberate target navigation passed.`);
+ },`popup-${viewport.name}`);
+}
+
 const browser=await chromium.launch({headless:true});let failures=0;
-try{for(const viewport of viewports)for(const verify of [accountWideLikes,eventTargets,deletionAndUnavailable]){try{await verify(browser,viewport);}catch(error){failures++;console.error(`${verify.name} ${viewport.name}: ${error.stack||error}`);}}}finally{await browser.close();}
+try{for(const viewport of viewports)for(const verify of [headerPopupWorkflow,accountWideLikes,eventTargets,deletionAndUnavailable]){try{await verify(browser,viewport);}catch(error){failures++;console.error(`${verify.name} ${viewport.name}: ${error.stack||error}`);}}}finally{await browser.close();}
 if(failures)process.exitCode=1;
