@@ -32,6 +32,20 @@ test('a public detail context evaluates its own pair and retains the decision an
  assert.equal(seller.active.kind,'property');assert.equal(seller.item.maxPrice,incoming.maxPrice);assert.equal(seller.likeCost,2);
  assert.equal(m.getListingContext('property',card.publicListingKey).active,null,'An active same-kind profile cannot decide against the listing');
 });
+test('own listing context takes precedence over missing, same-kind and opposite active profiles',()=>{
+ const storage=store(),clock=()=>new Date('2026-10-31T12:00:00Z').toISOString(),initial=createModel(storage,clock);
+ initial.activate('search','own-s1');const raw=JSON.parse(storage.getItem(STORAGE_KEY));
+ for(const active of [null,{kind:'property',id:'own-p1'},{kind:'search',id:'own-s1'}]){
+  storage.setItem(STORAGE_KEY,JSON.stringify({...raw,active}));const m=createModel(storage,clock),before=m.getState();
+  for(const [kind,entity]of [['property',before.properties.find(row=>row.id==='own-p1')],['search',before.searches.find(row=>row.id==='own-s1')]]){
+   const context=m.getListingContext(kind,entity.publicListingKey);
+   assert.equal(context.unavailableReason,'own_listing');assert.equal(context.item,null);assert.equal(context.canDecide,false);
+   assert.equal(context.myDecision,null);assert.equal(context.matchId,null);
+   assert.doesNotMatch(JSON.stringify(context),/"(?:email|phone|contact|addressDetails|latitude|longitude)"\s*:/);
+  }
+  assert.deepEqual(m.getState(),before,'Inspecting an owned listing cannot activate a profile, bill or make a decision');
+ }
+});
 test('a direct detail decision permits partials while discovery keeps exact-first consent and address privacy',()=>{
  const storage=store(),m=createModel(storage),initial=m.feed()[0];m.activate('search',m.getState().active.id);const raw=JSON.parse(storage.getItem(STORAGE_KEY));
  const property=raw.properties.find(item=>item.id===initial.id);property.price=500;property.hideStreet=true;property.hideHouseNumber=true;

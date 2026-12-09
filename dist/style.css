@@ -391,6 +391,13 @@ form label[for],.entity-wizard .location-search-controls>label{font-size:14px}
 .decision-dock .decision.like.is-selected{outline-color:#bd6849}
 .decision-dock .decision:disabled:hover{transform:none}
 .decision-dock .decision-choice-mark{color:#3e5834;font-weight:650}
+/* Keep the action frame conspicuous and its choices legible at every entry point. */
+.decision-dock{padding:13px 15px 12px;border:2px solid #456a51;border-radius:22px;background:#fffef9;box-shadow:0 8px 32px #263b2840,0 0 0 4px #edf3ecb3}
+.decision-dock .decision-headings{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:260px;max-width:100%;margin:0 auto 9px;gap:8px;text-align:center;font-size:13px;line-height:1.3;font-weight:750;color:#26352e}
+.decision-dock .card-actions{margin-bottom:8px}.decision-dock .decision{width:56px;height:56px;border-width:2px}.decision-dock .decision-labels{font-size:12px;color:#40563b}.decision-dock .decision-labels small{font-size:10px}
+body:has(.discovery-decision-dock) .content{padding-bottom:200px}html:has(.discovery-decision-dock){scroll-padding-bottom:200px}
+body:has(.discovery-decision-dock):not(:has(.modal)) #toast{bottom:calc(180px + env(safe-area-inset-bottom,0px))}
+@media(max-height:600px){.decision-dock{padding-top:9px;padding-bottom:9px}.decision-dock .decision{width:46px;height:46px}.decision-dock .decision-headings{margin-bottom:5px;font-size:12px}.decision-dock .decision-labels{font-size:11px}}
 .decision-dock .decision-dock-message{font-size:11px;line-height:1.45;margin:0 0 10px;color:#53674c;text-align:center;overflow-wrap:anywhere}
 .incoming-actions>.incoming-decision-dock{flex:1 1 260px;width:260px;max-width:100%;margin-inline:auto}
 .modal .incoming-actions:has(.notification-decision-dock){position:sticky;bottom:-30px;z-index:12;margin-top:15px;padding:13px 0 5px;background:var(--bg);border-top:1px solid var(--line)}
@@ -641,3 +648,23 @@ form label[for],.entity-wizard .location-search-controls>label{font-size:14px}
 .own-profile-link[href]:focus-visible,.workspace-profile-title[href]:focus-visible{outline:2px solid #6c8b59;outline-offset:3px;border-radius:3px}
 .own-profile-link[aria-disabled=true],.workspace-profile-title[aria-disabled=true]{cursor:default}
 .sidebar .nav-button{overflow-wrap:anywhere;line-height:1.45}.sidebar .nav-button>svg{flex:none}
+
+/* Compact counterpart listing cards and the already authorized contact methods. */
+.conversation-profile-pair>.conversation-listing-card,.conversation-profile-pair.is-compact>.conversation-listing-card{display:flex;align-items:center;gap:9px;padding:8px;min-width:0;border-radius:10px;background:#fff;border-color:#e3e7df}
+.conversation-listing-cover{width:55px;height:58px;flex:none;display:flex;align-items:center;justify-content:center;overflow:hidden;border-radius:7px;background:#edf3ec;color:var(--green)}
+.conversation-listing-cover img{display:block;width:100%;height:100%;object-fit:cover}.conversation-listing-cover>svg{width:25px;height:25px}
+.conversation-listing-copy{min-width:0;flex:1}.conversation-listing-copy>.conversation-listing-link{display:flex;align-items:center;gap:5px;font-size:12px;font-weight:700;line-height:1.45;text-decoration:underline;text-underline-offset:3px}
+.conversation-listing-copy>.conversation-listing-link>svg{width:13px;height:13px;flex:none}.conversation-listing-copy>.conversation-listing-link>svg:first-child{display:none}
+.conversation-listing-copy p{margin:4px 0 0;font-size:10px;line-height:1.45;color:#697665;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.conversation-profile-pair.is-compact .conversation-listing-cover{width:40px;height:49px}.conversation-profile-pair.is-compact .conversation-listing-link{font-size:11px}
+.matched-contact-methods{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:20px 0;text-align:left}.matched-contact-method{min-width:0;display:flex;align-items:center;gap:9px;border:1px solid #d6e0d2;border-radius:10px;padding:12px;background:#f4f7f1;color:var(--ink)}
+.matched-contact-method:hover{background:#eaf1e5;border-color:#99af8e}.matched-contact-method>svg{width:20px;height:20px;flex:none;color:var(--green)}.matched-contact-method>svg:last-child{width:15px;height:15px;margin-left:auto}
+.matched-contact-method>span{min-width:0}.matched-contact-method small{display:block;margin-bottom:3px;font-size:11px;color:#687961}.matched-contact-method strong{display:block;font-size:13px;font-weight:650;line-height:1.45;overflow-wrap:anywhere}
+@media(max-width:600px){.matched-contact-methods{grid-template-columns:minmax(0,1fr);gap:8px}.matched-contact-method{padding:10px 12px}.conversation-listing-cover{width:45px;height:52px}}
+
+/* Header notifications are an independent layer: the underlying form stays mounted. */
+.notification-popup-backdrop{position:fixed;inset:0;overflow:auto;z-index:2200;background:#172b2447;display:flex;align-items:flex-start;justify-content:flex-end;padding:20px;overscroll-behavior:contain}
+.notification-popup-panel{width:min(720px,100%);max-height:calc(100dvh - 40px);overflow-y:auto;overscroll-behavior:contain;border:2px solid #456a51;border-radius:20px;background:#faf9f6;box-shadow:0 20px 70px #12281b45;padding:20px}
+.notification-popup-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:16px}.notification-popup-heading h2{margin:0;font-size:23px}.notification-popup-heading .icon-button{flex:none;background:#edf3ec;border:1px solid #c6d6c6}.notification-popup-status{font-size:16px;padding:24px 0}.notification-popup-error{display:block}.notification-popup-error p{margin:0 0 14px}
+.notification-popup-panel .notification-card{padding:16px;grid-template-columns:36px minmax(0,1fr) auto;gap:12px}.notification-popup-panel .notification-title h2{font-size:16px}.notification-popup-panel .notification-copy p{font-size:14px}.notification-popup-panel .notification-actions{flex-wrap:wrap}.notification-popup-panel .notification-read{min-height:40px}
+@media(max-width:600px){.notification-popup-backdrop{padding:10px}.notification-popup-panel{padding:16px 12px;max-height:calc(100dvh - 20px);border-radius:16px}.notification-popup-panel .notification-card{grid-template-columns:28px minmax(0,1fr);padding:13px 10px}.notification-popup-panel .refund-amount{grid-column:2}.notification-popup-panel .notification-event-icon{width:28px;height:28px}.notification-popup-panel .notification-summary{font-size:14px}}

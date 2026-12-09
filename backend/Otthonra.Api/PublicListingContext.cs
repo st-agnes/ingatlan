@@ -51,9 +51,11 @@ public static class PublicListingContext
             var active = ActiveSummary(activeProperty, activeSearch);
             var cost = AccountTypes.LikeCost(user.AccountType, user.ActiveKind);
             ListingInteractionContext Unavailable(string reason) => new(false, active, LikeCost: cost, Credits: user.Credits, UnavailableReason: reason);
+            // Ownership is independent of the current selection. An owner may
+            // have this same-kind profile active, or no active profile at all.
+            if (targetOwner.Id == user.Id) return Results.Ok(Unavailable("own_listing"));
             if (active is null) return Results.Ok(Unavailable("no_active_profile"));
             if (kind == active.Kind) return Results.Ok(Unavailable("opposite_profile_required"));
-            if (targetOwner.Id == user.Id) return Results.Ok(Unavailable("own_listing"));
             if (!AccountTypes.CanInteract(user.AccountType, targetOwner.AccountType)) return Results.Ok(Unavailable("agent_pair_forbidden"));
             property ??= activeProperty!; search ??= activeSearch!;
             var buyer = activeSearch is not null;

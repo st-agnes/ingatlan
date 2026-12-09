@@ -110,14 +110,22 @@ test('signed-in detail pages show the authoritative active-profile score and ava
  assert.doesNotMatch(publicListingMarkup(property,{context:activeContext}),/public-listing-context|public-listing-decision/);
  assert.equal(listingContextMarkup({...activeContext,active:{...activeContext.active,kind:'property'}},{kind:'property'}),'');
 });
-test('prior decisions and mutual matches stay visible without allowing another charge',()=>{
- for(const [state,text] of [[{myDecision:'liked'},INTEREST_SENT_MESSAGE],[{myDecision:'passed'},'Ezt az ajánlatot már elutasítottad.'],[{matchId:'match-id'},'Már kapcsolatban vagytok.']]){
+test('prior one-sided decisions stay visible without allowing another charge',()=>{
+ for(const [state,text] of [[{myDecision:'liked'},INTEREST_SENT_MESSAGE],[{myDecision:'passed'},'Ezt az ajánlatot már elutasítottad.']]){
   const markup=publicListingMarkup(property,{signedIn:true,context:{...activeContext,...state}}),buttons=markup.match(/<button\b[^>]*data-action="public-listing-decision"[^>]*>/g)||[];
   assert.ok(markup.includes(text));assert.equal(buttons.length,2);assert.ok(buttons.every(button=>/ disabled>/.test(button)),'Both choices become read-only');
   const selected=buttons.filter(button=>/is-selected/.test(button));assert.equal(selected.length,1);assert.match(selected[0],/aria-pressed="true"/);assert.match(selected[0],new RegExp(`data-liked="${state.myDecision==='passed'?'false':'true'}"`));assert.match(markup,/Ezt választottad/);
  }
  const lowCredits=publicListingMarkup(property,{signedIn:true,context:{...activeContext,credits:1}});
  assert.match(lowCredits,/<button[^>]*data-liked="true"[^>]* disabled>/);assert.match(lowCredits,/<button[^>]*data-liked="false"[^>]*aria-pressed="false">/);
+});
+test('mutual listings replace both decisions with the existing verified contact action',()=>{
+ for(const [context,connection] of [[{...activeContext,matchId:'match-id'},null],[{unavailableReason:'opposite_profile_required',active:{kind:'property'}},{connected:true}],[null,{connected:true}]]){
+  const markup=publicListingMarkup(property,{signedIn:true,context,connection});
+  assert.match(markup,/public-listing-mutual-dock/);assert.match(markup,/Az érdeklődés kölcsönös!/);assert.match(markup,/data-action="public-listing-contact-info"/);
+  assert.doesNotMatch(markup,/data-action="public-listing-decision"|anna@example|555 0191/,'The footer opens authorized contacts rather than exposing or submitting them');
+ }
+ assert.doesNotMatch(publicListingMarkup(property,{context:{...activeContext,matchId:'match-id'},connection:{connected:true}}),/public-listing-mutual-dock/,'An anonymous page never gains account actions');
 });
 test('direct partial public listing decisions need no discovery consent or exact-first prompt',()=>{
  const partial={...activeContext,isExact:false,compatibilityScore:74,requiresApproximateConsent:true};
@@ -155,7 +163,7 @@ test('interest presentation combines phone and message and preserves the request
 });
 test('shared decision docks always offer the same two choices and escape listing metadata',()=>{
  const markup=decisionDockMarkup({likeAction:'incoming-like',passAction:'incoming-pass',data:{id:'unsafe" onclick="bad',kind:'search','invalid"':'ignored'},cost:2,decision:'passed',message:'<untrusted>'});
- assert.equal((markup.match(/<button\b/g)||[]).length,2);assert.equal((markup.match(/ disabled>/g)||[]).length,2);
+ assert.equal((markup.match(/<button\b/g)||[]).length,2);assert.equal((markup.match(/ disabled>/g)||[]).length,2);assert.match(markup,/decision-headings[^>]*><span>Nem az igazi<\/span><span>Tetszik<\/span>/);assert.match(markup,/decision-pass-caption[^>]*><span>Lássuk a következőt!<\/span>/);
  assert.match(markup,/decision is-selected[^>]*data-action="incoming-pass"[^>]*aria-pressed="true"/);assert.match(markup,/data-part="phone"/);assert.match(markup,/data-part="message"/);
  assert.match(markup,/data-id="unsafe&quot; onclick=&quot;bad"/);assert.doesNotMatch(markup,/data-invalid|<untrusted>|Részletek/);assert.match(markup,/&lt;untrusted&gt;/);
 });
@@ -174,7 +182,7 @@ test('own listing details replace every creation and profile option with a yello
   const context={...activeContext,active:{...activeContext.active,kind:kind==='property'?'search':'property'},unavailableReason:'own_listing'};
   assert.equal(listingContextMarkup(context,{kind}),'','Canonical ownership overrides even a stale active-profile comparison');
   const markup=publicListingMarkup(detail,{signedIn:true,context,connection:{connected:true}});
-  assert.match(markup,/class="public-listing-own-notice" role="status"/);assert.match(markup,/>Ez a saját hirdetésed\.<\/span>/);
+  assert.match(markup,/class="public-listing-own-notice" role="status"/);assert.ok(markup.includes('>Ez a saját '+(kind==='property'?'ingatlanod':'keresésed')+'.</span>'));
   assert.doesNotMatch(markup,/class="public-listing-context|class="public-listing-invitation|data-action="(?:onboarding-start|onboarding-copy-search|public-listing-profiles|public-listing-new-profile|public-listing-decision|public-listing-contact-info)"/);
   assert.match(markup,/<h1>/);assert.match(markup,/public-listing-specification/);
  }
