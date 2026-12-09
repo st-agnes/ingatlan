@@ -76,12 +76,12 @@
 .public-listing-relevance .match-group h4{font-size:12px}
 .public-listing-relevance .match-criterion,.public-listing-relevance .match-criterion strong{font-size:12px}
 .public-listing-decision-dock{position:fixed;z-index:15;left:50%;bottom:calc(10px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);width:290px;max-width:calc(100vw - 24px);padding:9px 12px 8px;border:1px solid #dce3d6;border-radius:20px;background:#fffffff5;box-shadow:0 7px 32px #263b2826;backdrop-filter:blur(12px)}
-.public-listing-decision-dock{padding:13px 15px 12px;border:2px solid #456a51;background:#fffef9;box-shadow:0 8px 32px #263b2840,0 0 0 4px #edf3ecb3}
+.public-listing-decision-dock{padding:9px 12px 8px;border:2px solid #456a51;background:#fffef9;box-shadow:0 8px 32px #263b2840,0 0 0 4px #edf3ecb3}
 .public-listing-mutual-dock{display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center}.public-listing-mutual-title{display:flex;align-items:center;justify-content:center;gap:8px;margin:0;font-size:16px;line-height:1.4}.public-listing-mutual-title>svg{flex:none;width:26px;height:26px;stroke:currentColor;fill:none}.public-listing-mutual-dock .btn{min-height:44px;font-size:15px}
-.public-listing-page:has(.public-listing-decision-dock){padding-bottom:calc(230px + env(safe-area-inset-bottom,0px))}
-html:has(.public-listing-decision-dock){scroll-padding-bottom:230px}
+.public-listing-page:has(.public-listing-decision-dock){padding-bottom:calc(190px + env(safe-area-inset-bottom,0px))}
+html:has(.public-listing-decision-dock){scroll-padding-bottom:190px}
 body:has(.public-listing-decision-dock) #toast{left:50%}
-body:has(.public-listing-decision-dock):not(:has(.modal)) #toast{bottom:calc(230px + env(safe-area-inset-bottom,0px))}
+body:has(.public-listing-decision-dock):not(:has(.modal)) #toast{bottom:calc(190px + env(safe-area-inset-bottom,0px))}
 body:has(.modal) .public-listing-decision-dock{visibility:hidden;pointer-events:none}
 .public-listing-profile-tools{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;margin-top:13px}
 .public-listing-profile-tools .btn{min-height:39px;padding:8px 13px;font-size:13px}
