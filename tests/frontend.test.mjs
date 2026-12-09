@@ -297,6 +297,7 @@ test('every workspace page shares one framed active profile and its switcher kee
   assert.match(html,new RegExp('<header class="topbar">[\\s\\S]*id="workspace-active-profile"[\\s\\S]*</header>'));
   assert.match(html,/class="workspace-profile-title strip-title"/);assert.match(html,/data-active-kind="search" data-active-id="own-s1"/);assert.ok(html.includes(String(search.title).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')));
   assert.doesNotMatch(html,/class="active-strip(?:[ "-])/,'Page-local active strips must not duplicate the common header');
+  assert.doesNotMatch(html,/A te otthonra munkatered/i,'Workspace pages omit the retired brand caption');
   const switcher=t.document.getElementById('workspace-profile-switch');assert.ok(switcher);assert.ok(header.contains(switcher));assert.equal(switcher.dataset.action,'activate');assert.match(html,/class="workspace-credit-balance"[^>]*data-page="credits"/);
  }
  const credits=t.model.getState().credits;
@@ -359,6 +360,16 @@ test('current owned profile opens its own detailed listing from workspace and la
   t.ctx.history.back();await settle();assert.equal(t.ctx.location.hash,hash);
  }
  const guarded=await setup(),before=guarded.ctx.location.pathname;await guarded.click({action:'own-profile',kind:'property',id:'p1'});assert.equal(guarded.ctx.location.pathname,before,'A forged or stale foreign id cannot use the owned-profile shortcut');
+});
+test('modified incoming title and overlay links keep native navigation while a card remains an app action',async()=>{
+ const t=await setup({initialRaw:incomingFixture()});await t.click({page:'incoming'});const item=t.model.incomingLikes().items[0],href=publicListingHelpers.listingHref(item.kind,item.publicListingKey),before=t.model.getState();
+ const card={tagName:'ARTICLE',dataset:{action:'incoming-details',kind:item.kind,id:item.id}};
+ for(const overlay of [false,true])for(const modifier of [{ctrlKey:true},{metaKey:true},{shiftKey:true},{altKey:true},{button:1}]){
+  const anchor={tagName:'A',dataset:overlay?{}:{...card.dataset},getAttribute:name=>name==='href'?href:null};anchor.closest=selector=>selector==='a[href]'?anchor:overlay?card:anchor;
+  const event={target:anchor,button:0,defaultPrevented:false,preventDefault(){this.defaultPrevented=true;},...modifier};await t.document.handlers.click(event);
+  assert.equal(event.defaultPrevented,false,'A real public anchor retains native modified-click behavior');assert.equal(t.ctx.location.hash,'#incoming');assert.deepEqual(t.model.getState().active,before.active);assert.deepEqual(t.model.getState().decisions,before.decisions);assert.equal(t.model.getState().credits,before.credits);
+ }
+ card.closest=selector=>selector==='a[href]'?null:card;await t.document.handlers.click({target:card,ctrlKey:true,preventDefault(){}});await settle();assert.equal(t.ctx.location.pathname,href,'A non-anchor card still follows its normal in-app action');assert.equal(t.ctx.history.state.otthonraListingNavigation.from,'/#incoming');
 });
 test('buyer like opens mutual-match dialog; seller activation and recommendation debit exactly two credits',async()=>{const t=await setup();await t.click({action:'like'});assert.match(t.document.getElementById('modal-root').innerHTML,/Kölcsönös az érdeklődés/);assert.equal(t.model.getState().credits,24);await t.click({action:'activate-one',kind:'property',id:'own-p1'});assert.match(t.document.getElementById('app').innerHTML,/<span class="decision-like-caption"><span>Vegyük fel a kapcsolatot!<\/span><small>2 kredit<\/small>/);await t.click({action:'like'});assert.equal(t.model.getState().credits,22);assert.equal(t.model.getState().ledger.filter(x=>x.type==='seller_like').length,1);});
 test('passing removes a candidate persistently and confirms the completed transition',async()=>{const t=await setup(),id=t.model.feed()[0].id;await t.click({action:'pass'});assert.equal(t.model.feed().some(x=>x.id===id),false);assert.equal(t.model.getState().credits,24);assert.equal(t.document.getElementById('toast').textContent,'Ezt a párosítást többet nem ajánljuk.');});
@@ -980,6 +991,16 @@ test('Kedveltek uses the active profile and reciprocal actions target the chosen
  await t.click({action:'incoming-pass',kind:'property',id:'p1'});html=t.document.getElementById('app').innerHTML;assert.doesNotMatch(html,/incoming-card"[^>]*data-id="p1"|korábban elutasítottad/);assert.equal(t.model.incomingLikes().items.some(item=>item.id==='p1'),false);assert.ok(t.model.getState().decisions.some(decision=>decision.actorKind==='search'&&decision.propertyId==='p1'&&!decision.liked));
  await t.click({action:'activate-one',kind:'search',id:'own-s2'});assert.equal(t.ctx.location.hash,'#incoming');assert.match(t.document.getElementById('app').innerHTML,/data-id="p4"/);assert.doesNotMatch(t.document.getElementById('app').innerHTML,/incoming-card"[^>]*data-id="p1"/);
  await t.click({action:'activate-one',kind:'property',id:'own-p1'});assert.match(t.document.getElementById('app').innerHTML,/incoming-card"[^>]*data-id="s1"/);await t.click({action:'incoming-like',kind:'search',id:'s1'});assert.equal(t.model.getState().credits,before.credits-2);
+});
+test('incoming requests adapt their heading and show relevance, area and rooms without search focus',async()=>{
+ const raw=incomingFixture();Object.assign(raw.searches.find(item=>item.id==='s1'),{minArea:55,maxArea:95,minRooms:2,maxRooms:3.5});raw.properties.find(item=>item.id==='p2').price=200;
+ const t=await setup({initialRaw:raw});await t.click({page:'incoming'});let html=t.document.getElementById('app').innerHTML;
+ assert.match(html,/<h1>Akiknek lehet számodra megfelelő ingatlanuk<\/h1>/);assert.doesNotMatch(html,/Az aktív ingatlanod vagy keresésed iránt érdeklődők egy helyen\.|class="specialization"/);
+ const received=t.model.incomingLikes().items;assert.ok(received.some(item=>item.score===100));assert.ok(received.some(item=>item.score<100));assert.equal((html.match(/class="tag incoming-match-score/g)||[]).length,received.length);
+ for(const item of received)assert.ok(html.includes(item.score+'% · '+(item.isExact===false?'Részleges egyezés':'egyezés')));
+ await t.click({action:'activate-one',kind:'property',id:'own-p1'});html=t.document.getElementById('app').innerHTML;
+ assert.match(html,/<h1>Akiknek tetszik az ingatlanod<\/h1>/);assert.match(html,/55–95 m²/);assert.match(html,/2–3,5 szoba/);assert.match(html,/incoming-match-score/);assert.doesNotMatch(html,/class="specialization"|%-ban fókuszált keresés|Az aktív ingatlanod vagy keresésed iránt érdeklődők egy helyen\./);
+ await t.click({page:'properties'});const insights=t.document.getElementById('app').innerHTML.match(/<button[^>]*property-insights-button[\s\S]*?<\/button>/)?.[0];assert.ok(insights);const navInsights=t.document.getElementById('app').innerHTML.match(/<button[^>]*data-page="insights"[^>]*>[\s\S]*?<\/button>/)?.[0];assert.ok(navInsights);assert.equal(insights.match(/<svg[\s\S]*?<\/svg>/)?.[0],navInsights.match(/<svg[\s\S]*?<\/svg>/)?.[0],'Owned property statistics uses the same chart icon as its menu');
 });
 test('the incoming navigation badge is visible outside its page and titles replace the redundant details button',async()=>{
  const t=await setup({initialRaw:incomingFixture()});

@@ -102,7 +102,7 @@ public static class PublicSeo
         // The default JSON encoder escapes HTML delimiters, including a hostile
         // closing script tag. No entity, prefill, contact or private budget is serialized.
         head.Append("<script type=\"application/ld+json\">").Append(JsonSerializer.Serialize(schema, WebJson)).Append("</script>");
-        var body = new StringBuilder("<div class=\"landing public-listing-page\"><header class=\"landing-header public-listing-header\"><a class=\"brand\" href=\"/\"><span class=\"brand-name\">lakáspiac<span class=\"brand-dot\">.com</span></span></a><nav aria-label=\"Navigáció\"><a class=\"btn btn-outline\" href=\"/\">Vissza a kezdőoldalra</a><a class=\"btn btn-dark\" href=\"/#login\">Bejelentkezés</a></nav></header><main id=\"public-listing\" class=\"public-listing-main\"><header class=\"public-listing-heading\">");
+        var body = new StringBuilder("<div class=\"landing public-listing-page\"><header class=\"landing-header public-listing-header\"><a class=\"brand\" href=\"/\"><span class=\"brand-name\">lakáspiac<span class=\"brand-dot\">.com</span></span></a><nav aria-label=\"Navigáció\"><a class=\"btn btn-dark\" href=\"/#login\">Bejelentkezés</a></nav></header><main id=\"public-listing\" class=\"public-listing-main\"><header class=\"public-listing-heading\">");
         body.Append("<span class=\"public-listing-kind\">").Append(property ? "Eladó ingatlan" : "Keresés").Append("</span><h1>").Append(E(detail.Title)).Append("</h1>")
             .Append("<p class=\"public-listing-place\">").Append(E(location)).Append("</p>");
         var address = Text(item, "address");
@@ -131,7 +131,7 @@ public static class PublicSeo
     }
 
     public static string MissingPage() => Shell("A hirdetés nem található | lakáspiac.com", Meta("robots", ExcludedRobots),
-        "<main class=\"public-listing-main\"><h1>A hirdetés nem található</h1><p>Lehet, hogy a hirdető már eltávolította vagy archiválta.</p><a class=\"btn btn-dark\" href=\"/\">Vissza a kezdőoldalra</a></main>");
+        "<main class=\"public-listing-main\"><h1>A hirdetés nem található</h1><p>Lehet, hogy a hirdető már eltávolította vagy archiválta.</p><a class=\"btn btn-dark\" href=\"/\">Főoldal</a></main>");
 
     private static string Shell(string title, string metadata, string body) => "<!DOCTYPE html><html lang=\"hu\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"theme-color\" content=\"#fbfaf7\"><title>" + E(title) + "</title>" + metadata
         + "<link rel=\"stylesheet\" href=\"/style.css\"><link rel=\"stylesheet\" href=\"/public-listings.css\"><script src=\"/runtime-config.js\"></script><script type=\"module\" src=\"/app.js\"></script></head><body><div id=\"app\">" + body

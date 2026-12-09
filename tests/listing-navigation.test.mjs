@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import fs from 'node:fs/promises';
-import {listingHref,parsePublicListingRoute,publicListingMarkup,listingDecisionMarkup,publicListingLoading,publicListingError,listingProfileOptionsMarkup,publicAuthorMarkup} from '../dist/public-listings.js';
+import {listingHref,parsePublicListingRoute,createListingNavigationState,listingNavigationReturn,publicListingMarkup,listingDecisionMarkup,publicListingLoading,publicListingError,listingProfileOptionsMarkup,publicAuthorMarkup} from '../dist/public-listings.js';
 import * as interestHelpers from '../dist/interest.js';
 
 const source=await fs.readFile(new URL('../dist/app.js',import.meta.url),'utf8');
@@ -15,17 +15,17 @@ const context={available:true,active:{kind:'search',id:'active-search',title:'Az
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
 function harness(overrides={}){
  const app={innerHTML:''},inserted=[],buttons=[{disabled:false},{disabled:false}],calls={render:[],decisions:[],toasts:[],push:[],replace:[],back:0,expired:[],credits:0,scroll:0,activations:[],profiles:[],editors:[],modals:[],retiredConversations:0};let modal=null;
- const ctx=vm.createContext({console,Promise,AbortController,location:{hash:route},session:'session-a',busy:false,state:{user:{id:'viewer'}},modalCleanup:null,incoming:[],incomingPage:null,workspaceCacheModel:null,workspaceCacheSession:null,imageIndex:0,page:'discover',tab:'recommended',feedbackPrompt:null,deferredFeedbackPrompt:null,matches:[],
-  listingHref,parsePublicListingRoute,publicListingMarkup,listingDecisionMarkup,publicListingLoading,publicListingError,listingProfileOptionsMarkup,publicAuthorMarkup,publicPageMetadata:metadata=>{ctx.document.title=metadata.title;},...interestHelpers,
+ const ctx=vm.createContext({console,Promise,AbortController,location:{hash:route},titles:Object.fromEntries(['discover','incoming','matches','messages','notifications','properties','searches','insights','credits','settings'].map(name=>[name,name])),isPublicLanding:()=>false,session:'session-a',busy:false,state:{user:{id:'viewer'}},modalCleanup:null,incoming:[],incomingPage:null,workspaceCacheModel:null,workspaceCacheSession:null,imageIndex:0,page:'discover',tab:'recommended',feedbackPrompt:null,deferredFeedbackPrompt:null,matches:[],
+  listingHref,parsePublicListingRoute,createListingNavigationState,listingNavigationReturn,publicListingMarkup,listingDecisionMarkup,publicListingLoading,publicListingError,listingProfileOptionsMarkup,publicAuthorMarkup,publicPageMetadata:metadata=>{ctx.document.title=metadata.title;},...interestHelpers,
   document:{title:'',getElementById(id){if(id==='app')return app;if(id==='public-listing'&&app.innerHTML.includes('id="public-listing"'))return {insertAdjacentHTML:(_position,value)=>inserted.push(value)};return null;},querySelector:selector=>selector==='.modal'?modal:null,querySelectorAll:()=>buttons},
   model:{getState:async()=>({active:{kind:'search',id:'active-search'}}),decide:async(item,liked,options)=>{calls.decisions.push({item,liked,options});return {}; }},
   onboardingSessionKey:()=>ctx.session,sameActive:(a,b)=>a?.id===b?.id&&a?.kind===b?.kind,fetchPublicListing:async()=>detail,getListingContext:async()=>context,getListingProfiles:async(...args)=>{calls.profiles.push(args);return {kind:'search',items:[{profile:context.active,score:100,isExact:true,compatible:true,isActive:true},{profile:{...context.active,id:'second-search',title:'Másik keresésem'},score:73,isExact:false,compatible:true,isActive:false}],total:2,offset:0,limit:50,hasMore:false};},getListingMap:async()=>({kind:'property',available:true,locationIds:['city:Debrecen'],externalUrl:null}),
   toast:(...args)=>calls.toasts.push(args),expireSession:async message=>{calls.expired.push(message);ctx.model=null;},openModal:html=>{modal={innerHTML:html};calls.modals.push(modal);},closeModal:()=>{ctx.modalCleanup?.();ctx.modalCleanup=null;modal=null;},openEditor:(...args)=>calls.editors.push(args),ensureWorkspaceSession:()=>true,resetRecommendations:()=>{},retireActiveConversations:()=>{calls.retiredConversations++;},markDiscoveryStale:()=>{},normalizeFeedbackPrompt:()=>null,openFeedbackPrompt:()=>{},openCreditsNeeded:()=>{calls.credits++;},celebrate:()=>{},scrollToNextRecommendation:()=>{calls.scroll++;},render:async options=>{calls.render.push(options);},changePage:async page=>{ctx.page=page;},getLocation:()=>null,icon:()=>'',esc:value=>String(value),
   run:async fn=>{const owner=ctx.model,session=ctx.session,origin=ctx.location.hash,release=()=>ctx.model===owner&&ctx.session===session;release.sameView=()=>release()&&ctx.location.hash===origin;release.closeModal=()=>{if(release())ctx.closeModal();};return fn(release);},
-  history:{state:{otthonraListingReturn:'discover'},pushState(state,_title,url){this.state=state;calls.push.push({state,url});ctx.location.hash=url;},replaceState(state,_title,url){this.state=state;calls.replace.push({state,url});ctx.location.hash=url;},back(){calls.back++;}},window:{scrollTo:()=>{},location:{assign:url=>{calls.assigned=url;}}},...overrides});
+  history:{state:createListingNavigationState('/#discover','property',key,{page:'discover'}),pushState(state,_title,url){this.state=state;calls.push.push({state,url});ctx.location.hash=url;},replaceState(state,_title,url){this.state=state;calls.replace.push({state,url});ctx.location.hash=url;},back(){calls.back++;}},window:{scrollTo:()=>{},location:{assign:url=>{calls.assigned=url;}}},...overrides});
  if(ctx.model)ctx.model.activate=async(kind,id)=>{calls.activations.push({kind,id});};
  ctx.routeLocation=ctx.location;
- vm.runInContext(listingSource+`;globalThis.listingTest={publicListingPage,openListingDetails,backFromListing,openListingMap,decidePublicListing,cancelPublicListingRequest,drawPublicListing,openListingProfiles,loadListingProfiles,selectListingProfile,openListingNewProfile,get picker(){return listingProfilePicker;},loadPublicListingConnection,openPublicListingContact,openPublicListingChat,get view(){return publicListingView;},set view(value){publicListingView=value;}};`,ctx);
+ vm.runInContext(listingSource+`;globalThis.listingTest={publicListingPage,openListingDetails,pushListingNavigation,listingReturnNavigation,listingReturnPage,backFromListing,openListingMap,decidePublicListing,cancelPublicListingRequest,drawPublicListing,openListingProfiles,loadListingProfiles,selectListingProfile,openListingNewProfile,get picker(){return listingProfilePicker;},loadPublicListingConnection,openPublicListingContact,openPublicListingChat,get view(){return publicListingView;},set view(value){publicListingView=value;}};`,ctx);
  return {ctx,api:ctx.listingTest,calls,app,buttons,inserted,setView(value={}){ctx.listingTest.view={route,detail,context,model:ctx.model,session:ctx.session,includeApproximate:false,...value};}};
 }
 
@@ -117,14 +117,30 @@ test('a completed listing write from an older account session cannot navigate th
 
 test('listing navigation records its origin and an explicit back action uses browser history',async()=>{
  const h=harness();h.ctx.location.hash='#incoming';h.api.openListingDetails({...pair,publicListingKey:key},'incoming');
- assert.equal(h.ctx.location.hash,'/ingatlan/'+key);assert.equal(h.calls.push.length,1);assert.equal(h.calls.push[0].state.otthonraListingReturn,'incoming');
+ assert.equal(h.ctx.location.hash,'/ingatlan/'+key);assert.equal(h.calls.push.length,1);assert.equal(h.calls.push[0].state.otthonraListingNavigation.from,'/#incoming');assert.equal(h.calls.push[0].state.otthonraListingNavigation.page,'incoming');
  await h.api.backFromListing();assert.equal(h.calls.back,1);assert.equal(h.calls.render.length,1);
- h.ctx.history.state=null;await h.api.backFromListing();assert.equal(h.ctx.page,'discover');
+ h.ctx.history.state=null;const before=h.ctx.location.hash;await h.api.backFromListing();assert.equal(h.ctx.location.hash,before);assert.equal(h.calls.back,1,'A direct entry has no invented destination');
+});
+test('every internal listing entry records its own page instead of assuming discovery',async()=>{
+ for(const origin of ['#discover','#incoming','#matches','#messages','#properties','#searches','#notifications','#credits','#settings','#insights','#landing','#campaign/seller','#map-search']){
+  const h=harness();h.ctx.location.hash=origin;h.api.openListingDetails({...pair,publicListingKey:key});
+  const saved=h.calls.push[0]?.state.otthonraListingNavigation;assert.equal(saved?.from,'/'+origin,origin);assert.equal(saved.to,'/ingatlan/'+key);
+  assert.equal(h.api.listingReturnPage(),['#landing','#campaign/seller','#map-search'].includes(origin)?null:origin.slice(1));
+  await h.api.backFromListing();assert.equal(h.calls.back,1);assert.equal(h.calls.activations.length,0);assert.equal(h.calls.decisions.length,0);
+ }
+});
+test('a same-listing click does not overwrite existing provenance or add another history entry',()=>{
+ const h=harness(),before=JSON.stringify(h.ctx.history.state);assert.equal(h.api.pushListingNavigation('property',key),false);assert.equal(h.calls.push.length,0);assert.equal(JSON.stringify(h.ctx.history.state),before);
+});
+test('loading and failed detail reads retain their actual origin without remounting a fabricated start page',async()=>{
+ const load=deferred(),h=harness({fetchPublicListing:()=>load.promise});h.ctx.location.hash='#messages';h.api.openListingDetails({...pair,publicListingKey:key});
+ const pending=h.api.publicListingPage();assert.match(h.app.innerHTML,/data-action="public-listing-back">Vissza<\/button>/);load.reject(Object.assign(new Error('Unavailable'),{status:404}));assert.equal(await pending,false);
+ assert.match(h.app.innerHTML,/public-listing-error/);assert.match(h.app.innerHTML,/data-action="public-listing-back">Vissza<\/button>/);assert.doesNotMatch(h.app.innerHTML,/Vissza a kezdőoldalra/);await h.api.backFromListing();assert.equal(h.calls.back,1);
 });
 
 test('map navigation keeps the listing return origin and exact-address external links are opened directly',async()=>{
  const h=harness();h.setView({map:{available:true,locationIds:['city:Debrecen'],externalUrl:null}});
- await h.api.openListingMap('property',key);assert.equal(h.ctx.location.hash,'#map-view/property/'+key);assert.equal(h.calls.push[0].state.otthonraMapReturn,route);assert.equal(h.calls.push[0].state.otthonraListingReturn,'discover');
+ await h.api.openListingMap('property',key);assert.equal(h.ctx.location.hash,'#map-view/property/'+key);assert.equal(h.calls.push[0].state.otthonraMapReturn,route);assert.equal(Object.hasOwn(h.calls.push[0].state,'otthonraListingReturn'),false,'The map entry never fabricates a listing origin');
  h.ctx.location.hash=route;h.setView({map:{available:true,locationIds:[],externalUrl:'https://www.google.com/maps/search/?api=1&query=Debrecen'}});
  await h.api.openListingMap('property',key);assert.match(h.calls.assigned,/google\.com\/maps/);assert.equal(h.calls.push.length,1);
 });

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {listingHref,parsePublicListingRoute,createPublicRouteLocation,publicAuthorMarkup,publicSearchCard,publicPropertyCard,publicListingMarkup,publicListingError,visibleListingAddress,safeListingImages,listingContextMarkup,listingProfileOptionsMarkup} from '../dist/public-listings.js';
+import {listingHref,parsePublicListingRoute,createPublicRouteLocation,createListingNavigationState,listingNavigationReturn,publicListingLoading,publicAuthorMarkup,publicSearchCard,publicPropertyCard,publicListingMarkup,publicListingError,visibleListingAddress,safeListingImages,listingContextMarkup,listingProfileOptionsMarkup} from '../dist/public-listings.js';
 import {interestIconMarkup,decisionDockMarkup,INTEREST_SENT_MESSAGE} from '../dist/interest.js';
 import {matchComparisonMarkup} from '../dist/matching-presentation.js';
 
@@ -20,6 +20,28 @@ test('public listing routes remain stable and reject unrelated or executable pat
  assert.deepEqual(parsePublicListingRoute('#listing/search/'+searchKey),{kind:'search',key:searchKey});
  for(const route of ['#discover','#listing/user/a','#listing/property/a?b=x','#listing/property/%3Cscript%3E','#listing/property/'+ 'a'.repeat(101)])assert.equal(parsePublicListingRoute(route),null);
  assert.equal(listingHref('user',key),'');assert.equal(listingHref('property','javascript:alert(1)'),'');
+});
+test('listing history keeps exact internal origins through reload and binds them to the destination',()=>{
+ const origins=['/#discover','/#incoming','/#matches','/#messages','/#properties','/#searches','/#notifications','/#credits','/#settings','/#insights','/#landing','/','/eladoknak/?utm_source=campaign&utm_medium=display','/otthonkeresoknek/','/#map-search','/#map-view/search/'+searchKey,'/kereses/'+searchKey];
+ for(const from of origins){
+  const page=from.startsWith('/#')?from.slice(2):null,state=createListingNavigationState(from,'property',key,{page}),saved=JSON.parse(JSON.stringify(state)),navigation=listingNavigationReturn(saved,'/ingatlan/'+key);
+  assert.ok(navigation,from);assert.equal(navigation.from,from);assert.equal(navigation.to,'/ingatlan/'+key);
+  assert.deepEqual(listingNavigationReturn(saved,'#listing/property/'+key),navigation,'Clean and legacy representations identify the same destination');
+  assert.equal(listingNavigationReturn(saved,'/kereses/'+searchKey),null,'A copied state cannot invent the origin of another listing');
+ }
+});
+test('unproven, external and same-listing navigation never offers an invented return',()=>{
+ for(const from of ['https://outside.example/#discover','//outside.example/path','javascript:alert(1)','/\\outside.example/path','/path\nunsafe'])assert.equal(createListingNavigationState(from,'property',key),null);
+ for(const from of ['/ingatlan/'+key,'/#listing/property/'+key])assert.equal(createListingNavigationState(from,'property',key),null,'Opening the same listing adds no fake history entry');
+ for(const state of [null,{}, {otthonraListingReturn:'discover'},{otthonraListingNavigation:{from:'/#messages',to:'/ingatlan/wrong'}}])assert.equal(listingNavigationReturn(state,'/ingatlan/'+key),null);
+ const mismatch=createListingNavigationState('/#messages','property',key,{page:'discover'});assert.equal(listingNavigationReturn(mismatch,'/ingatlan/'+key).page,null,'A source-page hint cannot turn a messages entry into discovery');
+});
+test('loaded, loading and unavailable listings share one short proven Back control',()=>{
+ const views=[navigation=>publicListingMarkup(property,navigation),navigation=>publicListingLoading(navigation),navigation=>publicListingError(false,navigation),navigation=>publicListingError(true,navigation)];
+ for(const view of views){
+  const direct=view({signedIn:true,canGoBack:false});assert.doesNotMatch(direct,/data-action="public-listing-back"|Vissza a kezdőoldalra/,'A typed or external URL does not invent a home origin');
+  const tracked=view({signedIn:true,returnPage:'messages',canGoBack:true});assert.equal((tracked.match(/data-action="public-listing-back"/g)||[]).length,1);assert.match(tracked,/data-action="public-listing-back">Vissza<\/button>/);assert.doesNotMatch(tracked,/Vissza a (?:felfedezéshez|kezdőoldalra|kapcsolatfelvételi)/);
+ }
 });
 test('street and house visibility are independent with street as the enclosing permission',()=>{
  const address={street:'Fő utca',houseNumber:'12',hideStreet:true,hideHouseNumber:false};
@@ -163,7 +185,7 @@ test('interest presentation combines phone and message and preserves the request
 });
 test('shared decision docks always offer the same two choices and escape listing metadata',()=>{
  const markup=decisionDockMarkup({likeAction:'incoming-like',passAction:'incoming-pass',data:{id:'unsafe" onclick="bad',kind:'search','invalid"':'ignored'},cost:2,decision:'passed',message:'<untrusted>'});
- assert.equal((markup.match(/<button\b/g)||[]).length,2);assert.equal((markup.match(/ disabled>/g)||[]).length,2);assert.match(markup,/decision-headings[^>]*><span>Nem az igazi<\/span><span>Tetszik<\/span>/);assert.match(markup,/decision-pass-caption[^>]*><span>Lássuk a következőt!<\/span>/);
+ assert.equal((markup.match(/<button\b/g)||[]).length,2);assert.equal((markup.match(/ disabled>/g)||[]).length,2);assert.doesNotMatch(markup,/decision-headings|Lássuk a következőt!|>Tetszik</);assert.match(markup,/decision-pass-caption[^>]*><span>Nem az igazi<\/span>/);
  assert.match(markup,/decision is-selected[^>]*data-action="incoming-pass"[^>]*aria-pressed="true"/);assert.match(markup,/data-part="phone"/);assert.match(markup,/data-part="message"/);
  assert.match(markup,/data-id="unsafe&quot; onclick=&quot;bad"/);assert.doesNotMatch(markup,/data-invalid|<untrusted>|Részletek/);assert.match(markup,/&lt;untrusted&gt;/);
 });
