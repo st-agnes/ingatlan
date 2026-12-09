@@ -32,9 +32,10 @@ async function verifyWorkspaceProfileHeader(page,viewport,interact){
  await page.locator('#workspace-active-profile[data-active-kind="property"][data-active-id="own-p1"]').waitFor();assert.equal(new URL(page.url()).hash,'#settings');assert.equal(await settingsForm.evaluate(element=>element.isConnected),true,'Switching the profile retains the unsaved settings form');assert.equal(await settingsSwitch.evaluate(element=>element.isConnected),true,'The header switch remains the same interactive node');assert.equal(await page.locator('#f-name').inputValue(),'Még nem mentett profilnév');
  // End the dirty-settings scenario with a fresh document: changing only the
  // hash can preserve that form while the next workspace view loads.
+ await page.evaluate(async()=>{(await import('/model.js')).model.activate('search','own-s1');});
  await page.goto(origin+'/#messages',{waitUntil:'domcontentloaded'});await page.reload({waitUntil:'domcontentloaded'});await interact(page.locator('.conversation[data-id="m1"]'));await page.locator('#chat-form').waitFor();const chatForm=await page.locator('#chat-form').elementHandle();
- await page.locator('#chat-form input').fill('Még el nem küldött saját üzenet');await interact(page.locator('#workspace-profile-switch'));await interact(page.locator('.modal [data-action="activate-one"][data-kind="search"][data-id="own-s1"]'));await page.locator('.modal').waitFor({state:'detached'});
- await page.locator('#workspace-active-profile[data-active-kind="search"][data-active-id="own-s1"]').waitFor();assert.equal(new URL(page.url()).hash,'#messages');assert.equal(await chatForm.evaluate(element=>element.isConnected),true,'Switching the global profile retains the active conversation composer');assert.equal(await page.locator('#chat-form input').inputValue(),'Még el nem küldött saját üzenet');
+ await page.locator('#chat-form input').fill('Még el nem küldött saját üzenet');await interact(page.locator('#workspace-profile-switch'));await interact(page.locator('.modal [data-action="activate-one"][data-kind="property"][data-id="own-p1"]'));await page.locator('.modal').waitFor({state:'detached'});
+ await page.locator('#workspace-active-profile[data-active-kind="property"][data-active-id="own-p1"]').waitFor();assert.equal(new URL(page.url()).hash,'#messages');assert.equal(await chatForm.evaluate(element=>element.isConnected),false,'A profile switch removes the old conversation composer instead of retaining a cross-profile send target');assert.equal(await page.locator('#chat-form,.conversation-row').count(),0);
 }
 const browser=await chromium.launch({headless:true});
 try{
@@ -45,7 +46,8 @@ try{
   const interact=locator=>viewport.touch?locator.tap():locator.click();
   try{
    await verifyWorkspaceProfileHeader(page,viewport,interact);
-   await page.goto(origin+'/#messages',{waitUntil:'domcontentloaded'});await page.locator('.messages-layout>.chat').waitFor();
+   await page.evaluate(async()=>{(await import('/model.js')).model.activate('search','own-s1');});
+   await page.reload({waitUntil:'domcontentloaded'});await page.locator('.messages-layout>.chat').waitFor();
    const expected=await page.evaluate(async()=>{
     const {createModel,STORAGE_KEY}=await import('/model.js');let raw;
     const model=createModel({getItem:()=>null,setItem:(_key,value)=>{raw=JSON.parse(value);}},()=>new Date().toISOString());model.activate('search','own-s1');
@@ -59,8 +61,10 @@ try{
    await page.reload({waitUntil:'domcontentloaded'});await page.locator('.messages-layout').waitFor();await interact(page.locator('.conversation[data-id="m1"]'));
    assert.equal(await page.locator('.messages-layout>.conversation-list').count(),1);assert.equal(await page.locator('.messages-layout>.chat').count(),1,'Browser parsing keeps chat inside its white frame');
    assert.equal(await page.locator('.conversation button,.conversation a').count(),0,'Conversation-selection buttons contain no nested interactive badge or link');
-   assert.equal(await page.locator('.conversation-row .conversation-person-row .advertiser-info button').count(),expected.length,'Account badge buttons remain independent siblings');
-   for(const row of expected){const entry=page.locator(`.conversation-row:has(.conversation[data-id="${row.id}"])`),anchor=entry.locator('[data-profile-side="counterpart"] .conversation-listing-link'),own=entry.locator('[data-profile-side="own"] .conversation-listing-link');assert.equal(await anchor.innerText(),row.title);assert.equal(await anchor.getAttribute('href'),`/${row.kind==='property'?'ingatlan':'kereses'}/${row.key}`);assert.equal(await own.innerText(),row.ownTitle);assert.equal(await own.getAttribute('href'),`/${row.ownKind==='property'?'ingatlan':'kereses'}/${row.ownKey}`);}
+   const activeRows=expected.filter(row=>row.ownKind==='search'&&row.ownId==='own-s1');
+   assert.equal(await page.locator('.conversation-row .conversation-person-row .advertiser-info button').count(),activeRows.length,'Account badge buttons remain independent siblings');
+   assert.equal(await page.locator('.conversation-profile-pair [data-profile-side="own"]').count(),0,'The active profile already appears in the shared header, not repeated in conversations');
+   for(const row of activeRows){const entry=page.locator(`.conversation-row:has(.conversation[data-id="${row.id}"])`),anchor=entry.locator('[data-profile-side="counterpart"] .conversation-listing-link');assert.equal(await anchor.innerText(),row.title);assert.equal(await anchor.getAttribute('href'),`/${row.kind==='property'?'ingatlan':'kereses'}/${row.key}`);}
    const geometry=await page.evaluate(()=>{
     const frame=document.querySelector('.messages-layout'),chat=frame.querySelector(':scope>.chat'),header=chat.querySelector('.chat-header'),history=chat.querySelector('#chat-messages'),form=chat.querySelector('#chat-form');
     const rect=element=>{const r=element.getBoundingClientRect();return{x:r.x,y:r.y,right:r.right,bottom:r.bottom,width:r.width,height:r.height};};
@@ -70,12 +74,14 @@ try{
    await page.locator('#chat-messages').evaluate(element=>{element.scrollTop=element.scrollHeight;});
    await page.locator('#chat-form input').fill('Új üzenet a kereten belül <szöveg>');await interact(page.locator('#chat-form button'));await page.locator('.bubble.mine').filter({hasText:'Új üzenet a kereten belül <szöveg>'}).waitFor();
    assert.equal(await page.locator('.messages-layout>.chat #chat-messages .bubble.mine').filter({hasText:'Új üzenet a kereten belül <szöveg>'}).count(),1);
-   const seller=expected.find(row=>row.id==='seller-chat');await interact(page.locator('.conversation[data-id="seller-chat"]'));assert.equal(await page.locator('.chat-header [data-profile-side="counterpart"] .conversation-listing-link').getAttribute('href'),`/kereses/${seller.key}`);assert.equal(await page.locator('.chat-header [data-profile-side="counterpart"] .conversation-listing-link').innerText(),seller.title);
+   const seller=expected.find(row=>row.id==='seller-chat');assert.equal(await page.locator('.conversation[data-id="seller-chat"]').count(),0,'The search inbox excludes a different owned property conversation');
+   await interact(page.locator('#workspace-profile-switch'));await interact(page.locator('.modal [data-action="activate-one"][data-kind="property"][data-id="own-p1"]'));await page.locator('.modal').waitFor({state:'detached'});await page.locator('.conversation[data-id="seller-chat"]').waitFor();assert.equal(await page.locator('.conversation-row').count(),1);assert.equal(await page.locator('.conversation[data-id="m1"]').count(),0);await interact(page.locator('.conversation[data-id="seller-chat"]'));assert.equal(await page.locator('.chat-header [data-profile-side="counterpart"] .conversation-listing-link').getAttribute('href'),`/kereses/${seller.key}`);assert.equal(await page.locator('.chat-header [data-profile-side="counterpart"] .conversation-listing-link').innerText(),seller.title);
    await interact(page.locator('.chat-header [data-action="contact"]'));assert.equal(await page.locator('.modal .matched-listing-link').getAttribute('href'),`/kereses/${seller.key}`);assert.equal(await page.locator('.modal [data-action="open-chat"][data-id="seller-chat"]').count(),1);await interact(page.locator('.modal-close'));
+   await interact(page.locator('#workspace-profile-switch'));await interact(page.locator('.modal [data-action="activate-one"][data-kind="search"][data-id="own-s1"]'));await page.locator('.modal').waitFor({state:'detached'});
    await page.goto(origin+'/#matches',{waitUntil:'domcontentloaded'});await page.locator('.match-card').first().waitFor();
    for(const row of expected){const anchor=page.locator(`.match-card .matched-listing-link[href="/${row.kind==='property'?'ingatlan':'kereses'}/${row.key}"]`);assert.equal(await anchor.count(),row.ownKind==='search'&&row.ownId==='own-s1'?1:0);if(await anchor.count())assert.match(await anchor.evaluate(element=>getComputedStyle(element).textDecorationLine),/underline/);}
    await page.evaluate(async()=>{(await import('/model.js')).model.activate('property','own-p1');});await page.reload({waitUntil:'domcontentloaded'});await page.locator('#workspace-active-profile[data-active-kind="property"]').waitFor();assert.equal(await page.locator('.match-card').count(),1);assert.equal(await page.locator('.match-card .matched-listing-link').getAttribute('href'),`/kereses/${seller.key}`);
-   await page.goto(origin+'/#messages',{waitUntil:'domcontentloaded'});await page.locator('.messages-layout').waitFor();assert.equal(await page.locator('.conversation-row').count(),expected.length,'All profile conversations stay available');
+   await page.goto(origin+'/#messages',{waitUntil:'domcontentloaded'});await page.locator('.messages-layout').waitFor();assert.equal(await page.locator('.conversation-row').count(),1,'Only the active property conversation is returned');assert.equal(await page.locator('.conversation[data-id="seller-chat"]').count(),1);
    await page.evaluate(async()=>{(await import('/model.js')).model.activate('search','own-s1');});
    // A new reciprocal decision exercises the actual confirmation dialog.
    await page.goto(origin+'/#discover',{waitUntil:'domcontentloaded'});await page.locator('#candidate').waitFor();await interact(page.locator('.discovery-decision-dock [data-action="like"]'));await page.getByRole('heading',{name:'Kölcsönös az érdeklődés!',exact:true}).waitFor();

@@ -30,7 +30,7 @@ function notice(id,kind,text,to,extra={}){return {id,kind,text,target:to,amount:
 function initialNotices(){return [
  notice(notices.like,'incoming_like','Eszter kedvelte a második ingatlanodat.',target('incoming','property',ids.inactive,ids.inactive,ids.foreignSearch)),
  notice(notices.match,'match_created','Új párosításod született.',target('messages','search',ids.search,ids.foreignProperty,ids.search,ids.match)),
- notice(notices.message,'message_received','Új üzenet érkezett a keresési igényedhez.',target('messages','search',ids.search,ids.foreignProperty,ids.search,ids.match)),
+ notice(notices.message,'message_received','Új üzenet érkezett a keresésedhez.',target('messages','search',ids.search,ids.foreignProperty,ids.search,ids.match)),
  notice(notices.feedback,'feedback_received','Új név nélküli visszajelzés érkezett.',target('insights','property',ids.inactive,ids.inactive)),
  notice(notices.credit,'credit_added','Kreditjóváírás <b>csak szöveg</b>.',target('credits'),{amount:20}),
  notice(notices.refund,'like_refund','Korábbi kedvelésed kreditjeit visszatérítettük.',target('credits'),{amount:2,readAt:'2026-11-19T10:01:00Z'}),
@@ -42,7 +42,7 @@ function match(id,ownedProperty,foreignSearch){return {id,property:ownedProperty
 async function fixture(browser,viewport){
  const context=await browser.newContext({viewport:{width:viewport.width,height:viewport.height},hasTouch:viewport.touch,reducedMotion:'reduce'});
  await mockMapTiles(context);
- const ownedSearch=search(ids.search,ids.user,'Aktív keresési igény'),foreignSearch=search(ids.foreignSearch,'foreign-search-owner','Régebbi, pontosan ezt az otthont kereső igény');
+ const ownedSearch=search(ids.search,ids.user,'Aktív keresés'),foreignSearch=search(ids.foreignSearch,'foreign-search-owner','Régebbi, pontosan ezt az otthont kereső igény');
  foreignSearch.ownerFirstName='Eszter';foreignSearch.ownerAccountType='private';foreignSearch.email='PRIVATE_FOREIGN_CONTACT@example.test';foreignSearch.phone='PRIVATE_FOREIGN_PHONE';
  const server={properties:[property(ids.property,ids.user,'Első eladó ingatlan'),property(ids.inactive,ids.user,'Második, nem aktív ingatlan')],searches:[ownedSearch],foreignSearch,active:{kind:'search',id:ids.search},notifications:initialNotices(),gets:[],writes:[],reads:[],activations:[],incomingOffsets:[],decisions:[],deletions:[],unhandled:[],errors:[],markGate:null,credits:100,lastVisit:null,visits:[],clock:Date.parse(timestamp)+600000};
  server.matches=[match(ids.match,property(ids.foreignProperty,'foreign-property-owner','Meglévő párosítás ingatlana'),ownedSearch)];
@@ -84,7 +84,7 @@ async function fixture(browser,viewport){
    const pairs=pendingPairs();
    return json({active:clone(server.active),items:pairs.slice(offset,offset+limit),total:pairs.length,offset,limit,hasMore:offset+limit<pairs.length,likeCost:server.active?.kind==='property'?2:0});
   }
-  if(path==='/matches')return json({items:clone(server.matches)});
+  if(path==='/matches'){const active=server.active,items=url.searchParams.get('activeOnly')==='true'?server.matches.filter(match=>active?.kind==='property'?match.property.id===active.id:active?.kind==='search'&&match.searchRequest.id===active.id):server.matches;return json({items:clone(items)});}
   const matchRead=path.match(/^\/matches\/([^/]+)\/read$/);if(matchRead&&method==='PUT'){const item=server.matches.find(value=>value.id===matchRead[1]);if(!item)return json({message:'A párosítás nem található.'},404);item.unread=0;return json({read:true});}
   if(path==='/feedback/pending')return json({feedbackPrompt:null});
   if(path==='/test/feedback-scenario')return json({available:false});
@@ -124,6 +124,9 @@ async function inspectIncomingPresentation(page,viewport,server){
  if(viewport.width>=760)assert.ok(columns>=3,'Tablet and desktop incoming cards fit at least three profiles in one row');
  const edgeCard=page.locator('.incoming-card').nth(columns-1),trigger=edgeCard.locator('[data-account-help]'),panel=edgeCard.locator('[data-account-help-panel]');
  await trigger.scrollIntoViewIfNeeded();
+ assert.equal(await panel.isVisible(),false,'Incoming advertiser explanations start hidden');assert.equal(await trigger.getAttribute('title'),null);
+ await trigger.focus();assert.equal(await panel.isVisible(),false,'Tab focus does not reveal account type text');
+ if(!viewport.touch){await trigger.hover();assert.equal(await panel.isVisible(),false,'Hover does not reveal account type text');}
  const ownerOrder=await edgeCard.locator('.public-listing-author').evaluate(author=>{
   const badge=author.querySelector('[data-account-help]'),name=author.querySelector('.owner-first-name'),a=badge.getBoundingClientRect(),b=name.getBoundingClientRect();
   return {precedes:!!(badge.compareDocumentPosition(name)&Node.DOCUMENT_POSITION_FOLLOWING),badgeRight:a.right,nameLeft:b.left};
@@ -141,7 +144,7 @@ async function inspectIncomingPresentation(page,viewport,server){
  assert.ok(visible.unclipped,'Card boundaries cannot clip the account-type explanation or cover its edges');
  assert.match(await panel.innerText(),/Magánszemély|Ingatlanközvetítő/);
  await interact(viewport,panel);assert.equal(new URL(page.url()).hash,before.hash,'Tapping the explanation itself does not open the surrounding listing');
- await interact(viewport,page.locator('#workspace-active-profile .strip-label'));await panel.waitFor({state:'hidden'});assert.equal(await trigger.getAttribute('aria-expanded'),'false');
+ await interact(viewport,page.locator('.page-heading h1'));await panel.waitFor({state:'hidden'});assert.equal(await trigger.getAttribute('aria-expanded'),'false');
  await interact(viewport,trigger);await panel.waitFor({state:'visible'});await page.keyboard.press('Escape');await panel.waitFor({state:'hidden'});assert.equal(await trigger.getAttribute('aria-expanded'),'false');
  assert.equal(new URL(page.url()).hash,before.hash,'Opening and dismissing account-type information never opens the card');
  assert.deepEqual(server.active,before.active);assert.equal(server.decisions.length,before.decisions,'Account-type help cannot answer an incoming interest');
@@ -172,7 +175,7 @@ async function accountWideLikes(browser,viewport){
   assert.doesNotMatch(await page.locator('.modal').innerText(),/PRIVATE_FOREIGN_CONTACT|PRIVATE_FOREIGN_PHONE|mutual-contact@example/);
   assert.ok(server.gets.includes(`/notifications/${notices.like}/context`));assert.ok(server.gets.includes('/incoming-likes'));
   assert.equal(await page.locator('.incoming-card').count(),50);await incomingBadge(page,51);assert.equal(await page.locator(`.incoming-card[data-id="${ids.foreignSearch}"]`).count(),0,'The notified older like is beyond the ordinary first page');assert.ok(server.incomingOffsets.every(offset=>offset===0),'Opening one older event does not scan every incoming page');
-  await badge(page,0);assert.match(await page.locator('.breadcrumb').innerText(),/Téged kedveltek/);
+  await badge(page,0);assert.match(await page.locator('.breadcrumb').innerText(),/Kapcsolatfelvételi kérelmek/);
   await interact(viewport,page.locator('.modal [data-action="incoming-like"]'));await eventually(()=>server.decisions.length===1,'The exact notification context should remain actionable');
   assert.deepEqual([server.decisions[0].propertyId,server.decisions[0].searchRequestId],[ids.inactive,ids.foreignSearch]);
   await page.getByRole('heading',{name:'Kölcsönös az érdeklődés!',exact:true}).waitFor();await interact(viewport,page.locator('.modal [data-action="close"]').last());await incomingBadge(page,50);
@@ -219,10 +222,11 @@ async function deletionAndUnavailable(browser,viewport){
   await eventually(async()=>await page.locator(`[data-action="delete"][data-id="${ids.inactive}"]`).count()===0,'Deleted profiles disappear from the owner list');
   assert.equal(server.properties.find(item=>item.id===ids.inactive).archived,true);assert.equal(server.matches.length,1);assert.equal(await page.locator('[data-action="restore"]').count(),0);
   const archivedMatch=notice(notices.match,'match_created','Meglévő párosítás a törölt profilodból.',target('messages','property',ids.inactive,ids.inactive,ids.foreignSearch,ids.secondMatch));server.notifications.push(archivedMatch);
-  await navigate(page,viewport,'notifications');await readyNotifications(page);const beforeHistory=server.activations.length;await openNotice(page,viewport,notices.match);
-  await page.locator('#chat-form').waitFor();assert.equal(server.activations.length,beforeHistory,'Historical conversations stay available without restoring or activating a deleted profile');assert.equal(server.active.id,ids.search);
-  assert.match(await page.locator('#chat-messages').innerText(),/Megőrzött beszélgetés törölt profilhoz/);assert.equal(server.notifications.find(item=>item.id===notices.match).readAt,'2026-11-19T10:05:00Z');
-  console.log(`Activity notifications deletion ${viewport.name}: selected unavailable event is seen, zero badges hide, deletion wording is honest and existing conversations survive without restoration passed.`);
+  await navigate(page,viewport,'notifications');await readyNotifications(page);const beforeHistory=server.activations.length,beforeActive={...server.active};await openNotice(page,viewport,notices.match);
+  await page.locator('.modal h2').waitFor();assert.match(await page.locator('.modal h2').innerText(),/már nem nyitható meg/);
+  assert.equal(new URL(page.url()).hash,'#notifications');assert.equal(await page.locator('#chat-form').count(),0);assert.equal(server.activations.length,beforeHistory,'An archived own profile cannot be restored or selected by a notification');assert.deepEqual(server.active,beforeActive);
+  assert.ok(JSON.stringify(server.matches).includes('Megőrzött beszélgetés törölt profilhoz'),'The historical messages remain stored despite being outside the active inbox');assert.equal(server.notifications.find(item=>item.id===notices.match).readAt,'2026-11-19T10:05:00Z');
+  console.log(`Activity notifications deletion ${viewport.name}: selected unavailable event is seen, zero badges hide, deletion wording is honest and archived conversations stay stored outside the active inbox passed.`);
  },`delete-${viewport.name}`);
 }
 

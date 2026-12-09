@@ -32,6 +32,7 @@ test('author identity is an icon with an accessible explanation, never an inline
  assert.match(privateOwner,/aria-label="Magánszemély"/);assert.doesNotMatch(agent,/<button[^>]*>Ingatlanközvetítő/);
  assert.ok(agent.indexOf('data-account-help')<agent.indexOf('class="owner-first-name"'),'The advertiser icon precedes the name');
  assert.match(agent,/popover="manual" hidden data-account-help-panel/,'An explicitly opened top-layer explanation can escape card clipping');
+ assert.doesNotMatch(agent,/\btitle=/,'Account type text has no native hover tooltip');
 });
 test('teaser cards use the actual title, a full-card destination and a separate prominent creation action',()=>{
  const markup=publicSearchCard({key:searchKey,sourceKey:searchKey,title:'Kertes otthont keresek',ownerFirstName:'Anna',locations:['Debrecen'],type:'Ház',maxPrice:95,minArea:85,minRooms:3});
@@ -187,7 +188,7 @@ test('search detail replacement preserves the separate search-cloning action',()
  const markup=publicListingMarkup(detail,{signedIn:true,context});
  assert.match(markup,/Aktív ingatlanod/);assert.match(markup,/Saját házam/);assert.match(markup,/data-action="public-listing-new-profile" data-kind="property"/);
  assert.match(markup,/class="public-listing-relevance-header"><h3>Relevancia ehhez a kereséshez/);
- assert.doesNotMatch(markup,/Erről a keresési igényről döntesz|public-listing-target-response/);assert.match(markup,/<h1>Házat keresek<\/h1>/);assert.equal((markup.match(/data-action="public-listing-decision"/g)||[]).length,2);
+ assert.doesNotMatch(markup,/Erről a keresésről döntesz|public-listing-target-response/);assert.match(markup,/<h1>Házat keresek<\/h1>/);assert.equal((markup.match(/data-action="public-listing-decision"/g)||[]).length,2);
  assert.doesNotMatch(markup,/data-action="onboarding-start"/);assert.equal((markup.match(/data-action="onboarding-copy-search"/g)||[]).length,1);
 });
 
@@ -196,7 +197,7 @@ test('listing relevance shares concise discovery criteria and shows only the opp
  const item={kind:'property',matchDetails:[detail('type','Típus',true),detail('location','Helyszín',true),detail('price','Ár',false),detail('rooms','Szobaszám',true),detail('floor','Emelet',true),detail('excludeTopFloor','Zárószint',false),detail('atticPreference','Tetőtér',true)]};
  const context={...activeContext,isExact:false,compatibilityScore:73,item};
  const buyer=listingContextMarkup(context,{kind:'property'});
- assert.match(buyer,/Eltérő feltételek/);assert.match(buyer,/Teljesülő feltételek/);assert.match(buyer,/Megfelelő szobaszám/);
+ assert.match(buyer,/Az elképzeléseidtől eltérő paraméterek/);assert.match(buyer,/Teljesülő feltételek/);assert.match(buyer,/Megfelelő szobaszám/);
  assert.match(buyer,/MÁSIK INGATLAN ÉRTÉKE/);assert.doesNotMatch(buyer,/SAJÁT KERESÉSI ÉRTÉK/);
  assert.equal((buyer.match(/data-criterion="floor"/g)||[]).length,1);assert.match(buyer,/Nem megfelelő emelet/);assert.doesNotMatch(buyer,/data-criterion="(?:type|location|excludeTopFloor|atticPreference)"/);
  const seller=listingContextMarkup({...context,active:{...context.active,kind:'property'},item:{...item,kind:'search'}},{kind:'search'});
@@ -249,4 +250,10 @@ test('clean public routes keep app identities without adding a fragment and pres
  location.pathname='/otthonkeresoknek/';location.hash='';assert.equal(route.hash,'#campaign/buyer');
  location.pathname='/eladoknak/';assert.equal(route.hash,'#campaign/seller');
  location.hash='#register';route.normalize();assert.equal(location.pathname,'/');assert.equal(location.search,'?utm_source=google&utm_campaign=elado');assert.equal(route.hash,'#register');
+});
+
+test('current-profile summaries link to the already supplied owned public key',()=>{
+ const key='search-'+ 'a'.repeat(64),context={active:{kind:'search',id:'owned-search',title:'Saját keresésem',publicListingKey:key},item:{matchDetails:[]},compatibilityScore:100};
+ const markup=listingContextMarkup(context,{kind:'property'});assert.match(markup,new RegExp('href="/kereses/'+key+'" data-action="own-profile" data-kind="search" data-id="owned-search"'));
+ assert.doesNotMatch(listingContextMarkup({...context,active:{...context.active,publicListingKey:'javascript:alert(1)'}},{kind:'property'}),/href="javascript:/);
 });

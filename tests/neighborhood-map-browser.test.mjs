@@ -294,9 +294,9 @@ async function assertPickerLayout(page, viewport, options = {}) {
     assert.ok(geometry.map.width >= 200, 'The side-by-side map retains a usable viewport');
   } else {
     assert.ok(geometry.map.top >= geometry.input.bottom, 'Narrow editor columns and mobile keep their map below the text search');
-    if (viewport.width < 768) assert.ok(geometry.chipHeight <= 34, 'Mobile selections occupy at most one compact row');
-    else assert.ok(geometry.map.width >= 200, 'The stacked tablet editor map retains a usable viewport');
+    if (viewport.width >= 768) assert.ok(geometry.map.width >= 200, 'The stacked tablet editor map retains a usable viewport');
   }
+  assert.ok(geometry.chipHeight <= 36.5, 'Every search picker keeps selected places within one compact row');
   assert.ok(geometry.map.right <= geometry.outerRight + 1, 'The responsive picker does not overflow horizontally');
   return geometry;
 }
@@ -899,7 +899,7 @@ async function ownedWizard(browser, viewport) {
     await page.evaluate(() => {globalThis.__mapEditorNode = document.getElementById('search-location-map');});
     await choosePropertyType(page, 'Lakás', locator => interact(viewport, locator));await (await editorField(page, '#f-maxPrice')).fill('90'); await (await editorField(page, '#f-minArea')).fill('40'); await fillRoomBound(page,'minRooms','1',locator=>interact(viewport,locator)); await editorStep(page, 0);
     assert.equal(await page.evaluate(() => globalThis.__mapEditorNode === document.getElementById('search-location-map')), true); await assertOutline(map, tocoskert.id);
-    await editorSave(page, locator => interact(viewport, locator)); await page.getByRole('heading', {name: 'Elkészült a keresési igényed.', exact: true}).waitFor();
+    await editorSave(page, locator => interact(viewport, locator)); await page.getByRole('heading', {name: 'Elkészült a keresésed.', exact: true}).waitFor();
     assert.deepEqual(server.writes[0].locationIds, [solymar.id, tocoskert.id]); assert.equal(server.writes[0].maxPrice, 90000000); assert.equal(server.writes.length, 1); assert.deepEqual(server.active, {kind: 'search', id: searchId});
     await interact(viewport, page.locator('.search-created-actions [data-action="close"]')); await openEditor(page, viewport, 'property');
     assert.equal(await page.locator('#search-location-map,.location-map-canvas').count(), 0, 'Exact address forms do not mount the search-only map'); await interact(viewport, page.locator('.modal-close'));
@@ -1077,37 +1077,46 @@ async function responsiveSelections(browser, viewport) {
         await interact(viewport, page.locator(`[data-action="edit"][data-kind="search"][data-id="${searchId}"]`));
       }
       const map = await readyMap(page, landing ? '#landing-location-map' : '#search-location-map');
-      if (landing) await chooseText(page, viewport, city.id, 'Debrecen', {landing});
+      if (landing) {
+        assert.equal(await page.locator(inputChips(landing)).evaluate(element => element.getBoundingClientRect().height), 0, 'An empty picker reserves no selection row');
+        await chooseText(page, viewport, city.id, 'Debrecen', {landing});
+      }
+      const chips = page.locator(inputChips(landing)), toggle = chips.locator('[data-location-selection-toggle]'), more = chips.locator('.location-selection-more');
       const initial = await assertPickerLayout(page, viewport, {landing});
-      if(viewport.width<768)assert.equal(await page.locator(inputChips(landing)+' .location-selection-more').isVisible(),false,'A single fitting location has no redundant count');
+      assert.equal(await toggle.isVisible(), false, 'A fitting single place is directly removable on every screen');
+      assert.equal(await chip(page, city.id, landing).isVisible(), true);
+      assert.equal(await more.isVisible(), false, 'A fitting location has no redundant count');
       for (const id of ids.slice(1)) await chooseText(page, viewport, id, getLocation(id).city, {landing});
       await waitMapPaint(map);
-      const filled = await assertPickerLayout(page, viewport, {landing}), chips = page.locator(inputChips(landing));
+      const filled = await assertPickerLayout(page, viewport, {landing});
       assert.equal(await chips.locator('[data-remove-location]').count(), ids.length, 'The summary retains every canonical selected place');
-      if (viewport.width < 768) {
-        assert.ok(Math.abs(initial.mapTop - filled.mapTop) <= 1, 'Adding many mobile places never pushes the working map downward');
-        const toggle = chips.locator('[data-location-selection-toggle]'), more = chips.locator('.location-selection-more');
-        assert.equal(await toggle.isVisible(), true); assert.equal(await more.isVisible(), true); assert.match(await more.innerText(), /\(\d+\s+helyszín\)/);
-        const names = chips.locator('.location-selection-names');
-        assert.equal(await names.evaluate(element => getComputedStyle(element).whiteSpace), 'nowrap', 'Selected names never wrap onto a second mobile row');
-        assert.ok(await names.evaluate(element => parseFloat(getComputedStyle(element).fontSize)) <= 12, 'The mobile selection summary uses compact text');
-        await interact(viewport, toggle); assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
-        const list = chips.locator('.location-selection-list'); assert.equal(await list.isVisible(), true);
-        assert.equal(await list.locator('[data-remove-location]').count(), ids.length, 'The expanded accessible list exposes all selected places');
-        assert.ok(Math.abs((await pickerGeometry(page, {landing})).mapTop - filled.mapTop) <= 1, 'Opening the bounded selection popup does not reflow the map');
-        await interact(viewport, chip(page, solymar.id, landing));
-        assert.equal(await chip(page, solymar.id, landing).count(), 0); assert.equal(await toggle.getAttribute('aria-expanded'), 'true', 'Removing a place keeps the other removal controls available');
-        assert.notEqual(await page.evaluate(() => document.activeElement?.id), landing ? 'landing-location-input' : 'location-input', 'Removing from the compact list does not summon the mobile keyboard');
-        await toggle.press('Escape'); assert.equal(await list.isHidden(), true);
-        await interact(viewport, toggle); await tapUncoveredMapBackground(page, map, viewport); assert.equal(await list.isHidden(), true, 'An unobscured outside map tap closes the selection popup');
-        await page.setViewportSize({width: 800, height: 1100}); await assertPickerLayout(page, {width: 800}, {landing});
-        assert.equal(await chips.locator('[data-remove-location]').count(), ids.length - 1, 'Responsive layout changes preserve all remaining choices');
-        await page.setViewportSize({width: viewport.width, height: viewport.height}); await assertPickerLayout(page, viewport, {landing});
-        assert.equal(await toggle.isVisible(), true);
-      } else {
-        assert.equal(await chips.locator('[data-location-selection-toggle]').isVisible(), false, 'Wider screens expose the full compact selected list below the text field');
-        assert.equal(await chip(page, ids.at(-1), landing).isVisible(), true);
-      }
+      assert.ok(Math.abs(initial.mapTop - filled.mapTop) <= 1, 'Adding overflowed places never pushes the working map downward');
+      assert.equal(await chips.evaluate(element => element.classList.contains('is-overflowing')), true, 'These six full chip labels exceed the available control column');
+      assert.equal(await toggle.isVisible(), true); assert.equal(await more.isVisible(), true); assert.match(await more.innerText(), /\(\d+\s+helyszín\)/);
+      const names = chips.locator('.location-selection-names');
+      assert.equal(await names.evaluate(element => getComputedStyle(element).whiteSpace), 'nowrap', 'The selection summary never wraps');
+      assert.ok(await names.evaluate(element => parseFloat(getComputedStyle(element).fontSize)) <= 12, 'The selection summary uses compact text');
+      await interact(viewport, toggle); assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+      const list = chips.locator('.location-selection-list'); assert.equal(await list.isVisible(), true);
+      assert.equal(await list.locator('[data-remove-location]').count(), ids.length, 'The expanded accessible list exposes all selected places');
+      assert.ok(await list.evaluate(element => element.getBoundingClientRect().height <= Math.min(250, innerHeight * .4) + 1), 'The overflow disclosure is bounded on desktop as well as mobile');
+      assert.ok(Math.abs((await pickerGeometry(page, {landing})).mapTop - filled.mapTop) <= 1, 'Opening the selection popup does not reflow the map');
+      await interact(viewport, chip(page, solymar.id, landing));
+      assert.equal(await chip(page, solymar.id, landing).count(), 0); assert.equal(await toggle.getAttribute('aria-expanded'), 'true', 'Removing a place keeps the other removal controls available while the row still overflows');
+      assert.notEqual(await page.evaluate(() => document.activeElement?.id), landing ? 'landing-location-input' : 'location-input', 'Removing from the list does not summon the keyboard');
+      await toggle.press('Escape'); assert.equal(await list.isHidden(), true);
+      await interact(viewport, toggle); await tapUncoveredMapBackground(page, map, viewport); assert.equal(await list.isHidden(), true, 'An unobscured outside map tap closes the selection popup');
+      const alternate = viewport.width === 800 ? {width: 1280, height: 900} : {width: 800, height: 1100};
+      await page.setViewportSize(alternate); await assertPickerLayout(page, alternate, {landing});
+      assert.equal(await chips.locator('[data-remove-location]').count(), ids.length - 1, 'Responsive layout changes preserve all remaining choices');
+      await page.setViewportSize({width: viewport.width, height: viewport.height}); await assertPickerLayout(page, viewport, {landing});
+      await page.waitForFunction(selector => document.querySelector(selector)?.classList.contains('is-overflowing'), inputChips(landing));
+      assert.equal(await toggle.isVisible(), true, 'Overflow remains based on the control width, not on a mobile-only breakpoint');
+      await interact(viewport, toggle);
+      for (const id of ids.filter(id => id !== city.id && id !== solymar.id)) await interact(viewport, chip(page, id, landing));
+      assert.equal(await chips.locator('[data-remove-location]').count(), 1);
+      assert.equal(await toggle.isVisible(), false, 'Removing enough places returns to direct one-row controls without another disclosure click');
+      assert.equal(await more.isVisible(), false); assert.equal(await chip(page, city.id, landing).isVisible(), true);
       console.log(`Neighborhood map responsive ${landing ? 'landing' : 'wizard'} ${viewport.name}: compact selections, retained canonical IDs, popup removal/resize and context-specific map layout passed.`);
     });
   }

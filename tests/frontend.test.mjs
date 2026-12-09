@@ -287,7 +287,7 @@ function submitEntity(t,values){
 
 function key(input,key){const event={key,preventDefault(){this.defaultPrevented=true;},stopPropagation(){}};input.handlers.keydown(event);return event;}
 const searchValues=title=>({title,type:'Lakás',minPrice:'',maxPrice:'90',minArea:'40',maxArea:'',minRooms:'2',maxRooms:'',moveIn:'Rugalmas'});
-async function createSearch(t,title='Új keresési igény'){t.ui.openEditor('search');chooseLocation(t,'district:Budapest:13');submitEntity(t,searchValues(title));await settle();return t.model.getState().searches.find(item=>item.title===title);}
+async function createSearch(t,title='Új keresés'){t.ui.openEditor('search');chooseLocation(t,'district:Budapest:13');submitEntity(t,searchValues(title));await settle();return t.model.getState().searches.find(item=>item.title===title);}
 test('initial app renders recommendation without private contacts',async()=>{const t=await setup(),html=t.document.getElementById('app').innerHTML;assert.match(html,/page-heading/);assert.match(html,/A következő fejezeted/);assert.match(html,/72,9/);assert.equal(html.includes('peter@example.hu'),false);assert.equal(html.includes('+36 30 555 0141'),false);});
 test('every workspace page shares one framed active profile and its switcher keeps the current page',async()=>{
  const t=await setup(),initial=t.model.getState(),search=initial.searches.find(item=>item.id===initial.active.id);
@@ -320,12 +320,14 @@ test('switching the shared header updates its profile while preserving unsaved w
  assert.equal(t.document.getElementById('sidebar'),sidebar);assert.equal(t.document.getElementById('matches-nav-count'),matchesBadge);assert.equal(matchesBadge.hidden,true);assert.equal(matchesBadge.textContent,'');assert.equal(t.document.getElementById('matches-nav-button').getAttribute('aria-label'),'Párosítások');assert.equal(incomingBadge.textContent,'1');
  assert.equal(t.document.getElementById('workspace-profile-title').textContent,t.model.getState().properties.find(item=>item.id==='own-p1').title);assert.equal(t.document.getElementById('workspace-profile-label').textContent,'Aktív ingatlanod');
  button.focus();t.model.activate('search','own-s2');await t.ui.render({preserve:true});assert.equal(t.document.activeElement,button,'Refreshing the header never replaces its focused switch button');assert.equal(t.document.getElementById('f-name'),name);assert.equal(name.value,'Még nem mentett saját név');assert.equal(header.dataset.activeKind,'search');assert.equal(header.dataset.activeId,'own-s2');
- assert.equal(t.document.getElementById('incoming-nav-count'),incomingBadge);assert.equal(incomingBadge.hidden,true);assert.equal(incomingBadge.textContent,'');assert.equal(t.document.getElementById('incoming-nav-button').getAttribute('aria-label'),'Téged kedveltek');assert.equal(t.document.getElementById('sidebar'),sidebar);
- await t.ui.changePage('messages');const chat=t.document.getElementById('chat-form');chat.values={message:'Még el nem küldött üzenet'};chat.dataset.unsaved='true';
+ assert.equal(t.document.getElementById('incoming-nav-count'),incomingBadge);assert.equal(incomingBadge.hidden,true);assert.equal(incomingBadge.textContent,'');assert.equal(t.document.getElementById('incoming-nav-button').getAttribute('aria-label'),'Kapcsolatfelvételi kérelmek');assert.equal(t.document.getElementById('sidebar'),sidebar);
+ t.model.activate('search','own-s1');await t.ui.changePage('messages');const chat=t.document.getElementById('chat-form');chat.values={message:'Még el nem küldött üzenet'};chat.dataset.unsaved='true';
  const chatHeader=t.document.getElementById('workspace-active-profile'),chatButton=t.document.getElementById('workspace-profile-switch');chatButton.focus();
+ await t.click({action:'activate'});await t.click({action:'activate-one',kind:'search',id:'own-s1',activationPage:'messages'});
+ assert.equal(t.document.getElementById('chat-form'),chat,'Selecting the already active profile preserves the current composer');assert.equal(chat.values.message,'Még el nem küldött üzenet');assert.equal(t.document.getElementById('workspace-active-profile'),chatHeader);
  await t.click({action:'activate'});await t.click({action:'activate-one',kind:'property',id:'own-p1',activationPage:'messages'});
- assert.equal(t.ctx.location.hash,'#messages');assert.equal(t.document.getElementById('chat-form'),chat);assert.equal(chat.values.message,'Még el nem küldött üzenet');assert.equal(chatHeader.dataset.activeKind,'property');assert.equal(chatHeader.dataset.activeId,'own-p1');assert.equal(t.document.getElementById('workspace-profile-switch'),chatButton);
- assert.equal(t.document.getElementById('incoming-nav-count').hidden,false);assert.equal(t.document.getElementById('incoming-nav-count').textContent,'1');assert.equal(t.document.getElementById('incoming-nav-button').getAttribute('aria-label'),'Téged kedveltek, 1 megválaszolatlan érdeklődés');assert.equal(t.document.getElementById('matches-nav-count').hidden,true);
+ assert.equal(t.ctx.location.hash,'#messages');assert.equal(t.document.getElementById('chat-form'),null,'A composer from the previous profile cannot stay usable after activation');assert.equal(t.document.getElementById('workspace-active-profile').dataset.activeKind,'property');assert.equal(t.document.getElementById('workspace-active-profile').dataset.activeId,'own-p1');assert.doesNotMatch(t.document.getElementById('app').innerHTML,/class="conversation-row /);
+ assert.equal(t.document.getElementById('incoming-nav-count').hidden,false);assert.match(t.document.getElementById('app').innerHTML,/id="incoming-nav-count"[^>]*>1<\/span>/);assert.equal(t.document.getElementById('incoming-nav-button').getAttribute('aria-label'),'Kapcsolatfelvételi kérelmek, 1 megválaszolatlan érdeklődés');assert.equal(t.document.getElementById('matches-nav-count').hidden,true);
 });
 
 test('a same-page header activation retires an older form refresh before adopting the new active profile',async()=>{
@@ -337,22 +339,38 @@ test('a same-page header activation retires an older form refresh before adoptin
  pauseNext=true;const older=t.ui.render({preserve:true});await settle();assert.equal(typeof releaseOld,'function');
  await t.click({action:'activate'});await t.click({action:'activate-one',kind:'property',id:'own-p1',activationPage:'settings'});
  assert.equal(signals[0].aborted,true,'An active-profile write cannot reuse a read that began with the old profile');assert.equal(t.document.getElementById('workspace-active-profile').dataset.activeId,'own-p1');
- for(const [id,badge,label] of [['incoming',incomingBadge,'Téged kedveltek'],['matches',matchesBadge,'Párosítások']]){assert.equal(t.document.getElementById(id+'-nav-count'),badge);assert.equal(badge.hidden,true);assert.equal(badge.textContent,'');assert.equal(t.document.getElementById(id+'-nav-button').getAttribute('aria-label'),label);}
+ for(const [id,badge,label] of [['incoming',incomingBadge,'Kapcsolatfelvételi kérelmek'],['matches',matchesBadge,'Párosítások']]){assert.equal(t.document.getElementById(id+'-nav-count'),badge);assert.equal(badge.hidden,true);assert.equal(badge.textContent,'');assert.equal(t.document.getElementById(id+'-nav-button').getAttribute('aria-label'),label);}
  releaseOld();await older;await settle();assert.equal(t.document.getElementById('workspace-active-profile').dataset.activeId,'own-p1','A late old-profile response cannot restore the previous header');assert.equal(t.document.getElementById('profile-form'),form);assert.equal(name.value,'Megőrzendő személyes adat');
  assert.equal(t.document.getElementById('f-name'),name);assert.equal(t.document.getElementById('sidebar'),sidebar);assert.equal(incomingBadge.hidden,true);assert.equal(matchesBadge.hidden,true);
 });
 
+test('workspace navigation uses contact and finance labels with search-first insights ordering',async()=>{
+ const t=await setup(),html=t.document.getElementById('app').innerHTML;
+ assert.match(html,/Kapcsolatfelvételi kérelmek/);assert.match(html,/Pénzügyeim/);assert.match(html,/Kereséseim/);assert.doesNotMatch(html,/Téged kedveltek|Krediteim|Keresési igény/);
+ const sidebar=html.match(/<aside class="sidebar"[^>]*>([\s\S]*?)<\/aside>/)?.[1];assert.ok(sidebar);assert.doesNotMatch(sidebar,/Magánszemély|Ingatlanközvetítő/,'The account footer does not expose a permanent role caption');assert.ok(sidebar.indexOf('data-page="searches"')<sidebar.indexOf('data-page="insights"'));
+ for(const [page,name]of [['incoming','inbox'],['matches','connections'],['insights','chart']]){const button=sidebar.match(new RegExp('<button[^>]*data-page="'+page+'"[^>]*>([\\s\\S]*?)<\\/button>'))?.[1];assert.ok(button);assert.match(button,/<svg/);assert.doesNotMatch(button,/M20\.8 4\.6/,'Contact-oriented menus no longer use the heart');}
+});
+test('current owned profile opens its own detailed listing from workspace and landing without activation or decisions',async()=>{
+ for(const hash of ['#discover','#landing']){
+  const t=await setup({hash});await settle();const snapshot=t.model.getState(),kind=snapshot.active.kind,own=snapshot.searches.find(item=>item.id===snapshot.active.id),href=publicListingHelpers.listingHref(kind,own.publicListingKey),html=t.document.getElementById('app').innerHTML;
+  assert.ok(html.includes('href="'+href+'" data-action="own-profile"'));
+  if(hash==='#discover'){const link=t.document.getElementById('workspace-profile-title');link.closest=()=>link;const modified={target:link,button:0,ctrlKey:true,defaultPrevented:false,preventDefault(){this.defaultPrevented=true;}};await t.document.handlers.click(modified);assert.equal(modified.defaultPrevented,false,'Modified clicks keep native new-tab behavior');assert.equal(t.ctx.location.hash,hash);}
+  await t.click({action:'own-profile',kind,id:own.id});await settle();assert.equal(t.ctx.location.pathname,href);assert.match(t.document.getElementById('app').innerHTML,/Ez a saját hirdetésed/);assert.deepEqual(t.model.getState().active,snapshot.active);assert.equal(t.model.getState().credits,snapshot.credits);assert.equal(t.model.getState().decisions.length,snapshot.decisions.length);
+  t.ctx.history.back();await settle();assert.equal(t.ctx.location.hash,hash);
+ }
+ const guarded=await setup(),before=guarded.ctx.location.pathname;await guarded.click({action:'own-profile',kind:'property',id:'p1'});assert.equal(guarded.ctx.location.pathname,before,'A forged or stale foreign id cannot use the owned-profile shortcut');
+});
 test('buyer like opens mutual-match dialog; seller activation and recommendation debit exactly two credits',async()=>{const t=await setup();await t.click({action:'like'});assert.match(t.document.getElementById('modal-root').innerHTML,/Kölcsönös az érdeklődés/);assert.equal(t.model.getState().credits,24);await t.click({action:'activate-one',kind:'property',id:'own-p1'});assert.match(t.document.getElementById('app').innerHTML,/<span class="decision-like-caption"><span>Vegyük fel a kapcsolatot!<\/span><small>2 kredit<\/small>/);await t.click({action:'like'});assert.equal(t.model.getState().credits,22);assert.equal(t.model.getState().ledger.filter(x=>x.type==='seller_like').length,1);});
 test('passing removes a candidate persistently from current feed',async()=>{const t=await setup(),id=t.model.feed()[0].id;await t.click({action:'pass'});assert.equal(t.model.feed().some(x=>x.id===id),false);assert.equal(t.model.getState().credits,24);});
-test('every navigation page renders, settings inputs have unique IDs',async()=>{const t=await setup();for(const page of ['matches','messages','properties','searches','credits','settings']){await t.click({page});assert.doesNotMatch(t.document.getElementById('app').innerHTML,/Nem érhető el a munkatér/);}const html=t.document.getElementById('app').innerHTML;const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]);assert.equal(new Set(ids).size,ids.length,'all IDs within settings must be unique');assert.match(html,/for="api-email"/);});
+test('every navigation page renders, settings inputs have unique IDs',async()=>{const t=await setup();for(const page of ['matches','messages','properties','searches','credits','settings']){await t.click({page});assert.doesNotMatch(t.document.getElementById('app').innerHTML,/Nem érhető el a munkatér/);}const html=t.document.getElementById('app').innerHTML;const ids=[...html.matchAll(/(?:^|\s)id="([^"]+)"/g)].map(m=>m[1]);assert.equal(new Set(ids).size,ids.length,'all IDs within settings must be unique');assert.match(html,/for="api-email"/);});
 test('new search form creates a saved entity and profile form persists changes',async()=>{const t=await setup();await t.click({page:'searches'});await t.click({action:'new',kind:'search'});let form=t.document.getElementById('entity-form');chooseLocation(t,'district:Budapest:11');form.values={title:'Kertvárosi terveink',type:'Lakás',minPrice:'30',maxPrice:'65',minArea:'40',maxArea:'75',minRooms:'2',maxRooms:'4',description:'Zöld környezetben keresünk.',moveIn:'Rugalmas'};submitEntity(t,form.values);await settle();assert.equal(t.model.getState().searches.some(x=>x.title==='Kertvárosi terveink'),true);await t.click({page:'settings'});form=t.document.getElementById('profile-form');form.values={firstName:'Anna',lastName:'Teszt',email:'anna@test.hu',phone:'+36 30 123 4567'};form.handlers.submit({preventDefault(){},currentTarget:form});await settle();assert.equal(t.model.getState().user.name,'Teszt Anna');});
-test('matched conversations distinguish both profiles while matches show only the active profile',async()=>{
- const t=await setup(),rows=t.model.matches(),userId=t.model.getState().user.id;
+test('matched conversations show only the active profile and link only the counterpart inside each conversation',async()=>{
+ const t=await setup(),rows=t.model.matches({activeOnly:true}),userId=t.model.getState().user.id;
  await t.click({page:'messages'});let html=t.document.getElementById('app').innerHTML;
  assert.match(html,/class="conversation-row /);assert.match(html,/class="conversation-context"/);
  for(const button of html.matchAll(/<button\b[^>]*class="conversation [^"]*"[^>]*>([\s\S]*?)<\/button>/g))assert.doesNotMatch(button[1],/<button\b|advertiser-info/,'Conversation selection never nests an account-type button');
- for(const row of rows)for(const kind of ['property','search']){const entity=row[kind];assert.ok(html.includes(publicListingHelpers.listingHref(kind,entity.publicListingKey)));assert.ok(html.includes(entity.title));}
- assert.match(html,/data-profile-side="own"/);assert.match(html,/data-profile-side="counterpart"/);assert.match(html,/Saját keresésed/);assert.match(html,/Másik fél ingatlana/);
+ for(const row of rows){const kind=row.property.ownerId===userId?'search':'property',entity=row[kind];assert.ok(html.includes(publicListingHelpers.listingHref(kind,entity.publicListingKey)));assert.ok(html.includes(entity.title));}
+ assert.doesNotMatch(html,/data-profile-side="own"|Saját keresésed|Saját ingatlanod/);assert.match(html,/data-profile-side="counterpart"/);
  assert.match(html,/class="chat" aria-label="Aktuális beszélgetés"/);assert.match(html,/id="chat-messages" role="log"/);
  await t.click({page:'matches'});html=t.document.getElementById('app').innerHTML;
  const active=t.model.getState().active;
@@ -360,7 +378,20 @@ test('matched conversations distinguish both profiles while matches show only th
  t.model.activate('search','own-s2');await t.click({page:'matches'});html=t.document.getElementById('app').innerHTML;
  assert.doesNotMatch(html,/class="match-card /);assert.match(html,/Még nincs párosításod ezzel a profillal/);
  await t.click({page:'messages'});html=t.document.getElementById('app').innerHTML;
- for(const row of rows)assert.ok(html.includes(`data-id="${row.id}"`),'Switching active profile never hides an existing conversation');
+ for(const row of rows)assert.ok(!html.includes(`data-id="${row.id}"`),'Another active profile cannot list or select a previous-profile conversation');
+ assert.equal(t.document.getElementById('chat-form'),null);
+ await t.click({action:'open-chat',id:rows[0].id});assert.equal(t.model.getState().active.id,'own-s2','A stale inbox control cannot reactivate a different owned profile');assert.equal(t.document.getElementById('chat-form'),null);
+ t.model.activate('search','own-s1');await t.ui.render();html=t.document.getElementById('app').innerHTML;
+ for(const row of rows)assert.ok(html.includes(`data-id="${row.id}"`),'Switching back restores the original profile history without deleting messages');
+});
+
+test('a late conversation read cannot restore a previous active profile inbox',async()=>{
+ const local=createModel({getItem:()=>null,setItem(){} }),signals=[];let pause=false,release;
+ const t=await setup({hosted:true,authenticated:true,hash:'#messages',apiOverrides:{userId:local.getState().user.id,getState:async()=>local.getState(),activate:async(kind,id)=>local.activate(kind,id),matches:async(options={})=>{assert.equal(options.activeOnly,true,'The API must filter active-profile rows before returning conversations');const snapshot=local.matches(options);if(pause){pause=false;signals.push(options.signal);return await new Promise(resolve=>{release=()=>resolve(snapshot);});}return snapshot;}}});
+ assert.ok(t.document.getElementById('chat-form'));pause=true;const older=t.ui.render({preserve:true});await settle();assert.equal(typeof release,'function');
+ await t.click({action:'activate-one',kind:'property',id:'own-p1',activationPage:'messages'});assert.equal(t.document.getElementById('chat-form'),null);assert.equal(t.ctx.location.hash,'#messages');
+ assert.equal(signals[0].aborted,true);release();await older;await settle();
+ assert.equal(t.document.getElementById('workspace-active-profile').dataset.activeId,'own-p1');assert.equal(t.document.getElementById('chat-form'),null);assert.doesNotMatch(t.document.getElementById('app').innerHTML,/class="conversation-row /);
 });
 
 test('mutual interest confirmation uses contact artwork, exact product copy and a shared aligned action row',async()=>{
@@ -423,7 +454,7 @@ test('discovering a newly saved search waits for activation then opens its recom
  assert.equal(t.document.getElementById('modal-root').innerHTML,'');
  const html=t.document.getElementById('app').innerHTML;
  assert.match(html,/Neked ajánljuk/);
- assert.match(html,/Új keresési igény/);
+ assert.match(html,/Új keresés/);
  assert.match(html,/class="tab active" data-action="tab" data-tab="recommended"/);
  assert.match(html,/class="property-card"/);
  assert.ok(html.includes(t.model.feed()[0].title));
@@ -444,10 +475,10 @@ test('a failed activation leaves the saved-search discovery action available to 
 test('editing an existing search confirms the update without offering a new-search discovery dialog',async()=>{
  const t=await setup(),before=t.model.getState();
  t.ui.openEditor('search','own-s1');
- submitEntity(t,searchValues('Átgondolt keresési igény'));
+ submitEntity(t,searchValues('Átgondolt keresés'));
  await settle();
  assert.equal(t.model.getState().searches.length,before.searches.length);
- assert.equal(t.model.getState().searches.find(item=>item.id==='own-s1').title,'Átgondolt keresési igény');
+ assert.equal(t.model.getState().searches.find(item=>item.id==='own-s1').title,'Átgondolt keresés');
  assert.deepEqual(t.model.getState().active,before.active);
  assert.equal(t.document.getElementById('modal-root').innerHTML,'');
  assert.match(t.document.getElementById('toast').textContent,/módosításokat elmentettük/);
@@ -938,7 +969,7 @@ function incomingFixture(type='private') {return accountFixture(raw=>{
  const second=raw.searches.find(search=>search.id==='own-s2');Object.assign(second,{locationIds:['district:Budapest:13'],city:'Budapest',districts:['XIII.']});
 });}
 test('Kedveltek uses the active profile and reciprocal actions target the chosen pair instead of the discovery first card',async()=>{
- const t=await setup({initialRaw:incomingFixture()});await t.click({page:'incoming'});let html=t.document.getElementById('app').innerHTML;assert.match(html,/Téged kedveltek/);assert.match(html,/incoming-card/);assert.match(html,/data-id="p1"/);assert.match(html,/data-id="p2"/);assert.doesNotMatch(html,/peter@example.hu|eszter@example.hu|\+36 30/);
+ const t=await setup({initialRaw:incomingFixture()});await t.click({page:'incoming'});let html=t.document.getElementById('app').innerHTML;assert.match(html,/Kapcsolatfelvételi kérelmek/);assert.match(html,/incoming-card/);assert.match(html,/data-id="p1"/);assert.match(html,/data-id="p2"/);assert.doesNotMatch(html,/peter@example.hu|eszter@example.hu|\+36 30/);
  const before=t.model.getState();assert.equal(t.model.feed()[0].id,'p1');await t.click({action:'incoming-details',kind:'property',id:'p2'});await settle();assert.match(t.ctx.location.pathname,/^\/ingatlan\//);assert.match(t.document.getElementById('app').innerHTML,/Zöldre néző otthon/);assert.equal(t.document.getElementById('modal-root').innerHTML,'');await t.click({action:'public-listing-back'});await settle();assert.equal(t.ctx.location.hash,'#incoming');
  await t.click({action:'incoming-like',kind:'property',id:'p2'});assert.equal(t.model.getState().credits,before.credits);assert.ok(t.model.getState().decisions.some(decision=>decision.actorKind==='search'&&decision.propertyId==='p2'&&decision.liked));assert.equal(t.model.getState().decisions.some(decision=>decision.actorKind==='search'&&decision.propertyId==='p1'),false);assert.match(t.document.getElementById('modal-root').innerHTML,/Kölcsönös az érdeklődés/);await t.click({action:'close'});assert.doesNotMatch(t.document.getElementById('app').innerHTML,/incoming-card"[^>]*data-id="p2"/);assert.equal(t.model.incomingLikes().items.some(item=>item.id==='p2'),false);assert.ok(t.model.matches().some(match=>match.propertyId==='p2'&&match.searchId==='own-s1'));await t.click({page:'matches'});assert.match(t.document.getElementById('app').innerHTML,/Zöldre néző otthon/);await t.click({page:'incoming'});
  await t.click({action:'incoming-pass',kind:'property',id:'p1'});html=t.document.getElementById('app').innerHTML;assert.doesNotMatch(html,/incoming-card"[^>]*data-id="p1"|korábban elutasítottad/);assert.equal(t.model.incomingLikes().items.some(item=>item.id==='p1'),false);assert.ok(t.model.getState().decisions.some(decision=>decision.actorKind==='search'&&decision.propertyId==='p1'&&!decision.liked));
@@ -979,7 +1010,7 @@ test('hosted root is a public demand-focused landing with independent login and 
  const t=await setup({hosted:true,hash:''}),html=t.document.getElementById('app').innerHTML;
  for(const audience of ['seller','buyer'])for(const {title,copy} of campaignHelpers.campaignBenefits(audience)){assert.ok(html.includes(title));assert.ok(html.includes(copy));}
  assert.match(html,/Hogyan működik\?/);assert.match(html,/Nézd meg, ki kínál olyat, amit keresel, vagy ki keres olyat, amit kínálsz/);
- assert.match(html,/Unod a passzív várakozást és a kéretlen telefonokat\?/);assert.match(html,/Érd el a vevőidet egy kattintással!/);assert.doesNotMatch(html,/Tedd közzé a keresési igényed és maradj inkognitóban!/);assert.match(html,/Jelenleg ingatlant keresnek/);assert.match(html,/Eladó ingatlanok/);assert.ok(html.indexOf('landing-search-card')<html.indexOf('landing-property-card'));assert.match(html,/Megtalálom a vevőmet/);assert.doesNotMatch(html,/Megtalálom az otthonom|Lásd, mire van kereslet|Elérhetőségek csak kölcsönös érdeklődéskor|Eladó ingatlanod van\?|Te otthont keresel\?/);assert.match(html,/Illusztráció/);assert.match(html,/geojs.io\/privacy/);assert.ok(html.indexOf('landing-property-card')<html.indexOf('class="landing-how"'),'Both teaser types precede the longer explanation');assert.doesNotMatch(html,/landing-region-status|landing-region-note|aria-describedby="landing-region-note"|Hozzávetőleges régió|Bármikor választhatsz másikat/);assert.equal(t.document.getElementById('hosted-auth-form'),null);assert.equal(t.getSelectedModel(),null);assert.doesNotMatch(html,/sidebar|api-email|Demó munkatér/);
+ assert.match(html,/Unod a passzív várakozást és a kéretlen telefonokat\?/);assert.match(html,/Érd el a vevőidet egy kattintással!/);assert.doesNotMatch(html,/Tedd közzé a keresésed és maradj inkognitóban!/);assert.match(html,/Jelenleg ingatlant keresnek/);assert.match(html,/Eladó ingatlanok/);assert.ok(html.indexOf('landing-search-card')<html.indexOf('landing-property-card'));assert.match(html,/Megtalálom a vevőmet/);assert.doesNotMatch(html,/Megtalálom az otthonom|Lásd, mire van kereslet|Elérhetőségek csak kölcsönös érdeklődéskor|Eladó ingatlanod van\?|Te otthont keresel\?/);assert.match(html,/Illusztráció/);assert.match(html,/geojs.io\/privacy/);assert.ok(html.indexOf('landing-property-card')<html.indexOf('class="landing-how"'),'Both teaser types precede the longer explanation');assert.doesNotMatch(html,/landing-region-status|landing-region-note|aria-describedby="landing-region-note"|Hozzávetőleges régió|Bármikor választhatsz másikat/);assert.equal(t.document.getElementById('hosted-auth-form'),null);assert.equal(t.getSelectedModel(),null);assert.doesNotMatch(html,/sidebar|api-email|Demó munkatér/);
  await t.click({action:'auth-mode',mode:'register'});assert.equal(t.ctx.location.hash,'#register');assert.ok(t.document.getElementById('f-name'));await t.click({action:'landing'});assert.equal(t.ctx.location.hash,'#landing');assert.ok(t.document.getElementById('landing-region'));await t.click({action:'auth-mode',mode:'login'});assert.equal(t.ctx.location.hash,'#login');assert.equal(t.document.getElementById('f-name'),null);assert.ok(t.document.getElementById('hosted-auth-form'));
 });
 test('local landing preview does not alter the saved demo workspace',async()=>{
@@ -1043,7 +1074,7 @@ test('approximate region is optional and not persisted; saved manual region bypa
  let lookups=0;const saved=await setup({hosted:true,hash:'',regionStorage:{'otthonra.landing.region':'HU321'},detectLandingRegion:async()=>{lookups++;return 'HU110'}});assert.deepEqual(JSON.parse(JSON.stringify(saved.landingCalls)),[{},{region:'HU321'}]);assert.equal(lookups,0);assert.match(saved.document.getElementById('app').innerHTML,/Debrecen/);
 });
 test('regional empty results remain honest and national fallback clears remembered choice',async()=>{
- const t=await setup({hosted:true,hash:''});const select=t.document.getElementById('landing-region');select.value='HU232';select.handlers.change({currentTarget:select});await settle();let html=t.document.getElementById('app').innerHTML;assert.match(html,/Ebben a régióban még nincs keresési igény/);assert.match(html,/Somogy/);assert.doesNotMatch(html,/class="landing-search-card(?:\s[^"]*)?"|class="landing-property-card(?:\s[^"]*)?"/);await t.click({action:'landing-national'});html=t.document.getElementById('app').innerHTML;assert.match(html,/Országos válogatás/);assert.match(html,/class="landing-search-card(?:\s[^"]*)?"/);assert.equal(t.regionStorage.has('otthonra.landing.region'),false);
+ const t=await setup({hosted:true,hash:''});const select=t.document.getElementById('landing-region');select.value='HU232';select.handlers.change({currentTarget:select});await settle();let html=t.document.getElementById('app').innerHTML;assert.match(html,/Ebben a régióban még nincs keresés/);assert.match(html,/Somogy/);assert.doesNotMatch(html,/class="landing-search-card(?:\s[^"]*)?"|class="landing-property-card(?:\s[^"]*)?"/);await t.click({action:'landing-national'});html=t.document.getElementById('app').innerHTML;assert.match(html,/Országos válogatás/);assert.match(html,/class="landing-search-card(?:\s[^"]*)?"/);assert.equal(t.regionStorage.has('otthonra.landing.region'),false);
 });
 test('public API failure offers retry without substituting demo or erasing regional choices',async()=>{
  let requests=0;const t=await setup({hosted:true,hash:'',fetchLanding:async input=>{if(++requests===1)throw new Error('Átmeneti hálózati hiba.');return landingFixture(input.region)}});let html=t.document.getElementById('app').innerHTML;assert.match(html,/A válogatás most nem elérhető/);assert.doesNotMatch(html,/class="landing-search-card(?:\s[^"]*)?"|sidebar/);assert.equal(t.getSelectedModel(),null);await t.click({action:'landing-retry'});html=t.document.getElementById('app').innerHTML;assert.match(html,/class="landing-search-card(?:\s[^"]*)?"/);
@@ -1068,7 +1099,7 @@ test('notifications gather every profile and event family without activating or 
  const base=createModel({getItem:()=>null,setItem:()=>{}}).getState(),kinds=['incoming_like','match_created','message_received','feedback_received','feedback_completed','feedback_expired','credit_added','like_refund','feedback_refund'];let reads=0,activations=0;
  const items=kinds.map((kind,index)=>({...activityNotice('all-'+index,kind,{page:index<3?'incoming':index<6?'insights':'credits',entityKind:index<3?'search':'property',entityId:index<3?'own-s2':'own-p1'}),amount:index>=6?index+1:0}));
  const t=await setup({hosted:true,authenticated:true,apiOverrides:{getState:async()=>({...base,unreadNotificationCount:items.length,newNotificationCount:items.length}),notifications:async()=>({items,total:items.length,unreadCount:items.length,offset:0,limit:50,hasMore:false}),markNotificationRead:async()=>{reads++;},activate:async()=>{activations++;}}});
- await t.click({page:'notifications'});const html=t.document.getElementById('app').innerHTML;assert.equal((html.match(/data-notification-id=/g)||[]).length,kinds.length);assert.match(html,/Új kedvelés|Új párosítás|Új üzenet/);assert.match(html,/Új visszajelzés|Teljesült a visszajelzés-csomagod|Lejárt a visszajelzés-csomagod/);assert.match(html,/Kreditjóváírás|Kreditvisszatérítés/);assert.match(html,/Keresési igény ·/);assert.match(html,/Eladó ingatlan ·/);assert.match(html,/&lt;img src=x onerror=alert\(1\)&gt;/);assert.doesNotMatch(html,/<img src=x/);assert.equal(reads,0);assert.equal(activations,0);assert.equal(t.document.getElementById('notifications-nav-count').hidden,false);assert.equal(t.ui.getModelState().unreadNotificationCount,kinds.length);assert.match(html,/Téged kedveltek/);
+ await t.click({page:'notifications'});const html=t.document.getElementById('app').innerHTML;assert.equal((html.match(/data-notification-id=/g)||[]).length,kinds.length);assert.match(html,/Új kedvelés|Új párosítás|Új üzenet/);assert.match(html,/Új visszajelzés|Teljesült a visszajelzés-csomagod|Lejárt a visszajelzés-csomagod/);assert.match(html,/Kreditjóváírás|Kreditvisszatérítés/);assert.match(html,/Keresés ·/);assert.match(html,/Eladó ingatlan ·/);assert.match(html,/&lt;img src=x onerror=alert\(1\)&gt;/);assert.doesNotMatch(html,/<img src=x/);assert.equal(reads,0);assert.equal(activations,0);assert.equal(t.document.getElementById('notifications-nav-count').hidden,false);assert.equal(t.ui.getModelState().unreadNotificationCount,kinds.length);assert.match(html,/Kapcsolatfelvételi kérelmek/);
 });
 test('selected read receipt updates unread rows without changing since-visit badges or refreshing the account',async()=>{
  const base=createModel({getItem:()=>null,setItem:()=>{}}).getState(),item=activityNotice('read-current','incoming_like');let freeze=false,reads=0,stateReads=0;
@@ -1222,7 +1253,7 @@ test('discovery shows concise fulfilled conditions and only the other party valu
   const t=await setup({hosted:true,authenticated:true,apiOverrides:{getState:()=>own,recommendations:({includeApproximate=false}={})=>includeApproximate?{items:[card],stage:'approximate'}:{items:[],stage:'empty',requiresApproximateConsent:true}}});
   await t.click({action:'approximate-accept'});
   const html=t.ui.matchingTags(card);
-  assert.match(html,/Eltérő feltételek/);assert.match(html,/Teljesülő feltételek/);
+  assert.match(html,/Az elképzeléseidtől eltérő paraméterek/);assert.match(html,/Teljesülő feltételek/);
   assert.match(html,/Árban megfelelő/);assert.match(html,/Megfelelő alapterület/);
   assert.doesNotMatch(html,/PRIVATE-LOCATION|PRIVATE-TYPE|data-criterion="(?:location|type)"/);
   assert.doesNotMatch(html,/50–80|65 m²|85 M Ft|72,9 M Ft|Keresés:|Ingatlan:/,'Fulfilled criteria never repeat detailed bounds or listing values');
@@ -1267,7 +1298,7 @@ test('nearby location mismatches show only the other party location and escape b
  const location={key:'location',label:'Helyszín',expected:'Vénkert <keresett> & környéke',actual:'Másik városrész <ingatlan> & környéke',matches:false};
  for(const kind of ['property','search']){
   const html=t.ui.matchingTags({kind,isExact:false,matchDetails:[location,{key:'type',label:'Típus',expected:'PRIVATE-TYPE',actual:'PRIVATE-TYPE',matches:true}]});
-  assert.match(html,/Eltérő feltételek/);assert.match(html,/data-criterion="location"/);
+  assert.match(html,/Az elképzeléseidtől eltérő paraméterek/);assert.match(html,/data-criterion="location"/);
   assert.doesNotMatch(html,/<keresett>|<ingatlan>|PRIVATE-TYPE/);
   if(kind==='property'){
    assert.match(html,/Másik városrész &lt;ingatlan&gt; &amp; környéke/);assert.doesNotMatch(html,/Vénkert/);
@@ -1686,7 +1717,7 @@ test('completed onboarding saves once after matching authentication and waits fo
  await form.handlers.submit({preventDefault(){},currentTarget:form});
  assert.equal(saves,1);assert.equal(activated,0);assert.equal(received[0],'search');assert.equal(received[3].creationRequestId,draft.creationRequestId);
  assert.equal(t.regionStorage.has(onboardingHelpers.DRAFT_STORAGE_KEY),false);assert.equal(t.ctx.location.hash,'#searches');
- assert.match(t.document.getElementById('modal-root').innerHTML,/Elkészült a keresési igényed/);
+ assert.match(t.document.getElementById('modal-root').innerHTML,/Elkészült a keresésed/);
  assert.match(t.document.getElementById('modal-root').innerHTML,/data-action="discover-search" data-id="saved-guest-search"/);
 });
 
@@ -1981,7 +2012,7 @@ test('reload completion coalesces hash navigation and presents discovery only af
  await settle();assert.equal(reads,2,'Native hash navigation must share the already pending read for the saved collection');assert.doesNotMatch(mounted.getElementById('modal-root').innerHTML,/reload-confirmed/);
  resolveCommitted(baseline);const t=await pending;await settle();
  assert.equal(reads,2);assert.equal(writes,1);assert.equal(t.ctx.location.hash,'#searches');assert.equal(t.regionStorage.has(onboardingHelpers.DRAFT_STORAGE_KEY),false);
- assert.match(t.document.getElementById('modal-root').innerHTML,/data-action="discover-search" data-id="reload-confirmed"/);assert.match(t.document.getElementById('app').innerHTML,/Keresési igényeim/);
+ assert.match(t.document.getElementById('modal-root').innerHTML,/data-action="discover-search" data-id="reload-confirmed"/);assert.match(t.document.getElementById('app').innerHTML,/Kereséseim/);
 });
 
 
@@ -2104,9 +2135,9 @@ test('workspace performance starts known-account conversations alongside state i
  const local=createModel({getItem:()=>null,setItem:()=>{}}),baseline=local.getState(),calls=[];let blocked=false,release;
  const t=await setup({hosted:true,authenticated:true,hash:'#settings',apiOverrides:{userId:baseline.user.id,getState:async()=>{
   calls.push('state');if(blocked)return await new Promise(resolve=>{release=()=>resolve(baseline);});return baseline;
- },matches:async()=>{calls.push('matches');return local.matches();}}});
+ },matches:async(options={})=>{assert.equal(options.activeOnly,true);calls.push('matches');return local.matches(options);}}});
  calls.length=0;blocked=true;const opening=t.click({page:'matches'});await settle();
- assert.deepEqual(calls,['state','matches'],'The account-wide conversation request starts before the owned-profile response finishes');
+ assert.deepEqual(calls,['state','matches'],'The active-profile conversation request starts before the owned-profile response finishes');
  release();await opening;assert.equal(t.ctx.location.hash,'#matches');assert.equal(t.ui.getModelState().user.id,baseline.user.id);
 });
 
@@ -2355,18 +2386,24 @@ function removeSelectedPlace(chips,id){
  const target={dataset:{removeLocation:id},closest:selector=>selector==='[data-remove-location]'?target:null};
  chips.handlers.click({target});
 }
+// Supply actual one-row dimensions on each replacement list in this DOM fixture.
+function sizeSelectedPlaceRow(chips,width=100){
+ const query=chips.querySelector.bind(chips);
+ chips.querySelector=selector=>{const result=query(selector);if(result&&selector==='.location-selection-list'){result.clientWidth=width;result.scrollWidth=(chips.innerHTML.match(/data-remove-location=/g)||[]).length*80;}return result;};
+}
+
 
 test('mobile public-map selections keep all removable IDs behind a truthful compact summary',async()=>{
  const t=await setup({hosted:true,hash:'#map-search',mockMaps:true,mobile:true});await settle();
  const chips=t.document.getElementById('landing-location-chips'),map=activeMap(t,'landing-location-map');
- assert.ok(chips.classList.contains('compact-location-chips'));assert.equal(chips.innerHTML,'');
+ assert.ok(chips.classList.contains('compact-location-chips'));assert.ok(chips.classList.contains('adaptive-location-chips'));assert.equal(chips.innerHTML,'');sizeSelectedPlaceRow(chips);
  const ids=['city:Debrecen','city:Solymár','city:Szeged','city:Pilisvörösvár'];
  assert.equal(map.select(ids[0]),true);
  assert.match(chips.innerHTML,/<span class="location-selection-names">Debrecen<\/span>/);
  assert.match(chips.innerHTML,/<span class="location-selection-more" hidden><\/span>/,'A single selected place needs no visible count');
  for(const id of ids.slice(1))assert.equal(map.select(id),true);
  assert.match(chips.innerHTML,/<span class="location-selection-names">Debrecen, Solymár, Szeged, Pilisvörösvár<\/span>/);
- assert.match(chips.innerHTML,/<span class="location-selection-more" hidden><\/span>/,'The actual browser width, rather than the item count alone, controls the overflow badge');
+ assert.ok(chips.classList.contains('is-overflowing'),'Actual one-line overflow folds the removable list');
  assert.equal((chips.innerHTML.match(/data-remove-location=/g)||[]).length,4,'Overflow does not discard hidden canonical selections');
  const toggle=t.document.getElementById('landing-location-chips-toggle');
  assert.equal(toggle.getAttribute('aria-expanded'),'false');toggleSelectedPlaces(t,chips);
@@ -2376,7 +2413,7 @@ test('mobile public-map selections keep all removable IDs behind a truthful comp
  toggleSelectedPlaces(t,chips);removeSelectedPlace(chips,'city:Solymár');
  assert.deepEqual(map.ids,['city:Debrecen','city:Szeged','city:Pilisvörösvár']);
  assert.match(chips.innerHTML,/<span class="location-selection-names">Debrecen, Szeged, Pilisvörösvár<\/span>/);assert.ok(chips.classList.contains('is-expanded'));
- assert.equal(t.document.activeElement.id,'landing-location-chips-toggle','Removing an overflow item must not open the mobile keyboard');
+ assert.notEqual(t.document.activeElement.id,'landing-location-input','Removing an overflow item never opens the keyboard');
  const outside=t.document.getElementById('landing-location-map');outside.closest=()=>null;await t.document.handlers.pointerdown({target:outside});
  assert.equal(t.document.getElementById('landing-location-chips-toggle').getAttribute('aria-expanded'),'false');
  for(const id of [...map.ids])removeSelectedPlace(chips,id);
@@ -2388,11 +2425,11 @@ test('mobile owned and guest search summaries preserve draft selections and loca
   const t=await setup({hosted:guest,hash:guest?'#landing':'',mockMaps:true,mobile:true});await settle();
   if(guest)t.ui.startOnboarding('search',null,[]);else t.ui.openEditor('search');await settle();
   const chips=t.document.getElementById('location-chips'),map=activeMap(t,'search-location-map'),input=t.document.getElementById('location-input');
-  assert.ok(chips.classList.contains('compact-location-chips'));
+  assert.ok(chips.classList.contains('compact-location-chips'));assert.ok(chips.classList.contains('adaptive-location-chips'));sizeSelectedPlaceRow(chips);
   for(const id of ['city:Debrecen','city:Solymár','city:Szeged'])assert.equal(map.select(id),true);
   input.value='megőrzött lekérdezés';toggleSelectedPlaces(t,chips);removeSelectedPlace(chips,'city:Debrecen');
   assert.equal(input.value,'megőrzött lekérdezés');assert.deepEqual(map.ids,['city:Solymár','city:Szeged']);
-  assert.equal(t.document.activeElement.id,'location-chips-toggle');assert.ok(chips.classList.contains('is-expanded'));
+  assert.notEqual(t.document.activeElement,input);assert.ok(chips.classList.contains('is-expanded'));
   if(guest)assert.deepEqual(storedOnboarding(t).data.locationIds,['city:Solymár','city:Szeged']);
   const escaped=key(chips,'Escape');assert.equal(escaped.defaultPrevented,true);assert.equal(chips.classList.contains('is-expanded'),false);
   assert.ok(t.document.getElementById('entity-form'),'Closing selected places must not close the wizard');
@@ -2405,7 +2442,7 @@ test('responsive search workspaces retain the exact property location form uncha
  assert.match(t.document.getElementById('modal-root').innerHTML,/class="location-search-controls"/);
  t.ui.openEditor('property');await settle();
  assert.equal(t.document.getElementById('location-picker').classList.contains('location-search-layout'),false);
- assert.equal(t.document.getElementById('location-chips').classList.contains('compact-location-chips'),false);
+ assert.equal(t.document.getElementById('location-chips').classList.contains('compact-location-chips'),false);assert.equal(t.document.getElementById('location-chips').classList.contains('adaptive-location-chips'),false);
  assert.equal(t.document.getElementById('search-location-map'),null);
  assert.ok(t.document.getElementById('f-street'));assert.ok(t.document.getElementById('f-houseNumber'));
 });
@@ -2513,7 +2550,7 @@ test('the responsive step menu owns only named progress controls and the reorder
   assert.equal(form.contains(nav),true);assert.ok(t.document.html.indexOf('id="editor-navigation"')<t.document.html.indexOf('id="editor-step-0"'),'The named step navigation remains separate from the mounted content');
   const content=t.document.getElementById('editor-content'),header=t.document.getElementById('editor-header');assert.ok(content);assert.ok(header);assert.equal(content.contains(header),true,'The main title belongs to the form content rather than appearing over the step navigation');assert.equal(nav.contains(header),false);assert.equal(form.contains(header),true);
   for(const id of ['editor-next-top','editor-back-top','editor-save-top'])assert.equal(header.contains(t.document.getElementById(id)),true,`${id} belongs to the same header row as the main title`);
-  assert.doesNotMatch(t.document.html,/<div class="eyebrow">(?:Keresési igény|Eladó ingatlan)<\/div>|Csak azt jelöld meg, ami fontos/);
+  assert.doesNotMatch(t.document.html,/<div class="eyebrow">(?:Keresés|Eladó ingatlan)<\/div>|Csak azt jelöld meg, ami fontos/);
   const bounds=t.document.getElementById('editor-step-2');for(const [id,label] of [['editor-price-heading','Ár'],['editor-size-heading','Méret']]){const heading=t.document.getElementById(id);assert.ok(heading);assert.equal(heading.tagName,'H3');assert.equal(bounds.contains(heading),true);assert.ok(t.document.html.includes(`id="${id}"`));assert.match(t.document.html,new RegExp(`<h3\\b[^>]*id="${id}"[^>]*>${label}<\\/h3>`));}
   const positionsInBounds=['editor-price-heading',kind==='property'?'f-price':'f-maxPrice','editor-size-heading',kind==='property'?'f-area':'f-minArea'].map(id=>t.document.html.indexOf(`id="${id}"`));assert.deepEqual(positionsInBounds,[...positionsInBounds].sort((left,right)=>left-right),'Price and size headings precede their existing editable fields');
   for(const index of [2,3]){const anchor=t.document.getElementById(`editor-heading-${index}`);assert.ok(anchor,'Accessible topic labels remain available for navigation and validation focus');assert.equal(t.document.getElementById('editor-step-'+index).getAttribute('aria-labelledby'),anchor.id);}
@@ -2643,7 +2680,7 @@ test('existing profile top Save remains available on every topic and preserves h
   assert.equal(after[collection].length,before[collection].length);assert.equal(saved.description,description);assert.equal(saved.title,original.title);assert.equal(saved.type,original.type);assert.equal(after.credits,before.credits);
   const retained=kind==='property'?['price','area','rooms','wholeRooms','halfRooms','condition','building','images','addressDetails']:['locationIds','maxPrice','minArea','minRooms','financing'];
   for(const name of retained)assert.deepEqual(saved[name],original[name],`${kind} ${name} survives an update from another topic`);
-  assert.equal(t.document.getElementById('entity-form'),null);assert.doesNotMatch(t.document.getElementById('modal-root').innerHTML,/Elkészült a keresési igényed/,'An edit never opens the creation prompt');
+  assert.equal(t.document.getElementById('entity-form'),null);assert.doesNotMatch(t.document.getElementById('modal-root').innerHTML,/Elkészült a keresésed/,'An edit never opens the creation prompt');
  }
 });
 
@@ -3043,7 +3080,7 @@ test('search onboarding registration describes matching homes rather than only s
  const t=await setup({hosted:true,hash:'#register',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)}});
  const html=t.document.getElementById('app').innerHTML;
  assert.match(html,/A regisztráció vagy bejelentkezés után mutatjuk a keresésednek megfelelő ingatlanokat/);
- assert.doesNotMatch(html,/A regisztráció vagy bejelentkezés után elmentjük a keresési igényedet/);
+ assert.doesNotMatch(html,/A regisztráció vagy bejelentkezés után elmentjük a keresésedet/);
 });
 
 test('seller onboarding registration promises relevant buyers rather than only saving the advertisement',async()=>{
@@ -3134,7 +3171,7 @@ test('seller campaign shares coarse county detection, saved selection and public
  select.value='HU232';await select.handlers.change({currentTarget:select});await settle();
  assert.equal(t.document.getElementById('seller-campaign-region'),select,'Refreshing demand keeps the county picker node');
  assert.equal(t.regionStorage.get('otthonra.landing.region'),'HU232');
- assert.match(t.document.getElementById('seller-campaign-results').innerHTML,/Ebben a vármegyében még nincs keresési igény/);
+ assert.match(t.document.getElementById('seller-campaign-results').innerHTML,/Ebben a vármegyében még nincs keresés/);
  await t.click({action:'landing-national'});assert.equal(select.value,'');assert.match(t.document.getElementById('seller-campaign-results').innerHTML,/landing-search-card/);
  const saved=await setup({hosted:true,pathname:'/eladoknak/',regionStorage:{'otthonra.landing.region':'HU321'},detectLandingRegion:async()=>{throw new Error('An explicit county must not need geolocation');}});await settle();
  assert.equal(saved.document.getElementById('seller-campaign-region').value,'HU321');
@@ -3154,11 +3191,47 @@ test('buyer campaign keeps fitting places directly removable and folds only actu
  list.clientWidth=180;list.scrollWidth=240;observer.callback();assert.equal(chips.classList.contains('is-overflowing'),true);
  toggleSelectedPlaces(t,chips);assert.equal(chips.classList.contains('is-expanded'),true);
  observer.callback();assert.equal(chips.classList.contains('is-overflowing'),true,'An opened panel uses the same one-line measurement');
+ list.clientWidth=0;observer.callback();assert.equal(chips.classList.contains('is-overflowing'),true,'An unmeasurable hidden row preserves its overflow state');assert.equal(chips.classList.contains('is-expanded'),true,'A hidden-row observer cannot dismiss the active removal list');
  assert.equal(chips.classList.contains('is-measuring'),false,'The temporary measurement state never survives a callback');
  list.clientWidth=400;observer.callback();assert.equal(chips.classList.contains('is-overflowing'),false);assert.equal(chips.classList.contains('is-expanded'),false);
  removeSelectedPlace(chips,'city:Debrecen');assert.notEqual(t.document.activeElement.id,'landing-location-chips-toggle','An inline removal never focuses a hidden summary control');
  removeSelectedPlace(chips,'city:Szeged');assert.equal(chips.innerHTML,'');assert.equal(chips.classList.contains('is-overflowing'),false);
  await t.click({action:'onboarding-start',kind:'search'});assert.equal(observer.disconnected,true);
+});
+
+test('returning to the location topic measures its selection before exposing removal controls',async()=>{
+ const observers=[];class ResizeObserver{constructor(callback){this.callback=callback;observers.push(this);}observe(element){this.element=element;}disconnect(){this.disconnected=true;}}
+ const t=await setup({mockMaps:true,ResizeObserver});t.ui.openEditor('search','own-s1');await settle();
+ const chips=t.document.getElementById('location-chips'),map=activeMap(t,'search-location-map');assert.equal(map.select('city:Solymár'),true);
+ const list=chips.querySelector('.location-selection-list'),observer=observers.findLast(item=>item.element===chips);assert.ok(observer);
+ list.clientWidth=400;list.scrollWidth=260;observer.callback();assert.equal(chips.classList.contains('is-overflowing'),false);
+ await editorAction(t,'editor-step-button-1');assert.equal(t.document.getElementById('editor-step-0').hidden,true);
+ list.clientWidth=0;observer.callback();assert.equal(chips.classList.contains('is-overflowing'),false);
+ list.clientWidth=150;await editorAction(t,'editor-step-button-0');
+ assert.equal(chips.classList.contains('is-overflowing'),true,'Showing the topic synchronously resolves its current row width without waiting for ResizeObserver');
+ assert.equal(chips.classList.contains('is-expanded'),false);
+ await editorAction(t,'editor-step-button-1');list.clientWidth=0;observer.callback();assert.equal(chips.classList.contains('is-overflowing'),true,'Hiding the topic cannot change a compact row back to inline');
+ list.clientWidth=150;await editorAction(t,'editor-step-button-0');assert.equal(chips.classList.contains('is-overflowing'),true);
+});
+
+test('home, public map and guest or owned search pickers share inline-to-overflow behavior',async()=>{
+ for(const mode of ['home','map','guest','owned']){
+  const observers=[];class ResizeObserver{constructor(callback){this.callback=callback;observers.push(this);}observe(element){this.element=element;}disconnect(){this.disconnected=true;}}
+  const t=await setup({hosted:mode!=='owned',hash:mode==='map'?'#map-search':mode==='owned'?'':'#landing',mockMaps:true,captureTimers:true,ResizeObserver});await settle();
+  if(mode==='guest')t.ui.startOnboarding('search',null,[]);else if(mode==='owned')t.ui.openEditor('search');await settle();
+  const editing=['guest','owned'].includes(mode),chips=t.document.getElementById(editing?'location-chips':'landing-location-chips');
+  assert.ok(chips.classList.contains('adaptive-location-chips'),mode);assert.equal(chips.innerHTML,'');
+  for(const id of ['city:Debrecen','city:Szeged']){
+   if(mode==='home')await choosePublicLocation(t,id);else assert.equal(activeMap(t,editing?'search-location-map':'landing-location-map').select(id),true);
+  }
+  const observer=observers.findLast(item=>item.element===chips),list=chips.querySelector('.location-selection-list');assert.ok(observer,mode);
+  list.clientWidth=350;list.scrollWidth=220;observer.callback();assert.equal(chips.classList.contains('is-overflowing'),false,mode+' fitting places are directly removable');
+  toggleSelectedPlaces(t,chips);assert.equal(chips.classList.contains('is-expanded'),false,'A hidden summary cannot open a fitting list');
+  list.clientWidth=150;observer.callback();assert.equal(chips.classList.contains('is-overflowing'),true,mode+' actual overflow opens the summary');
+  toggleSelectedPlaces(t,chips);assert.equal(chips.classList.contains('is-expanded'),true,mode);observer.callback();assert.equal(chips.classList.contains('is-overflowing'),true,mode+' popup uses the same one-line measurement');
+  list.clientWidth=400;observer.callback();assert.equal(chips.classList.contains('is-expanded'),false,mode+' widening restores the direct row');assert.equal(chips.classList.contains('is-overflowing'),false,mode);
+  removeSelectedPlace(chips,'city:Debrecen');assert.notEqual(t.document.activeElement.id,chips.id+'-toggle','Inline removal never focuses a hidden summary');
+ }
 });
 
 test('seller campaign fences stale county and geolocation responses and cannot redraw an opened wizard',async()=>{

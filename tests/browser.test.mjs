@@ -123,7 +123,7 @@ async function verifyViewport(browser, viewport) {
     await fillRoomBound(page,'minRooms','1',interact);
     await (await editorField(page, '#f-title')).fill(title);
     await editorSave(page, interact);
-    await page.getByRole('heading', { name: 'Elkészült a keresési igényed.', exact: true }).waitFor();
+    await page.getByRole('heading', { name: 'Elkészült a keresésed.', exact: true }).waitFor();
     const savedState = await demoState(page);
     const saved = savedState.searches.find(item => item.title === title);
     assert.ok(saved, 'The search must be saved before the confirmation appears');
@@ -147,7 +147,7 @@ async function verifyViewport(browser, viewport) {
     await fillRoomBound(page,'minRooms','1',interact);
     await (await editorField(page, '#f-title')).fill(laterTitle);
     await editorSave(page, interact);
-    await page.getByRole('heading', { name: 'Elkészült a keresési igényed.', exact: true }).waitFor();
+    await page.getByRole('heading', { name: 'Elkészült a keresésed.', exact: true }).waitFor();
     await interact(page.locator('.modal-actions [data-action="close"]'));
     assert.equal(await page.locator('#modal-root .modal').count(), 0);
     assert.deepEqual((await demoState(page)).active, { kind: 'search', id: saved.id });

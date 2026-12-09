@@ -59,5 +59,5 @@ public static class PublicListingConnections
     public static ListingConnection From(ListingConnectionRow? row) => row is null ? new(false) : new(true, row.MatchId,
         new(row.ContactId, row.ContactName, row.Email, row.Phone, row.AccountType),
         new(row.PropertyId, PublicListings.Title(row.PropertyTitle, "Eladó ingatlan"), row.PropertyKey ?? PublicLanding.SourceKey("property", row.PropertyId)),
-        new(row.SearchRequestId, PublicListings.Title(row.SearchTitle, "Keresési igény"), row.SearchKey ?? PublicLanding.SourceKey("search", row.SearchRequestId)));
+        new(row.SearchRequestId, PublicListings.Title(row.SearchTitle, "Keresés"), row.SearchKey ?? PublicLanding.SourceKey("search", row.SearchRequestId)));
 }
