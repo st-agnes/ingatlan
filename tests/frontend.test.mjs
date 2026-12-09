@@ -347,7 +347,7 @@ test('a same-page header activation retires an older form refresh before adoptin
 test('workspace navigation uses contact and finance labels with search-first insights ordering',async()=>{
  const t=await setup(),html=t.document.getElementById('app').innerHTML;
  assert.match(html,/Kapcsolatfelvételi kérelmek/);assert.match(html,/Pénzügyeim/);assert.match(html,/Kereséseim/);assert.doesNotMatch(html,/Téged kedveltek|Krediteim|Keresési igény/);
- const sidebar=html.match(/<aside class="sidebar"[^>]*>([\s\S]*?)<\/aside>/)?.[1];assert.ok(sidebar);assert.ok(sidebar.indexOf('data-page="searches"')<sidebar.indexOf('data-page="insights"'));
+ const sidebar=html.match(/<aside class="sidebar"[^>]*>([\s\S]*?)<\/aside>/)?.[1];assert.ok(sidebar);assert.doesNotMatch(sidebar,/Magánszemély|Ingatlanközvetítő/,'The account footer does not expose a permanent role caption');assert.ok(sidebar.indexOf('data-page="searches"')<sidebar.indexOf('data-page="insights"'));
  for(const [page,name]of [['incoming','inbox'],['matches','connections'],['insights','chart']]){const button=sidebar.match(new RegExp('<button[^>]*data-page="'+page+'"[^>]*>([\\s\\S]*?)<\\/button>'))?.[1];assert.ok(button);assert.match(button,/<svg/);assert.doesNotMatch(button,/M20\.8 4\.6/,'Contact-oriented menus no longer use the heart');}
 });
 test('current owned profile opens its own detailed listing from workspace and landing without activation or decisions',async()=>{
@@ -3191,11 +3191,27 @@ test('buyer campaign keeps fitting places directly removable and folds only actu
  list.clientWidth=180;list.scrollWidth=240;observer.callback();assert.equal(chips.classList.contains('is-overflowing'),true);
  toggleSelectedPlaces(t,chips);assert.equal(chips.classList.contains('is-expanded'),true);
  observer.callback();assert.equal(chips.classList.contains('is-overflowing'),true,'An opened panel uses the same one-line measurement');
+ list.clientWidth=0;observer.callback();assert.equal(chips.classList.contains('is-overflowing'),true,'An unmeasurable hidden row preserves its overflow state');assert.equal(chips.classList.contains('is-expanded'),true,'A hidden-row observer cannot dismiss the active removal list');
  assert.equal(chips.classList.contains('is-measuring'),false,'The temporary measurement state never survives a callback');
  list.clientWidth=400;observer.callback();assert.equal(chips.classList.contains('is-overflowing'),false);assert.equal(chips.classList.contains('is-expanded'),false);
  removeSelectedPlace(chips,'city:Debrecen');assert.notEqual(t.document.activeElement.id,'landing-location-chips-toggle','An inline removal never focuses a hidden summary control');
  removeSelectedPlace(chips,'city:Szeged');assert.equal(chips.innerHTML,'');assert.equal(chips.classList.contains('is-overflowing'),false);
  await t.click({action:'onboarding-start',kind:'search'});assert.equal(observer.disconnected,true);
+});
+
+test('returning to the location topic measures its selection before exposing removal controls',async()=>{
+ const observers=[];class ResizeObserver{constructor(callback){this.callback=callback;observers.push(this);}observe(element){this.element=element;}disconnect(){this.disconnected=true;}}
+ const t=await setup({mockMaps:true,ResizeObserver});t.ui.openEditor('search','own-s1');await settle();
+ const chips=t.document.getElementById('location-chips'),map=activeMap(t,'search-location-map');assert.equal(map.select('city:Solymár'),true);
+ const list=chips.querySelector('.location-selection-list'),observer=observers.findLast(item=>item.element===chips);assert.ok(observer);
+ list.clientWidth=400;list.scrollWidth=260;observer.callback();assert.equal(chips.classList.contains('is-overflowing'),false);
+ await editorAction(t,'editor-step-button-1');assert.equal(t.document.getElementById('editor-step-0').hidden,true);
+ list.clientWidth=0;observer.callback();assert.equal(chips.classList.contains('is-overflowing'),false);
+ list.clientWidth=150;await editorAction(t,'editor-step-button-0');
+ assert.equal(chips.classList.contains('is-overflowing'),true,'Showing the topic synchronously resolves its current row width without waiting for ResizeObserver');
+ assert.equal(chips.classList.contains('is-expanded'),false);
+ await editorAction(t,'editor-step-button-1');list.clientWidth=0;observer.callback();assert.equal(chips.classList.contains('is-overflowing'),true,'Hiding the topic cannot change a compact row back to inline');
+ list.clientWidth=150;await editorAction(t,'editor-step-button-0');assert.equal(chips.classList.contains('is-overflowing'),true);
 });
 
 test('home, public map and guest or owned search pickers share inline-to-overflow behavior',async()=>{

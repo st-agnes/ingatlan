@@ -3,7 +3,7 @@ import {mockMapTiles} from './map-browser-network.mjs';
 import {editorField,editorStep,editorSave,choosePropertyType} from './editor-browser-helpers.mjs';
 import assert from 'node:assert/strict';
 import {mkdir,readFile} from 'node:fs/promises';
-import {parsePublicListingRoute} from '../dist/public-listings.js';
+import {parsePublicListingRoute,listingHref} from '../dist/public-listings.js';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {getLocation,locations} from '../dist/locations.js';
@@ -366,7 +366,7 @@ async function verifySignedIn(browser,viewport){
   const beforeOwnView={decisions:server.decisions.length,activations:server.activations.length,creations:server.creations.length};server.ownListing=true;
   for(const kind of ['property','search']){
    server.active={kind:kind==='property'?'search':'property',id:kind==='property'?ids.search:ids.property};
-   await page.goto(`${origin}/#listing/${kind}/${kind==='property'?propertyKey:searchKey}`,{waitUntil:'domcontentloaded'});await page.locator('.public-listing-own-notice').waitFor();
+   await page.goto(origin+listingHref(kind,kind==='property'?propertyKey:searchKey),{waitUntil:'domcontentloaded'});await page.locator('.public-listing-own-notice').waitFor();
    assert.equal(await page.locator('.public-listing-own-notice').innerText(),'Ez a saját hirdetésed.');assert.equal(await page.locator('#public-listing>:last-child').evaluate(element=>element.classList.contains('public-listing-own-notice')),true);
    assert.equal(await page.locator('.public-listing-context,.public-listing-invitation,[data-action="onboarding-start"],[data-action="onboarding-copy-search"],[data-action="public-listing-profiles"],[data-action="public-listing-new-profile"],[data-action="public-listing-decision"]').count(),0,'Own property and search details expose no green profile box or creation/decision actions');
    const colors=await page.locator('.public-listing-own-notice').evaluate(element=>getComputedStyle(element).backgroundColor.match(/[\d.]+/g).map(Number));assert.ok(colors[0]>=colors[1]&&colors[1]>colors[2]+10,'Own-listing information has a warm yellow background');
