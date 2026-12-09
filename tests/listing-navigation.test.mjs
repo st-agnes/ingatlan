@@ -215,6 +215,11 @@ test('contact action reuses an in-flight authorized lookup and fences navigation
   assert.equal(contacts.length,navigate==='none'?1:0);assert.equal(h.calls.activations.length,0);assert.equal(h.calls.decisions.length,0);
  }
 });
+test('a disconnected optional lookup leaves existing decision controls untouched',async()=>{
+ const h=harness(),dock={outerHTML:'Unchanged decision controls'},query=h.ctx.document.querySelector;
+ h.ctx.document.querySelector=selector=>selector==='.public-listing-decision-dock'?dock:query(selector);h.ctx.model.getListingConnection=async()=>({connected:false});
+ await h.api.publicListingPage();await settleConnection();assert.equal(dock.outerHTML,'Unchanged decision controls');assert.equal(h.api.view.connection,null);
+});
 test('a failed optional contact lookup remains retryable without exposing stale contact data',async()=>{
  const h=harness(),contacts=[];h.setView({context:{...context,matchId:'existing-match'}});h.ctx.openContact=(...args)=>contacts.push(args);
  h.ctx.model.getListingConnection=async()=>{throw new Error('Temporary outage');};await h.api.openPublicListingContact();assert.equal(contacts.length,0);assert.equal(h.calls.toasts.length,1);

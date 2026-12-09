@@ -248,9 +248,11 @@ async function loadPublicListingConnection(view){
   view.connection=connection?.connected===true?connection:null;
   const author=document.getElementById('public-listing-author');
   if(author){const item={...view.detail.listing,ownerFirstName:view.detail.ownerFirstName||view.detail.listing?.ownerFirstName,ownerAccountType:view.detail.ownerAccountType||view.detail.listing?.ownerAccountType};author.outerHTML=publicAuthorMarkup(item,{id:'public-listing-author',contactAvailable:!!view.connection});}
-  const dock=document.querySelector('.public-listing-decision-dock'),markup=listingDecisionMarkup(view.context,{kind:view.detail.kind,connection:view.connection});
-  if(dock)dock.outerHTML=markup;
-  else if(markup)document.querySelector('.public-listing-page>.landing-footer')?.insertAdjacentHTML('beforebegin',markup);
+  if(view.connection){
+   const dock=document.querySelector('.public-listing-decision-dock'),markup=listingDecisionMarkup(view.context,{kind:view.detail.kind,connection:view.connection});
+   if(dock)dock.outerHTML=markup;
+   else if(markup)document.querySelector('.public-listing-page>.landing-footer')?.insertAdjacentHTML('beforebegin',markup);
+  }
  }catch(error){
   if(listingConnectionRequest!==request||!currentListingConnectionView(view)||controller?.signal.aborted||error.code==='API_READ_CANCELLED')return;
   if(error.status===401)await expireSession(error.message);

@@ -393,7 +393,7 @@ form label[for],.entity-wizard .location-search-controls>label{font-size:14px}
 .decision-dock .decision-choice-mark{color:#3e5834;font-weight:650}
 /* Keep the action frame conspicuous and its choices legible at every entry point. */
 .decision-dock{padding:13px 15px 12px;border:2px solid #456a51;border-radius:22px;background:#fffef9;box-shadow:0 8px 32px #263b2840,0 0 0 4px #edf3ecb3}
-.decision-dock .decision-headings{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:260px;max-width:100%;margin:0 auto 9px;gap:8px;text-align:center;font-size:13px;line-height:1.3;font-weight:750;color:#26352e}
+.decision-dock .decision-headings{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:260px;max-width:100%;margin:0 auto 9px;gap:0;text-align:center;font-size:13px;line-height:1.3;font-weight:750;color:#26352e}
 .decision-dock .card-actions{margin-bottom:8px}.decision-dock .decision{width:56px;height:56px;border-width:2px}.decision-dock .decision-labels{font-size:12px;color:#40563b}.decision-dock .decision-labels small{font-size:10px}
 body:has(.discovery-decision-dock) .content{padding-bottom:200px}html:has(.discovery-decision-dock){scroll-padding-bottom:200px}
 body:has(.discovery-decision-dock):not(:has(.modal)) #toast{bottom:calc(180px + env(safe-area-inset-bottom,0px))}
