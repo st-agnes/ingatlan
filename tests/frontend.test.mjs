@@ -345,6 +345,24 @@ test('a same-page header activation retires an older form refresh before adoptin
  assert.equal(t.document.getElementById('f-name'),name);assert.equal(t.document.getElementById('sidebar'),sidebar);assert.equal(incomingBadge.hidden,true);assert.equal(matchesBadge.hidden,true);
 });
 
+test('acknowledged profile switches expose the new summary before a slow workspace refresh finishes',async context=>{
+ for(const [action,kind,id,page] of [['activate-one','property','own-p1','discover'],['discover-property','property','own-p1','properties'],['discover-search','search','own-s2','searches']])await context.test(action,async()=>{
+  const local=createModel({getItem:()=>null,setItem:()=>{}}),baseline=local.getState();let acknowledge,releaseRead,paused=false;const signals=[];
+  const t=await setup({hosted:true,authenticated:true,hash:'#'+page,apiOverrides:{userId:baseline.user.id,getState:async options=>{const snapshot=local.getState();if(paused){signals.push(options.signal);return await new Promise(resolve=>{releaseRead=()=>resolve(snapshot);});}return snapshot;},activate:async(kind,id)=>{await new Promise(resolve=>{acknowledge=resolve;});local.activate(kind,id);paused=true;},matches:async options=>local.matches(options),recommendations:async options=>local.recommendations(options)}});
+  if(action==='activate-one')await t.click({action:'activate'});
+  const switching=t.click({action,kind,id});await settle();
+  try{
+   assert.deepEqual(t.ui.getModelState().active,baseline.active,'An unresolved activation must not optimistically change the cached active profile');
+   acknowledge();await settle();assert.equal(typeof releaseRead,'function','The follow-up state read is deliberately suspended');
+   await t.click({action:'active-criteria-summary'});
+   assert.match(t.document.getElementById('modal-root').innerHTML,new RegExp('class="criteria-summary" data-kind="'+kind+'" data-id="'+id+'"'),'Opening the summary immediately after activation must use the acknowledged profile, even when it cancels the pending refresh');
+   assert.equal(t.document.getElementById('workspace-active-profile').dataset.activeId,id);assert.deepEqual({...t.ui.getModelState().active},{kind,id});
+   assert.equal(t.ui.getModelState().pendingIncomingLikeCount,0,'The new profile cannot inherit the previous profile\'s request count');assert.equal(signals[0].aborted,true);
+  }finally{acknowledge?.();paused=false;releaseRead?.();await switching;await settle();}
+  assert.deepEqual({...t.ui.getModelState().active},{kind,id},'A late response cannot restore the retired profile');
+ });
+});
+
 test('workspace navigation uses contact and finance labels with search-first insights ordering',async()=>{
  const t=await setup(),html=t.document.getElementById('app').innerHTML;
  assert.match(html,/Kapcsolatfelvételi kérelmek/);assert.match(html,/Pénzügyeim/);assert.match(html,/Kereséseim/);assert.doesNotMatch(html,/Téged kedveltek|Krediteim|Keresési igény/);
