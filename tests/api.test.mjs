@@ -28,6 +28,13 @@ const match = { id: ids.match, property, searchRequest: search, contact: { id: '
 const response = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, text: async () => body == null ? '' : JSON.stringify(body) });
 const adapter = () => new ApiModel({ baseUrl: 'https://api.example.hu', token: 'sample-token' });
 
+test('matched-card metadata preserves server perspective and never invents a perfect historical score',async()=>{
+ for(const metadata of [{score:100,isExact:true,compatible:true},{score:76,isExact:false,compatible:true},{score:null,isExact:false,compatible:false},{score:null,compatibilityScore:100,isExact:true},{}]){
+  const calls=routes({'/api/matches':[ {...match,...metadata} ]}),row=(await adapter().matches())[0];
+  assert.equal(row.score,metadata.score??null);assert.equal(row.isExact,metadata.score!=null&&metadata.isExact===true);assert.equal(row.compatible,metadata.compatible??null);assert.equal(row.partner.email,match.contact.email);assert.equal(row.messages.length,1);assert.equal(calls.length,1,'Card relevance is part of the existing match read');
+ }
+});
+
 // All requests are intercepted; these tests do not connect to the network.
 function routes(values) {
   const calls = [];
@@ -464,6 +471,16 @@ test('report requests use source entities only and preserve idempotent acknowled
  assert.equal((await api.reportAccount('search',ids.search)).alreadyReported,true);assert.equal('createdAt' in receipt,false);
  const before=calls.length;for(const [kind,id] of [['user','other'],['property',''],['search',null]])await assert.rejects(api.reportAccount(kind,id),/jelentési profil/);assert.equal(calls.length,before);
  routes({'/api/reports':()=>response({message:'Átmeneti hiba'},503)});await assert.rejects(api.reportAccount('property',ids.property),error=>error.status===503&&error.message==='Átmeneti hiba');
+});
+
+test('public listing reports send only a validated opaque key and selected reason',async()=>{
+ const propertyKey='property-'+'a'.repeat(64),searchKey='search-'+'b'.repeat(64),receipt={id:'listing-report',reported:true,reportedOwnerId:'other',alreadyReported:false};
+ const calls=routes({['/api/listings/property/'+propertyKey+'/reports']:()=>response(receipt,201),['/api/listings/search/'+searchKey+'/reports']:()=>response({...receipt,alreadyReported:true},200)}),api=adapter();
+ assert.deepEqual(await api.reportListing('property',propertyKey,'misleading_content'),receipt);assert.deepEqual(JSON.parse(calls[0].body),{reason:'misleading_content'});assert.equal(calls[0].method,'POST');
+ assert.equal((await api.reportListing('search',searchKey,'no_longer_current')).alreadyReported,true);
+ const before=calls.length;for(const [kind,key]of [['user',propertyKey],['search',propertyKey],['property','unknown'],['property','property-'+('x'.repeat(64))],['property',null]])await assert.rejects(api.reportListing(kind,key,'other_violation'),/jelentési hirdetés/);
+ await assert.rejects(api.reportListing('property',propertyKey,'invalid_reason'),/jelentési ok/);assert.equal(calls.length,before);
+ routes({['/api/listings/property/'+propertyKey+'/reports']:()=>response({message:'Átmeneti jelentési hiba'},503)});await assert.rejects(api.reportListing('property',propertyKey,'other_violation'),error=>error.status===503);
 });
 
 test('owner declarations cannot be set through property or search save payloads or profile updates',async()=>{

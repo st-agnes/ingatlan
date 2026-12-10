@@ -493,7 +493,8 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
     const reciprocal=s.decisions.some(d=>d.propertyId===property.id&&d.searchId===search.id&&d.actorKind==='property'&&d.liked)&&s.decisions.some(d=>d.propertyId===property.id&&d.searchId===search.id&&d.actorKind==='search'&&d.liked);
     if(!reciprocal)return null;
     const partner=s.users.find(u=>u.id===(property.ownerId===s.userId?search.ownerId:property.ownerId));
-    return {...clone(match),property:visibleEntity(property,s.users,undefined,s.userId),search:visibleEntity(search,s.users,undefined,s.userId),partner:clone(userProfile(partner))};
+    const evaluation=evaluateDemoMatch(property,prepareSearch(search,{perspective:property.ownerId===s.userId?'seller':'buyer'}),{includeReasons:false});
+    return {...clone(match),score:evaluation.eligible?evaluation.score:null,isExact:evaluation.eligible&&evaluation.isExact,compatible:evaluation.eligible,property:visibleEntity(property,s.users,undefined,s.userId),search:visibleEntity(search,s.users,undefined,s.userId),partner:clone(userProfile(partner))};
   };
   const incomingNotificationItem=(s,property,search,kind,decision)=>{
     if(property.archived||search.archived||!ownersCanInteract(s,property,search))return null;
@@ -950,6 +951,12 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
         s.reports.push(report);
         return {id:report.id,reported:true,reportedOwnerId:owner.id,alreadyReported:false};
       });
+    },
+    reportListing(kind,key,reason) {
+      if(!['property','search'].includes(kind)||typeof key!=='string'||!new RegExp('^'+kind+'-[a-f0-9]{64}$').test(key))throw new Error('Érvénytelen jelentési hirdetés.');
+      const entity=(kind==='property'?state.properties:state.searches).find(item=>!item.archived&&demoSourceKey(kind,item.id)===key);
+      if(!entity)throw new Error('A jelenteni kívánt profil nem érhető el.');
+      return this.reportAccount(kind,entity.id,reason);
     },
     deleteEntity(kind,id) {
       return transact(s=>{const entity=own(s,kind,id);if(!entity)throw new Error('A profil nem található.');entity.archived=true;if(s.active.kind===kind&&s.active.id===id){const next=s.searches.find(e=>e.ownerId===s.userId&&!e.archived)||s.properties.find(e=>e.ownerId===s.userId&&!e.archived);s.active=next?{kind:s.searches.includes(next)?'search':'property',id:next.id}:{kind:'search',id:null};}return true;});

@@ -12,7 +12,7 @@ const screenshots=resolve('.local/browser-tests/screenshots');
 const viewports=[{name:'desktop',width:1280,height:900,touch:false},{name:'tablet',width:800,height:1100,touch:true},{name:'mobile',width:390,height:844,touch:true}];
 const readState=page=>page.evaluate(async()=> (await import('/model.js')).model.getState());
 async function freshDemo(page){
- await page.goto(origin+'/#discover',{waitUntil:'domcontentloaded'});await page.locator('.page-heading').waitFor();
+ await page.goto(origin+'/#discover',{waitUntil:'domcontentloaded'});await page.locator('#workspace-active-profile').waitFor();
  await page.evaluate(async()=>{const {createModel,STORAGE_KEY}=await import('/model.js');let raw;const demo=createModel({getItem:()=>null,setItem:(_key,value)=>{raw=JSON.parse(value);}});demo.activate('search','own-s1');localStorage.setItem(STORAGE_KEY,JSON.stringify(raw));});
  await page.reload({waitUntil:'domcontentloaded'});await page.locator('#candidate').waitFor();
  await page.locator('#candidate .property-image').scrollIntoViewIfNeeded();

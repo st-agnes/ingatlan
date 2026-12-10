@@ -22,6 +22,26 @@ test('buyer like is free; contacts appear only after a reciprocal like',()=>{
  assert.ok(result.match.partner.email);assert.equal(m.matches().length,4);
  const noReciprocal=m.feed().find(p=>!p.likedYou);assert.equal(m.decide(noReciprocal,true).match,null);
 });
+test('matched-card scores retain canonical buyer and seller perspectives without changing match history',()=>{
+ const memory=store(),clock=()=>new Date('2026-10-31T12:00:00Z').toISOString(),seed=createModel(memory,clock);seed.activate('search','own-s1');
+ const raw=JSON.parse(memory.getItem(STORAGE_KEY)),record=raw.matches.find(row=>row.id==='m1'),property=raw.properties.find(row=>row.id===record.propertyId),search=raw.searches.find(row=>row.id===record.searchId);
+ Object.assign(property,{city:'Debrecen',locationId:'city:Debrecen',district:'',type:'Lakás',price:75,area:60,rooms:2,wholeRooms:2,halfRooms:0});
+ Object.assign(search,{city:'Debrecen',locationIds:['city:Debrecen'],districts:[],type:'Lakás',minPrice:null,maxPrice:80,publicMaxPrice:70,minArea:null,maxArea:null,minRooms:null,maxRooms:null,conditions:[],buildings:[],constructionAges:[],views:[],floors:[],heatingTypes:[],ceilingHeight:'',balcony:false,elevator:false,excludeTopFloor:false,excludeGroundFloorAndBelow:false,airConditioning:false,privateGarden:false,atticPreference:'',minEnergyRating:''});
+ for(const seller of [false,true]){
+  raw.userId=seller?property.ownerId:search.ownerId;raw.active={kind:seller?'property':'search',id:seller?property.id:search.id};memory.setItem(STORAGE_KEY,JSON.stringify(raw));
+  const m=createModel(memory,clock),before=m.getState(),match=m.matches().find(row=>row.id===record.id),context=m.getListingContext(seller?'search':'property',seller?match.search.publicListingKey:match.property.publicListingKey);
+  assert.ok(match);assert.equal(match.compatible,true);assert.equal(match.score,context.compatibilityScore);assert.equal(match.isExact,!seller);
+  if(seller){assert.ok(match.score<100);assert.equal(match.search.maxPrice,70);assert.equal('publicMaxPrice'in match.search,false);}else assert.equal(match.score,100);
+  assert.deepEqual(m.getState(),before,'Scoring existing mutual pairs cannot activate, debit or change history');
+ }
+});
+test('historical matches remain accessible with unavailable relevance after archive or incompatible edits',()=>{
+ const memory=store(),clock=()=>new Date('2026-10-31T12:00:00Z').toISOString(),seed=createModel(memory,clock);seed.activate('search','own-s1');const original=JSON.parse(memory.getItem(STORAGE_KEY));
+ for(const change of [{archived:true},{type:'Telek'}]){
+  const raw=structuredClone(original),record=raw.matches.find(row=>row.id==='m1');Object.assign(raw.properties.find(row=>row.id===record.propertyId),change);memory.setItem(STORAGE_KEY,JSON.stringify(raw));
+  const m=createModel(memory,clock),match=m.matches().find(row=>row.id===record.id);assert.ok(match?.partner.email);assert.equal(match.score,null);assert.equal(match.isExact,false);assert.equal(match.compatible,false);assert.equal(match.messages.length,record.messages.length);
+ }
+});
 test('a public detail context evaluates its own pair and retains the decision and price perspective',()=>{
  const m=setup(),card=m.feed()[1],context=m.getListingContext('property',card.publicListingKey);
  assert.deepEqual(context.item.pair,card.pair);assert.equal(context.compatibilityScore,card.score);assert.equal(context.canDecide,true);assert.equal(context.likeCost,0);
@@ -382,6 +402,15 @@ test('reports retain private UTC timestamps while deduplicating per source entit
  assert.deepEqual(m.getState().reportedEntities,[{entityKind:'property',entityId:'p1',reason:'suspected_agent'},{entityKind:'search',entityId:'s1',reason:'suspected_agent'},{entityKind:'property',entityId:'p1',reason:'misleading_content'}]);
  const after=m.getState();for(const field of ['credits','ledger','decisions','properties','searches','active','user'])assert.deepEqual(after[field],before[field]);assert.deepEqual(m.matches(),matches);
  const again=createModel(storage,()=>new Date().toISOString());assert.deepEqual(again.getState().reportedOwnerIds,['u1']);assert.equal(again.reportAccount('property','p1').alreadyReported,true);assert.equal(JSON.parse(storage.getItem(STORAGE_KEY)).reports[0].createdAt,at);
+});
+
+test('public listing reports work without an active profile and share ID report deduplication',()=>{
+ const storage=store(),initial=createModel(storage);initial.activate('search','own-s1');const first=initial.feed().find(item=>item.id==='p1'),raw=JSON.parse(storage.getItem(STORAGE_KEY));raw.active=null;storage.setItem(STORAGE_KEY,JSON.stringify(raw));
+ const m=createModel(storage),before=m.getState(),receipt=m.reportListing('property',first.publicListingKey,'misleading_content');assert.equal(receipt.reported,true);assert.equal(receipt.alreadyReported,false);
+ assert.equal(m.reportAccount('property','p1','misleading_content').id,receipt.id);assert.equal(m.reportListing('property',first.publicListingKey,'misleading_content').alreadyReported,true);
+ const after=m.getState();for(const key of ['user','active','credits','ledger','decisions','properties','searches'])assert.deepEqual(after[key],before[key]);
+ for(const [kind,key]of [['search',first.publicListingKey],['user',first.publicListingKey],['property','property-'+('f'.repeat(64))]])assert.throws(()=>m.reportListing(kind,key,'other_violation'));
+ assert.throws(()=>m.reportListing('property',before.properties[0].publicListingKey,'misleading_content'),/saját/);
 });
 
 test('reporting rejects invalid sources and a disguised-agent reason for declared agents atomically',()=>{

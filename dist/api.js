@@ -360,8 +360,10 @@ function matchFromApi(value,viewerId) {
   if (!value) return null;
   const partner = value.partner || value.contact || value.otherUser || {};
   const {searchRequest:_legacySearch,...safe}=clone(value);
+  const rawScore=Object.hasOwn(value,'score')?value.score:value.compatibilityScore,score=typeof rawScore==='number'&&Number.isFinite(rawScore)?Math.max(0,Math.min(100,Math.round(rawScore))):null;
   return {
     ...safe, id: String(value.id),
+    score,isExact:score!==null&&value.isExact===true,compatible:typeof value.compatible==='boolean'?value.compatible:null,
     property: propertyFromApi(value.property), search: searchFromApi(value.search ?? value.searchRequest,String((value.search??value.searchRequest)?.ownerId)===viewerId),
     partner: { ...clone(partner), accountType:normalizeAccountType(partner.accountType), id: String(partner.id ?? partner.userId ?? ''), name: partner.name || partner.displayName || '', avatar: partner.avatar || initials(partner.name || partner.displayName), email: partner.email || '', phone: partner.phone || partner.phoneNumber || '' },
     messages: rows(value.messages).map(messageFromApi), unread: Number(value.unread ?? value.unreadCount ?? 0)
@@ -571,6 +573,10 @@ export class ApiModel {
   async reportAccount(entityKind,entityId,reason) {
     if(!['property','search'].includes(entityKind)||typeof entityId!=='string'||!entityId.trim())throw new Error('Érvénytelen jelentési profil.');
     return this.call('/reports','POST',{entityKind,entityId,reason:normalizeReportReason(reason)});
+  }
+  async reportListing(kind,key,reason) {
+    if(!originFromListing(kind,key))throw new Error('Érvénytelen jelentési hirdetés.');
+    return this.call(`/listings/${kind}/${encodeURIComponent(key)}/reports`,'POST',{reason:normalizeReportReason(reason)});
   }
   async updateProfile(data) { return this.call('/me', 'PUT', { ...normalizeUserNames(data,{strict:true}), email: data.email, phone: requiredPhone(data.phone) }); }
   async buyDemoCredits(amount) { return this.call('/credits/demo-topup', 'POST', { amount: Number(amount) }); }

@@ -431,13 +431,26 @@ api.MapGet("/matches", async (bool? activeOnly, AppDb db, ClaimsPrincipal princi
     // account-wide so archived/other-profile conversations stay accessible.
     var rows = await (from m in matchingRows join p in db.Properties.AsNoTracking() on m.PropertyId equals p.Id join s in db.SearchRequests.AsNoTracking() on m.SearchRequestId equals s.Id where p.OwnerId == uid || s.OwnerId == uid orderby m.CreatedAt descending select new { Match = m, Property = p, Search = s }).ToListAsync(cancellationToken);
     var ownerProfiles = await OwnerProfiles(db, rows.SelectMany(row => new[] { row.Property.OwnerId, row.Search.OwnerId }));
+    // Matches may span several owned profiles. Evaluate only these authorized
+    // pairs in canonical perspective groups; geography is batched, never read
+    // once per card or approximated from the redacted public property DTO.
+    var scoringSearches = rows.Select(row => row.Search).DistinctBy(search => search.Id).ToDictionary(search => search.Id);
+    var sellerEvaluations = await MatchingPairEvaluation.EvaluateManyAsync(db,
+        rows.Where(row => row.Property.OwnerId == uid).Select(row => (row.Property, Search: scoringSearches[row.Search.Id])),
+        sellerPerspective: true, includeReasons: false, cancellationToken: cancellationToken);
+    var buyerEvaluations = await MatchingPairEvaluation.EvaluateManyAsync(db,
+        rows.Where(row => row.Property.OwnerId != uid).Select(row => (row.Property, Search: scoringSearches[row.Search.Id])),
+        sellerPerspective: false, includeReasons: false, cancellationToken: cancellationToken);
     var results = new List<object>();
     foreach (var row in rows)
     {
         var partnerId = row.Property.OwnerId == uid ? row.Search.OwnerId : row.Property.OwnerId;
+        var evaluation = (row.Property.OwnerId == uid ? sellerEvaluations : buyerEvaluations)[(row.Property.Id, row.Search.Id)];
         var contact = await db.Users.AsNoTracking().SingleAsync(x => x.Id == partnerId);
         var messages = await db.Messages.AsNoTracking().Where(x => x.MatchId == row.Match.Id).OrderBy(x => x.CreatedAt).ToListAsync();
-        results.Add(new { row.Match.Id, row.Match.CreatedAt, property = Dto.Property(row.Property, row.Property.OwnerId == uid, ownerProfiles[row.Property.OwnerId].AccountType, ownerGivenName: ownerProfiles[row.Property.OwnerId].FirstName, includeOwnedLocationDetails: row.Property.OwnerId == uid), searchRequest = Dto.Search(row.Search, ownerProfiles[row.Search.OwnerId].AccountType, ownerGivenName: ownerProfiles[row.Search.OwnerId].FirstName, own: row.Search.OwnerId == uid), contact = new { contact.Id, contact.Name, contact.Email, contact.Phone, contact.AccountType }, messages = messages.Select(Dto.Message), unread = 0 });
+        results.Add(new { row.Match.Id, row.Match.CreatedAt, score = evaluation.Eligible ? (int?)evaluation.Score : null,
+            isExact = evaluation.Eligible && evaluation.IsExact, compatible = evaluation.Eligible,
+            property = Dto.Property(row.Property, row.Property.OwnerId == uid, ownerProfiles[row.Property.OwnerId].AccountType, ownerGivenName: ownerProfiles[row.Property.OwnerId].FirstName, includeOwnedLocationDetails: row.Property.OwnerId == uid), searchRequest = Dto.Search(row.Search, ownerProfiles[row.Search.OwnerId].AccountType, ownerGivenName: ownerProfiles[row.Search.OwnerId].FirstName, own: row.Search.OwnerId == uid), contact = new { contact.Id, contact.Name, contact.Email, contact.Phone, contact.AccountType }, messages = messages.Select(Dto.Message), unread = 0 });
     }
     return Results.Ok(results);
 });
@@ -463,6 +476,12 @@ api.MapPost("/matches/{id:guid}/messages", async (Guid id, MessageInput input, A
 api.MapPost("/reports", async Task<IResult> (ReportInput input, AppDb db, ClaimsPrincipal principal) =>
 {
     var receipt = await AccountReports.CreateAsync(db, principal.UserId(), input);
+    return receipt.AlreadyReported ? Results.Ok(receipt) : Results.Json(receipt, statusCode: 201);
+});
+api.MapPost("/listings/{kind}/{key}/reports", async Task<IResult>
+    (string kind, string key, ReportListingInput input, AppDb db, ClaimsPrincipal principal, CancellationToken cancellationToken) =>
+{
+    var receipt = await AccountReports.CreateForListingAsync(db, principal.UserId(), kind, key, input.Reason, cancellationToken);
     return receipt.AlreadyReported ? Results.Ok(receipt) : Results.Json(receipt, statusCode: 201);
 });
 api.MapGet("/credits/ledger", async (AppDb db, ClaimsPrincipal principal, LikeRefundService refunds, CancellationToken cancellationToken) =>

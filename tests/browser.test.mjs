@@ -26,6 +26,7 @@ async function demoState(page) {
 }
 
 async function openSearch(page, interact) {
+  if(new URL(page.url()).hash!=='#searches'){if(await page.locator('.mobile-menu').isVisible())await interact(page.locator('.mobile-menu'));await interact(page.locator('.nav-button[data-page="searches"]'));await page.waitForFunction(()=>location.hash==='#searches');}
   await interact(page.locator('.page-heading [data-action="new"]'));
   if (!await page.locator('#entity-form').count()) {
     await interact(page.locator('.choose-type [data-action="new"][data-kind="search"]'));

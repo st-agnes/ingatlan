@@ -43,6 +43,7 @@ async function fixture(browser,viewport){
  const context=await browser.newContext({viewport:{width:viewport.width,height:viewport.height},hasTouch:viewport.touch,reducedMotion:'reduce'});
  await mockMapTiles(context);
  const ownedSearch=search(ids.search,ids.user,'Aktív keresés'),foreignSearch=search(ids.foreignSearch,'foreign-search-owner','Régebbi, pontosan ezt az otthont kereső igény');
+ foreignSearch.description='Világos, kényelmes otthont keresek, jól használható szobákkal és csendes környezettel. '.repeat(20);
  foreignSearch.ownerFirstName='Eszter';foreignSearch.ownerAccountType='private';foreignSearch.email='PRIVATE_FOREIGN_CONTACT@example.test';foreignSearch.phone='PRIVATE_FOREIGN_PHONE';
  const server={properties:[property(ids.property,ids.user,'Első eladó ingatlan'),property(ids.inactive,ids.user,'Második, nem aktív ingatlan')],searches:[ownedSearch],foreignSearch,active:{kind:'search',id:ids.search},notifications:initialNotices(),gets:[],writes:[],reads:[],activations:[],incomingOffsets:[],decisions:[],deletions:[],unhandled:[],errors:[],markGate:null,credits:100,lastVisit:null,visits:[],clock:Date.parse(timestamp)+600000};
  server.matches=[match(ids.match,property(ids.foreignProperty,'foreign-property-owner','Meglévő párosítás ingatlana'),ownedSearch)];
@@ -149,13 +150,37 @@ async function inspectIncomingPresentation(page,viewport,server){
  assert.equal(new URL(page.url()).hash,before.hash,'Opening and dismissing account-type information never opens the card');
  assert.deepEqual(server.active,before.active);assert.equal(server.decisions.length,before.decisions,'Account-type help cannot answer an incoming interest');
 }
+async function verifyNotificationIncomingGeometry(page){
+ const dialog=page.locator('.modal.notification-incoming-dialog');
+ await dialog.waitFor();
+ const inspect=()=>dialog.evaluate(element=>{
+  const content=element.querySelector('.notification-incoming-content'),footer=element.querySelector('.notification-incoming-footer'),notice=footer.querySelector('.notice'),dock=footer.querySelector('.notification-decision-dock'),buttons=[...dock.querySelectorAll('button')];
+  const box=node=>{const b=node.getBoundingClientRect();return {left:b.left,right:b.right,top:b.top,bottom:b.bottom,width:b.width,height:b.height};};
+  const visible=node=>{const b=node.getBoundingClientRect(),points=[[b.left+2,b.top+2],[b.right-2,b.top+2],[b.left+b.width/2,b.top+b.height/2],[b.left+2,b.bottom-2],[b.right-2,b.bottom-2]];return points.every(([x,y])=>{const hit=document.elementFromPoint(x,y);return hit===node||node.contains(hit);});};
+  return {dialog:box(element),content:box(content),footer:box(footer),notice:box(notice),dock:box(dock),viewport:{width:innerWidth,height:innerHeight},contentScrollable:content.scrollHeight>content.clientHeight+1,footerPosition:getComputedStyle(footer).position,actionsPosition:getComputedStyle(footer.querySelector('.incoming-actions')).position,noticeUnclipped:visible(notice),buttonsReachable:buttons.length===2&&buttons.every(button=>{const b=button.getBoundingClientRect(),hit=document.elementFromPoint(b.left+b.width/2,b.top+b.height/2);return hit===button||button.contains(hit);})};
+ });
+ const initial=await inspect();
+ const contains=(outer,inner)=>inner.left>=outer.left-1&&inner.right<=outer.right+1&&inner.top>=outer.top-1&&inner.bottom<=outer.bottom+1;
+ assert.ok(contains({left:0,right:initial.viewport.width,top:0,bottom:initial.viewport.height},initial.dialog),'The notification detail fits the initial viewport');
+ assert.ok(initial.contentScrollable,'Long notification details scroll inside their own body');
+ for(const name of ['footer','notice','dock'])assert.ok(contains(initial.dialog,initial[name]),`${name} is fully visible inside the dialog before any scrolling`);
+ assert.ok(initial.notice.bottom<=initial.dock.top+1,'The privacy notice and decision controls do not overlap');
+ assert.equal(initial.footerPosition,'static','The footer uses normal flex flow rather than a sticky or fixed offset');
+ assert.equal(initial.actionsPosition,'static');assert.ok(initial.noticeUnclipped,'The complete privacy notice is visible immediately');assert.ok(initial.buttonsReachable,'Both decision controls can be hit before scrolling');
+ for(const bottom of [true,false]){
+  await dialog.locator('.notification-incoming-content').evaluate(async(element,bottom)=>{element.scrollTop=bottom?element.scrollHeight:0;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));},bottom);
+  const scrolled=await inspect();
+  assert.ok(Math.abs(scrolled.footer.top-initial.footer.top)<=1&&Math.abs(scrolled.footer.bottom-initial.footer.bottom)<=1,'Only the details scroll; the complete footer stays in place');
+  assert.ok(scrolled.noticeUnclipped&&scrolled.buttonsReachable,'The notice and both choices remain unclipped after scrolling the details');
+ }
+}
 const card=(page,id)=>page.locator(`[data-notification-id="${id}"]`);
 async function openNotice(page,viewport,id){await interact(viewport,card(page,id).locator('[data-action="notification-open"]'));}
 
 async function accountWideLikes(browser,viewport){
  const t=await fixture(browser,viewport),{page,server,unread,tick}=t;
  await inspect(t,async()=>{
-  await page.goto(origin+'/#discover',{waitUntil:'domcontentloaded'});await page.locator('.page-heading').waitFor();await badge(page,9);await incomingBadge(page,0);assert.equal(unread(),8,'An already-read event still counts as new until the notifications menu is visited');assert.equal(server.visits.length,0);
+  await page.goto(origin+'/#discover',{waitUntil:'domcontentloaded'});await page.locator('#workspace-active-profile').waitFor();await badge(page,9);await incomingBadge(page,0);assert.equal(unread(),8,'An already-read event still counts as new until the notifications menu is visited');assert.equal(server.visits.length,0);
   await navigate(page,viewport,'notifications');await readyNotifications(page);
   assert.equal(await page.locator('[data-notification-id]').count(),9);await badge(page,0);assert.equal(server.visits.length,1);assert.equal(await page.locator('.notification-card.is-unread').count(),8,'Opening the menu does not read individual notification rows');
   assert.equal(server.reads.length,0,'Viewing the list cannot silently mark every event as read');assert.equal(server.active.id,ids.search);
@@ -168,7 +193,7 @@ async function accountWideLikes(browser,viewport){
   await eventually(()=>server.reads.includes(notices.credit),'Mark-read should reach the API');await badge(page,0);assert.match(await card(page,notices.credit).getAttribute('class'),/is-unread/);
   server.markGate.release();server.markGate=null;await eventually(async()=>!(await card(page,notices.credit).getAttribute('class')).includes('is-unread'),'The explicit read receipt updates only its notification row');await badge(page,0);
   const firstRead=server.notifications.find(item=>item.id===notices.credit).readAt;
-  await openNotice(page,viewport,notices.like);await page.locator(`.modal[data-notification-context="${notices.like}"]`).waitFor();
+  await openNotice(page,viewport,notices.like);await page.locator(`.modal[data-notification-context="${notices.like}"]`).waitFor();await verifyNotificationIncomingGeometry(page);
   assert.deepEqual(server.activations.at(-1),{kind:'property',id:ids.inactive});assert.equal(server.active.id,ids.inactive);
   assert.equal(server.decisions.length,0,'Opening a notification does not send a reciprocal like');
   assert.match(await page.locator('.modal h2').innerText(),/Régebbi, pontosan ezt az otthont kereső igény/);
@@ -186,7 +211,7 @@ async function accountWideLikes(browser,viewport){
   // A later event is new even when its row is read without visiting the menu.
   await navigate(page,viewport,'discover');const laterId='70000000-0000-4000-8000-000000000010';
   server.notifications.push(notice(laterId,'credit_added','Újabb esemény az előző menümegnyitás után.',target('credits'),{createdAt:tick(),amount:1}));
-  await page.reload({waitUntil:'domcontentloaded'});await page.locator('.page-heading').waitFor();await badge(page,1);const visitsBeforeRead=server.visits.length;
+  await page.reload({waitUntil:'domcontentloaded'});await page.locator('#workspace-active-profile').waitFor();await badge(page,1);const visitsBeforeRead=server.visits.length;
   await page.evaluate(async id=>{const model=(await import('/api.js')).getModel();await model.getNotificationContext(id);await model.markNotificationRead(id);},laterId);
   await navigate(page,viewport,'properties');await page.locator('.entity-grid').waitFor();await badge(page,1);assert.equal(server.visits.length,visitsBeforeRead,'Context lookup and explicit per-row read do not acknowledge a menu visit');assert.ok(server.notifications.find(item=>item.id===laterId).readAt);
   await navigate(page,viewport,'notifications');await readyNotifications(page);await badge(page,0);assert.equal(server.visits.length,visitsBeforeRead+1);assert.doesNotMatch(await card(page,laterId).getAttribute('class'),/is-unread/);
