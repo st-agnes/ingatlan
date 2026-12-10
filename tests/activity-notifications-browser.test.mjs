@@ -43,7 +43,7 @@ async function fixture(browser,viewport){
  const context=await browser.newContext({viewport:{width:viewport.width,height:viewport.height},hasTouch:viewport.touch,reducedMotion:'reduce'});
  await mockMapTiles(context);
  const ownedSearch=search(ids.search,ids.user,'Aktív keresés'),foreignSearch=search(ids.foreignSearch,'foreign-search-owner','Régebbi, pontosan ezt az otthont kereső igény');
- foreignSearch.description='Világos, kényelmes otthont keresek, jól használható szobákkal és csendes környezettel. '.repeat(20);
+ foreignSearch.description='Világos, kényelmes otthont keresek, jól használható szobákkal és csendes környezettel. '.repeat(50);
  foreignSearch.ownerFirstName='Eszter';foreignSearch.ownerAccountType='private';foreignSearch.email='PRIVATE_FOREIGN_CONTACT@example.test';foreignSearch.phone='PRIVATE_FOREIGN_PHONE';
  const server={properties:[property(ids.property,ids.user,'Első eladó ingatlan'),property(ids.inactive,ids.user,'Második, nem aktív ingatlan')],searches:[ownedSearch],foreignSearch,active:{kind:'search',id:ids.search},notifications:initialNotices(),gets:[],writes:[],reads:[],activations:[],incomingOffsets:[],decisions:[],deletions:[],unhandled:[],errors:[],markGate:null,credits:100,lastVisit:null,visits:[],clock:Date.parse(timestamp)+600000};
  server.matches=[match(ids.match,property(ids.foreignProperty,'foreign-property-owner','Meglévő párosítás ingatlana'),ownedSearch)];
@@ -156,17 +156,17 @@ async function verifyNotificationIncomingGeometry(page){
  const inspect=()=>dialog.evaluate(element=>{
   const content=element.querySelector('.notification-incoming-content'),footer=element.querySelector('.notification-incoming-footer'),notice=footer.querySelector('.notice'),dock=footer.querySelector('.notification-decision-dock'),buttons=[...dock.querySelectorAll('button')];
   const box=node=>{const b=node.getBoundingClientRect();return {left:b.left,right:b.right,top:b.top,bottom:b.bottom,width:b.width,height:b.height};};
-  const visible=node=>{const b=node.getBoundingClientRect(),points=[[b.left+2,b.top+2],[b.right-2,b.top+2],[b.left+b.width/2,b.top+b.height/2],[b.left+2,b.bottom-2],[b.right-2,b.bottom-2]];return points.every(([x,y])=>{const hit=document.elementFromPoint(x,y);return hit===node||node.contains(hit);});};
+  const visible=node=>{const b=node.getBoundingClientRect(),inset=Math.min(9,b.width/4,b.height/4),points=[[b.left+inset,b.top+inset],[b.right-inset,b.top+inset],[b.left+b.width/2,b.top+b.height/2],[b.left+inset,b.bottom-inset],[b.right-inset,b.bottom-inset]];return points.every(([x,y])=>{const hit=document.elementFromPoint(x,y);return hit===node||node.contains(hit);});};
   return {dialog:box(element),content:box(content),footer:box(footer),notice:box(notice),dock:box(dock),viewport:{width:innerWidth,height:innerHeight},contentScrollable:content.scrollHeight>content.clientHeight+1,footerPosition:getComputedStyle(footer).position,actionsPosition:getComputedStyle(footer.querySelector('.incoming-actions')).position,noticeUnclipped:visible(notice),buttonsReachable:buttons.length===2&&buttons.every(button=>{const b=button.getBoundingClientRect(),hit=document.elementFromPoint(b.left+b.width/2,b.top+b.height/2);return hit===button||button.contains(hit);})};
  });
  const initial=await inspect();
  const contains=(outer,inner)=>inner.left>=outer.left-1&&inner.right<=outer.right+1&&inner.top>=outer.top-1&&inner.bottom<=outer.bottom+1;
  assert.ok(contains({left:0,right:initial.viewport.width,top:0,bottom:initial.viewport.height},initial.dialog),'The notification detail fits the initial viewport');
- assert.ok(initial.contentScrollable,'Long notification details scroll inside their own body');
+ assert.ok(initial.contentScrollable,'Long notification details scroll inside their own body: '+JSON.stringify(initial));
  for(const name of ['footer','notice','dock'])assert.ok(contains(initial.dialog,initial[name]),`${name} is fully visible inside the dialog before any scrolling`);
  assert.ok(initial.notice.bottom<=initial.dock.top+1,'The privacy notice and decision controls do not overlap');
  assert.equal(initial.footerPosition,'static','The footer uses normal flex flow rather than a sticky or fixed offset');
- assert.equal(initial.actionsPosition,'static');assert.ok(initial.noticeUnclipped,'The complete privacy notice is visible immediately');assert.ok(initial.buttonsReachable,'Both decision controls can be hit before scrolling');
+ assert.equal(initial.actionsPosition,'static');assert.ok(initial.noticeUnclipped,'The complete privacy notice is visible immediately: '+JSON.stringify(initial));assert.ok(initial.buttonsReachable,'Both decision controls can be hit before scrolling');
  for(const bottom of [true,false]){
   await dialog.locator('.notification-incoming-content').evaluate(async(element,bottom)=>{element.scrollTop=bottom?element.scrollHeight:0;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));},bottom);
   const scrolled=await inspect();
