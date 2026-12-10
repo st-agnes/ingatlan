@@ -17,7 +17,7 @@ const labels={property:['Helyszín','Ingatlan típusa','Ár és méret','Ingatla
 let visit=0;
 
 async function fresh(page,kind='search',long=false){
- await page.goto(`${origin}/?wizard-dock=${++visit}#discover`,{waitUntil:'domcontentloaded'});await page.locator('.page-heading').waitFor();
+ await page.goto(`${origin}/?wizard-dock=${++visit}#discover`,{waitUntil:'domcontentloaded'});await page.locator('#workspace-active-profile').waitFor();
  await page.evaluate(async({kind,long})=>{
   const {createModel,STORAGE_KEY}=await import('/model.js');let raw;
   const model=createModel({getItem:()=>null,setItem:(_key,value)=>{raw=JSON.parse(value);}});model.activate(kind,kind==='property'?'own-p1':'own-s1');
@@ -198,9 +198,11 @@ async function alignedBounds(page,kind,viewport){
 const coreState=value=>({active:value.active,credits:value.credits,properties:value.properties,searches:value.searches,decisions:value.decisions});
 async function summaryValue(page,key){const row=page.locator(`.criteria-summary-row[data-summary-field="${key}"]`);assert.equal(await row.count(),1,`Configured ${key} must appear once in the summary`);return row.locator('dd').innerText();}
 async function summaryIncludes(page,key,...values){const text=await summaryValue(page,key);for(const value of values){if(value instanceof RegExp)assert.match(text,value,`${key}: ${text}`);else assert.ok(text.includes(value),`${key} must contain ${value}; received ${text}`);}}
-async function openSummary(page,interact,kind,id){
- await interact(page.locator('.filter-button'));const summary=page.locator('.criteria-summary');await summary.waitFor();
+async function openSummary(page,interact,kind,id,{header=false}={}){
+ const trigger=page.locator(header?'#workspace-profile-title':'.filter-button');if(header){assert.equal(await trigger.evaluate(element=>element.tagName),'BUTTON');assert.equal(await trigger.getAttribute('href'),null);assert.equal(await trigger.getAttribute('aria-haspopup'),'dialog');}
+ await interact(trigger);const summary=page.locator('.criteria-summary');await summary.waitFor();
  assert.equal(await summary.getAttribute('data-kind'),kind);assert.equal(await summary.getAttribute('data-id'),id);
+ const detailLink=summary.locator('.criteria-summary-title a.own-profile-link');assert.match(await detailLink.getAttribute('href'),kind==='property'?/^\/ingatlan\/property-/:/^\/kereses\/search-/);assert.match(await detailLink.evaluate(element=>getComputedStyle(element).textDecorationLine),/underline/);
  assert.equal(await page.locator('#entity-form').count(),0,'The filter button must show a read-only overview before editing');
  assert.equal(await summary.locator('input,select,textarea').count(),0,'Summary values must be read-only');
  await page.waitForFunction(()=>document.activeElement?.id==='criteria-summary-heading');
@@ -218,7 +220,7 @@ async function verifyCriteriaSummary(page,interact,kind,viewport){
  await page.evaluate(async kind=>{
   const {STORAGE_KEY}=await import('/model.js'),raw=JSON.parse(localStorage.getItem(STORAGE_KEY));
   if(kind==='property')Object.assign(raw.properties.find(item=>item.id==='own-p1'),{
-   type:'Lakás',title:'Összesített tesztotthon',locationId:'district:Budapest:5',city:'Budapest',district:'V.',neighborhood:'Belváros',address:'Teszt utca 12.',addressDetails:{street:'Teszt utca',houseNumber:'12.',postalCode:''},
+   type:'Lakás',title:'Összesített tesztotthon',locationId:'district:Budapest:5',city:'Budapest',district:'V.',neighborhood:'Belváros',address:'Teszt utca 12.',addressDetails:{street:'Teszt utca',houseNumber:'12.',postalCode:''},hideStreet:true,hideHouseNumber:true,
    price:95.5,area:72.5,lotArea:null,rooms:3.5,wholeRooms:3,halfRooms:1,floor:0,condition:'Jó',building:'Tégla',constructionAge:'10–30 év közötti',view:'Panorámás',ceilingHeight:'3 m feletti',
    heatingType:'Hőszivattyú',secondaryHeatingType:'Klíma',insulated:false,energyRating:'BB',airConditioning:true,solarPanels:false,parkingTypes:['Udvari beálló','Garázs'],parkingType:'Udvari beálló, Garázs',balcony:false,elevator:true,
    description:'Eladói összesítő <b>szöveg</b>',images:['https://images.unsplash.com/photo-1600585154340-be6161a56a0c','https://images.unsplash.com/photo-1600585154340-be6161a56a0c?view=2']
@@ -230,10 +232,10 @@ async function verifyCriteriaSummary(page,interact,kind,viewport){
   localStorage.setItem(STORAGE_KEY,JSON.stringify(raw));
  },kind);
  await page.reload({waitUntil:'domcontentloaded'});await page.locator('.filter-button').waitFor();
- const before=await state(page),id=kind==='property'?'own-p1':'own-s1',edit=await openSummary(page,interact,kind,id);
+ const before=await state(page),id=kind==='property'?'own-p1':'own-s1',edit=await openSummary(page,interact,kind,id,{header:true});
  await summaryIncludes(page,'type','Lakás');
  if(kind==='property'){
-  await summaryIncludes(page,'locationId','Budapest','V.');await summaryIncludes(page,'neighborhood','Belváros');await summaryIncludes(page,'address','Teszt utca 12.');
+  await summaryIncludes(page,'locationId','Budapest','V.');await summaryIncludes(page,'neighborhood','Belváros');await summaryIncludes(page,'address','Teszt utca 12.','(elrejtve)');assert.equal(await page.locator('[data-summary-field=addressVisibility]').count(),0,'Visibility is annotated inline with the exact address');
   await summaryIncludes(page,'price',/95[,.]5/,'M Ft');await summaryIncludes(page,'area',/72[,.]5/,'m²');await summaryIncludes(page,'rooms','3','1','fél');await summaryIncludes(page,'floor','Földszint');
   for(const [key,value]of Object.entries({condition:'Jó',building:'Tégla',constructionAge:'10–30 év közötti',view:'Panorámás',ceilingHeight:'3 m feletti',heatingType:'Hőszivattyú',insulated:'Nincs',energyRating:'BB',airConditioning:'Van',solarPanels:'Nincs',balcony:'Nincs',elevator:'Van'}))await summaryIncludes(page,key,value);
   assert.equal(await page.locator('[data-summary-field=secondaryHeatingType]').count(),0,'Retired supplementary heating is not displayed as an active criterion');await summaryIncludes(page,'parkingTypes','Udvari beálló','Garázs');assert.equal(await page.locator('.criteria-summary-row[data-summary-field="images"] a').count(),2);

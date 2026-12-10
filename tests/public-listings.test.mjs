@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {listingHref,parsePublicListingRoute,createPublicRouteLocation,createListingNavigationState,listingNavigationReturn,publicListingLoading,publicAuthorMarkup,publicSearchCard,publicPropertyCard,publicListingMarkup,publicListingError,visibleListingAddress,safeListingImages,listingContextMarkup,listingProfileOptionsMarkup} from '../dist/public-listings.js';
-import {interestIconMarkup,decisionDockMarkup,INTEREST_SENT_MESSAGE} from '../dist/interest.js';
+import {interestIconMarkup,decisionDockMarkup,mutualContactMarkup,INTEREST_SENT_MESSAGE} from '../dist/interest.js';
 import {matchComparisonMarkup} from '../dist/matching-presentation.js';
 
 const key='property-'+'a'.repeat(64),searchKey='search-'+'b'.repeat(64);
@@ -145,9 +145,14 @@ test('mutual listings replace both decisions with the existing verified contact 
  for(const [context,connection] of [[{...activeContext,matchId:'match-id'},null],[{unavailableReason:'opposite_profile_required',active:{kind:'property'}},{connected:true}],[null,{connected:true}]]){
   const markup=publicListingMarkup(property,{signedIn:true,context,connection});
   assert.match(markup,/public-listing-mutual-dock/);assert.match(markup,/Az érdeklődés kölcsönös!/);assert.match(markup,/data-action="public-listing-contact-info"/);
+  assert.match(markup,/class="btn btn-orange" data-action="public-listing-contact-info"/,'Mutual listing contact uses the same orange action as the matches cards');
   assert.doesNotMatch(markup,/data-action="public-listing-decision"|anna@example|555 0191/,'The footer opens authorized contacts rather than exposing or submitting them');
  }
  assert.doesNotMatch(publicListingMarkup(property,{context:{...activeContext,matchId:'match-id'},connection:{connected:true}}),/public-listing-mutual-dock/,'An anonymous page never gains account actions');
+});
+test('mutual contact cards and detail footers share exact copy, artwork and escaped action metadata',()=>{
+ const markup=mutualContactMarkup({className:'connection-mutual-contact',action:'contact',data:{id:'match"<&',invalid_key:'ignored'}});
+ assert.match(markup,/class="mutual-contact-panel connection-mutual-contact"/);assert.match(markup,/Az érdeklődés kölcsönös!/);assert.match(markup,/data-part="phone"/);assert.match(markup,/data-part="message"/);assert.match(markup,/class="btn btn-orange" data-action="contact" data-id="match&quot;&lt;&amp;"/);assert.doesNotMatch(markup,/data-invalid_key|incoming-like|incoming-pass|public-listing-decision/);
 });
 test('direct partial public listing decisions need no discovery consent or exact-first prompt',()=>{
  const partial={...activeContext,isExact:false,compatibilityScore:74,requiresApproximateConsent:true};
@@ -197,6 +202,13 @@ test('signed-in missing or wrong-kind active profiles offer selecting or creatin
  }
  const protectedMarkup=publicListingMarkup(property,{signedIn:true,context:{unavailableReason:'own_listing',active:activeContext.active,item:null}});
  assert.doesNotMatch(protectedMarkup,/data-action="public-listing-decision"|data-action="public-listing-profiles"/);
+});
+test('authenticated foreign listing details offer one discreet report by public key without an active profile',()=>{
+ for(const unavailableReason of ['no_active_profile','opposite_profile_required','agent_pair_forbidden']){
+  const markup=publicListingMarkup(property,{signedIn:true,context:{unavailableReason,active:null,item:null}}),button=markup.match(/<button[^>]*data-action="public-listing-report"[^>]*>/)?.[0];
+  assert.ok(button,unavailableReason);assert.match(markup,/public-listing-report-tools/);assert.match(markup,/Hirdetés jelentése/);assert.ok(button.includes('data-key="'+property.key+'"'));assert.doesNotMatch(button,/data-id=|ownerId|email|phone/);
+ }
+ for(const options of [{signedIn:false},{signedIn:true,context:null},{signedIn:true,context:{unavailableReason:'own_listing'}}])assert.doesNotMatch(publicListingMarkup(property,options),/data-action="public-listing-report"/,'Own, anonymous and unknown-owner contexts expose no report action');
 });
 test('own listing details replace every creation and profile option with a yellow informational notice',()=>{
  for(const kind of ['property','search']){

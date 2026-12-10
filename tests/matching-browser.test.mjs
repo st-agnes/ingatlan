@@ -13,7 +13,7 @@ const screenshots=resolve('.local/browser-tests/screenshots');
 const viewports=[{name:'desktop',width:1280,height:900,touch:false},{name:'tablet',width:800,height:1100,touch:true},{name:'mobile',width:390,height:844,touch:true}];
 const readState=page=>page.evaluate(async()=> (await import('/model.js')).model.getState());
 async function configure(page,kind){
- await page.goto(origin+'/#discover',{waitUntil:'domcontentloaded'});await page.locator('.page-heading').waitFor();
+ await page.goto(origin+'/#discover',{waitUntil:'domcontentloaded'});await page.locator('#workspace-active-profile').waitFor();
  await page.evaluate(async kind=>{
   const {createModel,STORAGE_KEY}=await import('/model.js');let raw;
   const {neighborhoodDemoPoints}=await import('/neighborhood-demo-points.js');
@@ -72,11 +72,12 @@ async function verify(browser,viewport,kind){
   const beforeDetails=await readState(page),candidateTitle=await page.locator('#candidate h2').innerText();
   assert.equal(await page.getByRole('heading',{name:candidateTitle,exact:true}).count(),1,'The clickable recommendation heading keeps the listing title as its accessible name');assert.equal(await page.locator('#candidate h2').getByRole('link',{name:candidateTitle,exact:true}).count(),1);
   const titlePresentation=await page.locator('#candidate h2 .listing-title-link').evaluate(element=>({underline:getComputedStyle(element).textDecorationLine,hovered:element.matches(':hover')}));assert.equal(titlePresentation.hovered,false);assert.match(titlePresentation.underline,/underline/,'A recommendation title visibly looks like a link before hover or selection');
-  if(kind==='search'){
-   const summary=page.locator('.search-summary'),summaryRows=await summary.locator('.summary-row').evaluateAll(rows=>rows.map(row=>({icon:row.dataset.summaryIcon,icons:row.querySelectorAll('svg').length,decorative:row.querySelector('svg')?.getAttribute('aria-hidden'),labelSize:parseFloat(getComputedStyle(row.querySelector('p')).fontSize),valueSize:parseFloat(getComputedStyle(row.querySelector('strong')).fontSize)})));
-   assert.ok(summaryRows.length>=4,'The active search exposes its configured criteria in the sidebar');for(const row of summaryRows){assert.ok(row.icon,'Each criterion carries a parameter-specific icon');assert.equal(row.icons,1);assert.equal(row.decorative,'true');assert.ok(row.labelSize>=12&&row.valueSize>=14,'Sidebar labels and values are comfortably readable');}
-   assert.ok(new Set(summaryRows.map(row=>row.icon)).size>=4,'Different parameters must not all reuse one generic icon');
-  }
+  assert.equal(await page.locator('.page-heading,.explore-grid>.aside').count(),0,'Discovery puts the recommendations directly below the shared header without an own-profile sidebar');
+  const layout=await page.locator('.explore-grid').evaluate(grid=>{const main=grid.querySelector('.discovery-main'),tabs=grid.querySelector('.tabs-row'),filter=tabs.querySelector('.filter-button'),tab=tabs.querySelector('.tab'),dock=document.querySelector('.discovery-decision-dock'),g=grid.getBoundingClientRect(),m=main.getBoundingClientRect(),a=tab.getBoundingClientRect(),b=filter.getBoundingClientRect(),d=dock.getBoundingClientRect();return{available:g.width,used:m.width,tabMid:a.y+a.height/2,filterMid:b.y+b.height/2,dockMid:d.x+d.width/2,mainMid:m.x+m.width/2};});
+  assert.ok(Math.abs(layout.available-layout.used)<=2,'The recommendation column uses the full discovery grid width');assert.ok(Math.abs(layout.tabMid-layout.filterMid)<=2,'Filters share the tab row');assert.ok(Math.abs(layout.dockMid-layout.mainMid)<=2,'The decision dock remains centered on the wider recommendation column');
+  const headerProfile=page.locator('#workspace-profile-title');assert.equal(await headerProfile.getAttribute('data-action'),'active-criteria-summary');assert.equal(await headerProfile.getAttribute('href'),null);
+  await interact(headerProfile);await page.locator('.criteria-summary').waitFor();const overview=await page.locator('.criteria-summary').innerText();assert.equal(await page.locator('.criteria-summary-title a.own-profile-link').count(),1,'The overview retains a real link to the owned listing');await interact(page.locator('.criteria-summary-actions [data-action="close"]'));await page.locator('.modal').waitFor({state:'detached'});
+  await interact(page.locator('.filter-button'));await page.locator('.criteria-summary').waitFor();assert.equal(await page.locator('.criteria-summary').innerText(),overview,'The header and Filters open the same current profile overview');await interact(page.locator('.criteria-summary-actions [data-action="close"]'));await page.locator('.modal').waitFor({state:'detached'});
   const titleHref=await page.locator('#candidate h2 .listing-title-link').getAttribute('href');assert.match(titleHref,/^\/(?:ingatlan\/property|kereses\/search)-[a-f0-9]{64}$/);
   await interact(page.locator('#candidate .listing-title-link'));await page.locator('#public-listing').waitFor();
   assert.match(new URL(page.url()).pathname,new RegExp(`^/${kind==='search'?'ingatlan/property':'kereses/search'}-[a-f0-9]{64}$`));assert.equal(new URL(page.url()).hash,'','Public listing navigation uses a clean URL without a fragment');assert.equal(await page.locator('.modal').count(),0,'Details is a separate public listing page');
@@ -133,7 +134,7 @@ async function verifyPublicBudget(browser,viewport){
  await context.route('https://fonts.googleapis.com/**',route=>route.abort());await context.route('https://fonts.gstatic.com/**',route=>route.abort());
  const page=await context.newPage();page.setDefaultTimeout(10000);const errors=[];page.on('pageerror',error=>errors.push(error.message));const interact=locator=>viewport.touch?locator.tap():locator.click();
  async function configureBudget(kind){
-  await page.goto(origin+'/#discover',{waitUntil:'domcontentloaded'});await page.locator('.page-heading').waitFor();
+  await page.goto(origin+'/#discover',{waitUntil:'domcontentloaded'});await page.locator('#workspace-active-profile').waitFor();
   await page.evaluate(async kind=>{
    const {createModel,STORAGE_KEY}=await import('/model.js');let raw;const seed=createModel({getItem:()=>null,setItem:(_key,value)=>{raw=JSON.parse(value);}});seed.activate('search','own-s1');
    const sourceProperty=raw.properties.find(value=>value.id==='p1'),sourceSearch=raw.searches.find(value=>value.id==='own-s1');

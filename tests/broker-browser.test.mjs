@@ -14,7 +14,7 @@ let visit=0;
 const current=page=>page.evaluate(async()=> (await import('/model.js')).model.getState());
 const first=page=>page.evaluate(async()=> (await import('/model.js')).model.feed()[0]);
 const raw=page=>page.evaluate(async()=>JSON.parse(localStorage.getItem((await import('/model.js')).STORAGE_KEY)));
-async function go(page,name='discover'){await page.goto(`${origin}/?broker-visit=${++visit}#${name}`,{waitUntil:'domcontentloaded'});await page.locator('.page-heading').waitFor();}
+async function go(page,name='discover'){await page.goto(`${origin}/?broker-visit=${++visit}#${name}`,{waitUntil:'domcontentloaded'});await page.locator(name==='discover'?'#workspace-active-profile':'.page-heading').waitFor();}
 async function contextFor(browser,viewport){const context=await browser.newContext({viewport:{width:viewport.width,height:viewport.height},hasTouch:viewport.touch,reducedMotion:'reduce'});await mockMapTiles(context);await context.route('https://fonts.googleapis.com/**',route=>route.abort());await context.route('https://fonts.gstatic.com/**',route=>route.abort());return context;}
 async function saveScreenshot(page,name){await mkdir(screenshots,{recursive:true});await page.screenshot({path:resolve(screenshots,name),fullPage:true}).catch(()=>{});}
 async function expectBadge(locator){assert.equal(await locator.getAttribute('aria-label'),'Ingatlanközvetítő');assert.equal((await locator.innerText()).trim(),'','The role is conveyed by a small icon, not an inline word label');assert.equal(await locator.locator('svg').count(),1);}

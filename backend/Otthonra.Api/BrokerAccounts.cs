@@ -110,34 +110,48 @@ public record ReportReceipt(Guid Id, bool Reported, Guid ReportedOwnerId, bool A
 
 public static class AccountReports
 {
-    public static async Task<ReportReceipt> CreateAsync(AppDb db, Guid reporterId, ReportInput input)
+    public static async Task<ReportReceipt> CreateForListingAsync(AppDb db, Guid reporterId, string kind, string key,
+        string? reason, CancellationToken cancellationToken = default)
+    {
+        if (!PublicListings.ValidKey(kind, key)) throw new ApiException(404, "A jelentett hirdetés nem található.");
+        // Public pages carry only opaque listing keys. Resolve one indexed row;
+        // all report authorization and duplicate handling stays in the shared path.
+        var entityId = kind == "property"
+            ? await db.Properties.AsNoTracking().Where(entity => entity.PublicListingKey == key && !entity.Archived).Select(entity => (Guid?)entity.Id).SingleOrDefaultAsync(cancellationToken)
+            : await db.SearchRequests.AsNoTracking().Where(entity => entity.PublicListingKey == key && !entity.Archived).Select(entity => (Guid?)entity.Id).SingleOrDefaultAsync(cancellationToken);
+        if (!entityId.HasValue) throw new ApiException(404, "A jelentett hirdetés nem található.");
+        return await CreateAsync(db, reporterId, new ReportInput(kind, entityId.Value, reason), cancellationToken);
+    }
+
+    public static async Task<ReportReceipt> CreateAsync(AppDb db, Guid reporterId, ReportInput input,
+        CancellationToken cancellationToken = default)
     {
         if (input.EntityKind is not ("property" or "search")) throw new ApiException(400, "Érvénytelen profiltípus.");
         var reason = ReportReasons.Normalize(input.Reason);
-        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
         var ownerId = input.EntityKind == "property"
-            ? await db.Properties.AsNoTracking().Where(entity => entity.Id == input.EntityId && !entity.Archived).Select(entity => (Guid?)entity.OwnerId).SingleOrDefaultAsync()
-            : await db.SearchRequests.AsNoTracking().Where(entity => entity.Id == input.EntityId && !entity.Archived).Select(entity => (Guid?)entity.OwnerId).SingleOrDefaultAsync();
+            ? await db.Properties.AsNoTracking().Where(entity => entity.Id == input.EntityId && !entity.Archived).Select(entity => (Guid?)entity.OwnerId).SingleOrDefaultAsync(cancellationToken)
+            : await db.SearchRequests.AsNoTracking().Where(entity => entity.Id == input.EntityId && !entity.Archived).Select(entity => (Guid?)entity.OwnerId).SingleOrDefaultAsync(cancellationToken);
         if (!ownerId.HasValue) throw new ApiException(404, "A jelentett profil nem található.");
         // Lock both user FK rows in a stable order. This serializes duplicate
         // reports and avoids reciprocal A-reports-B/B-reports-A FK deadlocks.
-        var users = await db.Users.FromSqlInterpolated($"SELECT * FROM `Users` WHERE `Id` = {reporterId} OR `Id` = {ownerId.Value} ORDER BY `Id` FOR UPDATE").ToListAsync();
+        var users = await db.Users.FromSqlInterpolated($"SELECT * FROM `Users` WHERE `Id` = {reporterId} OR `Id` = {ownerId.Value} ORDER BY `Id` FOR UPDATE").ToListAsync(cancellationToken);
         var reporter = users.SingleOrDefault(user => user.Id == reporterId)
             ?? throw new ApiException(401, "A fiók nem található.");
         var owner = users.SingleOrDefault(user => user.Id == ownerId.Value)
             ?? throw new ApiException(404, "A jelentett profil nem található.");
         AccountTypes.ValidateReportTarget(reporter.Id, owner.Id, owner.AccountType, reason);
         var previous = await db.UserReports.SingleOrDefaultAsync(report => report.ReporterId == reporter.Id && report.EntityKind == input.EntityKind
-            && report.EntityId == input.EntityId && report.Reason == reason);
+            && report.EntityId == input.EntityId && report.Reason == reason, cancellationToken);
         if (previous is not null)
         {
-            await transaction.CommitAsync();
+            await transaction.CommitAsync(cancellationToken);
             return new(previous.Id, true, owner.Id, true, previous.EntityKind, previous.EntityId, previous.Reason);
         }
         var report = new UserReport { ReporterId = reporter.Id, ReportedUserId = owner.Id, EntityKind = input.EntityKind, EntityId = input.EntityId, Reason = reason };
         db.UserReports.Add(report);
-        await db.SaveChangesAsync();
-        await transaction.CommitAsync();
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         return new(report.Id, true, owner.Id, false, report.EntityKind, report.EntityId, report.Reason);
     }
 }

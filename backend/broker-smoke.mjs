@@ -16,6 +16,7 @@ async function call(path,{token,method='GET',body,status=200}={}){
 const activate=(token,kind,id)=>call('/me/active',{token,method:'PUT',body:{kind,id}});
 const entities=token=>call('/me/entities',{token});
 const pair=(property,search,liked=true)=>({propertyId:property.id,searchRequestId:search.id,liked});
+const reportListingPath=(kind,entity)=>'/listings/'+kind+'/'+entity.publicListingKey+'/reports';
 async function verify(f){
  const [agent,seller,privateUser,agentEntities,privateEntities]=await Promise.all([call('/me',{token:f.agent}),call('/me',{token:f.seller}),call('/me',{token:f.privateUser}),entities(f.agent),entities(f.privateUser)]);
  assert.equal(agent.accountType,'agent');assert.equal(seller.accountType,'private');assert.equal(privateUser.accountType,'private');assert.equal(agent.credits,18);assert.equal(seller.credits,18);assert.equal(privateUser.credits,0);
@@ -29,6 +30,7 @@ async function verify(f){
  const sellerMatches=await call('/matches',{token:f.seller});assert.equal(sellerMatches.find(x=>x.id===f.matchId).contact.accountType,'agent','A private seller must see the matched agent searcher badge');
  const receipt=await call('/reports',{token:f.privateUser,method:'POST',body:{entityKind:'search',entityId:f.sellerSearchId}});
  assert.equal(receipt.id,f.reports.find(row=>row.reporterId===f.privateUserId&&row.entityKind==='search'&&row.entityId===f.sellerSearchId).id);assert.equal(receipt.alreadyReported,true);assert.equal(Object.hasOwn(receipt,'createdAt'),false);
+ for(const report of f.listingReports||[]){const result=await call(report.path,{token:f[report.reporter],method:'POST',body:{reason:report.reason}});assert.equal(result.id,report.id);assert.equal(result.alreadyReported,true,'Opaque-key report receipts survive an actual restart');assert.equal(result.entityId,report.entityId);assert.equal(result.reportedOwnerId,report.ownerId);}
  assert.equal((await entities(f.privateUser)).decisions.filter(d=>d.liked).length,2,'Private search likes survive without a debit');
 }
 if(process.argv[3]==='--verify'){
@@ -52,6 +54,26 @@ if(process.argv[3]==='--verify'){
  const search=await call('/searches',{token:agent,method:'POST',body:{...searchBody,ownerAccountType:'private'},status:201});assert.equal(search.ownerAccountType,'agent');
  const sellerSearch=await call('/searches',{token:seller,method:'POST',body:searchBody,status:201});
  const privateSearch=await call('/searches',{token:privateUser,method:'POST',body:searchBody,status:201});
+ // A public detail can be reported without any active profile or opposite-kind
+ // selection. The URL key, not client-supplied raw identifiers, names the target.
+ assert.equal((await entities(privateUser)).active?.id??null,null);
+ const listingReports=[];
+ for(const [kind,target,reason]of [['property',property,'misleading_content'],['search',sellerSearch,'other_violation']]){
+  const path=reportListingPath(kind,target);
+  await call(path,{method:'POST',body:{reason},status:401});
+  const receipt=await call(path,{token:privateUser,method:'POST',body:{reason,entityId:otherProperty.id,reportedUserId:a.user.id},status:201});
+  assert.equal(receipt.reportedOwnerId,s.user.id);assert.equal(receipt.entityId,target.id);assert.equal(receipt.entityKind,kind);assert.equal(receipt.reason,reason);assert.equal(receipt.alreadyReported,false);assert.equal(Object.hasOwn(receipt,'createdAt'),false);
+  const ordinary=await call('/reports',{token:privateUser,method:'POST',body:{entityKind:kind,entityId:target.id,reason}});assert.equal(ordinary.id,receipt.id);assert.equal(ordinary.alreadyReported,true,'Raw-ID and opaque-key routes share exactly one report');
+  const repeat=await call(path,{token:privateUser,method:'POST',body:{reason}});assert.equal(repeat.id,receipt.id);assert.equal(repeat.alreadyReported,true);
+  listingReports.push({reporter:'privateUser',kind,path,id:receipt.id,entityId:target.id,ownerId:s.user.id,reason});
+ }
+ for(const report of listingReports){await activate(privateUser,report.kind,report.kind==='property'?otherProperty.id:privateSearch.id);assert.equal((await call(report.path,{token:privateUser,method:'POST',body:{reason:report.reason}})).id,report.id,'Reporting is independent of an active same-kind profile');}
+ for(const [kind,target]of [['property',otherProperty],['search',privateSearch]])await call(reportListingPath(kind,target),{token:privateUser,method:'POST',body:{reason:'misleading_content'},status:400});
+ await call(reportListingPath('property',agentProperty),{token:privateUser,method:'POST',body:{reason:'suspected_agent'},status:400});
+ const knownAgent=await call(reportListingPath('property',agentProperty),{token:seller,method:'POST',body:{reason:'misleading_content'},status:201});assert.equal(knownAgent.reportedOwnerId,a.user.id,'Known agents can still be reported for other valid reasons');
+ listingReports.push({reporter:'seller',path:reportListingPath('property',agentProperty),id:knownAgent.id,entityId:agentProperty.id,ownerId:a.user.id,reason:'misleading_content'});
+ for(const reason of ['', 'not_a_reason'])await call(reportListingPath('property',property),{token:privateUser,method:'POST',body:{reason},status:400});
+ for(const path of ['/listings/user/'+property.publicListingKey+'/reports','/listings/search/'+property.publicListingKey+'/reports','/listings/property/'+property.id+'/reports','/listings/property/property-'+'0'.repeat(64)+'/reports'])await call(path,{token:privateUser,method:'POST',body:{reason:'misleading_content'},status:404});
  await activate(agent,'search',search.id);await activate(seller,'property',property.id);await activate(privateUser,'search',privateSearch.id);
  const feed=await call('/feed',{token:agent});assert.equal(feed.likeCost,1);assert.equal(feed.sellerLikeCost,2);
  const card=feed.items.find(x=>x.propertyId===property.id);assert.ok(card);assert.equal(card.property.ownerAccountType,'private');assert.equal(card.searchRequest.ownerAccountType,'agent');assert.equal(card.property.address,'');assert.equal(Object.hasOwn(card.property,'email'),false);
@@ -92,9 +114,10 @@ if(process.argv[3]==='--verify'){
  await call('/reports',{method:'POST',body:{entityKind:'property',entityId:property.id},status:401});
  for(const body of [{entityKind:'user',entityId:property.id},{entityKind:'property',entityId:otherProperty.id},{entityKind:'property',entityId:agentProperty.id}])await call('/reports',{token:privateUser,method:'POST',body,status:400});
  await call('/reports',{token:privateUser,method:'POST',body:{entityKind:'property',entityId:'00000000-0000-0000-0000-000000000001'},status:404});
- const archived=await call('/properties',{token:seller,method:'POST',body:propertyBody,status:201});await call('/properties/'+archived.id,{token:seller,method:'DELETE',status:204});await call('/reports',{token:privateUser,method:'POST',body:{entityKind:'property',entityId:archived.id},status:404});
+ const archived=await call('/properties',{token:seller,method:'POST',body:propertyBody,status:201});await call('/properties/'+archived.id,{token:seller,method:'DELETE',status:204});await call('/reports',{token:privateUser,method:'POST',body:{entityKind:'property',entityId:archived.id},status:404});await call(reportListingPath('property',archived),{token:privateUser,method:'POST',body:{reason:'misleading_content'},status:404});
+ const archivedSearch=await call('/searches',{token:seller,method:'POST',body:searchBody,status:201});await call('/searches/'+archivedSearch.id,{token:seller,method:'DELETE',status:204});await call(reportListingPath('search',archivedSearch),{token:privateUser,method:'POST',body:{reason:'misleading_content'},status:404});
  const reports=[{id:reportOne.id,reporterId:b.user.id,reportedUserId:s.user.id,entityKind:'property',entityId:property.id},{id:searchReport.id,reporterId:b.user.id,reportedUserId:s.user.id,entityKind:'search',entityId:sellerSearch.id},{id:reportTwo.id,reporterId:s.user.id,reportedUserId:b.user.id,entityKind:'property',entityId:otherProperty.id},{id:reportThree.id,reporterId:a.user.id,reportedUserId:b.user.id,entityKind:'search',entityId:privateSearch.id}];
- const fixture={agent,seller,privateUser,sellerId:s.user.id,privateUserId:b.user.id,agentPropertyId:agentProperty.id,agentSearchId:search.id,sellerSearchId:sellerSearch.id,matchId,reportStart,reportEnd,reports};
+ const fixture={agent,seller,privateUser,sellerId:s.user.id,privateUserId:b.user.id,agentPropertyId:agentProperty.id,agentSearchId:search.id,sellerSearchId:sellerSearch.id,matchId,reportStart,reportEnd,reports,listingReports};
  await verify(fixture);await mkdir(dirname(fixturePath),{recursive:true});await writeFile(fixturePath,JSON.stringify(fixture),{mode:0o600});await chmod(fixturePath,0o600);
  console.log('Broker API integration passed: strict registration, server owner badges, 1-credit agent search, 2-credit seller, free private search, concurrent one-time billing/last-credit race, mutual contact privacy, authenticated duplicate/reciprocal reports and private receipts.');
 }

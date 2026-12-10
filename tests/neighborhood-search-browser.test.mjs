@@ -5,7 +5,7 @@ import {mkdir} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {fillRequiredSellerAttributes,setAttributeChoice,assertAddressPrivacyControls,editorField,editorSave,editorStep,removeSelectedLocation,choosePropertyType,fillRoomBound} from './editor-browser-helpers.mjs';
-import {searchLocations} from '../dist/locations.js';
+import {getLocation,searchLocations} from '../dist/locations.js';
 
 const modulePath=process.env.PLAYWRIGHT_MODULE;
 const playwrightUrl=modulePath?(modulePath.startsWith('file:')?modulePath:pathToFileURL(resolve(modulePath)).href):new URL('../.local/browser-tests/node_modules/playwright/index.mjs',import.meta.url).href;
@@ -80,9 +80,10 @@ async function searchFlow(browser,viewport){
   assert.deepEqual(saved.locationIds,[quarters[0].id,'city:Solymár','district:Budapest:13']);
   assert.deepEqual(saved.heatingTypes,['Hőszivattyú']);
   await interact(page.locator(`[data-action="activate-one"][data-kind="search"][data-id="${saved.id}"]`));
-  await page.locator('.filter-button').waitFor();await interact(page.locator('.filter-button'));
+  await page.locator(`#workspace-active-profile[data-active-kind="search"][data-active-id="${saved.id}"]`).waitFor();await interact(page.locator('#workspace-profile-title[data-action="active-criteria-summary"]'));
+  await page.locator(`.criteria-summary[data-kind="search"][data-id="${saved.id}"]`).waitFor();
   assert.equal(await page.locator('[data-summary-field="locationIds"] .location-kind-badge').count(),1);
-  assert.ok((await page.locator('[data-summary-field="locationIds"]').innerText()).includes(quarters[0].label));
+  const locationSummary=await page.locator('[data-summary-field="locationIds"]').innerText();for(const id of saved.locationIds)assert.ok(locationSummary.includes(getLocation(id).label),`The active search overview retains the selected place ${id}`);
   await fits(page);assert.deepEqual(errors,[]);
   console.log(`Neighborhood browser ${viewport.name}: multiple quarters + town, dismissal, persisted edit and summary passed.`);
  }catch(error){await mkdir(screenshots,{recursive:true});await page.screenshot({path:resolve(screenshots,`neighborhood-search-${viewport.name}-failure.png`),fullPage:true}).catch(()=>{});throw error;}
@@ -149,7 +150,7 @@ async function addressFlow(browser,viewport){
   for(const key of ['latitude','longitude','neighborhood','neighborhoodId'])assert.equal(Object.hasOwn(writes[1],key),false,`Client must not invent ${key}`);
   const saved=(await apiState(page)).properties.find(item=>item.id==='saved-private-property');assert.ok(saved);assert.equal(saved.insulated,false);
   await interact(page.locator('[data-action="edit"][data-id="saved-private-property"]'));assert.equal(await page.locator('#f-street').inputValue(),'Pozsonyi út');assert.equal(await page.locator('#f-houseNumber').inputValue(),'12/A');assert.equal(await page.locator('#f-postalCode').getAttribute('type'),'hidden');assert.equal(saved.addressDetails.postalCode,'1137','The derived/legacy postcode remains in owner-only address metadata');assert.equal(await page.locator('#f-postalCode').inputValue(),'1137','The editor retains the derived code without exposing an extra form field');assert.match(await page.locator('.derived-neighborhood').innerText(),/Újlipótváros/);await closeModal(page,interact);
-  await interact(page.locator('[data-action="activate-one"][data-id="saved-private-property"]'));await page.locator('.filter-button').waitFor();await interact(page.locator('.filter-button'));
+  await interact(page.locator('[data-action="activate-one"][data-id="saved-private-property"]'));await page.locator('#workspace-active-profile[data-active-kind="property"][data-active-id="saved-private-property"]').waitFor();await interact(page.locator('#workspace-profile-title[data-action="active-criteria-summary"]'));await page.locator('.criteria-summary[data-kind="property"][data-id="saved-private-property"]').waitFor();
   assert.match(await page.locator('[data-summary-field="address"]').innerText(),/1137.*Pozsonyi út 12\/A/);assert.match(await page.locator('[data-summary-field="neighborhood"]').innerText(),/Újlipótváros/);assert.doesNotMatch(await page.locator('.criteria-summary').innerText(),/47\.519|19\.052/);await fits(page);await closeModal(page,interact);
   await page.goto(`${origin}/#properties`,{waitUntil:'domcontentloaded'});await interact(page.locator('[data-action="edit"][data-id="legacy-property"]'));
   assert.equal(await page.locator('#f-street').inputValue(),'');assert.equal(await page.locator('#f-houseNumber').inputValue(),'');assert.match(await page.locator('#address-update-note').innerText(),/egészítsd ki/);await interact(page.locator('#editor-next'));assert.equal(await page.locator('#editor-step-0').isVisible(),true);

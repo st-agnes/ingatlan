@@ -464,6 +464,7 @@ public record ProfileInput(string? Name, string Email, string? Phone, string? Fi
 public record ActiveInput(string Kind, Guid Id);
 public record DecisionInput(Guid PropertyId, Guid SearchRequestId, bool Liked, bool AllowApproximate = false, string? ListingKey = null);
 public record ReportInput(string EntityKind, Guid EntityId, string? Reason = null);
+public record ReportListingInput(string? Reason = null);
 public record MessageInput(string Text);
 public record TopupInput(int Amount);
 // New optional fields omit their defaults only when serializing inputs, preserving

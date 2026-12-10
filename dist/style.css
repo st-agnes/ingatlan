@@ -396,8 +396,6 @@ form label[for],.entity-wizard .location-search-controls>label{font-size:14px}
 @media(max-height:600px){.decision-dock{padding-top:6px;padding-bottom:6px}.decision-dock .decision{width:44px;height:44px}}
 .decision-dock .decision-dock-message{font-size:11px;line-height:1.45;margin:0 0 10px;color:#53674c;text-align:center;overflow-wrap:anywhere}
 .incoming-actions>.incoming-decision-dock{flex:1 1 260px;width:260px;max-width:100%;margin-inline:auto}
-.modal .incoming-actions:has(.notification-decision-dock){position:sticky;bottom:-30px;z-index:12;margin-top:15px;padding:13px 0 5px;background:var(--bg);border-top:1px solid var(--line)}
-@media(max-width:720px){.modal .incoming-actions:has(.notification-decision-dock){bottom:-25px}}
 #candidate .listing-title-link{color:#315b42;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:4px;transition:color .15s,text-decoration-color .15s}
 #candidate .listing-title-link:hover{color:#1f4530;text-decoration-thickness:2px}
 #candidate .listing-title-link:focus-visible{outline:3px solid #cc996d;outline-offset:4px;border-radius:3px}
@@ -571,6 +569,7 @@ form label[for],.entity-wizard .location-search-controls>label{font-size:14px}
 .workspace-profile-copy{flex:1;min-width:0}
 .workspace-profile-copy>.strip-label{display:block;color:#65785a;font-size:10px;letter-spacing:.2px;margin-bottom:3px}
 .workspace-profile-title{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;font-weight:750;line-height:1.4;color:#2d4827}
+.workspace-profile-title[data-action="active-criteria-summary"]{padding:0;text-align:left;color:#35543c;text-decoration:underline;text-decoration-thickness:1.5px;text-underline-offset:3px;cursor:pointer}
 .workspace-profile-switch{display:flex;align-items:center;justify-content:center;gap:5px;flex:none;min-height:36px;padding:7px 8px;border:1px solid #bbcab1;background:#fff;border-radius:7px;color:#49613f;font-size:11px;line-height:1.35;font-weight:650;white-space:nowrap}
 .workspace-profile-switch>svg{width:14px;height:14px}
 .workspace-credit-balance{display:flex;align-items:center;gap:5px;padding:6px 0;white-space:nowrap;color:#6b705f;font-size:11px;font-weight:600}
@@ -640,7 +639,7 @@ form label[for],.entity-wizard .location-search-controls>label{font-size:14px}
 /* Navigation and current-profile links stay clear without widening the header. */
 .landing-seller-intro{display:block}.landing-seller-intro>p{max-width:none}.landing-seller-intro .landing-hero-actions{display:inline;margin-left:10px;vertical-align:middle}.landing-seller-intro .btn{display:inline-flex;vertical-align:middle;margin:5px 0}
 .landing .landing-header .landing-register{background:#b64f30;border-color:#b64f30;color:#fff;font-weight:700;box-shadow:0 3px 10px #b75e3020}.landing .landing-header .landing-register:hover{background:#9f4026;border-color:#9f4026}
-.workspace-profile-title[href],.own-profile-link[href] strong,.public-listing-context-summary .own-profile-link[href]{color:#35543c;text-decoration:underline;text-decoration-thickness:1.5px;text-underline-offset:3px;cursor:pointer}
+.workspace-profile-title[href],.own-profile-link[href] strong,.public-listing-context-summary .own-profile-link[href],.criteria-summary-title .own-profile-link[href]{color:#35543c;text-decoration:underline;text-decoration-thickness:1.5px;text-underline-offset:3px;cursor:pointer}
 .own-profile-link[href]:focus-visible,.workspace-profile-title[href]:focus-visible{outline:2px solid #6c8b59;outline-offset:3px;border-radius:3px}
 .own-profile-link[aria-disabled=true],.workspace-profile-title[aria-disabled=true]{cursor:default}
 .sidebar .nav-button{overflow-wrap:anywhere;line-height:1.45}.sidebar .nav-button>svg{flex:none}
@@ -658,9 +657,37 @@ form label[for],.entity-wizard .location-search-controls>label{font-size:14px}
 .matched-contact-method>span{min-width:0}.matched-contact-method small{display:block;margin-bottom:3px;font-size:11px;color:#687961}.matched-contact-method strong{display:block;font-size:13px;font-weight:650;line-height:1.45;overflow-wrap:anywhere}
 @media(max-width:600px){.matched-contact-methods{grid-template-columns:minmax(0,1fr);gap:8px}.matched-contact-method{padding:10px 12px}.conversation-listing-cover{width:45px;height:52px}}
 
+/* Discovery uses the complete content column; active criteria remain in the header popup. */
+.explore-grid.discovery-full-width{grid-template-columns:minmax(0,1fr)}
+body:has(.discovery-full-width){--discovery-aside:0px}
+.content:has(.discovery-full-width){padding-top:18px}
+.discovery-full-width .tabs-row{height:auto;min-height:44px;gap:18px;align-items:center;flex-wrap:nowrap}
+.discovery-full-width .tab{height:auto;min-height:44px;padding:10px 0;white-space:nowrap}
+.discovery-full-width .filter-button{align-self:center;flex:none;min-height:40px;padding:9px 14px;border:1px solid #456a51;border-radius:9px;background:#edf3ec;color:#294a34;font-size:13px;font-weight:700;box-shadow:0 2px 6px #263b2810}
+.discovery-full-width .filter-button svg{width:17px;height:17px}
+@media(max-width:600px){.discovery-full-width .tabs-row{gap:10px}.discovery-full-width .tab{font-size:10px;flex:1;min-width:0;white-space:normal;text-align:left}.discovery-full-width .filter-button{padding:9px 10px;font-size:12px;gap:4px}}
+/* Keep the response and privacy notice visible while only the ad details scroll. */
+.modal.notification-incoming-dialog{display:flex;flex-direction:column;overflow:hidden;padding:0;max-height:90dvh}
+.notification-incoming-content{min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:30px 30px 16px}
+.notification-incoming-content>h2{padding-right:30px}
+.notification-incoming-dialog>.modal-close{z-index:2}
+.notification-incoming-footer{flex:none;padding:14px 30px 24px;border-top:1px solid var(--line);background:var(--bg)}
+.notification-incoming-footer>.notice{margin:0 0 10px;padding:10px 12px;font-size:12px;line-height:1.45}
+.notification-incoming-footer .incoming-actions{position:static;bottom:auto;margin:0;padding:0;background:transparent;border:0}
+.notification-incoming-footer .incoming-decision-dock{margin-bottom:0}
+@media(max-width:720px){.modal.notification-incoming-dialog{max-height:94dvh}.notification-incoming-content{padding:25px 20px 14px}.notification-incoming-footer{padding:12px 20px 18px}}
+@media(max-height:500px){.notification-incoming-footer{padding-top:8px;padding-bottom:10px}.notification-incoming-footer>.notice{padding:7px 10px;margin-bottom:7px;font-size:11px}}
 /* Header notifications are an independent layer: the underlying form stays mounted. */
 .notification-popup-backdrop{position:fixed;inset:0;overflow:auto;z-index:2200;background:#172b2447;display:flex;align-items:flex-start;justify-content:flex-end;padding:20px;overscroll-behavior:contain}
 .notification-popup-panel{width:100%;max-width:720px;max-height:90dvh;overflow-y:auto;overscroll-behavior:contain;border:0;border-radius:14px;background:var(--bg);box-shadow:0 20px 80px #12240d26;padding:30px;position:relative}
 .notification-popup-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:16px}.notification-popup-heading h2{margin:0;font-size:23px}.notification-popup-heading .icon-button{flex:none;background:transparent;border:0}.notification-popup-status{font-size:16px;padding:24px 0}.notification-popup-error{display:block}.notification-popup-error p{margin:0 0 14px}
 .notification-popup-panel .notification-card{padding:16px;grid-template-columns:36px minmax(0,1fr) auto;gap:12px}.notification-popup-panel .notification-title h2{font-size:16px}.notification-popup-panel .notification-copy p{font-size:14px}.notification-popup-panel .notification-actions{flex-wrap:wrap}.notification-popup-panel .notification-read{min-height:40px}
 @media(max-width:600px){.notification-popup-backdrop{padding:14px}.notification-popup-panel{padding:25px;max-height:94dvh;border-radius:14px}.notification-popup-panel .notification-card{grid-template-columns:28px minmax(0,1fr);padding:13px 10px}.notification-popup-panel .refund-amount{grid-column:2}.notification-popup-panel .notification-event-icon{width:28px;height:28px}.notification-popup-panel .notification-summary{font-size:14px}}
+
+/* Incoming requests and mutual connections use one compact listing-card layout. */
+.connection-card .connection-card-top{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0;margin-bottom:12px}
+.connection-card-top>.owner-info{margin:0;min-width:0;flex:1;align-self:center}.connection-card-top .public-listing-author{display:flex;align-items:center;min-width:0;max-width:100%;gap:5px}.connection-card-top .advertiser-info{flex:none}.connection-card-top .owner-first-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.connection-card .incoming-match-score{display:inline-flex;align-items:center;justify-content:center;gap:4px;flex:none;align-self:center;margin:0;padding:7px 9px;border:1px solid #456a51;border-radius:10px;background:#456a51;color:#fff;white-space:nowrap;line-height:1.1}.connection-card .incoming-match-score.partial-match{border-color:#9d5a35;background:#9d5a35}.incoming-match-score>span{font-size:14px;font-weight:800}.incoming-match-score>small{font-size:9px;font-weight:600}
+.connection-card .matched-listing-link{font:inherit;font-weight:750;line-height:inherit;min-width:0}.connection-card .matched-listing-link>svg{width:15px;height:15px;flex:none}.connection-card .matched-listing-link>span{min-width:0;overflow-wrap:anywhere}
+.mutual-contact-panel{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center}.mutual-contact-title{display:flex;align-items:center;justify-content:center;gap:8px;margin:0;font-size:14px;line-height:1.4}.mutual-contact-title>svg{width:24px;height:24px;flex:none}.mutual-contact-panel .btn{min-height:44px;justify-content:center;white-space:normal;margin:0}
+.connection-card .connection-mutual-contact{width:100%;max-width:100%;margin-top:auto;padding:11px 9px;box-shadow:none;border-radius:16px}.connection-mutual-contact .btn{font-size:12px;padding:10px 12px}.connection-mutual-contact .mutual-contact-title{font-size:12px}

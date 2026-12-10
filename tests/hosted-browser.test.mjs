@@ -150,8 +150,9 @@ async function verifyViewport(browser, viewport) {
     assert.equal(fresh.searches.length, 0);
     assert.equal(fresh.properties.length, 0);
 
-    await interact(page.locator('.page-heading [data-action="new"]'));
-    await interact(page.locator('.choose-type [data-action="new"][data-kind="search"]'));
+    if(await page.locator('.mobile-menu').isVisible())await interact(page.locator('.mobile-menu'));
+    await interact(page.locator('.nav-button[data-page="searches"]'));await page.locator('.page-heading [data-action="new"][data-kind="search"]').waitFor();
+    await interact(page.locator('.page-heading [data-action="new"][data-kind="search"]'));
     await page.locator('#entity-form').waitFor();
     await page.waitForFunction(() => document.activeElement?.closest('[data-editor-step]')?.dataset.editorStep === '0');
     await chooseLocation(page, interact, 'Debrecen', 'city:Debrecen');

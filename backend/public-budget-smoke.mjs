@@ -93,6 +93,11 @@ export async function checkPublicBudgets(call,{buyer,seller}){
  assert.equal((await decide(seller,primary,search,true,true)).charged,0,'Retry remains exactly-once even with asymmetric budget matching');
  const sellerMatch=(await call('/matches',{token:seller})).find(row=>row.id===match.matchId);assert.ok(sellerMatch);publicBudget(sellerMatch.searchRequest);
  assert.equal(sellerMatch.searchRequest.maxPrice,70_000_000,'A mutual match does not disclose a private negotiation ceiling');
+ assert.equal(sellerMatch.score,protectedRow.compatibilityScore,'Matched seller cards retain the canonical public-budget percentage');
+ assert.equal(sellerMatch.isExact,false);assert.equal(sellerMatch.compatible,true);
+ const buyerMatch=(await call('/matches?activeOnly=true',{token:buyer})).find(row=>row.id===match.matchId);assert.ok(buyerMatch);
+ assert.equal(buyerMatch.score,100,'The same matched pair uses the owner-only true budget on buyer cards');
+ assert.equal(buyerMatch.isExact,true);assert.equal(buyerMatch.compatible,true);
  const history=(await call('/me/entities',{token:seller})).decisions.find(row=>row.searchRequestId===search.id);assert.ok(history);publicBudget(history.search);
  assert.equal(history.search.maxPrice,70_000_000);
  await activate(seller,'property',higher.id);
@@ -106,7 +111,7 @@ export async function checkPublicBudgets(call,{buyer,seller}){
  assert.equal((await call(searchPath)).clonePrefill.maxPrice,70_000_000);
  const owned=(await call('/searches',{token:buyer})).find(row=>row.id===search.id);assert.equal(owned.maxPrice,90_000_000);assert.equal(owned.publicMaxPrice,70_000_000);
  console.log('Public budget API checks passed: asymmetric exact/partial ranking, public-only seller specificity and consent, protected incoming/history/match/notification details, public cloning, immutable creation receipts and unchanged seller results after a private-budget edit.');
- return {buyer,seller,searchId:search.id,propertyId:higher.id,matchId:match.matchId,searchPath,maxPrice:90_000_000,publicMaxPrice:70_000_000};
+ return {buyer,seller,searchId:search.id,propertyId:higher.id,matchId:match.matchId,sellerMatchScore:sellerMatch.score,searchPath,maxPrice:90_000_000,publicMaxPrice:70_000_000};
 }
 
 export async function verifyPublicBudgets(fixture,call){
@@ -115,6 +120,8 @@ export async function verifyPublicBudgets(fixture,call){
  assert.equal(owner.maxPrice,fixture.maxPrice);assert.equal(owner.publicMaxPrice,fixture.publicMaxPrice);
  const detail=await call(fixture.searchPath);publicBudget(detail);assert.equal(detail.listing.maxPrice,fixture.publicMaxPrice);assert.equal(detail.clonePrefill.maxPrice,fixture.publicMaxPrice);
  const matches=await call('/matches',{token:fixture.seller});const match=matches.find(row=>row.id===fixture.matchId);assert.ok(match);publicBudget(match.searchRequest);assert.equal(match.searchRequest.maxPrice,fixture.publicMaxPrice);
+ assert.equal(match.score,fixture.sellerMatchScore,'Restart and private-budget edits preserve the seller match percentage');
+ assert.equal(match.isExact,false);assert.equal(match.compatible,true);
  const buyerFeed=await call('/feed',{token:fixture.buyer});const buyerRow=buyerFeed.items.find(row=>row.propertyId===fixture.propertyId);assert.ok(buyerRow);assert.equal(buyerRow.compatibilityScore,100);
  const sellerFeed=await call('/feed?includeApproximate=true',{token:fixture.seller});publicFeedBudgets(sellerFeed,[fixture.searchId]);
  const sellerRow=sellerFeed.items.find(row=>row.searchRequestId===fixture.searchId);assert.ok(sellerRow);assert.ok(sellerRow.compatibilityScore<100);assert.equal(sellerRow.searchRequest.maxPrice,fixture.publicMaxPrice);
