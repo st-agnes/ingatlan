@@ -361,9 +361,13 @@ async function messageListFences(browser,viewport){
  for(const fence of ['profile','session','receipt']){
   const t=await fixture(browser,viewport),{page,server}=t,pending=gate();server.includeProfileActivity=true;
   server.matches.push(match(ids.secondMatch,clone(server.properties.find(item=>item.id===ids.inactive)),clone(server.foreignSearch)));
-  if(fence!=='receipt')server.matchesGate=pending;
   try{await inspect(t,async()=>{
-   await page.goto(origin+'/#messages',{waitUntil:'domcontentloaded'});await page.locator('#workspace-profile-switch').waitFor();
+   // A stale background read requires an already painted authenticated shell.
+   // The first uncached load intentionally waits for its private data before
+   // mounting any profile control; hold only the subsequent scoped inbox GET.
+   await page.goto(origin+'/#settings',{waitUntil:'domcontentloaded'});await page.locator('#profile-form').waitFor();await page.locator('#workspace-refresh-status').waitFor({state:'hidden'});
+   if(fence!=='receipt')server.matchesGate=pending;
+   await navigate(page,viewport,'messages');await page.locator('#workspace-profile-switch').waitFor();
    if(fence==='profile'){
     await eventually(()=>pending.started,'The old-profile scoped match read is held in flight');await interact(viewport,page.locator('#workspace-profile-switch'));await interact(viewport,page.locator(`.modal [data-action="activate-one"][data-kind="property"][data-id="${ids.inactive}"]`));await page.locator(`.conversation[data-id="${ids.secondMatch}"]`).waitFor();await finishProfileSwitch(page);pending.release();await page.locator('#workspace-refresh-status').waitFor({state:'hidden'});await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));assert.equal(new URL(page.url()).hash,'#messages');assert.deepEqual(server.active,{kind:'property',id:ids.inactive});assert.equal(await page.locator(`.conversation[data-id="${ids.match}"]`).count(),0,'A late old-profile response never restores its previous row');assert.equal(await page.locator('.conversation-row').count(),1);assert.equal(await page.locator('#chat-form').count(),0);assert.deepEqual(server.messageReads,[],'Neither profile list acknowledges a chat');
    }else if(fence==='session'){

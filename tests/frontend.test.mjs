@@ -337,6 +337,26 @@ test('switching the shared header updates its profile while preserving unsaved w
  assert.equal(t.document.getElementById('incoming-nav-count').hidden,false);assert.match(t.document.getElementById('app').innerHTML,/id="incoming-nav-count"[^>]*>1<\/span>/);assert.equal(t.document.getElementById('incoming-nav-button').getAttribute('aria-label'),'Kapcsolatfelvételi kérelmek, 1 megválaszolatlan érdeklődés az aktív profilodhoz');assert.equal(t.document.getElementById('matches-nav-count').hidden,false);assert.equal(t.document.getElementById('matches-nav-count').classList.contains('is-inactive'),true);
 });
 
+test('same-page profile activation closes its acknowledged picker while preserving the workspace form',async context=>{
+ for(const destination of ['incoming','matches','messages','settings','chat'])await context.test(destination,async()=>{
+  const t=await setup(),page=destination==='chat'?'messages':destination;await t.ui.changePage(page);if(destination==='chat')await t.ui.openConversation('m1');const form=t.document.getElementById('profile-form'),name=t.document.getElementById('f-name');if(name){name.value='Megmaradó saját név';inputEvent(t,name);}
+  await t.click({action:'activate'});assert.ok(t.document.currentModal);await t.click({action:'activate-one',kind:'search',id:'own-s2',activationPage:page});
+  assert.equal(t.ctx.location.hash,'#'+page);assert.equal(t.document.currentModal,null,'Only the acknowledged activation picker closes on the same-page fast path');assert.equal(t.document.getElementById('modal-root').innerHTML,'');assert.equal(t.document.getElementById('workspace-active-profile').dataset.activeId,'own-s2');
+  if(form){assert.equal(t.document.getElementById('profile-form'),form);assert.equal(t.document.getElementById('f-name'),name);assert.equal(name.value,'Megmaradó saját név');}
+ });
+});
+
+test('a delayed same-page activation closes only its own picker after acknowledgement',async context=>{
+ for(const replacement of ['none','modal','editor'])await context.test(replacement,async()=>{
+  const local=createModel({getItem:()=>null,setItem(){}});let acknowledge;
+  const t=await setup({hosted:true,authenticated:true,hash:'#incoming',apiOverrides:{getState:()=>local.getState(),incomingLikes:options=>local.incomingLikes(options),activate:async(kind,id)=>{await new Promise(resolve=>{acknowledge=resolve;});local.activate(kind,id);}}});
+  await t.click({action:'activate'});const picker=t.document.currentModal,pending=t.click({action:'activate-one',kind:'search',id:'own-s2',activationPage:'incoming'});await settle();assert.equal(t.document.currentModal,picker,'The picker remains mounted until the activation is acknowledged');
+  let replacementModal=null,editor=null,title=null;if(replacement==='modal'){t.ui.openModal('<h2>Újabb párbeszédablak</h2>');replacementModal=t.document.currentModal;}if(replacement==='editor'){t.ui.openEditor('search','own-s1');replacementModal=t.document.currentModal;editor=t.document.getElementById('entity-form');title=t.document.getElementById('f-title');title.value='Megmaradó szerkesztett cím';}
+  acknowledge();await pending;await settle();assert.equal(t.ctx.location.hash,'#incoming');assert.equal(local.getState().active.id,'own-s2');
+  if(replacement==='none')assert.equal(t.document.currentModal,null);else{assert.equal(t.document.currentModal,replacementModal,'A later dialog belongs to another operation');if(editor){assert.equal(t.document.getElementById('entity-form'),editor);assert.equal(t.document.getElementById('f-title'),title);assert.equal(title.value,'Megmaradó szerkesztett cím');}else assert.match(t.document.getElementById('modal-root').innerHTML,/Újabb párbeszédablak/);}
+ });
+});
+
 test('a same-page header activation retires an older form refresh before adopting the new active profile',async()=>{
  const baseline={...createModel({getItem:()=>null,setItem:()=>{}}).getState(),pendingIncomingLikeCount:5};let current=baseline,pauseNext=false,releaseOld;const signals=[];
  for(const row of baseline.profileActivity){row.pendingIncomingLikeCount=row.id===baseline.active.id?5:0;row.unseenMatchCount=row.id===baseline.active.id?3:0;}
