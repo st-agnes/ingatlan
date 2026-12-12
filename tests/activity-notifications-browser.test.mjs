@@ -225,7 +225,7 @@ async function accountWideLikes(browser,viewport){
  },`likes-${viewport.name}`);
 }
 async function eventTargets(browser,viewport){
- const t=await fixture(browser,viewport),{page,server}=t;server.active={kind:'property',id:ids.property};
+ const t=await fixture(browser,viewport),{page,server,tick}=t;server.active={kind:'property',id:ids.property};
  await inspect(t,async()=>{
   const conversation=server.matches[0],initialMessage=conversation.messages[0];conversation.messages.push({id:'own-sent-message',matchId:conversation.id,senderId:ids.user,text:'Saját, korábban elküldött üzenet.',createdAt:timestamp,readAt:null});server.messageReadGate=gate();
   await page.goto(origin+'/#notifications',{waitUntil:'domcontentloaded'});await readyNotifications(page);
