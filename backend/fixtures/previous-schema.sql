@@ -67,7 +67,12 @@ ALTER TABLE `CreditEntries` DROP FOREIGN KEY `FK_CreditEntries_Decisions_Refunde
 ALTER TABLE `Decisions` DROP INDEX `IX_Decisions_Liked_RefundedAt_CreatedAt`, DROP COLUMN `RefundedAt`;
 ALTER TABLE `Users` DROP COLUMN `AccountType`;
 ALTER TABLE `Messages` DROP INDEX `IX_Messages_MatchId_ReadAt_SenderId`, DROP COLUMN `ReadAt`;
-ALTER TABLE `Matches` DROP INDEX `IX_Matches_PropertyId_SellerSeenAt`, DROP INDEX `IX_Matches_SearchRequestId_BuyerSeenAt`, DROP COLUMN `SellerSeenAt`, DROP COLUMN `BuyerSeenAt`;
+-- Fresh EF schemas use the seen-state composite index to support this FK.
+-- Retain a legacy-style supporting index before removing that new index.
+ALTER TABLE `Matches`
+  ADD INDEX `IX_Matches_SearchRequestId_UpgradeFixture` (`SearchRequestId`),
+  DROP INDEX `IX_Matches_PropertyId_SellerSeenAt`, DROP INDEX `IX_Matches_SearchRequestId_BuyerSeenAt`,
+  DROP COLUMN `SellerSeenAt`, DROP COLUMN `BuyerSeenAt`;
 ALTER TABLE `Properties` DROP INDEX `IX_Properties_OwnerId_CreationRequestId`,
   DROP COLUMN `CreationRequestId`, DROP COLUMN `CreationRequestHash`, DROP COLUMN `CreationRequestHashVersion`;
 ALTER TABLE `SearchRequests` DROP INDEX `IX_SearchRequests_OwnerId_CreationRequestId`,

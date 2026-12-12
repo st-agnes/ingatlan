@@ -446,6 +446,11 @@ DELIMITER ;
  // Upgrade independent first-view receipts without resetting historical matches,
  // message reads or notification reads. Failed deployment cannot be served.
  const originalMatches=query('SELECT Id,PropertyId,SearchRequestId,CreatedAt FROM Matches ORDER BY Id');assert.ok(originalMatches);
+ // A fresh EF schema may use the new BuyerSeenAt composite index for
+ // the SearchRequest foreign key. Retain the older supporting index while
+ // deliberately reconstructing the legacy table in this disposable database.
+ if(query("SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Matches' AND INDEX_NAME='IX_Matches_SearchRequestId_ProfileUpgradeFixture'")==='0')
+  query('CREATE INDEX IX_Matches_SearchRequestId_ProfileUpgradeFixture ON Matches (SearchRequestId)');
  query(`ALTER TABLE Matches DROP INDEX IX_Matches_PropertyId_SellerSeenAt, DROP INDEX IX_Matches_SearchRequestId_BuyerSeenAt, DROP COLUMN SellerSeenAt, DROP COLUMN BuyerSeenAt;
   DELETE FROM __OtthonraSchemaVersions WHERE Version='${profileActivityVersion}'`);
  await rejectsServing({...messageRepeat,ConnectionStrings__MySql:readOnly.ConnectionStrings__MySql});
