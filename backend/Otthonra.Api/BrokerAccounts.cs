@@ -63,6 +63,15 @@ public static class IncomingLikes
     {
         var kind = user.ActiveKind;
         var activeId = user.ActiveEntityId;
+        return AwaitingProfiles(db, user.Id, kind).Where(row =>
+            kind == "property" && row.Property.Id == activeId
+            || kind == "search" && row.Search.Id == activeId);
+    }
+
+    // All profile badges share every pending/actor/account guard with the
+    // active-profile list; only the selected-profile constraint is omitted.
+    public static IQueryable<IncomingLikeRow> AwaitingProfiles(AppDb db, Guid ownerId, string? kind)
+    {
         var opposite = kind == "property" ? "search" : "property";
         return from decision in db.Decisions.AsNoTracking()
             join property in db.Properties.AsNoTracking() on decision.PropertyId equals property.Id
@@ -70,13 +79,13 @@ public static class IncomingLikes
             join propertyOwner in db.Users.AsNoTracking() on property.OwnerId equals propertyOwner.Id
             join searchOwner in db.Users.AsNoTracking() on search.OwnerId equals searchOwner.Id
             where decision.Liked && decision.ActorKind == opposite
-                && (kind == "property" && property.Id == activeId && property.OwnerId == user.Id
-                    || kind == "search" && search.Id == activeId && search.OwnerId == user.Id)
+                && (kind == "property" && property.OwnerId == ownerId
+                    || kind == "search" && search.OwnerId == ownerId)
                 && decision.ActorUserId == (opposite == "property" ? property.OwnerId : search.OwnerId)
                 && property.OwnerId != search.OwnerId && !property.Archived && !search.Archived
                 && !(propertyOwner.AccountType == AccountTypes.Agent && searchOwner.AccountType == AccountTypes.Agent)
                 && !db.Decisions.Any(own => own.PropertyId == property.Id && own.SearchRequestId == search.Id
-                    && own.ActorKind == kind && own.ActorUserId == user.Id)
+                    && own.ActorKind == kind && own.ActorUserId == ownerId)
                 && !db.Matches.Any(match => match.PropertyId == property.Id && match.SearchRequestId == search.Id)
             select new IncomingLikeRow {
                 Decision = decision, Property = property, Search = search,

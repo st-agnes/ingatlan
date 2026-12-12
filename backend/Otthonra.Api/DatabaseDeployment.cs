@@ -41,7 +41,7 @@ public sealed record DatabaseInitializationReceipt(string DeploymentId, string D
 /// <summary>One deployment-time writer; serving replicas only verify a few indexed receipt/metadata rows.</summary>
 public static class DatabaseDeployment
 {
-    public const string ProtocolVersion = "20261212-deployment-initialization-v6-message-read-state";
+    public const string ProtocolVersion = "20261212-deployment-initialization-v7-profile-activity";
     public const string ReceiptTable = "__OtthonraDeploymentInitializations";
     // Packaging tests keep this tiny serving contract aligned with the embedded fixture header.
     public const string ExpectedTestDataVersion = "20261204-test-fixtures-v15";
@@ -210,7 +210,8 @@ public static class DatabaseDeployment
                     AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@neighborhoodNamesSchema)
                     AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@userNamesSchema)
                     AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@requiredPropertySchema)
-                    AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@messageReadSchema)) AS `ArtifactsCurrent`
+                    AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@messageReadSchema)
+                    AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@profileActivitySchema)) AS `ArtifactsCurrent`
             FROM `__OtthonraDeploymentInitializations` r
             LEFT JOIN `__OtthonraNeighborhoodDataset` n ON n.`Id`=1
             LEFT JOIN `__OtthonraNeighborhoodMembership` m ON m.`Id`=1
@@ -226,6 +227,7 @@ public static class DatabaseDeployment
         command.Parameters.AddWithValue("@userNamesSchema", SchemaUpgrade.UserNamesVersion);
         command.Parameters.AddWithValue("@requiredPropertySchema", SchemaUpgrade.RequiredPropertyAttributesVersion);
         command.Parameters.AddWithValue("@messageReadSchema", SchemaUpgrade.MessageReadStateVersion);
+        command.Parameters.AddWithValue("@profileActivitySchema", SchemaUpgrade.ProfileActivityVersion);
         await using var reader = await command.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct)) throw new InvalidOperationException("The requested database deployment has not completed initialization.");
         var receipt = new DatabaseInitializationReceipt(reader.GetString(0), reader.GetString(1), reader.GetString(2),

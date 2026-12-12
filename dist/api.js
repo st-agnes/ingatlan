@@ -359,10 +359,10 @@ function messageFromApi(value) {
 function matchFromApi(value,viewerId) {
   if (!value) return null;
   const partner = value.partner || value.contact || value.otherUser || {};
-  const {searchRequest:_legacySearch,...safe}=clone(value);
+  const {searchRequest:_legacySearch,propertySeenAt:_propertySeenAt,searchSeenAt:_searchSeenAt,...safe}=clone(value);
   const rawScore=Object.hasOwn(value,'score')?value.score:value.compatibilityScore,score=typeof rawScore==='number'&&Number.isFinite(rawScore)?Math.max(0,Math.min(100,Math.round(rawScore))):null;
   return {
-    ...safe, id: String(value.id),
+    ...safe, id: String(value.id), seenAt:typeof value.seenAt==='string'?value.seenAt:null,
     score,isExact:score!==null&&value.isExact===true,compatible:typeof value.compatible==='boolean'?value.compatible:null,
     property: propertyFromApi(value.property), search: searchFromApi(value.search ?? value.searchRequest,String((value.search??value.searchRequest)?.ownerId)===viewerId),
     partner: { ...clone(partner), accountType:normalizeAccountType(partner.accountType), id: String(partner.id ?? partner.userId ?? ''), name: partner.name || partner.displayName || '', avatar: partner.avatar || initials(partner.name || partner.displayName), email: partner.email || '', phone: partner.phone || partner.phoneNumber || '' },
@@ -412,6 +412,7 @@ export class ApiModel {
       unreadNotificationCount:Number(profile.unreadNotificationCount??user.unreadNotificationCount??0),
       newNotificationCount:Math.max(0,Number(profile.newNotificationCount??user.newNotificationCount??0)||0),
       notificationLastVisitAt:typeof profile.notificationLastVisitAt==='string'?profile.notificationLastVisitAt:null,
+      ...(Array.isArray(profile.profileActivity)?{profileActivity:profile.profileActivity.filter(row=>row&&['property','search'].includes(row.kind)&&typeof row.id==='string'&&row.id).map(row=>({kind:row.kind,id:row.id,...Object.fromEntries(['pendingIncomingLikeCount','unreadMessageCount','unseenMatchCount'].map(key=>[key,Math.max(0,Math.trunc(Number(row[key])||0))]))}))}:{}),
       pendingIncomingLikeCount:Math.max(0,Math.trunc(Number(profile.pendingIncomingLikeCount??user.pendingIncomingLikeCount??0)||0)),
       likeCost:active?.id?likeCost(user.accountType,active.kind):0,
       reportedOwnerIds:[...new Set((Array.isArray(entities.reportedOwnerIds)?entities.reportedOwnerIds:[]).map(String))],
@@ -446,9 +447,11 @@ export class ApiModel {
     requireCurrentRead(signal);
     return listingConnectionFromApi(kind,key,value);
   }
-  async getListingProfiles(kind,key,{offset=0,limit=50,signal}={}) {
+  async getListingProfiles(kind,key,{offset=0,limit=50,q='',signal}={}) {
     if(!originFromListing(kind,key))throw new Error('A hirdetés nem érhető el.');
-    const page=normalizeListingProfilePagination({offset,limit}),query=new URLSearchParams({offset:String(page.offset),limit:String(page.limit)});
+    const page=normalizeListingProfilePagination({offset,limit}),query=new URLSearchParams({offset:String(page.offset),limit:String(page.limit)}),search=String(q??'').trim();
+    if(search.length>120)throw new Error('A keresés legfeljebb 120 karakter lehet.');
+    if(search)query.set('q',search);
     const value=await this.call(`/listings/${kind}/${key}/profiles?${query}`,'GET',undefined,{signal});
     requireCurrentRead(signal);
     return listingProfilesFromApi(kind,value,page);
@@ -596,6 +599,11 @@ export class ApiModel {
     const result=await this.call(`/matches/${encodeURIComponent(matchId)}/messages/read`,'POST',{messageIds:[...new Set(messageIds)]},{signal,cancelAcknowledgement:true});
     return {matchId:String(result.matchId),unread:Math.max(0,Number(result.unread)||0)};
   }
+  async markMatchesSeen(matchIds,{signal}={}) {
+    if(!Array.isArray(matchIds)||matchIds.length>500||matchIds.some(id=>typeof id!=='string'||!id.trim()))throw new Error('Legfeljebb 500 megjelenített párosítást jelölhetsz megtekintettnek.');
+    const result=await this.call('/matches/seen','POST',{matchIds:[...new Set(matchIds)]},{signal,cancelAcknowledgement:true});
+    return {items:rows(result).filter(item=>typeof item?.id==='string'&&typeof item.seenAt==='string').map(item=>({id:item.id,seenAt:item.seenAt}))};
+  }
   async reset() { throw new Error('A valódi API-adatok a demó visszaállításával nem törölhetők. A demóhoz bontsd az API-kapcsolatot.'); }
 }
 
@@ -688,7 +696,7 @@ export function listingConnectionFromApi(kind,key,value={}) {
   const property=profile(value.property,'property'),searchRequest=profile(value.searchRequest,'search');
   const target=kind==='property'?property:searchRequest,matchId=text(value.matchId,150),id=text(value.contact?.id,150);
   if(!matchId||!id||!property||!searchRequest||target.publicListingKey!==key)return absent;
-  return {connected:true,matchId,contact:{id,name:text(value.contact.name,100),email:text(value.contact.email,254),phone:text(value.contact.phone,40),accountType:normalizeAccountType(value.contact.accountType)},property,searchRequest};
+  return {connected:true,matchId,...(Object.hasOwn(value,'seenAt')?{seenAt:typeof value.seenAt==='string'?value.seenAt:null}:{}),contact:{id,name:text(value.contact.name,100),email:text(value.contact.email,254),phone:text(value.contact.phone,40),accountType:normalizeAccountType(value.contact.accountType)},property,searchRequest};
 }
 export async function getListingConnection(kind,key,options={}) {
   if(!originFromListing(kind,key))throw new Error('A hirdetés nem érhető el.');
@@ -706,7 +714,8 @@ export function listingProfilesFromApi(kind,value={},page={offset:0,limit:50}) {
   }
   const offset=Number.isSafeInteger(value.offset)&&value.offset>=0?value.offset:page.offset,limit=Number.isSafeInteger(value.limit)&&value.limit>0&&value.limit<=50?value.limit:page.limit;
   const total=Number.isSafeInteger(value.total)&&value.total>=0?value.total:offset+items.length;
-  return {kind:expected,items,total,offset,limit,hasMore:value.hasMore===true&&items.length>0&&offset+items.length<total,unavailableReason:['own_listing','agent_pair_forbidden'].includes(value.unavailableReason)?value.unavailableReason:null};
+  const unfilteredTotal=Number.isSafeInteger(value.unfilteredTotal)&&value.unfilteredTotal>=0?value.unfilteredTotal:total;
+  return {kind:expected,items,total,unfilteredTotal,offset,limit,hasMore:value.hasMore===true&&items.length>0&&offset+items.length<total,unavailableReason:['own_listing','agent_pair_forbidden'].includes(value.unavailableReason)?value.unavailableReason:null};
 }
 export async function getListingProfiles(kind,key,options={}) {
   if(!originFromListing(kind,key))throw new Error('A hirdetés nem érhető el.');

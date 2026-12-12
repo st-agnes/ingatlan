@@ -58,7 +58,8 @@ async function scorePopup(page,interact,card,{matched=false,escape=false}={}){
  if(visible.some(detail=>!detail.matches))assert.equal(await dialog.locator('.match-different h4').innerText(),'Az elképzeléseidtől eltérő paraméterek');
  if(visible.some(detail=>detail.matches&&!floorKeys.includes(detail.key)))assert.equal(await dialog.locator('.match-passed h4').innerText(),'Teljesülő feltételek');
  assert.equal(await dialog.locator('[data-action="incoming-like"],[data-action="incoming-pass"],[data-action="like"],[data-action="pass"]').count(),0);await fit(dialog);
- if(escape){await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});}else await closeModal(page,interact);
+ const titleLink=dialog.locator('#connection-score-title a.connection-score-title-link'),titleHref=await titleLink.getAttribute('href');assert.ok(titleHref);assert.match(await titleLink.evaluate(element=>getComputedStyle(element).textDecorationLine),/underline/);
+ if(escape){await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});}else{await interact(titleLink);await page.locator('#public-listing').waitFor();assert.equal(new URL(page.url()).pathname,titleHref,'The comparison title opens the same detail as its card');assert.equal(await page.locator('.modal').count(),0);await page.goBack();await page.locator('.connection-card').first().waitFor();}
  assert.equal(page.url(),beforeUrl);const after=await raw(page);assert.deepEqual(after.decisions,before.decisions,'Opening and closing a comparison never makes a decision');assert.equal(after.credits,before.credits);assert.deepEqual(after.active,before.active);assert.deepEqual(after.matches,before.matches,'Comparing a match does not acknowledge unread messages');
 }
 async function searchCardTitle(card){
@@ -161,5 +162,28 @@ async function verifyAgentIncoming(browser,viewport){
   await go(page);assert.ok((await candidates(page)).length>0);assert.ok((await candidates(page)).every(item=>item.ownerAccountType==='private'),'Agent seller discovery must exclude agents');assert.equal(await page.locator('#candidate .private-badge').getAttribute('aria-label'),'Magánszemély');await fit(page.locator('#candidate'));assert.deepEqual(errors,[]);console.log(`Incoming agent ${viewport.name}: agent-to-agent exclusion on both sides, hidden own labels, filtered incoming lists and one-credit reciprocity passed.`);
  }catch(error){await screenshot(page,`interaction-incoming-agent-${viewport.name}-failure.png`);throw error;}finally{await context.close();}
 }
+async function verifyNoProfileChoices(browser,viewport){
+ const context=await createContext(browser,viewport),page=await context.newPage();page.setDefaultTimeout(10000);const interact=locator=>viewport.touch?locator.tap():locator.click();
+ try{
+  await configure(page);await page.evaluate(async()=>{const {STORAGE_KEY}=await import('/model.js'),fixture=JSON.parse(localStorage.getItem(STORAGE_KEY));for(const key of ['properties','searches'])fixture[key]=fixture[key].filter(entity=>entity.ownerId!==fixture.userId);fixture.active={kind:'search',id:null};localStorage.setItem(STORAGE_KEY,JSON.stringify(fixture));});await go(page);
+  const chooser=page.locator('.discovery-profile-chooser');await chooser.waitFor();assert.equal(await chooser.locator('.choose-type button').count(),2);assert.equal(await page.locator('.modal').count(),0);assert.doesNotMatch(await page.locator('#app').innerText(),/Hozd létre az első profilodat|Új keresés vagy hirdetés/);await fit(chooser);
+  for(const kind of ['search','property']){await interact(chooser.locator(`[data-action="new"][data-kind="${kind}"]`));await page.locator('#entity-form').waitFor();assert.equal(await page.locator('#editor-header h2').innerText(),kind==='search'?'Milyen otthonra vágysz?':'Milyen ingatlanod van?');await closeModal(page,interact);}
+  for(const destination of ['properties','searches','settings']){await go(page,destination);const create=page.locator('#workspace-profile-switch');assert.equal(await create.getAttribute('data-action'),'new-profile');assert.equal(await create.innerText(),'Új profil');await interact(create);assert.equal(await page.locator('.modal .choose-type button').count(),2);await closeModal(page,interact);}
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);
+ }catch(error){await screenshot(page,`interaction-no-profile-${viewport.name}-failure.png`);throw error;}finally{await context.close();}
+}
+async function verifyInsufficientCreditChoices(browser,viewport){
+ const context=await createContext(browser,viewport),page=await context.newPage();page.setDefaultTimeout(10000);const interact=locator=>viewport.touch?locator.tap():locator.click();
+ try{
+  for(const surface of ['discovery','incoming','public']){
+   await configure(page,'agent');await page.evaluate(async()=>{const {STORAGE_KEY}=await import('/model.js'),fixture=JSON.parse(localStorage.getItem(STORAGE_KEY));fixture.credits=0;localStorage.setItem(STORAGE_KEY,JSON.stringify(fixture));});await go(page,surface==='incoming'?'incoming':'discover');
+   if(surface==='public'){await interact(page.locator('#candidate .listing-title-link'));await page.locator('#public-listing').waitFor();}
+   const action=surface==='discovery'?page.locator('.discovery-decision-dock [data-action="like"]'):surface==='incoming'?page.locator('.incoming-card[data-id="p1"] [data-action="incoming-like"]'):page.locator('[data-action="public-listing-decision"][data-liked="true"]');
+   assert.equal(await action.isEnabled(),true);assert.equal(await action.evaluate(element=>getComputedStyle(element).opacity),'1');assert.doesNotMatch(await page.locator('#app').innerText(),/nincs elegendő kredited/);
+   const before=await current(page),beforeUrl=page.url();await interact(action);const dialog=page.locator('.modal.credits-needed-dialog');await dialog.waitFor();assert.deepEqual(await dialog.locator('[data-action="buy"]').evaluateAll(buttons=>buttons.map(button=>Number(button.dataset.amount))),[20,60,150]);assert.match(await dialog.innerText(),/egyenleged 0 kredit/);assert.match(await dialog.innerText(),/1 990 Ft/);assert.match(await dialog.innerText(),/4 990 Ft/);assert.match(await dialog.innerText(),/9 990 Ft/);await fit(dialog);await fit(dialog.locator('.packages'));
+   await closeModal(page,interact);assert.equal(page.url(),beforeUrl);const after=await current(page);assert.equal(after.credits,0);assert.deepEqual(after.decisions,before.decisions);assert.deepEqual(after.ledger,before.ledger);
+  }
+ }catch(error){await screenshot(page,`interaction-insufficient-credits-${viewport.name}-failure.png`);throw error;}finally{await context.close();}
+}
 const browser=await chromium.launch({headless:true});
-try{for(const viewport of viewports){await verifyReports(browser,viewport);await verifyPrivateIncoming(browser,viewport);await verifyAgentIncoming(browser,viewport);}}finally{await browser.close();}
+try{for(const viewport of viewports){await verifyReports(browser,viewport);await verifyPrivateIncoming(browser,viewport);await verifyAgentIncoming(browser,viewport);await verifyNoProfileChoices(browser,viewport);await verifyInsufficientCreditChoices(browser,viewport);}}finally{await browser.close();}

@@ -139,7 +139,7 @@ async function verifyViewport(browser, viewport) {
     const registration = page.waitForResponse(response => new URL(response.url()).pathname === '/api/auth/register' && response.request().method() === 'POST');
     await interact(page.locator('#hosted-auth-form button[type="submit"]'));
     assert.equal((await registration).status(), 200, 'Registration must reach the real API');
-    await page.getByRole('heading', {name: 'Hozd létre az első profilodat.', exact: true}).waitFor();
+    await page.getByRole('heading', {name: 'Mivel induljon a következő fejezet?', exact: true}).waitFor();
     assert.equal(await page.locator('#hosted-auth-form').count(), 0);
     const fresh = await serverState(page);
     assert.equal(fresh.user.email, email);

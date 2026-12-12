@@ -139,7 +139,7 @@ test('prior one-sided decisions stay visible without allowing another charge',()
   const selected=buttons.filter(button=>/is-selected/.test(button));assert.equal(selected.length,1);assert.match(selected[0],/aria-pressed="true"/);assert.match(selected[0],new RegExp(`data-liked="${state.myDecision==='passed'?'false':'true'}"`));assert.match(markup,/Ezt választottad/);
  }
  const lowCredits=publicListingMarkup(property,{signedIn:true,context:{...activeContext,credits:1}});
- assert.match(lowCredits,/<button[^>]*data-liked="true"[^>]* disabled>/);assert.match(lowCredits,/<button[^>]*data-liked="false"[^>]*aria-pressed="false">/);
+ assert.match(lowCredits,/<button[^>]*data-liked="true"[^>]*aria-pressed="false">/);assert.match(lowCredits,/<button[^>]*data-liked="false"[^>]*aria-pressed="false">/);assert.doesNotMatch(lowCredits,/nincs elegendő kredited/);
 });
 test('mutual listings replace both decisions with the existing verified contact action',()=>{
  for(const [context,connection] of [[{...activeContext,matchId:'match-id'},null],[{unavailableReason:'opposite_profile_required',active:{kind:'property'}},{connected:true}],[null,{connected:true}]]){

@@ -193,8 +193,9 @@ api.MapGet("/me", async (AppDb db, ClaimsPrincipal principal, LikeRefundService 
     var user = await CurrentUser(db, principal);
     var unreadNotificationCount = await db.UserNotifications.CountAsync(item => item.UserId == userId && item.ReadAt == null, cancellationToken);
     var newNotificationCount = await NotificationVisits.Since(db.UserNotifications.AsNoTracking(), userId, user.NotificationLastVisitAt).CountAsync(cancellationToken);
-    var pendingIncomingLikeCount = await IncomingLikes.Awaiting(db, user).CountAsync(cancellationToken);
-    return Results.Ok(Dto.Profile(user, unreadNotificationCount, newNotificationCount, pendingIncomingLikeCount));
+    var profileActivity = await ProfileActivity.GetAsync(db, userId, cancellationToken);
+    var pendingIncomingLikeCount = profileActivity.FirstOrDefault(profile => profile.Kind == user.ActiveKind && profile.Id == user.ActiveEntityId)?.PendingIncomingLikeCount ?? 0;
+    return Results.Ok(Dto.Profile(user, unreadNotificationCount, newNotificationCount, pendingIncomingLikeCount, profileActivity));
 });
 api.MapPut("/me", async (ProfileInput input, AppDb db, ClaimsPrincipal principal) =>
 {
@@ -453,11 +454,32 @@ api.MapGet("/matches", async (bool? activeOnly, AppDb db, ClaimsPrincipal princi
         var evaluation = (row.Property.OwnerId == uid ? sellerEvaluations : buyerEvaluations)[(row.Property.Id, row.Search.Id)];
         var contact = await db.Users.AsNoTracking().SingleAsync(x => x.Id == partnerId);
         var messages = await db.Messages.AsNoTracking().Where(x => x.MatchId == row.Match.Id).OrderBy(x => x.CreatedAt).ThenBy(x => x.Id).ToListAsync(cancellationToken);
-        results.Add(new { row.Match.Id, row.Match.CreatedAt, score = evaluation.Eligible ? (int?)evaluation.Score : null,
+        results.Add(new { row.Match.Id, row.Match.CreatedAt, seenAt = row.Property.OwnerId == uid ? row.Match.SellerSeenAt : row.Match.BuyerSeenAt, score = evaluation.Eligible ? (int?)evaluation.Score : null,
             isExact = evaluation.Eligible && evaluation.IsExact, compatible = evaluation.Eligible,
             property = Dto.Property(row.Property, row.Property.OwnerId == uid, ownerProfiles[row.Property.OwnerId].AccountType, ownerGivenName: ownerProfiles[row.Property.OwnerId].FirstName, includeOwnedLocationDetails: row.Property.OwnerId == uid), searchRequest = Dto.Search(row.Search, ownerProfiles[row.Search.OwnerId].AccountType, ownerGivenName: ownerProfiles[row.Search.OwnerId].FirstName, own: row.Search.OwnerId == uid), contact = new { contact.Id, contact.Name, contact.Email, contact.Phone, contact.AccountType }, messages = messages.Select(Dto.Message), unread = unreadCounts.GetValueOrDefault(row.Match.Id) });
     }
     return Results.Ok(results);
+});
+api.MapPost("/matches/seen", async (MatchSeenInput input, AppDb db, ClaimsPrincipal principal, TimeProvider clock, CancellationToken cancellationToken) =>
+{
+    var uid = principal.UserId();
+    var displayedIds = MatchViews.DisplayedIds(input.MatchIds);
+    if (displayedIds.Length == 0) return Results.Ok(new { items = Array.Empty<MatchSeenReceipt>() });
+    var seenAt = clock.GetUtcNow().UtcDateTime;
+    // Atomic null guards preserve the first receipt under retries/concurrent
+    // tabs; each side is scoped independently to this account's ownership.
+    await MatchViews.UnseenOwnedSide(db, uid, displayedIds, "property")
+        .ExecuteUpdateAsync(setters => setters.SetProperty(match => match.SellerSeenAt, seenAt), cancellationToken);
+    await MatchViews.UnseenOwnedSide(db, uid, displayedIds, "search")
+        .ExecuteUpdateAsync(setters => setters.SetProperty(match => match.BuyerSeenAt, seenAt), cancellationToken);
+    var items = await (from match in db.Matches.AsNoTracking()
+        join property in db.Properties.AsNoTracking() on match.PropertyId equals property.Id
+        join search in db.SearchRequests.AsNoTracking() on match.SearchRequestId equals search.Id
+        where displayedIds.Contains(match.Id) && (property.OwnerId == uid || search.OwnerId == uid)
+        orderby match.Id
+        select new MatchSeenReceipt(match.Id, property.OwnerId == uid ? match.SellerSeenAt : match.BuyerSeenAt))
+        .ToArrayAsync(cancellationToken);
+    return Results.Ok(new { items });
 });
 api.MapPost("/matches/{id:guid}/messages", async (Guid id, MessageInput input, AppDb db, ClaimsPrincipal principal, CancellationToken cancellationToken) =>
 {

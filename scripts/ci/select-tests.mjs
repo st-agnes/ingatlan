@@ -55,7 +55,7 @@ assign([
   'tests/areas.test.mjs', 'tests/regions.test.mjs', 'tests/attributes.test.mjs',
   'tests/contact-policy.test.mjs', 'tests/public-listings.test.mjs',
   'tests/campaign-pages.test.mjs', 'tests/public-pages.test.mjs',
-  'tests/listing-navigation.test.mjs', 'tests/gcp-deployment.test.mjs',
+  'tests/listing-navigation.test.mjs', 'tests/profile-switch-progress.test.mjs', 'tests/gcp-deployment.test.mjs',
   'tests/gcp-verification.test.mjs', 'tests/gcp-ci-validation.test.mjs',
   'tests/gcp-run-config.test.mjs', 'tests/gcp-initializer.test.mjs',
   'tests/gcp-bootstrap.test.mjs', 'tests/gcp-mysql.test.mjs', 'tests/gcp-firebase.test.mjs',
@@ -85,7 +85,7 @@ assign([
 ], ['postal-street-integration', 'build-and-test']);
 assign([
   'backend/onboarding-smoke.mjs', 'backend/onboarding-store.py',
-  'backend/activity-notifications-smoke.mjs', 'backend/activity-notifications-store.py'
+  'backend/activity-notifications-smoke.mjs', 'backend/activity-notifications-store.py', 'backend/profile-activity-smoke.mjs'
 ], ['onboarding-integration']);
 assign(['backend/onboarding-store.py'], ['build-and-test']);
 assign(['backend/seed-smoke.mjs'], ['seed-importer']);
@@ -97,7 +97,7 @@ assign([
   'DatabaseDeploymentTests', 'DeploymentSettingsTests', 'EntityCreationTests',
   'FlatAmenitiesTests', 'FloorRefinementTests', 'HostedFixturePlanCollection',
   'IncomingLikeCountTests', 'InteractionTests', 'LegacyStreetCatalogReference',
-  'LikeRefundTests', 'ListingPrivacyEnergyTests', 'ListingProfileOptionsTests',
+  'LikeRefundTests', 'ListingPrivacyEnergyTests', 'ListingProfileOptionsTests', 'ProfileActivityTests', 'MatchViewsTests',
   'LocationRelationshipConcurrencyTests', 'LocationStorageSchemaTests', 'LocationTests',
   'MatchingGeographyTests', 'MatchingRankingTests', 'MatchingTests',
   'NeighborhoodMatchingTests', 'NeighborhoodRuntimeDataTests', 'NotificationVisitsTests',
@@ -160,6 +160,7 @@ export const SOURCE_OWNERS = Object.freeze({
 export const FULL_VALIDATION_PATHS = Object.freeze([
   // Shared persisted conversation read contract and deployment schema.
   'backend/Otthonra.Api/ConversationMessages.cs',
+  'backend/Otthonra.Api/ProfileActivity.cs', 'backend/Otthonra.Api/MatchViews.cs',
   'dist/index.html', 'dist/runtime-config.js',
   'tests/map-label-visibility.test.py', 'tests/neighborhood-barriers.test.py',
   'tests/neighborhood-country.test.py', 'tests/neighborhood-estimates.test.py',

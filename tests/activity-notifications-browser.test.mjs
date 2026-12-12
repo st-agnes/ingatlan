@@ -38,16 +38,17 @@ function initialNotices(){return [
  notice(notices.expired,'feedback_expired','Lejárt a visszajelzés-csomag.',target('insights','property',ids.inactive,ids.inactive)),
  notice(notices.deleted,'incoming_like','Egy régebbi, már törölt profilodhoz tartozó kedvelés.',target('incoming','property',ids.deleted,ids.deleted,ids.foreignSearch))
  ];}
-function match(id,ownedProperty,foreignSearch){return {id,property:ownedProperty,searchRequest:foreignSearch,score:100,isExact:true,compatible:true,contact:{id:'foreign-match-owner',name:'Teszt Eszter',email:'mutual-contact@example.test',phone:'+36 30 555 0101'},createdAt:timestamp,messages:[{id:'message-'+id,matchId:id,senderId:'foreign-match-owner',text:'Megőrzött beszélgetés törölt profilhoz.',createdAt:timestamp,readAt:null}],unread:1};}
+function match(id,ownedProperty,foreignSearch){return {id,property:ownedProperty,searchRequest:foreignSearch,score:100,isExact:true,compatible:true,seenAt:null,contact:{id:'foreign-match-owner',name:'Teszt Eszter',email:'mutual-contact@example.test',phone:'+36 30 555 0101'},createdAt:timestamp,messages:[{id:'message-'+id,matchId:id,senderId:'foreign-match-owner',text:'Megőrzött beszélgetés törölt profilhoz.',createdAt:timestamp,readAt:null}],unread:1};}
 async function fixture(browser,viewport){
  const context=await browser.newContext({viewport:{width:viewport.width,height:viewport.height},hasTouch:viewport.touch,reducedMotion:'reduce'});
  await mockMapTiles(context);
  const ownedSearch=search(ids.search,ids.user,'Aktív keresés'),foreignSearch=search(ids.foreignSearch,'foreign-search-owner','Régebbi, pontosan ezt az otthont kereső igény');
  foreignSearch.description='Világos, kényelmes otthont keresek, jól használható szobákkal és csendes környezettel. '.repeat(50);
  foreignSearch.ownerFirstName='Eszter';foreignSearch.ownerAccountType='private';foreignSearch.email='PRIVATE_FOREIGN_CONTACT@example.test';foreignSearch.phone='PRIVATE_FOREIGN_PHONE';
- const server={properties:[property(ids.property,ids.user,'Első eladó ingatlan'),property(ids.inactive,ids.user,'Második, nem aktív ingatlan')],searches:[ownedSearch],foreignSearch,active:{kind:'search',id:ids.search},notifications:initialNotices(),gets:[],writes:[],reads:[],messageReads:[],activations:[],incomingOffsets:[],decisions:[],deletions:[],unhandled:[],errors:[],markGate:null,messageReadGate:null,credits:100,lastVisit:null,visits:[],clock:Date.parse(timestamp)+600000};
+ const server={properties:[property(ids.property,ids.user,'Első eladó ingatlan'),property(ids.inactive,ids.user,'Második, nem aktív ingatlan')],searches:[ownedSearch],foreignSearch,active:{kind:'search',id:ids.search},notifications:initialNotices(),gets:[],writes:[],reads:[],messageReads:[],seenReads:[],activations:[],incomingOffsets:[],decisions:[],deletions:[],unhandled:[],errors:[],markGate:null,messageReadGate:null,seenGate:null,includeProfileActivity:false,credits:100,lastVisit:null,visits:[],clock:Date.parse(timestamp)+600000};
  server.matches=[match(ids.match,property(ids.foreignProperty,'foreign-property-owner','Meglévő párosítás ingatlana'),ownedSearch)];
- const pendingPairs=()=>{const own=server.properties.find(item=>item.id===server.active?.id),allPairs=own?.id===ids.inactive?Array.from({length:51},(_,index)=>({property:clone(own),searchRequest:index===50?clone(server.foreignSearch):search(`40000000-0000-4000-8000-${String(index+100).padStart(12,'0')}`,'other-search-owner',`Újabb érdeklődő ${index+1}`),compatibilityScore:100,isExact:true,compatible:true,likedYou:true,likedAt:timestamp,myDecision:null,matchId:null})):[];return allPairs.filter(item=>!server.decisions.some(decision=>decision.propertyId===item.property.id&&decision.searchRequestId===item.searchRequest.id)&&!server.matches.some(value=>value.property.id===item.property.id&&value.searchRequest.id===item.searchRequest.id));};
+ const pendingPairs=(profile=server.active)=>{const own=profile?.kind==='property'?server.properties.find(item=>item.id===profile.id):null,allPairs=own?.id===ids.inactive?Array.from({length:51},(_,index)=>({property:clone(own),searchRequest:index===50?clone(server.foreignSearch):search(`40000000-0000-4000-8000-${String(index+100).padStart(12,'0')}`,'other-search-owner',`Újabb érdeklődő ${index+1}`),compatibilityScore:100,isExact:true,compatible:true,likedYou:true,likedAt:timestamp,myDecision:null,matchId:null})):[];return allPairs.filter(item=>!server.decisions.some(decision=>decision.propertyId===item.property.id&&decision.searchRequestId===item.searchRequest.id)&&!server.matches.some(value=>value.property.id===item.property.id&&value.searchRequest.id===item.searchRequest.id));};
+ const profileActivity=()=>[['property',server.properties],['search',server.searches]].flatMap(([kind,profiles])=>profiles.filter(profile=>!profile.archived).map(profile=>{const rows=server.matches.filter(match=>(kind==='property'?match.property:match.searchRequest).id===profile.id);return {kind,id:profile.id,pendingIncomingLikeCount:pendingPairs({kind,id:profile.id}).length,unreadMessageCount:rows.reduce((sum,match)=>sum+match.unread,0),unseenMatchCount:rows.filter(match=>!match.seenAt).length};}));
  const unread=()=>server.notifications.filter(item=>!item.readAt).length;
  const newCount=()=>server.notifications.filter(item=>server.lastVisit==null||Date.parse(item.createdAt)>Date.parse(server.lastVisit)).length;
  const tick=()=>new Date(server.clock+=1000).toISOString();
@@ -66,7 +67,7 @@ async function fixture(browser,viewport){
   const request=route.request(),url=new URL(request.url()),path=url.pathname.slice(4),method=request.method();
   const json=async(data,status=200)=>{try{return await route.fulfill({status,contentType:'application/json',body:data==null?'':JSON.stringify(data)});}catch(error){if(!/closed|handled|intercept|abort/i.test(String(error)))throw error;}};
   if(method==='GET')server.gets.push(path);else server.writes.push({path,method,body:request.postData()?request.postDataJSON():null});
-  if(path==='/me'&&method==='GET')return json({id:ids.user,name:'Teszt Tulajdonos',email:'owner@example.test',phone:'',accountType:'private',credits:server.credits,unreadNotificationCount:unread(),newNotificationCount:newCount(),notificationLastVisitAt:server.lastVisit,pendingIncomingLikeCount:pendingPairs().length});
+  if(path==='/me'&&method==='GET')return json({id:ids.user,name:'Teszt Tulajdonos',email:'owner@example.test',phone:'',accountType:'private',credits:server.credits,unreadNotificationCount:unread(),newNotificationCount:newCount(),notificationLastVisitAt:server.lastVisit,pendingIncomingLikeCount:pendingPairs().length,...(server.includeProfileActivity?{profileActivity:profileActivity()}:{} )});
   if(path==='/me/entities')return json({properties:clone(server.properties.filter(item=>!item.archived)),searchRequests:clone(server.searches.filter(item=>!item.archived)),active:clone(server.active),decisions:[],reportedOwnerIds:[],reportedEntities:[]});
   if(path==='/credits/ledger')return json({items:[{id:'initial-credit',amount:100,description:'Kezdő tesztkreditek',createdAt:timestamp}]});
   if(path==='/notifications'&&method==='GET')return json({items:clone(server.notifications),total:server.notifications.length,unreadCount:unread(),newCount:newCount(),visitedAt:server.lastVisit,visitThrough:tick(),offset:0,limit:50,hasMore:false});
@@ -86,6 +87,15 @@ async function fixture(browser,viewport){
    return json({active:clone(server.active),items:pairs.slice(offset,offset+limit),total:pairs.length,offset,limit,hasMore:offset+limit<pairs.length,likeCost:server.active?.kind==='property'?2:0});
   }
   if(path==='/matches'){const active=server.active,items=url.searchParams.get('activeOnly')==='true'?server.matches.filter(match=>active?.kind==='property'?match.property.id===active.id:active?.kind==='search'&&match.searchRequest.id===active.id):server.matches;return json({items:clone(items)});}
+  if(path==='/matches/seen'&&method==='POST'){
+   const body=request.postDataJSON();assert.deepEqual(Object.keys(body),['matchIds']);assert.ok(Array.isArray(body.matchIds)&&body.matchIds.length>0&&body.matchIds.length<=500);assert.equal(new Set(body.matchIds).size,body.matchIds.length);
+   const rendered=await page.locator('[data-seen-match-id]').evaluateAll(elements=>elements.filter(element=>element.offsetParent!==null).map(element=>element.dataset.seenMatchId));
+   assert.ok(body.matchIds.every(id=>rendered.includes(id)),'Every acknowledged match must have a visible rendered card, conversation or mutual-interest dialog');
+   assert.equal(await page.evaluate(()=>document.visibilityState),'visible');server.seenReads.push([...body.matchIds]);
+   const pending=server.seenGate;if(pending)await pending.promise;
+   const items=body.matchIds.map(id=>server.matches.find(item=>item.id===id)).filter(Boolean);for(const item of items)item.seenAt??=tick();
+   return json({items:items.map(item=>({id:item.id,seenAt:item.seenAt}))});
+  }
   const matchRead=path.match(/^\/matches\/([^/]+)\/messages\/read$/);if(matchRead&&method==='POST'){
    const item=server.matches.find(value=>value.id===matchRead[1]);if(!item)return json({message:'A párosítás nem található.'},404);
    const body=request.postDataJSON();assert.deepEqual(Object.keys(body),['messageIds']);assert.ok(Array.isArray(body.messageIds)&&body.messageIds.length>0&&body.messageIds.length<=500);assert.equal(new Set(body.messageIds).size,body.messageIds.length);
@@ -118,7 +128,7 @@ async function navigate(page,viewport,destination){
  await interact(viewport,page.locator(`.nav-button[data-page="${destination}"]`));await page.waitForFunction(value=>location.hash==='#'+value,destination,{timeout:2000});
 }
 async function screenshot(page,name){await mkdir(resolve('.local/browser-tests/screenshots'),{recursive:true});await page.screenshot({path:resolve('.local/browser-tests/screenshots',name),fullPage:true}).catch(()=>{});}
-async function inspect(t,verify,name){try{await verify();assert.deepEqual(t.server.unhandled,[]);assert.deepEqual(t.server.errors,[]);}catch(error){await screenshot(t.page,`activity-notifications-${name}-failure.png`);throw error;}finally{t.server.markGate?.release();t.server.messageReadGate?.release();await t.context.close();}}
+async function inspect(t,verify,name){try{await verify();assert.deepEqual(t.server.unhandled,[]);assert.deepEqual(t.server.errors,[]);}catch(error){await screenshot(t.page,`activity-notifications-${name}-failure.png`);throw error;}finally{t.server.markGate?.release();t.server.messageReadGate?.release();t.server.seenGate?.release();await t.context.close();}}
 async function readyNotifications(page){await page.locator('#notifications-list').waitFor();await page.locator('#workspace-refresh-status').waitFor({state:'hidden'});}
 async function badge(page,value){await eventually(async()=>value===0?await page.locator('#notifications-nav-count').isHidden()&&await page.locator('#notifications-top-count').isHidden():await page.locator('#notifications-nav-count').innerText()===String(value)&&await page.locator('#notifications-top-count').innerText()===String(value),`Both new-event badges should show ${value}`);}
 async function incomingBadge(page,value){const indicator=page.locator('#incoming-nav-count');await eventually(async()=>value===0?await indicator.isHidden():await indicator.isVisible()&&await indicator.innerText()===String(value),`The active-profile pending badge should show ${value}`);}
@@ -284,6 +294,52 @@ async function headerPopupWorkflow(browser,viewport){
  },`popup-${viewport.name}`);
 }
 
+async function profileActivityNavigation(browser,viewport){
+ const t=await fixture(browser,viewport),{page,server}=t;
+ server.includeProfileActivity=true;server.active={kind:'property',id:ids.property};
+ server.matches.push(match(ids.secondMatch,clone(server.properties.find(item=>item.id===ids.inactive)),clone(server.foreignSearch)));
+ const indicator=async(pageId,count,scope)=>{
+  const badge=page.locator(`#${pageId}-nav-count`);
+  await eventually(async()=>count===0?await badge.isHidden():await badge.innerText()===String(count)&&(await badge.getAttribute('class')).includes(`is-${scope}`),`${pageId} should show ${count} ${scope||''} events`);
+  if(count){assert.equal(await badge.evaluate(element=>getComputedStyle(element).backgroundColor),scope==='active'?'rgb(190, 50, 54)':'rgb(43, 97, 181)','Active profile events are red; events on other profiles are blue');assert.match(await page.locator(`#${pageId}-nav-button`).getAttribute('aria-label'),scope==='active'?/aktív profilodhoz/:/más profiljaidhoz/);}
+ };
+ const select=async(kind,id)=>{
+  await interact(viewport,page.locator('#workspace-profile-switch'));
+  await interact(viewport,page.locator(`.modal [data-action="activate-one"][data-kind="${kind}"][data-id="${id}"]`));
+  await eventually(()=>server.active?.kind===kind&&server.active?.id===id,'Profile activation reaches the requested owner profile');
+  await page.locator('#workspace-refresh-status').waitFor({state:'hidden'});
+ };
+ await inspect(t,async()=>{
+  await page.goto(origin+'/#settings',{waitUntil:'domcontentloaded'});await page.locator('#profile-form').waitFor();await page.locator('#workspace-refresh-status').waitFor({state:'hidden'});
+  await indicator('incoming',50,'inactive');await indicator('messages',2,'inactive');await indicator('matches',2,'inactive');
+  assert.deepEqual(server.seenReads,[],'Loading compact activity on an unrelated page never acknowledges matches');
+  await select('search',ids.search);
+  await indicator('messages',1,'active');await indicator('matches',1,'active');await indicator('incoming',50,'inactive');
+  assert.deepEqual(server.seenReads,[],'Selecting a profile without displaying a match leaves it unseen');
+  const notificationBefore=server.notifications.map(item=>({id:item.id,readAt:item.readAt}));
+  server.seenGate=gate();await navigate(page,viewport,'matches');await page.locator(`[data-seen-match-id="${ids.match}"]`).waitFor();
+  await eventually(()=>server.seenReads.length===1,'The displayed card receives an explicit first-view acknowledgement');
+  assert.deepEqual(server.seenReads[0],[ids.match]);assert.equal(server.matches[0].seenAt,null);await indicator('matches',1,'active');
+  assert.equal(server.matches[1].seenAt,null,'An inactive profile match absent from the painted cards remains unseen');
+  server.seenGate.release();server.seenGate=null;
+  await eventually(()=>!!server.matches[0].seenAt,'The successful card receipt persists its first timestamp');
+  const firstSeen=server.matches[0].seenAt;
+  await indicator('matches',1,'inactive');await indicator('messages',1,'active');
+  assert.equal(server.messageReads.length,0,'Displaying matched cards does not acknowledge messages');
+  assert.deepEqual(server.notifications.map(item=>({id:item.id,readAt:item.readAt})),notificationBefore,'Match receipts do not read activity notifications');
+  await navigate(page,viewport,'settings');await page.locator('#profile-form').waitFor();await page.reload({waitUntil:'domcontentloaded'});await page.locator('#profile-form').waitFor();await page.locator('#workspace-refresh-status').waitFor({state:'hidden'});
+  await indicator('matches',1,'inactive');assert.equal(server.matches[0].seenAt,firstSeen);assert.equal(server.seenReads.length,1,'A reload on another page keeps the durable first-view state');
+  await select('property',ids.property);await indicator('messages',2,'inactive');await indicator('matches',1,'inactive');
+  await select('property',ids.inactive);await indicator('messages',1,'active');await indicator('matches',1,'active');await indicator('incoming',50,'active');
+  await navigate(page,viewport,'matches');await page.locator(`[data-seen-match-id="${ids.secondMatch}"]`).waitFor();
+  await eventually(()=>!!server.matches[1].seenAt,'Only the second profile card is acknowledged after that profile is displayed');
+  await indicator('matches',0);await indicator('messages',1,'active');
+  assert.deepEqual(server.seenReads,[[ids.match],[ids.secondMatch]]);assert.equal(server.messageReads.length,0);
+  assert.deepEqual(server.notifications.map(item=>({id:item.id,readAt:item.readAt})),notificationBefore);
+  console.log(`Profile activity ${viewport.name}: compact inactive blue counts, active red precedence, zero hiding, explicit after-paint match receipts, reload persistence and independent unread messages passed.`);
+ },`profile-activity-${viewport.name}`);
+}
+
 const browser=await chromium.launch({headless:true});let failures=0;
-try{for(const viewport of viewports)for(const verify of [headerPopupWorkflow,accountWideLikes,eventTargets,deletionAndUnavailable]){try{await verify(browser,viewport);}catch(error){failures++;console.error(`${verify.name} ${viewport.name}: ${error.stack||error}`);}}}finally{await browser.close();}
+try{for(const viewport of viewports)for(const verify of [headerPopupWorkflow,accountWideLikes,eventTargets,deletionAndUnavailable,profileActivityNavigation]){try{await verify(browser,viewport);}catch(error){failures++;console.error(`${verify.name} ${viewport.name}: ${error.stack||error}`);}}}finally{await browser.close();}
 if(failures)process.exitCode=1;

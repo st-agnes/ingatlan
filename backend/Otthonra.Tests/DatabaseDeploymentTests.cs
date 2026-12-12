@@ -104,8 +104,9 @@ public class DatabaseDeploymentTests
         var production = DatabaseDeployment.ContractHashFor("production", false, false);
         Assert.Equal(4, new[] { ordinary, fixtures, development, production }.Distinct().Count());
         Assert.Equal(fixtures, DatabaseDeployment.ContractHashFor("test", true, false));
-        Assert.Equal("20261212-deployment-initialization-v6-message-read-state", DatabaseDeployment.ProtocolVersion);
+        Assert.Equal("20261212-deployment-initialization-v7-profile-activity", DatabaseDeployment.ProtocolVersion);
         Assert.Equal("20261212-conversation-message-read-state", SchemaUpgrade.MessageReadStateVersion);
+        Assert.Equal("20261212-profile-activity-and-match-views", SchemaUpgrade.ProfileActivityVersion);
     }
 
     [Fact]

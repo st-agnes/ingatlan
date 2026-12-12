@@ -6,11 +6,11 @@ namespace Otthonra.Api;
 public sealed record ListingConnectionContact(Guid Id, string Name, string Email, string Phone, string AccountType);
 public sealed record ListingConnectionProfile(Guid Id, string Title, string PublicListingKey);
 public sealed record ListingConnection(bool Connected, Guid? MatchId = null, ListingConnectionContact? Contact = null,
-    ListingConnectionProfile? Property = null, ListingConnectionProfile? SearchRequest = null);
+    ListingConnectionProfile? Property = null, ListingConnectionProfile? SearchRequest = null, DateTime? SeenAt = null);
 public sealed record ListingConnectionRow(Guid MatchId, DateTime CreatedAt,
     Guid PropertyId, string PropertyTitle, string? PropertyKey,
     Guid SearchRequestId, string SearchTitle, string? SearchKey,
-    Guid ContactId, string ContactName, string Email, string Phone, string AccountType);
+    Guid ContactId, string ContactName, string Email, string Phone, string AccountType, DateTime? SeenAt);
 
 /// <summary>Existing contact access belongs to the viewed matched pair, independently of the active profile.</summary>
 public static class PublicListingConnections
@@ -53,11 +53,12 @@ public static class PublicListingConnections
             orderby match.CreatedAt descending, match.Id descending
             select new ListingConnectionRow(match.Id, match.CreatedAt,
                 property.Id, property.Title, property.PublicListingKey, search.Id, search.Title, search.PublicListingKey,
-                contact.Id, contact.LastName == "" ? contact.FirstName : contact.LastName + " " + contact.FirstName, contact.Email, contact.Phone, contact.AccountType);
+                contact.Id, contact.LastName == "" ? contact.FirstName : contact.LastName + " " + contact.FirstName, contact.Email, contact.Phone, contact.AccountType,
+                property.OwnerId == viewerId ? match.SellerSeenAt : match.BuyerSeenAt);
     }
 
     public static ListingConnection From(ListingConnectionRow? row) => row is null ? new(false) : new(true, row.MatchId,
         new(row.ContactId, row.ContactName, row.Email, row.Phone, row.AccountType),
         new(row.PropertyId, PublicListings.Title(row.PropertyTitle, "Eladó ingatlan"), row.PropertyKey ?? PublicLanding.SourceKey("property", row.PropertyId)),
-        new(row.SearchRequestId, PublicListings.Title(row.SearchTitle, "Keresés"), row.SearchKey ?? PublicLanding.SourceKey("search", row.SearchRequestId)));
+        new(row.SearchRequestId, PublicListings.Title(row.SearchTitle, "Keresés"), row.SearchKey ?? PublicLanding.SourceKey("search", row.SearchRequestId)), row.SeenAt);
 }

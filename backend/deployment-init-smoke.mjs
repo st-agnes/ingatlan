@@ -20,6 +20,7 @@ const catalog=JSON.parse(await readFile(resolve(root,'backend/Otthonra.Api/Data/
 const image='sha256:'+'a'.repeat(64),otherImage='sha256:'+'b'.repeat(64);
 const derivedNeighborhoodVersion='20261130-derived-neighborhood-names';
 const messageReadVersion='20261212-conversation-message-read-state';
+const profileActivityVersion='20261212-profile-activity-and-match-views';
 const requestedAt=new Date(Date.now()-60000),timestamp=offset=>new Date(requestedAt.getTime()+offset).toISOString();
 const readUser='otthonra_init_readonly_ci',readPassword='ci-only-deployment-read-password';
 const children=new Set(),pause=milliseconds=>new Promise(done=>setTimeout(done,milliseconds));
@@ -181,6 +182,16 @@ function messageReadStorage({receipt=true}={}){
  assert.equal(query(`SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='${messageReadVersion}'`),'1','Serving requires a completed message-read schema receipt.');
  return query(`SELECT AppliedAt FROM __OtthonraSchemaVersions WHERE Version='${messageReadVersion}'`);
 }
+function profileActivityStorage({receipt=true}={}){
+ for(const [column,profile] of [['SellerSeenAt','PropertyId'],['BuyerSeenAt','SearchRequestId']]){
+  assert.equal(query(`SELECT CONCAT(IS_NULLABLE,':',COLUMN_TYPE) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Matches' AND COLUMN_NAME='${column}'`),'YES:datetime(6)');
+  assert.equal(query(`SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Matches' AND INDEX_NAME='IX_Matches_${profile}_${column}'`),`${profile},${column}`);
+ }
+ if(!receipt)return;
+ assert.equal(query(`SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='${profileActivityVersion}'`),'1');
+ return query(`SELECT AppliedAt FROM __OtthonraSchemaVersions WHERE Version='${profileActivityVersion}'`);
+}
+function matchViewsState(){return query("SELECT Id,COALESCE(DATE_FORMAT(SellerSeenAt,'%Y-%m-%d %H:%i:%s.%f'),'unseen'),COALESCE(DATE_FORMAT(BuyerSeenAt,'%Y-%m-%d %H:%i:%s.%f'),'unseen') FROM Matches ORDER BY Id");}
 function messagesWithoutReadState(){return query('SELECT Id,MatchId,SenderId,Text,CreatedAt FROM Messages ORDER BY Id');}
 function messageReadState(){return query("SELECT Id,COALESCE(DATE_FORMAT(ReadAt,'%Y-%m-%d %H:%i:%s.%f'),'unread') FROM Messages ORDER BY Id");}
 function locationStorage(){
@@ -432,6 +443,48 @@ DELIMITER ;
   assert.equal(messagesWithoutReadState(),beforeMessageUpgrade);
  });
  assert.equal(receipts(),messageReceipts);assert.equal(artifacts(),messageArtifacts);
+ // Upgrade independent first-view receipts without resetting historical matches,
+ // message reads or notification reads. Failed deployment cannot be served.
+ const originalMatches=query('SELECT Id,PropertyId,SearchRequestId,CreatedAt FROM Matches ORDER BY Id');assert.ok(originalMatches);
+ query(`ALTER TABLE Matches DROP INDEX IX_Matches_PropertyId_SellerSeenAt, DROP INDEX IX_Matches_SearchRequestId_BuyerSeenAt, DROP COLUMN SellerSeenAt, DROP COLUMN BuyerSeenAt;
+  DELETE FROM __OtthonraSchemaVersions WHERE Version='${profileActivityVersion}'`);
+ await rejectsServing({...messageRepeat,ConnectionStrings__MySql:readOnly.ConnectionStrings__MySql});
+ assert.equal(query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Matches' AND COLUMN_NAME IN ('SellerSeenAt','BuyerSeenAt')"),'0');
+ const activityDeployment={...production,Database__DeploymentId:'ci-deployment-profile-activity',
+  Database__DeploymentRequestedAt:timestamp(7000),K_REVISION:'ci-deployment-profile-activity'};
+ query(`
+DELIMITER //
+CREATE TRIGGER ci_profile_activity_receipt_failure BEFORE INSERT ON __OtthonraSchemaVersions FOR EACH ROW
+BEGIN
+ IF NEW.Version='${profileActivityVersion}' THEN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='CI profile activity schema receipt fault';
+ END IF;
+END//
+DELIMITER ;
+`,{admin:true});
+ try{
+  await initialize(activityDeployment,{success:false});
+  profileActivityStorage({receipt:false});
+  assert.equal(query(`SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='${profileActivityVersion}'`),'0');
+  assert.equal(query("SELECT COUNT(*) FROM __OtthonraDeploymentInitializations WHERE DeploymentId='ci-deployment-profile-activity'"),'0');
+  assert.equal(query('SELECT Id,PropertyId,SearchRequestId,CreatedAt FROM Matches ORDER BY Id'),originalMatches);
+  assert.equal(query('SELECT COUNT(*) FROM Matches WHERE SellerSeenAt IS NOT NULL OR BuyerSeenAt IS NOT NULL'),'0','Unknown prior views cannot become invented acknowledgements.');
+  await rejectsServing({...messageRepeat,ConnectionStrings__MySql:readOnly.ConnectionStrings__MySql});
+ }finally{query('DROP TRIGGER ci_profile_activity_receipt_failure',{admin:true});}
+ await Promise.all([initialize(activityDeployment),initialize(activityDeployment,{port:5001})]);
+ const activityAppliedAt=profileActivityStorage();
+ const seenMatchId=query('SELECT Id FROM Matches ORDER BY Id LIMIT 1');assert.match(seenMatchId,/^[a-f0-9-]{36}$/i);
+ query(`UPDATE Matches SET SellerSeenAt='2026-12-12 11:12:13.123456' WHERE Id='${seenMatchId}'`);
+ const savedViews=matchViewsState();
+ await initialize(activityDeployment);
+ assert.equal(profileActivityStorage(),activityAppliedAt);
+ assert.equal(matchViewsState(),savedViews,'Repeated deployment must preserve separate recipient first views.');
+ assert.equal(messageReadState(),savedReadState);assert.equal(query('SELECT Id,PropertyId,SearchRequestId,CreatedAt FROM Matches ORDER BY Id'),originalMatches);
+ const activityReceipts=receipts(),activityArtifacts=artifacts();
+ await serve({...activityDeployment,ConnectionStrings__MySql:readOnly.ConnectionStrings__MySql},async()=>{
+  assert.equal(matchViewsState(),savedViews);assert.equal(messageReadState(),savedReadState);
+ });
+ assert.equal(receipts(),activityReceipts);assert.equal(artifacts(),activityArtifacts);
  // Reproduce an earlier partial migration: all4308 rows and the source hash
  // are current, but the unified-storage marker is absent and one valid polygon
  // contains unrelated geometry. The next explicit local initialization must

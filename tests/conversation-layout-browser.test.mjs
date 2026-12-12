@@ -37,6 +37,56 @@ async function verifyWorkspaceProfileHeader(page,viewport,interact){
  await page.locator('#chat-form input').fill('Még el nem küldött saját üzenet');await interact(page.locator('#workspace-profile-switch'));await interact(page.locator('.modal [data-action="activate-one"][data-kind="property"][data-id="own-p1"]'));await page.locator('.modal').waitFor({state:'detached'});
  await page.locator('#workspace-active-profile[data-active-kind="property"][data-active-id="own-p1"]').waitFor();assert.equal(new URL(page.url()).hash,'#messages');assert.equal(await chatForm.evaluate(element=>element.isConnected),false,'A profile switch removes the old conversation composer instead of retaining a cross-profile send target');assert.equal(await page.locator('#chat-form,.conversation-row').count(),0);
 }
+async function verifyMessageProfilePicker(page,viewport,interact){
+ // Build enough owned profiles to test width-driven folding and an unfiltered
+ // title-search threshold, with real demo matches behind inactive unread counts.
+ await page.evaluate(async()=>{
+  const {createModel,STORAGE_KEY}=await import('/model.js');let raw;
+  const demo=createModel({getItem:()=>null,setItem:(_key,value)=>{raw=JSON.parse(value);}},()=>new Date().toISOString());demo.activate('search','own-s1');
+  const search=raw.searches.find(item=>item.id==='own-s1'),property=raw.properties.find(item=>item.ownerId!==raw.userId);
+  raw.searches=raw.searches.filter(item=>item.ownerId!==raw.userId);raw.properties=raw.properties.filter(item=>item.ownerId!==raw.userId);raw.matches=[];raw.decisions=[];
+  for(let index=1;index<=13;index++){
+   const id=index===1?'own-s1':index===2?'own-s2':'picker-search-'+index,title=index===1?'A':index===2?'B':index===3?'C':index===4?'D':`Tesztprofil ${String(index).padStart(2,'0')} hosszabb címmel`;
+   raw.searches.push({...search,id,title,ownerId:raw.userId,archived:false});
+   if(index<2||index>4)continue;
+   const count=index===2?2:5,matchId='picker-match-'+index;
+   raw.matches.push({id:matchId,propertyId:property.id,searchId:id,createdAt:new Date().toISOString(),messages:Array.from({length:count},(_,messageIndex)=>({id:matchId+'-message-'+messageIndex,senderId:property.ownerId,text:`${title} profil beérkezett üzenete ${messageIndex}`,createdAt:new Date().toISOString(),readAt:null}))});
+   for(const [actorKind,actorId,actorUserId]of[['property',property.id,property.ownerId],['search',id,raw.userId]])raw.decisions.push({id:matchId+'-'+actorKind,propertyId:property.id,searchId:id,actorKind,actorId,actorUserId,liked:true,createdAt:new Date().toISOString(),charged:0});
+  }
+  raw.searches.push({...search,id:'archived-picker-search',title:'Archivált profil',ownerId:raw.userId,archived:true});localStorage.setItem(STORAGE_KEY,JSON.stringify(raw));
+ });
+ await page.goto(origin+'/#messages',{waitUntil:'domcontentloaded'});await page.locator('#message-profile-strip').waitFor();
+ assert.equal(await page.locator('.content>.page-heading').count(),0,'The message title and description are replaced by the owned-profile row');
+ const strip=page.locator('#message-profile-strip'),cards=strip.locator('.message-profile-card');
+ assert.equal(await cards.count(),13);assert.equal(await strip.locator('[data-id="archived-picker-search"]').count(),0);
+ const ids=await cards.evaluateAll(items=>items.map(item=>item.dataset.id));assert.deepEqual(ids.slice(0,4),['own-s1','picker-search-3','picker-search-4','own-s2'],'Active first, then descending unread with stable source-order ties');
+ assert.equal(await cards.first().getAttribute('aria-pressed'),'true');assert.equal(await strip.locator('[data-id="picker-search-3"] .profile-activity-badge').innerText(),'5');
+ await page.waitForFunction(()=>!document.querySelector('#message-profile-strip .message-profile-more').hidden);
+ const geometry=await strip.evaluate(row=>{const visible=[...row.querySelectorAll('.message-profile-card,.message-profile-more')].filter(item=>!item.hidden).map(item=>item.getBoundingClientRect());return{row:row.getBoundingClientRect().toJSON(),cards:visible.map(box=>({top:box.top,right:box.right,bottom:box.bottom}))};});
+ assert.ok(geometry.cards.every(box=>Math.abs(box.top-geometry.cards[0].top)<1&&box.right<=geometry.row.right+1),'Visible cards and overflow action stay within one measured row');
+ // The same 13 cards fit once actual width allows it; count alone never folds.
+ await strip.evaluate(row=>{row.style.width='10000px';});await page.waitForFunction(()=>document.querySelector('#message-profile-strip .message-profile-more').hidden);
+ assert.equal(await strip.locator('.message-profile-card:visible').count(),13);
+ await strip.evaluate(row=>{row.style.width='';});await page.waitForFunction(()=>!document.querySelector('#message-profile-strip .message-profile-more').hidden);
+ await interact(strip.locator('[data-id="picker-search-3"]'));await page.locator('#workspace-active-profile[data-active-id="picker-search-3"]').waitFor();await page.locator('.conversation[data-id="picker-match-3"]').waitFor();
+ assert.equal(await cards.first().getAttribute('data-id'),'picker-search-3','Clicking a row card activates its own conversations');assert.equal(new URL(page.url()).hash,'#messages');
+ await interact(strip.locator('.message-profile-more'));await page.locator('#message-profile-filter').waitFor();
+ const filter=page.locator('#message-profile-filter');assert.equal(await filter.evaluate(input=>getComputedStyle(input.parentElement).position),'sticky');
+ assert.equal(await page.locator('.message-profile-popup-list .message-profile-card').count(),13);
+ await filter.fill('tesztprofil 12');assert.equal(await page.locator('.message-profile-popup-list .message-profile-card:visible').count(),1);assert.equal(await filter.isVisible(),true);
+ await filter.fill('nincs ilyen profil');assert.equal(await page.locator('.message-profile-popup-list .message-profile-card:visible').count(),0);assert.equal(await page.locator('.message-profile-popup [data-owned-profile-no-results]').isVisible(),true);assert.equal(await filter.isVisible(),true,'Empty results retain the filter based on the unfiltered count');
+ await filter.fill('B');await interact(page.locator('.message-profile-popup-list [data-id="own-s2"]'));await page.locator('.modal').waitFor({state:'detached'});await page.locator('.conversation[data-id="picker-match-2"]').waitFor();
+ assert.equal(await cards.first().getAttribute('data-id'),'own-s2');
+ await interact(page.locator('#workspace-profile-switch'));await page.locator('#activation-profile-filter').waitFor();
+ assert.equal(await page.locator('#activation-profile-filter').evaluate(input=>getComputedStyle(input.parentElement).position),'sticky');
+ const sticky=await page.locator('#activation-profile-filter').evaluate(async input=>{const modal=input.closest('.modal');modal.scrollTop=modal.scrollHeight;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));const control=input.getBoundingClientRect(),dialog=modal.getBoundingClientRect();return{scrolled:modal.scrollTop>0,inside:control.top>=dialog.top-1&&control.bottom<=dialog.bottom+1};});assert.ok(sticky.scrolled&&sticky.inside,'The title filter stays reachable while the long activation list scrolls');
+ await page.locator('#activation-profile-filter').fill('tesztprofil 13');assert.equal(await page.locator('.modal .activate-option:visible').count(),1);await page.locator('#activation-profile-filter').fill('semmi találat');assert.equal(await page.locator('.modal .activate-option:visible').count(),0);assert.equal(await page.locator('#activation-profile-filter').isVisible(),true);await interact(page.locator('.modal-close'));
+ await page.goto(origin+'/#searches',{waitUntil:'domcontentloaded'});await page.locator('#owned-entities-filter').waitFor();await page.locator('#owned-entities-filter').fill('tesztprofil 11');assert.equal(await page.locator('.entity-card:visible').count(),1);assert.equal(await page.locator('.entity-card:visible h3').innerText(),'Tesztprofil 11 hosszabb címmel');
+ await page.evaluate(async()=>{const {STORAGE_KEY}=await import('/model.js'),raw=JSON.parse(localStorage.getItem(STORAGE_KEY)),property=raw.properties[0];for(let index=1;index<=13;index++)raw.properties.push({...property,id:'picker-property-'+index,ownerId:raw.userId,title:`Saját statisztika ${String(index).padStart(2,'0')}`,archived:false});localStorage.setItem(STORAGE_KEY,JSON.stringify(raw));});
+ await page.goto(origin+'/#insights',{waitUntil:'domcontentloaded'});await page.locator('#insights-profile-filter').waitFor();await page.locator('#insights-profile-filter').fill('statisztika 12');assert.deepEqual(await page.locator('#insights-property option').evaluateAll(options=>options.filter(option=>!option.hidden&&!option.disabled).map(option=>option.textContent)),['Saját statisztika 12']);
+ await page.locator('#insights-profile-filter').fill('semmi találat');assert.equal(await page.locator('.insights-property-selector [data-owned-profile-no-results]').isVisible(),true);assert.equal(await page.locator('#insights-profile-filter').isVisible(),true);
+ console.log(`Message profile picker ${viewport.name}: unread ordering, activation, measured overflow and unfiltered title searches including statistics passed.`);
+}
 const browser=await chromium.launch({headless:true});
 try{
  for(const viewport of viewports){
@@ -92,6 +142,7 @@ try{
    assert.equal(await modal.locator('a[href^="tel:"]').getAttribute('href'),'tel:'+partner.phone);assert.equal(await modal.locator('a[href^="mailto:"]').getAttribute('href'),'mailto:'+partner.email);assert.equal(await modal.getByRole('button',{name:'Üzenet küldése',exact:true}).count(),1);
    const contactBounds=await modal.locator('.matched-contact-method').evaluateAll(items=>items.map(element=>{const box=element.getBoundingClientRect();return{left:box.left,right:box.right,width:box.width,viewport:innerWidth};}));for(const box of contactBounds)assert.ok(box.width>100&&box.left>=0&&box.right<=box.viewport+1,'Each contact method stays visible inside the popup');
    await interact(modal.getByRole('button',{name:'Üzenet küldése',exact:true}));await page.locator('#chat-form').waitFor();assert.equal(new URL(page.url()).hash,'#messages');
+   await verifyMessageProfilePicker(page,viewport,interact);
    assert.deepEqual(errors,[]);console.log(`Conversation layout ${viewport.name}: compact counterpart cards, bounded scrolling messages/composer, exact buyer/seller links, immediate phone/email choice and chat action passed.`);
   }catch(error){await mkdir(screenshots,{recursive:true});await page.screenshot({path:resolve(screenshots,`conversation-layout-${viewport.name}-failure.png`),fullPage:true}).catch(()=>{});throw error;}finally{await context.close();}
  }
