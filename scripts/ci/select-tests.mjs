@@ -158,6 +158,8 @@ export const SOURCE_OWNERS = Object.freeze({
 // Explicit conservative ownership distinguishes reviewed full dependencies from
 // an accidentally omitted new UI/test file. Research tests remain full-only.
 export const FULL_VALIDATION_PATHS = Object.freeze([
+  // Shared persisted conversation read contract and deployment schema.
+  'backend/Otthonra.Api/ConversationMessages.cs',
   'dist/index.html', 'dist/runtime-config.js',
   'tests/map-label-visibility.test.py', 'tests/neighborhood-barriers.test.py',
   'tests/neighborhood-country.test.py', 'tests/neighborhood-estimates.test.py',

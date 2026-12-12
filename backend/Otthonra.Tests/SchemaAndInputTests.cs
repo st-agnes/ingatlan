@@ -25,6 +25,14 @@ public class SchemaAndInputTests
         var lotArea = db.Model.FindEntityType(typeof(Property))!.FindProperty(nameof(Property.LotArea))!;
         Assert.True(lotArea.IsNullable); Assert.Equal(18, lotArea.GetPrecision()); Assert.Equal(2, lotArea.GetScale());
         Assert.Equal("longtext", db.Model.FindEntityType(typeof(Message))!.FindProperty(nameof(Message.Text))!.GetColumnType());
+        var messages = db.Model.FindEntityType(typeof(Message))!;
+        var readAt = messages.FindProperty(nameof(Message.ReadAt))!;
+        Assert.True(readAt.IsNullable);
+        Assert.Equal(typeof(DateTime?), readAt.ClrType);
+        Assert.Equal("datetime(6)", readAt.GetColumnType());
+        Assert.Contains(messages.GetIndexes(), index => index.Properties.Select(property => property.Name)
+            .SequenceEqual(new[] { nameof(Message.MatchId), nameof(Message.ReadAt), nameof(Message.SenderId) }));
+        Assert.Contains("`ReadAt` datetime(6) NULL", db.Database.GenerateCreateScript());
         Assert.Equal(255, db.Model.FindEntityType(typeof(User))!.FindProperty(nameof(User.Email))!.GetMaxLength());
     }
 

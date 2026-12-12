@@ -23,6 +23,9 @@ const context=(owner,id,status=200)=>api(`/notifications/${id}/context`,{token:o
 const mark=(owner,id,status=200)=>api(`/notifications/${id}/read`,{token:owner.token,method:'PUT',status});
 const visit=(owner,through)=>api('/notifications/visit',{token:owner.token,method:'POST',body:{through}});
 const profile=owner=>api('/me',{token:owner.token});
+const conversation=async(owner,id)=>(await api('/matches',{token:owner.token})).find(item=>item.id===id);
+const readMessages=(owner,id,messageIds,status=200)=>api(`/matches/${id}/messages/read`,{token:owner?.token,method:'POST',body:{messageIds},status});
+function conversationSummary(rows){return rows.map(row=>({id:row.id,unread:row.unread,messages:row.messages.map(message=>({id:message.id,senderId:message.senderId,text:message.text,createdAt:message.createdAt,readAt:message.readAt}))})).sort((a,b)=>a.id.localeCompare(b.id));}
 const decide=(owner,property,search,liked=true)=>api('/decisions',{token:owner.token,method:'POST',body:{propertyId:property.id,searchRequestId:search.id,liked}});
 const hasTarget=(item,kind,id)=>item.target?.entityKind===kind&&item.target?.entityId===id;
 async function onlyNotice(owner,kind,predicate=()=>true){const rows=(await page(owner)).items.filter(item=>item.kind===kind&&predicate(item));assert.equal(rows.length,1,`Expected exactly one ${kind} event`);return rows[0];}
@@ -31,7 +34,7 @@ function noContact(value,f){
  const inspect=node=>{if(!node||typeof node!=='object')return;for(const [key,child]of Object.entries(node)){if(key==='addressDetails')assert.equal(child,null,'An unmatched property may expose only a null private-address placeholder');else assert.doesNotMatch(key,/^(?:geocodingPlaceId|latitude|longitude|position|coordinates|password(?:Hash)?)$/i,'Unmatched notification/context leaked a private field');inspect(child);}};inspect(value);
 }
 function sourceSummary(items){return items.map(item=>({kind:item.kind,amount:item.amount,target:item.target??null,text:item.text,readAt:item.readAt??null})).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));}
-async function checkpoint(f){f.snapshots={};for(const owner of f.owners){const notices=await page(owner);const me=await profile(owner);assert.equal(me.unreadNotificationCount,notices.unreadCount);assert.equal(me.newNotificationCount,notices.newCount);assert.equal(me.notificationLastVisitAt,notices.visitedAt);assert.ok(Number.isFinite(Date.parse(notices.visitThrough)));f.snapshots[owner.id]={credits:me.credits,total:notices.total,unreadCount:notices.unreadCount,newCount:notices.newCount,visitedAt:notices.visitedAt,items:sourceSummary(notices.items)};}await save(f);}
+async function checkpoint(f){f.snapshots={};for(const owner of f.owners){const notices=await page(owner);const me=await profile(owner);assert.equal(me.unreadNotificationCount,notices.unreadCount);assert.equal(me.newNotificationCount,notices.newCount);assert.equal(me.notificationLastVisitAt,notices.visitedAt);assert.ok(Number.isFinite(Date.parse(notices.visitThrough)));f.snapshots[owner.id]={credits:me.credits,total:notices.total,unreadCount:notices.unreadCount,newCount:notices.newCount,visitedAt:notices.visitedAt,items:sourceSummary(notices.items),conversations:conversationSummary(await api('/matches',{token:owner.token}))};}await save(f);}
 
 if(mode==='--verify'||mode==='--verify-upgrade'){
  const f=JSON.parse(await readFile(fixturePath,'utf8'));
@@ -42,6 +45,7 @@ if(mode==='--verify'||mode==='--verify-upgrade'){
   assert.equal(me.newNotificationCount,notices.newCount);
   assert.equal(me.notificationLastVisitAt,notices.visitedAt);
   assert.equal(notices.total,before.total,'Notification catch-up cannot duplicate source events');
+  assert.deepEqual(conversationSummary(await api('/matches',{token:owner.token})),before.conversations,'Message first-read receipts and unread counts must survive notification upgrade and restart independently');
   // Legacy refunds retain their exact first-read timestamp even when generic activities are backfilled.
   if(owner.id===f.sender.id){const legacy=notices.items.find(item=>item.id===f.legacyRefund.id);assert.ok(legacy);assert.equal(legacy.kind,'like_refund');assert.equal(legacy.readAt,f.legacyRefund.readAt);assert.equal(legacy.decisionId,f.legacyRefund.decisionId);}
   if(mode==='--verify'){
@@ -114,7 +118,36 @@ assert.ok(hasTarget(matchesR,'search',searchB.id));assert.ok(hasTarget(matchesS,
 await api(`/matches/${matchId}/messages`,{token:outsider.token,method:'POST',body:{text:'Unauthorized message'},status:404});
 const sent=await api(`/matches/${matchId}/messages`,{token:sender.token,method:'POST',body:{text:'Érdeklődés a másik saját profilhoz.'},status:201});
 const message=await onlyNotice(recipient,'message_received',item=>item.target?.matchId===matchId);assert.ok(hasTarget(message,'search',searchB.id));assert.equal((await page(sender)).items.filter(item=>item.kind==='message_received').length,0);
+await readMessages(null,matchId,[sent.id],401);await readMessages(outsider,matchId,[sent.id],404);await readMessages(recipient,randomUUID(),[sent.id],404);
+let chat=await conversation(recipient,matchId);assert.equal(chat.unread,1);assert.equal(chat.messages[0].readAt,null,'Loading a conversation never acknowledges its messages');
+assert.equal((await conversation(sender,matchId)).unread,0,'Own sent messages never count as unread');
+await api(`/matches/${matchId}/messages/read`,{token:recipient.token,method:'POST',body:{},status:400});
+await readMessages(recipient,matchId,null,400);await readMessages(recipient,matchId,['00000000-0000-0000-0000-000000000000'],400);await readMessages(recipient,matchId,Array(501).fill(sent.id),400);
+await mark(recipient,message.id);assert.equal((await conversation(recipient,matchId)).unread,1,'Reading an activity notification must leave the corresponding message unread');
+const shownIds=chat.messages.filter(item=>item.senderId!==recipient.id).map(item=>item.id);
+const later=await api(`/matches/${matchId}/messages`,{token:sender.token,method:'POST',body:{text:'A megjelenítés után érkezett üzenet.'},status:201});
+const noticeBeforeRead=sourceSummary((await page(recipient)).items);
+assert.equal((await readMessages(recipient,matchId,[...shownIds,sent.id,randomUUID()])).unread,1,'A message arriving after the displayed snapshot must stay unread');
+assert.deepEqual(sourceSummary((await page(recipient)).items),noticeBeforeRead,'Reading messages must preserve all activity notification receipts');
+chat=await conversation(recipient,matchId);const firstMessageReadAt=chat.messages.find(item=>item.id===sent.id).readAt;assert.ok(firstMessageReadAt);assert.equal(chat.messages.find(item=>item.id===later.id).readAt,null);
+const concurrentReads=Array.from({length:8},()=>readMessages(recipient,matchId,shownIds));
+const [concurrentMessage]=await Promise.all([api(`/matches/${matchId}/messages`,{token:sender.token,method:'POST',body:{text:'Párhuzamos nyugtázás közben érkezett üzenet.'},status:201}),...concurrentReads]);
+chat=await conversation(recipient,matchId);assert.equal(chat.unread,2);assert.equal(chat.messages.find(item=>item.id===sent.id).readAt,firstMessageReadAt,'Repeated concurrent acknowledgements preserve the first read timestamp');assert.equal(chat.messages.find(item=>item.id===concurrentMessage.id).readAt,null);
+const reply=await api(`/matches/${matchId}/messages`,{token:recipient.token,method:'POST',body:{text:'Válasz az egyeztetésre.'},status:201});
+assert.equal((await readMessages(recipient,matchId,[reply.id])).unread,2);assert.equal((await conversation(recipient,matchId)).messages.find(item=>item.id===reply.id).readAt,null,'A sender cannot acknowledge their own message for the recipient');
+assert.equal((await readMessages(sender,matchId,[sent.id])).unread,1);assert.equal((await conversation(recipient,matchId)).messages.find(item=>item.id===sent.id).readAt,firstMessageReadAt);
+assert.equal((await readMessages(sender,matchId,[reply.id])).unread,0);
 await active(recipient,'search',searchA.id);resolved=await context(recipient,message.id);assert.equal(resolved.available,true);assert.equal(resolved.target.matchId,matchId);assert.equal(resolved.target.page,'messages');
+assert.deepEqual(await api('/matches?activeOnly=true',{token:recipient.token}),[],'Active-profile cards exclude unread historical conversations');
+await api(`/searches/${searchB.id}`,{token:recipient.token,method:'DELETE',status:204});
+assert.equal((await readMessages(recipient,matchId,[])).unread,2,'Archived owned profiles retain account-wide conversation access');
+await decide(sender,p1,searchA);const otherMutual=await decide(recipient,p1,searchA);assert.ok(otherMutual.matchId);
+const otherMessage=await api(`/matches/${otherMutual.matchId}/messages`,{token:sender.token,method:'POST',body:{text:'Másik kereséshez tartozó beszélgetés.'},status:201});
+assert.equal((await readMessages(recipient,matchId,[otherMessage.id])).unread,2);
+assert.equal((await conversation(recipient,otherMutual.matchId)).messages.find(item=>item.id===otherMessage.id).readAt,null,'A displayed ID from another conversation cannot acknowledge that message');
+assert.equal((await readMessages(recipient,otherMutual.matchId,[later.id])).unread,1);
+assert.equal((await conversation(recipient,matchId)).messages.find(item=>item.id===later.id).readAt,null,'Cross-conversation IDs must leave the original unread receipt untouched');
+assert.deepEqual((await api('/matches?activeOnly=true',{token:recipient.token})).map(item=>item.id),[otherMutual.matchId]);
 await active(sender,'property',p2.id);await decide(sender,p2,searchC);const deletedNotice=await onlyNotice(recipient,'incoming_like',item=>hasTarget(item,'search',searchC.id));
 await api(`/searches/${searchC.id}`,{token:recipient.token,method:'DELETE',status:204});assert.ok(!(await api('/me/entities',{token:recipient.token})).searchRequests.some(item=>item.id===searchC.id));
 resolved=await context(recipient,deletedNotice.id);assert.equal(resolved.available,false);assert.equal(resolved.canActivate,false);assert.equal(resolved.item??null,null);await mark(recipient,deletedNotice.id);

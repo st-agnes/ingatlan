@@ -67,10 +67,10 @@ function readCancelled() {
   return error;
 }
 function requireCurrentRead(signal) { if (signal?.aborted) throw readCancelled(); }
-async function request(baseUrl, token, path, method = 'GET', body, {signal} = {}) {
-  // A view may cancel its reads. Never attach its lifetime to a write: the
-  // server may already have accepted that operation when navigation changes.
-  const readSignal = method === 'GET' ? signal : null;
+async function request(baseUrl, token, path, method = 'GET', body, {signal,cancelAcknowledgement=false} = {}) {
+  // Ordinary writes survive navigation. A displayed-message acknowledgement
+  // may be cancelled with its view; it is never automatically retried.
+  const readSignal = method === 'GET' || cancelAcknowledgement ? signal : null;
   requireCurrentRead(readSignal);
   const controller = new AbortController();
   const cancelRead = () => controller.abort();
@@ -591,7 +591,11 @@ export class ApiModel {
   }
   async matches({signal,activeOnly=false}={}) { return rows(await this.call('/matches'+(activeOnly?'?activeOnly=true':''),'GET',undefined,{signal})).map(value=>matchFromApi(value,this.userId)); }
   async sendMessage(matchId, text) { return messageFromApi(await this.call(`/matches/${encodeURIComponent(matchId)}/messages`, 'POST', { text: String(text).trim() })); }
-  async markRead() { return true; }
+  async markRead(matchId,messageIds,{signal}={}) {
+    if(!Array.isArray(messageIds)||messageIds.length>500||messageIds.some(id=>typeof id!=='string'||!id.trim()))throw new Error('Legfeljebb 500 megjelenített üzenetet jelölhetsz olvasottnak.');
+    const result=await this.call(`/matches/${encodeURIComponent(matchId)}/messages/read`,'POST',{messageIds:[...new Set(messageIds)]},{signal,cancelAcknowledgement:true});
+    return {matchId:String(result.matchId),unread:Math.max(0,Number(result.unread)||0)};
+  }
   async reset() { throw new Error('A valódi API-adatok a demó visszaállításával nem törölhetők. A demóhoz bontsd az API-kapcsolatot.'); }
 }
 

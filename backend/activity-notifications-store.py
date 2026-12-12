@@ -35,6 +35,7 @@ owners = [guid(owner['id']) for owner in fixture['owners']]
 owner_sql = ','.join("'" + owner + "'" for owner in owners)
 version = '20261119-account-activity-notifications'
 visits_version = '20261127-notification-menu-visits'
+messages_version = '20261212-conversation-message-read-state'
 
 if mode == '--prepare-feedback':
     p2, search = guid(fixture['p2']['id']), guid(fixture['searchC']['id'])
@@ -76,10 +77,26 @@ for name, expected in [
     assert query(f"SELECT NON_UNIQUE,GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='UserNotifications' AND INDEX_NAME='{name}' GROUP BY NON_UNIQUE") == [expected]
 assert query(f"SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='{version}'") == ['1']
 assert query(f"SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='{visits_version}'") == ['1']
+assert query(f"SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='{messages_version}'") == ['1']
+assert query("SELECT COLUMN_TYPE,IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Messages' AND COLUMN_NAME='ReadAt'") == ['datetime(6)\tYES']
+assert query("SELECT NON_UNIQUE,GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Messages' AND INDEX_NAME='IX_Messages_MatchId_ReadAt_SenderId' GROUP BY NON_UNIQUE") == ['1\tMatchId,ReadAt,SenderId']
 assert query("SELECT COLUMN_TYPE,IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Users' AND COLUMN_NAME='NotificationLastVisitAt'") == ['datetime(6)\tYES']
 for owner in owners:
     rows = query(f"SELECT COUNT(*) FROM UserNotifications n JOIN Users u ON u.Id=n.UserId WHERE u.Id='{owner}' AND (u.NotificationLastVisitAt IS NULL OR n.CreatedAt>u.NotificationLastVisitAt)")
     assert rows == [str(fixture['snapshots'][owner]['newCount'])], 'The menu badge must reflect the persisted visit boundary, independently of ReadAt.'
+    for chat in fixture['snapshots'][owner]['conversations']:
+        match = guid(chat['id'])
+        assert query(f"SELECT COUNT(*) FROM Messages WHERE MatchId='{match}' AND SenderId<>'{owner}' AND ReadAt IS NULL") == [str(chat['unread'])], 'Conversation unread counts must come from persisted recipient read state.'
+        for message in chat['messages']:
+            message_id = guid(message['id'])
+            rows = query(f"SELECT SenderId,IFNULL(DATE_FORMAT(ReadAt,'%Y-%m-%dT%H:%i:%s.%f'),'NULL') FROM Messages WHERE Id='{message_id}' AND MatchId='{match}'")
+            assert len(rows) == 1
+            sender_id, read_at = rows[0].split('\t')
+            assert sender_id == guid(message['senderId'])
+            if message['readAt'] is None:
+                assert read_at == 'NULL', 'A notification upgrade or restart must not acknowledge unread messages.'
+            else:
+                assert read_at.rstrip('0').rstrip('.') == message['readAt'].rstrip('Z').rstrip('0').rstrip('.'), 'Message first-read receipts must survive unchanged.'
 if 'persistedVisit' in fixture:
     receipt = fixture['persistedVisit']
     rows = query(f"SELECT DATE_FORMAT(NotificationLastVisitAt,'%Y-%m-%dT%H:%i:%s.%f') FROM Users WHERE Id='{guid(receipt['ownerId'])}'")

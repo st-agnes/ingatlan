@@ -96,7 +96,7 @@ class Document {
  querySelector(selector){if(selector==='.modal')return this.currentModal;if(selector.startsWith('.modal '))return this.currentModal?.querySelectorAll(selector)[0]||null;if(selector.startsWith('#'))return this.getElementById(selector.slice(1).split(' ')[0]);return null;}
  selectWithin(root,selector){
   const selectors=selector.split(',').map(value=>value.trim().replace(/^\.modal\s+/,'')),markup=root.isModal?this.elements.get('modal-root').innerHTML:this.html,selected=[];
-  for(const match of markup.matchAll(/<([a-z][\w-]*)\b[^>]*\bid="([^"]+)"[^>]*>/gi)){
+  for(const match of markup.matchAll(/<([a-z][\w-]*)\b[^>]*\sid="([^"]+)"[^>]*>/gi)){
    const element=this.getElementById(match[2]);if(!element||!root.isModal&&!root.contains(element))continue;
    if(selectors.some(value=>{const tag=value.match(/^[a-z]+/)?.[0];if(tag&&tag!==match[1].toLowerCase())return false;if(value.includes(':not(.modal-close)')&&element.classList.contains('modal-close'))return false;const negative=[...value.matchAll(/:not\(([^)]+)\)/g)].map(match=>match[1]);const positive=value.replace(/:not\([^)]+\)/g,'');const leaf=positive.trim().split(/[ >]+/).at(-1);for(const [,name]of leaf.matchAll(/\.([\w-]+)/g))if(!element.classList.contains(name))return false;const attributesMatch=fragment=>[...fragment.matchAll(/\[([\w-]+)(?:="([^"]*)")?\]/g)].every(([,name,expected])=>{const actual=element.getAttribute(name);return actual!==null&&(expected===undefined||actual===expected);});if(!attributesMatch(positive))return false;for(const fragment of negative){if(fragment.startsWith('.')&&element.classList.contains(fragment.slice(1)))return false;if(fragment.startsWith('[')&&attributesMatch(fragment))return false;}return true;}))selected.push(element);
   }
@@ -159,6 +159,7 @@ async function setup(options={}){
  const apiModel=Object.assign({...demoModel},{mode:'api'},options.apiOverrides||{});
  if(options.apiOverrides?.feed&&!options.apiOverrides?.recommendations)apiModel.recommendations=async request=>{const items=await apiModel.feed(request);return {items,stage:items.length?'exact':'empty'};};
  let selected=options.hosted?(options.authenticated?apiModel:null):demoModel;
+ const animationFrames=new Map();let animationFrameSerial=0;
  const timers=[],connected=[],disconnected=[],landingCalls=[],windowEvents={},windowListeners=new Map(),regionStorage=options.regionStorage instanceof Map?options.regionStorage:new Map(Object.entries(options.regionStorage||{})),maps=[];
  let currentHash=options.hash??(options.pathname&&options.pathname!=='/'?'':options.hosted&&!options.authenticated?'#login':'');
  let currentPath=options.pathname||'/',currentSearch=options.search||'';
@@ -167,6 +168,7 @@ async function setup(options={}){
  const assignRoute=parts=>{currentHash=parts.hash;currentPath=parts.pathname;currentSearch=parts.search;};
  const history={get state(){return historyEntries[historyIndex].state;},pushState(state,_title,url){Object.assign(historyEntries[historyIndex],{hash:currentHash,pathname:currentPath,search:currentSearch});const next=routeParts(url);assignRoute(next);historyEntries.splice(++historyIndex);historyEntries.push({...next,state});},replaceState(state,_title,url){const next=routeParts(url);assignRoute(next);historyEntries[historyIndex]={...next,state};},back(){if(historyIndex===0)return;assignRoute(historyEntries[--historyIndex]);Promise.resolve().then(()=>windowEvents.popstate?.({type:'popstate'}));}};
  const ctx=vm.createContext({
+  ...(options.captureAnimationFrames?{requestAnimationFrame:callback=>{animationFrames.set(++animationFrameSerial,callback);return animationFrameSerial;},cancelAnimationFrame:id=>animationFrames.delete(id)}:{}),
   document,console,Intl,Date:options.Date||Date,Promise,URL,URLSearchParams,AbortController,Event:class{constructor(type,{bubbles=false}={}){this.type=type;this.bubbles=bubbles;this.defaultPrevented=false;}preventDefault(){this.defaultPrevented=true;}stopPropagation(){this.propagationStopped=true;}},IntersectionObserver:options.IntersectionObserver,ResizeObserver:options.ResizeObserver,visualViewport:options.visualViewport,innerWidth:options.innerWidth,innerHeight:options.innerHeight,setTimeout:(callback,delay)=>{if(options.captureTimers)timers.push({callback,delay});return timers.length;},clearTimeout:()=>{},
   history,location:{get pathname(){return currentPath;},get hash(){return currentHash;},set hash(value){const next=value?(value.startsWith('#')?value:'#'+value):'';if(next===currentHash)return;currentHash=next;historyEntries.splice(++historyIndex);historyEntries.push({hash:currentHash,pathname:currentPath,search:currentSearch,state:null});if(options.dispatchHashChanges)Promise.resolve().then(()=>windowEvents.hashchange?.());},get search(){return currentSearch;},origin:'https://test.example'},window:{history,scrollTo:()=>{},matchMedia:()=>({matches:!!options.mobile}),dispatchEvent:event=>windowEvents[event.type]?.(event),addEventListener:(type,handler)=>{const listeners=windowListeners.get(type)||[];listeners.push(handler);windowListeners.set(type,listeners);windowEvents[type]=event=>{const pending=[...(windowListeners.get(type)||[])].map(callback=>callback(event)).filter(value=>value?.then);return pending.length?Promise.all(pending):undefined;};},removeEventListener:(type,handler)=>{windowListeners.set(type,(windowListeners.get(type)||[]).filter(listener=>listener!==handler));}},
   OTTHONRA_CONFIG:options.hosted?{mode:'api',environment:options.environment||'test'}:{mode:'demo',environment:'local'},
@@ -191,7 +193,7 @@ async function setup(options={}){
  options.onDocument?.(document,windowEvents);
  await vm.runInContext(`(async()=>{${body}\nglobalThis.ui={render,changePage,startOnboarding,openEditor,openDetails,openModal,closeModal,openActivation,matchingTags,openFeedbackPackages,openFeedbackPurchase,openFeedbackPrompt,propertyInsightsPage,getFeedbackPrompt:()=>feedbackPrompt,getModelState:()=>state};})()`,ctx);
  const click=async(dataset)=>{const target={dataset,closest:()=>target};await document.handlers.click({target,preventDefault(){}})};
- return{model:options.hosted?apiModel:demoModel,document,ctx,click,ui:ctx.ui,connected,disconnected,getSelectedModel:()=>selected,landingCalls,regionStorage,windowEvents,windowListenerCount:type=>(windowListeners.get(type)||[]).length,timers,maps,runNextTimer:()=>timers.shift()?.callback(),runTimers:()=>{for(const timer of timers.splice(0))timer.callback();}};
+ return{model:options.hosted?apiModel:demoModel,document,ctx,click,ui:ctx.ui,connected,disconnected,getSelectedModel:()=>selected,landingCalls,regionStorage,windowEvents,windowListenerCount:type=>(windowListeners.get(type)||[]).length,timers,maps,runAnimationFrame:()=>{const pending=[...animationFrames.values()];animationFrames.clear();for(const callback of pending)callback();},runNextTimer:()=>timers.shift()?.callback(),runTimers:()=>{for(const timer of timers.splice(0))timer.callback();}};
 }
 const settle=async()=>{for(let i=0;i<16;i++)await Promise.resolve();};
 
@@ -400,12 +402,19 @@ test('matched conversations show only the active profile and link only the count
  for(const row of rows){const kind=row.property.ownerId===userId?'search':'property',entity=row[kind];assert.ok(html.includes(publicListingHelpers.listingHref(kind,entity.publicListingKey)));assert.ok(html.includes(entity.title));}
  assert.doesNotMatch(html,/data-profile-side="own"|Saját keresésed|Saját ingatlanod|Másik fél keresése|Másik fél ingatlana/);assert.match(html,/data-profile-side="counterpart"/);
  assert.match(html,/conversation-listing-card/);assert.match(html,/conversation-listing-cover/);assert.match(html,/conversation-listing-location/);assert.match(html,/conversation-listing-facts/);
- assert.match(html,/class="chat" aria-label="Aktuális beszélgetés"/);assert.match(html,/id="chat-messages" role="log"/);
+ assert.match(html,/class="chat" aria-label="Aktuális beszélgetés"/);assert.match(html,/id="chat-messages"[^>]*role="log"/);
  await t.click({page:'matches'});html=t.document.getElementById('app').innerHTML;
  const active=t.model.getState().active;
  for(const row of rows){const kind=row.property.ownerId===userId?'search':'property',entity=row[kind];assert.equal(html.includes(`class="matched-listing-link" href="${publicListingHelpers.listingHref(kind,entity.publicListingKey)}"`),row[active.kind].id===active.id);assert.ok(html.includes(row.partner.name),'The authorized full contact name remains visible in the matched card');}
  const cards=[...html.matchAll(/<article\b[^>]*class="[^"]*\bconnection-card\b[^"]*\bmatched-listing-card\b[^>]*>([\s\S]*?)<\/article>/g)];assert.equal(cards.length,rows.length);
- for(const [index,card]of cards.entries()){assert.match(card[1],/connection-card-top[\s\S]*?owner-info[\s\S]*?incoming-match-score[\s\S]*?<h3/,'A matched card uses the same owner-and-score header as an incoming card');assert.match(card[1],/entity-card-content[\s\S]*?m²[\s\S]*?szoba/);assert.match(card[1],/Az érdeklődés kölcsönös!/);assert.match(card[1],/class="btn btn-orange" data-action="contact"/);assert.ok(card[1].includes(`data-id="${rows[index].id}"`));assert.doesNotMatch(card[1],/incoming-like|incoming-pass|report-account|mailto:|href="tel:/);assert.ok(card[1].includes('aria-label="'+rows[index].score+'% · '+(rows[index].isExact===false?'Részleges egyezés':'egyezés')+'"'),'Mutual cards use the evaluated score, never a fabricated percentage');}
+ for(const [index,card]of cards.entries()){
+  const row=rows[index],kind=row.property.ownerId===userId?'search':'property',entity=row[kind];
+  assert.match(card[1],/connection-card-top[\s\S]*?owner-info[\s\S]*?incoming-match-score/,'A matched card uses the same owner-and-score header as an incoming card');assert.match(card[1],/entity-card-content[\s\S]*?m²[\s\S]*?szoba/);
+  assert.match(card[1],/class="connection-quick-actions"/);assert.ok(card[1].includes(`data-action="open-chat" data-id="${row.id}"`));assert.match(card[1],/>Üzenetek<\/span>/);assert.match(card[1],/>Hívás<\/span>/);assert.match(card[1],/>Email<\/span>/);
+  assert.ok(card[1].includes(`href="tel:${phoneNumberHelpers.normalizeHungarianPhone(row.partner.phone)}"`));assert.ok(card[1].includes(`href="mailto:${row.partner.email}"`));assert.equal(/connection-unread-badge/.test(card[1]),row.unread>0);
+  assert.doesNotMatch(card[1],/incoming-like|incoming-pass|report-account|decision-dock|mutual-contact-panel|data-action="contact"/);
+  assert.ok(card[1].includes(`data-action="connection-score" data-kind="${kind}" data-id="${entity.id}" data-match-id="${row.id}"`));assert.ok(card[1].includes('aria-label="'+row.score+'% · '+(row.isExact===false?'Részleges egyezés':'egyezés')+'"'),'Mutual cards use the evaluated score, never a fabricated percentage');
+ }
  await t.click({action:'matched-details',id:rows[0].id});await settle();assert.ok(t.ctx.location.pathname.startsWith('/ingatlan/'));assert.match(t.document.getElementById('app').innerHTML,/public-listing-mutual-dock/);await t.click({action:'public-listing-back'});await settle();assert.equal(t.ctx.location.hash,'#matches');
  t.model.activate('search','own-s2');await t.click({page:'matches'});html=t.document.getElementById('app').innerHTML;
  assert.doesNotMatch(html,/class="match-card /);assert.match(html,/Még nincs párosításod ezzel a profillal/);
@@ -415,6 +424,26 @@ test('matched conversations show only the active profile and link only the count
  await t.click({action:'open-chat',id:rows[0].id});assert.equal(t.model.getState().active.id,'own-s2','A stale inbox control cannot reactivate a different owned profile');assert.equal(t.document.getElementById('chat-form'),null);
  t.model.activate('search','own-s1');await t.ui.render();html=t.document.getElementById('app').innerHTML;
  for(const row of rows)assert.ok(html.includes(`data-id="${row.id}"`),'Switching back restores the original profile history without deleting messages');
+});
+
+test('matched quick actions sanitize authorized contact URIs and keep zero or unknown scores honest',async()=>{
+ const local=createModel({getItem:()=>null,setItem(){} }),base=local.matches({activeOnly:true})[0],cases=[
+  {...base,id:'safe-contact',score:0,compatibilityScore:0,unread:7,partner:{...base.partner,phone:'06 (30) 123-4567',email:'partner+otthon@example.hu'}},
+  {...base,id:'missing-contact',score:null,compatibilityScore:null,unread:0,partner:{name:'Nincs elérhetőség'}},
+  {...base,id:'injected-contact',score:45,unread:-1,partner:{...base.partner,phone:'+36301234567?body=secret',email:'partner@example.hu?bcc=other@example.hu'}},
+  {...base,id:'encoded-contact',score:62,unread:0,partner:{...base.partner,phone:'+36301234567\r\n',email:'partner%0d%0abcc@example.hu'}}
+ ];
+ const t=await setup({hosted:true,authenticated:true,hash:'#matches',apiOverrides:{getState:()=>local.getState(),matches:()=>cases}}),html=t.document.getElementById('app').innerHTML,cards=[...html.matchAll(/<article\b[^>]*class="[^"]*\bmatched-listing-card\b[^>]*>([\s\S]*?)<\/article>/g)].map(match=>match[1]);
+ assert.equal(cards.length,cases.length);assert.match(cards[0],/href="tel:\+36301234567"/);assert.match(cards[0],/href="mailto:partner%2Botthon@example.hu"/);assert.match(cards[0],/connection-unread-badge" aria-label="7 olvasatlan üzenet">7<\/span>/);assert.match(cards[0],/aria-label="0% · /);
+ assert.doesNotMatch(cards[1],/incoming-match-score|connection-unread-badge|href="(?:tel:|mailto:)/);assert.equal((cards[1].match(/class="connection-quick-action is-unavailable"/g)||[]).length,2);
+ assert.doesNotMatch(cards[2],/href="(?:tel:|mailto:)|connection-unread-badge/);assert.equal((cards[2].match(/aria-disabled="true"/g)||[]).length,2);assert.doesNotMatch(cards[3],/href="mailto:/);
+ const anchor={dataset:{action:'connection-contact'},closest(){return this;}},event={target:anchor,defaultPrevented:false,preventDefault(){this.defaultPrevented=true;}};await t.document.handlers.click(event);assert.equal(event.defaultPrevented,false,'A direct contact anchor keeps its native URI action');assert.equal(t.ctx.location.hash,'#matches');assert.equal(t.document.getElementById('modal-root').innerHTML,'');
+});
+
+test('matched card messages select the exact conversation and show only its remaining unread badges',async()=>{
+ const t=await setup();await t.click({page:'matches'});const rows=t.model.matches({activeOnly:true}),selected=rows.at(-1),before=t.model.getState();
+ await t.click({action:'open-chat',id:selected.id});assert.equal(t.ctx.location.hash,'#messages');assert.match(t.document.getElementById('app').innerHTML,new RegExp(`class="conversation active"[^>]*data-id="${selected.id}"`));assert.deepEqual(t.model.getState().active,before.active);assert.equal(t.model.getState().credits,before.credits);
+ await t.click({page:'matches'});const html=t.document.getElementById('app').innerHTML,card=[...html.matchAll(/<article\b[^>]*class="[^"]*\bmatched-listing-card\b[^>]*data-id="([^"]+)"[^>]*>([\s\S]*?)<\/article>/g)].find(match=>match[1]===selected.id);assert.ok(card);assert.doesNotMatch(card[2],/connection-unread-badge/);
 });
 
 test('a late conversation read cannot restore a previous active profile inbox',async()=>{
@@ -1048,8 +1077,79 @@ test('incoming requests adapt their heading and show relevance, area and rooms w
  const cards=[...html.matchAll(/<article\b[^>]*class="[^"]*\bincoming-card\b[^>]*>([\s\S]*?)<\/article>/g)];assert.equal(cards.length,received.length);for(const card of cards){assert.match(card[1],/connection-card-top[\s\S]*?owner-info[\s\S]*?incoming-match-score[\s\S]*?<h3/);assert.doesNotMatch(card[1],/data-action="report-account"/,'Reporting belongs to the full listing rather than pending request cards');assert.match(card[1],/data-action="incoming-like"/);assert.match(card[1],/data-action="incoming-pass"/);}
  await t.click({action:'activate-one',kind:'property',id:'own-p1'});html=t.document.getElementById('app').innerHTML;
  assert.match(html,/<h1>Akiknek tetszik az ingatlanod<\/h1>/);assert.match(html,/55–95 m²/);assert.match(html,/2–3,5 szoba/);assert.match(html,/incoming-match-score/);assert.doesNotMatch(html,/class="specialization"|%-ban fókuszált keresés|Az aktív ingatlanod vagy keresésed iránt érdeklődők egy helyen\./);
+ const searchCards=[...html.matchAll(/<article\b[^>]*class="[^"]*\bconnection-card\b[^>]*>([\s\S]*?)<\/article>/g)];for(const card of searchCards){assert.match(card[1],/entity-search-cover"><h3 class="connection-search-title"><a class="listing-title-link incoming-title-link connection-search-title-link"[^>]*href="\/kereses\//);assert.doesNotMatch(card[1],/KERESÉS|entity-card-content[\s\S]*?<h3|connection-quick-actions|href="(?:tel:|mailto:)/);assert.match(card[1],/<button type="button" class="tag incoming-match-score[^>]*data-action="connection-score" data-kind="search"/);}
  await t.click({page:'properties'});const insights=t.document.getElementById('app').innerHTML.match(/<button[^>]*property-insights-button[\s\S]*?<\/button>/)?.[0];assert.ok(insights);const navInsights=t.document.getElementById('app').innerHTML.match(/<button[^>]*data-page="insights"[^>]*>[\s\S]*?<\/button>/)?.[0];assert.ok(navInsights);assert.equal(insights.match(/<svg[\s\S]*?<\/svg>/)?.[0],navInsights.match(/<svg[\s\S]*?<\/svg>/)?.[0],'Owned property statistics uses the same chart icon as its menu');
 });
+
+test('matched search titles remain linked in their cover without duplicating the title in the card body',async()=>{
+ const raw=incomingFixture();raw.searches.find(item=>item.id==='s1').title='Keresés <biztonságosan> & társ';const t=await setup({initialRaw:raw});await t.click({action:'activate-one',kind:'property',id:'own-p1'});await t.click({page:'incoming'});await t.click({action:'incoming-like',kind:'search',id:'s1'});await t.click({action:'close'});await t.click({page:'matches'});
+ const html=t.document.getElementById('app').innerHTML,card=html.match(/<article\b[^>]*class="[^"]*\bmatched-listing-card\b[^>]*>([\s\S]*?)<\/article>/)?.[1];assert.ok(card);assert.match(card,/entity-search-cover"><h3 class="connection-search-title matched-listing-title"><a class="matched-listing-link connection-search-title-link"[^>]*href="\/kereses\//);assert.match(card,/Keresés &lt;biztonságosan&gt; &amp; társ<svg/);assert.doesNotMatch(card,/KERESÉS|entity-card-content[\s\S]*?<h3|entity-card-content[\s\S]*?Keresés &lt;/);assert.match(card,/connection-quick-actions/);assert.match(card,/data-action="connection-score" data-kind="search" data-id="s1" data-match-id=/);
+});
+test('connection score popups reuse incoming criteria for property and search cards without a read or a decision',async()=>{
+ const raw=incomingFixture();raw.properties.find(item=>item.id==='p1').area=100000;raw.properties.find(item=>item.id==='p2').price=200;raw.properties.find(item=>item.id==='p2').title='Otthon <kerttel> & nyugalommal';Object.assign(raw.searches.find(item=>item.id==='s1'),{maxPrice:987,publicMaxPrice:55,minArea:300});
+ const t=await setup({initialRaw:raw});await t.click({page:'incoming'});let reads=0;t.model.getListingContext=()=>{reads++;throw new Error('Incoming already carries its evaluated criteria');};
+ for(const activeKind of ['search','property']){
+  if(activeKind==='property')await t.click({action:'activate-one',kind:'property',id:'own-p1'});
+  const rows=t.model.incomingLikes().items;assert.ok(rows.length);
+  for(const item of rows){
+   const before=t.model.getState(),app=t.document.getElementById('app').innerHTML,route=t.ctx.location.hash;
+   await t.click({action:'connection-score',kind:item.kind,id:item.id});const html=t.document.getElementById('modal-root').innerHTML;
+   assert.match(html,/connection-score-title/);assert.equal(t.document.querySelector('.modal').getAttribute('aria-labelledby'),'connection-score-title');assert.equal(t.document.activeElement.id,'connection-score-title');
+   assert.ok(html.includes(t.ui.matchingTags(item)),'The popup shares discovery comparison wording and perspective');assert.ok(html.includes(item.score+'% egyezés'));
+   assert.match(html,/Teljesülő feltételek/);if(item.isExact===false)assert.match(html,/Az elképzeléseidtől eltérő paraméterek/);
+   assert.doesNotMatch(html,/data-action="(?:incoming-like|incoming-pass|open-chat|contact)"|mailto:|href="tel:|987/);
+   if(item.id==='p2'){assert.match(html,/Otthon &lt;kerttel&gt; &amp; nyugalommal/);assert.doesNotMatch(html,/Otthon <kerttel>/);}
+   assert.equal(t.ctx.location.hash,route);assert.equal(t.document.getElementById('app').innerHTML,app);assert.deepEqual(t.model.getState(),before);
+   await t.document.handlers.keydown({key:'Escape',target:{closest:()=>null},preventDefault(){this.defaultPrevented=true;}});assert.equal(t.document.getElementById('modal-root').innerHTML,'');
+  }
+ }
+ assert.equal(reads,0);
+});
+test('matched score popups load canonical criteria on demand for each perspective and preserve unread and credit state',async()=>{
+ for(const seller of [false,true]){
+  const t=await setup({initialRaw:seller?incomingFixture():undefined});
+  if(seller){await t.click({action:'activate-one',kind:'property',id:'own-p1'});await t.click({page:'incoming'});await t.click({action:'incoming-like',kind:'search',id:'s1'});await t.click({action:'close'});}
+  await t.click({page:'matches'});const row=t.model.matches({activeOnly:true})[0],kind=seller?'search':'property',item=row[kind],before=t.model.getState(),route=t.ctx.location.hash,app=t.document.getElementById('app').innerHTML,original=t.model.getListingContext,calls=[];
+  t.model.getListingContext=async(requestedKind,key,options)=>{calls.push({kind:requestedKind,key,signal:options.signal});return original(requestedKind,key,options);};
+  assert.equal(calls.length,0);await t.click({action:'connection-score',kind,id:item.id,matchId:row.id});const html=t.document.getElementById('modal-root').innerHTML,context=original(kind,item.publicListingKey);
+  assert.equal(calls.length,1);assert.equal(calls[0].kind,kind);assert.equal(calls[0].key,item.publicListingKey);assert.equal(calls[0].signal.aborted,false);
+  assert.ok(html.includes(t.ui.matchingTags(context.item)));assert.match(html,/Teljesülő feltételek/);assert.ok(html.includes(context.item.score+'% egyezés'));assert.ok(html.includes(item.title));assert.doesNotMatch(html,/Egyezési feltételek betöltése|data-action="(?:incoming-like|incoming-pass|open-chat|contact)"|mailto:|href="tel:/);
+  assert.equal(t.ctx.location.hash,route);assert.equal(t.document.getElementById('app').innerHTML,app);assert.deepEqual(t.model.getState(),before);
+  await t.click({action:'close'});assert.equal(calls[0].signal.aborted,true);
+ }
+});
+test('a matched score response must identify the selected listing and active pair before its criteria can appear',async()=>{
+ const t=await setup();await t.click({page:'matches'});const rows=t.model.matches({activeOnly:true}),item=rows[0].property,context=t.model.getListingContext('property',item.publicListingKey),before=t.model.getState();
+ t.model.getListingContext=async()=>({...context,matchId:rows[1].id,item:{...context.item,score:37,matchDetails:[{key:'area',label:'Alapterület',expected:'Saját titkos elvárás',actual:'Másik párosítás adata',matches:false}]}});
+ await t.click({action:'connection-score',kind:'property',id:item.id,matchId:rows[0].id});let html=t.document.getElementById('modal-root').innerHTML;assert.match(html,/connection-score-retry/);assert.doesNotMatch(html,/Másik párosítás adata|Saját titkos elvárás|37%/);
+ const canonical={...context.item,score:37,isExact:false,matchDetails:[{key:'area',label:'Alapterület',expected:'Saját titkos elvárás',actual:'54 m²',matches:false},{key:'rooms',label:'Szobák',expected:'2 szoba',actual:'2 szoba',matches:true}]};
+ t.model.getListingContext=async()=>({...context,item:canonical});await t.click({action:'connection-score-retry'});html=t.document.getElementById('modal-root').innerHTML;assert.match(html,/37% egyezés/);assert.match(html,/54 m²/);assert.match(html,/Megfelelő szobaszám/);assert.doesNotMatch(html,/Saját titkos elvárás/);assert.deepEqual(t.model.getState(),before);
+});
+test('matched score reads expose retry and never substitute redacted card facts for unavailable comparison details',async()=>{
+ const t=await setup({hosted:true,authenticated:true});await t.click({page:'matches'});const row=t.model.matches({activeOnly:true})[0],item=row.property,original=t.model.getListingContext,before=t.model.getState(),signals=[];let calls=0;
+ t.model.getListingContext=async(kind,key,{signal})=>{signals.push(signal);if(++calls===1)throw new Error('Temporary service error');return original(kind,key);};
+ await t.click({action:'connection-score',kind:'property',id:item.id,matchId:row.id});let html=t.document.getElementById('modal-root').innerHTML;
+ assert.match(html,/role="alert"/);assert.match(html,/data-action="connection-score-retry"/);assert.doesNotMatch(html,/match-criterion|Temporary service error/);
+ await t.click({action:'connection-score-retry'});html=t.document.getElementById('modal-root').innerHTML;assert.equal(calls,2);assert.equal(signals[0].aborted,true);assert.match(html,/match-criterion/);assert.doesNotMatch(html,/role="alert"|connection-score-retry/);assert.deepEqual(t.model.getState(),before);
+});
+test('closing or replacing a score dialog cancels its read and ignores late success and failure',async()=>{
+ const t=await setup();await t.click({page:'matches'});const row=t.model.matches({activeOnly:true})[0],item=row.property,original=t.model.getListingContext,signals=[];let finish,fail;
+ t.model.getListingContext=(kind,key,{signal})=>{signals.push(signal);return new Promise((resolve,reject)=>{finish=()=>resolve(original(kind,key));fail=()=>reject(new Error('Late error'));});};
+ let loading=t.click({action:'connection-score',kind:'property',id:item.id,matchId:row.id});await settle();assert.match(t.document.getElementById('modal-root').innerHTML,/role="status"/);await t.click({action:'close'});assert.equal(signals[0].aborted,true);t.ui.openModal('<h2>Másik folyamat</h2>');const replacement=t.document.querySelector('.modal');finish();await loading;assert.equal(t.document.querySelector('.modal'),replacement);assert.match(t.document.getElementById('modal-root').innerHTML,/Másik folyamat/);
+ t.ui.closeModal();loading=t.click({action:'connection-score',kind:'property',id:item.id,matchId:row.id});await settle();t.ui.openModal('<h2>Új párbeszéd</h2>');assert.equal(signals[1].aborted,true);const next=t.document.querySelector('.modal'),toast=t.document.getElementById('toast').textContent;fail();await loading;assert.equal(t.document.querySelector('.modal'),next);assert.equal(t.document.getElementById('toast').textContent,toast);
+});
+test('score requests are retired on route, active-profile and session changes',async()=>{
+ for(const replacement of ['route','active','session']){
+  const t=await setup({hosted:true,authenticated:true});await t.click({page:'matches'});const row=t.model.matches({activeOnly:true})[0],item=row.property,original=t.model.getListingContext,context=original('property',item.publicListingKey);let signal,finish;
+  t.model.getListingContext=(_kind,_key,options)=>{signal=options.signal;return new Promise(resolve=>{finish=()=>resolve(context);});};
+  const loading=t.click({action:'connection-score',kind:'property',id:item.id,matchId:row.id});await settle();
+  if(replacement==='route'){t.ctx.location.hash='#settings';await t.ui.render({preserve:true});}
+  if(replacement==='active')await t.click({action:'activate-one',kind:'search',id:'own-s2'});
+  if(replacement==='session'){t.regionStorage.set('otthonra.api','replacement-session');await t.windowEvents.storage({key:'otthonra.api'});await settle();}
+  assert.equal(signal.aborted,true,replacement+' cancels the comparison request');t.ui.openModal('<h2>Új munkafolyamat</h2>');const modal=t.document.querySelector('.modal');finish();await loading;assert.equal(t.document.querySelector('.modal'),modal);assert.match(t.document.getElementById('modal-root').innerHTML,/Új munkafolyamat/);
+ }
+});
+
 test('the incoming navigation badge is visible outside its page and titles replace the redundant details button',async()=>{
  const t=await setup({initialRaw:incomingFixture()});
  const badgeCount=()=>t.document.getElementById('app').innerHTML.match(/id="incoming-nav-count"[^>]*>([^<]*)/)?.[1];
@@ -1210,11 +1310,12 @@ test('popup pagination deduplicates results without leaving the page and discard
  delayed=true;await t.click({action:'notifications-popup'});const loading=t.click({action:'notifications-more'});await settle();await t.click({action:'notifications-popup-close'});assert.equal(signal.aborted,true);finish({items:[second],total:2,offset:1,limit:1,hasMore:false});await loading;assert.equal(t.document.getElementById('notification-popup-root').innerHTML,'');assert.equal(visits,2);
 });
 
-test('a notification target failure after activation keeps the popup mounted and refreshes the underlying profile on close',async()=>{
- const store=createModel(),base=store.getState(),own=base.properties.find(item=>item.ownerId===base.user.id&&!item.archived),notice={id:'popup-message',kind:'message_received',text:'Üzenet másik profilhoz',createdAt:'2026-12-09T12:00:00Z',readAt:null,target:{page:'messages',entityKind:'property',entityId:own.id,matchId:'popup-match'}};
- const t=await setup({hosted:true,authenticated:true,apiOverrides:{getState:async()=>store.getState(),notifications:async()=>({items:[notice],total:1,offset:0,limit:50,hasMore:false}),getNotificationContext:async()=>({notification:notice,available:true,target:notice.target,canActivate:true}),markNotificationRead:async()=>({...notice,readAt:notice.createdAt}),activate:async(kind,id)=>store.activate(kind,id),markRead:async()=>{throw new Error('Az üzenet most nem nyitható meg.');}}});
- await t.click({action:'notifications-popup'});const root=t.document.getElementById('notification-popup-root');await t.click({action:'notification-open',id:notice.id});assert.equal(store.getState().active.id,own.id);assert.equal(t.ctx.location.hash,'');assert.equal(t.document.getElementById('notification-popup-root'),root);assert.ok(t.document.getElementById('notification-popup-panel'));assert.equal(t.document.getElementById('modal-root').getAttribute('inert'),'');assert.match(t.document.getElementById('toast').textContent,/Az üzenet most nem nyitható meg/);
- await t.click({action:'notifications-popup-close'});await settle();assert.equal(t.document.getElementById('notification-popup-root').innerHTML,'');assert.equal(t.ui.getModelState().active.id,own.id);assert.equal(t.document.getElementById('modal-root').getAttribute('inert'),null);
+test('notification message navigation completes before a later painted-message acknowledgement can fail',async()=>{
+ const store=createModel(),base=store.getState(),match=store.matches({activeOnly:true})[0],notice={id:'popup-message',kind:'message_received',text:'Üzenet',createdAt:'2026-12-09T12:00:00Z',readAt:null,target:{page:'messages',entityKind:base.active.kind,entityId:base.active.id,matchId:match.id}};let reads=0;
+ const t=await setup({hosted:true,authenticated:true,captureAnimationFrames:true,apiOverrides:{getState:async()=>store.getState(),matches:options=>store.matches(options),notifications:async()=>({items:[notice],total:1,offset:0,limit:50,hasMore:false}),getNotificationContext:async()=>({notification:notice,available:true,target:notice.target,canActivate:true}),markNotificationRead:async()=>({...notice,readAt:notice.createdAt}),activate:async(kind,id)=>store.activate(kind,id),markRead:async()=>{reads++;throw new Error('Az üzenet most nem nyitható meg.');}}});
+ await t.click({action:'notifications-popup'});await t.click({action:'notification-open',id:notice.id});assert.equal(t.ctx.location.hash,'#messages');assert.equal(reads,0);assert.ok(t.document.getElementById('chat-form'));assert.equal(t.document.getElementById('notification-popup-root').innerHTML,'');assert.equal(t.document.getElementById('modal-root').getAttribute('inert'),null);
+ const form=t.document.getElementById('chat-form');form.dataset.unsaved='true';form.focus();t.runAnimationFrame();t.runAnimationFrame();await settle();assert.equal(reads,1);assert.equal(t.document.getElementById('chat-form'),form);assert.equal(t.document.activeElement,form);assert.equal(t.document.getElementById('messages-nav-count').hidden,false);assert.match(t.document.getElementById('toast').textContent,/olvasottságát/);
+ await t.ui.render({preserve:true});t.runAnimationFrame();t.runAnimationFrame();await settle();assert.equal(reads,1,'A failed POST is not replayed by an automatic workspace refresh');
 });
 
 test('popup notification targets navigate only after an explicit selection and close the overlay',async()=>{
@@ -3382,4 +3483,62 @@ test('direct clean public listing URLs render the same anonymous detail without 
   assert.equal(calls.length,1);assert.equal(calls[0][0],kind);assert.equal(calls[0][1],key);
   assert.match(t.document.getElementById('app').innerHTML,/Közvetlenül megnyitott hirdetés/);
  }
+});
+
+test('received messages are acknowledged only after the exact selected history survives a visible paint',async()=>{
+ const t=await setup({captureAnimationFrames:true}),calls=[],markRead=t.model.markRead;
+ t.model.markRead=(id,ids,options)=>{calls.push({id,ids:[...ids],signal:options.signal});assert.ok(t.document.getElementById('chat-message-seed-message'));return markRead(id,ids,options);};
+ await t.click({page:'matches'});assert.equal(calls.length,0);await t.click({action:'open-chat',id:'m1'});assert.equal(calls.length,0);assert.equal(t.model.matches().find(item=>item.id==='m1').unread,1);
+ const form=t.document.getElementById('chat-form');form.dataset.unsaved='true';form.focus();t.runAnimationFrame();await settle();assert.equal(calls.length,0,'The first callback precedes the browser paint');t.runAnimationFrame();await settle();
+ assert.deepEqual(calls.map(({id,ids})=>({id,ids})),[{id:'m1',ids:['seed-message']}]);assert.equal(t.model.matches().find(item=>item.id==='m1').unread,0);assert.ok(t.model.matches().find(item=>item.id==='m1').messages[0].readAt);assert.equal(t.document.getElementById('chat-form'),form);assert.equal(t.document.activeElement,form);assert.equal(t.document.getElementById('messages-nav-count').hidden,true);assert.equal(t.document.getElementById('conversation-unread-m1').hidden,true);
+ await t.ui.render({preserve:true});t.runAnimationFrame();t.runAnimationFrame();await settle();assert.equal(calls.length,1);
+});
+
+test('a retained chat acknowledges only painted received IDs and preserves newer unpainted arrivals',async()=>{
+ const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState(),base=local.matches({activeOnly:true})[0],at='2026-12-12T10:00:00Z';
+ let rows=[{...base,messages:[{id:'painted-received',senderId:base.partner.id,text:'Látható üzenet',createdAt:at,readAt:null},{id:'painted-sent',senderId:snapshot.user.id,text:'Saját üzenet',createdAt:at,readAt:null}],unread:1}],finish;
+ const calls=[],t=await setup({hosted:true,authenticated:true,hash:'#messages',captureAnimationFrames:true,apiOverrides:{getState:()=>snapshot,matches:()=>structuredClone(rows),markRead:async(id,ids,options)=>{calls.push({id,ids:[...ids],signal:options.signal});return await new Promise(resolve=>{finish=resolve;});}}});
+ const form=t.document.getElementById('chat-form');form.dataset.unsaved='true';form.focus();rows[0].messages.push({id:'unpainted-arrival',senderId:base.partner.id,text:'Még ki nem rajzolt üzenet',createdAt:at,readAt:null});rows[0].unread=2;
+ await t.ui.render({preserve:true});assert.equal(t.document.getElementById('chat-form'),form);assert.equal(t.document.getElementById('chat-message-unpainted-arrival'),null);t.runAnimationFrame();t.runAnimationFrame();await settle();assert.deepEqual(calls.map(call=>call.ids),[['painted-received']]);
+ finish({matchId:base.id,unread:0});await settle();assert.equal(t.document.getElementById('messages-nav-count').textContent,'1','A stale remaining count cannot erase a newer local arrival');assert.equal(t.document.getElementById('messages-nav-count').hidden,false);assert.equal(t.document.getElementById('conversation-unread-'+base.id).hidden,false);assert.equal(t.document.getElementById('chat-form'),form);assert.equal(t.document.activeElement,form);
+ await t.ui.render({preserve:true});t.runAnimationFrame();t.runAnimationFrame();await settle();assert.equal(calls.length,1,'A retained composer cannot acknowledge history that it has never painted');assert.equal(t.document.getElementById('messages-nav-count').textContent,'1','A stale GET merges the prior explicit read receipt');
+});
+
+test('route, profile, session, modal, notification popup and hidden-document retirement abort pending chat receipts',async context=>{
+ for(const retirement of ['route','profile','session','modal','popup','hidden','conversation'])await context.test(retirement,async()=>{
+  const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState(),calls=[];let finish;
+  const t=await setup({hosted:true,authenticated:true,hash:'#messages',captureAnimationFrames:true,regionStorage:{'otthonra.api':'first-session'},apiOverrides:{getState:()=>local.getState(),matches:options=>local.matches(options),activate:(kind,id)=>local.activate(kind,id),markRead:async(id,ids,options)=>{calls.push({id,ids:[...ids],signal:options.signal});return await new Promise(resolve=>{finish=resolve;});}}});
+  t.runAnimationFrame();t.runAnimationFrame();await settle();assert.equal(calls.length,1);const originalForm=t.document.getElementById('chat-form');
+  if(retirement==='route')await t.click({page:'settings'});
+  else if(retirement==='profile')await t.click({action:'activate-one',kind:'property',id:'own-p1',activationPage:'messages'});
+  else if(retirement==='session'){t.regionStorage.set('otthonra.api','replacement-session');await t.windowEvents.storage({type:'storage',key:'otthonra.api'});await settle();}
+  else if(retirement==='modal')t.ui.openModal('<h2>Másik folyamat</h2>');
+  else if(retirement==='popup')await t.click({action:'notifications-popup'});
+  else if(retirement==='hidden')await emitVisibility(t,'hidden');
+  else await t.click({action:'open-chat',id:local.matches({activeOnly:true}).find(item=>item.id!==calls[0].id).id});
+  assert.equal(calls[0].signal.aborted,true);const toast=t.document.getElementById('toast').textContent;finish({matchId:calls[0].id,unread:0});await settle();assert.equal(t.document.getElementById('toast').textContent,toast);assert.equal(local.matches().find(item=>item.id===calls[0].id).unread,1,'A late receipt cannot mutate another scope');
+  if(['modal','popup','hidden'].includes(retirement))assert.equal(t.document.getElementById('chat-form'),originalForm);
+  if(retirement==='hidden'){await emitVisibility(t,'visible');await settle();t.runAnimationFrame();t.runAnimationFrame();await settle();assert.equal(calls.length,1,'Tab resumption does not replay a cancelled acknowledgement');}
+ });
+});
+
+test('closing or hiding chat before its paint cannot acknowledge its received history',async context=>{
+ for(const retirement of ['route','modal','hidden'])await context.test(retirement,async()=>{
+  let calls=0;const t=await setup({captureAnimationFrames:true});t.model.markRead=()=>{calls++;throw new Error('Unpainted messages cannot be read');};await t.click({action:'open-chat',id:'m1'});t.runAnimationFrame();
+  if(retirement==='route')await t.click({page:'settings'});else if(retirement==='modal')t.ui.openModal('<h2>Másik folyamat</h2>');else await emitVisibility(t,'hidden');
+  t.runAnimationFrame();await settle();assert.equal(calls,0);assert.equal(t.model.matches().find(item=>item.id==='m1').unread,1);
+ });
+});
+
+test('painted histories acknowledge received messages in sequential bounded batches and leave other matches untouched',async()=>{
+ const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState(),rows=local.matches({activeOnly:true}),match=rows[0],at='2026-12-12T10:00:00Z';
+ match.messages=Array.from({length:1001},(_value,index)=>({id:'received-'+index,senderId:match.partner.id,text:'Üzenet '+index,createdAt:at,readAt:null}));match.messages.push({id:'own-sent',senderId:snapshot.user.id,text:'Saját',createdAt:at,readAt:null});match.unread=1001;
+ rows[1].messages=[{id:'another-match',senderId:rows[1].partner.id,text:'Másik beszélgetés',createdAt:at,readAt:null}];rows[1].unread=1;let remaining=1001;const calls=[];
+ const t=await setup({hosted:true,authenticated:true,hash:'#messages',captureAnimationFrames:true,apiOverrides:{getState:()=>snapshot,matches:()=>structuredClone(rows),markRead:async(id,ids)=>{calls.push({id,ids:[...ids]});remaining-=ids.length;return {matchId:id,unread:remaining};}}});
+ const form=t.document.getElementById('chat-form');t.runAnimationFrame();t.runAnimationFrame();await settle();assert.deepEqual(calls.map(call=>call.ids.length),[500,500,1]);assert.ok(calls.every(call=>call.id===match.id));assert.equal(new Set(calls.flatMap(call=>call.ids)).size,1001);assert.equal(calls.flatMap(call=>call.ids).includes('own-sent'),false);assert.equal(calls.flatMap(call=>call.ids).includes('another-match'),false);assert.equal(t.document.getElementById('messages-nav-count').textContent,'1');assert.equal(t.document.getElementById('chat-form'),form);
+});
+
+test('resetting the demo retires old message receipts before reused seed IDs return',async()=>{
+ const t=await setup({captureAnimationFrames:true});await t.click({action:'open-chat',id:'m1'});t.runAnimationFrame();t.runAnimationFrame();await settle();assert.equal(t.model.matches().find(item=>item.id==='m1').unread,0);
+ await t.click({action:'confirm-reset'});assert.equal(t.model.matches().find(item=>item.id==='m1').unread,1);assert.equal(t.document.getElementById('messages-nav-count').hidden,false);t.runAnimationFrame();t.runAnimationFrame();await settle();assert.equal(t.model.matches().find(item=>item.id==='m1').unread,0,'The reused seed ID is a newly displayed received message after reset');
 });

@@ -271,7 +271,7 @@ function prepareContactChat(h,{active={kind:'search',id:'owned-search'},archived
 test('contact chat navigation loads exactly the authorized conversation with its already active owned profile',async()=>{
  const h=harness(),{reads,stateOptions}=prepareContactChat(h);
  await h.api.openPublicListingChat('another-match');assert.equal(reads.length,0);assert.equal(stateOptions.length,0,'An unrelated match id cannot start a protected read');
- await h.api.openPublicListingChat('existing-match');assert.deepEqual(reads,['existing-match']);assert.equal(h.ctx.location.hash,'messages');assert.equal(h.ctx.page,'messages');assert.equal(h.ctx.chatId,'existing-match');assert.equal(h.calls.render.at(-1).resolveMatchId,'existing-match');assert.equal(h.calls.activations.length,0);assert.equal(h.calls.retiredConversations,0);
+ await h.api.openPublicListingChat('existing-match');assert.deepEqual(reads,[],'Navigation cannot acknowledge a conversation before its history is painted');assert.equal(h.ctx.location.hash,'messages');assert.equal(h.ctx.page,'messages');assert.equal(h.ctx.chatId,'existing-match');assert.equal(h.calls.render.at(-1).resolveMatchId,'existing-match');assert.equal(h.calls.activations.length,0);assert.equal(h.calls.retiredConversations,0);
  assert.equal(stateOptions[0].includeLedger,false);assert.equal(stateOptions[0].includeDecisions,false,'Conversation entry verifies ownership without loading account history');
 });
 
@@ -279,7 +279,7 @@ test('cross-profile contact chat entry selects only the exact existing owned pro
  const h=harness(),{reads}=prepareContactChat(h,{active:{kind:'property',id:'own-property'}}),order=[];
  h.ctx.model.activate=async(kind,id)=>{order.push('activate');h.calls.activations.push({kind,id});};h.ctx.model.markRead=async id=>{order.push('read');reads.push(id);};
  await h.api.openPublicListingChat('existing-match');
- assert.deepEqual(h.calls.activations,[{kind:'search',id:'owned-search'}]);assert.deepEqual(order,['activate','read']);assert.equal(h.calls.retiredConversations,1);assert.deepEqual(reads,['existing-match']);assert.equal(h.ctx.chatId,'existing-match');assert.equal(h.ctx.location.hash,'messages');assert.equal(h.calls.render.at(-1).resolveMatchId,'existing-match');assert.equal(h.calls.decisions.length,0,'Selecting a previous conversation cannot send a new interest');
+ assert.deepEqual(h.calls.activations,[{kind:'search',id:'owned-search'}]);assert.deepEqual(order,['activate']);assert.equal(h.calls.retiredConversations,1);assert.deepEqual(reads,[],'The rendered chat owns its later message acknowledgement');assert.equal(h.ctx.chatId,'existing-match');assert.equal(h.ctx.location.hash,'messages');assert.equal(h.calls.render.at(-1).resolveMatchId,'existing-match');assert.equal(h.calls.decisions.length,0,'Selecting a previous conversation cannot send a new interest');
 });
 
 test('an archived or missing conversation profile never reactivates a listing or opens another active inbox',async()=>{
@@ -299,6 +299,5 @@ test('route and session changes fence contact chat ownership reads, activation a
  const pendingActivation=deferred(),activating=harness();prepareContactChat(activating,{active:{kind:'property',id:'own-property'}});let acknowledgements=0;
  activating.ctx.model.activate=async()=>pendingActivation.promise;activating.ctx.model.markRead=async()=>{acknowledgements++;};
  const switching=activating.api.openPublicListingChat('existing-match');await settleConnection();activating.ctx.session='new-session';pendingActivation.resolve();await switching;assert.equal(acknowledgements,0);assert.equal(activating.calls.render.length,0);assert.equal(activating.calls.retiredConversations,0);assert.equal(activating.ctx.location.hash,route);
- const pendingRead=deferred(),late=harness();prepareContactChat(late);let started=false;late.ctx.model.markRead=async()=>{started=true;return pendingRead.promise;};
- const opening=late.api.openPublicListingChat('existing-match');await settleConnection();assert.equal(started,true);late.ctx.session='new-session';pendingRead.resolve();await opening;assert.equal(late.calls.render.length,0);assert.equal(late.ctx.location.hash,route);
+ const late=harness(),{reads}=prepareContactChat(late);await late.api.openPublicListingChat('existing-match');assert.equal(reads.length,0,'The contact navigation function never acknowledges messages');assert.equal(late.calls.render.length,1);
 });
