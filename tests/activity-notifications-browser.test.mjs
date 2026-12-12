@@ -299,9 +299,17 @@ async function profileActivityNavigation(browser,viewport){
  server.includeProfileActivity=true;server.active={kind:'property',id:ids.property};
  server.matches.push(match(ids.secondMatch,clone(server.properties.find(item=>item.id===ids.inactive)),clone(server.foreignSearch)));
  const indicator=async(pageId,count,scope)=>{
-  const badge=page.locator(`#${pageId}-nav-count`);
-  await eventually(async()=>count===0?await badge.isHidden():await badge.innerText()===String(count)&&(await badge.getAttribute('class')).includes(`is-${scope}`),`${pageId} should show ${count} ${scope||''} events`);
-  if(count){assert.equal(await badge.evaluate(element=>getComputedStyle(element).backgroundColor),scope==='active'?'rgb(190, 50, 54)':'rgb(43, 97, 181)','Active profile events are red; events on other profiles are blue');assert.match(await page.locator(`#${pageId}-nav-button`).getAttribute('aria-label'),scope==='active'?/aktív profilodhoz/:/más profiljaidhoz/);}
+  // Read one connected navigation snapshot while profile follow-up reads may
+  // replace the sidebar. Count, scope, color and accessible label must agree.
+  await eventually(()=>page.evaluate(({pageId,count,scope})=>{
+   const badge=document.getElementById(pageId+'-nav-count'),button=document.getElementById(pageId+'-nav-button');
+   if(!badge?.isConnected||!button?.isConnected||!button.contains(badge))return false;
+   const style=getComputedStyle(badge),hidden=badge.hidden||style.display==='none'||style.visibility!=='visible'||badge.getClientRects().length===0;
+   if(count===0)return hidden;
+   return !hidden&&badge.textContent.trim()===String(count)&&badge.classList.contains('is-'+scope)&&!badge.classList.contains(scope==='active'?'is-inactive':'is-active')
+    &&style.backgroundColor===(scope==='active'?'rgb(190, 50, 54)':'rgb(43, 97, 181)')
+    &&(button.getAttribute('aria-label')||'').includes(scope==='active'?'aktív profilodhoz':'más profiljaidhoz');
+  },{pageId,count,scope}),`${pageId} should show ${count} ${scope||''} events with the matching color and accessible scope`);
  };
  const select=async(kind,id)=>{
   await interact(viewport,page.locator('#workspace-profile-switch'));
