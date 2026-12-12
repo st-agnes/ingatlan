@@ -111,6 +111,12 @@ assert.equal(Object.hasOwn(match.property,'secondaryHeatingType'),false);assert.
 assert.deepEqual(match.searchRequest.heatingTypes,[],'Historical matches must retain an unfiltered primary-heating selection');
 assert.equal(match.messages.length,fixture.messageCount);
 assert.ok(match.messages.some(item=>item.id===fixture.messageId&&item.text===fixture.messageText));
-assert.ok(sellerMatches.some(item=>item.id===fixture.matchId&&item.messages.length===fixture.messageCount));
+const sellerMatch=sellerMatches.find(item=>item.id===fixture.matchId);
+assert.ok(sellerMatch);assert.equal(sellerMatch.messages.length,fixture.messageCount);
+for(const conversation of [match,sellerMatch]){
+ assert.ok(conversation.messages.every(message=>message.readAt===null),'An additive upgrade cannot invent historical conversation read receipts');
+ const recipient=conversation===match?fixture.buyerId:fixture.sellerId;
+ assert.equal(conversation.unread,conversation.messages.filter(message=>message.senderId!==recipient).length,'Legacy received messages begin unread independently for their actual recipient');
+}
 assert.equal(ledger.filter(item=>item.amount<0).length,1);
 console.log('Schema upgrade preservation passed: private account defaults, owner labels, empty report receipts, original users, entities, Budapest XIII location, optional bounds, weighted rooms with derived whole/half breakdown, parking compatibility, retired-field removal, scalar-to-spatial coordinates, empty search heating, credits, match, and message survived.');

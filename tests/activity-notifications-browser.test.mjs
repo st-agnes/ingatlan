@@ -38,14 +38,14 @@ function initialNotices(){return [
  notice(notices.expired,'feedback_expired','Lejárt a visszajelzés-csomag.',target('insights','property',ids.inactive,ids.inactive)),
  notice(notices.deleted,'incoming_like','Egy régebbi, már törölt profilodhoz tartozó kedvelés.',target('incoming','property',ids.deleted,ids.deleted,ids.foreignSearch))
  ];}
-function match(id,ownedProperty,foreignSearch){return {id,property:ownedProperty,searchRequest:foreignSearch,contact:{id:'foreign-match-owner',name:'Teszt Eszter',email:'mutual-contact@example.test',phone:'+36 30 555 0101'},createdAt:timestamp,messages:[{id:'message-'+id,matchId:id,senderId:'foreign-match-owner',text:'Megőrzött beszélgetés törölt profilhoz.',createdAt:timestamp}],unread:1};}
+function match(id,ownedProperty,foreignSearch){return {id,property:ownedProperty,searchRequest:foreignSearch,score:100,isExact:true,compatible:true,contact:{id:'foreign-match-owner',name:'Teszt Eszter',email:'mutual-contact@example.test',phone:'+36 30 555 0101'},createdAt:timestamp,messages:[{id:'message-'+id,matchId:id,senderId:'foreign-match-owner',text:'Megőrzött beszélgetés törölt profilhoz.',createdAt:timestamp,readAt:null}],unread:1};}
 async function fixture(browser,viewport){
  const context=await browser.newContext({viewport:{width:viewport.width,height:viewport.height},hasTouch:viewport.touch,reducedMotion:'reduce'});
  await mockMapTiles(context);
  const ownedSearch=search(ids.search,ids.user,'Aktív keresés'),foreignSearch=search(ids.foreignSearch,'foreign-search-owner','Régebbi, pontosan ezt az otthont kereső igény');
  foreignSearch.description='Világos, kényelmes otthont keresek, jól használható szobákkal és csendes környezettel. '.repeat(50);
  foreignSearch.ownerFirstName='Eszter';foreignSearch.ownerAccountType='private';foreignSearch.email='PRIVATE_FOREIGN_CONTACT@example.test';foreignSearch.phone='PRIVATE_FOREIGN_PHONE';
- const server={properties:[property(ids.property,ids.user,'Első eladó ingatlan'),property(ids.inactive,ids.user,'Második, nem aktív ingatlan')],searches:[ownedSearch],foreignSearch,active:{kind:'search',id:ids.search},notifications:initialNotices(),gets:[],writes:[],reads:[],activations:[],incomingOffsets:[],decisions:[],deletions:[],unhandled:[],errors:[],markGate:null,credits:100,lastVisit:null,visits:[],clock:Date.parse(timestamp)+600000};
+ const server={properties:[property(ids.property,ids.user,'Első eladó ingatlan'),property(ids.inactive,ids.user,'Második, nem aktív ingatlan')],searches:[ownedSearch],foreignSearch,active:{kind:'search',id:ids.search},notifications:initialNotices(),gets:[],writes:[],reads:[],messageReads:[],activations:[],incomingOffsets:[],decisions:[],deletions:[],unhandled:[],errors:[],markGate:null,messageReadGate:null,credits:100,lastVisit:null,visits:[],clock:Date.parse(timestamp)+600000};
  server.matches=[match(ids.match,property(ids.foreignProperty,'foreign-property-owner','Meglévő párosítás ingatlana'),ownedSearch)];
  const pendingPairs=()=>{const own=server.properties.find(item=>item.id===server.active?.id),allPairs=own?.id===ids.inactive?Array.from({length:51},(_,index)=>({property:clone(own),searchRequest:index===50?clone(server.foreignSearch):search(`40000000-0000-4000-8000-${String(index+100).padStart(12,'0')}`,'other-search-owner',`Újabb érdeklődő ${index+1}`),compatibilityScore:100,isExact:true,compatible:true,likedYou:true,likedAt:timestamp,myDecision:null,matchId:null})):[];return allPairs.filter(item=>!server.decisions.some(decision=>decision.propertyId===item.property.id&&decision.searchRequestId===item.searchRequest.id)&&!server.matches.some(value=>value.property.id===item.property.id&&value.searchRequest.id===item.searchRequest.id));};
  const unread=()=>server.notifications.filter(item=>!item.readAt).length;
@@ -86,7 +86,13 @@ async function fixture(browser,viewport){
    return json({active:clone(server.active),items:pairs.slice(offset,offset+limit),total:pairs.length,offset,limit,hasMore:offset+limit<pairs.length,likeCost:server.active?.kind==='property'?2:0});
   }
   if(path==='/matches'){const active=server.active,items=url.searchParams.get('activeOnly')==='true'?server.matches.filter(match=>active?.kind==='property'?match.property.id===active.id:active?.kind==='search'&&match.searchRequest.id===active.id):server.matches;return json({items:clone(items)});}
-  const matchRead=path.match(/^\/matches\/([^/]+)\/read$/);if(matchRead&&method==='PUT'){const item=server.matches.find(value=>value.id===matchRead[1]);if(!item)return json({message:'A párosítás nem található.'},404);item.unread=0;return json({read:true});}
+  const matchRead=path.match(/^\/matches\/([^/]+)\/messages\/read$/);if(matchRead&&method==='POST'){
+   const item=server.matches.find(value=>value.id===matchRead[1]);if(!item)return json({message:'A párosítás nem található.'},404);
+   const body=request.postDataJSON();assert.deepEqual(Object.keys(body),['messageIds']);assert.ok(Array.isArray(body.messageIds)&&body.messageIds.length>0&&body.messageIds.length<=500);assert.equal(new Set(body.messageIds).size,body.messageIds.length);
+   const received=body.messageIds.map(id=>item.messages.find(message=>message.id===id));assert.ok(received.every(message=>message&&message.senderId!==ids.user),'Only received messages can be acknowledged');
+   const painted=await page.locator('#chat-messages').innerText();assert.ok(received.every(message=>painted.includes(message.text)),'A message receipt is sent only after its text has rendered in the conversation');server.messageReads.push({matchId:item.id,messageIds:[...body.messageIds]});
+   const pending=server.messageReadGate;if(pending)await pending.promise;for(const message of received)message.readAt??=tick();item.unread=item.messages.filter(message=>message.senderId!==ids.user&&!message.readAt).length;return json({matchId:item.id,unread:item.unread});
+  }
   if(path==='/feedback/pending')return json({feedbackPrompt:null});
   if(path==='/test/feedback-scenario')return json({available:false});
   if(path==='/feed')return json({active:clone(server.active),items:[],stage:'empty',hasApproximate:false});
@@ -112,7 +118,7 @@ async function navigate(page,viewport,destination){
  await interact(viewport,page.locator(`.nav-button[data-page="${destination}"]`));await page.waitForFunction(value=>location.hash==='#'+value,destination,{timeout:2000});
 }
 async function screenshot(page,name){await mkdir(resolve('.local/browser-tests/screenshots'),{recursive:true});await page.screenshot({path:resolve('.local/browser-tests/screenshots',name),fullPage:true}).catch(()=>{});}
-async function inspect(t,verify,name){try{await verify();assert.deepEqual(t.server.unhandled,[]);assert.deepEqual(t.server.errors,[]);}catch(error){await screenshot(t.page,`activity-notifications-${name}-failure.png`);throw error;}finally{t.server.markGate?.release();await t.context.close();}}
+async function inspect(t,verify,name){try{await verify();assert.deepEqual(t.server.unhandled,[]);assert.deepEqual(t.server.errors,[]);}catch(error){await screenshot(t.page,`activity-notifications-${name}-failure.png`);throw error;}finally{t.server.markGate?.release();t.server.messageReadGate?.release();await t.context.close();}}
 async function readyNotifications(page){await page.locator('#notifications-list').waitFor();await page.locator('#workspace-refresh-status').waitFor({state:'hidden'});}
 async function badge(page,value){await eventually(async()=>value===0?await page.locator('#notifications-nav-count').isHidden()&&await page.locator('#notifications-top-count').isHidden():await page.locator('#notifications-nav-count').innerText()===String(value)&&await page.locator('#notifications-top-count').innerText()===String(value),`Both new-event badges should show ${value}`);}
 async function incomingBadge(page,value){const indicator=page.locator('#incoming-nav-count');await eventually(async()=>value===0?await indicator.isHidden():await indicator.isVisible()&&await indicator.innerText()===String(value),`The active-profile pending badge should show ${value}`);}
@@ -219,11 +225,18 @@ async function accountWideLikes(browser,viewport){
  },`likes-${viewport.name}`);
 }
 async function eventTargets(browser,viewport){
- const t=await fixture(browser,viewport),{page,server}=t;server.active={kind:'property',id:ids.property};
+ const t=await fixture(browser,viewport),{page,server,tick}=t;server.active={kind:'property',id:ids.property};
  await inspect(t,async()=>{
+  const conversation=server.matches[0],initialMessage=conversation.messages[0];conversation.messages.push({id:'own-sent-message',matchId:conversation.id,senderId:ids.user,text:'Saját, korábban elküldött üzenet.',createdAt:timestamp,readAt:null});server.messageReadGate=gate();
   await page.goto(origin+'/#notifications',{waitUntil:'domcontentloaded'});await readyNotifications(page);
+  assert.equal(server.messageReads.length,0,'Reading notifications does not acknowledge the conversation');
   await openNotice(page,viewport,notices.message);await page.locator('#chat-form').waitFor();assert.equal(new URL(page.url()).hash,'#messages');
   assert.deepEqual(server.activations.at(-1),{kind:'search',id:ids.search});assert.match(await page.locator('.chat-header').innerText(),/Teszt Eszter/);assert.match(await page.locator('#chat-messages').innerText(),/Megőrzött beszélgetés/);
+  await eventually(()=>server.messageReads.length===1,'The displayed received message is acknowledged');assert.deepEqual(server.messageReads[0],{matchId:ids.match,messageIds:[initialMessage.id]});
+  const laterMessage={id:'message-arriving-after-snapshot',matchId:ids.match,senderId:'foreign-match-owner',text:'Az első megjelenítés után érkezett üzenet.',createdAt:tick(),readAt:null};conversation.messages.push(laterMessage);conversation.unread=2;server.messageReadGate.release();server.messageReadGate=null;
+  await eventually(()=>!!initialMessage.readAt,'The displayed snapshot persists its read receipt');assert.equal(laterMessage.readAt,null,'A later arrival remains unread when the older snapshot is acknowledged');assert.equal(conversation.unread,1);assert.equal(conversation.messages.find(message=>message.id==='own-sent-message').readAt,null,'Own messages are not read receipts');
+  await navigate(page,viewport,'matches');await page.locator('.connection-unread-badge').waitFor();assert.equal(await page.locator('.connection-unread-badge').innerText(),'1');assert.equal(server.messageReads.length,1,'Viewing matched cards does not acknowledge messages');
+  await page.reload({waitUntil:'domcontentloaded'});await page.locator('.connection-unread-badge').waitFor();assert.equal(await page.locator('.connection-unread-badge').innerText(),'1','The unread arrival remains after reload');await navigate(page,viewport,'messages');await page.locator('#chat-form').waitFor();await eventually(()=>!!laterMessage.readAt,'The newly displayed received message is acknowledged');assert.deepEqual(server.messageReads.at(-1),{matchId:ids.match,messageIds:[laterMessage.id]});assert.equal(conversation.unread,0);
   await navigate(page,viewport,'notifications');await readyNotifications(page);await openNotice(page,viewport,notices.feedback);
   await page.locator(`.property-insights[data-property-id="${ids.inactive}"]`).waitFor();assert.equal(server.active.id,ids.inactive);assert.match(await page.locator('.insights-property-heading h2').innerText(),/Második, nem aktív ingatlan/);assert.match(await page.locator('.feedback-results').innerText(),/Nem tetszik az ingatlan elrendezése/);
   const beforeCredits=server.activations.length;await navigate(page,viewport,'notifications');await readyNotifications(page);await openNotice(page,viewport,notices.credit);

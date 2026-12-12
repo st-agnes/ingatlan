@@ -1112,3 +1112,24 @@ test('demo seller saves reject missing required facts without changing stored pr
  const house=model.saveEntity('property',{...base,type:'Ház',lotArea:300,floor:undefined,buildingFloors:undefined});assert.equal(house.floor,null);assert.equal(house.buildingFloors,null);
  const plot=model.saveEntity('property',{...base,type:'Telek',floor:undefined,buildingFloors:undefined});assert.equal(plot.floor,null);assert.equal(plot.buildingFloors,null);
 });
+
+test('demo unread receipts persist per received message and own sends preserve unseen received messages',()=>{
+ const memory=store(),at='2026-12-12T10:00:00.000Z';createModel(memory,()=>at).reset();const raw=JSON.parse(memory.getItem(STORAGE_KEY)),record=raw.matches.find(item=>item.id==='m1');
+ record.messages=[{id:'received-one',senderId:'u2',text:'Első',createdAt:at,readAt:null},{id:'received-two',senderId:'u2',text:'Második',createdAt:at,readAt:null},{id:'sent-one',senderId:'me',text:'Válasz',createdAt:at,readAt:null}];record.unread=99;
+ const other=raw.matches.find(item=>item.id==='m2');other.messages=[{id:'other-message',senderId:'u3',text:'Másik beszélgetés',createdAt:at,readAt:null}];memory.setItem(STORAGE_KEY,JSON.stringify(raw));
+ const model=createModel(memory,()=>at);assert.equal(model.matches().find(item=>item.id==='m1').unread,2);model.sendMessage('m1','Saját új üzenet');assert.equal(model.matches().find(item=>item.id==='m1').unread,2);
+ assert.deepEqual(model.markRead('m1',['received-one','received-one','sent-one','other-message','unknown']),{matchId:'m1',unread:1});
+ let match=model.matches().find(item=>item.id==='m1');assert.equal(match.messages.find(item=>item.id==='received-one').readAt,at);assert.equal(match.messages.find(item=>item.id==='sent-one').readAt,null);assert.equal(match.messages.find(item=>item.id==='received-two').readAt,null);assert.equal(model.matches().find(item=>item.id==='m2').unread,1);
+ const reloaded=createModel(memory,()=> '2026-12-13T10:00:00.000Z');assert.deepEqual(reloaded.markRead('m1',[]),{matchId:'m1',unread:1});assert.deepEqual(reloaded.markRead('m1',['received-one']),{matchId:'m1',unread:1});assert.equal(reloaded.matches().find(item=>item.id==='m1').messages[0].readAt,at);
+ assert.deepEqual(reloaded.markRead('m1',['received-two']),{matchId:'m1',unread:0});
+ const before=memory.getItem(STORAGE_KEY);for(const value of [undefined,null,'all',[null],[''],Array(501).fill('received-one')])assert.throws(()=>reloaded.markRead('m1',value),/500/);assert.throws(()=>reloaded.markRead('missing',[]),/nem érhető/);assert.equal(memory.getItem(STORAGE_KEY),before);
+ const controller=new AbortController();controller.abort();assert.throws(()=>reloaded.markRead('m2',['other-message'],{signal:controller.signal}),error=>error.code==='API_READ_CANCELLED');assert.equal(reloaded.matches().find(item=>item.id==='m2').unread,1);
+ // The single recipient timestamp follows the conversation when its other owner logs in.
+ const sellerRaw=JSON.parse(memory.getItem(STORAGE_KEY));sellerRaw.userId='u2';sellerRaw.active={kind:'property',id:record.propertyId};memory.setItem(STORAGE_KEY,JSON.stringify(sellerRaw));const seller=createModel(memory,()=>at),sellerMatch=seller.matches().find(item=>item.id==='m1');assert.equal(sellerMatch.unread,2);assert.equal(sellerMatch.messages.find(item=>item.id==='received-one').readAt,at);
+});
+
+test('legacy demo unread totals migrate to exact received messages without rewriting storage during reads',()=>{
+ const memory=store(),at='2026-12-12T10:00:00.000Z';createModel(memory,()=>at).reset();const raw=JSON.parse(memory.getItem(STORAGE_KEY)),record=raw.matches.find(item=>item.id==='m1');
+ record.unread=1;record.messages=[{id:'old-read',senderId:'u2',text:'Korábbi',createdAt:at},{id:'last-unread',senderId:'u2',text:'Új',createdAt:at},{id:'own-unseen',senderId:'me',text:'Saját',createdAt:at}];memory.setItem(STORAGE_KEY,JSON.stringify(raw));const before=memory.getItem(STORAGE_KEY),model=createModel(memory,()=>at),row=model.matches().find(item=>item.id==='m1');
+ assert.equal(row.unread,1);assert.equal(row.messages[0].readAt,at);assert.equal(row.messages[1].readAt,null);assert.equal(row.messages[2].readAt,null);assert.equal(memory.getItem(STORAGE_KEY),before);model.markRead('m1',['last-unread']);assert.equal(createModel(memory,()=>at).matches().find(item=>item.id==='m1').unread,0);assert.equal(Object.hasOwn(JSON.parse(memory.getItem(STORAGE_KEY)).matches.find(item=>item.id==='m1'),'unread'),false);
+});

@@ -31,8 +31,8 @@ async function configure(page,kind){
   // the ranking-specific parameters below remain private to this browser test.
   raw.properties=raw.properties.filter(item=>item.ownerId==='me');raw.properties.push(property('p1','Tökéletes tesztotthon',70),property('p2','Részleges tesztotthon',88,{rooms:1,wholeRooms:1,halfRooms:0,floor:3}),property('p3','Másik város',5,{locationId:'city:Debrecen',city:'Debrecen',district:'',neighborhood:'Sestakert',neighborhoodIds:[...distantPoint.membershipIds],streetId:null,addressDetails:distantAddress}));
   const criteria={locationIds:['district:Budapest:13'],city:'Budapest',districts:['XIII.'],type:'Lakás',minPrice:null,maxPrice:80,minArea:50,maxArea:85,minRooms:2,maxRooms:4,conditions:[],buildings:[],constructionAges:[],views:[],floors:[1],heatingTypes:[],ceilingHeight:'',balcony:false,elevator:false};
-  for(const id of ['own-s1','own-s2'])Object.assign(raw.searches.find(item=>item.id===id),criteria,{title:id==='own-s1'?'Aktív tesztkeresés':'Másik tesztkeresés'});
-  Object.assign(raw.properties.find(item=>item.id==='own-p1'),property('own-p1','Saját tesztotthon',80),{ownerId:'me'});
+  for(const id of ['own-s1','own-s2'])Object.assign(raw.searches.find(item=>item.id===id),criteria,{title:id==='own-s1'?'Aktív tesztkeresés hosszú címmel: világos, erkélyes otthont keresünk a családunknak a XI. és XIII. kerületben':'Másik tesztkeresés'});
+  Object.assign(raw.properties.find(item=>item.id==='own-p1'),property('own-p1','Saját tesztotthon hosszú címmel: napfényes, erkélyes lakás jó közlekedéssel, zöld környezetben a családnak',80),{ownerId:'me'});
   raw.searches=raw.searches.filter(item=>item.ownerId==='me');
   const request=(id,title,extra)=>({...criteria,id,title,ownerId:id==='s3'?'u3':'u1',description:'Kitalált böngészős tesztkeresés.',...extra});
   raw.searches.push(request('s1','Szűk tesztkeresés',{minPrice:75,maxPrice:85,minArea:58,maxArea:65,minRooms:3,maxRooms:3}),request('s2','Tág tesztkeresés',{maxPrice:100,minArea:20,maxArea:200,minRooms:1,maxRooms:10}),request('s3','Részleges tesztkeresés',{maxPrice:70,floors:[0]}));
@@ -56,6 +56,14 @@ async function sellerCaption(page){
  assert.ok(Math.abs(cost.x+cost.width/2-main.x-main.width/2)<=2,'Credit cost stays centered below the caption');
  assert.ok(Math.abs(main.x+main.width/2-button.x-button.width/2)<=2,'Seller caption stays centered below the contact icon');
 }
+async function activeHeaderGeometry(page,interact){
+ const geometry=await page.locator('#workspace-active-profile').evaluate(profile=>{
+  const copy=profile.querySelector('.workspace-profile-copy'),title=profile.querySelector('#workspace-profile-title'),switcher=profile.querySelector('#workspace-profile-switch'),box=profile.getBoundingClientRect(),c=copy.getBoundingClientRect(),t=title.getBoundingClientRect(),s=switcher.getBoundingClientRect(),hit=document.elementFromPoint(s.x+s.width/2,s.y+s.height/2);
+  return{width:profile.clientWidth,scrollWidth:profile.scrollWidth,titleLength:title.textContent.length,copyRight:c.right,titleRight:t.right,titleWidth:t.width,switchLeft:s.left,switchRight:s.right,switchWidth:s.width,switchHeight:s.height,profileRight:box.right,switchHit:hit?.closest('#workspace-profile-switch')===switcher};
+ });
+ assert.ok(geometry.titleLength>90,'The active profile fixture exercises a long heading');assert.ok(geometry.scrollWidth<=geometry.width+1,'The complete profile header fits its available width');assert.ok(geometry.titleWidth>0);assert.ok(geometry.titleRight<=geometry.copyRight+1,'Long title text is bounded by its own column');assert.ok(geometry.copyRight<=geometry.switchLeft+1,'Active-profile text and the profile switch never overlap');assert.ok(geometry.switchRight<=geometry.profileRight+1);assert.ok(geometry.switchWidth>=32&&geometry.switchHeight>=32&&geometry.switchHit,'The switch retains a usable unobstructed target');
+ const before=await readState(page),beforeUrl=page.url();await interact(page.locator('#workspace-profile-switch'));await page.locator('.modal [data-action="activate-one"]').first().waitFor();await interact(page.locator('.modal [data-action="close"]').last());await page.locator('.modal').waitFor({state:'detached'});assert.equal(page.url(),beforeUrl);assert.deepEqual((await readState(page)).active,before.active,'Opening the switch remains usable without changing the profile');
+}
 async function verify(browser,viewport,kind){
  const context=await browser.newContext({viewport:{width:viewport.width,height:viewport.height},hasTouch:viewport.touch,reducedMotion:'reduce'});
  await mockMapTiles(context);
@@ -63,6 +71,7 @@ async function verify(browser,viewport,kind){
  const page=await context.newPage();page.setDefaultTimeout(10000);const errors=[];page.on('pageerror',error=>errors.push(error.message));const interact=locator=>viewport.touch?locator.tap():locator.click();
  try{
   await configure(page,kind);
+  await activeHeaderGeometry(page,interact);
   assert.match(await page.locator('#candidate .score').innerText(),/100%/);assert.doesNotMatch(await page.locator('#app').innerText(),/Másik város/);
   const exactExplanation=await page.locator('#candidate .feature-tags').innerText();assert.doesNotMatch(exactExplanation,/Helyszín|Ingatlantípus|Keresés:|Ingatlan:|M Ft|m²/);assert.equal(await page.locator('#candidate .feature-tags [data-criterion="location"],#candidate .feature-tags [data-criterion="type"]').count(),0);await compactCriteria(page,'#candidate .match-passed ul');assert.equal(await page.locator('#candidate .feature-tags [data-criterion="floor"]').count(),1);assert.equal(await page.locator('#candidate [data-criterion="floor"]').innerText(),'Megfelelő emelet');
   assert.match(await page.locator('.keyboard-hint').innerText(),/→\s*Vegyük fel a kapcsolatot!/,'The keyboard hint names the same contact action as the button');

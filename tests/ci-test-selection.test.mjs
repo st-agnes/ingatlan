@@ -94,6 +94,12 @@ test('documentation retains static policy checks and skips heavy groups', () => 
   assert.deepEqual(plan.browserGroups, []);
 });
 
+test('persistent message read helper has explicit shared full-validation ownership', () => {
+  const path = 'backend/Otthonra.Api/ConversationMessages.cs';
+  assert.deepEqual(classifyPath(path), {kind: 'full'});
+  fullCoverage(selected(path));
+});
+
 test('shared contracts, backend, catalogues, generators and configuration fail closed', () => {
   for (const path of [
     'dist/data/settlements.json', 'dist/data/map/index.json', 'dist/data/map/town-deleted.json',

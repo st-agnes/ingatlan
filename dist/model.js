@@ -76,6 +76,12 @@ function migrateLocations(state) {
     return property;
   });
   state.searches = state.searches.map(entity=>normalizeSearchAttributes(withLocations(entity, 'search')));
+  for(const match of state.matches){
+    const received=(match.messages||[]).filter(message=>message.senderId!==state.userId&&!Object.hasOwn(message,'readAt'));
+    const legacyUnread=Math.max(0,Math.floor(Number(match.unread)||0)),unread=new Set(received.slice(Math.max(0,received.length-legacyUnread)).map(message=>message.id));
+    for(const message of match.messages||[])if(!Object.hasOwn(message,'readAt'))message.readAt=message.senderId===state.userId||unread.has(message.id)?null:message.createdAt||match.createdAt;
+    delete match.unread;
+  }
   return state;
 }
 const privatePropertyFields = ['streetId','streetMetadata','streetLocation','street','houseNumber','postalCode','latitude','longitude','coordinates','geocodingStatus','geocodingProvider','geocodedAt','formattedAddress','provider','quality','geocodingPlaceId','geocodingAddressKey','geocodingQuality','creationRequestId','creationRequestHash','creationRequestHashVersion','addressDetails'];
@@ -494,7 +500,7 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
     if(!reciprocal)return null;
     const partner=s.users.find(u=>u.id===(property.ownerId===s.userId?search.ownerId:property.ownerId));
     const evaluation=evaluateDemoMatch(property,prepareSearch(search,{perspective:property.ownerId===s.userId?'seller':'buyer'}),{includeReasons:false});
-    return {...clone(match),score:evaluation.eligible?evaluation.score:null,isExact:evaluation.eligible&&evaluation.isExact,compatible:evaluation.eligible,property:visibleEntity(property,s.users,undefined,s.userId),search:visibleEntity(search,s.users,undefined,s.userId),partner:clone(userProfile(partner))};
+    return {...clone(match),unread:(match.messages||[]).filter(message=>message.senderId!==s.userId&&!message.readAt).length,score:evaluation.eligible?evaluation.score:null,isExact:evaluation.eligible&&evaluation.isExact,compatible:evaluation.eligible,property:visibleEntity(property,s.users,undefined,s.userId),search:visibleEntity(search,s.users,undefined,s.userId),partner:clone(userProfile(partner))};
   };
   const incomingNotificationItem=(s,property,search,kind,decision)=>{
     if(property.archived||search.archived||!ownersCanInteract(s,property,search))return null;
@@ -971,9 +977,14 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
     matches({activeOnly=false}={}) {processRefunds();return state.matches.filter(record=>!activeOnly||['property','search'].includes(state.active?.kind)&&!!state.active.id&&(state.active.kind==='property'?record.propertyId:record.searchId)===state.active.id).map(m=>getMatch(state,m)).filter(Boolean).sort((a,b)=>b.createdAt.localeCompare(a.createdAt));},
     sendMessage(matchId,text) {
       text=String(text||'').trim();if(!text||text.length>4000)throw new Error('Az üzenet 1–4000 karakter hosszú lehet.');
-      return transact(s=>{const record=s.matches.find(m=>m.id===matchId);if(!record||!getMatch(s,record))throw new Error('Csak kölcsönös találat után küldhetsz üzenetet.');const message={id:uid('message'),senderId:s.userId,text,createdAt:now()};record.messages.push(message);record.unread=0;return message;});
+      return transact(s=>{const record=s.matches.find(m=>m.id===matchId);if(!record||!getMatch(s,record))throw new Error('Csak kölcsönös találat után küldhetsz üzenetet.');const message={id:uid('message'),senderId:s.userId,text,createdAt:now(),readAt:null};record.messages.push(message);return message;});
     },
-    markRead(matchId){return transact(s=>{const record=s.matches.find(m=>m.id===matchId);if(!record||!getMatch(s,record))throw new Error('A találat nem érhető el.');record.unread=0;return true;});},
+    markRead(matchId,messageIds,{signal}={}){
+      if(signal?.aborted){const error=new Error('Az elavult adatlekérést megszakítottuk.');error.code='API_READ_CANCELLED';throw error;}
+      if(!Array.isArray(messageIds)||messageIds.length>500||messageIds.some(id=>typeof id!=='string'||!id.trim()))throw new Error('Legfeljebb 500 megjelenített üzenetet jelölhetsz olvasottnak.');
+      const ids=new Set(messageIds);
+      return transact(s=>{const record=s.matches.find(m=>m.id===matchId);if(!record||!getMatch(s,record))throw new Error('A találat nem érhető el.');const at=now();for(const message of record.messages)if(ids.has(message.id)&&message.senderId!==s.userId&&!message.readAt)message.readAt=at;return {matchId,unread:record.messages.filter(message=>message.senderId!==s.userId&&!message.readAt).length};});
+    },
     reset(){const next=migrateLocations(seed(now));try{storage?.setItem(STORAGE_KEY,JSON.stringify(next));}catch{throw new Error('A demó nem állítható vissza.');}state=next;return this.getState();}
   };
 }

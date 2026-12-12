@@ -441,16 +441,21 @@ api.MapGet("/matches", async (bool? activeOnly, AppDb db, ClaimsPrincipal princi
     var buyerEvaluations = await MatchingPairEvaluation.EvaluateManyAsync(db,
         rows.Where(row => row.Property.OwnerId != uid).Select(row => (row.Property, Search: scoringSearches[row.Search.Id])),
         sellerPerspective: false, includeReasons: false, cancellationToken: cancellationToken);
+    var matchIds = rows.Select(row => row.Match.Id).ToArray();
+    var unreadCounts = matchIds.Length == 0 ? new Dictionary<Guid, int>()
+        : await ConversationMessages.UnreadInMatches(db.Messages.AsNoTracking(), matchIds, uid)
+            .GroupBy(message => message.MatchId).Select(group => new { MatchId = group.Key, Count = group.Count() })
+            .ToDictionaryAsync(group => group.MatchId, group => group.Count, cancellationToken);
     var results = new List<object>();
     foreach (var row in rows)
     {
         var partnerId = row.Property.OwnerId == uid ? row.Search.OwnerId : row.Property.OwnerId;
         var evaluation = (row.Property.OwnerId == uid ? sellerEvaluations : buyerEvaluations)[(row.Property.Id, row.Search.Id)];
         var contact = await db.Users.AsNoTracking().SingleAsync(x => x.Id == partnerId);
-        var messages = await db.Messages.AsNoTracking().Where(x => x.MatchId == row.Match.Id).OrderBy(x => x.CreatedAt).ToListAsync();
+        var messages = await db.Messages.AsNoTracking().Where(x => x.MatchId == row.Match.Id).OrderBy(x => x.CreatedAt).ThenBy(x => x.Id).ToListAsync(cancellationToken);
         results.Add(new { row.Match.Id, row.Match.CreatedAt, score = evaluation.Eligible ? (int?)evaluation.Score : null,
             isExact = evaluation.Eligible && evaluation.IsExact, compatible = evaluation.Eligible,
-            property = Dto.Property(row.Property, row.Property.OwnerId == uid, ownerProfiles[row.Property.OwnerId].AccountType, ownerGivenName: ownerProfiles[row.Property.OwnerId].FirstName, includeOwnedLocationDetails: row.Property.OwnerId == uid), searchRequest = Dto.Search(row.Search, ownerProfiles[row.Search.OwnerId].AccountType, ownerGivenName: ownerProfiles[row.Search.OwnerId].FirstName, own: row.Search.OwnerId == uid), contact = new { contact.Id, contact.Name, contact.Email, contact.Phone, contact.AccountType }, messages = messages.Select(Dto.Message), unread = 0 });
+            property = Dto.Property(row.Property, row.Property.OwnerId == uid, ownerProfiles[row.Property.OwnerId].AccountType, ownerGivenName: ownerProfiles[row.Property.OwnerId].FirstName, includeOwnedLocationDetails: row.Property.OwnerId == uid), searchRequest = Dto.Search(row.Search, ownerProfiles[row.Search.OwnerId].AccountType, ownerGivenName: ownerProfiles[row.Search.OwnerId].FirstName, own: row.Search.OwnerId == uid), contact = new { contact.Id, contact.Name, contact.Email, contact.Phone, contact.AccountType }, messages = messages.Select(Dto.Message), unread = unreadCounts.GetValueOrDefault(row.Match.Id) });
     }
     return Results.Ok(results);
 });
@@ -472,6 +477,23 @@ api.MapPost("/matches/{id:guid}/messages", async (Guid id, MessageInput input, A
     var message = new Message { MatchId = id, SenderId = uid, Text = Rules.Required(input.Text, "üzenet", 4000) };
     db.Messages.Add(message); await db.SaveChangesAsync(cancellationToken); await transaction.CommitAsync(cancellationToken);
     return Results.Created($"/api/matches/{id}/messages/{message.Id}", Dto.Message(message));
+});
+api.MapPost("/matches/{id:guid}/messages/read", async (Guid id, MessageReadInput input, AppDb db, ClaimsPrincipal principal, CancellationToken cancellationToken) =>
+{
+    var uid = principal.UserId();
+    if (!await ConversationMessages.OwnedMatches(db, uid).AnyAsync(match => match.Id == id, cancellationToken))
+        throw new ApiException(404, "A párosítás nem található.");
+    var displayedIds = ConversationMessages.DisplayedIds(input.MessageIds);
+    if (displayedIds.Length > 0)
+    {
+        // The atomic predicate both preserves the first receipt and leaves a
+        // concurrent incoming message unread unless that exact ID was displayed.
+        var readAt = DateTime.UtcNow;
+        await ConversationMessages.DisplayedUnread(db.Messages, id, uid, displayedIds)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(message => message.ReadAt, readAt), cancellationToken);
+    }
+    var unread = await ConversationMessages.Unread(db.Messages.AsNoTracking(), id, uid).CountAsync(cancellationToken);
+    return Results.Ok(new { matchId = id, unread });
 });
 api.MapPost("/reports", async Task<IResult> (ReportInput input, AppDb db, ClaimsPrincipal principal) =>
 {

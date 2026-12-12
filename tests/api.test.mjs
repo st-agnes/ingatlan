@@ -1170,3 +1170,22 @@ test('frozen plot creations retain historical floor wire values while ordinary p
  await assert.rejects(adapter().saveEntity('property',{...old,buildingFloors:8},undefined,{creationRequestId}),/magasabb/);
  assert.equal(calls.length,before,'Frozen relay still validates the historical field types and floor consistency');
 });
+
+test('message reads send only explicit deduplicated IDs and preserve per-message timestamps',async()=>{
+ const messageId='55555555-5555-5555-5555-555555555555',at='2026-12-12T10:00:00Z';
+ const calls=routes({'/api/matches':[{...match,unread:2,messages:[{...match.messages[0],id:messageId,readAt:at}]}],['/api/matches/'+ids.match+'/messages/read']:{matchId:ids.match,unread:1}}),api=adapter();
+ assert.equal((await api.matches())[0].messages[0].readAt,at);
+ assert.deepEqual(await api.markRead(ids.match,[messageId,messageId]),{matchId:ids.match,unread:1});
+ const sent=calls.at(-1);assert.equal(sent.method,'POST');assert.equal(sent.headers.Authorization,'Bearer sample-token');assert.deepEqual(JSON.parse(sent.body),{messageIds:[messageId]});
+ assert.deepEqual(await api.markRead(ids.match,[]),{matchId:ids.match,unread:1});assert.deepEqual(JSON.parse(calls.at(-1).body),{messageIds:[]});
+ const before=calls.length;for(const value of [undefined,null,'all',[null],[''],Array(501).fill(messageId)])await assert.rejects(api.markRead(ids.match,value),/500/);assert.equal(calls.length,before);
+});
+
+test('displayed-message acknowledgements abort with the view and never retry an uncertain POST',async()=>{
+ const api=adapter(),controller=new AbortController(),pending=[];
+ globalThis.fetch=(url,options)=>new Promise(resolve=>pending.push({url,options,resolve}));
+ const reading=api.markRead('match/with space',['message-id'],{signal:controller.signal});assert.equal(pending.length,1);assert.match(pending[0].url,/match%2Fwith%20space\/messages\/read$/);
+ controller.abort();await assert.rejects(reading,error=>error.code==='API_READ_CANCELLED');assert.equal(pending[0].options.signal.aborted,true);
+ pending[0].resolve(response({matchId:'match/with space',unread:0}));await Promise.resolve();assert.equal(pending.length,1);
+ await assert.rejects(api.markRead(ids.match,[],{signal:controller.signal}),error=>error.code==='API_READ_CANCELLED');assert.equal(pending.length,1);
+});

@@ -53,8 +53,17 @@ A `20261129-single-source-location-storage` migráció a régi érvényes koordi
 
 A külön `20261130-derived-neighborhood-names` sémafrissítés ezután eltávolítja a megjelenítési nevet tároló, redundáns `Properties.Neighborhood` oszlopot. Új adatbázisban ez az oszlop eleve nem jön létre. Meglévő adatbázisnál a kapcsolati azonosítók megőrzése után, a telepítés inicializáló lépésében történik a törlés; ismétléskor a már hiányzó oszlopot kihagyja. A verziójelölés csak a sikeres törlés vagy az oszlop igazolt hiánya után készül el. Ha a folyamat a MySQL DDL implicit commitja után áll le, ugyanaz az előkészítés biztonságosan újrafuttatható. Ez a lépés nem módosít alkalmazássorokat, `Position` pontokat, kanonikus kapcsolatokat, megőrzött bizonylatokat vagy `sourceJson` pillanatképeket.
 
-A kiszolgáló ugyanabban a rövid, csak olvasó ellenőrzésben mindkét helyszínséma-verziót megköveteli. Az inicializálási szerződés verziója `20261130-deployment-initialization-v3-derived-neighborhood-names`; a korábbi képpel készült bizonylat nem igazolja az új séma előkészítését. Üzleti kérésenként nincs oszlopellenőrzés vagy migráció. A városrésznév a már betöltött kapcsolatokból és a memóriabeli katalógusból származik.
+A kiszolgáló ugyanabban a rövid, csak olvasó ellenőrzésben mindkét helyszínséma-verziót megköveteli. A helyszínséma bevezetésekor az inicializálási szerződés verziója `20261130-deployment-initialization-v3-derived-neighborhood-names` volt; a korábbi képpel készült bizonylat nem igazolja az új séma előkészítését. Üzleti kérésenként nincs oszlopellenőrzés vagy migráció. A városrésznév a már betöltött kapcsolatokból és a memóriabeli katalógusból származik.
 
 Koordinátára nem konvertálható régi rekordoknál az explicit, tesztadatfeltöltést engedélyező TEST környezet eldobhatja az alkalmazásadatokat és újratölti az ellenőrzött példakészletet. A törlés és az újratöltési kötelezettség jelölése egy tranzakció; az újratöltés sikeréig a jelölés megmarad. A régi seedelőzmények nem vesznek el. Normál produkcióban ilyen állapotnál a migráció adateldobás helyett javítást kérő hibával megáll.
 
 Ez oszlopokat és táblákat eltávolító migráció. Az első frissítés közben a régi API-revízió már nem kompatibilis a megváltozott sémával; a tesztoldalon a váltás alatt átmeneti hiba lehetséges. Visszaállításhoz nem elég egy régi API-képet kiválasztani. Új kulcs, bootstrap vagy cloud erőforrás ehhez a változtatáshoz nem szükséges.
+
+
+## Üzenetek olvasási állapota
+
+A `20261212-conversation-message-read-state` sémafrissítés egy nullable `Messages.ReadAt` időbélyeget és a beszélgetés szerinti olvasatlanszámoláshoz szükséges indexet adja hozzá. A meglévő üzenetek, párosítások és értesítések megmaradnak. Korábbi olvasásról nincs megbízható adat, ezért a régi beérkező üzenetek kezdetben olvasatlannak számítanak. A saját elküldött üzenetek nem növelik az olvasatlanszámot.
+
+A migráció a szokásos, ismételhető telepítési inicializálóban fut. Az aktuális inicializálási szerződés `20261212-deployment-initialization-v6-message-read-state`; a kiszolgáló a hozzá tartozó sémajelölést ugyanabban a rövid, csak olvasó indulási ellenőrzésben követeli meg. Új API-kulcs, secret, bootstrap vagy cloud erőforrás nem szükséges; a normál tesztdeploy előkészíti az új oszlopot.
+
+Csak a jogosult résztvevő által ténylegesen megnyitott beszélgetésben megjelenített, beérkező üzenetazonosítók kapnak olvasási időbélyeget. Az egyszerre érkező új üzenetek kimaradnak ebből a nyugtázásból, ha még nem jelentek meg. A művelet ismételhető, más beszélgetést és az értesítések külön olvasási állapotát nem módosítja.

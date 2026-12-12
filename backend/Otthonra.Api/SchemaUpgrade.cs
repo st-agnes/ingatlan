@@ -36,6 +36,7 @@ public static class SchemaUpgrade
     public const string DerivedNeighborhoodNamesVersion = "20261130-derived-neighborhood-names";
     public const string UserNamesVersion = "20261204-structured-user-names";
     public const string RequiredPropertyAttributesVersion = "20261204-required-property-attributes";
+    public const string MessageReadStateVersion = "20261212-conversation-message-read-state";
     public const string DisposableResetPendingVersion = "20261129-location-reseed-pending";
     private static readonly (string Table, string Column, string Definition)[] Additions =
     [
@@ -98,7 +99,8 @@ public static class SchemaUpgrade
         ("Properties", "CreationRequestHashVersion", "int NOT NULL DEFAULT 1"),
         ("SearchRequests", "AtticPreference", "varchar(20) NOT NULL DEFAULT ''"),
         ("SearchRequests", "MinEnergyRating", "varchar(20) NOT NULL DEFAULT ''"),
-        ("SearchRequests", "PublicMaxPrice", "decimal(18,2) NULL")
+        ("SearchRequests", "PublicMaxPrice", "decimal(18,2) NULL"),
+        ("Messages", "ReadAt", "datetime(6) NULL")
     ];
 
     public static async Task ApplyAsync(AppDb db, CancellationToken cancellationToken = default, bool discardUnlocatedProperties = false,
@@ -291,6 +293,10 @@ public static class SchemaUpgrade
                 "CREATE UNIQUE INDEX `IX_SearchRequests_OwnerId_CreationRequestId` ON `SearchRequests` (`OwnerId`, `CreationRequestId`)", cancellationToken);
             await EnsureIndex(connection, "Decisions", "IX_Decisions_SearchRequestId_ActorKind_PropertyId",
                 "CREATE INDEX `IX_Decisions_SearchRequestId_ActorKind_PropertyId` ON `Decisions` (`SearchRequestId`, `ActorKind`, `PropertyId`)", cancellationToken);
+            // Message and notification reads have independent receipts. Existing
+            // messages retain NULL rather than inventing a historical read time.
+            await EnsureIndex(connection, "Messages", "IX_Messages_MatchId_ReadAt_SenderId",
+                "CREATE INDEX `IX_Messages_MatchId_ReadAt_SenderId` ON `Messages` (`MatchId`, `ReadAt`, `SenderId`)", cancellationToken);
             const string refundForeignKey = "FK_CreditEntries_Decisions_RefundedDecisionId";
             var hasRefundForeignKey = Convert.ToInt32(await Scalar(connection,
                 "SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME = 'CreditEntries' AND CONSTRAINT_NAME = @name AND CONSTRAINT_TYPE = 'FOREIGN KEY'",
@@ -315,6 +321,7 @@ public static class SchemaUpgrade
             await Execute(connection, "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`, `AppliedAt`) VALUES (@version, UTC_TIMESTAMP(6))", cancellationToken, ("version", PublicListingsVersion));
             await Execute(connection, "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`, `AppliedAt`) VALUES (@version, UTC_TIMESTAMP(6))", cancellationToken, ("version", PublicBudgetVersion));
             await Execute(connection, "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`, `AppliedAt`) VALUES (@version, UTC_TIMESTAMP(6))", cancellationToken, ("version", CanonicalLocationKeysVersion));
+            await Execute(connection, "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`, `AppliedAt`) VALUES (@version, UTC_TIMESTAMP(6))", cancellationToken, ("version", MessageReadStateVersion));
             if (Convert.ToInt32(await Scalar(connection,
                     "SELECT COUNT(*) FROM `__OtthonraSchemaVersions` WHERE `Version` = @version",
                     cancellationToken, ("version", ContinuousFeedbackVersion))) == 0)

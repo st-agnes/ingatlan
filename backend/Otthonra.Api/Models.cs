@@ -203,6 +203,7 @@ public sealed class Message
     public Guid SenderId { get; set; }
     public string Text { get; set; } = "";
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? ReadAt { get; set; }
 }
 public sealed class CreditEntry
 {
@@ -353,6 +354,7 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
         b.Entity<SearchRequest>().HasIndex(x => new { x.OwnerId, x.CreationRequestId }).IsUnique();
         b.Entity<SearchRequest>().HasIndex(x => new { x.Archived, x.Type, x.City });
         b.Entity<Message>().HasIndex(x => new { x.MatchId, x.CreatedAt });
+        b.Entity<Message>().HasIndex(x => new { x.MatchId, x.ReadAt, x.SenderId });
         b.Entity<CreditEntry>().HasIndex(x => new { x.UserId, x.CreatedAt });
         foreach (var entity in b.Model.GetEntityTypes())
         foreach (var property in entity.GetProperties())
@@ -455,7 +457,7 @@ public static class Dto
         if (own) return new { s.Id, s.OwnerId, publicListingKey = s.PublicListingKey ?? PublicLanding.SourceKey("search", s.Id), ownerFirstName = ownerGivenName is null ? PublicProfile.FirstName(ownerName) : PublicProfile.GivenName(ownerGivenName), searchSpecificity = MatchingRanking.Prepare(s, sellerPerspective: !own).Specificity, ownerAccountType = AccountTypes.PublicType(ownerAccountType), s.Title, s.City, Districts = Strings(s.DistrictsJson), locationIds, locations, s.Description, s.Type, s.MinPrice, s.MaxPrice, s.PublicMaxPrice, s.MinArea, s.MaxArea, s.MinRooms, s.MaxRooms, conditions = Strings(s.ConditionsJson), buildings = Strings(s.BuildingsJson), constructionAges = Strings(s.ConstructionAgesJson), views = Strings(s.ViewsJson), s.CeilingHeight, floors = PropertyAttributes.Floors(s.FloorsJson), heatingTypes = Strings(s.HeatingTypesJson).Select(PropertyAttributes.NormalizeHeating).Distinct().ToArray(), s.Balcony, s.Elevator, s.ExcludeTopFloor, s.ExcludeGroundFloorAndBelow, s.AtticPreference, s.MinEnergyRating, s.AirConditioning, s.PrivateGarden, s.MoveIn, s.Financing, s.Archived, s.CreatedAt };
         return new { s.Id, s.OwnerId, publicListingKey = s.PublicListingKey ?? PublicLanding.SourceKey("search", s.Id), ownerFirstName = ownerGivenName is null ? PublicProfile.FirstName(ownerName) : PublicProfile.GivenName(ownerGivenName), searchSpecificity = MatchingRanking.Prepare(s, sellerPerspective: !own).Specificity, ownerAccountType = AccountTypes.PublicType(ownerAccountType), s.Title, s.City, Districts = Strings(s.DistrictsJson), locationIds, locations, s.Description, s.Type, s.MinPrice, MaxPrice = SearchBudgets.PublicMaximum(s), s.MinArea, s.MaxArea, s.MinRooms, s.MaxRooms, conditions = Strings(s.ConditionsJson), buildings = Strings(s.BuildingsJson), constructionAges = Strings(s.ConstructionAgesJson), views = Strings(s.ViewsJson), s.CeilingHeight, floors = PropertyAttributes.Floors(s.FloorsJson), heatingTypes = Strings(s.HeatingTypesJson).Select(PropertyAttributes.NormalizeHeating).Distinct().ToArray(), s.Balcony, s.Elevator, s.ExcludeTopFloor, s.ExcludeGroundFloorAndBelow, s.AtticPreference, s.MinEnergyRating, s.AirConditioning, s.PrivateGarden, s.MoveIn, s.Financing, s.Archived, s.CreatedAt };
     }
-    public static object Message(Message m) => new { m.Id, m.MatchId, m.SenderId, m.Text, m.CreatedAt };
+    public static object Message(Message m) => new { m.Id, m.MatchId, m.SenderId, m.Text, m.CreatedAt, m.ReadAt };
 }
 
 public record RegisterInput(string? Name, string Email, string Password, string? Phone, string? AccountType = null, string? FirstName = null, string? LastName = null);
@@ -466,6 +468,7 @@ public record DecisionInput(Guid PropertyId, Guid SearchRequestId, bool Liked, b
 public record ReportInput(string EntityKind, Guid EntityId, string? Reason = null);
 public record ReportListingInput(string? Reason = null);
 public record MessageInput(string Text);
+public record MessageReadInput(Guid[]? MessageIds);
 public record TopupInput(int Amount);
 // New optional fields omit their defaults only when serializing inputs, preserving
 // the original private creation fingerprint of older, still-pending drafts.

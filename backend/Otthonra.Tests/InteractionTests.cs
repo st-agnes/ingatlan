@@ -132,4 +132,62 @@ public class InteractionTests
         Assert.Contains("UNIQUE INDEX `IX_UserReports_ReporterId_EntityKind_EntityId_Reason`", db.Database.GenerateCreateScript());
         Assert.Equal("20261107-interactions-and-report-reasons", SchemaUpgrade.InteractionsAndReportReasonsVersion);
     }
+
+    [Fact]
+    public void MessageReadAcknowledgementsRequireExplicitBoundedDisplayedIds()
+    {
+        var id = Guid.NewGuid();
+        Assert.Equal(new[] { id }, ConversationMessages.DisplayedIds([id, id]));
+        Assert.Empty(ConversationMessages.DisplayedIds([]));
+        foreach (var invalid in new Guid[]?[] { null, [Guid.Empty], Enumerable.Repeat(id, 501).ToArray() })
+            Assert.Equal(400, Assert.Throws<ApiException>(() => ConversationMessages.DisplayedIds(invalid)).Status);
+        Assert.Equal(500, ConversationMessages.DisplayedIds(Enumerable.Range(0, 500).Select(_ => Guid.NewGuid()).ToArray()).Length);
+    }
+
+    [Fact]
+    public void DisplayedReceiptExcludesOwnMessagesOtherConversationsAndConcurrentArrivalsAndKeepsFirstRead()
+    {
+        var recipient = Guid.NewGuid(); var sender = Guid.NewGuid(); var match = Guid.NewGuid();
+        var at = new DateTime(2026, 12, 12, 12, 0, 0, DateTimeKind.Utc);
+        var shown = new Message { MatchId = match, SenderId = sender, CreatedAt = at };
+        var own = new Message { MatchId = match, SenderId = recipient, CreatedAt = at };
+        var previousRead = new Message { MatchId = match, SenderId = sender, ReadAt = at.AddMinutes(-1) };
+        var otherConversation = new Message { MatchId = Guid.NewGuid(), SenderId = sender };
+        // A new message may have the same timestamp as one in the displayed
+        // snapshot. Exact IDs, rather than a time cutoff, keep it unread.
+        var concurrent = new Message { MatchId = match, SenderId = sender, CreatedAt = at };
+        var messages = new[] { shown, own, previousRead, otherConversation, concurrent }.AsQueryable();
+        var displayedIds = new[] { shown.Id, own.Id, previousRead.Id, otherConversation.Id, Guid.NewGuid() };
+        var readAt = at.AddSeconds(1);
+        var selected = ConversationMessages.DisplayedUnread(messages, match, recipient, displayedIds).ToArray();
+        Assert.Equal(new[] { shown }, selected);
+        foreach (var message in selected) message.ReadAt = readAt;
+        Assert.Empty(ConversationMessages.DisplayedUnread(messages, match, recipient, displayedIds));
+        Assert.Equal(readAt, shown.ReadAt); Assert.Equal(at.AddMinutes(-1), previousRead.ReadAt);
+        Assert.Null(own.ReadAt); Assert.Null(otherConversation.ReadAt); Assert.Null(concurrent.ReadAt);
+        Assert.Equal(new[] { concurrent }, ConversationMessages.Unread(messages, match, recipient).ToArray());
+        Assert.Equal(new[] { own }, ConversationMessages.Unread(messages, match, sender).ToArray());
+        Assert.Equal(new[] { concurrent }, ConversationMessages.UnreadInMatches(messages, [match], recipient).ToArray());
+    }
+
+    [Fact]
+    public void ConversationReadQueriesStayInSqlAndUseAccountWideOwnershipWithoutNotificationReads()
+    {
+        var options = new DbContextOptionsBuilder<AppDb>().UseMySql(
+            "Server=localhost;Database=model_only;User=test;Password=test", new MySqlServerVersion(new Version(8, 4, 0))).Options;
+        using var db = new AppDb(options);
+        var user = Guid.NewGuid(); var match = Guid.NewGuid();
+        var ownedSql = ConversationMessages.OwnedMatches(db, user).Where(row => row.Id == match).Select(row => row.Id).ToQueryString();
+        Assert.Contains("`Properties`", ownedSql); Assert.Contains("`SearchRequests`", ownedSql);
+        Assert.Contains("`OwnerId`", ownedSql); Assert.Contains(" OR ", ownedSql);
+        Assert.DoesNotContain("`Archived`", ownedSql); Assert.DoesNotContain("`ActiveEntityId`", ownedSql);
+        var selectedSql = ConversationMessages.DisplayedUnread(db.Messages, match, user, [Guid.NewGuid()]).Select(row => row.Id).ToQueryString();
+        Assert.Contains("`MatchId`", selectedSql); Assert.Contains("`SenderId` <>", selectedSql);
+        Assert.Contains("`ReadAt` IS NULL", selectedSql); Assert.DoesNotContain("`CreatedAt`", selectedSql);
+        Assert.DoesNotContain("UserNotifications", selectedSql);
+        var countsSql = ConversationMessages.UnreadInMatches(db.Messages, [match], user)
+            .GroupBy(row => row.MatchId).Select(group => new { group.Key, Count = group.Count() }).ToQueryString();
+        Assert.Contains("COUNT(*)", countsSql); Assert.Contains("GROUP BY", countsSql);
+        Assert.DoesNotContain("`Text`", countsSql); Assert.DoesNotContain("UserNotifications", countsSql);
+    }
 }
