@@ -1,0 +1,59 @@
+using Microsoft.EntityFrameworkCore;
+using Otthonra.Api;
+using Xunit;
+
+namespace Otthonra.Tests;
+
+public class MatchViewsTests
+{
+    private static AppDb Context() => new(new DbContextOptionsBuilder<AppDb>().UseMySql(
+        "Server=localhost;Database=model_only;User=test;Password=test", new MySqlServerVersion(new Version(8, 4, 0))).Options);
+
+    [Fact]
+    public void EachParticipantHasNullableFirstViewStateAndItsOwnProfileIndex()
+    {
+        using var db = Context();
+        var entity = db.Model.FindEntityType(typeof(Match))!;
+        foreach (var (profile, seen) in new[] { (nameof(Match.PropertyId), nameof(Match.SellerSeenAt)),
+            (nameof(Match.SearchRequestId), nameof(Match.BuyerSeenAt)) })
+        {
+            var property = entity.FindProperty(seen)!;
+            Assert.Equal(typeof(DateTime?), property.ClrType);
+            Assert.True(property.IsNullable);
+            Assert.Contains(entity.GetIndexes(), index => !index.IsUnique && index.Properties.Select(item => item.Name).SequenceEqual(new[] { profile, seen }));
+        }
+        var match = new Match(); Assert.Null(match.SellerSeenAt); Assert.Null(match.BuyerSeenAt);
+    }
+
+    [Fact]
+    public void OnlyAnExplicitBoundedDisplayedSnapshotCanBeAcknowledged()
+    {
+        var id = Guid.NewGuid();
+        Assert.Equal(new[] { id }, MatchViews.DisplayedIds([id, id]));
+        Assert.Empty(MatchViews.DisplayedIds([]));
+        Assert.Equal(500, MatchViews.DisplayedIds(Enumerable.Range(0, 500).Select(_ => Guid.NewGuid()).ToArray()).Length);
+        Assert.Equal(400, Assert.Throws<ApiException>(() => MatchViews.DisplayedIds(null)).Status);
+        Assert.Equal(400, Assert.Throws<ApiException>(() => MatchViews.DisplayedIds([Guid.Empty])).Status);
+        Assert.Equal(400, Assert.Throws<ApiException>(() => MatchViews.DisplayedIds(Enumerable.Repeat(id, 501).ToArray())).Status);
+    }
+
+    [Theory]
+    [InlineData("property", "Properties", "SellerSeenAt", "BuyerSeenAt")]
+    [InlineData("search", "SearchRequests", "BuyerSeenAt", "SellerSeenAt")]
+    public void FirstSeenUpdateRequiresTheExactDisplayedMatchAndViewerOwnedSide(string kind, string ownTable,
+        string ownTimestamp, string otherTimestamp)
+    {
+        using var db = Context();
+        var ownerId = Guid.NewGuid(); var matchId = Guid.NewGuid();
+        var sql = MatchViews.UnseenOwnedSide(db, ownerId, [matchId], kind).Select(match => match.Id).ToQueryString();
+        Assert.Contains(ownerId.ToString(), sql); Assert.Contains(matchId.ToString(), sql);
+        Assert.Contains("`" + ownTable + "`", sql); Assert.Contains("`OwnerId`", sql);
+        Assert.Contains("`" + ownTimestamp + "` IS NULL", sql); Assert.DoesNotContain("`" + otherTimestamp + "`", sql);
+        Assert.Contains("EXISTS", sql);
+        // Historical conversation access remains independent of activation and
+        // archival; only live-profile badge aggregation excludes archived rows.
+        Assert.DoesNotContain("`Archived`", sql); Assert.DoesNotContain("`ActiveEntityId`", sql);
+        Assert.DoesNotContain("`Messages`", sql); Assert.DoesNotContain("`UserNotifications`", sql);
+        Assert.DoesNotContain("`Description`", sql); Assert.DoesNotContain("`Latitude`", sql);
+    }
+}

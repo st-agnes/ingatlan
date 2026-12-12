@@ -69,6 +69,36 @@ public class PublicListingConnectionsTests
         Assert.Equal(newest.Id, rows[0].MatchId); Assert.Equal(lowerTie.Id, rows[1].MatchId); Assert.Equal(f.Match.Id, rows[2].MatchId);
     }
 
+    [Theory]
+    [InlineData("property")]
+    [InlineData("search")]
+    public void ConnectionReturnsOnlyViewersSeenTimestampAcrossActiveAndHistoricalOwnedProfiles(string kind)
+    {
+        var f = Pair();
+        f.Match.SellerSeenAt = At.AddMinutes(2);
+        f.Match.BuyerSeenAt = At.AddMinutes(3);
+        var viewer = kind == "property" ? f.Buyer : f.Seller;
+        var ownedKind = kind == "property" ? "search" : "property";
+        var ownedId = kind == "property" ? f.Search.Id : f.Home.Id;
+        var listingId = kind == "property" ? f.Home.Id : f.Search.Id;
+        var expected = kind == "property" ? f.Match.BuyerSeenAt : f.Match.SellerSeenAt;
+        ListingConnection Read() => PublicListingConnections.From(PublicListingConnections.ForListing(
+            new[] { f.Match }.AsQueryable(), new[] { f.Home }.AsQueryable(), new[] { f.Search }.AsQueryable(),
+            new[] { f.Seller, f.Buyer }.AsQueryable(), viewer.Id, kind, listingId).Single());
+
+        viewer.ActiveKind = ownedKind; viewer.ActiveEntityId = ownedId;
+        Assert.Equal(expected, Read().SeenAt);
+        viewer.ActiveKind = null; viewer.ActiveEntityId = null;
+        if (kind == "property") f.Search.Archived = true; else f.Home.Archived = true;
+        var historical = JsonSerializer.SerializeToElement(Read(), WebJson);
+        Assert.Equal(expected, historical.GetProperty("seenAt").GetDateTime());
+        Assert.DoesNotContain("sellerSeenAt", historical.GetRawText());
+        Assert.DoesNotContain("buyerSeenAt", historical.GetRawText());
+
+        if (kind == "property") f.Match.BuyerSeenAt = null; else f.Match.SellerSeenAt = null;
+        Assert.Null(Read().SeenAt);
+    }
+
     [Fact]
     public void ConnectionDtoContainsOnlyAuthorizedContactAndMinimalLinkedProfileMetadata()
     {
@@ -102,6 +132,7 @@ public class PublicListingConnectionsTests
         if (limit.Groups[1].Value.StartsWith('@')) Assert.Contains("SET " + limit.Groups[1].Value + " = 1;", sql);
         Assert.Contains("ORDER BY", sql); Assert.Contains("INNER JOIN", sql);
         Assert.Contains(kind == "property" ? "`PropertyId`" : "`SearchRequestId`", sql);
+        Assert.Contains(kind == "property" ? "`BuyerSeenAt`" : "`SellerSeenAt`", sql);
         foreach (var field in new[] { "Latitude", "Longitude", "Position", "MaxPrice", "PublicMaxPrice", "Messages", "ActiveEntityId", "ActiveKind", "Street", "PasswordHash" }) Assert.DoesNotContain(field, sql);
     }
 }

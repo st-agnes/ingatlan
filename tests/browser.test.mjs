@@ -133,7 +133,19 @@ async function verifyViewport(browser, viewport) {
     const discover = page.getByRole('button', { name: 'Ingatlanok felfedezése', exact: true });
     assert.equal(await discover.getAttribute('data-action'), 'discover-search');
     assert.equal(await discover.getAttribute('data-id'), saved.id);
+    await page.evaluate(async () => {
+      const {model}=await import('/model.js'),activate=model.activate;
+      const pending=new Promise(resolve=>{globalThis.finishProfileActivation=resolve;});
+      model.activate=async(...args)=>{await pending;model.activate=activate;return activate(...args);};
+    });
     await interact(discover);
+    const switching=page.locator('#active-profile-progress');await switching.waitFor({state:'visible'});
+    assert.equal(await switching.getAttribute('role'),'status');assert.equal(await switching.getAttribute('aria-live'),'polite');
+    assert.match(await switching.textContent(),/Most átváltjuk az aktív profilt/);
+    assert.equal(await switching.evaluate(element=>getComputedStyle(element).pointerEvents),'none');
+    assert.equal(await page.getByRole('heading',{name:'Elkészült a keresésed.',exact:true}).isVisible(),true,'Pending progress preserves the saved-profile dialog');
+    assert.deepEqual((await demoState(page)).active,initialActive,'The active profile changes only after acknowledgement');
+    await page.evaluate(()=>{globalThis.finishProfileActivation();delete globalThis.finishProfileActivation;});
     await page.waitForFunction(expected => location.hash === '#discover' && document.querySelector('.strip-title')?.textContent.includes(expected), title);
     assert.deepEqual((await demoState(page)).active, { kind: 'search', id: saved.id });
     assert.equal(await page.locator('#modal-root .modal').count(), 0);

@@ -1189,3 +1189,34 @@ test('displayed-message acknowledgements abort with the view and never retry an 
  pending[0].resolve(response({matchId:'match/with space',unread:0}));await Promise.resolve();assert.equal(pending.length,1);
  await assert.rejects(api.markRead(ids.match,[],{signal:controller.signal}),error=>error.code==='API_READ_CANCELLED');assert.equal(pending.length,1);
 });
+
+test('account activity summaries preserve zero profiles and explicit recipient match receipts without fetching conversations',async()=>{
+ const at='2026-12-12T10:00:00Z',activity=[{kind:'search',id:ids.search,pendingIncomingLikeCount:4,unreadMessageCount:7,unseenMatchCount:2},{kind:'property',id:ids.property,pendingIncomingLikeCount:0,unreadMessageCount:0,unseenMatchCount:0},{kind:'outsider',id:'foreign',unreadMessageCount:999}];
+ const calls=routes(accountRoutes({'/api/me':{...profile,profileActivity:activity},'/api/matches':[{...match,seenAt:at}],'/api/matches/seen':{items:[{id:ids.match,seenAt:at}]}})),api=adapter(),state=await api.getState({includeLedger:false,includeDecisions:false});
+ assert.deepEqual(state.profileActivity,activity.slice(0,2));assert.equal(calls.some(call=>call.path==='/api/matches'),false,'Counts are part of the account summary');
+ assert.equal((await api.matches())[0].seenAt,at);assert.deepEqual(await api.markMatchesSeen([ids.match,ids.match]),{items:[{id:ids.match,seenAt:at}]});
+ const sent=calls.at(-1);assert.equal(sent.method,'POST');assert.equal(sent.headers.Authorization,'Bearer sample-token');assert.deepEqual(JSON.parse(sent.body),{matchIds:[ids.match]});
+ const before=calls.length;for(const value of [undefined,null,'all',[null],[''],Array(501).fill(ids.match)])await assert.rejects(api.markMatchesSeen(value),/500/);assert.equal(calls.length,before);
+});
+
+test('match-seen acknowledgements cancel only their explicit rendered snapshot without replay',async()=>{
+ const api=adapter(),controller=new AbortController(),pending=[];
+ globalThis.fetch=(url,options)=>new Promise(resolve=>pending.push({url,options,resolve}));
+ const reading=api.markMatchesSeen([ids.match],{signal:controller.signal});assert.equal(pending.length,1);assert.match(pending[0].url,/\/api\/matches\/seen$/);
+ controller.abort();await assert.rejects(reading,error=>error.code==='API_READ_CANCELLED');assert.equal(pending[0].options.signal.aborted,true);
+ pending[0].resolve(response({items:[{id:ids.match,seenAt:'2026-12-12T10:00:00Z'}]}));await Promise.resolve();assert.equal(pending.length,1);
+ await assert.rejects(api.markMatchesSeen([],{signal:controller.signal}),error=>error.code==='API_READ_CANCELLED');assert.equal(pending.length,1);
+});
+
+test('listing profile queries are bounded and retain the unfiltered threshold alongside filtered totals',async()=>{
+ const key='property-'+'a'.repeat(64),calls=[];
+ globalThis.fetch=async(url,options)=>{calls.push({url:new URL(url),options});return response({items:[],total:0,unfilteredTotal:14,offset:0,limit:50,hasMore:false});};
+ const api=adapter(),page=await api.getListingProfiles('property',key,{q:'  Árnyas otthon  '});assert.equal(calls[0].url.searchParams.get('q'),'Árnyas otthon');assert.equal(page.total,0);assert.equal(page.unfilteredTotal,14);
+ await assert.rejects(api.getListingProfiles('property',key,{q:'x'.repeat(121)}),/120/);assert.equal(calls.length,1);
+});
+
+test('public mutual connections carry only the viewer first-seen evidence and retain unknown legacy absence',()=>{
+ const key='property-'+'a'.repeat(64),value={connected:true,matchId:ids.match,seenAt:'2026-12-12T10:00:00Z',propertySeenAt:'PRIVATE-PARTNER-TIMESTAMP',searchSeenAt:'PRIVATE-PARTNER-TIMESTAMP',contact:{id:'other',name:'Péter'},property:{id:ids.property,title:'Ingatlan',publicListingKey:key},searchRequest:{id:ids.search,title:'Keresés',publicListingKey:'search-'+'b'.repeat(64)}};
+ const result=listingConnectionFromApi('property',key,value);assert.equal(result.seenAt,value.seenAt);assert.doesNotMatch(JSON.stringify(result),/PRIVATE-PARTNER/);
+ assert.equal(listingConnectionFromApi('property',key,{...value,seenAt:null}).seenAt,null);delete value.seenAt;assert.equal(Object.hasOwn(listingConnectionFromApi('property',key,value),'seenAt'),false);
+});

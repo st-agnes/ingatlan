@@ -1133,3 +1133,24 @@ test('legacy demo unread totals migrate to exact received messages without rewri
  record.unread=1;record.messages=[{id:'old-read',senderId:'u2',text:'Korábbi',createdAt:at},{id:'last-unread',senderId:'u2',text:'Új',createdAt:at},{id:'own-unseen',senderId:'me',text:'Saját',createdAt:at}];memory.setItem(STORAGE_KEY,JSON.stringify(raw));const before=memory.getItem(STORAGE_KEY),model=createModel(memory,()=>at),row=model.matches().find(item=>item.id==='m1');
  assert.equal(row.unread,1);assert.equal(row.messages[0].readAt,at);assert.equal(row.messages[1].readAt,null);assert.equal(row.messages[2].readAt,null);assert.equal(memory.getItem(STORAGE_KEY),before);model.markRead('m1',['last-unread']);assert.equal(createModel(memory,()=>at).matches().find(item=>item.id==='m1').unread,0);assert.equal(Object.hasOwn(JSON.parse(memory.getItem(STORAGE_KEY)).matches.find(item=>item.id==='m1'),'unread'),false);
 });
+
+test('profile activity counts scalar live-owned activity and persists independent first-seen receipts for each match recipient',()=>{
+ const memory=store(),at='2026-12-12T10:00:00.000Z',model=createModel(memory,()=>at);model.activate('search','own-s2');
+ const before=model.getState(),active=before.profileActivity.find(row=>row.kind==='search'&&row.id==='own-s2'),inactive=before.profileActivity.find(row=>row.kind==='search'&&row.id==='own-s1');
+ assert.deepEqual(active,{kind:'search',id:'own-s2',pendingIncomingLikeCount:0,unreadMessageCount:0,unseenMatchCount:0});assert.equal(inactive.unreadMessageCount,1);assert.equal(inactive.unseenMatchCount,3);
+ const historical=model.matches().find(row=>row.id==='m1');assert.equal(historical.seenAt,null);const notices=before.unreadNotificationCount;
+ assert.deepEqual(model.markMatchesSeen(['m1','m1','unknown']),{items:[{id:'m1',seenAt:at}]});assert.equal(model.matches().find(row=>row.id==='m1').unread,1);assert.equal(model.getState().unreadNotificationCount,notices);assert.equal(model.getState().profileActivity.find(row=>row.id==='own-s1').unseenMatchCount,2);
+ const reloaded=createModel(memory,()=> '2026-12-13T10:00:00.000Z');assert.deepEqual(reloaded.markMatchesSeen(['m1']),{items:[{id:'m1',seenAt:at}]});assert.equal(reloaded.matches().find(row=>row.id==='m1').seenAt,at);
+ reloaded.deleteEntity('search','own-s1');assert.equal(reloaded.getState().profileActivity.some(row=>row.id==='own-s1'),false);assert.equal(reloaded.matches().find(row=>row.id==='m1').seenAt,at,'Historical conversation access survives deletion');
+ const raw=JSON.parse(memory.getItem(STORAGE_KEY)),record=raw.matches.find(row=>row.id==='m1');raw.userId=raw.properties.find(row=>row.id===record.propertyId).ownerId;raw.active={kind:'property',id:record.propertyId};memory.setItem(STORAGE_KEY,JSON.stringify(raw));
+ const other=createModel(memory,()=> '2026-12-14T10:00:00.000Z');assert.equal(other.matches().find(row=>row.id==='m1').seenAt,null);assert.deepEqual(other.markMatchesSeen(['m1']),{items:[{id:'m1',seenAt:'2026-12-14T10:00:00.000Z'}]});
+ const privateKeys=Object.keys(other.matches().find(row=>row.id==='m1'));assert.equal(privateKeys.includes('propertySeenAt'),false);assert.equal(privateKeys.includes('searchSeenAt'),false);
+ const persisted=memory.getItem(STORAGE_KEY);for(const value of [undefined,null,'all',[null],[''],Array(501).fill('m1')])assert.throws(()=>other.markMatchesSeen(value),/500/);assert.equal(memory.getItem(STORAGE_KEY),persisted);
+ const cancelled=new AbortController();cancelled.abort();assert.throws(()=>other.markMatchesSeen(['m2'],{signal:cancelled.signal}),error=>error.code==='API_READ_CANCELLED');
+});
+
+test('listing profile search filters titles while its threshold retains every owned live profile',()=>{
+ const model=setup(),key=demoPublicListing('property',model.feed()[0].publicListingKey).key,before=model.getState(),all=model.getListingProfiles('property',key);
+ const result=model.getListingProfiles('property',key,{q:'  elso  '});assert.equal(result.unfilteredTotal,all.total);assert.ok(result.items.length>0);assert.ok(result.items.every(row=>row.profile.title.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().includes('elso')));
+ const none=model.getListingProfiles('property',key,{q:'A cím biztosan nem létezik'});assert.equal(none.total,0);assert.equal(none.unfilteredTotal,all.total);assert.deepEqual(model.getState(),before);assert.throws(()=>model.getListingProfiles('property',key,{q:'x'.repeat(121)}),/120/);
+});

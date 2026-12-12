@@ -67,6 +67,12 @@ ALTER TABLE `CreditEntries` DROP FOREIGN KEY `FK_CreditEntries_Decisions_Refunde
 ALTER TABLE `Decisions` DROP INDEX `IX_Decisions_Liked_RefundedAt_CreatedAt`, DROP COLUMN `RefundedAt`;
 ALTER TABLE `Users` DROP COLUMN `AccountType`;
 ALTER TABLE `Messages` DROP INDEX `IX_Messages_MatchId_ReadAt_SenderId`, DROP COLUMN `ReadAt`;
+-- Fresh EF schemas use the seen-state composite index to support this FK.
+-- Retain a legacy-style supporting index before removing that new index.
+ALTER TABLE `Matches`
+  ADD INDEX `IX_Matches_SearchRequestId_UpgradeFixture` (`SearchRequestId`),
+  DROP INDEX `IX_Matches_PropertyId_SellerSeenAt`, DROP INDEX `IX_Matches_SearchRequestId_BuyerSeenAt`,
+  DROP COLUMN `SellerSeenAt`, DROP COLUMN `BuyerSeenAt`;
 ALTER TABLE `Properties` DROP INDEX `IX_Properties_OwnerId_CreationRequestId`,
   DROP COLUMN `CreationRequestId`, DROP COLUMN `CreationRequestHash`, DROP COLUMN `CreationRequestHashVersion`;
 ALTER TABLE `SearchRequests` DROP INDEX `IX_SearchRequests_OwnerId_CreationRequestId`,
@@ -97,4 +103,4 @@ ALTER TABLE `SearchRequests`
   DROP COLUMN `AirConditioning`, DROP COLUMN `PrivateGarden`,
   DROP COLUMN `PublicListingKey`, DROP COLUMN `AtticPreference`, DROP COLUMN `MinEnergyRating`, DROP COLUMN `PublicMaxPrice`;
 DELETE FROM `__OtthonraSchemaVersions`
-  WHERE `Version` IN ('20261102-locations-and-lot-area', '20261105-property-attributes', '20261106-seller-form-details', '20261107-account-types-and-reports', '20261107-interactions-and-report-reasons', '20261108-public-landing-and-like-refunds', '20261110-ranked-recommendation-indexes', '20261110-seller-feedback-and-insights', '20261111-continuous-seller-feedback', '20261116-neighborhood-address-search', '20261118-postal-street-search', '20261118-idempotent-entity-creation', '20261119-account-activity-notifications', '20261123-floor-and-garden-amenities', '20261124-raised-and-upper-floor-range', '20261124-public-listings-and-energy', '20261124-search-public-budget', '20261126-binary-canonical-location-keys', '20261129-single-source-location-storage', '20261130-derived-neighborhood-names', '20261204-required-property-attributes', '20261212-conversation-message-read-state');
+  WHERE `Version` IN ('20261102-locations-and-lot-area', '20261105-property-attributes', '20261106-seller-form-details', '20261107-account-types-and-reports', '20261107-interactions-and-report-reasons', '20261108-public-landing-and-like-refunds', '20261110-ranked-recommendation-indexes', '20261110-seller-feedback-and-insights', '20261111-continuous-seller-feedback', '20261116-neighborhood-address-search', '20261118-postal-street-search', '20261118-idempotent-entity-creation', '20261119-account-activity-notifications', '20261123-floor-and-garden-amenities', '20261124-raised-and-upper-floor-range', '20261124-public-listings-and-energy', '20261124-search-public-budget', '20261126-binary-canonical-location-keys', '20261129-single-source-location-storage', '20261130-derived-neighborhood-names', '20261204-required-property-attributes', '20261212-conversation-message-read-state', '20261212-profile-activity-and-match-views');

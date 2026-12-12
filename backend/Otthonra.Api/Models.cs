@@ -195,6 +195,8 @@ public sealed class Match
     public Guid PropertyId { get; set; }
     public Guid SearchRequestId { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? SellerSeenAt { get; set; }
+    public DateTime? BuyerSeenAt { get; set; }
 }
 public sealed class Message
 {
@@ -337,6 +339,8 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
         b.Entity<UserReport>().HasIndex(x => new { x.ReporterId, x.EntityKind, x.EntityId, x.Reason }).IsUnique();
         b.Entity<Decision>().HasIndex(x => new { x.PropertyId, x.SearchRequestId, x.ActorKind }).IsUnique();
         b.Entity<Match>().HasIndex(x => new { x.PropertyId, x.SearchRequestId }).IsUnique();
+        b.Entity<Match>().HasIndex(x => new { x.PropertyId, x.SellerSeenAt });
+        b.Entity<Match>().HasIndex(x => new { x.SearchRequestId, x.BuyerSeenAt });
         b.Entity<CreditEntry>().HasIndex(x => x.DecisionId).IsUnique();
         b.Entity<CreditEntry>().HasIndex(x => x.RefundedDecisionId).IsUnique();
         b.Entity<UserNotification>().HasIndex(x => x.DecisionId).IsUnique();
@@ -416,7 +420,7 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
 public static class Dto
 {
     public static string[] Strings(string? json) => string.IsNullOrWhiteSpace(json) ? [] : JsonSerializer.Deserialize<string[]>(json) ?? [];
-    public static object Profile(User u, int unreadNotificationCount = 0, int newNotificationCount = 0, int pendingIncomingLikeCount = 0) => new { u.Id, u.Name, u.FirstName, u.LastName, u.Email, u.Phone, u.AccountType, u.Credits, u.ActiveKind, u.ActiveEntityId, u.CreatedAt, unreadNotificationCount, newNotificationCount, pendingIncomingLikeCount, notificationLastVisitAt = NotificationVisits.Normalize(u.NotificationLastVisitAt) };
+    public static object Profile(User u, int unreadNotificationCount = 0, int newNotificationCount = 0, int pendingIncomingLikeCount = 0, ProfileActivityItem[]? profileActivity = null) => new { u.Id, u.Name, u.FirstName, u.LastName, u.Email, u.Phone, u.AccountType, u.Credits, u.ActiveKind, u.ActiveEntityId, u.CreatedAt, unreadNotificationCount, newNotificationCount, pendingIncomingLikeCount, profileActivity = profileActivity ?? [], notificationLastVisitAt = NotificationVisits.Normalize(u.NotificationLastVisitAt) };
     public static string PublicAddress(Property property) => property.HideStreet ? ""
         : property.Street + (property.HideHouseNumber || string.IsNullOrWhiteSpace(property.HouseNumber) ? "" : " " + property.HouseNumber);
     internal static NeighborhoodArea[] PropertyNeighborhoods(Property property, Location? location)
@@ -468,6 +472,7 @@ public record DecisionInput(Guid PropertyId, Guid SearchRequestId, bool Liked, b
 public record ReportInput(string EntityKind, Guid EntityId, string? Reason = null);
 public record ReportListingInput(string? Reason = null);
 public record MessageInput(string Text);
+public record MatchSeenInput(Guid[]? MatchIds);
 public record MessageReadInput(Guid[]? MessageIds);
 public record TopupInput(int Amount);
 // New optional fields omit their defaults only when serializing inputs, preserving
