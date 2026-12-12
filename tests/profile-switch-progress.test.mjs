@@ -97,8 +97,11 @@ test('switch progress is a titled modal dialog whose pending request survives an
  assert.equal(h.status.parentElement,h.document.body);assert.equal(h.status.querySelectorAll('button').length,0,'The progress dialog has no dismissal action');
  assert.ok(h.status.querySelector('[role="status"]')||h.status.getAttribute('aria-live'),'Assistive technology receives the progress announcement');
  assert.ok(card(h,'old'));assert.ok(card(h,'new'));assert.equal(complete(h),false,'The new profile cannot look activated before the server acknowledges it');
+ assert.equal(h.document.getElementById('active-profile-progress-title').textContent,'Most profilt váltunk');
+ assert.match(h.document.getElementById('active-profile-progress-status').textContent,/Most átváltjuk/);assert.doesNotMatch(h.status.innerHTML,/Ezt a profilt aktiváljuk|átváltottuk/);
  assert.equal(h.timers.size,0,'An unresolved request has no dismissal timer');h.advance(15000);assert.equal(h.status.hidden,false);assert.equal(complete(h),false);
  write.resolve('acknowledged');assert.equal(await pending,'acknowledged');assert.equal(h.status.hidden,false);assert.equal(complete(h),true);
+ assert.equal(h.document.getElementById('active-profile-progress-status').innerHTML,'<strong>Ezt a profilt aktiváljuk.</strong>');assert.doesNotMatch(h.status.innerHTML,/átváltottuk/);
  assert.equal([...h.timers.values()][0].delay,2200,'A slow request still gets the entire visible transition after acknowledgement');h.advance(2199);assert.equal(h.status.hidden,false);h.advance(1);assert.equal(h.status.hidden,true);
 });
 
@@ -119,13 +122,23 @@ test('failure dismisses pending progress without claiming success or replacing t
  assert.equal(h.status.hidden,true);assert.equal(h.timers.size,0);assert.equal(h.api.observation.active.id,'first');
 });
 
-test('observed changes cover external switches and the first profile after an empty authenticated baseline',()=>{
- for(const initial of ['first',null]){
-  const h=harness(snapshot(initial));assert.equal(h.status,null,'Loading the initial active profile never announces a switch');
-  h.api.observeActiveProfile(snapshot('external'));assert.equal(h.status.hidden,false);assert.equal(h.api.current.pending,false);assert.equal(complete(h),true);
-  const current=h.api.current;h.api.observeActiveProfile(snapshot('external'));assert.equal(h.api.current,current,'An unchanged refresh cannot restart the dialog');
-  h.advance(2200);assert.equal(h.status.hidden,true);
+test('observed external switches announce a real previous profile once',()=>{
+ const h=harness();assert.equal(h.status,null,'Loading the initial active profile never announces a switch');
+ h.api.observeActiveProfile(snapshot('external'));assert.equal(h.status.hidden,false);assert.equal(h.api.current.pending,false);assert.equal(complete(h),true);
+ const current=h.api.current;h.api.observeActiveProfile(snapshot('external'));assert.equal(h.api.current,current,'An unchanged refresh cannot restart the dialog');
+ h.advance(2200);assert.equal(h.status.hidden,true);
+});
+
+test('first activation and observed empty-to-active changes never show switching progress',async()=>{
+ for(const active of [null,undefined,{kind:'search',id:null},{kind:'search'}]){
+  const initial={...snapshot(),active},h=harness(initial),write=deferred();h.ctx.model.activate=()=>{h.calls.push({kind:'property',id:'next-property'});return write.promise;};
+  const pending=h.api.activateProfile('property','next-property');assert.equal(h.status,null);assert.equal(h.document.body.style.overflow,undefined);assert.equal(h.timers.size,0);
+  h.api.observeActiveProfile({...initial,active:{kind:'property',id:'next-property'}});assert.equal(h.status,null,'A refresh observing the first activation remains silent while its write is pending');
+  write.resolve('acknowledged');assert.equal(await pending,'acknowledged');assert.deepEqual(h.calls,[{kind:'property',id:'next-property'}]);assert.equal(h.status,null);assert.equal(h.api.observation.active.id,'next-property');
+  const external=harness(initial);external.ctx.state=snapshot();external.api.observeActiveProfile(snapshot('external'));assert.equal(external.status,null,'A previous empty observed profile wins over stale cached active state');assert.equal(external.api.observation.active.id,'external');
  }
+ const h=harness();h.api.observeActiveProfile(snapshot(null));assert.equal(h.status.hidden,false,'Removing a real active profile remains a switch');h.advance(2200);
+ h.ctx.state=snapshot();await h.api.activateProfile('search','next');assert.equal(h.status.hidden,true,'Explicit activation after a null observation cannot borrow the stale cached active profile');assert.equal(h.api.observation.active.id,'next');
 });
 
 test('an acknowledged explicit switch and its refresh share one dialog and dismissal timer',async()=>{
@@ -178,8 +191,8 @@ test('an external refresh uses the previous own mini snapshot after state and so
  assert.match(card(h,'old').innerHTML,/Kertvárosi otthon/);assert.doesNotMatch(card(h,'old').innerHTML,/Changed after observation/);assert.match(card(h,'new').innerHTML,/Az új külső profil/);
 });
 
-test('empty and deleted active-profile transitions have readable cards without borrowing a foreign listing',()=>{
- const h=harness(snapshot(null)),next=snapshot('external');next.searches=[];h.ctx.feed=[{...search('external','Foreign private title','someone-else'),maxPrice:987654321}];
+test('deleted active-profile transitions have readable cards without borrowing a foreign listing',()=>{
+ const h=harness(),next=snapshot('external');next.searches=[];h.ctx.feed=[{...search('external','Foreign private title','someone-else'),maxPrice:987654321}];
  h.ctx.state=next;h.api.observeActiveProfile(next);
  assert.ok(card(h,'old').textContent.trim());assert.ok(card(h,'new').textContent.trim());assert.doesNotMatch(h.status.innerHTML,/Foreign private title|987654321/);
  h.advance(2200);h.api.observeActiveProfile(snapshot(null));assert.ok(card(h,'new').textContent.trim());assert.equal(h.status.hidden,false);
@@ -280,4 +293,22 @@ test('replacing a completed progress dialog retains the original body overflow w
  await h.api.activateProfile('search','next');h.advance(1000);await h.api.activateProfile('property','next-property');
  assert.equal(h.document.body.style.overflow,'hidden');assert.equal(h.timers.size,1,'The replacement owns the only dismissal timer');assert.equal(listenerCount(),initialListeners);
  h.advance(2200);assert.equal(h.status.hidden,true);assert.equal(h.document.body.style.overflow,'scroll');assert.equal(listenerCount(),initialListeners);
+});
+
+test('chat read scheduling resumes once after a current progress dismissal is truly hidden',async()=>{
+ for(const exit of ['success','failure','logout','session']){
+  const h=harness(),write=deferred(),resumes=[],field=h.document.createElement('input');h.app.appendChild(field);field.focus();h.document.body.style.overflow='scroll';
+  h.ctx.scheduleChatRead=()=>resumes.push({hidden:h.status.hidden,current:h.api.current,overflow:h.document.body.style.overflow,focused:h.document.activeElement});
+  h.ctx.model.activate=()=>write.promise;const pending=h.api.activateProfile('search','next');assert.equal(resumes.length,0);
+  if(exit==='success'){write.resolve();await pending;assert.equal(resumes.length,0,'Acknowledgement still leaves the full-screen progress visible');h.advance(2199);assert.equal(resumes.length,0);h.advance(1);}
+  else if(exit==='failure'){write.reject(new Error('Activation failed'));await assert.rejects(pending,/Activation failed/);}
+  else{
+   if(exit==='logout')h.api.clearActiveProfileProgress({resetObservation:true});
+   else{h.ctx.session='replacement-session';h.api.syncActiveProfileProgressSession();}
+   write.resolve();await pending;
+  }
+  const expected=['success','failure'].includes(exit)?1:0;assert.equal(resumes.length,expected,exit);
+  if(expected)assert.deepEqual(resumes[0],{hidden:true,current:null,overflow:'scroll',focused:field});
+  h.api.clearActiveProfileProgress();h.advance(10000);assert.equal(resumes.length,expected,'Clearing an already hidden dialog cannot schedule a second receipt');
+ }
 });

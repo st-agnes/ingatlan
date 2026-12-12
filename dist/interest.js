@@ -1,9 +1,24 @@
+import {normalizeHungarianPhone} from './phone-number.js';
+
 /** Shared presentation for expressing interest; billing still uses ordinary decisions. */
 export const INTEREST_LABEL = 'Vegyük fel a kapcsolatot!';
 export const PASS_LABEL = 'Nem az igazi';
 export const INTEREST_SENT_MESSAGE = 'Elküldtük érdeklődésedet! Most a másik félen a sor, hogy felvegyétek a kapcsolatot.';
 
 const escapeAttribute = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+
+const quickActionNumber=value=>new Intl.NumberFormat('hu-HU',{maximumFractionDigits:1}).format(value);
+const quickActionPaths={chat:'M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6A8.4 8.4 0 0 1 12.5 3h.5a8.5 8.5 0 0 1 8 8v.5Z',phone:'M22 16.9V20a2 2 0 0 1-2.2 2A19.8 19.8 0 0 1 3 5.2 2 2 0 0 1 5 3h3l2 5-3 2a16 16 0 0 0 7 7l2-3Z',mail:'M3 5h18v14H3ZM3 5l9 8 9-8'};
+export const connectionActionIconMarkup=name=>`<svg class="" viewBox="0 0 24 24" aria-hidden="true"><path d="${quickActionPaths[name]||quickActionPaths.chat}"/></svg>`;
+
+/** Authorized contacts share the same icons, safe targets and three choices. */
+export function connectionQuickActionsMarkup(match,{chatAction='open-chat',className=''}={}) {
+  const partner=match?.partner||{};let phone='';
+  try{phone=normalizeHungarianPhone(partner.phone);}catch{}
+  const email=typeof partner.email==='string'?partner.email.trim():'',emailValid=email.length<=254&&/^[^\s\u0000-\u001f\u007f-\u009f@<>(),;:"\\?%&#]+@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$/i.test(email),unread=Number(match?.unread),unreadCount=Number.isFinite(unread)&&unread>0?Math.floor(unread):0;
+  const contact=(label,name,href)=>href?`<a class="connection-quick-action" data-action="connection-contact" href="${escapeAttribute(href)}">${connectionActionIconMarkup(name)}<span>${label}</span></a>`:`<span class="connection-quick-action is-unavailable" data-action="connection-contact" aria-disabled="true" aria-label="${label} nem érhető el">${connectionActionIconMarkup(name)}<span>${label}</span></span>`;
+  return `<div class="connection-quick-actions${className?' '+escapeAttribute(className):''}" aria-label="Kapcsolatfelvétel"><button type="button" class="connection-quick-action" data-action="${escapeAttribute(chatAction)}" data-id="${escapeAttribute(match?.id)}">${connectionActionIconMarkup('chat')}<span>Üzenetek</span>${unreadCount?`<span class="connection-unread-badge" aria-label="${quickActionNumber(unreadCount)} olvasatlan üzenet">${quickActionNumber(unreadCount)}</span>`:''}</button>${contact('Hívás','phone',phone?'tel:'+phone:'')}${contact('Email','mail',emailValid?'mailto:'+encodeURIComponent(email).replace(/%40/g,'@'):'')}</div>`;
+}
 
 /** A telephone handset and a separate message bubble remain legible at button size. */
 export function interestIconMarkup(className = '') {
