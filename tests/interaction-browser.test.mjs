@@ -10,11 +10,26 @@ const {chromium}=await import(playwrightUrl);
 const origin=new URL(process.argv[2]||'http://127.0.0.1:3000').origin;
 const screenshots=resolve('.local/browser-tests/screenshots');
 const viewports=[{name:'desktop',width:1280,height:900,touch:false},{name:'tablet',width:800,height:1100,touch:true},{name:'mobile',width:390,height:844,touch:true}];
+async function installProfileSwitchClock(page){await page.clock.install({time:new Date()});}
+async function finishProfileSwitch(page){
+ await page.waitForFunction(()=>{
+  const progress=document.getElementById('active-profile-progress');
+  return !progress||progress.hidden||progress.classList.contains('is-complete');
+ });
+ const progress=page.locator('#active-profile-progress');
+ if(await progress.isVisible()){
+  // Only an acknowledged switch may advance its independent dismissal timer.
+  await page.clock.runFor(2200);
+  await progress.waitFor({state:'hidden'});
+  await page.clock.resume();
+ }
+}
 let visit=0;
 const current=page=>page.evaluate(async()=> (await import('/model.js')).model.getState());
 const raw=page=>page.evaluate(async()=>JSON.parse(localStorage.getItem((await import('/model.js')).STORAGE_KEY)));
 const candidates=page=>page.evaluate(async()=> (await import('/model.js')).model.feed());
-async function go(page,name='discover'){await page.goto(`${origin}/?interaction-visit=${++visit}#${name}`,{waitUntil:'domcontentloaded'});await page.locator(name==='discover'?'#workspace-active-profile':'.page-heading').waitFor();}
+const profileSwitchClocks=new WeakSet();
+async function go(page,name='discover'){if(!profileSwitchClocks.has(page)){await installProfileSwitchClock(page);profileSwitchClocks.add(page);}await page.goto(`${origin}/?interaction-visit=${++visit}#${name}`,{waitUntil:'domcontentloaded'});await page.locator(name==='discover'?'#workspace-active-profile':'.page-heading').waitFor();}
 async function createContext(browser,viewport){const context=await browser.newContext({viewport:{width:viewport.width,height:viewport.height},hasTouch:viewport.touch,reducedMotion:'reduce'});await mockMapTiles(context);await context.route('https://fonts.googleapis.com/**',route=>route.abort());await context.route('https://fonts.gstatic.com/**',route=>route.abort());return context;}
 async function configure(page,accountType='private',partialIncoming=false){
  await go(page);
@@ -31,7 +46,7 @@ async function configure(page,accountType='private',partialIncoming=false){
  await go(page);
 }
 async function closeModal(page,interact){await interact(page.locator('.modal [data-action="close"]').last());await page.locator('.modal').waitFor({state:'detached'});}
-async function activate(page,interact,kind,id){await go(page,kind==='property'?'properties':'searches');await interact(page.locator(`[data-action="activate-one"][data-kind="${kind}"][data-id="${id}"]`));await page.waitForFunction(expected=>{const profile=document.querySelector('#workspace-active-profile');return location.hash==='#discover'&&profile?.dataset.activeKind===expected.kind&&profile.dataset.activeId===expected.id;},{kind,id});}
+async function activate(page,interact,kind,id){await go(page,kind==='property'?'properties':'searches');await interact(page.locator(`[data-action="activate-one"][data-kind="${kind}"][data-id="${id}"]`));await page.waitForFunction(expected=>{const profile=document.querySelector('#workspace-active-profile');return location.hash==='#discover'&&profile?.dataset.activeKind===expected.kind&&profile.dataset.activeId===expected.id;},{kind,id});await finishProfileSwitch(page);}
 async function chooseCandidate(page,interact,type){for(let count=0;count<20;count++){const first=(await candidates(page))[0];assert.ok(first,'Expected another candidate');if(first.ownerAccountType===type)return first;await interact(page.locator('.card-actions [data-action="pass"]'));}throw new Error('No candidate with the expected owner type.');}
 async function screenshot(page,name){await mkdir(screenshots,{recursive:true});await page.screenshot({path:resolve(screenshots,name),fullPage:true}).catch(()=>{});}
 async function fit(locator){const geometry=await locator.evaluate(element=>({width:element.clientWidth,scrollWidth:element.scrollWidth}));assert.ok(geometry.scrollWidth<=geometry.width+1,'Interaction controls must fit without horizontal scrolling');}
@@ -108,7 +123,7 @@ async function incomingPresentation(page,activeKind,interact){
  }
 }
 async function enterIncoming(page,interact){const menu=page.locator('.mobile-menu');if(await menu.isVisible())await interact(menu);await interact(page.locator('.nav-button[data-page="incoming"]'));await page.waitForFunction(()=>location.hash==='#incoming');await page.locator('.incoming-grid,.empty-state,.empty').first().waitFor().catch(()=>{});}
-async function switchIncoming(page,interact,kind,id){await interact(page.locator('[data-action="activate"]').first());await interact(page.locator(`.modal [data-action="activate-one"][data-kind="${kind}"][data-id="${id}"]`));await page.waitForFunction(()=>location.hash==='#incoming'&&!document.querySelector('.modal'));}
+async function switchIncoming(page,interact,kind,id){await interact(page.locator('[data-action="activate"]').first());await interact(page.locator(`.modal [data-action="activate-one"][data-kind="${kind}"][data-id="${id}"]`));await page.waitForFunction(()=>location.hash==='#incoming'&&!document.querySelector('.modal'));await finishProfileSwitch(page);}
 async function report(page,interact,kind,id,label){await interact(page.locator(`[data-action="report-account"][data-kind="${kind}"][data-id="${id}"]`).first());await page.getByRole('heading',{name:'Milyen szabálytalanságot tapasztaltál?',exact:true}).waitFor();const radio=page.getByRole('radio',{name:label,exact:true});await interact(radio);assert.equal(await radio.isChecked(),true);const reason=await radio.getAttribute('value');await interact(page.locator('.modal [data-action="confirm-report"]'));await page.locator('.modal').waitFor({state:'detached'});await page.waitForTimeout(30);return reason;}
 async function verifyReports(browser,viewport){
  const context=await createContext(browser,viewport),page=await context.newPage(),errors=[];page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(10000);const interact=locator=>viewport.touch?locator.tap():locator.click();

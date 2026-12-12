@@ -216,55 +216,130 @@ function workspaceCacheCurrent(){return !!state?.user?.id&&workspaceCacheModel==
 let activeProfileProgress=null,activeProfileProgressTimer=null,activeProfileObservation=null;
 const activeProfileProgressDuration=2200;
 function activeProfileScopeCurrent(scope){return !!scope?.model&&scope.model===model&&scope.session===onboardingSessionKey();}
+function activeProfileMiniSnapshot(active,scope,snapshot,provided){
+ if(!active?.id||!['property','search'].includes(active.kind))return {kind:null,id:null,title:'Nincs aktív profil',location:'',facts:[],image:''};
+ const {kind,id}=active,own=item=>item?.id===id&&(!item.ownerId||item.ownerId===scope.userId);
+ let entity=null;
+ const merge=item=>{if(own(item))entity={...entity,...Object.fromEntries(Object.entries(item).filter(([,value])=>value!==undefined))};};
+ if(typeof pendingOnboardingCreated!=='undefined'){
+  const created=pendingOnboardingCreated;
+  if(created?.model===scope.model&&created.sessionKey===scope.session&&created.ownerId===scope.userId&&created.kind===kind)merge(created.entity);
+ }
+ const snapshots=[];
+ if(typeof landingSessionSnapshot!=='undefined'&&landingSessionSnapshot?.owner===scope.model&&landingSessionSnapshot.session===scope.session)snapshots.push(landingSessionSnapshot.state);
+ snapshots.push(state,snapshot);
+ for(const source of snapshots){
+  if(!source||source.user?.id!==scope.userId)continue;
+  if(sameActive(source.active,active))merge(source.active);
+  merge((kind==='property'?source.properties:source.searches)?.find(own));
+ }
+ // Picker summaries omit photos and some facts. Their supplied fields win,
+ // while absent fields retain the full owned profile already in this session.
+ merge(provided);
+ // Store only display primitives. A later refresh/deletion must not change the
+ // previous card, and foreign feed/match DTOs must never supply private facts.
+ const item=entity||{},has=value=>value!==null&&value!==undefined&&value!==''&&Number.isFinite(Number(value));
+ const range=(min,max,unit)=>has(min)||has(max)?rangeLabel(min,max,unit):'';
+ const facts=kind==='property'?[item.type,has(item.price)?`${num(item.price)} M Ft`:'',has(item.area)?`${num(item.area)} m²`:'',has(item.rooms)||has(item.wholeRooms)||has(item.halfRooms)?roomLabel(item):'']:[item.type,range(item.minPrice,item.maxPrice,'M Ft'),range(item.minArea,item.maxArea,'m²'),range(item.minRooms,item.maxRooms,'szoba')];
+ const image=kind==='property'?photo(item):'';
+ const safeImage=/^(?:https?:\/\/|\/(?!\/)|blob:|data:image\/(?:jpeg|png|webp|gif);base64,)/i.test(image)?image:'/assets/living.jpg';
+ return {kind,id,title:String(item.title|| (kind==='property'?'Saját ingatlan':'Saját keresés')),location:entity?locationLabel(item):'',facts:facts.filter(Boolean).map(String),image:kind==='property'?safeImage:''};
+}
+function activeProfileSwitchCardMarkup(profile,side){
+ const kind=profile.kind,label=kind==='property'?'Ingatlan':kind==='search'?'Keresés':'Nincs kiválasztott profil';
+ return `<article class="active-profile-switch-card" data-profile-side="${side}" data-profile-kind="${kind||'none'}"${profile.id?` data-profile-id="${esc(profile.id)}"`:''}><div class="active-profile-switch-visual">${kind==='property'?`<img class="active-profile-switch-photo" src="${esc(profile.image)}" alt="">`:''}<span class="active-profile-switch-kind-icon" aria-hidden="true">${icon(kind==='property'?'home':kind==='search'?'search':'compass')}</span><span class="active-profile-switch-kind">${label}</span></div><div class="active-profile-switch-copy"><small class="active-profile-switch-step">${side==='old'?'Előző profil':'Következő profil'}</small><h3 class="active-profile-switch-name">${esc(profile.title)}</h3>${profile.location?`<p class="active-profile-switch-location">${esc(profile.location)}</p>`:''}${profile.facts.length?`<p class="active-profile-switch-facts">${profile.facts.map(esc).join(' · ')}</p>`:''}</div></article>`;
+}
+function focusActiveProfileProgress(){const root=document.getElementById('active-profile-progress');if(activeProfileProgress&&root&&!root.hidden&&document.activeElement!==root)root.focus({preventScroll:true});}
+function activeProfileProgressGuard(event){
+ syncActiveProfileProgressSession();
+ if(!activeProfileProgress)return false;
+ // Explicit logout remains available to session-management callers. All other
+ // clicks, including the backdrop, cannot reach the mounted editor/dialog.
+ if(['click','pointerdown'].includes(event.type)&&event.target?.closest?.('[data-action="disconnect"]')?.dataset?.action==='disconnect')return false;
+ const root=document.getElementById('active-profile-progress');
+ if(event.type==='focusin'&&root?.contains(event.target))return false;
+ if(event.type==='keydown'){
+  const panel=root?.querySelector('.active-profile-progress-dialog');
+  if(panel){
+   const height=panel.clientHeight||0,limit=Math.max(0,(panel.scrollHeight||0)-height),position=panel.scrollTop||0,step=Math.max(40,height*.85);
+   const positions={ArrowUp:position-40,ArrowDown:position+40,PageUp:position-step,PageDown:position+step,Home:0,End:limit,' ':position+(event.shiftKey?-step:step)};
+   if(Object.hasOwn(positions,event.key))panel.scrollTop=Math.min(limit,Math.max(0,positions[event.key]));
+  }
+ }
+ if(event.type!=='focusin')event.preventDefault();
+ event.stopImmediatePropagation?.();event.stopPropagation?.();
+ if(event.type==='keydown'||event.type==='focusin')focusActiveProfileProgress();
+ return true;
+}
+for(const type of ['pointerdown','click','keydown','focusin'])document.addEventListener(type,activeProfileProgressGuard,true);
 function clearActiveProfileProgress({resetObservation=false}={}){
- clearTimeout(activeProfileProgressTimer);activeProfileProgressTimer=null;activeProfileProgress=null;
- const status=document.getElementById('active-profile-progress');if(status){status.hidden=true;status.textContent='';}
+ clearTimeout(activeProfileProgressTimer);activeProfileProgressTimer=null;
+ const progress=activeProfileProgress;activeProfileProgress=null;
+ if(progress)document.body.style.overflow=progress.bodyOverflow;
+ const root=document.getElementById('active-profile-progress');if(root){root.hidden=true;root.innerHTML='';root.classList.remove('is-complete');}
  if(resetObservation)activeProfileObservation=null;
+ if(!progress||resetObservation)return;
+ const original=progress.restoreFocus,node=original?.node;
+ const connected=node&&(node.isConnected??(node.id?document.getElementById(node.id)===node:document.contains(node)));
+ const fallback=document.querySelector('.modal')||document.getElementById('app');
+ const target=connected?node:fallback;
+ if(target){if(!connected&&!target.hasAttribute?.('tabindex'))target.setAttribute('tabindex','-1');target.focus?.({preventScroll:true});if(connected&&typeof original.start==='number')node.setSelectionRange?.(original.start,original.end,original.direction);}
 }
 function syncActiveProfileProgressSession(){
  if(activeProfileProgress&&!activeProfileScopeCurrent(activeProfileProgress)||activeProfileObservation&&!activeProfileScopeCurrent(activeProfileObservation))clearActiveProfileProgress({resetObservation:true});
 }
-function showActiveProfileProgress(scope,active,{pending=false}={}){
+function showActiveProfileProgress(scope,active,{pending=false,previous,profile}={}){
  syncActiveProfileProgressSession();
  if(!activeProfileScopeCurrent(scope))return null;
- // A simultaneous refresh can acknowledge this write, or another tab's change.
- // Keep the pending request visible; its completion owns the dismissal timer.
+ // A simultaneous refresh can observe this write. Its request still owns the
+ // acknowledgement, so no successful animation or timer begins prematurely.
  if(activeProfileProgress?.pending)return activeProfileProgress;
  clearTimeout(activeProfileProgressTimer);activeProfileProgressTimer=null;
- const progress={...scope,active:active?{...active}:null,pending,startedAt:Date.now()};activeProfileProgress=progress;
- let status=document.getElementById('active-profile-progress');
- if(!status){status=document.createElement('div');status.id='active-profile-progress';status.className='active-profile-progress';status.setAttribute('role','status');status.setAttribute('aria-live','polite');status.setAttribute('aria-atomic','true');status.hidden=true;document.body.appendChild(status);}
- status.hidden=false;status.textContent='Most átváltjuk az aktív profilt…';return progress;
+ const focused=document.activeElement,restoreFocus=activeProfileProgress?.restoreFocus||{node:focused,start:focused?.selectionStart,end:focused?.selectionEnd,direction:focused?.selectionDirection};
+ const bodyOverflow=activeProfileProgress?.bodyOverflow??(document.body.style.overflow||'');
+ const progress={...scope,active:active?{...active}:null,previous,profile,pending,restoreFocus,bodyOverflow};activeProfileProgress=progress;document.body.style.overflow='hidden';
+ let root=document.getElementById('active-profile-progress');
+ if(!root){root=document.createElement('div');root.id='active-profile-progress';root.className='active-profile-progress';root.hidden=true;root.setAttribute('role','dialog');root.setAttribute('aria-modal','true');root.setAttribute('aria-labelledby','active-profile-progress-title');root.setAttribute('aria-describedby','active-profile-progress-status');root.setAttribute('tabindex','-1');document.body.appendChild(root);}
+ root.classList.remove('is-complete');root.setAttribute('aria-busy',String(pending));
+ root.innerHTML=`<div class="active-profile-progress-dialog"><h2 id="active-profile-progress-title">Aktív profil váltása</h2><div class="active-profile-switch-cards">${activeProfileSwitchCardMarkup(previous,'old')}<span class="active-profile-switch-arrow" aria-hidden="true">${icon('arrow')}</span>${activeProfileSwitchCardMarkup(profile,'new')}</div><p id="active-profile-progress-status" role="status" aria-live="polite" aria-atomic="true">Most átváltjuk az aktív profilt…</p></div>`;
+ root.hidden=false;focusActiveProfileProgress();return progress;
 }
 function finishActiveProfileProgress(progress,success){
  if(!progress||activeProfileProgress!==progress)return;
  if(!activeProfileScopeCurrent(progress)){clearActiveProfileProgress({resetObservation:true});return;}
  progress.pending=false;
  if(!success){clearActiveProfileProgress();return;}
- // This timer never delays the activation, its follow-up reads or navigation.
- activeProfileProgressTimer=setTimeout(()=>{if(activeProfileProgress===progress&&!progress.pending)clearActiveProfileProgress({resetObservation:!activeProfileScopeCurrent(progress)});},Math.max(0,activeProfileProgressDuration-(Date.now()-progress.startedAt)));
+ const root=document.getElementById('active-profile-progress');root?.setAttribute('aria-busy','false');
+ // CSS starts the complete transition even for an immediate demo receipt.
+ root?.classList.add('is-complete');
+ const status=document.getElementById('active-profile-progress-status');if(status)status.textContent=progress.profile.kind?'Az aktív profilodat átváltottuk.':'Az aktív profil megváltozott.';
+ // Always show the full transition after the server acknowledges the write.
+ // This separate timer never delays activation, follow-up reads or navigation.
+ activeProfileProgressTimer=setTimeout(()=>{if(activeProfileProgress===progress&&!progress.pending)clearActiveProfileProgress({resetObservation:!activeProfileScopeCurrent(progress)});},activeProfileProgressDuration);
 }
 function observeActiveProfile(snapshot,owner=model,session=onboardingSessionKey()){
  const scope={model:owner,session,userId:snapshot?.user?.id};
  if(!scope.userId||!activeProfileScopeCurrent(scope))return;
  syncActiveProfileProgressSession();
- const previous=activeProfileObservation;
+ const previous=activeProfileObservation,profile=activeProfileMiniSnapshot(snapshot.active,scope,snapshot);
  if(previous&&previous.userId!==scope.userId)clearActiveProfileProgress({resetObservation:true});
  else if(previous&&!sameActive(previous.active,snapshot.active)){
-  const progress=showActiveProfileProgress(scope,snapshot.active);
+  const progress=showActiveProfileProgress(scope,snapshot.active,{previous:previous.profile,profile});
   if(progress&&!progress.pending)finishActiveProfileProgress(progress,true);
  }
- activeProfileObservation={...scope,active:snapshot.active?{...snapshot.active}:null};
+ activeProfileObservation={...scope,active:snapshot.active?{...snapshot.active}:null,profile};
 }
-async function activateProfile(kind,id,{owner=model,session=onboardingSessionKey(),snapshot}={}){
+async function activateProfile(kind,id,{owner=model,session=onboardingSessionKey(),snapshot,profile:provided}={}){
  syncActiveProfileProgressSession();
  const scope={model:owner,session,userId:snapshot?.user?.id||activeProfileObservation?.userId||state?.user?.id};
  if(!activeProfileScopeCurrent(scope)){const error=new Error('A munkamenet időközben megváltozott.');error.code='API_READ_CANCELLED';throw error;}
  const previous=snapshot?snapshot.active:activeProfileObservation?.active??state?.active??owner.active;
- const progress=sameActive(previous,{kind,id})?null:showActiveProfileProgress(scope,{kind,id},{pending:true});
+ const oldProfile=activeProfileObservation&&sameActive(previous,activeProfileObservation.active)?activeProfileObservation.profile:activeProfileMiniSnapshot(previous,scope,snapshot);
+ const profile=activeProfileMiniSnapshot({kind,id},scope,snapshot,provided);
+ const progress=sameActive(previous,{kind,id})?null:showActiveProfileProgress(scope,{kind,id},{pending:true,previous:oldProfile,profile});
  try{
   const receipt=await owner.activate(kind,id);
-  if(activeProfileScopeCurrent(scope)&&(!activeProfileObservation?.userId||!scope.userId||activeProfileObservation.userId===scope.userId))activeProfileObservation={...scope,active:{kind,id}};
+  if(activeProfileScopeCurrent(scope)&&(!activeProfileObservation?.userId||!scope.userId||activeProfileObservation.userId===scope.userId))activeProfileObservation={...scope,active:{kind,id},profile};
   finishActiveProfileProgress(progress,true);return receipt;
  }catch(error){finishActiveProfileProgress(progress,false);throw error;}
 }
@@ -554,7 +629,7 @@ async function selectListingProfile(kind,id){
  picker.switchingId=id;paintListingProfilePicker(picker);
  await run(async release=>{
   try{
-   await activateProfile(kind,id,{owner:picker.view.model,session:picker.view.session});if(!release())return;
+   await activateProfile(kind,id,{owner:picker.view.model,session:picker.view.session,profile:row.profile});if(!release())return;
    resetRecommendations();markDiscoveryStale();incoming=[];incomingPage=null;
    if(routeLocation.hash!==picker.view.route)return;
    release.closeModal(true);await publicListingPage({refresh:true});
@@ -568,7 +643,7 @@ function openListingNewProfile(kind){
  openEditor(kind,undefined,{afterSave:async saved=>{
   if(!currentListingProfileView(view))return;
   await run(async release=>{
-   try{await activateProfile(kind,saved.id,{owner:view.model,session:view.session});}catch(error){if(release())toast('Az új profilodat elmentettük. Az aktiválásához válaszd ki a profilváltóban.',true);return;}
+   try{await activateProfile(kind,saved.id,{owner:view.model,session:view.session,profile:saved});}catch(error){if(release())toast('Az új profilodat elmentettük. Az aktiválásához válaszd ki a profilváltóban.',true);return;}
    if(!release())return;resetRecommendations();markDiscoveryStale();incoming=[];incomingPage=null;
    if(routeLocation.hash===view.route)await publicListingPage({refresh:true});
   });
@@ -1534,7 +1609,7 @@ function bindOwnedProfileFilters(root=document){
 function messageProfiles(){return liveOwnedProfiles().map((row,index)=>({...row,index,unread:profileActivityCounts('messages',{kind:row.kind,id:row.profile.id})})).sort((a,b)=>Number(sameActive(state.active,{kind:b.kind,id:b.profile.id}))-Number(sameActive(state.active,{kind:a.kind,id:a.profile.id}))||b.unread-a.unread||a.index-b.index);}
 function messageProfileCardMarkup(row){
  const active=sameActive(state.active,{kind:row.kind,id:row.profile.id});
- return `<button type="button" class="message-profile-card ${active?'is-active':''}" data-action="activate-one" data-activation-page="messages" data-kind="${row.kind}" data-id="${esc(row.profile.id)}" data-owned-profile-title="${esc(row.profile.title||'')}" aria-pressed="${active}"><span class="message-profile-title">${esc(row.profile.title||'Profil')}</span>${row.unread?`<span class="profile-activity-badge ${active?'is-active':'is-inactive'}" aria-label="${num(row.unread)} olvasatlan üzenet">${num(row.unread)}</span>`:''}</button>`;
+ return `<button type="button" class="message-profile-card ${active?'is-active':''}" data-action="activate-one" data-activation-page="messages" data-kind="${row.kind}" data-id="${esc(row.profile.id)}" data-owned-profile-title="${esc(row.profile.title||'')}" aria-pressed="${active}"><span class="message-profile-icon" role="img" aria-label="${row.kind==='property'?'Ingatlan':'Keresés'}">${icon(row.kind==='property'?'home':'search')}</span><span class="message-profile-title">${esc(row.profile.title||'Profil')}</span><span class="message-profile-state">${active?'Aktív profil':''}</span>${row.unread?`<span class="profile-activity-badge ${active?'is-active':'is-inactive'}" aria-label="${num(row.unread)} olvasatlan üzenet">${num(row.unread)}</span>`:''}</button>`;
 }
 function messageProfileStripMarkup(){
  const rows=messageProfiles();return rows.length?`<section class="message-profile-picker" aria-label="Saját profilok beszélgetései"><div id="message-profile-strip" class="message-profile-strip">${rows.map(messageProfileCardMarkup).join('')}<button type="button" class="message-profile-more" data-action="message-profiles" hidden>Továbbiak megtekintése ${icon('chevron')}</button></div></section>`:'';
@@ -1543,21 +1618,22 @@ let messageProfileStripCleanup=null;
 function measureMessageProfileStrip(){
  const row=document.getElementById('message-profile-strip');if(!row||typeof row.getBoundingClientRect!=='function')return;
  const cards=[...row.querySelectorAll('.message-profile-card')],more=row.querySelector('.message-profile-more');if(!cards.length||!more)return;
- for(const card of cards){card.hidden=false;card.style.maxWidth='';}more.hidden=true;
+ row.style.removeProperty('--message-profile-size');for(const card of cards)card.hidden=false;more.hidden=true;
  const width=row.getBoundingClientRect().width;if(!width)return;
  const gap=typeof getComputedStyle==='function'?parseFloat(getComputedStyle(row).columnGap)||0:8;
- const widths=cards.map(card=>card.getBoundingClientRect().width),total=widths.reduce((sum,value)=>sum+value,0)+gap*Math.max(0,cards.length-1);
+ let widths=cards.map(card=>card.getBoundingClientRect().width);const total=widths.reduce((sum,value)=>sum+value,0)+gap*Math.max(0,cards.length-1);
+ if(cards.length===1&&widths[0]>width){row.style.setProperty('--message-profile-size',`${width}px`);row.classList.remove('has-overflow');return;}
  if(total<=width+1){row.classList.remove('has-overflow');return;}
  row.classList.add('has-overflow');more.hidden=false;
+ // When the active card and More cannot fit, keep both square at the same size.
+ if(widths[0]+more.getBoundingClientRect().width+gap>width+1){row.style.setProperty('--message-profile-size',`${Math.max(1,Math.floor((width-gap)/2))}px`);widths=cards.map(card=>card.getBoundingClientRect().width);}
  const available=Math.max(0,width-more.getBoundingClientRect().width-gap);let used=0,overflowed=false;
  cards.forEach((card,index)=>{const next=used+(index?gap:0)+widths[index];if(index>0&&(overflowed||next>available+1)){card.hidden=true;overflowed=true;}else used=next;});
- // The first (active) profile remains visible even beside the overflow action.
- cards[0].style.maxWidth=`${Math.max(1,available)}px`;
 }
 function mountMessageProfileStrip(){
  messageProfileStripCleanup?.();messageProfileStripCleanup=null;
  const row=document.getElementById('message-profile-strip');if(!row)return;
- const measure=()=>{for(const card of row.querySelectorAll('.message-profile-card'))card.style.maxWidth='';measureMessageProfileStrip();};
+ const measure=()=>measureMessageProfileStrip();
  const observer=typeof ResizeObserver==='function'?new ResizeObserver(measure):null;observer?.observe(row);window.addEventListener('resize',measure);measure();
  messageProfileStripCleanup=()=>{observer?.disconnect();window.removeEventListener?.('resize',measure);};
 }
