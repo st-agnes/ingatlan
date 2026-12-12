@@ -55,7 +55,9 @@ async function verifyMessageProfilePicker(page,viewport,interact){
   }
   raw.searches.push({...search,id:'archived-picker-search',title:'Archivált profil',ownerId:raw.userId,archived:true});localStorage.setItem(STORAGE_KEY,JSON.stringify(raw));
  });
- await page.goto(origin+'/#messages',{waitUntil:'domcontentloaded'});await page.locator('#message-profile-strip').waitFor();
+ // Raw localStorage fixtures require a fresh model; a hash-only visit can
+ // keep the previous document's in-memory demo instance alive.
+ await page.goto(origin+'/#messages',{waitUntil:'domcontentloaded'});await page.reload({waitUntil:'domcontentloaded'});await page.locator('#message-profile-strip').waitFor();
  assert.equal(await page.locator('.content>.page-heading').count(),0,'The message title and description are replaced by the owned-profile row');
  const strip=page.locator('#message-profile-strip'),cards=strip.locator('.message-profile-card');
  assert.equal(await cards.count(),13);assert.equal(await strip.locator('[data-id="archived-picker-search"]').count(),0);
@@ -83,7 +85,7 @@ async function verifyMessageProfilePicker(page,viewport,interact){
  await page.locator('#activation-profile-filter').fill('tesztprofil 13');assert.equal(await page.locator('.modal .activate-option:visible').count(),1);await page.locator('#activation-profile-filter').fill('semmi találat');assert.equal(await page.locator('.modal .activate-option:visible').count(),0);assert.equal(await page.locator('#activation-profile-filter').isVisible(),true);await interact(page.locator('.modal-close'));
  await page.goto(origin+'/#searches',{waitUntil:'domcontentloaded'});await page.locator('#owned-entities-filter').waitFor();await page.locator('#owned-entities-filter').fill('tesztprofil 11');assert.equal(await page.locator('.entity-card:visible').count(),1);assert.equal(await page.locator('.entity-card:visible h3').innerText(),'Tesztprofil 11 hosszabb címmel');
  await page.evaluate(async()=>{const {STORAGE_KEY}=await import('/model.js'),raw=JSON.parse(localStorage.getItem(STORAGE_KEY)),property=raw.properties[0];for(let index=1;index<=13;index++)raw.properties.push({...property,id:'picker-property-'+index,ownerId:raw.userId,title:`Saját statisztika ${String(index).padStart(2,'0')}`,archived:false});localStorage.setItem(STORAGE_KEY,JSON.stringify(raw));});
- await page.goto(origin+'/#insights',{waitUntil:'domcontentloaded'});await page.locator('#insights-profile-filter').waitFor();await page.locator('#insights-profile-filter').fill('statisztika 12');assert.deepEqual(await page.locator('#insights-property option').evaluateAll(options=>options.filter(option=>!option.hidden&&!option.disabled).map(option=>option.textContent)),['Saját statisztika 12']);
+ await page.goto(origin+'/#insights',{waitUntil:'domcontentloaded'});await page.reload({waitUntil:'domcontentloaded'});await page.locator('#insights-profile-filter').waitFor();await page.locator('#insights-profile-filter').fill('statisztika 12');assert.deepEqual(await page.locator('#insights-property option').evaluateAll(options=>options.filter(option=>!option.hidden&&!option.disabled).map(option=>option.textContent)),['Saját statisztika 12']);
  await page.locator('#insights-profile-filter').fill('semmi találat');assert.equal(await page.locator('.insights-property-selector [data-owned-profile-no-results]').isVisible(),true);assert.equal(await page.locator('#insights-profile-filter').isVisible(),true);
  console.log(`Message profile picker ${viewport.name}: unread ordering, activation, measured overflow and unfiltered title searches including statistics passed.`);
 }
