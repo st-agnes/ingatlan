@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {listingHref,parsePublicListingRoute,createPublicRouteLocation,createListingNavigationState,listingNavigationReturn,publicListingLoading,publicAuthorMarkup,publicSearchCard,publicPropertyCard,publicListingMarkup,publicListingError,visibleListingAddress,safeListingImages,listingContextMarkup,listingProfileOptionsMarkup} from '../dist/public-listings.js';
-import {interestIconMarkup,decisionDockMarkup,mutualContactMarkup,INTEREST_SENT_MESSAGE} from '../dist/interest.js';
+import {interestIconMarkup,decisionDockMarkup,mutualContactMarkup,connectionQuickActionsMarkup,INTEREST_SENT_MESSAGE} from '../dist/interest.js';
 import {matchComparisonMarkup} from '../dist/matching-presentation.js';
 
 const key='property-'+'a'.repeat(64),searchKey='search-'+'b'.repeat(64);
@@ -35,6 +35,11 @@ test('unproven, external and same-listing navigation never offers an invented re
  for(const from of ['/ingatlan/'+key,'/#listing/property/'+key])assert.equal(createListingNavigationState(from,'property',key),null,'Opening the same listing adds no fake history entry');
  for(const state of [null,{}, {otthonraListingReturn:'discover'},{otthonraListingNavigation:{from:'/#messages',to:'/ingatlan/wrong'}}])assert.equal(listingNavigationReturn(state,'/ingatlan/'+key),null);
  const mismatch=createListingNavigationState('/#messages','property',key,{page:'discover'});assert.equal(listingNavigationReturn(mismatch,'/ingatlan/'+key).page,null,'A source-page hint cannot turn a messages entry into discovery');
+});
+test('listing history restores the exact conversation route and retains its messages source page',()=>{
+ const from='/#messages/chat/match%20one',saved=createListingNavigationState(from,'property',key,{page:'messages'}),navigation=listingNavigationReturn(saved,'/ingatlan/'+key);
+ assert.equal(navigation.from,from);assert.equal(navigation.page,'messages');
+ assert.equal(listingNavigationReturn(createListingNavigationState(from,'property',key,{page:'matches'}),'/ingatlan/'+key).page,null,'A conversation cannot claim another workspace page');
 });
 test('loaded, loading and unavailable listings share one short proven Back control',()=>{
  const views=[navigation=>publicListingMarkup(property,navigation),navigation=>publicListingLoading(navigation),navigation=>publicListingError(false,navigation),navigation=>publicListingError(true,navigation)];
@@ -141,12 +146,12 @@ test('prior one-sided decisions stay visible without allowing another charge',()
  const lowCredits=publicListingMarkup(property,{signedIn:true,context:{...activeContext,credits:1}});
  assert.match(lowCredits,/<button[^>]*data-liked="true"[^>]*aria-pressed="false">/);assert.match(lowCredits,/<button[^>]*data-liked="false"[^>]*aria-pressed="false">/);assert.doesNotMatch(lowCredits,/nincs elegendő kredited/);
 });
-test('mutual listings replace both decisions with the existing verified contact action',()=>{
- for(const [context,connection] of [[{...activeContext,matchId:'match-id'},null],[{unavailableReason:'opposite_profile_required',active:{kind:'property'}},{connected:true}],[null,{connected:true}]]){
+test('mutual listings replace both decisions with the same three authorized contact actions as matched cards',()=>{
+ for(const [context,connection] of [[{...activeContext,matchId:'match-id'},null],[{unavailableReason:'opposite_profile_required',active:{kind:'property'}},{connected:true,matchId:'match-id'}],[null,{connected:true,matchId:'match-id'}]]){
   const markup=publicListingMarkup(property,{signedIn:true,context,connection});
-  assert.match(markup,/public-listing-mutual-dock/);assert.match(markup,/Az érdeklődés kölcsönös!/);assert.match(markup,/data-action="public-listing-contact-info"/);
-  assert.match(markup,/class="btn btn-orange" data-action="public-listing-contact-info"/,'Mutual listing contact uses the same orange action as the matches cards');
-  assert.doesNotMatch(markup,/data-action="public-listing-decision"|anna@example|555 0191/,'The footer opens authorized contacts rather than exposing or submitting them');
+  assert.match(markup,/connection-quick-actions public-listing-decision-dock public-listing-decisions public-listing-mutual-dock/);assert.match(markup,/data-action="public-listing-open-chat" data-id="match-id"/);
+  for(const label of ['Üzenetek','Hívás','Email'])assert.ok(markup.includes('>'+label+'</span>'));assert.equal((markup.match(/class="connection-quick-action(?: is-unavailable)?"/g)||[]).length,3);
+  assert.doesNotMatch(markup,/data-action="public-listing-decision"|anna@example|555 0191/,'Pending contact lookup never exposes unverified contact values or submits a decision');
  }
  assert.doesNotMatch(publicListingMarkup(property,{context:{...activeContext,matchId:'match-id'},connection:{connected:true}}),/public-listing-mutual-dock/,'An anonymous page never gains account actions');
 });
@@ -210,14 +215,16 @@ test('authenticated foreign listing details offer one discreet report by public 
  }
  for(const options of [{signedIn:false},{signedIn:true,context:null},{signedIn:true,context:{unavailableReason:'own_listing'}}])assert.doesNotMatch(publicListingMarkup(property,options),/data-action="public-listing-report"/,'Own, anonymous and unknown-owner contexts expose no report action');
 });
-test('own listing details replace every creation and profile option with a yellow informational notice',()=>{
+test('own listing details replace creation and profile options with their notice and exact owned actions',()=>{
  for(const kind of ['property','search']){
   const detail=kind==='property'?property:{kind:'search',key:searchKey,sourceKey:searchKey,title:'Saját keresésem',listing:{type:'Lakás',locations:['Debrecen'],maxPrice:90}};
-  const context={...activeContext,active:{...activeContext.active,kind:kind==='property'?'search':'property'},unavailableReason:'own_listing'};
+  const context={...activeContext,active:{...activeContext.active,kind:kind==='property'?'search':'property'},unavailableReason:'own_listing',ownProfile:{kind,id:'owned-'+kind},ownProfileActivity:{kind,id:'owned-'+kind,unreadMessageCount:3}};
   assert.equal(listingContextMarkup(context,{kind}),'','Canonical ownership overrides even a stale active-profile comparison');
   const markup=publicListingMarkup(detail,{signedIn:true,context,connection:{connected:true}});
-  assert.match(markup,/class="public-listing-own-notice" role="status"/);assert.ok(markup.includes('>Ez a saját '+(kind==='property'?'ingatlanod':'keresésed')+'.</span>'));
-  assert.doesNotMatch(markup,/class="public-listing-context|class="public-listing-invitation|data-action="(?:onboarding-start|onboarding-copy-search|public-listing-profiles|public-listing-new-profile|public-listing-decision|public-listing-contact-info)"/);
+  assert.match(markup,/class="public-listing-own-notice"/);assert.match(markup,/class="public-listing-own-message" role="status"/);assert.ok(markup.includes('>Ez a saját '+(kind==='property'?'ingatlanod':'keresésed')+'.</span>'));
+  assert.doesNotMatch(markup,/class="public-listing-context|class="public-listing-invitation|data-action="(?:onboarding-start|onboarding-copy-search|public-listing-profiles|public-listing-new-profile|public-listing-decision)"/);
+  for(const action of ['messages','edit'])assert.ok(markup.includes('data-action="public-listing-own-'+action+'" data-kind="'+kind+'" data-id="owned-'+kind+'"'));
+  assert.equal(markup.includes('data-action="public-listing-own-stats"'),kind==='property');assert.match(markup,/3 olvasatlan üzenet/);
   assert.match(markup,/<h1>/);assert.match(markup,/public-listing-specification/);
  }
  const pending=publicListingMarkup(property,{signedIn:true,context:null});
@@ -270,19 +277,27 @@ test('profile picker errors remain text and unavailable pair gates do not offer 
  }
 });
 
-test('only a connected signed-in advertiser name becomes a contact action without exposing contacts in the page',()=>{
- const connection={connected:true,matchId:'match-1',contact:{name:'PRIVATE-FULL-NAME',email:'PRIVATE-EMAIL',phone:'PRIVATE-PHONE'}};
+test('every detail advertiser name opens a dialog while only verified signed-in contacts enter quick actions',()=>{
+ const connection={connected:true,matchId:'match-1',contact:{name:'PRIVATE-FULL-NAME',email:'anna@example.test',phone:'+36 30 555 0191'}};
  for(const signedIn of [false,true])for(const connected of [false,true]){
   const html=publicListingMarkup(property,{signedIn,connection:{...connection,connected}});
-  assert.equal(html.includes('data-action="public-listing-contact-info"'),signedIn&&connected);
-  assert.doesNotMatch(html,/PRIVATE-FULL-NAME|PRIVATE-EMAIL|PRIVATE-PHONE/);
-  if(signedIn&&connected)assert.match(html,/class="owner-first-name public-author-name"/);
+  assert.match(html,/data-action="public-listing-contact-info"/);assert.match(html,/class="owner-first-name public-author-name"/);
+  assert.equal(html.includes('href="mailto:anna@example.test"'),signedIn&&connected);
+  assert.equal(html.includes('href="tel:+36305550191"'),signedIn&&connected);
+  assert.doesNotMatch(html,/PRIVATE-FULL-NAME/);
  }
- const author=publicAuthorMarkup({ownerFirstName:'Anna',ownerAccountType:'private'},{contactAvailable:true});
+ const author=publicAuthorMarkup({ownerFirstName:'Anna',ownerAccountType:'private'},{clickable:true,contactAvailable:true});
  assert.match(author,/Anna elérhetőségei és beszélgetés/);assert.equal((author.match(/<button\b/g)||[]).length,2,'Contact and account explanation are sibling buttons');
  const ordinary=publicAuthorMarkup({ownerFirstName:'Anna'});assert.equal((ordinary.match(/<span\b/g)||[]).length,(ordinary.match(/<\/span>/g)||[]).length,'Account icons do not close an ancestor span');
 });
-
+test('connected detail and card quick actions share exact safe contact targets and icons',()=>{
+ const contact={phone:'06 30 555 0191',email:'anna+otthon@example.test'},id='match"<&',connection={connected:true,matchId:id,contact};
+ const detail=publicListingMarkup(property,{signedIn:true,connection}),card=connectionQuickActionsMarkup({id,partner:contact},{chatAction:'public-listing-open-chat',className:'public-listing-decision-dock public-listing-decisions public-listing-mutual-dock'});
+ assert.ok(detail.includes(card),'Detail renders the same shared quick-action markup');assert.match(card,/data-id="match&quot;&lt;&amp;"/);assert.match(card,/href="tel:\+36305550191"/);assert.match(card,/href="mailto:anna%2Botthon@example.test"/);
+ for(const partner of [{phone:'javascript:alert(1)',email:'bad@example.test?subject=private'},{phone:'+36 30 555 0191;ext=12',email:'" onmouseover="bad'}]){
+  const html=connectionQuickActionsMarkup({id:'m',partner});assert.equal((html.match(/aria-disabled="true"/g)||[]).length,2);assert.doesNotMatch(html,/href=|javascript:|onmouseover/);
+ }
+});
 
 test('clean public routes keep app identities without adding a fragment and preserve campaign attribution on exit',()=>{
  const location={pathname:'/ingatlan/'+key,search:'?utm_source=google&utm_campaign=elado',hash:''},writes=[],history={state:{origin:'discover'},replaceState(state,_title,url){writes.push({state,url});const target=new URL(url,'https://otthonra.example');Object.assign(location,{pathname:target.pathname,search:target.search,hash:target.hash});},pushState(state,_title,url){this.replaceState(state,_title,url);}};
