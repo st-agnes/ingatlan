@@ -10,6 +10,53 @@ const {chromium}=await import(playwrightUrl);
 const origin=new URL(process.argv[2]||'http://127.0.0.1:3000').origin;
 const screenshots=resolve('.local/browser-tests/screenshots');
 const viewports=[{name:'desktop',width:1280,height:900,touch:false},{name:'tablet',width:800,height:1100,touch:true},{name:'mobile',width:390,height:844,touch:true}];
+async function installProfileSwitchClock(page){await page.clock.install({time:new Date()});}
+async function finishProfileSwitch(page){
+ await page.waitForFunction(()=>{
+  const progress=document.getElementById('active-profile-progress');
+  return !progress||progress.hidden||progress.classList.contains('is-complete');
+ });
+ const progress=page.locator('#active-profile-progress');
+ if(await progress.isVisible()){
+  // Only an acknowledged switch may advance its independent dismissal timer.
+  await page.clock.runFor(2200);
+  await progress.waitFor({state:'hidden'});
+  await page.clock.resume();
+ }
+}
+async function verifySquareProfileCards(cards,viewport){
+ const expectedSize=viewport.width<=720?104:112;
+ const actual=await cards.evaluateAll(elements=>elements.filter(element=>!element.hidden).map(element=>{
+  const box=element.getBoundingClientRect(),title=element.querySelector('.message-profile-title'),icon=element.querySelector('.message-profile-icon'),state=element.querySelector('.message-profile-state'),style=getComputedStyle(element),titleStyle=getComputedStyle(title),titleBox=title.getBoundingClientRect(),iconBox=icon.getBoundingClientRect();
+  return{id:element.dataset.id,kind:element.dataset.kind,active:element.getAttribute('aria-pressed')==='true',width:box.width,height:box.height,background:style.backgroundColor,border:style.borderTopColor,titleClamp:titleStyle.webkitLineClamp,titleWhiteSpace:titleStyle.whiteSpace,titleHeight:titleBox.height,lineHeight:parseFloat(titleStyle.lineHeight),titleInside:titleBox.left>=box.left&&titleBox.right<=box.right&&titleBox.top>=box.top&&titleBox.bottom<=box.bottom,iconLabel:icon.getAttribute('aria-label'),iconRole:icon.getAttribute('role'),iconPaths:[...icon.querySelectorAll('svg path')].map(path=>path.getAttribute('d')).join(' '),iconVisible:iconBox.width>0&&iconBox.height>0,activeLabel:state.textContent.trim()};
+ }));
+ assert.ok(actual.length>0,'There is at least one visible owned profile card');
+ for(const card of actual){
+  assert.ok(Math.abs(card.width-card.height)<1,`Profile ${card.id} has an actual square border box`);assert.ok(Math.abs(card.width-expectedSize)<1,`Profile ${card.id} uses the compact ${expectedSize}px square`);
+  assert.equal(card.titleClamp,'2');assert.notEqual(card.titleWhiteSpace,'nowrap');assert.ok(card.titleHeight<=card.lineHeight*2+1&&card.titleInside,'A title occupies at most two lines inside its card');
+  assert.equal(card.iconRole,'img');assert.equal(card.iconLabel,card.kind==='property'?'Ingatlan':'Keresés');assert.ok(card.iconVisible,'Every profile has a visible semantic kind icon');assert.match(card.iconPaths,card.kind==='property'?/^M3 10 12 3l9 7/:/^M21 21l-4\.4-4\.4/,'The icon drawing matches the profile kind');
+  assert.equal(card.activeLabel,card.active?'Aktív profil':'','The active profile is explicitly identified');
+  if(card.active){assert.ok(['rgb(255, 244, 223)','rgb(255, 237, 200)'].includes(card.background),'Active and hovered active cards use an amber background');assert.ok(['rgb(200, 135, 50)','rgb(174, 107, 33)'].includes(card.border),'Active cards use an amber frame');}
+ }
+ return actual;
+}
+async function verifySwitchCards(page,expected){
+ const progress=page.locator('#active-profile-progress');await progress.waitFor({state:'visible'});
+ assert.equal(await progress.getAttribute('role'),'dialog');assert.equal(await progress.getAttribute('aria-modal'),'true');assert.equal(await progress.getAttribute('aria-busy'),'true');assert.equal(await progress.getAttribute('aria-labelledby'),'active-profile-progress-title');
+ assert.equal(await progress.locator('button,[data-action="close"],.modal-close').count(),0,'The switching dialog has no close control');assert.equal(await progress.locator('.active-profile-switch-card').count(),2);
+ for(const [side,profile]of Object.entries(expected)){
+  const card=progress.locator(`[data-profile-side="${side}"]`);assert.equal(await card.getAttribute('data-profile-kind'),profile.kind);assert.equal(await card.getAttribute('data-profile-id'),profile.id);assert.equal(await card.locator('.active-profile-switch-name').innerText(),profile.title);assert.equal(await card.locator('.active-profile-switch-location').innerText(),profile.location);
+  assert.equal(await card.locator('.active-profile-switch-facts').innerText(),profile.facts,'The mini-card keeps the actual owned profile facts');assert.equal(await card.locator('.active-profile-switch-kind').innerText(),profile.kind==='property'?'Ingatlan':'Keresés');
+  assert.match(await card.locator('.active-profile-switch-kind-icon path').getAttribute('d'),profile.kind==='property'?/^M3 10 12 3l9 7/:/^M21 21l-4\.4-4\.4/);
+  assert.equal(await card.locator('.active-profile-switch-photo').count(),profile.kind==='property'?1:0);if(profile.kind==='property')assert.equal(await card.locator('.active-profile-switch-photo').getAttribute('src'),profile.image,'The property mini-card uses its own thumbnail');
+ }
+ const layout=await progress.evaluate(root=>{
+  const panel=root.querySelector('.active-profile-progress-dialog').getBoundingClientRect(),old=root.querySelector('[data-profile-side="old"]').getBoundingClientRect(),next=root.querySelector('[data-profile-side="new"]').getBoundingClientRect();return{panel:panel.toJSON(),old:old.toJSON(),next:next.toJSON(),width:innerWidth,height:innerHeight};
+ });
+ assert.ok(Math.abs((layout.panel.left+layout.panel.right)/2-layout.width/2)<1&&Math.abs((layout.panel.top+layout.panel.bottom)/2-layout.height/2)<1,'The independent dialog is centered in both viewport axes');assert.ok(layout.panel.left>=0&&layout.panel.right<=layout.width&&layout.panel.top>=0&&layout.panel.bottom<=layout.height,'The complete switching dialog fits the viewport');assert.ok(layout.old.right<layout.next.left&&Math.abs(layout.old.top-layout.next.top)<1,'The previous profile stays left and the next profile stays right at every size');
+ assert.equal(await progress.locator('[data-profile-side="new"]').evaluate(element=>getComputedStyle(element).filter),'grayscale(1)','The target profile stays gray until acknowledgement');
+ return progress;
+}
 async function verifyWorkspaceProfileHeader(page,viewport,interact){
  const pages=['discover','properties','searches','incoming','matches','messages','credits','settings','notifications','insights'];
  for(const name of pages){
@@ -22,20 +69,45 @@ async function verifyWorkspaceProfileHeader(page,viewport,interact){
  await interact(page.locator('#workspace-active-profile [data-action="activate"]'));await page.locator('.modal .activate-option').first().waitFor();
  await interact(page.locator('.modal [data-action="activate-one"][data-kind="property"][data-id="own-p1"]'));await page.locator('.modal').waitFor({state:'detached'});
  await page.locator('#workspace-active-profile[data-active-kind="property"][data-active-id="own-p1"]').waitFor();
+ await finishProfileSwitch(page);
  assert.equal(new URL(page.url()).hash,'#insights','Switching the common header preserves the current workspace page');assert.equal(await page.locator('#workspace-active-profile').getAttribute('data-active-kind'),'property');
  await interact(page.locator('#workspace-active-profile [data-action="activate"]'));await interact(page.locator('.modal [data-action="activate-one"][data-kind="search"][data-id="own-s1"]'));await page.locator('.modal').waitFor({state:'detached'});
  await page.locator('#workspace-active-profile[data-active-kind="search"][data-active-id="own-s1"]').waitFor();
+ await finishProfileSwitch(page);
  assert.equal(new URL(page.url()).hash,'#insights');assert.equal(await page.locator('#workspace-active-profile').getAttribute('data-active-id'),'own-s1');
  await page.goto(origin+'/#settings',{waitUntil:'domcontentloaded'});await page.locator('#profile-form').waitFor();
  const settingsForm=await page.locator('#profile-form').elementHandle(),settingsSwitch=await page.locator('#workspace-profile-switch').elementHandle();
- await page.locator('#f-name').fill('Még nem mentett profilnév');await interact(page.locator('#workspace-profile-switch'));await interact(page.locator('.modal [data-action="activate-one"][data-kind="property"][data-id="own-p1"]'));await page.locator('.modal').waitFor({state:'detached'});
+ const expectedSwitch=await page.evaluate(async()=>{
+  const {model}=await import('/model.js'),{getLocation}=await import('/locations.js'),snapshot=model.getState(),old=snapshot.searches.find(profile=>profile.id===snapshot.active.id),next=snapshot.properties.find(profile=>profile.id==='own-p1'),location=profile=>(profile.locationIds||[profile.locationId]).map(getLocation).filter(Boolean).map(place=>place.label).join(', ');
+  return{old:{kind:'search',id:old.id,title:old.title,location:location(old),facts:'Lakás · 55–85 M Ft · 50–85 m² · 2–4 szoba'},new:{kind:'property',id:next.id,title:next.title,location:location(next),facts:'Lakás · 67,9 M Ft · 58 m² · 2 szoba',image:next.images[0]}};
+ });
+ await page.evaluate(async()=>{const {model}=await import('/model.js'),activate=model.activate;const pending=new Promise(resolve=>{globalThis.finishSettingsProfileActivation=resolve;});model.activate=async(...args)=>{await pending;model.activate=activate;return activate(...args);};});
+ await page.locator('#f-name').fill('Még nem mentett profilnév');await interact(page.locator('#workspace-profile-switch'));const activationDialog=await page.locator('.modal').elementHandle(),bodyOverflowBefore=await page.evaluate(()=>document.body.style.overflow);
+ // Trigger the ordinary activation action while the preserved editor owns
+ // focus, so the independent overlay must restore the same input and caret.
+ await page.evaluate(()=>{const input=document.getElementById('f-name');input.focus();input.setSelectionRange(3,8);document.querySelector('.modal [data-action="activate-one"][data-kind="property"][data-id="own-p1"]').click();});
+ const switching=await verifySwitchCards(page,expectedSwitch);assert.equal(await switching.evaluate(element=>document.activeElement===element),true);assert.equal(await activationDialog.evaluate(element=>element.isConnected),true,'Progress preserves the existing activation dialog while the request is pending');
+ await page.keyboard.press('Escape');await page.keyboard.press('Tab');await page.keyboard.press('Shift+Tab');await interact(switching,{position:{x:2,y:2}});assert.equal(await switching.isVisible(),true,'Escape, keyboard traversal and the backdrop cannot dismiss a switch');assert.equal(await switching.evaluate(element=>document.activeElement===element),true,'Keyboard focus stays in the switching dialog');assert.equal(await activationDialog.evaluate(element=>element.isConnected),true,'Backdrop and Escape never dismiss the underlying dialog');
+ const progressPanel=switching.locator('.active-profile-progress-dialog'),panelMaxHeight=await progressPanel.evaluate(element=>element.style.maxHeight),backgroundScroll=await page.evaluate(()=>document.scrollingElement.scrollTop);
+ assert.equal(await page.evaluate(()=>document.body.style.overflow),'hidden','The underlying page stays locked while the switching dialog is open');assert.equal(await switching.evaluate(element=>getComputedStyle(element).touchAction),'pan-y');assert.equal(await progressPanel.evaluate(element=>getComputedStyle(element).overscrollBehaviorY),'contain');
+ await progressPanel.evaluate(element=>{element.style.maxHeight='180px';element.scrollTop=0;});assert.equal(await progressPanel.evaluate(element=>element.scrollHeight>element.clientHeight),true,'The short dialog has real overflow');await page.keyboard.press('PageDown');await page.waitForFunction(()=>document.querySelector('.active-profile-progress-dialog').scrollTop>0);assert.equal(await switching.evaluate(element=>document.activeElement===element),true);assert.equal(await page.evaluate(()=>document.scrollingElement.scrollTop),backgroundScroll,'Page Down scrolls the dialog while the background stays still');await progressPanel.evaluate((element,maxHeight)=>{element.style.maxHeight=maxHeight;},panelMaxHeight);
+ await page.locator('#f-name').evaluate(element=>element.focus());await page.keyboard.type('blokkolt');assert.equal(await page.locator('#f-name').inputValue(),'Még nem mentett profilnév','Background input cannot be edited during the switch');
+ await page.evaluate(()=>{globalThis.finishSettingsProfileActivation();delete globalThis.finishSettingsProfileActivation;});await page.locator('.modal').waitFor({state:'detached'});await page.locator('#active-profile-progress.is-complete').waitFor();assert.equal(await switching.getAttribute('aria-busy'),'false');
  await page.locator('#workspace-active-profile[data-active-kind="property"][data-active-id="own-p1"]').waitFor();assert.equal(new URL(page.url()).hash,'#settings');assert.equal(await settingsForm.evaluate(element=>element.isConnected),true,'Switching the profile retains the unsaved settings form');assert.equal(await settingsSwitch.evaluate(element=>element.isConnected),true,'The header switch remains the same interactive node');assert.equal(await page.locator('#f-name').inputValue(),'Még nem mentett profilnév');
+ // Finish the actual CSS transitions explicitly before sampling their final
+ // colors; the separate browser-clock helper advances only the dismiss timer.
+ const animations=await switching.locator('.active-profile-switch-card').evaluateAll(elements=>elements.map(element=>({side:element.dataset.profileSide,animations:element.getAnimations().map(animation=>({duration:animation.effect.getTiming().duration,filters:animation.effect.getKeyframes().map(frame=>frame.filter)}))})));
+ for(const {side,animations:effects}of animations){const filters=side==='old'?['grayscale(0)','grayscale(1)']:['grayscale(1)','grayscale(0)'];assert.ok(effects.some(effect=>typeof effect.duration==='number'&&Math.abs(effect.duration-2000)<1&&effect.filters[0]===filters[0]&&effect.filters.at(-1)===filters[1]),`The ${side} profile has a real two-second grayscale animation in the correct direction`);}
+ await switching.evaluate(root=>{for(const element of root.querySelectorAll('.active-profile-switch-card'))for(const animation of element.getAnimations())animation.finish();});assert.equal(await switching.locator('[data-profile-side="old"]').evaluate(element=>getComputedStyle(element).filter),'grayscale(1)');assert.equal(await switching.locator('[data-profile-side="new"]').evaluate(element=>getComputedStyle(element).filter),'grayscale(0)');await finishProfileSwitch(page);
+ assert.equal(await page.evaluate(()=>document.body.style.overflow),bodyOverflowBefore,'Dismissal restores the original body overflow');
+ assert.deepEqual(await page.locator('#f-name').evaluate(element=>({focused:document.activeElement===element,start:element.selectionStart,end:element.selectionEnd})),{focused:true,start:3,end:8},'After animation, focus and the selection return to the preserved editor input');
  // End the dirty-settings scenario with a fresh document: changing only the
  // hash can preserve that form while the next workspace view loads.
  await page.evaluate(async()=>{(await import('/model.js')).model.activate('search','own-s1');});
  await page.goto(origin+'/#messages',{waitUntil:'domcontentloaded'});await page.reload({waitUntil:'domcontentloaded'});await interact(page.locator('.conversation[data-id="m1"]'));await page.locator('#chat-form').waitFor();const chatForm=await page.locator('#chat-form').elementHandle();
  await page.locator('#chat-form input').fill('Még el nem küldött saját üzenet');await interact(page.locator('#workspace-profile-switch'));await interact(page.locator('.modal [data-action="activate-one"][data-kind="property"][data-id="own-p1"]'));await page.locator('.modal').waitFor({state:'detached'});
  await page.locator('#workspace-active-profile[data-active-kind="property"][data-active-id="own-p1"]').waitFor();assert.equal(new URL(page.url()).hash,'#messages');assert.equal(await chatForm.evaluate(element=>element.isConnected),false,'A profile switch removes the old conversation composer instead of retaining a cross-profile send target');assert.equal(await page.locator('#chat-form,.conversation-row').count(),0);
+ await finishProfileSwitch(page);
 }
 async function verifyMessageProfilePicker(page,viewport,interact){
  // Build enough owned profiles to test width-driven folding and an unfiltered
@@ -43,7 +115,7 @@ async function verifyMessageProfilePicker(page,viewport,interact){
  await page.evaluate(async()=>{
   const {createModel,STORAGE_KEY}=await import('/model.js');let raw;
   const demo=createModel({getItem:()=>null,setItem:(_key,value)=>{raw=JSON.parse(value);}},()=>new Date().toISOString());demo.activate('search','own-s1');
-  const search=raw.searches.find(item=>item.id==='own-s1'),property=raw.properties.find(item=>item.ownerId!==raw.userId);
+  const search=raw.searches.find(item=>item.id==='own-s1'),property=raw.properties.find(item=>item.ownerId!==raw.userId),ownProperty=raw.properties.find(item=>item.ownerId===raw.userId);
   raw.searches=raw.searches.filter(item=>item.ownerId!==raw.userId);raw.properties=raw.properties.filter(item=>item.ownerId!==raw.userId);raw.matches=[];raw.decisions=[];
   for(let index=1;index<=13;index++){
    const id=index===1?'own-s1':index===2?'own-s2':'picker-search-'+index,title=index===1?'A':index===2?'B':index===3?'C':index===4?'D':`Tesztprofil ${String(index).padStart(2,'0')} hosszabb címmel`;
@@ -53,6 +125,7 @@ async function verifyMessageProfilePicker(page,viewport,interact){
    raw.matches.push({id:matchId,propertyId:property.id,searchId:id,createdAt:new Date().toISOString(),messages:Array.from({length:count},(_,messageIndex)=>({id:matchId+'-message-'+messageIndex,senderId:property.ownerId,text:`${title} profil beérkezett üzenete ${messageIndex}`,createdAt:new Date().toISOString(),readAt:null}))});
    for(const [actorKind,actorId,actorUserId]of[['property',property.id,property.ownerId],['search',id,raw.userId]])raw.decisions.push({id:matchId+'-'+actorKind,propertyId:property.id,searchId:id,actorKind,actorId,actorUserId,liked:true,createdAt:new Date().toISOString(),charged:0});
   }
+  raw.properties.push({...ownProperty,id:'picker-property',title:'Saját eladó lakás',ownerId:raw.userId,archived:false});
   raw.searches.push({...search,id:'archived-picker-search',title:'Archivált profil',ownerId:raw.userId,archived:true});localStorage.setItem(STORAGE_KEY,JSON.stringify(raw));
  });
  // Raw localStorage fixtures require a fresh model; a hash-only visit can
@@ -60,24 +133,26 @@ async function verifyMessageProfilePicker(page,viewport,interact){
  await page.goto(origin+'/#messages',{waitUntil:'domcontentloaded'});await page.reload({waitUntil:'domcontentloaded'});await page.locator('#message-profile-strip').waitFor();
  assert.equal(await page.locator('.content>.page-heading').count(),0,'The message title and description are replaced by the owned-profile row');
  const strip=page.locator('#message-profile-strip'),cards=strip.locator('.message-profile-card');
- assert.equal(await cards.count(),13);assert.equal(await strip.locator('[data-id="archived-picker-search"]').count(),0);
+ assert.equal(await cards.count(),14);assert.equal(await strip.locator('[data-id="archived-picker-search"]').count(),0);
  const ids=await cards.evaluateAll(items=>items.map(item=>item.dataset.id));assert.deepEqual(ids.slice(0,4),['own-s1','picker-search-3','picker-search-4','own-s2'],'Active first, then descending unread with stable source-order ties');
  assert.equal(await cards.first().getAttribute('aria-pressed'),'true');assert.equal(await strip.locator('[data-id="picker-search-3"] .profile-activity-badge').innerText(),'5');
  await page.waitForFunction(()=>!document.querySelector('#message-profile-strip .message-profile-more').hidden);
- const geometry=await strip.evaluate(row=>{const visible=[...row.querySelectorAll('.message-profile-card,.message-profile-more')].filter(item=>!item.hidden).map(item=>item.getBoundingClientRect());return{row:row.getBoundingClientRect().toJSON(),cards:visible.map(box=>({top:box.top,right:box.right,bottom:box.bottom}))};});
- assert.ok(geometry.cards.every(box=>Math.abs(box.top-geometry.cards[0].top)<1&&box.right<=geometry.row.right+1),'Visible cards and overflow action stay within one measured row');
- // The same 13 cards fit once actual width allows it; count alone never folds.
+ await verifySquareProfileCards(cards,viewport);
+ const geometry=await strip.evaluate(row=>{const visible=[...row.querySelectorAll('.message-profile-card,.message-profile-more')].filter(item=>!item.hidden).map(item=>item.getBoundingClientRect());return{row:row.getBoundingClientRect().toJSON(),scrollWidth:row.scrollWidth,clientWidth:row.clientWidth,cards:visible.map(box=>({left:box.left,top:box.top,right:box.right,bottom:box.bottom,width:box.width,height:box.height}))};});
+ assert.ok(geometry.cards.every(box=>Math.abs(box.top-geometry.cards[0].top)<1&&box.left>=geometry.row.left-1&&box.right<=geometry.row.right+1&&Math.abs(box.width-box.height)<1),'Visible square cards and square overflow action stay within one measured row');assert.ok(geometry.scrollWidth<=geometry.clientWidth+1,'The profile row requires no horizontal scrolling');
+ // The same profiles fit once actual width allows it; count alone never folds.
  await strip.evaluate(row=>{row.style.width='10000px';});await page.waitForFunction(()=>document.querySelector('#message-profile-strip .message-profile-more').hidden);
- assert.equal(await strip.locator('.message-profile-card:visible').count(),13);
+ assert.equal(await strip.locator('.message-profile-card:visible').count(),14);const expanded=await verifySquareProfileCards(cards,viewport);assert.ok(expanded.some(card=>card.id==='picker-search-12'&&card.titleHeight>card.lineHeight*1.5),'A longer title visibly wraps onto its second line');assert.ok(expanded.some(card=>card.kind==='property'),'The row also exercises the property icon');
  await strip.evaluate(row=>{row.style.width='';});await page.waitForFunction(()=>!document.querySelector('#message-profile-strip .message-profile-more').hidden);
- await interact(strip.locator('[data-id="picker-search-3"]'));await page.locator('#workspace-active-profile[data-active-id="picker-search-3"]').waitFor();await page.locator('.conversation[data-id="picker-match-3"]').waitFor();
+ const third=strip.locator('[data-id="picker-search-3"]');if(await third.isVisible())await interact(third);else{await interact(strip.locator('.message-profile-more'));await interact(page.locator('.message-profile-popup-list [data-id="picker-search-3"]'));}await page.locator('#workspace-active-profile[data-active-id="picker-search-3"]').waitFor();await page.locator('.conversation[data-id="picker-match-3"]').waitFor();await finishProfileSwitch(page);
  assert.equal(await cards.first().getAttribute('data-id'),'picker-search-3','Clicking a row card activates its own conversations');assert.equal(new URL(page.url()).hash,'#messages');
  await interact(strip.locator('.message-profile-more'));await page.locator('#message-profile-filter').waitFor();
  const filter=page.locator('#message-profile-filter');assert.equal(await filter.evaluate(input=>getComputedStyle(input.parentElement).position),'sticky');
- assert.equal(await page.locator('.message-profile-popup-list .message-profile-card').count(),13);
+ const popupCards=page.locator('.message-profile-popup-list .message-profile-card');assert.equal(await popupCards.count(),14);const popup=await verifySquareProfileCards(popupCards,viewport);assert.ok(popup.some(card=>card.kind==='property'),'The overflow picker also shows the property kind icon');
  await filter.fill('tesztprofil 12');assert.equal(await page.locator('.message-profile-popup-list .message-profile-card:visible').count(),1);assert.equal(await filter.isVisible(),true);
  await filter.fill('nincs ilyen profil');assert.equal(await page.locator('.message-profile-popup-list .message-profile-card:visible').count(),0);assert.equal(await page.locator('.message-profile-popup [data-owned-profile-no-results]').isVisible(),true);assert.equal(await filter.isVisible(),true,'Empty results retain the filter based on the unfiltered count');
  await filter.fill('B');await interact(page.locator('.message-profile-popup-list [data-id="own-s2"]'));await page.locator('.modal').waitFor({state:'detached'});await page.locator('.conversation[data-id="picker-match-2"]').waitFor();
+ await finishProfileSwitch(page);
  assert.equal(await cards.first().getAttribute('data-id'),'own-s2');
  await interact(page.locator('#workspace-profile-switch'));await page.locator('#activation-profile-filter').waitFor();
  assert.equal(await page.locator('#activation-profile-filter').evaluate(input=>getComputedStyle(input.parentElement).position),'sticky');
@@ -92,10 +167,11 @@ async function verifyMessageProfilePicker(page,viewport,interact){
 const browser=await chromium.launch({headless:true});
 try{
  for(const viewport of viewports){
-  const context=await browser.newContext({viewport:{width:viewport.width,height:viewport.height},hasTouch:viewport.touch,isMobile:viewport.touch});
+  const context=await browser.newContext({viewport:{width:viewport.width,height:viewport.height},hasTouch:viewport.touch,isMobile:viewport.touch,reducedMotion:'no-preference'});
   await context.route(/https:\/\/fonts\.(?:googleapis|gstatic)\.com\//,route=>route.abort());await mockMapTiles(context);
   const page=await context.newPage(),errors=[];page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(10000);
-  const interact=locator=>viewport.touch?locator.tap():locator.click();
+  await installProfileSwitchClock(page);
+  const interact=(locator,options)=>viewport.touch?locator.tap(options):locator.click(options);
   try{
    await verifyWorkspaceProfileHeader(page,viewport,interact);
    await page.evaluate(async()=>{(await import('/model.js')).model.activate('search','own-s1');});

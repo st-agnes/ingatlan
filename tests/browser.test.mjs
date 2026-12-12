@@ -21,6 +21,8 @@ const viewports = [
   { name: 'mobile', width: 390, height: 844, touch: true }
 ];
 
+async function installProfileSwitchClock(page){await page.clock.install({time:new Date()});}
+
 async function demoState(page) {
   return page.evaluate(async () => (await import('/model.js')).model.getState());
 }
@@ -55,6 +57,7 @@ async function verifyViewport(browser, viewport) {
   await context.route('https://fonts.googleapis.com/**', route => route.abort());
   await context.route('https://fonts.gstatic.com/**', route => route.abort());
   const page = await context.newPage();
+  await installProfileSwitchClock(page);
   page.setDefaultTimeout(6000);
   page.setDefaultNavigationTimeout(10000);
   const pageErrors = [];
@@ -133,22 +136,35 @@ async function verifyViewport(browser, viewport) {
     const discover = page.getByRole('button', { name: 'Ingatlanok felfedezése', exact: true });
     assert.equal(await discover.getAttribute('data-action'), 'discover-search');
     assert.equal(await discover.getAttribute('data-id'), saved.id);
+    const savedDialog=await page.locator('#modal-root .modal').elementHandle(),discoverControl=await discover.elementHandle();
     await page.evaluate(async () => {
       const {model}=await import('/model.js'),activate=model.activate;
       const pending=new Promise(resolve=>{globalThis.finishProfileActivation=resolve;});
-      model.activate=async(...args)=>{await pending;model.activate=activate;return activate(...args);};
+      model.activate=(...args)=>{const request=pending.then(()=>{model.activate=activate;return activate(...args);});globalThis.profileActivationRequest=request;return request;};
     });
     await interact(discover);
     const switching=page.locator('#active-profile-progress');await switching.waitFor({state:'visible'});
-    assert.equal(await switching.getAttribute('role'),'status');assert.equal(await switching.getAttribute('aria-live'),'polite');
+    assert.equal(await switching.getAttribute('role'),'dialog');assert.equal(await switching.getAttribute('aria-modal'),'true');assert.equal(await switching.getAttribute('aria-busy'),'true');
+    assert.equal(await switching.locator('#active-profile-progress-status').getAttribute('aria-live'),'polite');assert.equal(await switching.getAttribute('aria-labelledby'),'active-profile-progress-title');
     assert.match(await switching.textContent(),/Most átváltjuk az aktív profilt/);
-    assert.equal(await switching.evaluate(element=>getComputedStyle(element).pointerEvents),'none');
+    assert.notEqual(await switching.evaluate(element=>getComputedStyle(element).pointerEvents),'none');assert.equal(await switching.locator('button,.modal-close,[data-action="close"]').count(),0,'The switching dialog has no close action');
+    const oldCard=switching.locator('[data-profile-side="old"]'),newCard=switching.locator('[data-profile-side="new"]'),oldProfile=savedState.searches.find(profile=>profile.id===initialActive.id);
+    assert.equal(await oldCard.getAttribute('data-profile-id'),initialActive.id);assert.equal(await oldCard.locator('.active-profile-switch-name').innerText(),oldProfile.title);assert.equal(await newCard.getAttribute('data-profile-id'),saved.id);assert.equal(await newCard.locator('.active-profile-switch-name').innerText(),title);assert.equal(await newCard.locator('.active-profile-switch-kind').innerText(),'Keresés');
+    assert.match(await newCard.locator('.active-profile-switch-facts').innerText(),/90 M Ft/);assert.match(await newCard.locator('.active-profile-switch-facts').innerText(),/40 m²/);assert.equal(await newCard.locator('.active-profile-switch-photo').count(),0,'A search uses its kind icon without a property thumbnail');assert.equal(await newCard.evaluate(element=>getComputedStyle(element).filter),'grayscale(1)','An unacknowledged profile stays gray even with reduced motion');
+    await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now())+1000));
+    await page.keyboard.press('Escape');await page.keyboard.press('Tab');if(viewport.touch)await switching.tap({position:{x:2,y:2}});else await switching.click({position:{x:2,y:2}});
+    assert.equal(await switching.isVisible(),true);assert.equal(await switching.evaluate(element=>document.activeElement===element),true,'The independent dialog retains keyboard focus');
     assert.equal(await page.getByRole('heading',{name:'Elkészült a keresésed.',exact:true}).isVisible(),true,'Pending progress preserves the saved-profile dialog');
+    assert.equal(await savedDialog.evaluate(element=>element.isConnected),true);assert.equal(await discoverControl.evaluate(element=>element.isConnected),true,'Showing progress keeps the original confirmation control node');
     assert.deepEqual((await demoState(page)).active,initialActive,'The active profile changes only after acknowledgement');
-    await page.evaluate(()=>{globalThis.finishProfileActivation();delete globalThis.finishProfileActivation;});
+    await page.clock.runFor(5000);assert.equal(await switching.isVisible(),true);assert.equal(await switching.getAttribute('aria-busy'),'true','A slow activation cannot start or expire the completion animation');
+    await page.evaluate(async()=>{globalThis.finishProfileActivation();await globalThis.profileActivationRequest;delete globalThis.finishProfileActivation;delete globalThis.profileActivationRequest;});
+    await page.locator('#active-profile-progress.is-complete').waitFor();await page.clock.runFor(0);
     await page.waitForFunction(expected => location.hash === '#discover' && document.querySelector('.strip-title')?.textContent.includes(expected), title);
+    assert.equal(await switching.isVisible(),true,'The completed activation and route update do not wait for the animation');assert.equal(await switching.getAttribute('aria-busy'),'false');assert.equal(await oldCard.evaluate(element=>getComputedStyle(element).filter),'grayscale(1)');assert.equal(await newCard.evaluate(element=>getComputedStyle(element).filter),'grayscale(0)');
     assert.deepEqual((await demoState(page)).active, { kind: 'search', id: saved.id });
     assert.equal(await page.locator('#modal-root .modal').count(), 0);
+    await page.clock.runFor(2199);assert.equal(await switching.isVisible(),true,'The full 2.2-second display begins after acknowledgement');await page.clock.runFor(1);await switching.waitFor({state:'hidden'});await page.clock.resume();
 
     // Choosing "later" must retain the new search without replacing the active one.
     await openSearch(page, interact);
