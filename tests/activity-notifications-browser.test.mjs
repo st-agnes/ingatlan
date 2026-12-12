@@ -169,6 +169,8 @@ async function inspectIncomingPresentation(page,viewport,server){
 async function verifyNotificationIncomingGeometry(page){
  const dialog=page.locator('.modal.notification-incoming-dialog');
  await dialog.waitFor();
+ // Profile activation keeps this dialog mounted beneath its brief progress overlay.
+ await page.locator('#active-profile-progress').waitFor({state:'hidden'});
  const inspect=()=>dialog.evaluate(element=>{
   const content=element.querySelector('.notification-incoming-content'),footer=element.querySelector('.notification-incoming-footer'),notice=footer.querySelector('.notice'),dock=footer.querySelector('.notification-decision-dock'),buttons=[...dock.querySelectorAll('button')];
   const box=node=>{const b=node.getBoundingClientRect();return {left:b.left,right:b.right,top:b.top,bottom:b.bottom,width:b.width,height:b.height};};
