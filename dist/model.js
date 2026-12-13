@@ -371,21 +371,42 @@ function demoCoordinates(property) {
 }
 const demoAreaIds=prepared=>[...[...prepared.cities].map(city=>'city:'+city),...prepared.districtIds,...prepared.neighborhoodIds];
 
-function pendingIncomingLikeCount(s,profile=s.active) {
- const active=(profile?.kind==='property'?s.properties:profile?.kind==='search'?s.searches:[]).find(row=>row.id===profile?.id&&row.ownerId===s.userId);if(!active||active.archived)return 0;
- const kind=profile.kind,pairKey=row=>`${row.propertyId}\0${row.searchId}`;
- const judged=new Set(s.decisions.filter(row=>row.actorKind===kind).map(pairKey)),matched=new Set(s.matches.map(pairKey));
- const properties=new Map(s.properties.map(row=>[row.id,row])),searches=new Map(s.searches.map(row=>[row.id,row]));
- return s.decisions.filter(row=>{
-  if(!row.liked||row.actorKind!==(kind==='property'?'search':'property')||(kind==='property'?row.propertyId:row.searchId)!==active.id||judged.has(pairKey(row))||matched.has(pairKey(row)))return false;
-  const property=properties.get(row.propertyId),search=searches.get(row.searchId);
-  return !!property&&!!search&&!property.archived&&!search.archived&&property.ownerId!==search.ownerId&&canInteract(s.users.find(user=>user.id===property.ownerId)?.accountType,s.users.find(user=>user.id===search.ownerId)?.accountType);
- }).length;
+const connectedPairKey=row=>`${row.propertyId}\0${row.searchId}`;
+const newerConnection=(a,b)=>String(b.createdAt).localeCompare(String(a.createdAt))||String(b.id).localeCompare(String(a.id));
+function connectionIndex(s) {
+ const properties=new Map(s.properties.map(row=>[row.id,row])),searches=new Map(s.searches.map(row=>[row.id,row])),users=new Map(s.users.map(row=>[row.id,row]));
+ const propertyBuyers=new Map(),searchSellers=new Map(),judged={property:new Set(),search:new Set()};
+ // These per-operation indexes also retain archived owners' profiles: removing
+ // a profile must not reopen an existing connection through another profile.
+ const add=(map,key,record)=>{const previous=map.get(key);if(!previous||newerConnection(record,previous)<0)map.set(key,record);};
+ for(const row of s.matches){
+  const property=properties.get(row.propertyId),search=searches.get(row.searchId);if(!property||!search||property.ownerId===search.ownerId)continue;
+  add(propertyBuyers,`${property.id}\0${search.ownerId}`,row);add(searchSellers,`${search.id}\0${property.ownerId}`,row);
+ }
+ for(const row of s.decisions)if(judged[row.actorKind])judged[row.actorKind].add(connectedPairKey(row));
+ return {properties,searches,users,propertyBuyers,searchSellers,judged};
+}
+function connectedPair(index,property,search) {
+ const candidates=[index.propertyBuyers.get(`${property.id}\0${search.ownerId}`),index.searchSellers.get(`${search.id}\0${property.ownerId}`)].filter(Boolean);
+ return candidates.sort(newerConnection)[0]||null;
+}
+function pendingIncomingLikeCount(s,profile=s.active,index=connectionIndex(s)) {
+ const active=(profile?.kind==='property'?index.properties:profile?.kind==='search'?index.searches:new Map()).get(profile?.id);if(!active||active.ownerId!==s.userId||active.archived)return 0;
+ if(!index.pendingCounts){
+  index.pendingCounts=new Map();
+  for(const row of s.decisions){
+   if(!row.liked||!['property','search'].includes(row.actorKind))continue;
+   const kind=row.actorKind==='property'?'search':'property',property=index.properties.get(row.propertyId),search=index.searches.get(row.searchId),recipient=kind==='property'?property:search;
+   if(!property||!search||!recipient||recipient.ownerId!==s.userId||property.archived||search.archived||property.ownerId===search.ownerId||index.judged[kind].has(connectedPairKey(row))||connectedPair(index,property,search)||!canInteract(index.users.get(property.ownerId)?.accountType,index.users.get(search.ownerId)?.accountType))continue;
+   const key=kind+':'+recipient.id;index.pendingCounts.set(key,(index.pendingCounts.get(key)||0)+1);
+  }
+ }
+ return index.pendingCounts.get(profile.kind+':'+profile.id)||0;
 }
 
 function profileActivitySummary(s,selectedProfile=null,{includeUnread=true}={}){
- const profiles=new Map(),properties=new Map(s.properties.map(row=>[row.id,row])),searches=new Map(s.searches.map(row=>[row.id,row]));
- for(const [kind,entities] of [['property',s.properties],['search',s.searches]])for(const entity of entities)if(entity.ownerId===s.userId&&!entity.archived&&(!selectedProfile||selectedProfile.kind===kind&&selectedProfile.id===entity.id)){const profile={kind,id:entity.id};profiles.set(kind+':'+entity.id,{...profile,pendingIncomingLikeCount:pendingIncomingLikeCount(s,profile),unreadMessageCount:0,unseenMatchCount:0});}
+ const index=connectionIndex(s),{properties,searches}=index,profiles=new Map();
+ for(const [kind,entities] of [['property',s.properties],['search',s.searches]])for(const entity of entities)if(entity.ownerId===s.userId&&!entity.archived&&(!selectedProfile||selectedProfile.kind===kind&&selectedProfile.id===entity.id)){const profile={kind,id:entity.id};profiles.set(kind+':'+entity.id,{...profile,pendingIncomingLikeCount:pendingIncomingLikeCount(s,profile,index),unreadMessageCount:0,unseenMatchCount:0});}
  const liked=new Set(s.decisions.filter(row=>row.liked).map(row=>`${row.actorKind}:${row.propertyId}:${row.searchId}`));
  for(const match of s.matches){
   if(selectedProfile&&(selectedProfile.kind==='property'?match.propertyId:match.searchId)!==selectedProfile.id)continue;
@@ -520,6 +541,12 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
     },null):null;
     return {...publicMatch,...(messageMode==='full'?{}:{messagesIncluded:false}),...(messageMode==='latest'?{lastMessage:clone(lastMessage)}:{}),seenAt,unread:(match.messages||[]).filter(message=>message.senderId!==s.userId&&!message.readAt).length,score:evaluation.eligible?evaluation.score:null,isExact:evaluation.eligible&&evaluation.isExact,compatible:evaluation.eligible,property:visibleEntity(property,s.users,undefined,s.userId),search:visibleEntity(search,s.users,undefined,s.userId),partner:clone(userProfile(partner))};
   };
+  const connectionFromMatch=(s,record)=>{
+    const match=record&&getMatch(s,record);if(!match)return null;
+    const profile=(entity,kind)=>({id:entity.id,title:entity.title,publicListingKey:demoSourceKey(kind,entity.id)}),contact=match.partner;
+    if(!contact?.id)return null;
+    return clone({connected:true,matchId:match.id,seenAt:match.seenAt,contact:{id:contact.id,name:userDisplayName(contact),email:contact.email,phone:contact.phone,accountType:normalizeAccountType(contact.accountType)},property:profile(match.property,'property'),searchRequest:profile(match.search,'search')});
+  };
   const incomingNotificationItem=(s,property,search,kind,decision)=>{
     if(property.archived||search.archived||!ownersCanInteract(s,property,search))return null;
     const candidate=kind==='search'?property:search,prepared=prepareSearch(search,{perspective:kind==='property'?'seller':'buyer'}),specificity=searchSpecificity(prepared);
@@ -533,7 +560,7 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
     const active=own(s,s.active?.kind,s.active?.id);
     const empty={items:[],hasApproximate:false,requiresApproximateConsent:false,stage:'empty'};
     if(!active||active.archived)return empty;
-    const buyer=s.active.kind==='search';
+    const buyer=s.active.kind==='search',connections=connectionIndex(s);
     const candidates=buyer?s.properties:s.searches;
     const seen=new Set(),liked=new Set();
     for(const decision of s.decisions){
@@ -549,7 +576,7 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
     for(const candidate of candidates){
       if(candidate.ownerId===s.userId||candidate.archived||seen.has(candidate.id))continue;
       const property=buyer?candidate:active,search=buyer?active:candidate;
-      if(!ownersCanInteract(s,property,search))continue;
+      if(connectedPair(connections,property,search)||!canInteract(connections.users.get(property.ownerId)?.accountType,connections.users.get(search.ownerId)?.accountType))continue;
       const preparedCandidate=prepared||prepareSearch(search,{perspective:buyer?'buyer':'seller'});
       const evaluation=evaluateDemoMatch(property,preparedCandidate,{includeReasons:false});
       if(!evaluation.eligible||evaluation.score<20)continue;
@@ -583,10 +610,10 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
       if(geographyLoader===loadDemoMatchingGeography&&typeof window==='undefined')return false;
       const active=own(state,state.active?.kind,state.active?.id);
       if(!active||active.archived)return false;
-      const buyer=state.active.kind==='search',targets=new Set(),activePrepared=buyer?prepareSearch(active):null;
+      const buyer=state.active.kind==='search',targets=new Set(),activePrepared=buyer?prepareSearch(active):null,connections=connectionIndex(state);
       for(const candidate of buyer?state.properties:state.searches){
         const property=buyer?candidate:active,search=buyer?active:candidate;
-        if(candidate.archived||candidate.ownerId===state.userId||!ownersCanInteract(state,property,search)||!demoCoordinates(property))continue;
+        if(candidate.archived||candidate.ownerId===state.userId||connectedPair(connections,property,search)||!canInteract(connections.users.get(property.ownerId)?.accountType,connections.users.get(search.ownerId)?.accountType)||!demoCoordinates(property))continue;
         const prepared=activePrepared||prepareSearch(search,{perspective:'seller'});
         if(prepared.type&&prepared.type!==String(property.type??'').normalize('NFD').replace(/\p{M}/gu,'').trim().toUpperCase())continue;
         if(!prepared.hasNonStreetLocations||exactLocationMatch(property,prepared))continue;
@@ -646,7 +673,9 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
       const item={...visibleEntity(candidate,state.users),kind,pair:{propertyId:property.id,searchId:search.id},score:evaluation.score,isExact:evaluation.isExact,compatible:evaluation.eligible,likedYou:!!other,searchSpecificity:searchSpecificity(prepared),reasons:evaluation.reasons,matchDetails:evaluation.matchDetails};
       // Only the owner's active search is copied here; the candidate above is already public-price sanitized.
       const activeView={...visibleEntity(active,state.users,undefined,state.userId),kind:activeKind};
-      return {...empty,active:activeView,item,myDecision:mine?(mine.liked?'liked':'passed'):null,matchId:match&&getMatch(state,match)?match.id:null,compatible:evaluation.eligible,isExact:evaluation.isExact,compatibilityScore:evaluation.score,likeCost:cost,canDecide:evaluation.eligible&&!mine&&!match};
+      const connected=connectionIndex(state),blocker=match||connectedPair(connected,property,search),blocked=!!blocker;
+      const existingConnection=blocker&&!match?connectionFromMatch(state,blocker):null;
+      return {...empty,active:activeView,item,myDecision:mine?(mine.liked?'liked':'passed'):null,matchId:match&&getMatch(state,match)?match.id:null,compatible:evaluation.eligible,isExact:evaluation.isExact,compatibilityScore:evaluation.score,likeCost:cost,canDecide:evaluation.eligible&&!mine&&!blocked,...(existingConnection?{existingConnection}:{}),...(blocked&&!match?{unavailableReason:'already_connected'}:{})};
     },
     getListingConnection(kind,key) {
       const candidate=(kind==='property'?state.properties:kind==='search'?state.searches:[])
@@ -655,10 +684,7 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
       const matches=state.matches.filter(record=>(kind==='property'?record.propertyId:record.searchId)===candidate.id)
         .sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt))||String(b.id).localeCompare(String(a.id)));
       for(const record of matches){
-        const match=getMatch(state,record);if(!match)continue;
-        const ownEntity=kind==='property'?match.search:match.property;if(ownEntity.ownerId!==state.userId)continue;
-        const profile=(entity,profileKind)=>({id:entity.id,title:entity.title,publicListingKey:demoSourceKey(profileKind,entity.id)}),contact=match.partner;
-        return clone({connected:true,matchId:match.id,seenAt:match.seenAt,contact:{id:contact.id,name:userDisplayName(contact),email:contact.email,phone:contact.phone,accountType:normalizeAccountType(contact.accountType)},property:profile(match.property,'property'),searchRequest:profile(match.search,'search')});
+        const connection=connectionFromMatch(state,record);if(connection)return connection;
       }
       return {connected:false};
     },
@@ -703,15 +729,14 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
       const active=own(state,state.active?.kind,state.active?.id);
       const empty={active:null,items:[],total:0,offset,limit,hasMore:false,likeCost:0};
       if(!active||active.archived)return empty;
-      const activeKind=state.active.kind;
+      const activeKind=state.active.kind,connections=connectionIndex(state);
       const preparedActive=activeKind==='search'?prepareSearch(active):null;
       const items=state.decisions.filter(decision=>decision.liked&&decision.actorKind===(activeKind==='property'?'search':'property')&&(activeKind==='property'?decision.propertyId===active.id:decision.searchId===active.id)).map(decision=>{
-        const property=state.properties.find(item=>item.id===decision.propertyId),search=state.searches.find(item=>item.id===decision.searchId);
-        if(!property||!search||property.archived||search.archived||property.ownerId===search.ownerId||!ownersCanInteract(state,property,search))return null;
+        const property=connections.properties.get(decision.propertyId),search=connections.searches.get(decision.searchId);
+        if(!property||!search||property.archived||search.archived||property.ownerId===search.ownerId||!canInteract(connections.users.get(property.ownerId)?.accountType,connections.users.get(search.ownerId)?.accountType))return null;
         const candidate=activeKind==='search'?property:search;
         if(candidate.ownerId===state.userId)return null;
-        const mine=state.decisions.find(item=>item.propertyId===property.id&&item.searchId===search.id&&item.actorKind===activeKind);
-        if(mine||state.matches.some(item=>item.propertyId===property.id&&item.searchId===search.id))return null;
+        if(connections.judged[activeKind].has(connectedPairKey(decision))||connectedPair(connections,property,search))return null;
         const prepared=preparedActive||prepareSearch(search,{perspective:activeKind==='property'?'seller':'buyer'}),specificity=searchSpecificity(prepared);
         const data=visibleEntity(candidate,state.users,specificity);
         const evaluation=evaluateDemoMatch(property,prepared),compatible=evaluation.eligible;
@@ -738,6 +763,7 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
         const evaluation=evaluateDemoMatch(property,prepareSearch(search,{perspective:s.active.kind==='property'?'seller':'buyer'}));
         if(!evaluation.eligible)throw new Error('Ez az ajánlás már nem érhető el az aktív profilodhoz.');
         if(s.decisions.some(d=>d.propertyId===pair.propertyId&&d.searchId===pair.searchId&&d.actorKind===s.active.kind))throw new Error('Erről az ajánlásról már döntöttél.');
+        if(connectedPair(connectionIndex(s),property,search))throw new Error('Ezzel a hirdetővel ehhez a profilhoz már kapcsolatban vagytok.');
         if(!evaluation.isExact&&!directListing&&(options?.allowApproximate!==true||recommendationSnapshot(s).items.length))
           throw new Error('Előbb nézd végig a tökéletes egyezéseket, majd engedélyezd a részleges találatokat.');
         const charged=liked?likeCost(s.users.find(user=>user.id===s.userId)?.accountType,s.active.kind):0;

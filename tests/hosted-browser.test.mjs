@@ -29,7 +29,13 @@ async function serverState(page) {
 }
 
 async function navigate(page, interact, destination, viewport) {
-  if (viewport.width <= 720) await interact(page.locator('.mobile-menu'));
+  // A write ACK may update the header before its destination finishes rendering.
+  // Open the current drawer only after that render, rather than toggling an old one.
+  await page.waitForFunction(() => document.getElementById('workspace-refresh-status')?.hidden === true && !!document.getElementById('sidebar') && !document.querySelector('#modal-root .modal') && !document.querySelector('.workspace-candidates-loading'));
+  if (viewport.width <= 720) {
+    if (!await page.locator('#sidebar').evaluate(element => element.classList.contains('open'))) await interact(page.locator('.mobile-menu'));
+    await page.waitForFunction(() => document.getElementById('sidebar')?.classList.contains('open') && document.getElementById('workspace-refresh-status')?.hidden === true);
+  }
   await interact(page.locator(`.nav-button[data-page="${destination}"]`));
   await page.waitForFunction(expected => location.hash === `#${expected}`, destination);
 }
@@ -150,8 +156,8 @@ async function verifyViewport(browser, viewport) {
     assert.equal(fresh.searches.length, 0);
     assert.equal(fresh.properties.length, 0);
 
-    if(await page.locator('.mobile-menu').isVisible())await interact(page.locator('.mobile-menu'));
-    await interact(page.locator('.nav-button[data-page="searches"]'));await page.locator('.page-heading [data-action="new"][data-kind="search"]').waitFor();
+    await navigate(page, interact, 'searches', viewport);
+    await page.locator('.page-heading [data-action="new"][data-kind="search"]').waitFor();
     await interact(page.locator('.page-heading [data-action="new"][data-kind="search"]'));
     await page.locator('#entity-form').waitFor();
     await page.waitForFunction(() => document.activeElement?.closest('[data-editor-step]')?.dataset.editorStep === '0');
@@ -180,7 +186,7 @@ async function verifyViewport(browser, viewport) {
     const activation = page.waitForResponse(response => new URL(response.url()).pathname === '/api/me/active' && response.request().method() === 'PUT');
     await interact(page.getByRole('button', {name: 'Ingatlanok felfedezése', exact: true}));
     assert.equal((await activation).status(), 200);
-    await page.waitForFunction(expected => document.querySelector('.strip-title')?.textContent.includes(expected), title);
+    await page.waitForFunction(expected => location.hash === '#discover' && document.querySelector('#workspace-active-profile .strip-title')?.textContent.includes(expected) && document.getElementById('workspace-refresh-status')?.hidden === true && !document.querySelector('.workspace-candidates-loading'), title);
     assert.deepEqual((await serverState(page)).active, {kind: 'search', id: saved.id});
 
     await navigate(page, interact, 'credits', viewport);

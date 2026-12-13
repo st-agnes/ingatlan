@@ -249,7 +249,13 @@ else:
     assert {uid(row[2]): int(row[5]) for row in notification_rows} == expected
     assert all(row[1] == users['seller'] for row in refund_rows + notification_rows)
     assert all(row[3] == 'NULL' and row[4] == 'feedback_refund' for row in notification_rows)
-    assert len(state['impressions'].splitlines()) == 2
+    impression_rows = [row.split('\t') for row in state['impressions'].splitlines()]
+    assert len(impression_rows) == 3
+    assert {uid(row[2]): uid(row[3]) for row in impression_rows} == {
+        users['buyer']: uid(fixture['searchA']['id']),
+        users['other']: uid(fixture['otherSearch']['id']),
+        users['matchedPeer']: uid(fixture['matchedSearch']['id']),
+    }, 'Repeat views through another search must not replace the original person/impression relationship.'
     # Every campaign counts only accepted categorical answers from distinct people.
     counts = query(f"""SELECT p.Id,p.ReceivedCount,COUNT(i.Id),COUNT(DISTINCT i.BuyerId)
 FROM FeedbackPackages p LEFT JOIN FeedbackInvitations i ON i.PackageId=p.Id AND i.AnsweredAt IS NOT NULL AND i.Reason<>'decline'

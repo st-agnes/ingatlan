@@ -155,14 +155,21 @@ public static class RefundEndpoints
         if (seller is null || buyer is null || !AccountTypes.CanInteract(seller.AccountType, buyer.AccountType)) return Result(false);
         var own = await db.Decisions.AsNoTracking().SingleOrDefaultAsync(d => d.PropertyId == property.Id && d.SearchRequestId == search.Id
             && d.ActorKind == row.EntityKind && d.ActorUserId == userId, ct);
-        var match = await db.Matches.AsNoTracking().SingleOrDefaultAsync(m => m.PropertyId == property.Id && m.SearchRequestId == search.Id, ct);
+        var connection = await PublicListingConnections.PairMatches(db.Matches.AsNoTracking(),
+            db.Properties.AsNoTracking(), db.SearchRequests.AsNoTracking(), property.Id, search.Id, property.OwnerId, search.OwnerId)
+            .OrderByDescending(item => item.Match.PropertyId == property.Id && item.Match.SearchRequestId == search.Id)
+            .Select(item => new { item.Match.Id, item.Match.PropertyId, item.Match.SearchRequestId }).FirstOrDefaultAsync(ct);
+        // Historical notifications remain visible, but a former one-sided
+        // interest must not reopen an action blocked by another owned profile's
+        // established connection. Exact existing pairs keep their normal path.
+        if (connection is not null && (connection.PropertyId != property.Id || connection.SearchRequestId != search.Id)) return Result(false);
         var prepared = MatchingRanking.Prepare(search, sellerPerspective: row.EntityKind == "property");
         var evaluation = await MatchingPairEvaluation.EvaluateAsync(db, property, search,
             sellerPerspective: row.EntityKind == "property", cancellationToken: ct);
         var compatible = evaluation.Eligible;
         var item = new IncomingLikeItem(Dto.Property(property, ownerAccountType: seller.AccountType, ownerGivenName: seller.FirstName),
             Dto.Search(search, buyer.AccountType, own: row.EntityKind == "search", ownerGivenName: buyer.FirstName), property.Id, search.Id, compatible ? evaluation.Score : 0,
-            compatible ? evaluation.Reasons : [], true, incoming.CreatedAt, own is null ? null : own.Liked ? "liked" : "passed", match?.Id,
+            compatible ? evaluation.Reasons : [], true, incoming.CreatedAt, own is null ? null : own.Liked ? "liked" : "passed", connection?.Id,
             compatible, evaluation.IsExact, MatchingRanking.ValueForMoney(property), prepared.Specificity, compatible ? evaluation.MatchDetails : []);
         return Result(true, true, item);
     }

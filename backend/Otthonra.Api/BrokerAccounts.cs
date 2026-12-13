@@ -73,6 +73,8 @@ public static class IncomingLikes
     public static IQueryable<IncomingLikeRow> AwaitingProfiles(AppDb db, Guid ownerId, string? kind)
     {
         var opposite = kind == "property" ? "search" : "property";
+        var connections = PublicListingConnections.Pairs(db.Matches.AsNoTracking(),
+            db.Properties.AsNoTracking(), db.SearchRequests.AsNoTracking());
         return from decision in db.Decisions.AsNoTracking()
             join property in db.Properties.AsNoTracking() on decision.PropertyId equals property.Id
             join search in db.SearchRequests.AsNoTracking() on decision.SearchRequestId equals search.Id
@@ -86,7 +88,9 @@ public static class IncomingLikes
                 && !(propertyOwner.AccountType == AccountTypes.Agent && searchOwner.AccountType == AccountTypes.Agent)
                 && !db.Decisions.Any(own => own.PropertyId == property.Id && own.SearchRequestId == search.Id
                     && own.ActorKind == kind && own.ActorUserId == ownerId)
-                && !db.Matches.Any(match => match.PropertyId == property.Id && match.SearchRequestId == search.Id)
+                && !connections.Any(connected =>
+                    connected.Match.PropertyId == property.Id && connected.Search.OwnerId == search.OwnerId
+                    || connected.Match.SearchRequestId == search.Id && connected.Property.OwnerId == property.OwnerId)
             select new IncomingLikeRow {
                 Decision = decision, Property = property, Search = search,
                 PropertyOwnerType = propertyOwner.AccountType, SearchOwnerType = searchOwner.AccountType,

@@ -386,6 +386,13 @@ export function createDemoCatalog(batch = DEFAULT_BATCH) {
         maxPrice:100_000_000,minArea:40,minRooms:2,description:fictional+'Előkészített beérkező érdeklődésekhez és profilváltó értesítésekhez tartozó keresés.'}});
     }
   }
+  Object.assign(fixtures.find(item=>item.key===activityKey('activitybuyer-search-1')).input,
+    {maxPrice:80_000_000,minArea:65,minRooms:3,conditions:['Jó','Új/felújított']});
+  Object.assign(fixtures.find(item=>item.key===activityKey('activityagent-search-1')).input,
+    {maxPrice:90_000_000,minArea:60,minRooms:2.5});
+  for(const [index,definition] of extraUsers.entries())Object.assign(fixtures.find(item=>item.key===`${definition.key+keySuffix}-budapest-search-4`).input,
+    {maxPrice:[50,60,65,68,72,80,95,105,130][index]*1_000_000,
+      minArea:[40,50,62,70,80,90,55,65,75][index],minRooms:[2,2.5,3,3.5,4,4.5,2,3,4][index],maxRooms:null});
   const activityScenarios = [
     {key:'activity-buyer-incoming',property:'activityseller-property-1',search:'activitybuyer-search-1',actors:['property']},
     {key:'activity-seller-incoming',property:'activityseller-property-1',search:'activityagent-search-1',actors:['search']},
@@ -396,35 +403,36 @@ export function createDemoCatalog(batch = DEFAULT_BATCH) {
       propertyMessage:'Szia Dóra! Szívesen egyeztetek egy időpontot a lakás megtekintésére.',searchMessage:'Szia Áron! Köszönöm, beszéljük meg a részleteket!'},
     {key:'activity-buyer-agent-match',property:'activitybuyer-property-2',search:'activityagent-search-2',actors:['property','search'],
       propertyMessage:'Szia Nóra! Az ingatlanom illik a keresésedhez, egyeztessünk!',searchMessage:'Szia Dóra! Köszönöm a megkeresést, érdekelnek a részletek.'}
-  ].map(item=>({...item,key:activityKey(item.key),property:activityKey(item.property),search:activityKey(item.search)}));
+  ].map(item=>({...item,allowApproximate:true,key:activityKey(item.key),property:activityKey(item.property),search:activityKey(item.search)}));
   // Sixty additional one-sided interests per active activity workspace make
   // pending inboxes and their fifty-row pagination immediately testable.
   for (let number=1; number<=60; number++) {
-    const suffix=String(number).padStart(2,'0');
-    const home=(key,owner,label)=>({key:activityKey(key),owner:activityKey(owner),kind:'property',input:{...copy(propertyDefaults),
-      title:`Aktivitás-próba · ${label} ${suffix}${titleSuffix}`,city:'Budapest',district:'XIII.',locationId:'district:Budapest:13',neighborhood:'Újlipótváros',
+    const counterpart=(original,privateOnly=false)=>number%5===0?original:(privateOnly?extraUsers.filter(user=>user.accountType==='private'):extraUsers)[(number-1)%(privateOnly?6:9)].key;
+    const home=(key,owner)=>({key:activityKey(key),owner:activityKey(owner),kind:'property',input:{...copy(propertyDefaults),...propertyExtras(number,number%9),
+      title:'',city:'Budapest',district:'XIII.',locationId:'district:Budapest:13',neighborhood:'Újlipótváros',
       price:52_000_000+(number*7%22)*2_000_000,area:40+(number*3%26)*2,wholeRooms:2+number%3,halfRooms:number%2,rooms:2+number%3+(number%2)/2,
-      floor:1+number%7,balcony:true,elevator:true,description:fictional+'Válaszra váró érdeklődés a hosszabb beérkező lista kipróbálásához.'}});
-    const buyerHome=home(`activityseller-buyer-property-${number}`,'activityseller','Dórának ajánlott lakás');
-    const agentHome=home(`activitybuyer-agent-property-${number}`,'activitybuyer','Nórának ajánlott lakás');
-    const sellerSearch={key:activityKey(`activitybuyer-seller-search-${number}`),owner:activityKey('activitybuyer'),kind:'search',input:{...copy(searchDefaults),
-      title:`Aktivitás-próba · Áron lakása iránt érdeklődő keresés ${suffix}${titleSuffix}`,city:'Budapest',districts:['XIII.'],locationIds:['district:Budapest:13'],
-      maxPrice:75_000_000+number%8*5_000_000,minArea:30+number%6*5,minRooms:1+number%5/2,
-      description:fictional+'Előkészített, még nem viszonzott keresői érdeklődés.'}};
+      floor:1+number%7,balcony:number%4!==0,elevator:number%3!==0,
+      description:fictional+['A nappaliba délután süt be a nap; munkába indulva minden elérhető gyalog.','A külön nyíló szobákból az egyik most dolgozószobaként működik.','Kisebb felújítással saját ízlésre alakítható, jó elosztású lakás.','Szerettem itt lakni, de a család bővülése miatt nagyobb otthonba költözünk.'][number%4]}});
+    const buyerHome=home(`activityseller-buyer-property-${number}`,counterpart('activityseller'));
+    const agentHome=home(`activitybuyer-agent-property-${number}`,counterpart('activitybuyer',true));
+    const displayedCap=[45,55,65,68,72,80,95,120][number%8]*1_000_000;
+    const sellerSearch={key:activityKey(`activitybuyer-seller-search-${number}`),owner:activityKey(number===1?'activitybuyer':counterpart('activitybuyer')),kind:'search',input:{...copy(searchDefaults),
+      title:'',city:'Budapest',districts:['XIII.'],locationIds:['district:Budapest:13'],
+      maxPrice:displayedCap+(number%4===0?10_000_000:0),publicMaxPrice:number%4===0?displayedCap:null,
+      minArea:[35,50,62,70,80,95][number%6],minRooms:[1,2,3,3.5,4,5][number%6],
+      conditions:number%3===0?['Új/felújított']:[],buildings:number%4===0?['Panel']:[],floors:number%5===0?[3,4]:[],
+      description:fictional+['Olyan lakást keresek, ahol hosszú távra tervezhetek, és egy dolgozósarok is elfér.','Közelebb költöznék a munkámhoz; az önálló szobák fontosabbak, mint a friss festés.','Első közös otthonunkat keressük, jó közlekedéssel és élhető szobákkal.','A méretben tudok engedni, ha a környék és az elosztás igazán megtetszik.'][number%4]}};
+    if(number===1)Object.assign(sellerSearch.input,{maxPrice:100_000_000,publicMaxPrice:null,minArea:40,minRooms:2});
     fixtures.push(buyerHome,sellerSearch,agentHome);
     activityScenarios.push(
-      {key:activityKey(`activity-buyer-pending-${number}`),property:buyerHome.key,search:activityKey('activitybuyer-search-1'),actors:['property']},
-      {key:activityKey(`activity-seller-pending-${number}`),property:activityKey('activityseller-property-1'),search:sellerSearch.key,actors:['search']},
-      {key:activityKey(`activity-agent-pending-${number}`),property:agentHome.key,search:activityKey('activityagent-search-1'),actors:['property']}
+      {key:activityKey(`activity-buyer-pending-${number}`),property:buyerHome.key,search:activityKey('activitybuyer-search-1'),actors:['property'],allowApproximate:true},
+      {key:activityKey(`activity-seller-pending-${number}`),property:activityKey('activityseller-property-1'),search:sellerSearch.key,actors:['search'],allowApproximate:true},
+      {key:activityKey(`activity-agent-pending-${number}`),property:agentHome.key,search:activityKey('activityagent-search-1'),actors:['property'],allowApproximate:true}
     );
   }
   // The long inboxes above use several owned profiles as counterparties.
   // Give additional owned profiles their own unanswered interests as well,
   // without multiplying accounts or rebuilding the existing activity graph.
-  const extraBuyerSearch=fixtures.find(item=>item.key===activityKey('activitybuyer-seller-search-1'));
-  extraBuyerSearch.input.title=`Aktivitás-próba · Teszt Dóra 3. keresése${titleSuffix}`;
-  const extraSellerProperty=fixtures.find(item=>item.key===activityKey('activityseller-buyer-property-10'));
-  extraSellerProperty.input.title=`Aktivitás-próba · Teszt Áron 3. lakása${titleSuffix}`;
   const additionalInboxes=[
     ['buyer-second','activitybuyer-search-2',['activityseller-property-1','activityseller-buyer-property-1','activityagent-property-2'],'property'],
     ['buyer-third','activitybuyer-seller-search-1',['activityseller-property-2','activityseller-buyer-property-2','activityagent-property-2'],'property'],
@@ -436,8 +444,17 @@ export function createDemoCatalog(batch = DEFAULT_BATCH) {
     counterparts.forEach((counterpart,index)=>activityScenarios.push({
       key:activityKey(`activity-${name}-incoming-${index+1}`),
       property:activityKey(actor==='property'?counterpart:recipient),
-      search:activityKey(actor==='property'?recipient:counterpart),actors:[actor]
+      search:activityKey(actor==='property'?recipient:counterpart),actors:[actor],allowApproximate:true
     }));
+  }
+  // The active buyer and seller have sent interests to nine different people,
+  // independently of the already prepared incoming requests and mutual chats.
+  for(const [index,definition] of extraUsers.entries()){
+    const owner=definition.key+keySuffix;
+    activityScenarios.push(
+      {key:activityKey(`activity-buyer-outgoing-${index+1}`),property:`${owner}-budapest-13-${index===0?2:1}`,search:activityKey('activitybuyer-search-1'),actors:['search'],allowApproximate:true},
+      {key:activityKey(`activity-seller-outgoing-${index+1}`),property:activityKey('activityseller-property-1'),search:`${owner}-budapest-search-4`,actors:['property'],allowApproximate:true}
+    );
   }
   // These fictional street/house identifiers never represent a real address.
   // Startup assigns explicitly synthetic catalogue points, then asks MySQL for
@@ -500,6 +517,66 @@ export function createDemoCatalog(batch = DEFAULT_BATCH) {
     locationIds:[DEMO_STREET_SCENARIO.firstId, 'city:Hajdúsámson'],
     description:fictional + 'A debreceni Böszörményi út vagy bármely hajdúsámsoni lakás megfelelő.'
   });
+  // Titles read like individual advertisements rather than numbered fixture
+  // labels. Use only a search's displayed budget, including in the title.
+  const preservedTitles=new Set([...LEGACY_FIXTURES.map(item=>item.key),propertyKey,searchKey,
+    budgetPair.property.replace(/-property$/,keySuffix+'-property'),budgetPair.search.replace(/-search$/,keySuffix+'-search'),
+    `reka${keySuffix}-debrecen-1`,`bence${keySuffix}-debrecen-1`,
+    `julia${keySuffix}-debrecen-search-1`,`marton${keySuffix}-debrecen-search-1`,
+    `julia${keySuffix}-debrecen-search-2`,`marton${keySuffix}-debrecen-search-2`]);
+  for(const [index,item] of fixtures.entries()){
+    if(preservedTitles.has(item.key))continue;
+    const p=item.input,city=p.city||'Budapest',rooms=String(p.minRooms||p.rooms||2).replace('.',','),area=p.minArea||p.area||50;
+    const homeRooms=String(p.rooms).replace('.',',');
+    const cap=(p.publicMaxPrice??p.maxPrice)/1_000_000;
+    const type=p.type==='Ház'?'családi házat':p.type==='Telek'?'telket':p.type==='Nyaraló'?'nyaralót':p.type==='Üzlethelyiség'?'üzlethelyiséget':'lakást';
+    const searches=[
+      `${city}: legalább ${rooms} szobás ${type} keresek`,
+      `Költöznék: ${city} és egy élhető új otthon`,
+      `Első saját otthonomat keresem ${city} környékén`,
+      `${area} m² felett keresem a következő otthonomat`,
+      `Hosszú távra keresek ${type} ${city} térségében`,
+      `Szívesen költöznék ${rooms} szobás otthonba`,
+      `${Number.isFinite(cap)&&cap>0?cap+' millióig':'Ésszerű áron'} keresek ${type}`,
+      `Új kezdethez keresek otthont: ${city}`,
+      `Tágasabb otthonra vágyom ${city} környékén`,
+      `Megtalálnám az otthonomat ${city} térségében`,
+      `Saját ${type} keresek, legalább ${area} m²-en`,
+      `Otthont váltanék: ${rooms} szobára van szükségem`,
+      `${city} környékén szeretnék legalább ${area} m²-t`
+    ];
+    const noun=p.type==='Ház'?'családi ház':p.type==='Nyaraló'?'nyaraló':p.type==='Telek'?'telek':p.type==='Üzlethelyiség'?'üzlethelyiség':'lakás';
+    const homes=[
+      `${city}: ${homeRooms} szobás ${noun} vár új tulajdonost`,
+      `${p.area} m², ahol minden szobának megvan a helye`,
+      `${p.balcony?'Erkéllyel':'Jó elosztással'} kínált ${noun} ${city} környékén`,
+      `Következő otthonod lehet: ${homeRooms} szoba, ${city}`,
+      `${p.condition==='Felújítandó'?'Alakítsd a saját ízlésedre':'Nézd meg ezt az otthont'}: ${p.area} m²`,
+      `Csendes hétköznapokhoz kínálom az otthonomat`,
+      `${city} egyik otthonos ${homeRooms} szobás ingatlana`,
+      `${p.area} m²-es ${noun}, amit érdemes megnézni`,
+      `Új lakóra vár ez a ${homeRooms} szobás ${noun}`,
+      `${p.balcony?'Reggeli kávé az erkélyen':'Külön szobák, élhető terek'} – ${city}`,
+      `Otthonos ${noun}, ${p.area} m² használható térrel`,
+      `Továbblépünk, szeretett otthonunk eladó`,
+      `${homeRooms} szoba és egy új lehetőség ${city} környékén`
+    ];
+    p.title=(item.kind==='search'?searches:homes)[index%13]+titleSuffix;
+  }
+  const usedTitles=new Set();
+  for(const item of fixtures){
+    const p=item.input;
+    if(usedTitles.has(p.title)){
+      const base=titleSuffix&&p.title.endsWith(titleSuffix)?p.title.slice(0,-titleSuffix.length):p.title;
+      const details=[...(!base.includes(p.city)?[p.city]:[]),item.kind==='property'?`${p.area} m², ${String(p.rooms).replace('.',',')} szoba`:
+        `${p.minArea??'tetszőleges'} m²-től, ${String(p.minRooms??'tetszőleges').replace('.',',')} szobától`].join(' · ');
+      const makeTitle=detail=>base.slice(0,150-titleSuffix.length-detail.length-3).trimEnd()+' · '+detail+titleSuffix;
+      p.title=makeTitle(details);
+      if(usedTitles.has(p.title))p.title=makeTitle(details+' · '+users.find(user=>user.key===item.owner).firstName);
+      if(usedTitles.has(p.title))throw new Error(`Duplicate fictional advertisement title: ${item.key}`);
+    }
+    usedTitles.add(p.title);
+  }
   return {users, fixtures, feedbackScenarios:[{key:'feedback-first-pass' + keySuffix,seller,buyer,property:propertyKey,search:searchKey,size:10}], activityScenarios};
 }
 

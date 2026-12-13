@@ -181,8 +181,71 @@ async function checkListingConnections(call,budget,baseProperty,accounts){
  assert.equal((await call('/me/entities',{token:seller})).active,null);
  const historical=await call(path('search',ownSearch.id),{token:seller});minimal(historical);assert.equal(historical.matchId,mutual.matchId);assert.equal(historical.contact.id,accounts.buyer.id);
  await call(path('property',ownProperty.id),{token:buyer,status:404});
+ // An archived matched property remains connection evidence: switching to a
+ // fresh property cannot reconnect this same search, or incur another charge.
+ await call('/me/active',{token:seller,method:'PUT',body:{kind:'property',id:budget.propertyId}});
+ const historicalContext=await call('/listings/search/'+source('search',ownSearch.id)+'/context',{token:seller});
+ assert.equal(historicalContext.canDecide,false);assert.equal(historicalContext.unavailableReason,'already_connected');
+ assert.equal(historicalContext.matchId,null);minimal(historicalContext.existingConnection);
+ assert.equal(historicalContext.existingConnection.matchId,mutual.matchId);
+ assert.equal(historicalContext.existingConnection.property.id,ownProperty.id);
+ const blockedBefore=await stable(seller);
+ await call('/decisions',{token:seller,method:'POST',status:409,body:{propertyId:budget.propertyId,searchRequestId:ownSearch.id,liked:true,listingKey:source('search',ownSearch.id)}});
+ assert.deepEqual(await stable(seller),blockedBefore,'Archived-history exclusions cannot charge or create a decision');
  await call('/searches/'+ownSearch.id,{token:buyer,method:'DELETE',status:204});await call(path('search',ownSearch.id),{token:seller,status:404});
  assert.ok((await call('/matches',{token:seller})).some(row=>row.id===mutual.matchId),'Existing conversations survive removal of their profiles');
+ // Two pending likes on different properties race to connect the same
+ // search. Stable participant locks permit one new match and one409 only.
+ // No account/register or test timing changes are needed for this race.
+ const raceProperties=[];
+ for(const number of [94,96,98])raceProperties.push(await call('/properties',{token:seller,method:'POST',status:201,body:{...baseProperty,title:'Párhuzamos kapcsolatpróba '+number,street:'OTTHONRA TEST',houseNumber:String(number),price:30_000_000,area:50,rooms:2}}));
+ const raceSearchBody={title:'Egy kereséshez egy kapcsolat ugyanazzal az eladóval',city:raceProperties[0].city,locationIds:[raceProperties[0].locationId],type:raceProperties[0].type,maxPrice:40_000_000,balcony:false,elevator:false};
+ const raceSearch=await call('/searches',{token:buyer,method:'POST',status:201,body:raceSearchBody});
+ const secondSearch=await call('/searches',{token:buyer,method:'POST',status:201,body:{...raceSearchBody,title:'Másik keresés a párhuzamos próbához'}});
+ const [r1,r2,r3]=raceProperties;
+ const decide=(token,p,request,liked=true,status=200)=>call('/decisions',{token,method:'POST',status,body:{propertyId:p.id,searchRequestId:request.id,liked,listingKey:source(token===buyer?'property':'search',token===buyer?p.id:request.id)}});
+ await call('/me/active',{token:buyer,method:'PUT',body:{kind:'search',id:raceSearch.id}});
+ await call('/me/active',{token:seller,method:'PUT',body:{kind:'property',id:r2.id}});
+ await decide(buyer,r1,raceSearch);await decide(seller,r2,raceSearch);
+ await call('/me/active',{token:seller,method:'PUT',body:{kind:'property',id:r1.id}});
+ const raceBefore={buyer:await stable(buyer),seller:await stable(seller)};
+ const raced=await Promise.allSettled([decide(seller,r1,raceSearch),decide(buyer,r2,raceSearch)]);
+ const accepted=raced.filter(row=>row.status==='fulfilled'),denied=raced.filter(row=>row.status==='rejected');
+ assert.equal(accepted.length,1,'Concurrent reciprocal decisions must create exactly one match');assert.equal(denied.length,1);
+ assert.equal(denied[0].reason.actual,409,'The losing concurrent decision must be a business conflict');
+ const winning=accepted[0].value;assert.equal(winning.matchCreated,true);assert.ok(winning.matchId);
+ const raceMatches=(await call('/matches',{token:buyer})).filter(row=>row.searchRequest.id===raceSearch.id);
+ assert.equal(raceMatches.length,1);assert.equal(raceMatches[0].id,winning.matchId);
+ const raceAfter={buyer:await stable(buyer),seller:await stable(seller)};
+ assert.equal(raceAfter.buyer.credits+raceAfter.seller.credits,raceBefore.buyer.credits+raceBefore.seller.credits-winning.charged,'Only the accepted reciprocal decision may charge');
+ assert.equal(raceAfter.buyer.decisions.length+raceAfter.seller.decisions.length,raceBefore.buyer.decisions.length+raceBefore.seller.decisions.length+1);
+ assert.equal((await decide(buyer,r1,raceSearch)).recorded,false,'A prior receipt remains replayable after another profile wins');
+ await call('/me/active',{token:seller,method:'PUT',body:{kind:'property',id:r2.id}});
+ assert.equal((await decide(seller,r2,raceSearch)).recorded,false);
+ // Both axes reject fresh likes and passes without mutating state. Viewing
+ // these pairs supplies the actual existing contact, not a fictional match.
+ const winningProperty=raceProperties.find(row=>row.id===winning.match.property.id);assert.ok(winningProperty);
+ await call('/me/active',{token:seller,method:'PUT',body:{kind:'property',id:winningProperty.id}});
+ const blockSeller=await stable(seller),blockBuyer=await stable(buyer);
+ for(const liked of [true,false]){
+  await decide(seller,winningProperty,secondSearch,liked,409);
+  await decide(buyer,r3,raceSearch,liked,409);
+ }
+ assert.deepEqual(await stable(seller),blockSeller);assert.deepEqual(await stable(buyer),blockBuyer);
+ for(const [token,kind,id]of [[seller,'search',secondSearch.id],[buyer,'property',r3.id]]){
+  const context=await call('/listings/'+kind+'/'+source(kind,id)+'/context',{token});
+  assert.equal(context.canDecide,false);assert.equal(context.unavailableReason,'already_connected');assert.equal(context.matchId,null);
+  minimal(context.existingConnection);assert.equal(context.existingConnection.matchId,winning.matchId);
+ }
+ assert.equal((await call('/feed?includeApproximate=true',{token:buyer})).items.some(row=>row.property.ownerId===accounts.seller.id),false);
+ assert.equal((await call('/incoming-likes',{token:buyer})).items.some(row=>row.property.ownerId===accounts.seller.id),false);
+ assert.equal((await call('/feed?includeApproximate=true',{token:seller})).items.some(row=>row.searchRequest.ownerId===accounts.buyer.id),false);
+ assert.equal((await call('/incoming-likes',{token:seller})).items.some(row=>row.searchRequest.ownerId===accounts.buyer.id),false);
+ // Two entirely fresh profiles of the same accounts remain eligible.
+ await call('/me/active',{token:buyer,method:'PUT',body:{kind:'search',id:secondSearch.id}});
+ await call('/me/active',{token:seller,method:'PUT',body:{kind:'property',id:r3.id}});
+ assert.equal((await call('/listings/property/'+source('property',r3.id)+'/context',{token:buyer})).canDecide,true);
+ assert.equal((await call('/listings/search/'+source('search',secondSearch.id)+'/context',{token:seller})).canDecide,true);
  await call('/me/active',{token:seller,method:'PUT',body:{kind:'property',id:budget.propertyId}});await call('/me/active',{token:buyer,method:'PUT',body:{kind:'search',id:budget.searchId}});
  console.log('Listing connection checks passed: authenticated exact-entity contacts and linked profiles, unrelated/own listing denial, active-independent read-only access, private-budget/address exclusion and archived-own conversation history.');
 }
@@ -201,7 +264,7 @@ async function checkListingBudgetContexts(call,budget){
  }
  const matched=(await call('/matches',{token:seller})).find(row=>row.id===matchId);assert.ok(matched);
  await call('/me/active',{token:seller,method:'PUT',body:{kind:'property',id:matched.property.id}});
- const prior=await call(searchPath,{token:seller});assert.equal(prior.myDecision,'liked');assert.equal(prior.matchId,matchId);assert.equal(prior.canDecide,false);assert.equal(prior.item.likedYou,true);
+ const prior=await call('/listings/search/'+source('search',matched.searchRequest.id)+'/context',{token:seller});assert.equal(prior.myDecision,'liked');assert.equal(prior.matchId,matchId);assert.equal(prior.canDecide,false);assert.equal(prior.item.likedYou,true);
  await call('/me/active',{token:seller,method:'PUT',body:{kind:'property',id:propertyId}});
  const ownSearch=(await call('/me/entities',{token:buyer})).searchRequests.find(row=>row.id===searchId);assert.ok(ownSearch);
  const exact=await call('/searches',{token:buyer,method:'POST',body:{title:'Felfedezésben előbb teljes egyezés',city:ownSearch.city,locationIds:ownSearch.locationIds,type:ownSearch.type,maxPrice:100_000_000,publicMaxPrice:85_000_000,balcony:false,elevator:false},status:201});

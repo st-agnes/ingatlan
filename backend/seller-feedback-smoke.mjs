@@ -65,7 +65,7 @@ const stable=page=>({stats:page.stats,feedback:page.feedback,activePackage:page.
 
 if(mode==='--setup'){
  const suffix=randomUUID(),f={tokens:{},ids:{},emails:{},properties:{},packages:{},requests:{},phone:'+36 30 555 0861'};
- for(const [key,name,accountType]of [['seller','Nagy Péter','private'],['buyer','Kovács Anna','private'],['other','Szabó Eszter','agent']]){
+ for(const [key,name,accountType]of [['seller','Nagy Péter','private'],['buyer','Kovács Anna','private'],['other','Szabó Eszter','agent'],['matchedPeer','Tóth Bence','private']]){
   const email=`feedback-${key}-${suffix}@example.test`,session=await api('/auth/register',{method:'POST',body:{name,email,password:'FeedbackSmoke2026!',phone:f.phone,accountType}});
   f.tokens[key]=session.accessToken;f.ids[key]=session.user.id;f.emails[key]=email;f.phone=session.user.phone;
  }
@@ -74,6 +74,7 @@ if(mode==='--setup'){
  f.otherProperties=[await createProperty(f.tokens.other,'Első utolsókredites próba'),await createProperty(f.tokens.other,'Második utolsókredites próba')];
  f.searchA=await createSearch(f.tokens.buyer,'Első saját keresés');f.searchB=await createSearch(f.tokens.buyer,'Második saját keresés');
  f.otherSearch=await createSearch(f.tokens.other,'Másik ember keresése');f.sellerSearch=await createSearch(f.tokens.seller,'Saját ingatlan kizárása');
+ f.matchedSearch=await createSearch(f.tokens.matchedPeer,'Külön érdeklődő a konverzió méréséhez');
  await active(f.tokens.buyer,'search',f.searchA.id);await active(f.tokens.other,'search',f.otherSearch.id);
  const before=await insight(f);assert.deepEqual(before.stats,zeroStats);assert.equal(before.feedback.total,0);assert.equal(before.activePackage,null);
  assert.deepEqual(before.packageSizes,[10,20,50]);assert.equal(before.durationDays,14);assert.equal(before.creditCostPerFeedback,1);
@@ -90,8 +91,20 @@ if(mode==='--setup'){
  await impression(f.tokens.buyer,f.ownProperty,f.searchB,400);
  for(const overrides of [{locationIds:['city:Makó'],city:'Makó'},{type:'Ház'}]){const s=await createSearch(f.tokens.buyer,'Kizárt paraméter',overrides);await active(f.tokens.buyer,'search',s.id);await impression(f.tokens.buyer,f.properties.main,s,400);}
  await api('/credits/demo-topup',{token:f.tokens.seller,method:'POST',body:{amount:100}});await api('/credits/demo-topup',{token:f.tokens.seller,method:'POST',body:{amount:100}});
- await active(f.tokens.seller,'property',f.properties.main.id);await decide(f.tokens.seller,f.properties.main,f.searchA,true);await decide(f.tokens.seller,f.properties.main,f.searchB,true);
- assert.deepEqual((await insight(f)).stats,{uniqueViewers:2,buyerLikes:1,sellerLikes:2,matchedViewers:1,matchRate:50},'Unique-person conversion must not exceed 100% when one buyer owns several matched searches');
+ // Keep the feedback respondent unconnected. A separate person exercises
+ // conversion statistics without blocking later passes on this property.
+ await active(f.tokens.matchedPeer,'search',f.matchedSearch.id);
+ assert.equal((await impression(f.tokens.matchedPeer,f.properties.main,f.matchedSearch)).recorded,true);
+ await decide(f.tokens.matchedPeer,f.properties.main,f.matchedSearch,true);
+ await active(f.tokens.seller,'property',f.properties.main.id);
+ assert.ok((await decide(f.tokens.seller,f.properties.main,f.matchedSearch,true)).matchId);
+ const convertedStats={uniqueViewers:3,buyerLikes:2,sellerLikes:1,matchedViewers:1,matchRate:33.3};
+ assert.deepEqual((await insight(f)).stats,convertedStats,'Impressions and buyer likes count people once even when they own multiple searches');
+ const blockedSearch=await createSearch(f.tokens.matchedPeer,'Ugyanaz a személy nem kapcsolódhat újra');
+ const beforeBlockedCredits=(await api('/me',{token:f.tokens.seller})).credits;
+ await decide(f.tokens.seller,f.properties.main,blockedSearch,true,409);
+ assert.equal((await api('/me',{token:f.tokens.seller})).credits,beforeBlockedCredits);
+ assert.deepEqual((await insight(f)).stats,convertedStats,'A blocked duplicate connection cannot add a seller like or conversion');
  await purchase(f.tokens.buyer,f.ownProperty,10,randomUUID(),402);await purchase(f.tokens.buyer,f.properties.main,10,randomUUID(),404);
  for(const size of [0,11,51])await purchase(f.tokens.seller,f.properties.main,size,randomUUID(),400);
  await purchase(f.tokens.seller,f.properties.main,10,'not-a-uuid',400);

@@ -46,18 +46,19 @@ test('default catalog includes seventeen accounts, four agents, a feedback trial
  assert.equal(new Set(catalog.users.map(user=>user.email)).size,catalog.users.length);
  assert.equal(new Set(catalog.users.map(user=>user.key)).size,catalog.users.length);
  assert.equal(new Set(catalog.fixtures.map(fixture=>fixture.key)).size,catalog.fixtures.length);
+ assert.equal(new Set(catalog.fixtures.map(fixture=>fixture.input.title)).size,catalog.fixtures.length,'Natural titles remain individually identifiable, including for the optional idempotent importer');
  for(const user of catalog.users){
   const own=catalog.fixtures.filter(fixture=>fixture.owner===user.key);
   if(isScenarioUser(user))assert.equal(own.length,1,'Each feedback test account has one unambiguous role');
   else{assert.ok(own.some(fixture=>fixture.kind==='property'));assert.ok(own.some(fixture=>fixture.kind==='search'));}
   assert.ok(own.some(fixture=>fixture.key===user.active.key&&fixture.kind===user.active.kind));
   if(isActivityUser(user)){
-   const counts={activitybuyer:[62,62],activityseller:[62,2],activityagent:[2,2]}[user.key];
+   const counts={activitybuyer:[14,15],activityseller:[14,2],activityagent:[2,2]}[user.key];
    assert.equal(own.filter(item=>item.kind==='property').length,counts[0]);assert.equal(own.filter(item=>item.kind==='search').length,counts[1]);
    assert.equal(user.startingCredits,500,'Long incoming-interest scenarios have an explicit test-only credit allocation');
   }
   if(!oldUsers.includes(user.key)&&!isScenarioUser(user)&&!isActivityUser(user)){
-   assert.equal(own.filter(fixture=>!fixture.key.startsWith('regional-')).length,24,'Keep the existing matching inventory');
+   assert.equal(own.filter(fixture=>!fixture.key.startsWith('regional-')&&!fixture.key.startsWith('activity')).length,24,'Keep the existing matching inventory while adding diverse activity counterparties');
    assert.ok(own.length>=76,'Distribute the added regional examples across the existing accounts');
   }
   if(user.accountType==='agent')assert.equal(user.active.kind,'search','Agent accounts must open directly into the 1-credit search flow');
@@ -122,7 +123,7 @@ test('every named fixture quarter is canonical in its own city, including the co
  }
 });
 
-test('already exhausted original default profiles receive dozens of entirely new compatible counterparties',()=>{
+test('already exhausted original default profiles receive dozens of new eligible counterparties including exact matches',()=>{
  const catalog=createDemoCatalog(), fresh=catalog.fixtures.filter(fixture=>!oldUsers.includes(fixture.owner));
  const locate=key=>catalog.fixtures.find(fixture=>fixture.key===key);
  const checks=[
@@ -132,10 +133,11 @@ test('already exhausted original default profiles receive dozens of entirely new
  ];
  for(const [key,activeKind,minimum] of checks){
   const active=locate(key);
-  const matches=fresh.filter(fixture=>fixture.kind!==activeKind&&canPair(catalog,active,fixture)&&(
-   activeKind==='search'?isCompatible(property(fixture),search(active)):isCompatible(property(active),search(fixture))
-  ));
+  const evaluate=fixture=>activeKind==='search'?evaluateMatch(property(fixture),search(active)):
+   evaluateMatch(property(active),search(fixture),{perspective:'seller'});
+  const matches=fresh.filter(fixture=>fixture.kind!==activeKind&&canPair(catalog,active,fixture)&&evaluate(fixture).eligible&&evaluate(fixture).score>=20);
   assert.ok(matches.length>=minimum,`${key} must get at least ${minimum} new matches, got ${matches.length}`);
+  assert.ok(matches.some(fixture=>evaluate(fixture).isExact),`${key} retains exact recommendations as well as varied partial matches`);
   assert.ok(matches.some(fixture=>catalog.users.find(user=>user.key===fixture.owner).accountType==='agent'),`${key} needs agent counterparties`);
   assert.ok(matches.some(fixture=>catalog.users.find(user=>user.key===fixture.owner).accountType==='private'),`${key} needs private counterparties`);
  }
@@ -146,10 +148,11 @@ test('new accounts have compatible initial recommendations and agent searches ca
  const peter=property(catalog.fixtures.find(fixture=>fixture.key==='peter-pozsonyi'));
  for(const user of catalog.users.filter(user=>!oldUsers.includes(user.key))){
   const active=catalog.fixtures.find(fixture=>fixture.key===user.active.key);
-  const matches=catalog.fixtures.filter(fixture=>fixture.kind!==active.kind&&canPair(catalog,active,fixture)&&(
-   active.kind==='search'?isCompatible(property(fixture),search(active)):isCompatible(property(active),search(fixture))
-  ));
+  const evaluate=fixture=>active.kind==='search'?evaluateMatch(property(fixture),search(active)):
+   evaluateMatch(property(active),search(fixture),{perspective:'seller'});
+  const matches=catalog.fixtures.filter(fixture=>fixture.kind!==active.kind&&canPair(catalog,active,fixture)&&evaluate(fixture).eligible&&evaluate(fixture).score>=20);
   assert.ok(matches.length>=(isScenarioUser(user)?1:30),`${user.key} needs its initial recommendations`);
+  assert.ok(matches.some(fixture=>evaluate(fixture).isExact),`${user.key} retains perfect matches before the partial consent gate`);
   if(isScenarioUser(user))assert.equal(matches.length,1,'The feedback trial must start at its dedicated counterpart');
   if(user.accountType==='agent'){assert.ok(matches.every(fixture=>catalog.users.find(owner=>owner.key===fixture.owner).accountType==='private'),'Agent examples must receive only private counterparties');assert.ok(isCompatible(peter,search(active)),`${user.key} must match the original seller for the 1-credit test`);}
  }
@@ -160,7 +163,7 @@ test('all fixture locations, categories, room compositions and house requirement
  for(const fixture of catalog.fixtures){
   const input=fixture.input;
   assert.ok(catalog.users.some(user=>user.key===fixture.owner));
-  assert.ok(input.title.startsWith(isScenarioUser({key:fixture.owner})?'Visszajelzés-próba · ':isActivityUser({key:fixture.owner})?'Aktivitás-próba · ':'Teszt · '));assert.ok(input.title.length<=150);
+  assert.equal(typeof input.title,'string');assert.ok(input.title.trim().length>0&&input.title.length<=150);
   assert.match(input.description,/Kitalált tesztadat/);
   assert.equal(Object.hasOwn(input,'ownerAccountType'),false,'The server must derive owner roles');
   if(fixture.kind==='property'){
@@ -241,6 +244,7 @@ test('named batches have new account and fixture identities while keeping the or
  assert.equal(createDemoCatalog('november-uj').fixtures[10].input.images.length,2,'Caller mutations must not leak into later batches');
  for(const batch of ['',null,1,'UPPER','bad batch','../other','a'.repeat(33),'-start'])assert.throws(()=>createDemoCatalog(batch));
  assert.doesNotThrow(()=>createDemoCatalog('a'.repeat(32)));
+ const longestBatch=createDemoCatalog('a'.repeat(32));assert.ok(longestBatch.fixtures.every(item=>item.input.title.length<=150));
 });
 
 
@@ -324,21 +328,22 @@ test('the feedback trial starts with an isolated exact counterpart and canonical
 test('activity catalog links pending interests and message-bearing mutual pairs for three named workspaces',()=>{
  for(const batch of [DEFAULT_BATCH,'activity-trial']){
   const catalog=createDemoCatalog(batch),suffix=batch===DEFAULT_BATCH?'':`--${batch}`;
-  assert.equal(catalog.activityScenarios.length,205);
+  assert.equal(catalog.activityScenarios.length,223);
   if(batch===DEFAULT_BATCH)assert.deepEqual(catalog.activityScenarios,DEMO_ACTIVITY_SCENARIOS);
   const pairs=new Set(),decisions=[];
   for(const scenario of catalog.activityScenarios){
    const home=catalog.fixtures.find(item=>item.key===scenario.property),request=catalog.fixtures.find(item=>item.key===scenario.search);
-   assert.equal(home.kind,'property');assert.equal(request.kind,'search');assert.ok(canPair(catalog,home,request));assert.ok(isCompatible(property(home),search(request)));
+   assert.equal(home.kind,'property');assert.equal(request.kind,'search');assert.ok(canPair(catalog,home,request));
+   for(const perspective of ['buyer','seller']){const result=evaluateMatch(property(home),search(request),{perspective});assert.ok(result.eligible&&result.score>=20,scenario.key);if(!scenario.allowApproximate)assert.equal(result.isExact,true);}
    assert.ok(!pairs.has(home.key+':'+request.key));pairs.add(home.key+':'+request.key);
    assert.ok(scenario.actors.length>=1&&scenario.actors.length<=2);assert.equal(new Set(scenario.actors).size,scenario.actors.length);
    for(const actor of scenario.actors){assert.ok(['property','search'].includes(actor));decisions.push({actor,owner:actor==='property'?home.owner:request.owner});}
    if(scenario.actors.length===1){assert.equal(scenario.propertyMessage,undefined);assert.equal(scenario.searchMessage,undefined);}
    else{assert.ok(scenario.propertyMessage.length>0&&scenario.searchMessage.length>0);}
   }
-  assert.equal(decisions.length,207);assert.equal(catalog.activityScenarios.filter(item=>item.actors.length===1).length,203);
+  assert.equal(decisions.length,225);assert.equal(catalog.activityScenarios.filter(item=>item.actors.length===1).length,221);
   assert.equal(catalog.activityScenarios.filter(item=>item.actors.length===2).length,2);
-  for(const [key,expected] of [['activitybuyer',370],['activityseller',360],['activityagent',490]]){
+  for(const [key,expected] of [['activitybuyer',468],['activityseller',444],['activityagent',490]]){
    const user=catalog.users.find(item=>item.key===key+suffix);assert.ok(user);
    const charges=decisions.filter(item=>item.owner===user.key).reduce((sum,item)=>sum+(item.actor==='property'?2:user.accountType==='agent'?1:0),0);
    assert.equal(user.startingCredits-charges,expected);
@@ -359,5 +364,29 @@ test('activity catalog links pending interests and message-bearing mutual pairs 
    assert.equal(pending.length,count,'Switching to an additional owned profile has its own unanswered inbox');
    assert.equal(new Set(pending.map(item=>item[kind==='property'?'search':'property'])).size,count);
   }
+ }
+});
+
+test('activity workspaces cover many people and compatibility bands in both directions with distinct human titles',()=>{
+ for(const batch of [DEFAULT_BATCH,'diversity-trial']){
+  const catalog=createDemoCatalog(batch),suffix=batch===DEFAULT_BATCH?'':`--${batch}`,fixtures=new Map(catalog.fixtures.map(item=>[item.key,item]));
+  for(const key of ['activitybuyer','activityseller']){
+   const user=catalog.users.find(item=>item.key===key+suffix),active=user.active;
+   const pairs=catalog.activityScenarios.filter(item=>item[active.kind==='search'?'search':'property']===active.key);
+   for(const direction of ['incoming','outgoing']){
+    const items=pairs.filter(item=>direction==='incoming'?item.actors.length===1&&item.actors[0]!==active.kind:item.actors.includes(active.kind));
+    const counterpart=item=>fixtures.get(item[active.kind==='search'?'property':'search']);
+    assert.ok(new Set(items.map(item=>counterpart(item).owner)).size>=9,`${key} ${direction}: different people rather than repeated listings by one owner`);
+    const scores=items.map(item=>evaluateMatch(property(fixtures.get(item.property)),search(fixtures.get(item.search)),{perspective:active.kind==='property'?'seller':'buyer'}).score);
+    assert.ok(scores.includes(100),`${key} ${direction}: exact cases remain available`);
+    assert.ok(new Set(scores).size>=(direction==='incoming'?10:4),`${key} ${direction}: visibly different relevance values`);
+    assert.ok(scores.some(score=>score<75)&&scores.some(score=>score>=90&&score<100),`${key} ${direction}: both clear and slight mismatches`);
+    const titles=items.map(item=>counterpart(item).input.title);
+    assert.ok(new Set(titles.map(title=>title.slice(0,20))).size>=(direction==='incoming'?15:7),'Truncated cards still have distinguishable title openings');
+    assert.ok(titles.every(title=>!title.startsWith('Aktivitás-próba')),'Prepared activity no longer dictates the visible title');
+   }
+  }
+  const titles=catalog.fixtures.filter(item=>item.kind==='search'&&item.key.startsWith('activity')).map(item=>item.input.title);
+  assert.ok(titles.every(title=>/keresek|keresem|keresném|költöznék|szeretnék|vágyom|váltanék|érdekel|megtalálnám/i.test(title)),'Search titles speak in the first person');
  }
 });

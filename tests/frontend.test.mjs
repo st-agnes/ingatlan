@@ -45,7 +45,7 @@ class Element {
   this.style={setProperty(name,value){this[name]=String(value);},removeProperty(name){delete this[name];}};this.handlers={};this.scrollHeight=500;this.scrollTop=0;this.validationMessage='';this.reportedValidity=0;
   this.classList={toggle:(name,on)=>{const classes=new Set(this.className.split(' ').filter(Boolean));if(on??!classes.has(name))classes.add(name);else classes.delete(name);this.className=[...classes].join(' ');},remove:name=>this.classList.toggle(name,false),add:name=>this.classList.toggle(name,true),contains:name=>this.className.split(' ').includes(name)};
  }
- set innerHTML(value){const previous=this._innerHTML;this._innerHTML=value;this.innerHTMLWasAssigned=true;if(['app','modal-root'].includes(this.id)||this.bodyChild){for(const match of previous.matchAll(/\sid=["']([^"']+)["']/g))if(!['app','modal-root','toast'].includes(match[1]))this.doc.elements.delete(match[1]);}else this.doc.replaceContents(this.id,value);if(this.id==='modal-root'){const markup=value.match(/<[^>]*class="modal(?:\s[^"]*)?"[^>]*>/)?.[0];this.doc.currentModal=markup?new Element('__modal-'+(++this.doc.modalSerial),this.doc,markup):null;if(this.doc.currentModal)this.doc.currentModal.isModal=true;}}
+ set innerHTML(value){this.doc.retirePublicMatchSurfaces(this.id);const previous=this._innerHTML;this._innerHTML=value;this.innerHTMLWasAssigned=true;if(['app','modal-root'].includes(this.id)||this.bodyChild){for(const match of previous.matchAll(/\sid=["']([^"']+)["']/g))if(!['app','modal-root','toast'].includes(match[1]))this.doc.elements.delete(match[1]);}else this.doc.replaceContents(this.id,value);if(this.id==='modal-root'){const markup=value.match(/<[^>]*class="modal(?:\s[^"]*)?"[^>]*>/)?.[0];this.doc.currentModal=markup?new Element('__modal-'+(++this.doc.modalSerial),this.doc,markup):null;if(this.doc.currentModal)this.doc.currentModal.isModal=true;}}
  get innerHTML(){return this._innerHTML;}
  insertAdjacentHTML(position,value){assert.equal(position,'afterbegin');for(const id of ['app','modal-root']){const root=this.doc.elements.get(id),html=root._innerHTML,opening=[...html.matchAll(/<([a-z][\w-]*)\b[^>]*>/gi)].find(match=>match[0].includes(` id="${this.id}"`));if(opening){const at=opening.index+opening[0].length;root._innerHTML=html.slice(0,at)+value+html.slice(at);return;}}}
  addEventListener(type,handler){const prior=this.handlers[type];this.handlers[type]=prior?event=>{prior(event);return handler(event);}:handler;}
@@ -81,7 +81,27 @@ class Element {
 
 class Document {
  createElement(tag){return new Element('',this,`<${tag}>`);}
- constructor(){this.body={style:{overflow:''},appendChild:element=>{this.elements.set(element.id,element);element.bodyChild=true;return element;}};this.visibilityState='visible';this.hidden=false;this.hasFocus=()=>!this.hidden;this.elements=new Map();this.handlers={};this.listeners=new Map();this.currentModal=null;this.modalSerial=0;this.focusEvents=[];for(const id of ['app','modal-root','toast'])this.elements.set(id,new Element(id,this));}
+ constructor(){this.body={style:{overflow:''},appendChild:element=>{this.elements.set(element.id,element);element.bodyChild=true;return element;}};this.visibilityState='visible';this.hidden=false;this.hasFocus=()=>!this.hidden;this.elements=new Map();this.handlers={};this.listeners=new Map();this.currentModal=null;this.modalSerial=0;this.focusEvents=[];this.publicMatchSurfaces=new Map();for(const id of ['app','modal-root','toast'])this.elements.set(id,new Element(id,this));}
+ // The public detail now marks the concrete visible connection surface,
+ // rather than the whole article. Keep these two no-id class nodes in the
+ // bounded fixture, derived solely from the current rendered parent markup.
+ retirePublicMatchSurfaces(parentId){
+  for(const [selector,element]of this.publicMatchSurfaces||[]){if(['app','public-listing'].includes(parentId)||element.surfaceParentId===parentId){this.publicMatchSurfaces.delete(selector);this.elements.delete(element.id);}}
+ }
+ publicMatchSurface(selector){
+  const className=selector==='.public-listing-mutual-dock'?'public-listing-mutual-dock':selector==='#public-listing-connection-context .public-listing-other-connection'?'public-listing-other-connection':null;if(!className)return null;
+  const parentId=className==='public-listing-mutual-dock'?'app':'public-listing-connection-context',parent=this.getElementById(parentId),source=this.html;
+  let content=parentId==='app'?this.elements.get('app').innerHTML:'';
+  if(parent&&parentId!=='app'){
+   const opening=[...source.matchAll(/<([a-z][\w-]*)\b[^>]*>/gi)].find(match=>match[0].includes(` id="${parentId}"`));
+   if(opening){const start=opening.index+opening[0].length,tag=opening[1];let depth=1,end=start;for(const token of source.slice(start).matchAll(new RegExp(`</?${tag}\\b[^>]*>`,'gi'))){depth+=token[0].startsWith('</')?-1:1;if(!depth){end=start+token.index;break;}}content=source.slice(start,end);}
+  }
+  const opening=parent&&[...content.matchAll(/<([a-z][\w-]*)\b[^>]*>/gi)].find(match=>(match[0].match(/\bclass="([^"]*)"/)?.[1]||'').split(/\s+/).includes(className));
+  if(!opening){const old=this.publicMatchSurfaces.get(selector);if(old)this.elements.delete(old.id);this.publicMatchSurfaces.delete(selector);return null;}
+  let element=this.publicMatchSurfaces.get(selector);
+  if(!element){element=new Element('__rendered-'+className,this,opening[0]);element.surfaceParentId=parentId;this.publicMatchSurfaces.set(selector,element);this.elements.set(element.id,element);}
+  return element;
+ }
  get html(){
   const app=this.elements.get('app')?.innerHTML,modal=this.elements.get('modal-root')?.innerHTML,progress=this.elements.get('active-profile-progress')?.innerHTML||'';
   // Repeated selectors share immutable markup. Compare current root strings
@@ -95,17 +115,19 @@ class Document {
  getElementById(id){if(this.elements.has(id))return this.elements.get(id);const markup=this.html.match(new RegExp(`<[^>]*\\sid=["']${id}["'][^>]*>`))?.[0];if(!markup)return null;const full=markup.startsWith('<select')||markup.startsWith('<textarea')?this.html.match(new RegExp(`<${markup.startsWith('<select')?'select':'textarea'}[^>]*\\sid=["']${id}["'][^>]*>[\\s\\S]*?</${markup.startsWith('<select')?'select':'textarea'}>`))?.[0]||markup:markup;const element=new Element(id,this,full);this.elements.set(id,element);return element;}
  contains(node){return node?.doc===this;}
  querySelectorAll(selector){return this.selectWithin(this,selector);}
- querySelector(selector){if(selector==='.modal')return this.currentModal;if(selector.startsWith('.modal '))return this.currentModal?.querySelectorAll(selector)[0]||null;if(selector.startsWith('#'))return this.getElementById(selector.slice(1).split(' ')[0]);return null;}
+ querySelector(selector){if(selector==='.public-listing-mutual-dock'||selector==='#public-listing-connection-context .public-listing-other-connection')return this.publicMatchSurface(selector);if(selector==='.modal')return this.currentModal;if(selector.startsWith('.modal '))return this.currentModal?.querySelectorAll(selector)[0]||null;if(selector.startsWith('#'))return this.getElementById(selector.slice(1).split(' ')[0]);return null;}
  selectWithin(root,selector){
   const selectors=selector.split(',').map(value=>value.trim().replace(/^\.modal\s+/,'')),markup=root.isModal?this.elements.get('modal-root').innerHTML:this.html,selected=[];
   for(const match of markup.matchAll(/<([a-z][\w-]*)\b[^>]*\sid="([^"]+)"[^>]*>/gi)){
    const element=this.getElementById(match[2]);if(!element||!root.isModal&&!root.contains(element))continue;
    if(selectors.some(value=>{const tag=value.match(/^[a-z]+/)?.[0];if(tag&&tag!==match[1].toLowerCase())return false;if(value.includes(':not(.modal-close)')&&element.classList.contains('modal-close'))return false;const negative=[...value.matchAll(/:not\(([^)]+)\)/g)].map(match=>match[1]);const positive=value.replace(/:not\([^)]+\)/g,'');const leaf=positive.trim().split(/[ >]+/).at(-1);for(const [,name]of leaf.matchAll(/\.([\w-]+)/g))if(!element.classList.contains(name))return false;const attributesMatch=fragment=>[...fragment.matchAll(/\[([\w-]+)(?:="([^"]*)")?\]/g)].every(([,name,expected])=>{const actual=element.getAttribute(name);return actual!==null&&(expected===undefined||actual===expected);});if(!attributesMatch(positive))return false;for(const fragment of negative){if(fragment.startsWith('.')&&element.classList.contains(fragment.slice(1)))return false;if(fragment.startsWith('[')&&attributesMatch(fragment))return false;}return true;}))selected.push(element);
   }
+  if(selectors.includes('[data-seen-match-id]')&&this.html.includes('id="public-listing"'))for(const selector of ['.public-listing-mutual-dock','#public-listing-connection-context .public-listing-other-connection']){const element=this.publicMatchSurface(selector);if(element?.getAttribute('data-seen-match-id')!==null&&element&&(root===this||root.contains(element))&&!selected.includes(element))selected.push(element);}
   return selected;
  }
 
  parentOf(id){
+  const surface=this.elements.get(id);if(surface?.surfaceParentId)return this.getElementById(surface.surfaceParentId);
   // SVG-rich choice cards reuse the parsed structure until markup changes.
   // Always resolve the current node; values, focus and visibility stay live.
   const markup=this.html;
@@ -152,6 +174,9 @@ test('DOM fixture markup stays fresh across root, nested and direct mutations wh
  modal.innerHTML='';assert.equal(doc.html,app.innerHTML);
  assert.equal(doc.getElementById('dialog-child'),null);assert.equal(doc.getElementById('dialog'),null);
  assert.equal(doc.getElementById('replacement').value,'fresh');
+ app.innerHTML='<main id="public-listing"><div id="public-listing-connection-context"><aside class="public-listing-other-connection">Másik saját keresés</aside></div></main>';
+ const surface=doc.querySelector('#public-listing-connection-context .public-listing-other-connection');assert.ok(surface);assert.equal(surface.parentElement.id,'public-listing-connection-context');surface.dataset.seenMatchId='rendered-match';assert.deepEqual(doc.querySelectorAll('[data-seen-match-id]'),[surface]);
+ doc.getElementById('public-listing-connection-context').innerHTML='';assert.equal(doc.querySelector('#public-listing-connection-context .public-listing-other-connection'),null);assert.deepEqual(doc.querySelectorAll('[data-seen-match-id]'),[]);app.innerHTML='';assert.equal(doc.querySelector('.public-listing-mutual-dock'),null);
 });
 
 async function setup(options={}){
@@ -809,7 +834,7 @@ test('discovering a newly saved search waits for activation then opens its recom
  assert.match(html,/Neked ajánljuk/);
  assert.match(html,/Új keresés/);
  assert.match(html,/class="tab active" data-action="tab" data-tab="recommended"/);
- assert.match(html,/class="property-card"/);
+ assert.match(html,/class="(?:[^" ]+ )*property-card(?: [^" ]+)*"/);
  assert.ok(html.includes(t.model.feed()[0].title));
 });
 
@@ -1282,6 +1307,12 @@ test('legacy arbitrary room totals are never rounded and existing heating or par
 
 function chooseReport(t,reason){for(const option of accountHelpers.REPORT_REASON_OPTIONS){const input=t.document.getElementById('f-reportReason-'+option.value);if(input)input.checked=option.value===reason;}}
 function accountFixture(mutate){let raw;const local=createModel({getItem:()=>null,setItem:(_key,value)=>{raw=JSON.parse(value);}});local.activate('search','own-s1');mutate(raw);return raw;}
+function unrelatedAgentListingFixture(){return accountFixture(raw=>{
+ // Reporting and account badges concern a fresh agent, not the owner whose
+ // other property is already connected to this search in the default seed.
+ const owner=raw.users.find(user=>user.id==='u2'),ownerId='unconnected-agent';
+ raw.users.push({...owner,id:ownerId});raw.properties.find(item=>item.id==='p2').ownerId=ownerId;
+});}
 async function advanceToRecommendation(t,predicate){
  for(let attempts=0;attempts<50;attempts++){
   const candidate=t.model.feed()[0];assert.ok(candidate,'The expected recommendation must remain reachable before exhausting the feed');
@@ -1299,7 +1330,7 @@ test('hosted and settings registration both offer account types and send the sel
  const form=legacy.document.getElementById('api-form');form.values={baseUrl:'https://api.example.test',email:'agent@example.test',password:'LongPassword2026!',register:'on',registerFirstName:'Eszter',registerLastName:'Közvetítő',registerPhone:'+36 30 555 0198',accountType:'agent'};form.handlers.submit({preventDefault(){},currentTarget:form});await settle();assert.equal(legacy.connected[0][3].accountType,'agent');assert.equal(legacy.connected[0][3].phone,'+36305550198');
 });
 test('foreign owner labels are explicit while agent-owned workspace cards, summaries and activation choices hide them',async()=>{
- const t=await setup();assert.match(t.document.getElementById('app').innerHTML,/account-badge private-badge/);
+ const t=await setup({initialRaw:unrelatedAgentListingFixture()});assert.match(t.document.getElementById('app').innerHTML,/account-badge private-badge/);
  await advanceToRecommendation(t,candidate=>candidate.ownerAccountType==='agent');
  assert.match(t.document.getElementById('app').innerHTML,/account-badge agent-badge/);t.ui.openDetails();await settle();assert.match(t.document.getElementById('app').innerHTML,/Ingatlanközvetítő/);assert.ok(t.document.getElementById('public-listing'));await t.click({action:'public-listing-back'});await settle();
  await t.click({action:'like'});await t.click({action:'close'});await t.click({action:'tab',tab:'liked'});assert.match(t.document.getElementById('app').innerHTML,/account-badge agent-badge/);await t.click({page:'matches'});assert.match(t.document.getElementById('app').innerHTML,/account-badge agent-badge/);
@@ -1320,7 +1351,7 @@ test('reporting requires one reason, awaits persistence and allows another reaso
  await t.click({action:'report-account',kind:'property',id:'p1'});chooseReport(t,'misleading_content');await t.click({action:'confirm-report',kind:'property',id:'p1'});assert.equal(t.model.getState().reportedEntities.length,2);assert.match(t.document.getElementById('toast').textContent,/már jelentetted/);
 });
 test('agent listings offer applicable report reasons and failed saves retain the selected reason for retry',async()=>{
- const t=await setup(),original=t.model.reportAccount;await t.click({action:'report-account',kind:'property',id:'own-p1'});assert.equal(t.document.getElementById('modal-root').innerHTML,'');
+ const t=await setup({initialRaw:unrelatedAgentListingFixture()}),original=t.model.reportAccount;await t.click({action:'report-account',kind:'property',id:'own-p1'});assert.equal(t.document.getElementById('modal-root').innerHTML,'');
  await advanceToRecommendation(t,candidate=>candidate.id==='p2');
  await t.click({action:'report-account',kind:'property',id:'p2'});const html=t.document.getElementById('modal-root').innerHTML;assert.doesNotMatch(html,/value="suspected_agent"/);assert.match(html,/value="misleading_content"/);assert.match(html,/value="other_violation"/);
  chooseReport(t,'misleading_content');t.model.reportAccount=async()=>{throw new Error('A jelentés mentése most nem sikerült.');};await t.click({action:'confirm-report',kind:'property',id:'p2'});assert.match(t.document.getElementById('modal-root').innerHTML,/Jelentés elküldése/);assert.match(t.document.getElementById('toast').textContent,/mentése most nem sikerült/);assert.equal(t.document.getElementById('f-reportReason-misleading_content').checked,true);assert.deepEqual(t.model.getState().reportedEntities,[]);
@@ -1404,7 +1435,7 @@ test('connection score popups reuse incoming criteria for property and search ca
    await t.click({action:'connection-score',kind:item.kind,id:item.id});const html=t.document.getElementById('modal-root').innerHTML;
    assert.match(html,/connection-score-title/);assert.equal(t.document.querySelector('.modal').getAttribute('aria-labelledby'),'connection-score-title');assert.equal(t.document.activeElement.id,'connection-score-title');
    assert.ok(html.includes(t.ui.matchingTags(item)),'The popup shares discovery comparison wording and perspective');assert.ok(html.includes(item.score+'% egyezés'));
-   assert.match(html,/Teljesülő feltételek/);if(item.isExact===false)assert.match(html,/Az elképzeléseidtől eltérő paraméterek/);
+   assert.match(html,/Teljesülő feltételek/);if(item.isExact===false)assert.match(html,item.kind==='search'?/Nem teljesülő feltételek/:/Az elképzeléseidtől eltérő paraméterek/);
    assert.doesNotMatch(html,/data-action="(?:incoming-like|incoming-pass|open-chat|contact)"|mailto:|href="tel:|987/);
    if(item.id==='p2'){assert.match(html,/Otthon &lt;kerttel&gt; &amp; nyugalommal/);assert.doesNotMatch(html,/Otthon <kerttel>/);}
    assert.equal(t.ctx.location.hash,route);assert.equal(t.document.getElementById('app').innerHTML,app);assert.deepEqual(t.model.getState(),before);
@@ -1742,6 +1773,28 @@ test('buffered discovery consumes acknowledged cards without account, feed or pe
  assert.equal(t.calls.state,initial.state);assert.equal(t.calls.pending,initial.pending);assert.equal(t.document.getElementById('workspace-refresh-status').hidden,true);
 });
 
+test('a new mutual connection removes sibling recommendations and a late refill cannot restore them on either profile axis',async context=>{
+ for(const kind of ['search','property'])await context.test(kind,async()=>{
+  const local=createModel({getItem:()=>null,setItem(){}});if(kind==='property')local.activate(kind,'own-p1');
+  const snapshot=local.getState(),active={...snapshot.active},seed=local.feed()[0],ownerId='new-counterparty',decided=new Set(),calls={state:0,feed:0,pending:0,writes:0};let releaseRefill;
+  const rows=Array.from({length:80},(_,index)=>({...seed,id:'connection-queue-'+index,title:'Önálló ajánlat '+index,ownerId:[40,41,43].includes(index)?ownerId:'unrelated-owner-'+index,likedYou:index===40,pair:kind==='search'?{propertyId:'connection-queue-'+index,searchId:active.id}:{propertyId:active.id,searchId:'connection-queue-'+index}}));
+  const own=snapshot[kind==='search'?'searches':'properties'].find(item=>item.id===active.id);
+  const t=await setup({hosted:true,authenticated:true,hash:'#discover',apiOverrides:{
+   getState:()=>{calls.state++;return snapshot;},pendingFeedback:()=>{calls.pending++;return null;},
+   recommendations:()=>{calls.feed++;const page={active,stage:'exact',items:rows.filter(item=>!decided.has(item.id)).slice(0,50)};return calls.feed===2?new Promise(resolve=>{releaseRefill=()=>resolve(page);}):page;},
+   decide:(item,liked)=>{calls.writes++;decided.add(item.id);const matchCreated=liked&&item.id===rows[40].id,match=matchCreated?{id:'new-connection-queue-match',property:kind==='search'?item:own,search:kind==='search'?own:item,partner:{id:ownerId,firstName:'Új',lastName:'Kapcsolat',email:'new@example.test',phone:'+36305550123'},messages:[],unread:0,seenAt:null}:null;return {recorded:true,matchCreated,match,matchId:match?.id||null,charged:0,credits:91,feedbackPrompt:null};}
+  }}),baseline={...calls};
+  for(let index=0;index<40;index++)await t.click({action:'pass'});
+  assert.equal(calls.feed,baseline.feed+1,'Only the ordinary low-water threshold starts a feed read');assert.equal(typeof releaseRefill,'function');assert.equal(t.ui.getRecommendations()[0].id,rows[40].id);
+  await t.click({action:'like'});assert.equal(t.ui.getRecommendations()[0].id,rows[42].id,'An unrelated owner remains actionable immediately');
+  assert.ok(t.ui.getRecommendations().every(item=>item.ownerId!==ownerId),'Already buffered siblings disappear with the mutual receipt');
+  assert.equal(calls.feed,baseline.feed+1,'Creating the connection shares the existing refill rather than requesting another page');
+  await t.click({action:'close'});releaseRefill();await settle();
+  const queue=t.ui.getRecommendations();assert.equal(queue[0].id,rows[42].id);assert.ok(queue.some(item=>item.id===rows[44].id));assert.ok(queue.every(item=>item.ownerId!==ownerId),'The pre-match refill snapshot cannot put siblings back');
+  assert.equal(calls.state,baseline.state);assert.equal(calls.pending,baseline.pending);assert.equal(calls.feed,baseline.feed+1);assert.equal(calls.writes,41);
+ });
+});
+
 test('buffered discovery knows the end of a short batch, offers partial consent locally and leaves a rejected write on its current card',async()=>{
  const t=await bufferedDiscoveryFixture({size:3,hasApproximate:true}),initial={...t.calls},first=t.ui.getRecommendations()[0].id;
  t.setFailed(true);await t.click({action:'pass'});assert.equal(t.ui.getRecommendations()[0].id,first);assert.equal(t.document.getElementById('toast').textContent,'Átmeneti mentési hiba');assert.deepEqual(t.calls,{...initial,writes:1},'A failed mutation neither consumes nor triggers reads');
@@ -1896,7 +1949,7 @@ test('discovery shows concise fulfilled conditions and only the other party valu
   const t=await setup({hosted:true,authenticated:true,apiOverrides:{getState:()=>own,recommendations:({includeApproximate=false}={})=>includeApproximate?{items:[card],stage:'approximate'}:{items:[],stage:'empty',requiresApproximateConsent:true}}});
   await t.click({action:'approximate-accept'});
   const html=t.ui.matchingTags(card);
-  assert.match(html,/Az elképzeléseidtől eltérő paraméterek/);assert.match(html,/Teljesülő feltételek/);
+  assert.match(html,kind==='search'?/Nem teljesülő feltételek/:/Az elképzeléseidtől eltérő paraméterek/);assert.match(html,/Teljesülő feltételek/);
   assert.match(html,/Árban megfelelő/);assert.match(html,/Megfelelő alapterület/);
   assert.doesNotMatch(html,/PRIVATE-LOCATION|PRIVATE-TYPE|data-criterion="(?:location|type)"/);
   assert.doesNotMatch(html,/50–80|65 m²|85 M Ft|72,9 M Ft|Keresés:|Ingatlan:/,'Fulfilled criteria never repeat detailed bounds or listing values');
@@ -1941,7 +1994,7 @@ test('nearby location mismatches show only the other party location and escape b
  const location={key:'location',label:'Helyszín',expected:'Vénkert <keresett> & környéke',actual:'Másik városrész <ingatlan> & környéke',matches:false};
  for(const kind of ['property','search']){
   const html=t.ui.matchingTags({kind,isExact:false,matchDetails:[location,{key:'type',label:'Típus',expected:'PRIVATE-TYPE',actual:'PRIVATE-TYPE',matches:true}]});
-  assert.match(html,/Az elképzeléseidtől eltérő paraméterek/);assert.match(html,/data-criterion="location"/);
+  assert.match(html,kind==='search'?/Nem teljesülő feltételek/:/Az elképzeléseidtől eltérő paraméterek/);assert.match(html,/data-criterion="location"/);
   assert.doesNotMatch(html,/<keresett>|<ingatlan>|PRIVATE-TYPE/);
   if(kind==='property'){
    assert.match(html,/Másik városrész &lt;ingatlan&gt; &amp; környéke/);assert.doesNotMatch(html,/Vénkert/);
@@ -2006,11 +2059,56 @@ test('discovery records only the visible buyer card once and ignores stale visib
  await t.click({action:'activate-one',kind:'property',id:'own-p1'});assert.equal(calls.length,1,'Seller-side search cards never count as property exposure');
 });
 
-test('focused-search badge opens a plain explanation and separates focus from the match percentage',async()=>{
+test('discovery cards put the linked advertisement, owner, prices and readable facts in their role-specific places',async()=>{
+ for(const seller of [false,true]){
+  const t=await setup();if(seller)await t.click({action:'activate-one',kind:'property',id:'own-p1'});
+  const html=t.document.getElementById('app').innerHTML,card=html.match(/<article\b[^>]*id="candidate"[^>]*>([\s\S]*?)<\/article>/)?.[1];assert.ok(card);
+  const bodyAt=card.indexOf('class="property-body"'),ownerAt=card.indexOf('class="discovery-owner"'),featuresAt=card.indexOf('class="property-features"'),descriptionAt=card.indexOf('class="seller-description"');
+  assert.ok(bodyAt>0&&ownerAt>=0&&ownerAt<bodyAt,'The advertiser belongs to the visual hero rather than the details body');
+  assert.equal((card.match(/class="owner-first-name"/g)||[]).length,1,'The advertiser is shown once');
+  assert.match(card,/<button[^>]*class="[^"]*\bdiscovery-match-score\b[^"]*"[^>]*data-action="match-info"[^>]*data-kind="(?:property|search)"[^>]*>[\s\S]*?<svg/,'The whole compatibility badge is an accessible explanation button');
+  assert.ok(featuresAt>bodyAt&&descriptionAt>featuresAt,'The basic facts precede the advertisement text');
+  if(seller){
+   assert.match(html,/id="candidate"[^>]*class="[^"]*discovery-search-card|class="[^"]*discovery-search-card[^>]*id="candidate"/);
+   const titleAt=card.indexOf('<h2>'),budgetAt=card.indexOf('class="price"');assert.ok(titleAt>=0&&titleAt<bodyAt&&budgetAt>titleAt&&budgetAt<bodyAt,'The search title and its budget occupy the hero, budget below the title');
+   assert.match(card,/<h2><a class="listing-title-link"/);assert.doesNotMatch(card,/class="avatar"|seller-status/,'Search hero has no unexplained initial or redundant status');
+   assert.match(card,/<div class="discovery-metrics">[\s\S]*?discovery-match-score[\s\S]*?<button[^>]*class="[^"]*specialization[^"]*"[^>]*data-action="focus-info"/,'Focus follows compatibility in the shared hero metric stack');
+  }else{
+   assert.match(html,/id="candidate"[^>]*class="[^"]*discovery-property-card|class="[^"]*discovery-property-card[^>]*id="candidate"/);
+   assert.doesNotMatch(card,/save-note|data-action="focus-info"/,'The owner replaces the old image information button, and properties have no search-focus badge');
+   const titleAt=card.indexOf('discovery-title-row'),locationAt=card.indexOf('listing-location-link');assert.ok(titleAt>bodyAt&&locationAt>titleAt,'The linked title and price precede the location');
+   assert.match(card,/<div class="[^"]*discovery-title-row[^"]*">[\s\S]*?<h2><a class="listing-title-link"[\s\S]*?class="price"/);
+  }
+ }
+});
+
+test('discovery hero titles and moved descriptions stay escaped in both recommendation perspectives',async()=>{
+ for(const kind of ['property','search']){
+  const local=createModel({getItem:()=>null,setItem(){}});if(kind==='search')local.activate('property','own-p1');const snapshot=local.getState(),item={...local.feed()[0],title:'Fényes <otthon> & saját tér',description:'Nyugalom <b>és</b> jó közlekedés.'};assert.equal(item.kind,kind);
+  const t=await setup({hosted:true,authenticated:true,apiOverrides:{getState:()=>snapshot,recommendations:()=>({active:snapshot.active,items:[item],stage:'exact'})}}),html=t.document.getElementById('app').innerHTML;
+  assert.match(html,/Fényes &lt;otthon&gt; &amp; saját tér/);assert.match(html,/Nyugalom &lt;b&gt;és&lt;\/b&gt; jó közlekedés\./);assert.doesNotMatch(html,/<otthon>|Nyugalom <b>/);
+ }
+});
+
+test('the complete discovery match badge explains the current perspective and highlights the conclusion without changing the pair',async()=>{
+ const copies={
+  property:['Az egyezési százalék azt fejezi ki, mennyiben felel meg az adott ingatlan az általad megadott keresési kritériumoknak.','Minél magasabb értéket kapsz, annál nagyobb eséllyel lesz ez az ingatlan az új otthonod.'],
+  search:['Az egyezési százalék azt fejezi ki, mennyiben passzol az ingatlanod az adott kereséshez.','Minél magasabb értéket kapsz, annál több kritériumnak felel meg az ingatlanod, így annál nagyobb eséllyel fogsz célba érni ennél az ingatlan-keresőnél.']
+ };
+ for(const kind of ['property','search']){
+  const t=await setup();if(kind==='search')await t.click({action:'activate-one',kind:'property',id:'own-p1'});const before=t.model.getState(),app=t.document.getElementById('app').innerHTML;
+  await t.click({action:'match-info',kind});const html=t.document.getElementById('modal-root').innerHTML;
+  assert.match(html,/<h2>Mit jelent az egyezési százalék\?<\/h2>/);assert.ok(html.includes(copies[kind][0]));assert.ok(html.includes('<strong>'+copies[kind][1]+'</strong>'));
+  assert.equal(t.document.getElementById('app').innerHTML,app);assert.deepEqual(t.model.getState(),before,'Reading the explanation cannot decide, activate or charge');
+ }
+});
+
+test('the complete focused-search badge opens the updated explanation and highlights its final sentence',async()=>{
  const t=await setup();await t.click({action:'activate-one',kind:'property',id:'own-p1'});
- let html=t.document.getElementById('app').innerHTML;assert.match(html,/[\d,]+%-ban fókuszált keresés/);assert.match(html,/data-action="focus-info"/);assert.doesNotMatch(html,/Specializáltság:/);
- await t.click({action:'focus-info'});html=t.document.getElementById('modal-root').innerHTML;
- assert.match(html,/Mit jelent a fókuszált keresés\?/);assert.match(html,/szűkebb ár-, méret- és szobatartomány/);assert.match(html,/kártya tetején látható egyezési százalék/);
+ let html=t.document.getElementById('app').innerHTML;assert.match(html,/[\d,]+%-ban fókuszált keresés/);assert.match(html,/<button[^>]*class="[^"]*specialization[^"]*"[^>]*data-action="focus-info"/);assert.doesNotMatch(html,/Specializáltság:/);
+ const before=t.model.getState();await t.click({action:'focus-info'});html=t.document.getElementById('modal-root').innerHTML;
+ assert.match(html,/Mit jelent a fókuszált keresés\?/);assert.ok(html.includes('A százalék azt mutatja, mennyire szűkítette a kereső a megadott igényeit. A pontosabb helyszín, a szűkebb ár-, méret- és szobatartomány, valamint a több kiválasztott feltétel magasabb értéket eredményez.'));
+ assert.ok(html.includes('<strong>Minél magasabb értéket kapsz, annál nagyobb lehet az előnyöd más ingatlanokkal szemben, amennyiben a tied megfelel a keresési kritériumok zömének.</strong>'));assert.doesNotMatch(html,/kártya tetején látható egyezési százalék/);assert.deepEqual(t.model.getState(),before);
 });
 
 test('the report dialog contains ordered radios only and a duplicate report persists as its own reason',async()=>{
@@ -4090,11 +4188,41 @@ test('retired match views cannot send or apply unseen-match receipts after a rou
  });
 });
 
+test('an existing property connection blocks another owned search while preserving clearly identified contact actions',async()=>{
+ const local=createModel({getItem:()=>null,setItem(){}}),match=local.matches().find(row=>row.id==='m1'),original=local.getState().searches.find(row=>row.id==='own-s1'),decisions=[],views=[];let connectionReads=0;
+ local.saveEntity('search',{...original,title:'Másik keresésem ugyanahhoz az ingatlanhoz'},'own-s2');local.activate('search','own-s2');const before=local.getState(),connection=local.getListingConnection('property',match.property.publicListingKey),blocked=local.getListingContext('property',match.property.publicListingKey);
+ assert.equal(blocked.canDecide,false);assert.equal(blocked.unavailableReason,'already_connected');assert.equal(blocked.matchId,null);assert.equal(blocked.existingConnection.matchId,'m1');
+ const t=await setup({hosted:true,authenticated:true,hash:'#listing/property/'+match.property.publicListingKey,captureAnimationFrames:true,apiOverrides:{getState:()=>local.getState(),getListingContext:(kind,key)=>local.getListingContext(kind,key),getListingConnection:()=>{connectionReads++;throw new Error('The context already carries the authorized existing connection');},decide:(...args)=>{decisions.push(args);return local.decide(...args);},markMatchesSeen:(ids,options)=>{views.push([...ids]);return local.markMatchesSeen(ids,options);},matches:()=>{throw new Error('A contact context never hydrates a broad inbox');}}});
+ await settle();const html=t.document.getElementById('app').innerHTML;assert.equal((html.match(/data-action="public-listing-decision"/g)||[]).length,0);assert.match(html,/public-listing-mutual-dock/);assert.ok(html.includes('data-action="public-listing-open-chat" data-id="m1"'));assert.equal(connectionReads,0,'Existing contact metadata avoids a redundant optional lookup');
+ const notice=t.document.getElementById('public-listing-connection-context');assert.ok(notice);assert.match(html,/id="public-listing-connection-context"><aside class="public-listing-other-connection"/);assert.ok(html.includes(original.title));assert.ok(html.includes('data-action="public-listing-contact-info"'));assert.deepEqual(local.getState().active,before.active);assert.deepEqual(decisions,[]);
+ assert.deepEqual(views,[]);t.runAnimationFrame();t.runAnimationFrame();await settle();assert.deepEqual(views,[['m1']],'The displayed contact surfaces deduplicate their one actual match acknowledgement');assert.equal(t.ui.getModelState().profileActivity.find(row=>row.id==='own-s2').unseenMatchCount,0);
+ await t.click({action:'public-listing-contact-info'});const popup=t.document.getElementById('modal-root').innerHTML;assert.match(popup,/contact-own-profile-context/);assert.ok(popup.includes(original.title));assert.ok(popup.includes(connection.contact.email));assert.ok(popup.includes('data-action="public-listing-open-chat" data-id="m1"'));assert.deepEqual(local.getState().active,before.active);t.ui.closeModal();
+ const credits=local.getState().credits;for(const liked of ['false','true'])await t.click({action:'public-listing-decision',liked});assert.equal(decisions.length,0,'Stale or forged decision controls cannot start another interest');assert.equal(local.getState().credits,credits);assert.deepEqual(local.getState().active,before.active);assert.ok(local.matches().some(row=>row.id==='m1'&&row.search.id==='own-s1'));
+ assert.throws(()=>local.decide(blocked.item,true,{listingKey:match.property.publicListingKey}),/kapcsolat|kapcsolód|érdeklődés|connected/i,'The demo business rule also rejects a direct bypass');
+});
+
+test('a search already connected to an owner opens the actual prior pair when another property of that owner is viewed',async()=>{
+ const local=createModel({getItem:()=>null,setItem(){}}),match=local.matches().find(row=>row.id==='m1'),original=local.getState().searches.find(row=>row.id==='own-s1');let connectionReads=0,sends=0;
+ local.saveEntity('search',{...original,title:'Másik, önálló keresésem'},'own-s2');local.activate('search','own-s2');const target=local.feed({includeApproximate:true}).find(row=>row.ownerId===match.property.ownerId&&row.id!==match.property.id);assert.ok(target,'The same owner has another distinct property');local.activate('search','own-s1');const before=local.getState(),blocked=local.getListingContext('property',target.publicListingKey);
+ assert.equal(blocked.canDecide,false);assert.equal(blocked.unavailableReason,'already_connected');assert.equal(blocked.matchId,null);assert.equal(blocked.existingConnection.property.id,match.property.id);assert.equal(blocked.existingConnection.searchRequest.id,'own-s1');assert.equal(local.getListingConnection('property',target.publicListingKey).connected,false,'The viewed property is not itself the matched listing');
+ const t=await setup({hosted:true,authenticated:true,hash:'#listing/property/'+target.publicListingKey,apiOverrides:{getState:()=>local.getState(),getListingContext:(kind,key)=>local.getListingContext(kind,key),getListingConnection:()=>{connectionReads++;return {connected:false};},decide:()=>{sends++;throw new Error('Blocked pairs cannot send a decision');}}});
+ await settle();const html=t.document.getElementById('app').innerHTML;assert.equal(connectionReads,0);assert.match(html,/public-listing-mutual-dock/);assert.ok(html.includes('data-action="public-listing-open-chat" data-id="m1"'));assert.equal((html.match(/data-action="public-listing-decision"/g)||[]).length,0);assert.deepEqual(local.getState().active,before.active);
+ await t.click({action:'public-listing-contact-info'});const popup=t.document.getElementById('modal-root').innerHTML;assert.ok(popup.includes(match.property.title));assert.ok(popup.includes(original.title));assert.ok(popup.includes('data-action="public-listing-open-chat" data-id="m1"'));assert.match(popup,/contact-own-profile-context/);t.ui.closeModal();await t.click({action:'public-listing-decision',liked:'true'});assert.equal(sends,0);assert.equal(local.getState().credits,before.credits);
+});
+
+test('an active matched context wins over a newer match on another owned profile without borrowing its read or unread state',async()=>{
+ const local=createModel({getItem:()=>null,setItem(){}}),match=local.matches().find(row=>row.id==='m1'),connection=local.getListingConnection('property',match.property.publicListingKey),other=local.getState().searches.find(row=>row.id==='own-s2'),views=[];
+ const t=await setup({hosted:true,authenticated:true,hash:'#listing/property/'+match.property.publicListingKey,captureAnimationFrames:true,apiOverrides:{getState:()=>local.getState(),getListingContext:(kind,key)=>local.getListingContext(kind,key),getListingConnection:()=>({...connection,matchId:'other-newer-match',searchRequest:{id:other.id,title:other.title,publicListingKey:other.publicListingKey},seenAt:'2030-01-01T10:00:00Z',unread:999}),markMatchesSeen:(ids,options)=>{views.push([...ids]);return local.markMatchesSeen(ids,options);},matches:()=>{throw new Error('The active context identifies its exact existing pair without a broad match read');}}});
+ await settle();const html=t.document.getElementById('app').innerHTML;assert.match(html,/public-listing-mutual-dock/);assert.ok(html.includes('data-action="public-listing-open-chat" data-id="m1"'));assert.doesNotMatch(html,/other-newer-match|999 olvasatlan|>999<|public-listing-other-connection/);assert.equal((html.match(/data-action="public-listing-decision"/g)||[]).length,0);
+ t.runAnimationFrame();t.runAnimationFrame();await settle();assert.deepEqual(views,[['m1']],'The displayed active match uses its own unknown receipt state rather than the other match’s seenAt');assert.equal(local.getState().active.id,'own-s1');assert.equal(t.ui.getModelState().profileActivity.find(row=>row.id==='own-s1').unseenMatchCount,3,'An unknown receipt cannot invent a decrement from the other match’s seen state');
+ await t.click({action:'public-listing-contact-info'});const popup=t.document.getElementById('modal-root').innerHTML;assert.ok(popup.includes('data-action="public-listing-open-chat" data-id="m1"'));assert.match(popup,/contact-own-profile-context/);assert.ok(popup.includes(connection.searchRequest.title));assert.ok(!popup.includes(other.title));
+});
+
 test('public mutual views preserve unrelated unseen matches when their own match was already seen or its state is unknown',async context=>{
  for(const legacy of [false,true])for(const inactive of [false,true])await context.test((legacy?'unknown receipt state':'known first seen')+(inactive?' with inactive owner profile':''),async()=>{
   const local=createModel({getItem:()=>null,setItem(){}}),match=local.matches().find(row=>row.id==='m1');local.markMatchesSeen(['m1','m3']);if(inactive)local.activate('search','own-s2');
   const snapshot=local.getState(),summary=structuredClone(snapshot.profileActivity),calls=[],key=match.property.publicListingKey;
-  const t=await setup({hosted:true,authenticated:true,hash:'#listing/property/'+key,captureAnimationFrames:true,apiOverrides:{getState:()=>local.getState(),getListingContext:(kind,key)=>local.getListingContext(kind,key),getListingConnection:(kind,key)=>{const connection=local.getListingConnection(kind,key);if(legacy)delete connection.seenAt;return connection;},markMatchesSeen:(ids,options)=>{calls.push([...ids]);return local.markMatchesSeen(ids,options);},matches:()=>{throw new Error('Public viewed-state uses its bounded existing connection projection');}}});
+  const t=await setup({hosted:true,authenticated:true,hash:'#listing/property/'+key,captureAnimationFrames:true,apiOverrides:{getState:()=>local.getState(),getListingContext:(kind,key)=>{const context=local.getListingContext(kind,key);if(legacy&&context.existingConnection)delete context.existingConnection.seenAt;return context;},getListingConnection:(kind,key)=>{const connection=local.getListingConnection(kind,key);if(legacy)delete connection.seenAt;return connection;},markMatchesSeen:(ids,options)=>{calls.push([...ids]);return local.markMatchesSeen(ids,options);},matches:()=>{throw new Error('Public viewed-state uses its bounded existing connection projection');}}});
   await settle();assert.ok(t.document.getElementById('public-listing'));t.runAnimationFrame();t.runAnimationFrame();await settle();
   assert.equal(calls.length,legacy?1:0);assert.deepEqual(t.ui.getModelState().profileActivity,summary);assert.equal(t.ui.getModelState().profileActivity.find(row=>row.id==='own-s1').unseenMatchCount,1);
  });

@@ -46,7 +46,7 @@ export async function checkPublicBudgets(call,{buyer,seller}){
  const visible=await call('/searches',{token:buyer,method:'POST',body:{...searchBody,title:'Azonos publikus keret',maxPrice:70_000_000,publicMaxPrice:null},status:201});
  assert.equal(visible.maxPrice,70_000_000);assert.equal(visible.publicMaxPrice,null,'An omitted public cap retains the legacy same-budget fallback');
  const exact=await call('/searches',{token:buyer,method:'POST',body:{...searchBody,title:'Eladói szemszögből teljes egyezés',maxPrice:120_000_000,publicMaxPrice:75_000_000},status:201});
- const searchPath='/public/listings/search/'+source('search',search.id);
+ let searchPath='/public/listings/search/'+source('search',search.id);
  const detail=await call(searchPath);publicBudget(detail);
  assert.equal(detail.listing.maxPrice,70_000_000);assert.equal(detail.clonePrefill.maxPrice,70_000_000);
  assert.equal(detail.prefill.maxPrice,70_000_000,'The anonymous onboarding seed uses only the public maximum');
@@ -102,7 +102,16 @@ export async function checkPublicBudgets(call,{buyer,seller}){
  const buyerReplay=await decide(buyer,primary,search,true);assert.equal(buyerReplay.recorded,false);assert.equal(buyerReplay.matchCreated,false);assert.equal(buyerReplay.match.searchRequest.maxPrice,80_000_000);assert.equal(buyerReplay.match.score,100);assert.equal(buyerReplay.match.isExact,true);assert.equal(buyerReplay.match.property.addressDetails,null);
  const history=(await call('/me/entities',{token:seller})).decisions.find(row=>row.searchRequestId===search.id);assert.ok(history);publicBudget(history.search);
  assert.equal(history.search.maxPrice,70_000_000);
+ // Matching one profile prevents reuse of either matched axis, not all
+ // future relations between these two accounts. Keep the matched privacy
+ // checks above and exercise edit/ranking parity with a fresh pair below.
+ const matchedSearchId=search.id;
  await activate(seller,'property',higher.id);
+ assert.equal((await feed(seller,true)).items.some(row=>row.searchRequestId===matchedSearchId),false);
+ assert.equal((await feed(buyer,true)).items.some(row=>row.propertyId===higher.id),false);
+ search=await call('/searches',{token:buyer,method:'POST',body:{...searchBody,title:'Új profilok árkeretpróbája'},status:201});
+ searchPath='/public/listings/search/'+source('search',search.id);
+ await activate(buyer,'search',search.id);
  const beforePrivateEdit=(await feed(seller,true)).items.find(row=>row.searchRequestId===search.id);assert.ok(beforePrivateEdit);publicBudget(beforePrivateEdit);
  assert.equal(beforePrivateEdit.isExact,false);
  search=await call('/searches/'+search.id,{token:buyer,method:'PUT',body:{...searchBody,maxPrice:90_000_000}});
@@ -113,7 +122,7 @@ export async function checkPublicBudgets(call,{buyer,seller}){
  assert.equal((await call(searchPath)).clonePrefill.maxPrice,70_000_000);
  const owned=(await call('/searches',{token:buyer})).find(row=>row.id===search.id);assert.equal(owned.maxPrice,90_000_000);assert.equal(owned.publicMaxPrice,70_000_000);
  console.log('Public budget API checks passed: asymmetric exact/partial ranking, public-only seller specificity and consent, protected incoming/history/match/notification details, public cloning, immutable creation receipts and unchanged seller results after a private-budget edit.');
- return {buyer,seller,searchId:search.id,propertyId:higher.id,matchId:match.matchId,sellerMatchScore:sellerMatch.score,searchPath,maxPrice:90_000_000,publicMaxPrice:70_000_000};
+ return {buyer,seller,searchId:search.id,propertyId:higher.id,matchId:match.matchId,matchedSearchId,sellerMatchScore:sellerMatch.score,searchPath,maxPrice:90_000_000,publicMaxPrice:70_000_000};
 }
 
 export async function verifyPublicBudgets(fixture,call){

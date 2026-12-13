@@ -56,12 +56,16 @@ public sealed class MatchingGeographyTests
     [Trait("Layer", "Database")]
     public async Task MySqlCanonicalPrimaryKeysKeepKomloAndKomloDistinct()
     {
-        // Exercise the actual MySQL identity collation on both CI engine
-        // versions without creating permanent tables or changing fixture data.
+        // Exercise the actual CI MySQL identity collation without creating
+        // permanent tables or changing fixture data.
         var connectionString = Environment.GetEnvironmentVariable("ConnectionStrings__MySql");
         Assert.False(string.IsNullOrWhiteSpace(connectionString));
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        await using var connection = new MySqlConnection(connectionString);
+        // Session-local index fixtures below use readable textual CHAR(36)
+        // identities. Disable the driver's Guid conversion only for this test
+        // connection; production still uses its ordinary Guid column mapping.
+        var fixtureConnection = new MySqlConnectionStringBuilder(connectionString) { GuidFormat = MySqlGuidFormat.None };
+        await using var connection = new MySqlConnection(fixtureConnection.ConnectionString);
         await connection.OpenAsync(deadline.Token);
         await using var command = connection.CreateCommand();
         command.CommandText = $"CREATE TEMPORARY TABLE `MatchingCanonicalIdentityRegression` (`Id` VARCHAR(255) CHARACTER SET utf8mb4 COLLATE {MatchingGeography.IdentityCollation} NOT NULL PRIMARY KEY) ENGINE=InnoDB";
@@ -75,6 +79,140 @@ public sealed class MatchingGeographyTests
         Assert.Equal(2, Convert.ToInt32(await command.ExecuteScalarAsync(deadline.Token)));
         command.CommandText = "SELECT COLLATION(`Id`) FROM `MatchingCanonicalIdentityRegression` LIMIT 1";
         Assert.Equal(MatchingGeography.IdentityCollation, Convert.ToString(await command.ExecuteScalarAsync(deadline.Token)));
+        await ConnectedCandidateIndexRegression(connection, deadline.Token);
+    }
+
+    private static async Task ConnectedCandidateIndexRegression(MySqlConnection connection, CancellationToken cancellationToken)
+    {
+        // Session-local shadow tables exercise the production CTEs with their
+        // existing indexes; this fact may run before application initialization.
+        // No permanent schema or another test's data is created or modified.
+        foreach (var table in new[] { "Properties", "SearchRequests" })
+        {
+            await Execute($"CREATE TEMPORARY TABLE `{table}` (`Id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY, `OwnerId` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL, `Archived` BOOLEAN NOT NULL, INDEX `IX_{table}_OwnerId_Archived` (`OwnerId`,`Archived`)) ENGINE=InnoDB");
+        }
+        await Execute("CREATE TEMPORARY TABLE `Matches` (`Id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY, `PropertyId` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL, `SearchRequestId` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL, `SellerSeenAt` DATETIME(6) NULL, `BuyerSeenAt` DATETIME(6) NULL, UNIQUE INDEX `IX_Matches_PropertyId_SearchRequestId` (`PropertyId`,`SearchRequestId`), INDEX `IX_Matches_PropertyId_SellerSeenAt` (`PropertyId`,`SellerSeenAt`), INDEX `IX_Matches_SearchRequestId_BuyerSeenAt` (`SearchRequestId`,`BuyerSeenAt`)) ENGINE=InnoDB");
+        // MySQL cannot reopen one TEMPORARY table under multiple query roles.
+        // Identical session-local copies avoid that test-only limitation.
+        await Execute("CREATE TEMPORARY TABLE `ConnectionActiveMatches` LIKE `Matches`");
+        await Execute("CREATE TEMPORARY TABLE `ConnectionCandidates` LIKE `Properties`");
+        foreach (var buyer in new[] { true, false })
+        {
+            foreach (var table in new[] { "Matches", "Properties", "SearchRequests", "ConnectionActiveMatches", "ConnectionCandidates" }) await Execute($"DELETE FROM `{table}`");
+            var user = new User { Id = Guid.NewGuid(), ActiveKind = buyer ? "search" : "property" };
+            var activeId = Guid.NewGuid(); var newActiveId = Guid.NewGuid();
+            var properties = new List<object[]>(); var searches = new List<object[]>(); var matches = new List<object[]>();
+            var owned = buyer ? searches : properties; var candidates = buyer ? properties : searches;
+            owned.Add([activeId.ToString("D"), user.Id.ToString("D"), false]);
+            owned.Add([newActiveId.ToString("D"), user.Id.ToString("D"), false]);
+            owned.Add(["archived-own-profile", user.Id.ToString("D"), true]);
+            owned.Add(["unrelated-own-profile", "unrelated-viewer", false]);
+            candidates.Add(["archived-matched-profile", "connected-owner", true]);
+            Link("archived-matched-profile", activeId.ToString("D"));
+            for (var index = 0; index < 100; index++)
+            {
+                var fixedListing = $"blocked-fixed-{index:D3}";
+                candidates.Add([fixedListing, $"different-owner-{index:D3}", false]);
+                Link(fixedListing, "archived-own-profile");
+                candidates.Add([$"blocked-owner-{index:D3}", "connected-owner", false]);
+            }
+            for (var index = 0; index < 60; index++) candidates.Add([$"eligible-{index:D3}", $"eligible-owner-{index:D3}", false]);
+            candidates.Add(["eligible-other-user", "another-connected-owner", false]);
+            Link("eligible-other-user", "unrelated-own-profile");
+            // Enough unrelated history keeps the actor/active lookup selective
+            // and tests index use rather than a favorable tiny-table full scan.
+            for (var index = 0; index < 1500; index++)
+            {
+                var candidateId = $"unrelated-candidate-{index:D4}"; var ownId = $"unrelated-profile-{index:D4}";
+                candidates.Add([candidateId, "unrelated-owner", false]);
+                owned.Add([ownId, "unrelated-viewer", false]); Link(candidateId, ownId);
+            }
+            await Insert("Properties", ["Id", "OwnerId", "Archived"], properties);
+            await Insert("SearchRequests", ["Id", "OwnerId", "Archived"], searches);
+            await Insert("Matches", ["Id", "PropertyId", "SearchRequestId"], matches);
+            await Insert("ConnectionActiveMatches", ["Id", "PropertyId", "SearchRequestId"], matches);
+            await Insert("ConnectionCandidates", ["Id", "OwnerId", "Archived"], candidates);
+            var sql = ProductionExclusionQuery(user, activeId, buyer);
+            var result = await ReadIds(sql, user.Id, activeId);
+            Assert.Equal(50, result.Length);
+            Assert.All(result, id => Assert.StartsWith("eligible-", id));
+            Assert.Equal(61, await Count(sql, user.Id, activeId));
+            // A new own profile can connect to a different listing from the
+            // same person. This is intentionally not an account-pair ban.
+            var nextSql = ProductionExclusionQuery(user, newActiveId, buyer);
+            var next = await ReadIds(nextSql, user.Id, newActiveId);
+            Assert.Equal(50, next.Length);
+            Assert.All(next, id => Assert.StartsWith("blocked-owner-", id));
+            Assert.Equal(161, await Count(nextSql, user.Id, newActiveId));
+            await using var explain = connection.CreateCommand();
+            explain.CommandText = "EXPLAIN FORMAT=JSON " + sql;
+            explain.Parameters.AddWithValue("userId", user.Id.ToString("D"));
+            explain.Parameters.AddWithValue("activeId", activeId.ToString("D"));
+            var plan = Convert.ToString(await explain.ExecuteScalarAsync(cancellationToken))!;
+            Assert.Contains("materialized_from_subquery", plan);
+            Assert.Contains(buyer ? "IX_SearchRequests_OwnerId_Archived" : "IX_Properties_OwnerId_Archived", plan);
+            Assert.Contains("IX_Matches_", plan);
+
+            void Link(string candidateId, string ownId) => matches.Add([
+                $"match-{matches.Count:D5}", buyer ? candidateId : ownId, buyer ? ownId : candidateId]);
+        }
+
+        async Task Execute(string sql)
+        {
+            await using var command = connection.CreateCommand(); command.CommandText = sql;
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+        async Task Insert(string table, string[] columns, List<object[]> rows)
+        {
+            await using var command = connection.CreateCommand();
+            var tuples = new List<string>(rows.Count);
+            for (var row = 0; row < rows.Count; row++)
+            {
+                var names = new List<string>(columns.Length);
+                for (var column = 0; column < columns.Length; column++)
+                {
+                    var name = $"v{row}_{column}"; names.Add("@" + name);
+                    command.Parameters.AddWithValue(name, rows[row][column]);
+                }
+                tuples.Add("(" + string.Join(",", names) + ")");
+            }
+            command.CommandText = $"INSERT INTO `{table}` ({string.Join(",", columns.Select(column => "`" + column + "`"))}) VALUES " + string.Join(",", tuples);
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+        async Task<string[]> ReadIds(string sql, Guid userId, Guid activeId)
+        {
+            await using var command = connection.CreateCommand(); command.CommandText = sql;
+            command.Parameters.AddWithValue("userId", userId.ToString("D")); command.Parameters.AddWithValue("activeId", activeId.ToString("D"));
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken); var result = new List<string>();
+            while (await reader.ReadAsync(cancellationToken)) result.Add(reader.GetString(0));
+            return result.ToArray();
+        }
+        async Task<int> Count(string sql, Guid userId, Guid activeId)
+        {
+            var from = sql.IndexOf("SELECT candidate.", StringComparison.Ordinal);
+            var limit = sql.LastIndexOf("ORDER BY candidate.", StringComparison.Ordinal);
+            var countSql = sql[..from] + "SELECT COUNT(*) FROM (" + sql[from..limit] + ") selected_candidates";
+            await using var command = connection.CreateCommand(); command.CommandText = countSql;
+            command.Parameters.AddWithValue("userId", userId.ToString("D")); command.Parameters.AddWithValue("activeId", activeId.ToString("D"));
+            return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken));
+        }
+    }
+
+    private static string ProductionExclusionQuery(User user, Guid activeId, bool buyer)
+    {
+        var property = buyer ? null : new Property { Id = activeId, OwnerId = user.Id, City = "Debrecen", LocationId = "city:Debrecen", Type = "Lakás" };
+        var search = buyer ? new SearchRequest { Id = activeId, OwnerId = user.Id, Type = "Lakás", LocationIdsJson = "[\"city:Debrecen\"]" } : null;
+        var generated = RecommendationSql.Build(user, property, search, exact: false).Text;
+        var featureStart = generated.IndexOf("features AS (", StringComparison.Ordinal); Assert.True(featureStart > 0);
+        var ctes = generated[..featureStart].TrimEnd().TrimEnd(',')
+            .Replace("FROM `Matches` linked", "FROM `ConnectionActiveMatches` linked", StringComparison.Ordinal);
+        var gates = generated.Split('\n').Where(line => line.Contains("AND NOT EXISTS (SELECT 1 FROM connected_", StringComparison.Ordinal)).ToArray();
+        Assert.Equal(2, gates.Length);
+        var candidate = buyer ? "p" : "s";
+        return ctes + " SELECT candidate.`Id` FROM `ConnectionCandidates` candidate "
+            + "WHERE candidate.`Archived`=0 AND (candidate.`Id` LIKE 'blocked-%' OR candidate.`Id` LIKE 'eligible-%') "
+            + string.Join(" ", gates).Replace($"={candidate}.", "=candidate.", StringComparison.Ordinal)
+            + " ORDER BY candidate.`Id` LIMIT 50";
     }
 
     [Fact]

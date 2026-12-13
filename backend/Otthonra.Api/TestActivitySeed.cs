@@ -32,10 +32,16 @@ public static class TestActivitySeed
                 || !users.TryGetValue(propertyRef.Owner, out var seller) || seller.Id != property.OwnerId
                 || !users.TryGetValue(searchRef.Owner, out var buyer) || buyer.Id != search.OwnerId)
                 throw new InvalidOperationException("Activity fixture references must retain their entity owners.");
-            if (seller.Id == buyer.Id || !AccountTypes.CanInteract(seller.AccountType, buyer.AccountType)
-                || !Rules.Compatible(property, search)
-                || !MatchingRanking.Evaluate(property, MatchingRanking.Prepare(search, sellerPerspective: true)).IsExact)
-                throw new InvalidOperationException("An activity fixture needs an exact, permitted pair.");
+            var buyerSearch = MatchingRanking.Prepare(search);
+            var sellerSearch = MatchingRanking.Prepare(search, sellerPerspective: true);
+            var buyerMatch = MatchingRanking.Evaluate(property, buyerSearch);
+            var sellerMatch = MatchingRanking.Evaluate(property, sellerSearch);
+            var permittedScore = scenario.AllowApproximate
+                ? MatchingRanking.ExactLocation(property, buyerSearch)
+                    && buyerMatch.Eligible && sellerMatch.Eligible && buyerMatch.Score >= 20 && sellerMatch.Score >= 20
+                : buyerMatch.IsExact && sellerMatch.IsExact;
+            if (seller.Id == buyer.Id || !AccountTypes.CanInteract(seller.AccountType, buyer.AccountType) || !permittedScore)
+                throw new InvalidOperationException("An activity fixture needs a permitted exact pair or an explicitly enabled, same-location partial pair scoring at least 20 in both perspectives.");
             var at = now.AddMilliseconds(keys.Count * 10);
             foreach (var kind in scenario.Actors)
             {
@@ -91,5 +97,5 @@ public static class TestActivitySeed
 }
 
 public sealed record TestActivityScenario(string Key, string Property, string Search, string[] Actors,
-    string? PropertyMessage = null, string? SearchMessage = null, bool ReadIncoming = false);
+    string? PropertyMessage = null, string? SearchMessage = null, bool ReadIncoming = false, bool AllowApproximate = false);
 public sealed record TestActivityPlan(Decision[] Decisions, Match[] Matches, Message[] Messages, UserNotification[] Notifications);

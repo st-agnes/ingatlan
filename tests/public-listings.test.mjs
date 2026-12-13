@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {listingHref,parsePublicListingRoute,createPublicRouteLocation,createListingNavigationState,listingNavigationReturn,publicListingLoading,publicAuthorMarkup,publicSearchCard,publicPropertyCard,publicListingMarkup,publicListingError,visibleListingAddress,safeListingImages,listingContextMarkup,listingProfileOptionsMarkup} from '../dist/public-listings.js';
+import {listingHref,parsePublicListingRoute,createPublicRouteLocation,createListingNavigationState,listingNavigationReturn,publicListingLoading,publicAuthorMarkup,publicSearchCard,publicPropertyCard,publicListingMarkup,publicListingError,visibleListingAddress,safeListingImages,listingContextMarkup,listingProfileOptionsMarkup,listingDecisionMarkup,listingScopedConnection,listingOtherConnectionMarkup} from '../dist/public-listings.js';
 import {interestIconMarkup,decisionDockMarkup,mutualContactMarkup,connectionQuickActionsMarkup,INTEREST_SENT_MESSAGE} from '../dist/interest.js';
 import {matchComparisonMarkup} from '../dist/matching-presentation.js';
 
@@ -155,6 +155,71 @@ test('mutual listings replace both decisions with the same three authorized cont
  }
  assert.doesNotMatch(publicListingMarkup(property,{context:{...activeContext,matchId:'match-id'},connection:{connected:true}}),/public-listing-mutual-dock/,'An anonymous page never gains account actions');
 });
+test('an existing listing connection prevents reconnecting through another owned profile',()=>{
+ for(const kind of ['property','search']){
+  const activeKind=kind==='property'?'search':'property',field=activeKind==='property'?'property':'searchRequest',ownKey=activeKind+'-'+ 'c'.repeat(64),otherId='other-owned-'+activeKind;
+  const detail=kind==='property'?property:{...property,kind:'search',key:searchKey,sourceKey:searchKey};
+  const context={...activeContext,active:{...activeContext.active,kind:activeKind,id:'current-owned-'+activeKind},matchId:null,myDecision:null};
+  const connection={connected:true,matchId:'other-profile-match',contact:{email:'authorized@example.test',phone:'+36 30 555 0191'},[field]:{id:otherId,title:'Másik <saját> profil',publicListingKey:ownKey}};
+  assert.equal(listingScopedConnection(context,{kind,connection}),connection);
+  const markup=publicListingMarkup(detail,{signedIn:true,context,connection});
+  assert.doesNotMatch(markup,/data-action="public-listing-decision"/,'A different own profile cannot initiate a second connection to an already connected listing');
+  assert.match(markup,/public-listing-mutual-dock/);assert.match(markup,/data-action="public-listing-open-chat" data-id="other-profile-match"/);
+  assert.match(markup,/href="mailto:authorized@example.test"/);assert.match(markup,/href="tel:\+36305550191"/);
+  assert.equal((markup.match(/id="public-listing-connection-context"/g)||[]).length,1);
+  assert.match(markup,new RegExp('A másik '+(activeKind==='search'?'kereséseddel':'ingatlanoddal')+' már kapcsolatban vagytok:'));
+  assert.match(markup,/Másik &lt;saját&gt; profil/);assert.doesNotMatch(markup,/<saját>/);
+  assert.ok(markup.includes(`href="${listingHref(activeKind,ownKey)}" data-action="own-profile" data-kind="${activeKind}" data-id="${otherId}"`));
+  assert.ok(markup.indexOf('id="public-listing-connection-context"')>markup.indexOf('class="public-listing-description"'),'The historical relationship is shown separately below the advertisement');
+  assert.match(listingOtherConnectionMarkup(context,{kind,connection}),/data-action="public-listing-contact-info"/,'The named existing relationship remains independently inspectable');
+  const sameProfile={...connection,[field]:{...connection[field],id:context.active.id}};
+  assert.equal(listingOtherConnectionMarkup(context,{kind,connection:sameProfile}),'','A stale same-profile response cannot be described as a different profile');
+ }
+});
+test('the authenticated context can supply an existing connection without another optional lookup',()=>{
+ for(const kind of ['property','search']){
+  const activeKind=kind==='property'?'search':'property',field=activeKind==='property'?'property':'searchRequest';
+  const detail=kind==='property'?property:{...property,kind:'search',key:searchKey,sourceKey:searchKey};
+  const existingConnection={connected:true,matchId:'existing-context-match',contact:{email:'already@example.test',phone:'+36 30 555 0191'},[field]:{id:'previous-owned-profile',title:'Korábbi saját profil',publicListingKey:activeKind+'-'+ 'c'.repeat(64)}};
+  const context={...activeContext,active:{...activeContext.active,kind:activeKind,id:'current-owned-profile'},matchId:null,canDecide:false,unavailableReason:'already_connected_listing',existingConnection};
+  for(const connection of [undefined,{connected:false}]){
+   assert.equal(listingScopedConnection(context,{kind,connection}),existingConnection,'A verified context connection remains authoritative even if an optional lookup has stale negative data');
+   const markup=publicListingMarkup(detail,{signedIn:true,context,connection});
+   assert.doesNotMatch(markup,/data-action="public-listing-decision"/);assert.match(markup,/data-action="public-listing-open-chat" data-id="existing-context-match"/);
+   assert.match(markup,/href="mailto:already@example.test"/);assert.match(markup,/Korábbi saját profil/);assert.match(markup,/Anna elérhetőségei és beszélgetés/);
+  }
+  const currentOwned={...existingConnection,[field]:{...existingConnection[field],id:context.active.id}};
+  assert.equal(listingOtherConnectionMarkup({...context,existingConnection:currentOwned},{kind}),'','The inverse exclusion does not call the currently owned profile another profile');
+  const notConnected={...context,canDecide:true,unavailableReason:null,existingConnection:{connected:false}};
+  assert.equal((listingDecisionMarkup(notConnected,{kind}).match(/data-action="public-listing-decision"/g)||[]).length,2,'Unconnected pairs retain ordinary decisions');
+ }
+});
+test('an active matched listing retains its exact conversation instead of the newest other-profile match',()=>{
+ for(const kind of ['property','search']){
+  const activeKind=kind==='property'?'search':'property',field=activeKind==='property'?'property':'searchRequest',ownKey=activeKind+'-'+ 'd'.repeat(64);
+  const context={...activeContext,matchId:'active-pair-match',active:{...activeContext.active,kind:activeKind,id:'active-owned-'+activeKind,title:'Aktív saját profil',publicListingKey:ownKey}};
+  const raw={connected:true,matchId:'newer-other-pair-match',unread:7,seenAt:'2026-12-01T10:00:00Z',contact:{email:'authorized@example.test'},[field]:{id:'other-owned-profile',title:'Másik saját profil',publicListingKey:activeKind+'-'+ 'e'.repeat(64)}};
+  const before=structuredClone(raw),scoped=listingScopedConnection(context,{kind,connection:raw});
+  assert.equal(scoped.matchId,'active-pair-match');assert.equal(scoped[field].id,context.active.id);assert.equal(scoped[field].title,context.active.title);assert.equal(scoped[field].publicListingKey,ownKey);
+  assert.equal(scoped.contact,raw.contact,'The existing viewed-listing contact permission is retained');assert.equal(scoped.unread,0);assert.equal(Object.hasOwn(scoped,'seenAt'),false,'Unknown current-pair first-view state is never borrowed from another pair');assert.deepEqual(raw,before,'Presentation cannot mutate the account-wide contact record');
+  const dock=listingDecisionMarkup(context,{kind,connection:raw});assert.match(dock,/data-action="public-listing-open-chat" data-id="active-pair-match"/);assert.doesNotMatch(dock,/newer-other-pair-match|connection-unread-badge|public-listing-decision"/);
+  assert.equal(listingOtherConnectionMarkup(context,{kind,connection:raw}),'','A matched active pair does not show the pending-pair historical notice');
+  const current={...raw,matchId:context.matchId,[field]:{id:context.active.id}};
+  assert.equal(listingScopedConnection(context,{kind,connection:current}),current);assert.equal(listingScopedConnection(context,{kind,connection:current}).seenAt,raw.seenAt,'Exact current-match read evidence remains intact');
+ }
+});
+test('account-wide contact access without a relevant active pair remains available while own listings suppress it',()=>{
+ const raw={connected:true,matchId:'historical-match',contact:{email:'authorized@example.test'}};
+ for(const context of [null,{active:null,unavailableReason:'no_active_profile'},{active:{kind:'property',id:'unrelated-home'},unavailableReason:'opposite_profile_required'}]){
+  assert.equal(listingScopedConnection(context,{kind:'property',connection:raw}),raw);
+  assert.match(listingDecisionMarkup(context,{kind:'property',connection:raw}),/data-action="public-listing-open-chat" data-id="historical-match"/);
+  assert.equal(listingOtherConnectionMarkup(context,{kind:'property',connection:raw}),'');
+ }
+ const own={...activeContext,unavailableReason:'own_listing'};
+ assert.equal(listingScopedConnection(own,{kind:'property',connection:raw}),null);assert.equal(listingOtherConnectionMarkup(own,{kind:'property',connection:raw}),'');
+ assert.doesNotMatch(publicListingMarkup(property,{signedIn:true,context:own,connection:raw}),/id="public-listing-connection-context"|public-listing-mutual-dock|authorized@example/);
+});
+
 test('mutual contact cards and detail footers share exact copy, artwork and escaped action metadata',()=>{
  const markup=mutualContactMarkup({className:'connection-mutual-contact',action:'contact',data:{id:'match"<&',invalid_key:'ignored'}});
  assert.match(markup,/class="mutual-contact-panel connection-mutual-contact"/);assert.match(markup,/Az érdeklődés kölcsönös!/);assert.match(markup,/data-part="phone"/);assert.match(markup,/data-part="message"/);assert.match(markup,/class="btn btn-orange" data-action="contact" data-id="match&quot;&lt;&amp;"/);assert.doesNotMatch(markup,/data-invalid_key|incoming-like|incoming-pass|public-listing-decision/);
@@ -246,11 +311,13 @@ test('listing relevance shares concise discovery criteria and shows only the opp
  const item={kind:'property',matchDetails:[detail('type','Típus',true),detail('location','Helyszín',true),detail('price','Ár',false),detail('rooms','Szobaszám',true),detail('floor','Emelet',true),detail('excludeTopFloor','Zárószint',false),detail('atticPreference','Tetőtér',true)]};
  const context={...activeContext,isExact:false,compatibilityScore:73,item};
  const buyer=listingContextMarkup(context,{kind:'property'});
- assert.match(buyer,/Az elképzeléseidtől eltérő paraméterek/);assert.match(buyer,/Teljesülő feltételek/);assert.match(buyer,/Megfelelő szobaszám/);
+ assert.match(buyer,/Az elképzeléseidtől eltérő paraméterek/);assert.doesNotMatch(buyer,/Nem teljesülő feltételek/);assert.match(buyer,/Teljesülő feltételek/);assert.match(buyer,/Megfelelő szobaszám/);
  assert.match(buyer,/MÁSIK INGATLAN ÉRTÉKE/);assert.doesNotMatch(buyer,/SAJÁT KERESÉSI ÉRTÉK/);
  assert.equal((buyer.match(/data-criterion="floor"/g)||[]).length,1);assert.match(buyer,/Nem megfelelő emelet/);assert.doesNotMatch(buyer,/data-criterion="(?:type|location|excludeTopFloor|atticPreference)"/);
  const seller=listingContextMarkup({...context,active:{...context.active,kind:'property'},item:{...item,kind:'search'}},{kind:'search'});
+ assert.match(seller,/Nem teljesülő feltételek/);assert.doesNotMatch(seller,/Az elképzeléseidtől eltérő paraméterek/);assert.match(seller,/Teljesülő feltételek/);
  assert.match(seller,/SAJÁT KERESÉSI ÉRTÉK/);assert.doesNotMatch(seller,/MÁSIK INGATLAN ÉRTÉKE/);
+ assert.ok(seller.includes(matchComparisonMarkup({...item,kind:'search'},{otherIsSearch:true})),'All seller comparison surfaces use the search-specific heading and requested values');
  assert.ok(buyer.includes(matchComparisonMarkup(item,{otherIsSearch:false})),'Details use the same markup as discovery');
  const escaped=matchComparisonMarkup({matchDetails:[detail('price','<unsafe>',false,'<expected>','<actual>')]});
  assert.match(escaped,/&lt;unsafe&gt;/);assert.match(escaped,/&lt;actual&gt;/);assert.doesNotMatch(escaped,/<unsafe>|<actual>/);

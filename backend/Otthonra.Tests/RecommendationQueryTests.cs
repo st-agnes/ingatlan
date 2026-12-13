@@ -66,7 +66,42 @@ public class RecommendationQueryTests
         Assert.Contains("IX_SearchLocations_LocationId_SearchRequestId", sql);
         Assert.Contains("PK_SearchLocations", sql);
         Assert.Contains("IX_Decisions_SearchRequestId_ActorKind_PropertyId", sql);
+        Assert.Contains("IX_Matches_PropertyId_SearchRequestId", sql);
+        Assert.Contains("IX_Matches_SearchRequestId_BuyerSeenAt", sql);
+        Assert.Contains("IX_Properties_OwnerId_Archived", sql);
+        Assert.Contains("IX_SearchRequests_OwnerId_Archived", sql);
         Assert.Equal("20261110-ranked-recommendation-indexes", SchemaUpgrade.RecommendationIndexesVersion);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ConnectedListingsAreExcludedBeforeRankingInEveryDiscoveryPhase(bool buyer)
+    {
+        var user = new User { Id = Guid.NewGuid(), ActiveKind = buyer ? "search" : "property" };
+        var property = buyer ? null : new Property { OwnerId = user.Id, City = "Debrecen", LocationId = "city:Debrecen", Type = "Lakás" };
+        var search = buyer ? new SearchRequest { OwnerId = user.Id, Type = "Lakás", LocationIdsJson = "[\"city:Debrecen\"]" } : null;
+        foreach (var exact in new[] { false, true })
+        foreach (var existsOnly in new[] { false, true })
+        {
+            var query = RecommendationSql.Build(user, property, search, exact, existsOnly);
+            var ctes = query.Text[..query.Text.IndexOf("features AS (", StringComparison.Ordinal)];
+            var candidate = buyer ? "p" : "s";
+            Assert.Contains("connected_candidates AS (", ctes);
+            Assert.Contains("connected_owners AS (", ctes);
+            Assert.Equal(2, ctes.Split("SELECT DISTINCT linked.", StringSplitOptions.None).Length
+                + ctes.Split("SELECT DISTINCT other_profile.", StringSplitOptions.None).Length - 2);
+            Assert.Contains("own_profile.`OwnerId`=@userId", ctes);
+            Assert.Contains(buyer ? "linked.`SearchRequestId`=@activeId" : "linked.`PropertyId`=@activeId", ctes);
+            var connectionCtes = ctes[..ctes.IndexOf(")", ctes.IndexOf("connected_owners AS (", StringComparison.Ordinal), StringComparison.Ordinal)];
+            Assert.DoesNotContain("Archived", connectionCtes);
+            var candidateGate = $"AND NOT EXISTS (SELECT 1 FROM connected_candidates connected WHERE connected.`Id`={candidate}.`Id`)";
+            var ownerGate = $"AND NOT EXISTS (SELECT 1 FROM connected_owners connected WHERE connected.`Id`={candidate}.`OwnerId`)";
+            Assert.Contains(candidateGate, query.Text); Assert.Contains(ownerGate, query.Text);
+            Assert.True(query.Text.IndexOf(candidateGate, StringComparison.Ordinal) < query.Text.IndexOf("), distances AS (", StringComparison.Ordinal));
+            Assert.True(query.Text.IndexOf(ownerGate, StringComparison.Ordinal) < query.Text.IndexOf("), distances AS (", StringComparison.Ordinal));
+            Assert.Contains(existsOnly ? "LIMIT 1" : "LIMIT 50", query.Text);
+        }
     }
 
     [Fact]

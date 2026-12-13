@@ -10,16 +10,23 @@ public class TestActivitySeedTests
     private static readonly Lazy<TestDataPlan> Built = new(() => TestDataSeed.BuildPlan(TestDataSeed.LoadCatalog()));
     private static TestDataPlan Plan => Built.Value;
     private static readonly DateTime Now = new(2026, 11, 26, 12, 0, 0, DateTimeKind.Utc);
+    private static bool AlreadyConnected(Decision decision)
+    {
+        var property = Plan.Properties.Single(item => item.Id == decision.PropertyId);
+        var search = Plan.Searches.Single(item => item.Id == decision.SearchRequestId);
+        return PublicListingConnections.PairMatches(Plan.Matches.AsQueryable(), Plan.Properties.AsQueryable(), Plan.Searches.AsQueryable(),
+            property.Id, search.Id, property.OwnerId, search.OwnerId).Any();
+    }
 
     [Fact]
     public void ActivityChargesFollowActorRolesAndBalancesEqualTheLedger()
     {
-        Assert.Equal(207, Plan.Decisions.Length);
+        Assert.Equal(225, Plan.Decisions.Length);
         Assert.Equal(2, Plan.Matches.Length);
         Assert.Equal(4, Plan.Messages.Length);
-        Assert.Equal(280, Plan.Decisions.Sum(item => item.Charged));
-        Assert.Equal(142, Plan.Decisions.Count(item => item.Charged > 0));
-        Assert.Equal(207, Plan.Decisions.Select(item => (item.PropertyId, item.SearchRequestId, item.ActorKind)).Distinct().Count());
+        Assert.Equal(316, Plan.Decisions.Sum(item => item.Charged));
+        Assert.Equal(169, Plan.Decisions.Count(item => item.Charged > 0));
+        Assert.Equal(225, Plan.Decisions.Select(item => (item.PropertyId, item.SearchRequestId, item.ActorKind)).Distinct().Count());
         foreach (var decision in Plan.Decisions)
         {
             var property = Plan.Properties.Single(item => item.Id == decision.PropertyId);
@@ -30,8 +37,13 @@ public class TestActivitySeedTests
             Assert.Contains(decision.ActorKind, new[] { "property", "search" });
             Assert.NotEqual(seller.Id, buyer.Id);
             Assert.True(AccountTypes.CanInteract(seller.AccountType, buyer.AccountType));
-            Assert.True(Rules.Compatible(property, search));
-            Assert.True(MatchingRanking.Evaluate(property, MatchingRanking.Prepare(search, sellerPerspective: true)).IsExact);
+            foreach (var sellerPerspective in new[] { false, true })
+            {
+                var prepared = MatchingRanking.Prepare(search, sellerPerspective);
+                var evaluation = MatchingRanking.Evaluate(property, prepared);
+                Assert.True(MatchingRanking.ExactLocation(property, prepared));
+                Assert.True(evaluation.Eligible); Assert.InRange(evaluation.Score, 20, 100);
+            }
             Assert.Equal(actor.Id, decision.ActorUserId);
             Assert.True(decision.Liked); Assert.Null(decision.RefundedAt);
             Assert.Equal(decision.ActorKind == "property" ? 2 : actor.AccountType == AccountTypes.Agent ? 1 : 0, decision.Charged);
@@ -46,8 +58,8 @@ public class TestActivitySeedTests
             }
         }
         Assert.All(Plan.Users, user => Assert.Equal(user.Credits, Plan.Credits.Where(item => item.UserId == user.Id).Sum(item => item.Amount)));
-        Assert.Equal(370, Plan.Users.Single(item => item.Email == "aktivitas-kereso@otthonra.local").Credits);
-        Assert.Equal(360, Plan.Users.Single(item => item.Email == "aktivitas-elado@otthonra.local").Credits);
+        Assert.Equal(468, Plan.Users.Single(item => item.Email == "aktivitas-kereso@otthonra.local").Credits);
+        Assert.Equal(444, Plan.Users.Single(item => item.Email == "aktivitas-elado@otthonra.local").Credits);
         Assert.Equal(490, Plan.Users.Single(item => item.Email == "aktivitas-ingatlanos@otthonra.local").Credits);
     }
 
@@ -67,24 +79,24 @@ public class TestActivitySeedTests
             Assert.All(messages, item => { Assert.True(item.CreatedAt > match.CreatedAt); Assert.False(string.IsNullOrWhiteSpace(item.Text)); });
         }
         Assert.All(Plan.Messages, item => Assert.Contains(Plan.Matches, match => match.Id == item.MatchId));
-        Assert.Equal(203, Plan.Decisions.Count(item => !Plan.Matches.Any(match => match.PropertyId == item.PropertyId && match.SearchRequestId == item.SearchRequestId)));
+        Assert.Equal(221, Plan.Decisions.Count(item => !Plan.Matches.Any(match => match.PropertyId == item.PropertyId && match.SearchRequestId == item.SearchRequestId)));
     }
 
     [Fact]
     public void NotificationsHaveUniqueStableIdsCorrectOwnedTargetsAndReadTimestamps()
     {
-        Assert.Equal(215, Plan.Notifications.Length);
-        Assert.Equal(207, Plan.Notifications.Count(item => item.Kind == "incoming_like"));
+        Assert.Equal(233, Plan.Notifications.Length);
+        Assert.Equal(225, Plan.Notifications.Count(item => item.Kind == "incoming_like"));
         Assert.Equal(4, Plan.Notifications.Count(item => item.Kind == "match_created"));
         Assert.Equal(4, Plan.Notifications.Count(item => item.Kind == "message_received"));
         Assert.Equal(3, Plan.Notifications.Count(item => item.ReadAt is not null));
-        Assert.Equal(212, Plan.Notifications.Count(item => item.ReadAt is null));
+        Assert.Equal(230, Plan.Notifications.Count(item => item.ReadAt is null));
         var ids = Plan.Users.Select(item => item.Id).Concat(Plan.Properties.Select(item => item.Id))
             .Concat(Plan.Searches.Select(item => item.Id)).Concat(Plan.Credits.Select(item => item.Id))
             .Concat(Plan.Decisions.Select(item => item.Id)).Concat(Plan.Matches.Select(item => item.Id))
             .Concat(Plan.Messages.Select(item => item.Id)).Concat(Plan.Notifications.Select(item => item.Id)).ToArray();
         Assert.Equal(ids.Length, ids.Distinct().Count());
-        Assert.Equal(215, Plan.Notifications.Select(item => (item.UserId, item.EventKey)).Distinct().Count());
+        Assert.Equal(233, Plan.Notifications.Select(item => (item.UserId, item.EventKey)).Distinct().Count());
         foreach (var item in Plan.Notifications)
         {
             Assert.Equal(TestDataSeed.StableId($"activity-notification:{item.UserId:D}:{item.EventKey}"), item.Id);
@@ -130,7 +142,7 @@ public class TestActivitySeedTests
             && (user.ActiveKind == "property" ? item.PropertyId : item.SearchRequestId) == user.ActiveEntityId
             && !Plan.Decisions.Any(own => own.ActorUserId == user.Id && own.ActorKind == user.ActiveKind
                 && own.PropertyId == item.PropertyId && own.SearchRequestId == item.SearchRequestId)
-            && !Plan.Matches.Any(match => match.PropertyId == item.PropertyId && match.SearchRequestId == item.SearchRequestId)).ToArray();
+            && !AlreadyConnected(item)).ToArray();
         Assert.Equal(count, pending.Length);
         Assert.Equal(count, pending.Select(item => (item.PropertyId, item.SearchRequestId)).Distinct().Count());
         Assert.Equal(count, pending.Select(item => item.CreatedAt).Distinct().Count());
@@ -140,11 +152,11 @@ public class TestActivitySeedTests
     public void SeveralOwnedProfilesHaveSeparatePendingInboxesWithoutChangingTheInitialSelection()
     {
         var expected = new[] {
-            ("activitybuyer", "search", "activitybuyer-search-2", 3),
-            ("activitybuyer", "search", "activitybuyer-seller-search-1", 3),
-            ("activityseller", "property", "activityseller-property-2", 3),
+            ("activitybuyer", "search", "activitybuyer-search-2", 2),
+            ("activitybuyer", "search", "activitybuyer-seller-search-1", 2),
+            ("activityseller", "property", "activityseller-property-2", 2),
             ("activityseller", "property", "activityseller-buyer-property-10", 3),
-            ("activityagent", "search", "activityagent-search-2", 6)
+            ("activityagent", "search", "activityagent-search-2", 5)
         };
         foreach (var (ownerKey, kind, fixtureKey, count) in expected)
         {
@@ -157,29 +169,122 @@ public class TestActivitySeedTests
                 && (kind == "property" ? item.PropertyId : item.SearchRequestId) == id
                 && !Plan.Decisions.Any(own => own.ActorUserId == owner.Id && own.ActorKind == kind
                     && own.PropertyId == item.PropertyId && own.SearchRequestId == item.SearchRequestId)
-                && !Plan.Matches.Any(match => match.PropertyId == item.PropertyId && match.SearchRequestId == item.SearchRequestId)).ToArray();
+                && !AlreadyConnected(item)).ToArray();
             Assert.Equal(count, pending.Length);
             Assert.Equal(count, pending.Select(item => (item.PropertyId, item.SearchRequestId)).Distinct().Count());
         }
     }
 
     [Fact]
-    public void TheOriginalFourteenAccountsKeepTheirSelectionsBalancesAndCleanActivity()
+    public void HistoricalOneSidedInterestsStayInTheLedgerButCannotCreateDuplicateConnections()
+    {
+        var blocked = Plan.Decisions.Where(item => AlreadyConnected(item)
+            && !Plan.Matches.Any(match => match.PropertyId == item.PropertyId && match.SearchRequestId == item.SearchRequestId)).ToArray();
+        Assert.Equal(4, blocked.Length);
+        Assert.Equal(225, Plan.Decisions.Length);
+        foreach (var item in blocked)
+        {
+            Assert.True(item.Liked);
+            Assert.Contains(Plan.Notifications, notification => notification.EventKey == "incoming_like:" + item.Id.ToString("D"));
+            if (item.Charged > 0) Assert.Contains(Plan.Credits, credit => credit.DecisionId == item.Id && credit.Amount == -item.Charged);
+        }
+    }
+
+    [Fact]
+    public void TheOriginalAccountsKeepTheirSelectionsAndCoreFeedbackAccountsStayIsolated()
     {
         var catalog = TestDataSeed.LoadCatalog();
+        var isolatedKeys = new[] { "anna", "peter", "eszter", "feedbackseller", "feedbackbuyer" };
         var originals = catalog.Users.Where(item => !item.Key.StartsWith("activity", StringComparison.Ordinal)).ToArray();
         Assert.Equal(14, originals.Length);
+        Assert.Equal(5, originals.Count(item => isolatedKeys.Contains(item.Key)));
         foreach (var definition in originals)
         {
             var user = Plan.Users.Single(item => item.Id == TestDataSeed.StableId("user:" + definition.Key));
             Assert.Equal(definition.Active.Kind, user.ActiveKind);
             Assert.Equal(TestDataSeed.StableId(definition.Active.Kind + ":" + definition.Active.Key), user.ActiveEntityId);
-            Assert.Equal(definition.Email == "visszajelzes-elado@otthonra.local" ? 90 : 100, user.Credits);
+            var charges = Plan.Decisions.Where(item => item.ActorUserId == user.Id).Sum(item => item.Charged);
+            Assert.Equal((definition.Email == "visszajelzes-elado@otthonra.local" ? 90 : 100) - charges, user.Credits);
+            if (!isolatedKeys.Contains(definition.Key))
+            {
+                Assert.Contains(Plan.Decisions, item => item.ActorUserId == user.Id);
+                Assert.Contains(Plan.Notifications, item => item.UserId == user.Id);
+                continue;
+            }
             Assert.DoesNotContain(Plan.Decisions, item => item.ActorUserId == user.Id);
             Assert.DoesNotContain(Plan.Notifications, item => item.UserId == user.Id);
             Assert.DoesNotContain(Plan.Messages, item => item.SenderId == user.Id);
             Assert.DoesNotContain(Plan.Credits, item => item.UserId == user.Id && item.DecisionId is not null);
         }
+    }
+
+    [Theory]
+    [InlineData("activitybuyer")]
+    [InlineData("activityseller")]
+    public void PreparedActiveProfilesHaveDiversePeopleAndScoresInBothInterestDirections(string ownerKey)
+    {
+        var user = Plan.Users.Single(item => item.Id == TestDataSeed.StableId("user:" + ownerKey));
+        foreach (var received in new[] { false, true })
+        {
+            var pairs = Plan.Decisions.Where(item =>
+                (user.ActiveKind == "property" ? item.PropertyId : item.SearchRequestId) == user.ActiveEntityId
+                && (received ? item.ActorUserId != user.Id : item.ActorUserId == user.Id)).ToArray();
+            var owners = new HashSet<Guid>(); var scores = new List<int>();
+            foreach (var decision in pairs)
+            {
+                var property = Plan.Properties.Single(item => item.Id == decision.PropertyId);
+                var search = Plan.Searches.Single(item => item.Id == decision.SearchRequestId);
+                owners.Add(user.ActiveKind == "property" ? search.OwnerId : property.OwnerId);
+                scores.Add(MatchingRanking.Evaluate(property,
+                    MatchingRanking.Prepare(search, sellerPerspective: user.ActiveKind == "property")).Score);
+            }
+            Assert.True(owners.Count >= 8, "Both incoming and sent interests must represent many different people.");
+            Assert.True(scores.Distinct().Count() >= 5, "Prepared interests must not all have the same relevance.");
+            Assert.Contains(scores, score => score == 100);
+            Assert.Contains(scores, score => score is >= 20 and < 80);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PartialActivityRequiresExplicitOptInAndPreservesPrivatePublicBudgetPerspectives(bool privateMaximumAlsoMisses)
+    {
+        var strict = new Graph();
+        strict.Search.MaxPrice = privateMaximumAlsoMisses ? 60_000_000m : 80_000_000m;
+        strict.Search.PublicMaxPrice = 50_000_000m;
+        Assert.Throws<InvalidOperationException>(() => strict.Build());
+        var graph = new Graph();
+        graph.Search.MaxPrice = strict.Search.MaxPrice; graph.Search.PublicMaxPrice = strict.Search.PublicMaxPrice;
+        var buyer = MatchingRanking.Evaluate(graph.Property, MatchingRanking.Prepare(graph.Search));
+        var seller = MatchingRanking.Evaluate(graph.Property, MatchingRanking.Prepare(graph.Search, sellerPerspective: true));
+        Assert.InRange(seller.Score, 20, 99); Assert.True(seller.Eligible);
+        if (privateMaximumAlsoMisses) Assert.InRange(buyer.Score, 20, 99);
+        else Assert.Equal(100, buyer.Score);
+        var plan = graph.Build([graph.Scenario with { AllowApproximate = true }]);
+        Assert.Equal(2, plan.Decisions.Length); Assert.Single(plan.Matches); Assert.Equal(2, plan.Messages.Length);
+    }
+
+    [Theory]
+    [InlineData("different-type")]
+    [InlineData("own-pair")]
+    [InlineData("agent-pair")]
+    [InlineData("foreign-location")]
+    [InlineData("buyer-below-threshold")]
+    [InlineData("seller-below-threshold")]
+    public void ExplicitPartialActivityCannotBypassPairAndRelevanceGuards(string failure)
+    {
+        var graph = new Graph();
+        switch (failure)
+        {
+            case "different-type": graph.Search.Type = "Ház"; break;
+            case "own-pair": graph.Search.OwnerId = graph.Seller.Id; graph.References["search"] = ("seller", "search", graph.Search.Id); break;
+            case "agent-pair": graph.Seller.AccountType = graph.Buyer.AccountType = AccountTypes.Agent; break;
+            case "foreign-location": graph.Search.City = "Debrecen"; graph.Search.LocationIdsJson = "[\"city:Szeged\"]"; break;
+            case "buyer-below-threshold": graph.Search.MaxPrice = 10_000_000m; graph.Search.PublicMaxPrice = 10_000_000m; break;
+            case "seller-below-threshold": graph.Search.PublicMaxPrice = 20_000_000m; break;
+        }
+        Assert.Throws<InvalidOperationException>(() => graph.Build([graph.Scenario with { AllowApproximate = true }]));
     }
 
     [Theory]

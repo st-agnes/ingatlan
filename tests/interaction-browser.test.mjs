@@ -83,7 +83,7 @@ async function scorePopup(page,interact,card,{matched=false,escape=false}={}){
   if(passes)assert.equal(await row.locator('.criterion-actual,.criterion-expected').count(),0,'Fulfilled criteria keep the normal concise labels');
   if(!passes&&key!=='floor')assert.equal(await row.locator(kind==='search'?'.criterion-expected':'.criterion-actual').innerText(),kind==='search'?details[0].expected:details[0].actual,'Differences display the counterpart value');
  }
- if(visible.some(detail=>!detail.matches))assert.equal(await dialog.locator('.match-different h4').innerText(),'Az elképzeléseidtől eltérő paraméterek');
+ if(visible.some(detail=>!detail.matches))assert.equal(await dialog.locator('.match-different h4').innerText(),kind==='search'?'Nem teljesülő feltételek':'Az elképzeléseidtől eltérő paraméterek');
  if(visible.some(detail=>detail.matches&&!floorKeys.includes(detail.key)))assert.equal(await dialog.locator('.match-passed h4').innerText(),'Teljesülő feltételek');
  assert.equal(await dialog.locator('[data-action="incoming-like"],[data-action="incoming-pass"],[data-action="like"],[data-action="pass"]').count(),0);await fit(dialog);
  const titleLink=dialog.locator('#connection-score-title a.connection-score-title-link'),titleHref=await titleLink.getAttribute('href');assert.ok(titleHref);assert.match(await titleLink.evaluate(element=>getComputedStyle(element).textDecorationLine),/underline/);

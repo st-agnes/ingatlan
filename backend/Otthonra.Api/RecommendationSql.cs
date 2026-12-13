@@ -167,7 +167,7 @@ public static class RecommendationSql
         }
         var activeOwner=buyer?"s":"p";
         var sql = $"""
-            WITH {coarseCte} features AS (
+            WITH {ConnectedCandidateCtes(buyer)}, {coarseCte} features AS (
                 SELECT {selectedColumns},
                     {features}
                 FROM `Properties` p
@@ -180,6 +180,7 @@ public static class RecommendationSql
                     AND {activeOwner}.`OwnerId`=@userId AND {owner}.`OwnerId`<>@userId AND (s.`Type`='' OR p.`Type`=s.`Type`)
                     AND (NOT @userIsAgent OR owner.`AccountType`<>@agent)
                     AND NOT EXISTS (SELECT 1 FROM `Decisions` d WHERE d.`PropertyId`=p.`Id` AND d.`SearchRequestId`=s.`Id` AND d.`ActorKind`='{actorKind}')
+                    {ConnectedCandidateGate(buyer)}
                     {extraLocationGate}
             ), distances AS (
                 SELECT PropertyId,SearchRequestId,ExactLocation,LocationDistanceKm,LikedYou,ValueForMoney,Specificity,({q}) AS DistanceSquared
@@ -248,7 +249,8 @@ public static class RecommendationSql
     private sealed record Bounds(double West,double South,double East,double North);
     private static async Task<int> CountIncomingAsync(AppDb db,User user,Property property,CancellationToken cancellationToken)
     {
-        var query=new Query("""
+        var query=new Query($"""
+            WITH {ConnectedCandidateCtes(false, "@propertyId")}
             SELECT COUNT(DISTINCT s.`Id`) FROM `Decisions` incoming
             JOIN `SearchRequests` s ON s.`Id`=incoming.`SearchRequestId`
             JOIN `Users` owner ON owner.`Id`=s.`OwnerId`
@@ -257,11 +259,51 @@ public static class RecommendationSql
                 AND (s.`Type`='' OR s.`Type`=@type) AND (NOT @agent OR owner.`AccountType`<>@agentType)
                 AND NOT EXISTS(SELECT 1 FROM `Decisions` previous WHERE previous.`PropertyId`=@propertyId
                     AND previous.`SearchRequestId`=s.`Id` AND previous.`ActorKind`='property')
+                {ConnectedCandidateGate(false)}
             """,new Dictionary<string,object?>{["propertyId"]=property.Id.ToString("D"),["userId"]=user.Id.ToString("D"),["type"]=property.Type,
                 ["agent"]=user.AccountType==AccountTypes.Agent,["agentType"]=AccountTypes.Agent});
         return await ExecuteAsync(db,query,async reader=>{
             await reader.ReadAsync(cancellationToken);return Convert.ToInt32(reader.GetValue(0));
         },cancellationToken);
+    }
+
+    // Both sets depend only on this request's owner and active profile, not
+    // on each scored candidate. DISTINCT deliberately prevents CTE merging:
+    // MySQL materializes and indexes the actor-scoped IDs once per query.
+    // Referenced matches remain valid even if an old own profile is archived.
+    private static string ConnectedCandidateCtes(bool buyer, string activeParameter = "@activeId") => buyer ? $"""
+        connected_candidates AS (
+            SELECT DISTINCT linked.`PropertyId` AS `Id`
+            FROM `SearchRequests` own_profile
+            JOIN `Matches` linked ON linked.`SearchRequestId`=own_profile.`Id`
+            WHERE own_profile.`OwnerId`=@userId
+        ), connected_owners AS (
+            SELECT DISTINCT other_profile.`OwnerId` AS `Id`
+            FROM `Matches` linked
+            JOIN `Properties` other_profile ON other_profile.`Id`=linked.`PropertyId`
+            WHERE linked.`SearchRequestId`={activeParameter}
+        )
+        """ : $"""
+        connected_candidates AS (
+            SELECT DISTINCT linked.`SearchRequestId` AS `Id`
+            FROM `Properties` own_profile
+            JOIN `Matches` linked ON linked.`PropertyId`=own_profile.`Id`
+            WHERE own_profile.`OwnerId`=@userId
+        ), connected_owners AS (
+            SELECT DISTINCT other_profile.`OwnerId` AS `Id`
+            FROM `Matches` linked
+            JOIN `SearchRequests` other_profile ON other_profile.`Id`=linked.`SearchRequestId`
+            WHERE linked.`PropertyId`={activeParameter}
+        )
+        """;
+
+    private static string ConnectedCandidateGate(bool buyer)
+    {
+        var candidate = buyer ? "p" : "s";
+        return $"""
+            AND NOT EXISTS (SELECT 1 FROM connected_candidates connected WHERE connected.`Id`={candidate}.`Id`)
+            AND NOT EXISTS (SELECT 1 FROM connected_owners connected WHERE connected.`Id`={candidate}.`OwnerId`)
+            """;
     }
     private static async Task<Bounds[]> ReadBoundsAsync(AppDb db,string[] ids,CancellationToken cancellationToken)
     {

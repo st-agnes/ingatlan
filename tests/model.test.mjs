@@ -23,13 +23,11 @@ test('buyer like is free; contacts appear only after a reciprocal like',()=>{
  const noReciprocal=m.feed().find(p=>!p.likedYou),unmatched=m.decide(noReciprocal,true);assert.equal(unmatched.match,null);assert.equal(unmatched.matchId,null);assert.equal(unmatched.matchCreated,false);assert.equal(unmatched.recorded,true);assert.equal(unmatched.credits,before);
 });
 
-test('decision receipts distinguish a new decision from an already existing historical match',()=>{
+test('a historical match cannot be charged or decided again without a prior actor receipt',()=>{
  const memory=store(),initial=createModel(memory);initial.activate('search','own-s1');const card=initial.feed()[0],raw=JSON.parse(memory.getItem(STORAGE_KEY));
  raw.matches.push({id:'historical-before-decision',...card.pair,createdAt:'2026-10-30T12:00:00Z',unread:0,messages:[]});memory.setItem(STORAGE_KEY,JSON.stringify(raw));
- const m=createModel(memory),before=m.getState(),receipt=m.decide(card,true);
- assert.equal(receipt.recorded,true);assert.equal(receipt.matchCreated,false);assert.equal(receipt.matchId,'historical-before-decision');assert.equal(receipt.credits,before.credits);
- assert.equal(JSON.parse(memory.getItem(STORAGE_KEY)).matches.length,raw.matches.length,'Reusing the historical match never inserts a second record');
- assert.throws(()=>m.decide(card,true),/már döntöttél/);assert.equal(m.getState().credits,receipt.credits,'Rejecting an already recorded demo decision does not debit again');
+ const m=createModel(memory),before=memory.getItem(STORAGE_KEY);
+ assert.throws(()=>m.decide(card,true),/már kapcsolatban/);assert.equal(memory.getItem(STORAGE_KEY),before,'A blocked new decision preserves every charge, decision and historical row');
 });
 
 test('demo decision receipts return only the changed active counters and post-commit mutual notification totals',()=>{
@@ -146,7 +144,7 @@ test('judgements persist across reloads, returned objects cannot mutate state',(
 });
 test('both profile types can be created, validated, activated, and archived without losing matches',()=>{
  const m=setup();assert.throws(()=>m.saveEntity('search',{title:'Bad',locationIds:['district:Budapest:11'],minPrice:80,maxPrice:50}),/minimum/);
- const q=m.saveEntity('search',{title:'Új keresésem',locationIds:['district:Budapest:11'],minPrice:55,maxPrice:80,minArea:50,maxArea:70,minRooms:2,maxRooms:3});m.activate('search',q.id);assert.ok(m.feed().length);
+ const q=m.saveEntity('search',{title:'Új keresésem',locationIds:['district:Budapest:11'],minPrice:55,maxPrice:80,minArea:50,maxArea:70,minRooms:2,maxRooms:3});m.activate('search',q.id);assert.ok(m.feed({includeApproximate:true}).length);
  m.deleteEntity('search',q.id);assert.notEqual(m.getState().active.id,q.id);assert.equal(m.matches().length,3);
  assert.throws(()=>m.activate('search',q.id),/aktiválható/);
  assert.throws(()=>m.activate('property','p1'),/aktiválható/);
@@ -402,7 +400,7 @@ test('agent search likes cost one credit once, passes are free and insufficient 
 
 test('owner declarations are available consistently in property and search feeds, decisions and matches',()=>{
  const m=setup();assert.equal(m.getState().user.accountType,'private');
- assert.equal(m.feed().find(p=>p.id==='p2').ownerAccountType,'agent');
+ m.activate('search','own-s2');assert.equal(m.feed({includeApproximate:true}).find(p=>p.id==='p2').ownerAccountType,'agent');m.activate('search','own-s1');
  const privateCard=m.feed().find(p=>p.id==='p1');assert.equal(privateCard.ownerAccountType,'private');assert.equal('email' in privateCard,false);assert.equal('phone' in privateCard,false);
  m.decide(privateCard,false);const history=m.getState().decisions.find(d=>d.propertyId==='p1');assert.equal(history.property.ownerAccountType,'private');assert.equal(history.search.ownerAccountType,'private');
  const match=m.matches().find(match=>match.id==='m1');assert.equal(match.partner.accountType,'agent');assert.equal(match.property.ownerAccountType,'agent');assert.equal(match.search.ownerAccountType,'private');
@@ -462,6 +460,7 @@ test('general report reasons apply to declared agents and legacy reports migrate
 
 test('incoming likes filter every own response and mutual match before counting and pagination',()=>{
  const storage=store(),initial=createModel(storage);initial.buyDemoCredits(1);const raw=JSON.parse(storage.getItem(STORAGE_KEY));
+ raw.properties.find(item=>item.id==='p4').ownerId='u5';
  raw.properties.find(item=>item.id==='p1').address='Private exact street 42';
  for(const decision of raw.decisions)if(decision.actorKind==='property')decision.createdAt=decision.propertyId==='p1'?'2026-11-07T00:00:00Z':'2026-11-01T00:00:00Z';
  raw.decisions.push({id:'newest-incoming',actorKind:'property',actorId:'p3',propertyId:'p3',searchId:'own-s1',liked:true,createdAt:'2026-11-08T00:00:00Z'});
@@ -482,7 +481,7 @@ test('the pending-interest badge counts the entire current inbox and follows rep
  raw.matches=[];raw.decisions=[];
  const source=raw.properties.find(row=>row.id==='p1');
  for(let index=0;index<63;index++){
-  const id=`badge-property-${index}`;raw.properties.push({...source,id});
+  const id=`badge-property-${index}`,ownerId=`badge-seller-${index}`;raw.users.push({...raw.users.find(row=>row.id===source.ownerId),id:ownerId});raw.properties.push({...source,id,ownerId});
   raw.decisions.push({id:`badge-like-${index}`,actorKind:'property',actorId:id,propertyId:id,searchId:'own-s1',liked:true,createdAt:'2026-11-09T10:00:00Z'});
  }
  raw.decisions.push({id:'badge-other-search',actorKind:'property',actorId:'p1',propertyId:'p1',searchId:'own-s2',liked:true,createdAt:'2026-11-09T10:00:00Z'});
@@ -501,7 +500,7 @@ test('the pending-interest badge counts the entire current inbox and follows rep
 test('incoming pagination is stable, excludes invalid counterparties and isolates all agent interactions',()=>{
  // Seed existing likes before the equal-time pagination candidates, independent of the wall clock.
  const storage=store(),initial=createModel(storage,()=> '2026-11-09T11:00:00.000Z');initial.buyDemoCredits(1);const raw=JSON.parse(storage.getItem(STORAGE_KEY));raw.users.find(user=>user.id==='me').accountType='agent';
- raw.decisions=raw.decisions.filter(decision=>decision.id!=='seed-prelike');
+ raw.decisions=raw.decisions.filter(decision=>decision.id!=='seed-prelike');raw.properties.find(item=>item.id==='p3').ownerId='u5';
  for(const [index,id] of ['p1','p2','p3','p4'].entries())raw.decisions.push({id:'same-time-'+index,actorKind:'property',actorId:id,propertyId:id,searchId:'own-s1',liked:true,createdAt:'2026-11-09T12:00:00Z'});
  raw.properties.find(item=>item.id==='p4').archived=true;storage.setItem(STORAGE_KEY,JSON.stringify(raw));const m=createModel(storage,()=> '2026-11-09T13:00:00.000Z');const first=m.incomingLikes({limit:1}),next=m.incomingLikes({offset:1,limit:1});assert.equal(first.items[0].id,'p3');assert.equal(next.items[0].id,'p1');assert.ok(m.incomingLikes().items.every(item=>item.ownerAccountType==='private'));assert.equal(first.likeCost,1);
  const noActive=JSON.parse(storage.getItem(STORAGE_KEY));noActive.active={kind:'search',id:null};storage.setItem(STORAGE_KEY,JSON.stringify(noActive));assert.deepEqual(createModel(storage,()=> '2026-11-09T13:00:00.000Z').incomingLikes(),{active:null,items:[],total:0,offset:0,limit:50,hasMore:false,likeCost:0});
@@ -1201,4 +1200,70 @@ test('listing profile search filters titles while its threshold retains every ow
  const model=setup(),key=demoPublicListing('property',model.feed()[0].publicListingKey).key,before=model.getState(),all=model.getListingProfiles('property',key);
  const result=model.getListingProfiles('property',key,{q:'  elso  '});assert.equal(result.unfilteredTotal,all.total);assert.ok(result.items.length>0);assert.ok(result.items.every(row=>row.profile.title.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().includes('elso')));
  const none=model.getListingProfiles('property',key,{q:'A cím biztosan nem létezik'});assert.equal(none.total,0);assert.equal(none.unfilteredTotal,all.total);assert.deepEqual(model.getState(),before);assert.throws(()=>model.getListingProfiles('property',key,{q:'x'.repeat(121)}),/120/);
+});
+
+
+// Two independent reciprocal pairs between the same people exercise both fixed
+// profile axes without turning the rule into an account-wide connection ban.
+function connectedProfileFixture(){
+ const memory=store(),clock=()=> '2026-12-13T10:00:00.000Z';createModel(memory,clock).buyDemoCredits(1);
+ const raw=JSON.parse(memory.getItem(STORAGE_KEY)),property=raw.properties[0],search=raw.searches[0];
+ raw.properties=[['mine-p1','me'],['mine-p2','me'],['other-p1','u1'],['other-p2','u1'],['free-p','u3']].map(([id,ownerId])=>({...property,id,ownerId,title:id}));
+ raw.searches=[['mine-s1','me'],['mine-s2','me'],['other-s1','u1'],['other-s2','u1'],['free-s','u3']].map(([id,ownerId])=>({...search,id,ownerId,title:id,locationIds:['city:Budapest'],districts:[],minPrice:null,maxPrice:100,minArea:null,maxArea:null,minRooms:null,maxRooms:null}));
+ raw.decisions=[];raw.matches=[];raw.notifications=[];raw.active={kind:'search',id:'mine-s1'};memory.setItem(STORAGE_KEY,JSON.stringify(raw));
+ const preview=createModel(memory,clock),cards=new Map(preview.feed().map(row=>[row.id,row]));preview.activate('property','mine-p1');for(const row of preview.feed())cards.set(row.id,row);
+ const addLike=(propertyId,searchId,actorKind,id)=>raw.decisions.push({id,propertyId,searchId,actorKind,actorId:actorKind==='property'?propertyId:searchId,liked:true,charged:0,createdAt:clock()});
+ for(const [id,propertyId,searchId]of [['buyer-connection','other-p1','mine-s1'],['seller-connection','mine-p1','other-s1']]){
+  raw.matches.push({id,propertyId,searchId,createdAt:clock(),messages:[{id:id+'-message',senderId:'u1',text:'A meglevő kapcsolat üzenete.',createdAt:clock()}]});
+  addLike(propertyId,searchId,'property',id+'-seller');addLike(propertyId,searchId,'search',id+'-buyer');
+ }
+ for(const [propertyId,searchId,actorKind]of [['other-p1','mine-s2','property'],['other-p2','mine-s1','property'],['other-p2','mine-s2','property'],['mine-p2','other-s1','search'],['mine-p1','other-s2','search'],['mine-p2','other-s2','search']])addLike(propertyId,searchId,actorKind,'pending-'+raw.decisions.length);
+ memory.setItem(STORAGE_KEY,JSON.stringify(raw));return {memory,raw,cards,clock,model:createModel(memory,clock)};
+}
+
+test('demo connection exclusions cover both profile axes for buyers and sellers without banning the account pair',()=>{
+ for(const [kind,activeId,blockedId,allowedId,targetKind]of [['search','mine-s2','other-p1','other-p2','property'],['property','mine-p2','other-s1','other-s2','search']]){
+  const t=connectedProfileFixture(),m=t.model;m.activate(kind,activeId);
+  const feed=m.recommendations();assert.equal(feed.items.some(row=>row.id===blockedId),false);assert.ok(feed.items.some(row=>row.id===allowedId),'Different profiles on both sides may still connect');
+  const page=m.incomingLikes();assert.deepEqual(page.items.map(row=>row.id),[allowedId]);assert.equal(page.total,1);assert.equal(m.getState().pendingIncomingLikeCount,1);
+  const context=m.getListingContext(targetKind,t.cards.get(blockedId).publicListingKey);
+  assert.equal(context.matchId,null);assert.equal(context.unavailableReason,'already_connected');assert.equal(context.canDecide,false);assert.equal(context.existingConnection.connected,true);
+  assert.equal(context.existingConnection.contact.id,'u1');assert.equal(context.existingConnection.matchId,kind==='search'?'buyer-connection':'seller-connection');
+  const before=t.memory.getItem(STORAGE_KEY);for(const liked of [false,true])assert.throws(()=>m.decide(context.item,liked,{listingKey:t.cards.get(blockedId).publicListingKey}),/már kapcsolatban/);
+  assert.equal(t.memory.getItem(STORAGE_KEY),before,'Blocked decisions never charge, insert decisions or mutate historical conversations');
+  const allowed=m.getListingContext(targetKind,t.cards.get(allowedId).publicListingKey);assert.equal(allowed.canDecide,true);assert.equal(m.decide(allowed.item,true,{listingKey:t.cards.get(allowedId).publicListingKey}).matchCreated,true);
+ }
+});
+
+test('inverse same-owner exclusions retain the actual previous pair while current-pair match IDs stay exact',()=>{
+ for(const [kind,activeId,viewedId,targetKind,matchedForeignId,matchId]of [['search','mine-s1','other-p2','property','other-p1','buyer-connection'],['property','mine-p1','other-s2','search','other-s1','seller-connection']]){
+  const t=connectedProfileFixture(),m=t.model;m.activate(kind,activeId);const key=t.cards.get(viewedId).publicListingKey;
+  assert.equal(m.feed().some(row=>row.id===viewedId),false);assert.equal(m.incomingLikes().total,0);assert.equal(m.getState().pendingIncomingLikeCount,0);
+  const context=m.getListingContext(targetKind,key),connection=context.existingConnection;
+  assert.equal(context.matchId,null);assert.equal(context.canDecide,false);assert.equal(context.unavailableReason,'already_connected');assert.equal(connection.matchId,matchId);
+  assert.equal((targetKind==='property'?connection.property:connection.searchRequest).id,matchedForeignId);
+  assert.equal((kind==='property'?connection.property:connection.searchRequest).id,activeId);
+  assert.deepEqual(m.getListingConnection(targetKind,key),{connected:false},'The strict viewed-entity lookup cannot relabel a different profile as this listing');
+  const exact=m.getListingContext(targetKind,t.cards.get(matchedForeignId).publicListingKey);assert.equal(exact.matchId,matchId);assert.equal(exact.canDecide,false);assert.equal(exact.existingConnection,undefined);
+ }
+});
+
+test('archiving a connected owned profile preserves its exclusions, contact access and message history',()=>{
+ for(const [kind,oldId,newId,foreignId,targetKind]of [['search','mine-s1','mine-s2','other-p1','property'],['property','mine-p1','mine-p2','other-s1','search']]){
+  const t=connectedProfileFixture(),m=t.model,before=m.matches().map(row=>({id:row.id,messages:row.messages}));m.deleteEntity(kind,oldId);m.activate(kind,newId);
+  assert.equal(m.feed({includeApproximate:true}).some(row=>row.id===foreignId),false);
+  const context=m.getListingContext(targetKind,t.cards.get(foreignId).publicListingKey);assert.equal(context.unavailableReason,'already_connected');assert.equal(context.existingConnection.connected,true);
+  assert.equal(m.getListingConnection(targetKind,t.cards.get(foreignId).publicListingKey).connected,true);
+  assert.deepEqual(m.matches().map(row=>({id:row.id,messages:row.messages})),before);
+ }
+});
+
+test('blocked exact candidates are removed before the 50-card limit and partial-match consent phase',()=>{
+ const t=connectedProfileFixture(),raw=JSON.parse(t.memory.getItem(STORAGE_KEY)),base=raw.properties.find(row=>row.id==='other-p2');
+ raw.properties=raw.properties.filter(row=>row.ownerId==='me'||row.id==='other-p1');
+ for(let index=0;index<75;index++)raw.properties.push({...base,id:'blocked-exact-'+index});
+ raw.properties.push({...base,id:'allowed-partial',ownerId:'u3',price:110});
+ raw.active={kind:'search',id:'mine-s1'};t.memory.setItem(STORAGE_KEY,JSON.stringify(raw));const m=createModel(t.memory,t.clock),snapshot=m.recommendations();
+ assert.deepEqual(snapshot.items,[]);assert.equal(snapshot.hasApproximate,true);assert.equal(snapshot.requiresApproximateConsent,true);assert.equal(snapshot.stage,'empty');
+ const partial=m.recommendations({includeApproximate:true});assert.deepEqual(partial.items.map(row=>row.id),['allowed-partial']);assert.equal(partial.stage,'approximate');assert.ok(partial.items[0].score<100);
 });

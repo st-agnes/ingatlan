@@ -207,7 +207,7 @@ A helyi, szerveroldali megfelelő a `Geocoding__Google__ApiKey` környezeti vál
 
 A telepítés az új Cloud Run API-t a Hosting módosítása előtt ellenőrzi. A Firebase közzétételének befejezése után a webes ellenőrzés legfeljebb 12 alkalommal, 5 másodperces várakozással kérdezi le újra az oldalt, a runtime-konfigurációt és az API állapotát. Minden kérés külön URL-paramétert kap, és tiltja a gyorsítótárazást. Átmenetileg még korábbi Hosting-útvonal válaszolhat; siker csak az aktuális beágyazott tesztadat-verzióval lehetséges. Tartós eltérésnél a napló kiírja a hibás útvonalat és feltételt, verzióeltérésnél a kapott és az elvárt verziót is. A 401/403 válasz azonnal megállítja az ellenőrzést. A „release complete” után kapott ellenőrzési hiba nem vonja vissza automatikusan a már közzétett kiadást.
 
-A backendbe beágyazott `20261204-test-fixtures-v15` tesztadatcsomag **17 felhasználót, 481 ingatlant és 499 keresést** hoz létre. Ebből 4 fiók ingatlanközvetítő, 13 magánszemély. A megosztott példafiókok közös jelszava **`OtthonraDemo2026!`**. A v15 tesztfiókjainak keresztneve és vezetékneve külön mezőben szerepel; a nyilvános hirdetői név a megadott keresztnévből származik. Az eladó ingatlanok állapota minden mintában meg van adva; lakásoknál és üzlethelyiségeknél a konkrét emelet és az épület emeletszáma is szerepel. A debreceni `Nagyerdő` és hajdúsámsoni `Sámsonkert` minták továbbra is a kanonikus városrésznevet használják, így a szintetikus pont kijelölése is a megadott városrészből indul.
+A backendbe beágyazott `20261213-test-fixtures-v16` tesztadatcsomag **17 felhasználót, 481 ingatlant és 499 keresést** hoz létre. Ebből 4 fiók ingatlanközvetítő, 13 magánszemély. A megosztott példafiókok közös jelszava **`OtthonraDemo2026!`**. A tesztfiókok keresztneve és vezetékneve külön mezőben szerepel; a nyilvános hirdetői név a megadott keresztnévből származik. A v16-ban Dóra és Áron aktív profiljához 11–11 különböző felhasználótól tartoznak beérkező érdeklődések, többféle részleges és tökéletes egyezéssel, és több embernek küldött érdeklődés is szerepel. A változatos címek természetes megfogalmazásúak. A tesztgráf 225 döntést, 2 párosítást és 4 üzenetet tartalmaz; a keresői és eladói aktivitásfiók egyenlege 468, illetve 444 tesztkredit. Az eladó ingatlanok állapota minden mintában meg van adva; lakásoknál és üzlethelyiségeknél a konkrét emelet és az épület emeletszáma is szerepel. A debreceni `Nagyerdő` és hajdúsámsoni `Sámsonkert` minták továbbra is a kanonikus városrésznevet használják, így a szintetikus pont kijelölése is a megadott városrészből indul.
 
 | Fiók | Fióktípus | E-mail-cím |
 |---|---|---|
@@ -229,7 +229,7 @@ A backendbe beágyazott `20261204-test-fixtures-v15` tesztadatcsomag **17 felhas
 | Teszt Áron | Magánszemély, aktivitás-próba eladó | `aktivitas-elado@otthonra.local` |
 | Teszt Nóra | Ingatlanközvetítő, aktivitás-próba | `aktivitas-ingatlanos@otthonra.local` |
 
-A kibővített készlet kilenc felhasználójának egyenként 12 eladó ingatlanja és 12 keresési igénye van. A közvetítők aktív kereséssel és 100 ingyenes tesztkredittel indulnak, így azonnal próbálható az 1 kredites kedvelés. A magánszemély keresői kedvelése ingyenes, az eladói kedvelés mindkét fióktípusnál 2 kredit. A közvetítői jelzés másik fiókból látható, a jelentéshez pedig bármelyik másik magánszemély mintaprofil használható.
+A kibővített készlet kilenc felhasználójának a korábbi vegyes ingatlan- és kereséskészlete mellett további aktivitásmintái is vannak. A közvetítők aktív kereséssel indulnak; a 100 tesztkredites alapkeretből már levontuk az előkészített fizetős érdeklődéseiket. Az 1 kredites keresői érdeklődés továbbra is kipróbálható. A magánszemély keresői érdeklődése ingyenes, az eladói érdeklődés mindkét fióktípusnál 2 kredit. A közvetítői jelzés másik fiókból látható, a jelentéshez pedig bármelyik másik magánszemély mintaprofil használható.
 
 A készlet II./XIII. kerületi, debreceni és hajdúsámsoni lakásokat, solymári és pilisvörösvári házakat, fűtési és parkolási opciókat, egész/fél szobákat, valamint városkörnyéki és több településes kereséseket tartalmaz. Anna, Péter és Eszter eredeti alapmintái is a csomag részei; a hozzájuk illő sok új ajánlatot a további felhasználók biztosítják. Anna és Péter eredeti mintapárjának kölcsönös kedvelésével továbbra is kipróbálható az elérhetőségek feloldása és az üzenetküldés.
 
@@ -237,29 +237,29 @@ A regionális bővítés Budapesthez és mind a 19 vármegyéhez 12 új ingatlan
 
 ### Előkészített kedvelések és értesítések
 
-A három `aktivitas-…` fiók a következő normál teszttelepítéssel jön létre. Dórának 62 ingatlana és 62 keresése, Áronnak 62 ingatlana és két keresése, Nórának két ingatlana és két keresése van. A keresői magánfiók aktív kereséssel és 370 kredittel, az eladói magánfiók aktív ingatlannal és 360 kredittel, a közvetítő aktív kereséssel és 490 kredittel indul. E három, hosszabb próbára szánt fiók 500 kezdő tesztkreditet kap; a már elküldött fizetős érdeklődéseket az egyenlegek és a kreditnapló is tartalmazzák. Az eredeti 14 fiók 100-as kerete, illetve a visszajelzés-eladó előre megvett csomagja és 90-es egyenlege változatlan.
+A három `aktivitas-…` fiók a következő normál teszttelepítéssel jön létre. Dórának 14 ingatlana és 15 keresése, Áronnak 14 ingatlana és két keresése, Nórának két ingatlana és két keresése van. A keresői magánfiók aktív kereséssel és 468 kredittel, az eladói magánfiók aktív ingatlannal és 444 kredittel, a közvetítő aktív kereséssel és 490 kredittel indul. E három, hosszabb próbára szánt fiók 500 kezdő tesztkreditet kap; a már elküldött fizetős érdeklődéseket az egyenlegek és a kreditnapló is tartalmazzák. Anna, Péter és Eszter 100-as egyenlege, illetve a visszajelzés-eladó előre megvett csomagja és 90-es egyenlege változatlan. A további kilenc felhasználó már a változatos aktivitás résztvevője; az egyenlegükből levontuk az előkészített fizetős érdeklődéseiket.
 
 1. Lépj be például az `aktivitas-kereso@otthonra.local` fiókkal, a közös `OtthonraDemo2026!` jelszóval.
-2. A **Téged kedveltek** menüben a kereső aktív profiljához 62, az eladó és a közvetítő aktív profiljához 61–61, még megválaszolatlan érdeklődés tartozik. Az első 50 elem után a lapozás is kipróbálható. A viszonzott érdeklődések innen eltűnnek és a **Párosítások** között találhatók.
+2. A **Kapcsolatfelvételi kérelmek** menüben a kereső aktív profiljához 62, az eladó és a közvetítő aktív profiljához 61–61, még megválaszolatlan érdeklődés tartozik. Az első 50 elem után a lapozás is kipróbálható. Dórának és Áronnak egyaránt 11 különböző felhasználótól érkeznek kérelmek, többféle egyezési százalékkal. A viszonzott érdeklődések innen eltűnnek és a **Párosítások** között találhatók.
 3. Az **Értesítések** oldalon próbáld ki a beérkező kedvelés, az új párosítás és az új üzenet megnyitását. Olvasott és még nem olvasott események is szerepelnek; egyesek az inaktív profilokhoz tartoznak, ezért a megfelelő profilra váltás is kipróbálható.
 4. Az `aktivitas-elado@otthonra.local` és `aktivitas-ingatlanos@otthonra.local` fiókok ugyanezeket az eseménytípusokat kínálják eladói, illetve közvetítői nézőpontból.
 
-A **Téged kedveltek** lista és a menüpont számlálója csak az aktív profilt mutatja. Válts a következő profilokra, és ellenőrizd, hogy a lista és a szám együtt változik:
+A **Kapcsolatfelvételi kérelmek** lista és a menüpont számlálója csak az aktív profilt mutatja. Válts a következő profilokra, és ellenőrizd, hogy a lista és a szám együtt változik:
 
 | Fiók | Saját profil címe | Függő érdeklődés |
 |---|---|---|
-| `aktivitas-kereso` | Aktivitás-próba · Teszt Dóra 1. keresése | 62 |
-| `aktivitas-kereso` | Aktivitás-próba · Teszt Dóra 2. keresése | 3 |
-| `aktivitas-kereso` | Aktivitás-próba · Teszt Dóra 3. keresése | 3 |
-| `aktivitas-elado` | Aktivitás-próba · Teszt Áron 1. lakása | 61 |
-| `aktivitas-elado` | Aktivitás-próba · Teszt Áron 2. lakása | 3 |
-| `aktivitas-elado` | Aktivitás-próba · Teszt Áron 3. lakása | 3 |
-| `aktivitas-ingatlanos` | Aktivitás-próba · Teszt Nóra 1. keresése | 61 |
-| `aktivitas-ingatlanos` | Aktivitás-próba · Teszt Nóra 2. keresése | 6 |
+| `aktivitas-kereso` | Megtalálnám az otthonomat Budapest térségében · 65 m²-től, 3 szobától | 62 |
+| `aktivitas-kereso` | Otthont váltanék: 2 szobára van szükségem · Budapest · 40 m²-től, 2 szobától | 2 |
+| `aktivitas-kereso` | Tágasabb otthonra vágyom Budapest környékén · 40 m²-től, 2 szobától | 2 |
+| `aktivitas-elado` | 3 szoba és egy új lehetőség Budapest környékén | 61 |
+| `aktivitas-elado` | 68 m², ahol minden szobának megvan a helye | 2 |
+| `aktivitas-elado` | Új lakóra vár ez a 3 szobás lakás · Budapest · 48 m², 3 szoba | 3 |
+| `aktivitas-ingatlanos` | Hosszú távra keresek lakást Budapest térségében · 60 m²-től, 2,5 szobától | 61 |
+| `aktivitas-ingatlanos` | 100 millióig keresek lakást | 5 |
 
-A többi mintaprofil a hosszú listák ellenoldalaként szolgál. Az összes saját profil eseménye továbbra is az **Értesítések** között látható; a fenti további profiloknak külön beérkező mintáik is vannak.
+A korábban létrejött párosítás másik saját profillal nem ismételhető meg: az adott hirdetéshez ugyanaz a felhasználó csak egyszer kapcsolódhat. A régi, emiatt már nem megválaszolható érdeklődések előzménye megmarad, de nem szerepelnek a kérelmek és az ajánlások között. A többi mintaprofil a hosszú listák ellenoldalaként szolgál. Az összes saját profil eseménye továbbra is az **Értesítések** között látható; a fenti további profiloknak külön beérkező mintáik is vannak.
 
-A minták összesen 207 döntést, köztük 203 függő érdeklődést és két kölcsönös párosítást, valamint négy üzenetet tartalmaznak. Az értesítések menü jelvénye a legutóbbi megnyitás óta érkezett eseményeket számolja, függetlenül az egyes sorok olvasottságától. Ezeket a backend a beágyazott tesztadatokkal együtt hozza létre. Az azonos revízió újraindítása megőrzi az eseményeket és az olvasottságot; egy új tesztrevízió a mintákat is újra létrehozza.
+A minták összesen 225 döntést, köztük 221 egyoldalú érdeklődést és két kölcsönös párosítást, valamint négy üzenetet tartalmaznak. Az értesítések menü jelvénye a legutóbbi megnyitás óta érkezett eseményeket számolja, függetlenül az egyes sorok olvasottságától. Ezeket a backend a beágyazott tesztadatokkal együtt hozza létre. Az azonos revízió újraindítása megőrzi az eseményeket és az olvasottságot; egy új tesztrevízió a mintákat is újra létrehozza.
 
 ### Automatikus alaphelyzetbe állítás telepítéskor
 
