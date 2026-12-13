@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using MySqlConnector;
+using Microsoft.EntityFrameworkCore;
 using Otthonra.Api;
 using Xunit;
 
@@ -80,6 +81,67 @@ public sealed class MatchingGeographyTests
         command.CommandText = "SELECT COLLATION(`Id`) FROM `MatchingCanonicalIdentityRegression` LIMIT 1";
         Assert.Equal(MatchingGeography.IdentityCollation, Convert.ToString(await command.ExecuteScalarAsync(deadline.Token)));
         await ConnectedCandidateIndexRegression(connection, deadline.Token);
+        await MatchPagingRegression(connection, deadline.Token);
+    }
+
+    private static async Task MatchPagingRegression(MySqlConnection connection, CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = "CREATE TEMPORARY TABLE `MatchPagingRegression` (`Id` CHAR(36) CHARACTER SET ascii NOT NULL PRIMARY KEY, `PropertyId` CHAR(36) CHARACTER SET ascii NOT NULL, `SearchRequestId` CHAR(36) CHARACTER SET ascii NOT NULL, `CreatedAt` DATETIME(6) NOT NULL, `SellerSeenAt` DATETIME(6) NULL, `BuyerSeenAt` DATETIME(6) NULL, INDEX `IX_Matches_PropertyId_CreatedAt_Id` (`PropertyId`,`CreatedAt`,`Id`)) ENGINE=InnoDB";
+        await command.ExecuteNonQueryAsync(cancellationToken);
+        var at = new DateTime(2026, 12, 13, 12, 0, 0, DateTimeKind.Utc); var profile = Guid.NewGuid();
+        var expected = new Dictionary<string, DateTime>(); var values = new List<string>();
+        for (var index = 1; index <= 66; index++)
+        {
+            var id = Guid.Parse($"00000000-0000-0000-0000-{index:x12}").ToString("D");
+            var created = index == 66 ? at.AddHours(1) : at.AddMinutes(-1 - index / 55);
+            command.Parameters.AddWithValue("id" + index, id); command.Parameters.AddWithValue("created" + index, created);
+            values.Add($"(@id{index},@profile,@id{index},@created{index})");
+            if (index <= 65) expected.Add(id, created);
+        }
+        command.Parameters.AddWithValue("profile", profile.ToString("D"));
+        command.CommandText = "INSERT INTO `MatchPagingRegression` (`Id`,`PropertyId`,`SearchRequestId`,`CreatedAt`) VALUES " + string.Join(",", values);
+        await command.ExecuteNonQueryAsync(cancellationToken); command.Parameters.Clear();
+        await using var db = new AppDb(new DbContextOptionsBuilder<AppDb>().UseMySql("Server=localhost;Database=query_only;User=test;Password=test",
+            new MySqlServerVersion(new Version(8, 4, 0))).Options);
+        // This isolated connection disables automatic GUID parsing for the
+        // earlier textual-ID regressions. Bind its owned-profile key as the
+        // stored text, then execute the ordinary EF seek/order projection.
+        var profileKey = profile.ToString("D");
+        var query = db.Matches.FromSqlInterpolated($"SELECT * FROM `MatchPagingRegression` WHERE `PropertyId`={profileKey}")
+            .Where(row => row.CreatedAt <= at);
+        var first = await Read(query.OrderByDescending(row => row.CreatedAt).ThenByDescending(row => row.Id).Take(50)
+            .Select(row => row.Id.ToString()));
+        Assert.Equal(50, first.Length);
+        var position = new ListingPageCursor(1, "matches", Guid.NewGuid(), "property", profile, at, expected[first[^1]], Guid.Parse(first[^1]));
+        command.CommandText = "UPDATE `MatchPagingRegression` SET `SellerSeenAt`=@seen WHERE `Id` IN (" + string.Join(",", first.Select((id, index) => {
+            command.Parameters.AddWithValue("seenId" + index, id); return "@seenId" + index;
+        })) + ")";
+        command.Parameters.AddWithValue("seen", at);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+        var restQuery = MatchViews.After(query, position).OrderByDescending(row => row.CreatedAt).ThenByDescending(row => row.Id)
+            .Take(50).Select(row => row.Id.ToString());
+        var rest = await Read(restQuery);
+        Assert.Equal(15, rest.Length);
+        Assert.Equal(expected.OrderByDescending(row => row.Value).ThenByDescending(row => row.Key, StringComparer.Ordinal).Select(row => row.Key), first.Concat(rest));
+        Assert.Equal(65, first.Concat(rest).Distinct().Count());
+        await using var explain = restQuery.CreateDbCommand();
+        explain.Connection = connection;
+        explain.CommandText = "EXPLAIN FORMAT=JSON " + explain.CommandText;
+        var plan = Convert.ToString(await explain.ExecuteScalarAsync(cancellationToken))!;
+        Assert.Matches("\\\"key\\\"\\s*:\\s*\\\"IX_Matches_PropertyId_CreatedAt_Id\\\"", plan);
+        Assert.DoesNotMatch("\\\"using_filesort\\\"\\s*:\\s*true", plan);
+
+        async Task<string[]> Read(IQueryable<string> source)
+        {
+            // Generate the real provider command without opening a second
+            // connection, then execute it on these session-local fixtures.
+            await using var sql = source.CreateDbCommand(); sql.Connection = connection;
+            await using var reader = await sql.ExecuteReaderAsync(cancellationToken);
+            var result = new List<string>();
+            while (await reader.ReadAsync(cancellationToken)) result.Add(reader.GetString(0));
+            return result.ToArray();
+        }
     }
 
     private static async Task ConnectedCandidateIndexRegression(MySqlConnection connection, CancellationToken cancellationToken)

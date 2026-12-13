@@ -293,8 +293,11 @@ function candidateFromApi(item,activeKind) {
   const entity=property?propertyFromApi(rawProperty||item):searchFromApi(rawSearch||item);
   const score=Math.round(Number(item.compatibilityScore??item.score??100));
   return {...entity,kind:property?'property':'search',score,isExact:item.isExact??score===100,searchSpecificity:Number(item.searchSpecificity??entity.searchSpecificity??0),valueForMoney:Number(item.valueForMoney??0),reasons:clone(item.reasons||[]),matchDetails:matchDetailsFromApi(item.matchDetails),pair:{propertyId,searchId},likedYou:!!(item.likedYou??item.hasLiked),
-    ...(typeof item.incomingDecisionId==='string'&&item.incomingDecisionId.trim()?{incomingDecisionId:item.incomingDecisionId,...(Object.hasOwn(item,'incomingSeenAt')?{incomingSeenAt:typeof item.incomingSeenAt==='string'&&Number.isFinite(Date.parse(item.incomingSeenAt))?item.incomingSeenAt:null}:{})}:{})};
+    ...(typeof item.incomingDecisionId==='string'&&item.incomingDecisionId.trim()?{incomingDecisionId:item.incomingDecisionId,...(Object.hasOwn(item,'incomingSeenAt')?{incomingSeenAt:typeof item.incomingSeenAt==='string'&&Number.isFinite(Date.parse(item.incomingSeenAt))?item.incomingSeenAt:null}:{})}:{}),
+    ...(typeof item.expiresAt==='string'&&Number.isFinite(Date.parse(item.expiresAt))?{expiresAt:item.expiresAt}:{}),...(typeof item.isExpired==='boolean'?{isExpired:item.isExpired}:{})};
 }
+function requestedPageCursor(value){if(value==null)return null;if(typeof value!=='string'||!value.trim()||value.length>4096||/[\u0000-\u001f\u007f]/.test(value))throw new Error('Érvénytelen lapozási kurzor.');return value;}
+function pageSnapshotFromApi(value){return {...(Object.hasOwn(value||{},'nextCursor')?{nextCursor:typeof value.nextCursor==='string'&&value.nextCursor.trim()&&value.nextCursor.length<=4096&&!/[\u0000-\u001f\u007f]/.test(value.nextCursor)?value.nextCursor:null}:{}),...(typeof value?.snapshotAt==='string'&&Number.isFinite(Date.parse(value.snapshotAt))?{snapshotAt:value.snapshotAt}:{})};}
 const notificationPages = new Set(['incoming','messages','insights','credits']);
 const notificationReference = value => typeof value==='string'&&value.trim()&&value.length<=200?value:null;
 function notificationTargetFromApi(value,kind='') {
@@ -510,9 +513,11 @@ export class ApiModel {
     return listingMapFromApi(kind,value);
   }
   async incomingLikes(options={}) {
+    requireCurrentRead(options.signal);
     const {offset,limit}=normalizeIncomingPagination(options);
-    const query=new URLSearchParams({offset:String(offset),limit:String(limit)});
+    const cursor=requestedPageCursor(options.cursor),query=new URLSearchParams({offset:String(offset),limit:String(limit)});if(cursor)query.set('cursor',cursor);
     const response=await this.call('/incoming-likes?'+query,'GET',undefined,{signal:options.signal});
+    requireCurrentRead(options.signal);
     const rawActive=response?.active;
     const active=rawActive&&['property','search'].includes(rawActive.kind)&&rawActive.id!=null?{kind:rawActive.kind,id:String(rawActive.id)}:null;
     const items=active?rows(response).map(item=>{
@@ -520,7 +525,7 @@ export class ApiModel {
       if(candidate.kind==='property')candidate.address='';
       return {...candidate,likedYou:true,likedAt:item.likedAt,myDecision:['liked','passed'].includes(item.myDecision)?item.myDecision:null,matchId:item.matchId==null?null:String(item.matchId),compatible:item.compatible!==false};
     }):[];
-    return {active,items,total:Number(response?.total??items.length),offset:Number(response?.offset??offset),limit:Number(response?.limit??limit),hasMore:!!response?.hasMore,likeCost:Number(response?.likeCost??0)};
+    return {active,items,total:Number(response?.total??items.length),offset:Number(response?.offset??offset),limit:Number(response?.limit??limit),hasMore:!!response?.hasMore,likeCost:Number(response?.likeCost??0),...pageSnapshotFromApi(response)};
   }
   async markIncomingLikesSeen(kind,id,decisionIds,{signal}={}) {
     if(!['property','search'].includes(kind)||typeof id!=='string'||!id.trim()||!Array.isArray(decisionIds)||decisionIds.length>500||decisionIds.some(value=>typeof value!=='string'||!value.trim()))throw new Error('Legfeljebb 500 megjelenített kapcsolatfelvételi kérelmet jelölhetsz megtekintettnek.');
@@ -685,6 +690,14 @@ export class ApiModel {
       return matchFromApi({...thin,messages:[],messagesIncluded:false,...(messageMode==='latest'?{lastMessage:preview??null}:{})},this.userId);
     });
   }
+  async matchesPage(options={}){
+    requireCurrentRead(options.signal);const {limit}=normalizeListingProfilePagination(options),cursor=requestedPageCursor(options.cursor),query=new URLSearchParams({paged:'true',activeOnly:'true',messageMode:'none',limit:String(limit)});if(cursor)query.set('cursor',cursor);
+    const value=await this.call('/matches?'+query,'GET',undefined,{signal:options.signal});requireCurrentRead(options.signal);
+    const raw=value?.active,active=raw&&['property','search'].includes(raw.kind)&&typeof raw.id==='string'&&raw.id?{kind:raw.kind,id:raw.id}:null;
+    const items=active?rows(value).map(({messages,lastMessage,...row})=>matchFromApi({...row,messages:[],messagesIncluded:false},this.userId)).filter(row=>row[active.kind]?.id===active.id):[];
+    return {active,items,total:Math.max(0,Number(value?.total)||0),hasMore:value?.hasMore===true,nextCursor:null,...pageSnapshotFromApi(value)};
+  }
+  async getMatchesPage(options={}){return await this.matchesPage(options);}
   async sendMessage(matchId, text) { return messageFromApi(await this.call(`/matches/${encodeURIComponent(matchId)}/messages`, 'POST', { text: String(text).trim() })); }
   async markRead(matchId,messageIds,{signal}={}) {
     if(!Array.isArray(messageIds)||messageIds.length>500||messageIds.some(id=>typeof id!=='string'||!id.trim()))throw new Error('Legfeljebb 500 megjelenített üzenetet jelölhetsz olvasottnak.');
@@ -861,7 +874,7 @@ function landingFromApi(value) {
   return {
     regions:regions.map(region=>({...region})),region:clone(region),scope:region?'region':'national',
     searches:rows(value?.searches).slice(0,16).map((item,index)=>({key:String(item.key??`search-${index+1}`),sourceKey:originFromListing('search',item.sourceKey)?.key??null,href:publicListingHref('search',item.sourceKey),title:publicTitle(item.title,'Ingatlant keresnek'),type:publicType(item.type),locations:(Array.isArray(item.locations)?item.locations:[]).filter(location=>typeof location==='string').slice(0,MAX_SEARCH_LOCATIONS),minPrice:millions(nullableNumber(item.minPrice)),maxPrice:millions(nullableNumber(item.publicMaxPrice??item.maxPrice)),minArea:nullableNumber(item.minArea),maxArea:nullableNumber(item.maxArea),minRooms:nullableNumber(item.minRooms),maxRooms:nullableNumber(item.maxRooms),ownerAccountType:normalizeAccountType(item.ownerAccountType),ownerFirstName:publicUserFirstName({firstName:item.ownerFirstName}),prefill:sanitizeTeaserPrefill('search',item.prefill,{pricesInHuf:true})})),
-    properties:rows(value?.properties).slice(0,8).map((item,index)=>({key:String(item.key??`property-${index+1}`),sourceKey:originFromListing('property',item.sourceKey)?.key??null,href:publicListingHref('property',item.sourceKey),image:publicImage(item.image),title:publicTitle(item.title,'Eladó ingatlan'),type:publicType(item.type),location:String(item.location||''),price:millions(nullableNumber(item.price)),area:nullableNumber(item.area),wholeRooms:nullableNumber(item.wholeRooms),halfRooms:nullableNumber(item.halfRooms),rooms:nullableNumber(item.rooms),lotArea:nullableNumber(item.lotArea),ownerAccountType:normalizeAccountType(item.ownerAccountType),ownerFirstName:publicUserFirstName({firstName:item.ownerFirstName}),prefill:sanitizeTeaserPrefill('property',item.prefill,{pricesInHuf:true})}))
+    properties:rows(value?.properties).slice(0,16).map((item,index)=>({key:String(item.key??`property-${index+1}`),sourceKey:originFromListing('property',item.sourceKey)?.key??null,href:publicListingHref('property',item.sourceKey),image:publicImage(item.image),title:publicTitle(item.title,'Eladó ingatlan'),type:publicType(item.type),location:String(item.location||''),price:millions(nullableNumber(item.price)),area:nullableNumber(item.area),wholeRooms:nullableNumber(item.wholeRooms),halfRooms:nullableNumber(item.halfRooms),rooms:nullableNumber(item.rooms),lotArea:nullableNumber(item.lotArea),ownerAccountType:normalizeAccountType(item.ownerAccountType),ownerFirstName:publicUserFirstName({firstName:item.ownerFirstName}),prefill:sanitizeTeaserPrefill('property',item.prefill,{pricesInHuf:true})}))
   };
 }
 export async function fetchLanding({region,signal}={}) {

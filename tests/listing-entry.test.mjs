@@ -36,10 +36,15 @@ test('connected entry offers only viewing, and the full picker search threshold 
  for(const total of [1,2,10,11]){
   const summary={active:row('active',70,{isActive:true}),alternatives:[row('better',90)],total};
   const initial=listingEntryMarkup({sourceKind:'property',signedIn:true,summary});
-  assert.equal(initial.includes('listing-entry-more-card'),total>1);
-  if(total>1){assert.match(initial,/data-action="listing-entry-more"[^>]*>Továbbiak/);assert.ok(initial.indexOf('listing-entry-more-card')<initial.indexOf('class="listing-entry-actions"'),'More belongs to the profile-card row, before the separate new-profile action');}
+  assert.equal(initial.includes('listing-entry-more-card'),total>2,'More is unnecessary when every relevant profile is already visible');
+  if(total>2){assert.match(initial,/data-action="listing-entry-more"[^>]*>Továbbiak/);assert.ok(initial.indexOf('listing-entry-more-card')<initial.indexOf('class="listing-entry-actions"'),'More belongs to the profile-card row, before the separate new-profile action');}
   const all=listingEntryMarkup({sourceKind:'property',signedIn:true,summary,all:true,items:[row('better')],query:'szűkített'});assert.equal(all.includes('id="listing-entry-query"'),total>10);
  }
+});
+test('entry More follows actual hidden profiles or an explicit server continuation',()=>{
+ const active=row('active',70,{isActive:true}),other=row('other',90);
+ for(const summary of [{active,total:1},{active,alternatives:[other],total:2},{active,alternatives:[other,row('third',95)],total:3}])assert.doesNotMatch(listingEntryMarkup({sourceKind:'property',signedIn:true,summary}),/listing-entry-more-card/);
+ for(const summary of [{active,total:2},{active,alternatives:[other],total:3},{active,alternatives:[other],total:2,hasMore:true},{active,alternatives:[active],total:2}])assert.match(listingEntryMarkup({sourceKind:'property',signedIn:true,summary}),/listing-entry-more-card/);
 });
 test('entry score explanations reuse the same perspective-sensitive fulfilled and unfulfilled criteria',()=>{
  const details=[{key:'area',label:'Alapterület',expected:'Legalább 60 m²',actual:'50 m²',matches:false},{key:'rooms',label:'Szobaszám',expected:'2 szoba',actual:'2 szoba',matches:true}];

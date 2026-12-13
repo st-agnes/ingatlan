@@ -1,4 +1,5 @@
 using System.Data;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 
 namespace Otthonra.Api;
@@ -57,6 +58,30 @@ public static class ReportReasons
 
 public static class IncomingLikes
 {
+    public static bool IsExpired(Decision decision, DateTime now) => LikeRefundPolicy.Deadline(decision) <= now;
+    public static int DisplayRank(Decision decision, DateTime snapshot) => IsExpired(decision, snapshot) ? 2
+        : decision.RecipientSeenAt is { } seen && seen < snapshot ? 1 : 0;
+    public static IQueryable<IncomingLikeRow> ValidUnseen(IQueryable<IncomingLikeRow> query, DateTime now)
+    {
+        var cutoff = now.AddDays(-LikeRefundPolicy.ResponseDays);
+        return query.Where(row => row.Decision.RecipientSeenAt == null && row.Decision.CreatedAt > cutoff);
+    }
+    public static IOrderedQueryable<IncomingLikeRow> Ordered(IQueryable<IncomingLikeRow> query, DateTime snapshot)
+    {
+        var cutoff = snapshot.AddDays(-LikeRefundPolicy.ResponseDays);
+        return query.OrderBy(row => row.Decision.CreatedAt <= cutoff ? 2 : row.Decision.RecipientSeenAt != null && row.Decision.RecipientSeenAt < snapshot ? 1 : 0)
+            .ThenByDescending(row => row.Decision.CreatedAt).ThenByDescending(row => row.Decision.Id);
+    }
+    public static IQueryable<IncomingLikeRow> After(IQueryable<IncomingLikeRow> query, ListingPageCursor cursor)
+    {
+        var cutoff = cursor.Snapshot.AddDays(-LikeRefundPolicy.ResponseDays);
+        var lastId = cursor.Last.ToString("D");
+        return query.Where(row =>
+            (row.Decision.CreatedAt <= cutoff ? 2 : row.Decision.RecipientSeenAt != null && row.Decision.RecipientSeenAt < cursor.Snapshot ? 1 : 0) > cursor.Rank
+            || (row.Decision.CreatedAt <= cutoff ? 2 : row.Decision.RecipientSeenAt != null && row.Decision.RecipientSeenAt < cursor.Snapshot ? 1 : 0) == cursor.Rank
+                && (row.Decision.CreatedAt < cursor.Created || row.Decision.CreatedAt == cursor.Created
+                    && string.Compare(row.Decision.Id.ToString(), lastId) < 0));
+    }
     // Both the navigation badge and the paged list use this same pending-only
     // query. CountAsync keeps it in SQL without loading cards or geography.
     public static IQueryable<IncomingLikeRow> Awaiting(AppDb db, User user)
@@ -71,6 +96,10 @@ public static class IncomingLikes
     // All profile badges share every pending/actor/account guard with the
     // active-profile list; only the selected-profile constraint is omitted.
     public static IQueryable<IncomingLikeRow> AwaitingProfiles(AppDb db, Guid ownerId, string? kind)
+        => AwaitingAll(db, kind).Where(row => kind == "property" && row.Property.OwnerId == ownerId
+            || kind == "search" && row.Search.OwnerId == ownerId);
+
+    public static IQueryable<IncomingLikeRow> AwaitingAll(AppDb db, string? kind)
     {
         var opposite = kind == "property" ? "search" : "property";
         var connections = PublicListingConnections.Pairs(db.Matches.AsNoTracking(),
@@ -81,13 +110,11 @@ public static class IncomingLikes
             join propertyOwner in db.Users.AsNoTracking() on property.OwnerId equals propertyOwner.Id
             join searchOwner in db.Users.AsNoTracking() on search.OwnerId equals searchOwner.Id
             where decision.Liked && decision.ActorKind == opposite
-                && (kind == "property" && property.OwnerId == ownerId
-                    || kind == "search" && search.OwnerId == ownerId)
                 && decision.ActorUserId == (opposite == "property" ? property.OwnerId : search.OwnerId)
                 && property.OwnerId != search.OwnerId && !property.Archived && !search.Archived
                 && !(propertyOwner.AccountType == AccountTypes.Agent && searchOwner.AccountType == AccountTypes.Agent)
                 && !db.Decisions.Any(own => own.PropertyId == property.Id && own.SearchRequestId == search.Id
-                    && own.ActorKind == kind && own.ActorUserId == ownerId)
+                    && own.ActorKind == kind && own.ActorUserId == (kind == "property" ? property.OwnerId : search.OwnerId))
                 && !connections.Any(connected =>
                     connected.Match.PropertyId == property.Id && connected.Search.OwnerId == search.OwnerId
                     || connected.Match.SearchRequestId == search.Id && connected.Property.OwnerId == property.OwnerId)
@@ -105,6 +132,35 @@ public static class IncomingLikes
             throw new ApiException(400, "Érvénytelen lapozási beállítás.");
         return (start, count);
     }
+}
+
+/// <summary>Opaque, owner/profile-scoped keyset state. It contains no contact or listing payload.</summary>
+public sealed record ListingPageCursor(int Version, string List, Guid Owner, string Kind, Guid Profile,
+    DateTime Snapshot, DateTime Created, Guid Last, int Rank = 0)
+{
+    public static ListingPageCursor Read(string? value, string list, Guid owner, string kind, Guid profile, DateTime now)
+    {
+        now = NotificationVisits.Normalize(now);
+        if (value is null) return new(1, list, owner, kind, profile, now, now, Guid.Empty);
+        if (value.Length is < 1 or > 768) throw Invalid();
+        ListingPageCursor? cursor;
+        try
+        {
+            var encoded = value.Replace('-', '+').Replace('_', '/');
+            encoded = encoded.PadRight((encoded.Length + 3) / 4 * 4, '=');
+            cursor = JsonSerializer.Deserialize<ListingPageCursor>(Convert.FromBase64String(encoded), new JsonSerializerOptions { MaxDepth = 4 });
+        }
+        catch (Exception error) when (error is JsonException or FormatException or ArgumentException) { throw Invalid(); }
+        if (cursor is null || cursor.Version != 1 || cursor.List != list || cursor.Owner != owner || cursor.Kind != kind || cursor.Profile != profile)
+            throw new ApiException(409, "A lista aktív profilja időközben megváltozott. Nyisd meg újra a listát.");
+        if (cursor.Snapshot.Kind != DateTimeKind.Utc || cursor.Created.Kind != DateTimeKind.Utc || cursor.Snapshot > now
+            || cursor.Snapshot < now.AddDays(-1) || cursor.Created > cursor.Snapshot || cursor.Created < DateTime.UnixEpoch
+            || cursor.Last == Guid.Empty || cursor.Rank is < 0 or > 2) throw Invalid();
+        return cursor;
+    }
+    public string Encode(DateTime created, Guid last, int rank = 0) => Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(
+        this with { Created = NotificationVisits.Normalize(created), Last = last, Rank = rank })).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+    private static ApiException Invalid() => new(400, "Érvénytelen vagy lejárt lapozási azonosító. Nyisd meg újra a listát.");
 }
 
 public sealed class IncomingLikeRow

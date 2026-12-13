@@ -247,6 +247,21 @@ assert.ok(laterMatch);
 await seen(owner, [firstMatch, secondMatch]);
 assert.equal((await match(owner, laterMatch)).seenAt, null, 'A later match is never acknowledged by an older displayed snapshot');
 activity(await me(owner), 'search', inactiveSearch.id, {pendingIncomingLikeCount: 0,unseenIncomingLikeCount:0,totalMatchCount:3,conversationCount:2, unseenMatchCount: 1, unreadMessageCount: 1});
+// Match-list pages never load historical message bodies, and explicit seen
+// receipts do not move their creation-time cursor ordering.
+const firstPage=await api('/matches?paged=true&activeOnly=true&messageMode=none&limit=1',{owner});
+assert.deepEqual(firstPage.active,{kind:'search',id:inactiveSearch.id});assert.equal(firstPage.total,3);
+assert.equal(firstPage.items.length,1);assert.equal(firstPage.hasMore,true);assert.ok(firstPage.nextCursor);
+assert.equal(firstPage.items[0].messagesIncluded,false);assert.deepEqual(firstPage.items[0].messages,[]);
+await seen(owner,firstPage.items.map(item=>item.id));
+const pageItems=[...firstPage.items];let matchPage=firstPage;
+while(matchPage.hasMore){matchPage=await api('/matches?paged=true&limit=1&cursor='+encodeURIComponent(matchPage.nextCursor),{owner});assert.equal(matchPage.total,3);assert.equal(matchPage.snapshotAt,firstPage.snapshotAt);pageItems.push(...matchPage.items);}
+assert.equal(new Set(pageItems.map(item=>item.id)).size,3);
+assert.deepEqual(pageItems.map(item=>item.id).sort(),[firstMatch,secondMatch,laterMatch].sort());
+await api('/matches?paged=true&messageMode=full',{owner,status:400});
+await activate(owner,'search',zeroSearch.id);
+await api('/matches?paged=true&cursor='+encodeURIComponent(firstPage.nextCursor),{owner,status:409});
+await activate(owner,'search',inactiveSearch.id);
 await archive(owner, 'search', inactiveSearch.id);
 noActivity(await me(owner), inactiveSearch.id);
 await activate(owner, 'property', ownedProperty.id);

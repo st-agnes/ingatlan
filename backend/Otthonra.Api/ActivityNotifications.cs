@@ -27,6 +27,13 @@ public static class ActivityNotifications
         Pair("match_created", match.Id, search.OwnerId, "search", property, search,
             $"Új párosításod született: „{Title(search.Title, "keresésed")}”.", match.CreatedAt, match.Id)
     ];
+    public static UserNotification IncomingExpiring(Decision decision, Property property, SearchRequest search, DateTime at)
+    {
+        var ownKind = decision.ActorKind == "property" ? "search" : "property";
+        var title = ownKind == "property" ? Title(property.Title, "ingatlanod") : Title(search.Title, "keresésed");
+        return Pair("incoming_expiring", decision.Id, ownKind == "property" ? property.OwnerId : search.OwnerId,
+            ownKind, property, search, $"A(z) „{title}” profilodra érkezett kapcsolatfelvételi kérelem 24 órán belül lejár.", at);
+    }
     public static UserNotification MessageReceived(Message message, Match match, Property property, SearchRequest search)
     {
         var ownKind = message.SenderId == property.OwnerId ? "search" : "property";
@@ -57,7 +64,7 @@ public static class ActivityNotifications
     public static NotificationTarget? Target(UserNotification item)
     {
         var page = item.Kind switch {
-            "incoming_like" => "incoming", "match_created" or "message_received" => "messages",
+            "incoming_like" or "incoming_expiring" => "incoming", "match_created" or "message_received" => "messages",
             "feedback_received" or "feedback_completed" or "feedback_expired" => "insights",
             "credit_added" or "like_refund" or "feedback_refund" => "credits", _ => null
         };

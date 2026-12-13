@@ -147,7 +147,7 @@ public sealed class PublicLandingSnapshot
                 Key = "search-" + (index + 1), Locations = candidate.Value.Locations.ToArray(),
                 Prefill = LandingPrefill.Clone(candidate.Value.Prefill)
             }).ToArray();
-            var properties = content.Properties.Select(8).Select((candidate, index) => candidate.Value with {
+            var properties = content.Properties.Select(16).Select((candidate, index) => candidate.Value with {
                 Key = "property-" + (index + 1), Prefill = LandingPrefill.Clone(candidate.Value.Prefill)
             }).ToArray();
             return new(RegionCatalog.All, region, region is null ? "national" : "region", searches, properties);

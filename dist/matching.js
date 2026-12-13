@@ -93,7 +93,7 @@ export function evaluateMatch(property,input,{includeReasons=true,perspective='b
   const knownDistance=typeof locationDistanceKm==='number'&&Number.isFinite(locationDistanceKm)&&locationDistanceKm>=0;
   if(!p||p.archived||s.archived||p.ownerId===s.ownerId||!place||(!exactLocation&&(!q.hasNonStreetLocations||!knownDistance))
       ||q.type&&norm(p.type)!==q.type||!Number.isFinite(Number(p.price))||!Number.isFinite(Number(p.area))||!Number.isFinite(roomTotal(p)))
-    return {eligible:false,isExact:false,score:0,reasons:[],matchDetails:[]};
+    return {eligible:false,isExact:false,score:0,reasons:[],matchDetails:p&&includeReasons?explainMatch(p,q,place,exactLocation,locationDistanceKm):[]};
   let distanceSquared=0;const differences=[];
   function add(key,active,penalty,label){if(!active)return;const amount=Math.max(0,penalty);distanceSquared+=MATCH_WEIGHTS[key]*amount*amount;if(amount>0)differences.push(label);}
   if(!exactLocation){
@@ -148,16 +148,19 @@ function explainMatch(p,q,place,exactLocation,locationDistanceKm){
     if(!min&&!max)return;
     const expected=min&&max?`${detailNumber(minimum)}–${detailNumber(maximum)} ${unit}`
       :min?`legalább ${detailNumber(minimum)} ${unit}`:`legfeljebb ${detailNumber(maximum)} ${unit}`;
-    add(key,label,expected,`${detailNumber(actual)} ${unit}`,(!min||actual>=minimum)&&(!max||actual<=maximum));
+    const known=Number.isFinite(actual);
+    add(key,label,expected,known?`${detailNumber(actual)} ${unit}`:'Nincs megadva',known&&(!min||actual>=minimum)&&(!max||actual<=maximum));
   }
   function category(key,label,actual,selected,options){
     if(!selected.size)return;
     const expected=options.filter(value=>selected.has(value));
     add(key,label,expected.length?expected.join(' vagy '):'Ismeretlen feltétel',knownDetail(actual,options),options.includes(actual)&&selected.has(actual));
   }
-  const actualLocation=exactLocation?place.label:`${place.label} (kb. ${detailNumber(Number(locationDistanceKm.toFixed(1)))} km-re a keresett területtől)`;
+  let actualLocation=place?.label||'Nincs megadva';
+  if(!exactLocation&&typeof locationDistanceKm==='number'&&Number.isFinite(locationDistanceKm)&&locationDistanceKm>=0)
+    actualLocation+=` (kb. ${detailNumber(Number(locationDistanceKm.toFixed(1)))} km-re a keresett területtől)`;
   add('location','Helyszín',q.locationLabels.join(' vagy '),actualLocation,exactLocation);
-  if(q.type)add('type','Ingatlantípus',s.type,p.type,true);
+  if(q.type)add('type','Ingatlantípus',s.type,p.type||'Nincs megadva',norm(p.type)===q.type);
   bounds('price','Ár',Number(p.price),s.minPrice,s.maxPrice,'M Ft');
   bounds('rooms','Szobaszám',roomTotal(p),s.minRooms,s.maxRooms,'szoba');
   bounds('area','Alapterület',Number(p.area),s.minArea,s.maxArea,'m²');

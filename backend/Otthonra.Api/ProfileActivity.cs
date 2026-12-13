@@ -49,13 +49,16 @@ public static class ProfileActivity
         .Concat(IncomingLikes.AwaitingProfiles(db, ownerId, "search").GroupBy(row => row.Search.Id)
             .Select(group => new ProfileActivityCount { Kind = "search", Id = group.Key, Count = group.Count() }));
 
-    public static IQueryable<ProfileIncomingCounts> IncomingCounts(AppDb db, Guid ownerId) =>
-        IncomingLikes.AwaitingProfiles(db, ownerId, "property").GroupBy(row => row.Property.Id)
+    public static IQueryable<ProfileIncomingCounts> IncomingCounts(AppDb db, Guid ownerId, DateTime? now = null)
+    {
+        var cutoff = (now ?? DateTime.UtcNow).AddDays(-LikeRefundPolicy.ResponseDays);
+        return IncomingLikes.AwaitingProfiles(db, ownerId, "property").GroupBy(row => row.Property.Id)
             .Select(group => new ProfileIncomingCounts { Kind = "property", Id = group.Key,
-                Pending = group.Count(), Unseen = group.Count(row => row.Decision.RecipientSeenAt == null) })
+                Pending = group.Count(), Unseen = group.Count(row => row.Decision.RecipientSeenAt == null && row.Decision.CreatedAt > cutoff) })
         .Concat(IncomingLikes.AwaitingProfiles(db, ownerId, "search").GroupBy(row => row.Search.Id)
             .Select(group => new ProfileIncomingCounts { Kind = "search", Id = group.Key,
-                Pending = group.Count(), Unseen = group.Count(row => row.Decision.RecipientSeenAt == null) }));
+                Pending = group.Count(), Unseen = group.Count(row => row.Decision.RecipientSeenAt == null && row.Decision.CreatedAt > cutoff) }));
+    }
 
     public static IQueryable<ProfileMatchCounts> MatchCounts(AppDb db, Guid ownerId)
     {

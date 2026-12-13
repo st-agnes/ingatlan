@@ -39,7 +39,7 @@ async function configure(page,accountType='private',partialIncoming=false){
   const fixture=JSON.parse(serialized);fixture.users.find(user=>user.id==='me').accountType=accountType;fixture.users.find(user=>user.id==='u1').accountType='private';fixture.users.find(user=>user.id==='u2').accountType='agent';fixture.credits=24;fixture.reports=[];fixture.matches=[];fixture.properties.find(item=>item.id==='p2').area=50;
   const secondary=fixture.searches.find(search=>search.id==='own-s2');Object.assign(secondary,{title:'Másik saját keresés',locationIds:['district:Budapest:13'],city:'Budapest',districts:['XIII.']});
   if(partialIncoming){fixture.properties.find(item=>item.id==='p2').price=95;fixture.searches.find(item=>item.id==='s2').maxPrice=60;fixture.searches.find(item=>item.id==='s1').title='Közös családi otthonunkat keressük világos szobákkal és jó közlekedéssel';}
-  const decision=(id,actorKind,actorId,propertyId,searchId,owner)=>({id,actorKind,actorId,actorUserId:owner,propertyId,searchId,liked:true,createdAt:'2026-11-07T08:00:00.000Z'});
+  const decision=(id,actorKind,actorId,propertyId,searchId,owner)=>({id,actorKind,actorId,actorUserId:owner,propertyId,searchId,liked:true,createdAt:new Date(Date.now()-86400000).toISOString()});
   fixture.decisions=[decision('incoming-p1','property','p1','p1','own-s1','u1'),decision('incoming-p2','property','p2','p2','own-s1','u2'),decision('incoming-p4-other','property','p4','p4','own-s2','u4'),decision('incoming-s1','search','s1','own-p1','s1','u1'),decision('incoming-s2','search','s2','own-p1','s2','u2')];
   localStorage.setItem(STORAGE_KEY,JSON.stringify(fixture));
  },{accountType,partialIncoming});
@@ -139,7 +139,7 @@ async function report(page,interact,kind,id,label){await interact(page.locator(`
 async function verifyReports(browser,viewport){
  const context=await createContext(browser,viewport),page=await context.newPage(),errors=[];page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(10000);const interact=locator=>viewport.touch?locator.tap():locator.click();
  try{
-  await configure(page);const privateCandidate=await chooseCandidate(page,interact,'private');assert.equal(await page.locator('#candidate .private-badge').getAttribute('aria-label'),'Magánszemély');
+  await configure(page);for(const caption of ['.decision-pass-caption>span','.decision-like-caption>span']){const style=await page.locator('.discovery-decision-dock '+caption).evaluate(element=>({size:parseFloat(getComputedStyle(element).fontSize),weight:Number(getComputedStyle(element).fontWeight)}));assert.ok(style.size>=11&&style.weight>=650,'Both decision captions are readable and bold');}const privateCandidate=await chooseCandidate(page,interact,'private');assert.equal(await page.locator('#candidate .private-badge').getAttribute('aria-label'),'Magánszemély');
   const reportButton=page.locator(`[data-action="report-account"][data-kind="property"][data-id="${privateCandidate.id}"]`).first();assert.equal(await reportButton.innerText(),'Hirdetés jelentése');
   await interact(reportButton);await page.getByRole('heading',{name:'Milyen szabálytalanságot tapasztaltál?',exact:true}).waitFor();
   const options=await page.locator('#f-reportReason label').evaluateAll(items=>items.map(item=>item.textContent.trim()));assert.deepEqual(options,['A hirdető ingatlanközvetítő','Hamis, megtévesztő tartalom','A hirdetés már nem aktuális','Duplikált hirdetés','Egyéb szabálytalanság']);

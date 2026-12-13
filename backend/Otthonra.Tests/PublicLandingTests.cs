@@ -63,7 +63,7 @@ public class PublicLandingTests
         Assert.Equal("national", national.Scope);
         Assert.Null(national.Region);
         Assert.Equal(16, national.Searches.Length);
-        Assert.Equal(8, national.Properties.Length);
+        Assert.Equal(16, national.Properties.Length);
         var regional = snapshot.Response(RegionCatalog.Get("HU321"));
         Assert.Equal("region", regional.Scope);
         Assert.Equal("HU321", regional.Region!.Id);
@@ -390,7 +390,7 @@ public class PublicLandingTests
         for (var refresh = 0; refresh < 20; refresh++)
         {
             var response = snapshot.Response(RegionCatalog.Get("HU110"));
-            Assert.Equal(16, response.Searches.Length); Assert.Equal(8, response.Properties.Length);
+            Assert.Equal(16, response.Searches.Length); Assert.Equal(16, response.Properties.Length);
             Assert.Equal(new[] { "Ház", "Iroda", "Lakás", "Nyaraló" }, response.Searches.Select(item => item.Type).Distinct().Order(StringComparer.Ordinal).ToArray());
             Assert.Equal(4, response.Properties.Select(item => item.Type).Distinct().Count());
             Assert.Equal(4, response.Searches.Select(item => item.MaxPrice).Distinct().Count());
@@ -428,14 +428,15 @@ public class PublicLandingTests
                 .Select(item => PublicLanding.SearchTeaser(item, owners[item.OwnerId])!.Value)
                 .Where(item => item.Regions.Contains(region.Id)).ToArray();
             var allowedSearches = regionalSearches.Select(item => VisibleSearch(item.Teaser)).ToHashSet();
-            var allowedProperties = HostedFixtures.Value.Properties
+            var regionalProperties = HostedFixtures.Value.Properties
                 .Select(item => PublicLanding.PropertyTeaser(item, owners[item.OwnerId])!.Value)
-                .Where(item => item.Regions.Contains(region.Id)).Select(item => VisibleProperty(item.Teaser)).ToHashSet();
+                .Where(item => item.Regions.Contains(region.Id)).ToArray();
+            var allowedProperties = regionalProperties.Select(item => VisibleProperty(item.Teaser)).ToHashSet();
             for (var refresh = 0; refresh < 8; refresh++)
             {
                 var response = snapshot.Response(region);
                 Assert.Equal(region.Id, response.Region!.Id);
-                Assert.Equal(Math.Min(16, regionalSearches.Length), response.Searches.Length); Assert.Equal(8, response.Properties.Length);
+                Assert.Equal(Math.Min(16, regionalSearches.Length), response.Searches.Length); Assert.Equal(Math.Min(16, regionalProperties.Length), response.Properties.Length);
                 // The feedback trial adds a holiday home to the real catalog.
                 // Both principal housing types must remain visible even when
                 // a county also contains additional valid property types.
@@ -513,9 +514,9 @@ public class PublicLandingTests
             var properties = string.Join("|", response.Properties.Select(item => item.Price).Order());
             Assert.NotEqual(previousSearches, searches); Assert.NotEqual(previousProperties, properties);
             Assert.Equal(16, response.Searches.Select(item => item.MaxPrice).Distinct().Count());
-            Assert.Equal(8, response.Properties.Select(item => item.Price).Distinct().Count());
+            Assert.Equal(16, response.Properties.Select(item => item.Price).Distinct().Count());
             Assert.Equal(Enumerable.Range(1, 16).Select(index => "search-" + index), response.Searches.Select(item => item.Key));
-            Assert.Equal(Enumerable.Range(1, 8).Select(index => "property-" + index), response.Properties.Select(item => item.Key));
+            Assert.Equal(Enumerable.Range(1, 16).Select(index => "property-" + index), response.Properties.Select(item => item.Key));
             previousSearches = searches; previousProperties = properties;
         }
     }
@@ -537,11 +538,11 @@ public class PublicLandingTests
         Assert.Equal(32, responses.Count);
         foreach (var response in responses)
         {
-            Assert.Equal(16, response.Searches.Length); Assert.Equal(8, response.Properties.Length);
+            Assert.Equal(16, response.Searches.Length); Assert.Equal(16, response.Properties.Length);
             Assert.All(response.Searches, item => Assert.Equal("Debrecen", Assert.Single(item.Locations)));
             Assert.All(response.Properties, item => Assert.Equal("Debrecen", item.Location));
             Assert.Equal(16, response.Searches.Select(item => item.MaxPrice).Distinct().Count());
-            Assert.Equal(8, response.Properties.Select(item => item.Price).Distinct().Count());
+            Assert.Equal(16, response.Properties.Select(item => item.Price).Distinct().Count());
         }
     }
 

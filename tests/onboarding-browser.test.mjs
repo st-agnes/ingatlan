@@ -254,8 +254,9 @@ async function verifyDraftOrigins(browser,viewport){
   const original=await draft(page);assert.equal(original.origin.key,propertySource);
   await showLanding(page);await page.locator('#landing-recent-search').waitFor();assert.match(await page.locator('#landing-recent-search').innerText(),/Legutóbbi keresésed/);
   assert.match(await page.locator('#landing-recent-search').innerText(),/Saját megőrzött keresésem/);
-  const recentGeometry=await page.evaluate(()=>({form:document.getElementById('landing-search-form').getBoundingClientRect().bottom,recent:document.getElementById('landing-recent-search').getBoundingClientRect().top}));
+  const recentGeometry=await page.evaluate(()=>{const form=document.getElementById('landing-search-form').getBoundingClientRect(),recent=document.getElementById('landing-recent-search').getBoundingClientRect();return {form:form.bottom,recent:recent.top,centerOffset:Math.abs(form.left+form.width/2-recent.left-recent.width/2)};});
   assert.ok(recentGeometry.recent>=recentGeometry.form-1,'The recent search is directly below the landing search');
+  assert.ok(recentGeometry.centerOffset<=2,'The recent draft stays centered beneath the search at every viewport');
   await interact(viewport,page.locator('#landing-recent-search-resume'));await progress(page,3);assert.equal((await draft(page)).id,original.id);assert.equal(await page.locator('#f-maxPrice').inputValue(),'97');
   await showLanding(page);
   // A different entity occupies the old first slot; the original moves and changes price.

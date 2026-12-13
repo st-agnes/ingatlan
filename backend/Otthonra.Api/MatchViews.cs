@@ -29,6 +29,12 @@ public static class IncomingLikeViews
 public static class MatchViews
 {
     public const int MaximumSeenIds = 500;
+    public static IQueryable<Match> After(IQueryable<Match> query, ListingPageCursor cursor)
+    {
+        var lastId = cursor.Last.ToString("D");
+        return query.Where(row => row.CreatedAt < cursor.Created || row.CreatedAt == cursor.Created
+            && string.Compare(row.Id.ToString(), lastId) < 0);
+    }
 
     public static Guid[] DisplayedIds(Guid[]? matchIds)
     {

@@ -172,12 +172,19 @@ public static class MatchingRanking
     public static MatchEvaluation Evaluate(Property property, CompiledSearch search, bool includeReasons = true,
         double? locationDistanceKm = null)
     {
-        if (!BaseEligible(property, search)) return new(false, false, 0, []);
-        var exactLocation = ExactLocation(property, search);
+        var baseEligible = BaseEligible(property, search);
+        if (!baseEligible && !includeReasons) return new(false, false, 0, []);
+        var knownLocation = baseEligible || string.IsNullOrWhiteSpace(property.LocationId) || LocationCatalog.Get(property.LocationId) is not null;
+        var exactLocation = knownLocation && ExactLocation(property, search);
+        MatchEvaluation Excluded() => new(false, false, 0, [])
+        {
+            MatchDetails = includeReasons ? Explain(property, search, exactLocation, locationDistanceKm) : []
+        };
+        if (!baseEligible) return Excluded();
         // Street identity is deliberately not expanded to its town or inferred
         // from another street's coordinates. A supplied distance is server-owned.
         if (!exactLocation && (!search.HasNonStreetLocations || locationDistanceKm is not { } km || !double.IsFinite(km) || km < 0))
-            return new(false, false, 0, []);
+            return Excluded();
         var s = search.Source;
         double distanceSquared = 0d;
         var different = !exactLocation;
@@ -277,12 +284,14 @@ public static class MatchingRanking
             Add(key, label, expected.Length > 0 ? string.Join(" vagy ", expected) : "Ismeretlen feltétel",
                 Known(actual, options), options.Contains(actual) && selected.Contains(actual));
         }
-        var location = LocationCatalog.ForProperty(p)!;
-        var actualLocation = location.Label;
-        if (!exactLocation && locationDistanceKm is { } distance)
+        var location = !string.IsNullOrWhiteSpace(p.LocationId) && LocationCatalog.Get(p.LocationId) is null
+            ? null : LocationCatalog.ForProperty(p);
+        var actualLocation = location?.Label ?? "Nincs megadva";
+        if (!exactLocation && locationDistanceKm is { } distance && double.IsFinite(distance) && distance >= 0)
             actualLocation += " (kb. " + distance.ToString("0.#", Hungarian) + " km-re a keresett területtől)";
         Add("location", "Helyszín", string.Join(" vagy ", LocationCatalog.ForSearch(s).Select(value => value.Label)), actualLocation, exactLocation);
-        if (q.NormalizedType.Length > 0) Add("type", "Ingatlantípus", s.Type, p.Type, true);
+        if (q.NormalizedType.Length > 0) Add("type", "Ingatlantípus", s.Type, p.Type,
+            Rules.Normalize(p.Type) == q.NormalizedType);
         Bounds("price", "Ár", p.Price / 1_000_000m, s.MinPrice / 1_000_000m, s.MaxPrice / 1_000_000m, "M Ft");
         Bounds("rooms", "Szobaszám", p.Rooms, s.MinRooms, s.MaxRooms, "szoba");
         Bounds("area", "Alapterület", p.Area, s.MinArea, s.MaxArea, "m²");

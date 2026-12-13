@@ -47,6 +47,52 @@ public class MatchingRankingTests
     }
 
     [Fact]
+    public void ZeroScoresAndHardExclusionsExplainKnownCriteriaWithoutChangingEligibility()
+    {
+        var q = Wanted(); q.MaxPrice = 1_000_000m; q.MinArea = 50; q.MinRooms = 4;
+        var p = Home(); p.Price = 10_000_000_000m;
+        var zero = Match(p, q);
+        Assert.True(zero.Eligible); Assert.False(zero.IsExact); Assert.Equal(0, zero.Score);
+        Assert.False(zero.MatchDetails.Single(value => value.Key == "price").Matches);
+        Assert.False(zero.MatchDetails.Single(value => value.Key == "rooms").Matches);
+        Assert.True(zero.MatchDetails.Single(value => value.Key == "area").Matches);
+        p.Type = "Ház";
+        var wrongType = Match(p, q);
+        Assert.False(wrongType.Eligible); Assert.False(wrongType.IsExact); Assert.Equal(0, wrongType.Score);
+        Assert.Equal(new MatchCriterion("type", "Ingatlantípus", "Lakás", "Ház", false), wrongType.MatchDetails.Single(value => value.Key == "type"));
+        Assert.True(wrongType.MatchDetails.Single(value => value.Key == "area").Matches);
+        p.Type = "Lakás"; p.LocationId = "city:Szeged"; p.City = "Szeged";
+        foreach (var distance in new double?[] { null, -1, double.NaN, double.PositiveInfinity })
+        {
+            var result = MatchingRanking.Evaluate(p, MatchingRanking.Prepare(q), locationDistanceKm: distance);
+            Assert.False(result.Eligible); Assert.Equal(0, result.Score);
+            Assert.Equal(new MatchCriterion("location", "Helyszín", "Debrecen", "Szeged", false), result.MatchDetails.Single(value => value.Key == "location"));
+            var lean = MatchingRanking.Evaluate(p, MatchingRanking.Prepare(q), includeReasons: false, locationDistanceKm: distance);
+            Assert.Empty(lean.MatchDetails); Assert.Empty(lean.Reasons);
+        }
+        p.LocationId = "city:missing";
+        Assert.Equal("Nincs megadva", Match(p, q).MatchDetails.Single(value => value.Key == "location").Actual);
+    }
+
+    [Fact]
+    public void StreetOnlyExclusionExplainsPublicBudgetWithoutRevealingTheHiddenAddress()
+    {
+        var street = StreetCatalog.All.First(value => value.City == "Debrecen");
+        var p = Home(); p.HideStreet = true; p.StreetId = street.Id; p.Street = "PRIVATE-STREET"; p.HouseNumber = "PRIVATE-HOUSE";
+        p.Latitude = 47.123456; p.Longitude = 21.654321;
+        var q = Wanted(); q.LocationIdsJson = JsonSerializer.Serialize(new[] { street.Id });
+        q.MaxPrice = 987_654_321m; q.PublicMaxPrice = 70_000_000m; q.MinArea = 50;
+        var prepared = MatchingRanking.Prepare(q, sellerPerspective: true);
+        var result = MatchingRanking.Evaluate(p, prepared, locationDistanceKm: 1);
+        Assert.False(result.Eligible); Assert.Equal(0, result.Score);
+        Assert.Equal("legfeljebb 70 M Ft", result.MatchDetails.Single(value => value.Key == "price").Expected);
+        Assert.True(result.MatchDetails.Single(value => value.Key == "area").Matches);
+        var json = JsonSerializer.Serialize(result.MatchDetails);
+        foreach (var secret in new[] { "PRIVATE-STREET", "PRIVATE-HOUSE", "987654321", "987,654321", "47.123456", "21.654321" }) Assert.DoesNotContain(secret, json);
+        Assert.Empty(MatchingRanking.Evaluate(p, prepared, includeReasons: false).MatchDetails);
+    }
+
+    [Fact]
     public void CanonicalAreasAndBudapestDistrictsKeepTheirLocationMeaning()
     {
         var p = Home(); var q = Wanted(); q.LocationIdsJson = "[\"area:Debrecen\"]";
@@ -288,7 +334,9 @@ public class MatchingRankingTests
         Assert.False(details["heatingType"].Matches);
         q = WantedHouse(); q.FloorsJson = "[11]"; q.Elevator = q.Balcony = true; p.Type = "Ház";
         Assert.Equal(new[] { "location", "type" }, Match(p, q).MatchDetails.Select(value => value.Key));
-        Assert.Empty(Match(p, Wanted()).MatchDetails);
+        var wrongType = Match(p, Wanted());
+        Assert.False(wrongType.Eligible);
+        Assert.False(wrongType.MatchDetails.Single(value => value.Key == "type").Matches);
     }
 
     [Fact]

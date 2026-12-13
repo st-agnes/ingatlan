@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {MATCH_WEIGHTS,prepareSearch,evaluateMatch,valueForMoney,searchSpecificity} from '../dist/matching.js';
-import {locations,MAX_SEARCH_LOCATIONS} from '../dist/locations.js';
+import {locations,registerLocations,MAX_SEARCH_LOCATIONS} from '../dist/locations.js';
 
 const home=(extra={})=>({ownerId:'seller',locationId:'city:Debrecen',city:'Debrecen',type:'Lakás',price:80,area:60,rooms:3,...extra});
 const wanted=(extra={})=>({ownerId:'buyer',locationIds:['city:Debrecen'],city:'Debrecen',type:'Lakás',...extra});
@@ -21,6 +21,46 @@ test('location, type, self ownership and archive state remain hard exclusions',(
     assert.equal(evaluateMatch(p,wanted()).eligible,false);
   assert.equal(evaluateMatch(home(),wanted({type:'Bármilyen'})).eligible,false);
   assert.equal(evaluateMatch(home(),wanted({archived:true})).eligible,false);
+});
+
+test('zero scores and hard exclusions retain known missed and fulfilled criteria without becoming recommendations',()=>{
+ const search=wanted({maxPrice:1,minArea:50,minRooms:4});
+ const zero=evaluateMatch(home({price:10000}),search);
+ assert.equal(zero.eligible,true);assert.equal(zero.score,0);assert.equal(zero.isExact,false);
+ assert.equal(zero.matchDetails.find(row=>row.key==='price').matches,false);
+ assert.equal(zero.matchDetails.find(row=>row.key==='rooms').matches,false);
+ assert.equal(zero.matchDetails.find(row=>row.key==='area').matches,true);
+ const wrongType=evaluateMatch(home({type:'Ház'}),search);
+ assert.equal(wrongType.eligible,false);assert.equal(wrongType.score,0);assert.equal(wrongType.isExact,false);
+ assert.deepEqual(wrongType.matchDetails.find(row=>row.key==='type'),{key:'type',label:'Ingatlantípus',expected:'Lakás',actual:'Ház',matches:false});
+ assert.equal(wrongType.matchDetails.find(row=>row.key==='area').matches,true);
+ for(const distance of [null,-1,NaN,Infinity]){
+  const elsewhere=evaluateMatch(home({locationId:'city:Szeged',city:'Szeged'}),search,{locationDistanceKm:distance});
+  assert.equal(elsewhere.eligible,false);assert.equal(elsewhere.score,0);
+  assert.deepEqual(elsewhere.matchDetails.find(row=>row.key==='location'),{key:'location',label:'Helyszín',expected:'Debrecen',actual:'Szeged',matches:false});
+  assert.doesNotMatch(JSON.stringify(elsewhere.matchDetails),/NaN|Infinity|km-re/);
+ }
+ const unknown=evaluateMatch(home({locationId:'city:missing',price:NaN}),search);
+ assert.equal(unknown.eligible,false);assert.equal(unknown.matchDetails.find(row=>row.key==='location').actual,'Nincs megadva');
+ assert.equal(unknown.matchDetails.find(row=>row.key==='price').actual,'Nincs megadva');
+ for(const property of [home({price:10000}),home({type:'Ház'}),home({locationId:'city:Szeged'}),home({locationId:'city:missing'})]){
+  const lean=evaluateMatch(property,search,{includeReasons:false});
+  assert.deepEqual(lean.matchDetails,[]);assert.deepEqual(lean.reasons,[]);
+ }
+});
+
+test('street-only excluded explanations use public budget and municipality without exposing a hidden address',()=>{
+ const [street]=registerLocations([{id:'street:abcde0123456789abcde0123',kind:'street',city:'Debrecen',district:null,label:'Debrecen, Keresett utca',streetName:'Keresett utca',postalCodes:['4025']}]);
+ assert.ok(street);
+ const property=home({streetId:street.id,hideStreet:true,street:'PRIVATE-STREET',houseNumber:'PRIVATE-HOUSE',addressDetails:{latitude:47.123456,longitude:21.654321}});
+ const search=wanted({locationIds:[street.id],maxPrice:987.654321,publicMaxPrice:70,minArea:50});
+ const result=evaluateMatch(property,search,{perspective:'seller',locationDistanceKm:1});
+ assert.equal(result.eligible,false);assert.equal(result.score,0,'A supplied distance never broadens a street-only search');
+ assert.equal(result.matchDetails.find(row=>row.key==='price').expected,'legfeljebb 70 M Ft');
+ assert.equal(result.matchDetails.find(row=>row.key==='area').matches,true);
+ const text=JSON.stringify(result.matchDetails);
+ assert.match(text,/Keresett utca/);assert.doesNotMatch(text,/PRIVATE-STREET|PRIVATE-HOUSE|987[.,]654321|47\.123456|21\.654321/);
+ assert.deepEqual(evaluateMatch(property,search,{perspective:'seller',includeReasons:false}).matchDetails,[]);
 });
 
 test('canonical areas, selected alternatives and Budapest districts retain their hard location semantics',()=>{
@@ -171,7 +211,8 @@ test('explanations respect bounds, aliases, 8+ floors, unknown values and applic
   assert.equal(result.matchDetails.find(item=>item.key==='heatingType').matches,false);
   result=evaluateMatch(home({type:'Ház'}),wanted({type:'Ház',floors:[11],balcony:true,elevator:true}));
   assert.deepEqual(result.matchDetails.map(item=>item.key),['location','type']);
-  assert.deepEqual(evaluateMatch(home({type:'Ház'}),wanted()).matchDetails,[]);
+  const wrongType=evaluateMatch(home({type:'Ház'}),wanted());
+  assert.equal(wrongType.eligible,false);assert.equal(wrongType.matchDetails.find(item=>item.key==='type').matches,false);
 });
 
 test('lean ranking omits presentation details while snapshots retain the original location labels',()=>{

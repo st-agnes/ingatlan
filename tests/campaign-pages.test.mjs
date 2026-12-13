@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {access} from 'node:fs/promises';
-import {campaignPage, campaignMetadata, campaignAudience, campaignBenefits} from '../dist/campaign-pages.js';
+import {campaignPage, campaignMetadata, campaignAudience, campaignBenefits, campaignBenefitIcon} from '../dist/campaign-pages.js';
 
 test('each audience has readable public content and a direct no-auth wizard entry', async () => {
   for (const [audience,kind,path] of [['seller','property','/eladoknak/'],['buyer','search','/otthonkeresoknek/']]) {
@@ -32,7 +32,7 @@ test('homepage benefit data shares the updated audience copy without exposing mu
   assert.match(buyer[5].copy,/^Nem csak te találhatod meg a hozzád illő ingatlant/);
   for(const [audience,benefits] of [['seller',seller],['buyer',buyer]]){
     const html=campaignPage(audience);
-    for(const {icon,title,copy} of benefits){assert.ok(icon);assert.ok(html.includes(title));assert.ok(html.includes(copy));}
+    for(const {icon,title,copy} of benefits){assert.ok(icon);assert.ok(html.includes(title));assert.ok(html.includes(copy));assert.ok(html.includes(campaignBenefitIcon(icon)),'The homepage can reuse exactly the campaign benefit illustration');}
   }
   buyer[0].title='Changed by a consumer';buyer.pop();
   assert.equal(campaignBenefits('buyer').length,6);assert.notEqual(campaignBenefits('buyer')[0].title,'Changed by a consumer');
