@@ -30,4 +30,10 @@ public static class ConversationMessages
 
     public static IQueryable<Message> UnreadInMatches(IQueryable<Message> messages, Guid[] matchIds, Guid recipientId) =>
         messages.Where(message => matchIds.Contains(message.MatchId) && message.ReadAt == null && message.SenderId != recipientId);
+
+    // Translates to one partitioned top-one SQL query. Never load all histories
+    // to select a preview, and make timestamp ties deterministic in the database.
+    public static IQueryable<Message> LatestInMatches(IQueryable<Message> messages, Guid[] matchIds) =>
+        messages.Where(message => matchIds.Contains(message.MatchId)).GroupBy(message => message.MatchId)
+            .Select(group => group.OrderByDescending(message => message.CreatedAt).ThenByDescending(message => message.Id).First());
 }

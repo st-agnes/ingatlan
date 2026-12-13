@@ -462,6 +462,37 @@ public static class Dto
         return new { s.Id, s.OwnerId, publicListingKey = s.PublicListingKey ?? PublicLanding.SourceKey("search", s.Id), ownerFirstName = ownerGivenName is null ? PublicProfile.FirstName(ownerName) : PublicProfile.GivenName(ownerGivenName), searchSpecificity = MatchingRanking.Prepare(s, sellerPerspective: !own).Specificity, ownerAccountType = AccountTypes.PublicType(ownerAccountType), s.Title, s.City, Districts = Strings(s.DistrictsJson), locationIds, locations, s.Description, s.Type, s.MinPrice, MaxPrice = SearchBudgets.PublicMaximum(s), s.MinArea, s.MaxArea, s.MinRooms, s.MaxRooms, conditions = Strings(s.ConditionsJson), buildings = Strings(s.BuildingsJson), constructionAges = Strings(s.ConstructionAgesJson), views = Strings(s.ViewsJson), s.CeilingHeight, floors = PropertyAttributes.Floors(s.FloorsJson), heatingTypes = Strings(s.HeatingTypesJson).Select(PropertyAttributes.NormalizeHeating).Distinct().ToArray(), s.Balcony, s.Elevator, s.ExcludeTopFloor, s.ExcludeGroundFloorAndBelow, s.AtticPreference, s.MinEnergyRating, s.AirConditioning, s.PrivateGarden, s.MoveIn, s.Financing, s.Archived, s.CreatedAt };
     }
     public static object Message(Message m) => new { m.Id, m.MatchId, m.SenderId, m.Text, m.CreatedAt, m.ReadAt };
+
+    // Both the full inbox and a decision's bounded match receipt use the same
+    // ownership, contact and private-budget/address projection. An omitted
+    // history is explicit: clients must not erase a loaded chat with this receipt.
+    public static object Match(Match match, Property property, SearchRequest search, Guid viewerId,
+        ListingConnectionContact contact, PublicOwnerSummary propertyOwner, PublicOwnerSummary searchOwner,
+        MatchEvaluation evaluation, int unread, IReadOnlyList<Message>? messages = null,
+        bool includeLastMessage = false, Message? lastMessage = null)
+    {
+        var seller = property.OwnerId == viewerId;
+        if (match.PropertyId != property.Id || match.SearchRequestId != search.Id
+            || !seller && search.OwnerId != viewerId
+            || contact.Id != (seller ? search.OwnerId : property.OwnerId)
+            || messages?.Any(message => message.MatchId != match.Id) == true
+            || includeLastMessage && lastMessage is not null && lastMessage.MatchId != match.Id)
+            throw new ApiException(403, "A párosítás nem érhető el.");
+        var result = new Dictionary<string, object?> {
+            ["id"] = match.Id, ["createdAt"] = match.CreatedAt, ["seenAt"] = seller ? match.SellerSeenAt : match.BuyerSeenAt,
+            ["score"] = evaluation.Eligible ? (int?)evaluation.Score : null,
+            ["isExact"] = evaluation.Eligible && evaluation.IsExact, ["compatible"] = evaluation.Eligible,
+            ["property"] = Property(property, seller, propertyOwner.AccountType, ownerGivenName: propertyOwner.FirstName,
+                includeOwnedLocationDetails: seller),
+            ["searchRequest"] = Search(search, searchOwner.AccountType, ownerGivenName: searchOwner.FirstName, own: !seller),
+            ["contact"] = contact, ["messages"] = messages?.Select(Message).ToArray() ?? [],
+            ["messagesIncluded"] = messages is not null, ["unread"] = Math.Max(0, unread)
+        };
+        // Only a latest-mode read makes a statement about the last message.
+        // Thin write receipts and card-only reads must not clear a cached one.
+        if (includeLastMessage) result["lastMessage"] = lastMessage is null ? null : Message(lastMessage);
+        return result;
+    }
 }
 
 public record RegisterInput(string? Name, string Email, string Password, string? Phone, string? AccountType = null, string? FirstName = null, string? LastName = null);
@@ -469,6 +500,10 @@ public record LoginInput(string Email, string Password);
 public record ProfileInput(string? Name, string Email, string? Phone, string? FirstName = null, string? LastName = null);
 public record ActiveInput(string Kind, Guid Id);
 public record DecisionInput(Guid PropertyId, Guid SearchRequestId, bool Liked, bool AllowApproximate = false, string? ListingKey = null);
+public sealed record DecisionActivityReceipt(string Kind, Guid Id,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PendingIncomingLikeCount = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? UnseenMatchCount = null);
+public sealed record NotificationSummaryReceipt(int UnreadCount, int NewCount, DateTime? VisitedAt);
 public record ReportInput(string EntityKind, Guid EntityId, string? Reason = null);
 public record ReportListingInput(string? Reason = null);
 public record MessageInput(string Text);

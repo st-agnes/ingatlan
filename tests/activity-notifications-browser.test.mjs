@@ -73,7 +73,7 @@ async function fixture(browser,viewport){
   const json=async(data,status=200)=>{try{return await route.fulfill({status,contentType:'application/json',body:data==null?'':JSON.stringify(data)});}catch(error){if(!/closed|handled|intercept|abort/i.test(String(error)))throw error;}};
   if(method==='GET')server.gets.push(path);else server.writes.push({path,method,body:request.postData()?request.postDataJSON():null});
   if(path==='/public/landing')return json({regions:[],region:null,scope:'national',searches:[],properties:[]});
-  if(path==='/me'&&method==='GET')return json({id:ids.user,name:'Teszt Tulajdonos',email:'owner@example.test',phone:'',accountType:'private',credits:server.credits,unreadNotificationCount:unread(),newNotificationCount:newCount(),notificationLastVisitAt:server.lastVisit,pendingIncomingLikeCount:pendingPairs().length,...(server.includeProfileActivity?{profileActivity:profileActivity()}:{} )});
+  if(path==='/me'&&method==='GET')return json({id:ids.user,name:'Teszt Tulajdonos',email:'owner@example.test',phone:'',accountType:server.accountType||'private',credits:server.credits,unreadNotificationCount:unread(),newNotificationCount:newCount(),notificationLastVisitAt:server.lastVisit,pendingIncomingLikeCount:pendingPairs().length,...(server.includeProfileActivity?{profileActivity:profileActivity()}:{} )});
   if(path==='/me/entities')return json({properties:clone(server.properties.filter(item=>!item.archived)),searchRequests:clone(server.searches.filter(item=>!item.archived)),active:clone(server.active),decisions:[],reportedOwnerIds:[],reportedEntities:[]});
   if(path==='/credits/ledger')return json({items:[{id:'initial-credit',amount:100,description:'Kezdő tesztkreditek',createdAt:timestamp}]});
   if(path==='/notifications'&&method==='GET')return json({items:clone(server.notifications),total:server.notifications.length,unreadCount:unread(),newCount:newCount(),visitedAt:server.lastVisit,visitThrough:tick(),offset:0,limit:50,hasMore:false});
@@ -92,7 +92,13 @@ async function fixture(browser,viewport){
    const pairs=pendingPairs();
    return json({active:clone(server.active),items:pairs.slice(offset,offset+limit),total:pairs.length,offset,limit,hasMore:offset+limit<pairs.length,likeCost:server.active?.kind==='property'?2:0});
   }
-  if(path==='/matches'){const active=server.active,items=url.searchParams.get('activeOnly')==='true'?server.matches.filter(match=>active?.kind==='property'?match.property.id===active.id:active?.kind==='search'&&match.searchRequest.id===active.id):server.matches,snapshot={items:clone(items)},pending=server.matchesGate;if(pending){server.matchesGate=null;pending.started=true;await pending.promise;}return json(snapshot);}
+  if(path==='/matches'){
+   const active=server.active,activeOnly=url.searchParams.get('activeOnly')==='true',messageMode=url.searchParams.get('messageMode')||'full',matchId=url.searchParams.get('matchId');assert.ok(['none','latest','full'].includes(messageMode));
+   const scoped=activeOnly?server.matches.filter(match=>active?.kind==='property'?match.property.id===active.id:active?.kind==='search'&&match.searchRequest.id===active.id):server.matches,items=matchId?scoped.filter(match=>match.id===matchId):scoped;
+   const projected=items.map(item=>{const row=clone(item);row.messagesIncluded=messageMode==='full';if(messageMode!=='full'){if(messageMode==='latest')row.lastMessage=[...row.messages].sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt)||String(b.id).localeCompare(String(a.id)))[0]||null;row.messages=[];}return row;});
+   (server.matchGets??=[]).push({active:clone(active),activeOnly,messageMode,matchId,ids:projected.map(item=>item.id),historyCount:projected.reduce((sum,item)=>sum+item.messages.length,0),latestCount:projected.filter(item=>item.lastMessage).length});
+   const snapshot={items:projected},pending=server.matchesGate;if(pending){server.matchesGate=null;pending.started=true;await pending.promise;}return json(snapshot);
+  }
   if(path==='/matches/seen'&&method==='POST'){
    const body=request.postDataJSON();assert.deepEqual(Object.keys(body),['matchIds']);assert.ok(Array.isArray(body.matchIds)&&body.matchIds.length>0&&body.matchIds.length<=500);assert.equal(new Set(body.matchIds).size,body.matchIds.length);
    const rendered=await page.locator('[data-seen-match-id]').evaluateAll(elements=>elements.filter(element=>element.offsetParent!==null).map(element=>element.dataset.seenMatchId));
@@ -111,13 +117,31 @@ async function fixture(browser,viewport){
   }
   if(path==='/feedback/pending')return json({feedbackPrompt:null});
   if(path==='/test/feedback-scenario')return json({available:false});
-  if(path==='/feed')return json({active:clone(server.active),items:[],stage:'empty',hasApproximate:false});
+  if(path==='/feed'){
+   const active=clone(server.active),items=server.discoveryRows?.filter(item=>item.searchRequest.id===active?.id&&!server.decisions.some(decision=>decision.propertyId===item.property.id&&decision.searchRequestId===item.searchRequest.id)).slice(0,50)||[],pending=server.feedGate;
+   if(pending){server.feedGate=null;pending.started=true;await pending.promise;}
+   return json({active,items:clone(items),stage:items.length?'exact':'empty',hasApproximate:false,requiresApproximateConsent:false});
+  }
+  if(path==='/impressions'&&method==='POST')return json({recorded:true});
   if(path.endsWith('/insights')){const id=path.split('/')[2];return json({propertyId:id,stats:{uniqueViewers:10,buyerLikes:3,sellerLikes:2,matchedViewers:1,matchRate:10},feedback:{total:1,items:[{id:'anonymous-feedback',reason:'layout',createdAt:timestamp}],reasonCounts:[{reason:'layout',count:1}],offset:0,limit:50,hasMore:false},activePackage:null,packages:[]});}
   if(path==='/decisions'&&method==='POST'){
-   const body=request.postDataJSON();server.decisions.push(body);assert.equal(server.active.kind,'property');assert.equal(server.active.id,ids.inactive);
+   const body=request.postDataJSON();
+   if(server.discoveryRows){
+    const pending=server.decisionGate;if(pending){server.decisionGate=null;pending.started=true;await pending.promise;}
+    if(server.failNextDecision){server.failNextDecision=false;return json({message:'A tesztdöntés nem lett elmentve.'},503);}
+    const candidate=server.discoveryRows.find(item=>item.property.id===body.propertyId&&item.searchRequest.id===body.searchRequestId);assert.ok(candidate,'Only the displayed owned-profile pair can be decided');assert.equal(body.searchRequestId,server.active.id);
+    assert.ok(!server.decisions.some(item=>item.propertyId===body.propertyId&&item.searchRequestId===body.searchRequestId),'A queued pair is submitted at most once');server.decisions.push(body);const charged=body.liked&&server.accountType==='agent'?1:0;server.credits-=charged;
+    return json({charged,credits:server.credits,matchId:null,feedbackPrompt:null,active:clone(server.active)});
+   }
+   server.decisions.push(body);assert.equal(server.active.kind,'property');assert.equal(server.active.id,ids.inactive);
    assert.deepEqual([body.propertyId,body.searchRequestId,body.liked],[ids.inactive,ids.foreignSearch,true]);
    server.matches.push(match(ids.secondMatch,clone(server.properties.find(item=>item.id===ids.inactive)),clone(server.foreignSearch)));server.credits-=2;
-   return json({matchId:ids.secondMatch,charged:2,credits:server.credits,feedbackPrompt:null});
+   return json({matchId:ids.secondMatch,match:clone(server.matches.at(-1)),charged:2,credits:server.credits,feedbackPrompt:null});
+  }
+  const sending=path.match(/^\/matches\/([^/]+)\/messages$/);if(sending&&method==='POST'){
+   const conversation=server.matches.find(item=>item.id===sending[1]);if(!conversation)return json({message:'A párosítás nem található.'},404);
+   const body=request.postDataJSON();(server.sends??=[]).push({matchId:conversation.id,text:body.text});const pending=server.sendGate;if(pending){server.sendGate=null;pending.started=true;await pending.promise;}
+   const message={id:'sent-message-'+server.sends.length,matchId:conversation.id,senderId:ids.user,text:body.text,createdAt:tick(),readAt:null};conversation.messages.push(message);return json(message,201);
   }
   const deleting=path.match(/^\/(properties|searches)\/([^/]+)$/);
   if(deleting&&method==='DELETE'){
@@ -136,6 +160,12 @@ async function navigate(page,viewport,destination){
 async function screenshot(page,name){await mkdir(resolve('.local/browser-tests/screenshots'),{recursive:true});await page.screenshot({path:resolve('.local/browser-tests/screenshots',name),fullPage:true}).catch(()=>{});}
 async function inspect(t,verify,name){try{await verify();assert.deepEqual(t.server.unhandled,[]);assert.deepEqual(t.server.errors,[]);}catch(error){await screenshot(t.page,`activity-notifications-${name}-failure.png`);throw error;}finally{t.server.markGate?.release();t.server.messageReadGate?.release();t.server.matchesGate?.release();t.server.seenGate?.release();await t.context.close();}}
 async function readyNotifications(page){await page.locator('#notifications-list').waitFor();await page.locator('#workspace-refresh-status').waitFor({state:'hidden'});}
+async function matchPayload(server,messageMode,matchId=null){
+ await eventually(()=>server.matchGets?.at(-1)?.messageMode===messageMode&&server.matchGets.at(-1).matchId===matchId,'The view requests its scoped message payload');const request=server.matchGets.at(-1);assert.equal(request.activeOnly,true,'Workspace reads remain scoped to the current owned profile');assert.equal(request.messageMode,messageMode,'Each view requests only the message payload that it displays');assert.equal(request.matchId,matchId);
+ if(messageMode==='full'){assert.deepEqual(request.ids,[matchId],'Opening a thread loads only its exact authorized match history');}
+ else{assert.equal(request.historyCount,0,'Cards and chat lists never download conversation histories');if(messageMode==='none')assert.equal(request.latestCount,0,'Matched cards do not request unused message previews');}
+ return request;
+}
 async function badge(page,value){await eventually(async()=>value===0?await page.locator('#notifications-nav-count').isHidden()&&await page.locator('#notifications-top-count').isHidden():await page.locator('#notifications-nav-count').innerText()===String(value)&&await page.locator('#notifications-top-count').innerText()===String(value),`Both new-event badges should show ${value}`);}
 async function incomingBadge(page,value){const indicator=page.locator('#incoming-nav-count');await eventually(async()=>value===0?await indicator.isHidden():await indicator.isVisible()&&await indicator.innerText()===String(value),`The active-profile pending badge should show ${value}`);}
 async function inspectIncomingPresentation(page,viewport,server){
@@ -245,17 +275,26 @@ async function accountWideLikes(browser,viewport){
 async function eventTargets(browser,viewport){
  const t=await fixture(browser,viewport),{page,server,tick}=t;server.active={kind:'property',id:ids.property};
  await inspect(t,async()=>{
-  const conversation=server.matches[0],initialMessage=conversation.messages[0];conversation.messages.push({id:'own-sent-message',matchId:conversation.id,senderId:ids.user,text:'Saját, korábban elküldött üzenet.',createdAt:timestamp,readAt:null});server.messageReadGate=gate();
+  const conversation=server.matches[0],initialMessage=conversation.messages[0],otherConversation=match('60000000-0000-4000-8000-000000000003',property('50000000-0000-4000-8000-000000000002','other-property-owner','Másik, nem megnyitott beszélgetés'),clone(server.searches[0]));server.matches.push(otherConversation);conversation.messages.push({id:'own-sent-message',matchId:conversation.id,senderId:ids.user,text:'Saját, korábban elküldött üzenet.',createdAt:timestamp,readAt:null});server.messageReadGate=gate();
   await page.goto(origin+'/#notifications',{waitUntil:'domcontentloaded'});await readyNotifications(page);
   assert.equal(server.messageReads.length,0,'Reading notifications does not acknowledge the conversation');
   await openNotice(page,viewport,notices.message);await page.locator('#chat-form').waitFor();await finishProfileSwitch(page);assert.equal(new URL(page.url()).hash,'#messages/chat/'+ids.match);
+  const threadRead=await matchPayload(server,'full',ids.match);assert.equal(threadRead.historyCount,2,'Only the selected thread history is downloaded, not another active-profile conversation');assert.equal(otherConversation.messages[0].readAt,null);
   assert.deepEqual(server.activations.at(-1),{kind:'search',id:ids.search});assert.match(await page.locator('.chat-header').innerText(),/Teszt Eszter/);assert.match(await page.locator('#chat-messages').innerText(),/Megőrzött beszélgetés/);
   await page.locator('#chat-form input').fill('Megőrzött szöveg a nyugtázás alatt');const composer=await page.locator('#chat-form').elementHandle(),composerInput=await page.locator('#chat-form input').elementHandle();
   await eventually(()=>server.messageReads.length===1,'The displayed received message is acknowledged');assert.deepEqual(server.messageReads[0],{matchId:ids.match,messageIds:[initialMessage.id]});
   const laterMessage={id:'message-arriving-after-snapshot',matchId:ids.match,senderId:'foreign-match-owner',text:'Az első megjelenítés után érkezett üzenet.',createdAt:tick(),readAt:null};conversation.messages.push(laterMessage);conversation.unread=2;server.messageReadGate.release();server.messageReadGate=null;
   await eventually(()=>!!initialMessage.readAt,'The displayed snapshot persists its read receipt');await page.locator('#workspace-refresh-status').waitFor({state:'hidden'});assert.equal(await composer.evaluate(element=>element.isConnected),true,'A successful read receipt preserves the composer node');assert.equal(await composerInput.evaluate(element=>element.isConnected),true);assert.equal(await page.locator('#chat-form input').inputValue(),'Megőrzött szöveg a nyugtázás alatt');assert.equal(laterMessage.readAt,null,'A later arrival remains unread when the older snapshot is acknowledged');assert.equal(conversation.unread,1);assert.equal(conversation.messages.find(message=>message.id==='own-sent-message').readAt,null,'Own messages are not read receipts');
-  await navigate(page,viewport,'matches');await page.locator('.connection-unread-badge').waitFor();assert.equal(await page.locator('.connection-unread-badge').innerText(),'1');assert.equal(server.messageReads.length,1,'Viewing matched cards does not acknowledge messages');
-  await page.reload({waitUntil:'domcontentloaded'});await page.locator('.connection-unread-badge').waitFor();assert.equal(await page.locator('.connection-unread-badge').innerText(),'1','The unread arrival remains after reload');await navigate(page,viewport,'messages');await page.locator(`.conversation[data-id="${ids.match}"]`).waitFor();assert.equal(await page.locator('#chat-form').count(),0,'Opening the list does not choose a chat');assert.equal(laterMessage.readAt,null,'The list leaves received messages unread');assert.equal(server.messageReads.length,1);await page.reload({waitUntil:'domcontentloaded'});await page.locator(`.conversation[data-id="${ids.match}"]`).waitFor();assert.equal(server.messageReads.length,1,'Reloading the list does not acknowledge messages');await interact(viewport,page.locator(`.conversation[data-id="${ids.match}"]`));await page.locator('#chat-form').waitFor();await eventually(()=>!!laterMessage.readAt,'The newly displayed received message is acknowledged');assert.deepEqual(server.messageReads.at(-1),{matchId:ids.match,messageIds:[laterMessage.id]});assert.equal(conversation.unread,0);
+  const targetUnread=()=>page.locator(`[data-seen-match-id="${ids.match}"] .connection-unread-badge`);
+  await navigate(page,viewport,'matches');await targetUnread().waitFor();assert.equal(await targetUnread().innerText(),'1');assert.equal(server.messageReads.length,1,'Viewing matched cards does not acknowledge messages');await matchPayload(server,'none');
+  await page.reload({waitUntil:'domcontentloaded'});await targetUnread().waitFor();assert.equal(await targetUnread().innerText(),'1','The unread arrival remains after reload');await matchPayload(server,'none');await navigate(page,viewport,'messages');await page.locator(`.conversation[data-id="${ids.match}"]`).waitFor();const listRead=await matchPayload(server,'latest');assert.equal(listRead.latestCount,2,'The chat list receives only one latest-message preview per nonempty conversation');assert.equal(await page.locator('.conversation-row').count(),2);assert.equal(await page.locator(`.conversation-row[data-conversation-id="${ids.match}"] .conversation-preview`).textContent(),laterMessage.text);assert.equal(await page.locator('#chat-form').count(),0,'Opening the list does not choose a chat');assert.equal(laterMessage.readAt,null,'The list leaves received messages unread');assert.equal(server.messageReads.length,1);await page.reload({waitUntil:'domcontentloaded'});await page.locator(`.conversation[data-id="${ids.match}"]`).waitFor();await matchPayload(server,'latest');assert.equal(server.messageReads.length,1,'Reloading the list does not acknowledge messages');await interact(viewport,page.locator(`.conversation[data-id="${ids.match}"]`));await page.locator('#chat-form').waitFor();await matchPayload(server,'full',ids.match);await eventually(()=>!!laterMessage.readAt,'The newly displayed received message is acknowledged');assert.deepEqual(server.messageReads.at(-1),{matchId:ids.match,messageIds:[laterMessage.id]});assert.equal(conversation.unread,0);assert.equal(otherConversation.messages[0].readAt,null,'An exact thread read never acknowledges an unopened conversation');
+  const sendForm=await page.locator('#chat-form').elementHandle(),sendInput=await page.locator('#chat-form input').elementHandle(),getsBeforeSend=[...server.gets],readsBeforeSend=server.messageReads.length,sendPending=gate();server.sendGate=sendPending;
+  try{
+   await page.locator('#chat-form input').fill('Az első célzott üzenet');await interact(viewport,page.locator('#chat-form button'));await eventually(()=>sendPending.started,'The actual message write is held before acknowledgement');
+   await page.locator('#chat-form input').fill('A következő, még el nem küldött üzenet');sendPending.release();await page.locator('#chat-messages .bubble.mine').filter({hasText:'Az első célzott üzenet'}).waitFor();
+   assert.deepEqual(server.sends,[{matchId:ids.match,text:'Az első célzott üzenet'}]);assert.deepEqual(server.gets,getsBeforeSend,'A successful message receipt needs no profile, entity or all-conversation reread');assert.equal(server.messageReads.length,readsBeforeSend,'Sending cannot implicitly acknowledge another received message');
+   assert.equal(await sendForm.evaluate(element=>element.isConnected),true,'The message acknowledgement retains the current composer node');assert.equal(await sendInput.evaluate(element=>element.isConnected),true);assert.equal(await page.locator('#chat-form input').inputValue(),'A következő, még el nem küldött üzenet');assert.equal(await page.locator('#chat-form input').evaluate(element=>document.activeElement===element),true,'The next draft keeps keyboard focus');
+  }finally{sendPending.release();}
   await navigate(page,viewport,'notifications');await readyNotifications(page);await openNotice(page,viewport,notices.feedback);
   await page.locator(`.property-insights[data-property-id="${ids.inactive}"]`).waitFor();assert.equal(server.active.id,ids.inactive);assert.match(await page.locator('.insights-property-heading h2').innerText(),/Második, nem aktív ingatlan/);assert.match(await page.locator('.feedback-results').innerText(),/Nem tetszik az ingatlan elrendezése/);
   const beforeCredits=server.activations.length;await navigate(page,viewport,'notifications');await readyNotifications(page);await openNotice(page,viewport,notices.credit);
@@ -380,6 +419,35 @@ async function messageListFences(browser,viewport){
  console.log(`Message list fences ${viewport.name}: unread list, stale profile and session responses, and late explicit receipts remain scoped.`);
 }
 
+async function bufferedDiscovery(browser,viewport){
+ const t=await fixture(browser,viewport),{page,server}=t;server.accountType='agent';server.notifications=[];
+ const own=server.searches[0],title=index=>`Pufferelt tesztotthon ${String(index).padStart(2,'0')}`;
+ server.discoveryRows=Array.from({length:80},(_,index)=>{const listing={...property(`80000000-0000-4000-8000-${String(index+1).padStart(12,'0')}`,'foreign-discovery-owner',title(index+1)),images:['/assets/living.jpg','/assets/kitchen.jpg'],ownerFirstName:'Anna',ownerAccountType:'private'};return {property:listing,searchRequest:clone(own),propertyId:listing.id,searchRequestId:own.id,compatibilityScore:100,isExact:true,compatible:true,reasons:[],matchDetails:[],likedYou:false};});
+ let refill=null;
+ await inspect(t,async()=>{try{
+  await page.goto(origin+'/#discover',{waitUntil:'domcontentloaded'});await page.getByRole('heading',{name:title(1),exact:true}).waitFor();await page.locator('#workspace-refresh-status').waitFor({state:'hidden'});
+  const baseline=[...server.gets],counts=()=>Object.fromEntries(['/me','/me/entities','/feed','/feedback/pending'].map(path=>[path,server.gets.filter(value=>value===path).length]));assert.equal(counts()['/feed'],1,'The first real API read loads the initial batch of fifty');
+  const candidate=await page.locator('#candidate').elementHandle();await interact(viewport,page.locator('#candidate [data-action="photo"][data-dir="1"]'));await page.waitForFunction(()=>document.querySelector('#candidate .property-image img')?.getAttribute('src').endsWith('/kitchen.jpg'));
+  await interact(viewport,page.locator('#candidate [data-action="photo-index"][data-index="0"]'));await page.waitForFunction(()=>document.querySelector('#candidate .property-image img')?.getAttribute('src').endsWith('/living.jpg'));
+  assert.equal(await candidate.evaluate(element=>element.isConnected),true,'Changing a photo retains the recommendation card');assert.deepEqual(server.gets,baseline,'Photo navigation is entirely local and cannot rerun matching or owned-profile reads');
+  server.failNextDecision=true;await interact(viewport,page.locator('.discovery-decision-dock [data-action="pass"]'));await page.locator('#toast').filter({hasText:'A tesztdöntés nem lett elmentve.'}).waitFor();assert.equal(await page.getByRole('heading',{name:title(1),exact:true}).count(),1,'A failed decision keeps the unacknowledged card');assert.equal(server.decisions.length,0);assert.deepEqual(server.gets,baseline,'A failed write does not start a speculative full refresh');
+  const advance=async(index,liked=false)=>{await interact(viewport,page.locator('.discovery-decision-dock [data-action="'+(liked?'like':'pass')+'"]'));await page.getByRole('heading',{name:title(index+1),exact:true}).waitFor();assert.equal(server.decisions.length,index,'Each next card follows one acknowledged decision');};
+  await advance(1);await advance(2,true);assert.equal(server.credits,99);assert.equal(await page.locator('#workspace-credit-amount').innerText(),'99','The visible balance comes from the decision acknowledgement');assert.deepEqual(server.gets,baseline,'Normal decisions use the already loaded batch, not GET me/entities/feed/pending');
+  for(let index=3;index<=39;index++)await advance(index);
+  assert.deepEqual(server.gets,baseline,'The first39 decisions consume the loaded fifty without any replacement feed');
+  const beforeRefill=counts();refill=gate();server.feedGate=refill;await advance(40);await eventually(()=>refill.started,'A single low-water refill starts with ten cached cards remaining');
+  assert.equal(counts()['/feed'],beforeRefill['/feed']+1);for(const path of ['/me','/me/entities','/feedback/pending'])assert.equal(counts()[path],beforeRefill[path],'Background refill fetches only recommendations');
+  assert.equal(await page.locator('.workspace-candidates-loading').count(),0,'The buffered next card remains usable while a replacement batch is held');await advance(41);assert.equal(counts()['/feed'],beforeRefill['/feed']+1,'More decisions during a held refill cannot start another refill');
+  await interact(viewport,page.locator('#workspace-profile-title'));await page.locator('.criteria-summary').waitFor();const retainedModal=await page.locator('.modal').elementHandle();
+  const refillResponse=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/feed');refill.release();await (await refillResponse).finished();await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  assert.equal(await retainedModal.evaluate(element=>element.isConnected),true,'A background refill cannot remount or dismiss a currently open profile summary');assert.equal(await page.locator('.criteria-summary').count(),1);await interact(viewport,page.locator('.criteria-summary-actions [data-action="close"]'));await page.locator('.modal').waitFor({state:'detached'});
+  for(let index=42;index<=50;index++)await advance(index);
+  assert.equal(await page.getByRole('heading',{name:title(51),exact:true}).count(),1,'Refill deduplicates the overlapping ten cards and appends the next unseen advertisement');assert.equal(new Set(server.decisions.map(item=>item.propertyId+':'+item.searchRequestId)).size,50,'Every accepted pair is decided once despite the overlapping feed response');
+  assert.equal(counts()['/feed'],beforeRefill['/feed']+1,'The overlapping refill is merged once rather than triggering extra parallel reads');for(const path of ['/me','/me/entities','/feedback/pending'])assert.equal(counts()[path],beforeRefill[path]);
+  console.log(`Buffered discovery ${viewport.name}: fifty-card consumption, acknowledged balance, local photo changes, failed-write retention, one background refill and overlapping-row deduplication passed.`);
+ }finally{refill?.release();}},`buffered-discovery-${viewport.name}`);
+}
+
 const browser=await chromium.launch({headless:true});let failures=0;
-try{for(const viewport of viewports)for(const verify of [headerPopupWorkflow,accountWideLikes,eventTargets,deletionAndUnavailable,profileActivityNavigation,messageListFences]){try{await verify(browser,viewport);}catch(error){failures++;console.error(`${verify.name} ${viewport.name}: ${error.stack||error}`);}}}finally{await browser.close();}
+try{for(const viewport of viewports)for(const verify of [headerPopupWorkflow,accountWideLikes,eventTargets,deletionAndUnavailable,profileActivityNavigation,messageListFences,bufferedDiscovery]){try{await verify(browser,viewport);}catch(error){failures++;console.error(`${verify.name} ${viewport.name}: ${error.stack||error}`);}}}finally{await browser.close();}
 if(failures)process.exitCode=1;

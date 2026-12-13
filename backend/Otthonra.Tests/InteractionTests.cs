@@ -11,6 +11,106 @@ public class InteractionTests
         item.EnumerateObject().Single(value => value.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Value;
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ThinDecisionMatchesShareInboxPrivacyAndMarkHistoryAsIncomplete(bool sellerPerspective)
+    {
+        var seller = new User { FirstName = "Anna", LastName = "Nagy", Email = "seller@example.test", Phone = "+36301234567" };
+        var buyer = new User { FirstName = "Péter", LastName = "Kiss", Email = "buyer@example.test", Phone = "+36201234567" };
+        var property = new Property { OwnerId = seller.Id, Title = "Egyeztetett lakás", City = "Debrecen", LocationId = "city:Debrecen",
+            Type = "Lakás", Price = 75_000_000, Area = 65, Rooms = 3, Street = "Titkos utca", HouseNumber = "12",
+            Address = "Titkos utca 12", HideStreet = true, HideHouseNumber = true, Latitude = 47.5312345, Longitude = 21.6212345 };
+        var search = new SearchRequest { OwnerId = buyer.Id, Title = "Saját keresés", City = "Debrecen",
+            LocationIdsJson = "[\"city:Debrecen\"]", Type = "Lakás", MaxPrice = 80_000_000, PublicMaxPrice = 70_000_000 };
+        var match = new Match { PropertyId = property.Id, SearchRequestId = search.Id,
+            SellerSeenAt = DateTime.UtcNow.AddMinutes(-2), BuyerSeenAt = DateTime.UtcNow.AddMinutes(-1) };
+        var viewer = sellerPerspective ? seller : buyer; var partner = sellerPerspective ? buyer : seller;
+        var evaluation = MatchingRanking.Evaluate(property, MatchingRanking.Prepare(search, sellerPerspective));
+        var contact = new ListingConnectionContact(partner.Id, partner.Name, partner.Email, partner.Phone, partner.AccountType);
+        var sellerSummary = new PublicOwnerSummary(seller.AccountType, seller.FirstName);
+        var buyerSummary = new PublicOwnerSummary(buyer.AccountType, buyer.FirstName);
+        JsonElement Serialize(object value) => JsonSerializer.SerializeToElement(value, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        var receipt = Serialize(Dto.Match(match, property, search, viewer.Id, contact, sellerSummary, buyerSummary, evaluation, 3));
+        Assert.False(receipt.GetProperty("messagesIncluded").GetBoolean());
+        Assert.Empty(receipt.GetProperty("messages").EnumerateArray()); Assert.Equal(3, receipt.GetProperty("unread").GetInt32());
+        Assert.Equal(partner.Id, receipt.GetProperty("contact").GetProperty("id").GetGuid());
+        Assert.Equal(partner.Email, receipt.GetProperty("contact").GetProperty("email").GetString());
+        Assert.Equal(partner.Phone, receipt.GetProperty("contact").GetProperty("phone").GetString());
+        Assert.Equal(evaluation.Score, receipt.GetProperty("score").GetInt32());
+        Assert.Equal(!sellerPerspective, receipt.GetProperty("isExact").GetBoolean());
+        Assert.Equal(sellerPerspective ? match.SellerSeenAt : match.BuyerSeenAt, receipt.GetProperty("seenAt").GetDateTime());
+        var shownProperty = receipt.GetProperty("property"); var shownSearch = receipt.GetProperty("searchRequest");
+        Assert.Equal(sellerPerspective ? 70_000_000 : 80_000_000, shownSearch.GetProperty("maxPrice").GetDecimal());
+        Assert.Equal(!sellerPerspective, shownSearch.TryGetProperty("publicMaxPrice", out _));
+        Assert.Equal(sellerPerspective ? "Titkos utca 12" : "", shownProperty.GetProperty("address").GetString());
+        Assert.Equal(sellerPerspective ? JsonValueKind.Object : JsonValueKind.Null, shownProperty.GetProperty("addressDetails").ValueKind);
+        Assert.Equal("", shownProperty.GetProperty("street").GetString()); Assert.Equal("", shownProperty.GetProperty("houseNumber").GetString());
+        var message = new Message { MatchId = match.Id, SenderId = partner.Id, Text = "Csak a beszélgetésben látható" };
+        var full = Serialize(Dto.Match(match, property, search, viewer.Id, contact, sellerSummary, buyerSummary, evaluation, 3, [message]));
+        Assert.True(full.GetProperty("messagesIncluded").GetBoolean());
+        Assert.Equal(message.Text, Assert.Single(full.GetProperty("messages").EnumerateArray()).GetProperty("text").GetString());
+        Assert.Equal(receipt.GetProperty("property").GetRawText(), full.GetProperty("property").GetRawText());
+        Assert.Equal(receipt.GetProperty("searchRequest").GetRawText(), full.GetProperty("searchRequest").GetRawText());
+        Assert.False(receipt.TryGetProperty("lastMessage", out _)); Assert.False(full.TryGetProperty("lastMessage", out _));
+        var preview = Serialize(Dto.Match(match, property, search, viewer.Id, contact, sellerSummary, buyerSummary, evaluation, 3,
+            includeLastMessage: true, lastMessage: message));
+        Assert.False(preview.GetProperty("messagesIncluded").GetBoolean()); Assert.Empty(preview.GetProperty("messages").EnumerateArray());
+        Assert.Equal(message.Text, preview.GetProperty("lastMessage").GetProperty("text").GetString());
+        var emptyPreview = Serialize(Dto.Match(match, property, search, viewer.Id, contact, sellerSummary, buyerSummary, evaluation, 0, includeLastMessage: true));
+        Assert.Equal(JsonValueKind.Null, emptyPreview.GetProperty("lastMessage").ValueKind);
+    }
+
+    [Fact]
+    public void MatchProjectionRejectsAnUnrelatedViewerPairOrContact()
+    {
+        var seller = new User { FirstName = "Anna" }; var buyer = new User { FirstName = "Péter" };
+        var property = new Property { OwnerId = seller.Id }; var search = new SearchRequest { OwnerId = buyer.Id };
+        var match = new Match { PropertyId = property.Id, SearchRequestId = search.Id };
+        var contact = new ListingConnectionContact(buyer.Id, buyer.Name, "buyer@example.test", "+36201234567", buyer.AccountType);
+        var owner = new PublicOwnerSummary(AccountTypes.Private, "Anna"); var evaluation = new MatchEvaluation(true, true, 100, []);
+        Assert.Equal(403, Assert.Throws<ApiException>(() => Dto.Match(match, property, search, Guid.NewGuid(), contact, owner, owner, evaluation, 0)).Status);
+        Assert.Equal(403, Assert.Throws<ApiException>(() => Dto.Match(match, property, search, seller.Id, contact with { Id = Guid.NewGuid() }, owner, owner, evaluation, 0)).Status);
+        Assert.Equal(403, Assert.Throws<ApiException>(() => Dto.Match(new Match { PropertyId = property.Id, SearchRequestId = Guid.NewGuid() }, property, search, seller.Id, contact, owner, owner, evaluation, 0)).Status);
+        var foreignMessage = new Message { MatchId = Guid.NewGuid(), Text = "Másik beszélgetés titkos szövege" };
+        Assert.Equal(403, Assert.Throws<ApiException>(() => Dto.Match(match, property, search, seller.Id, contact, owner, owner, evaluation, 0, [foreignMessage])).Status);
+        Assert.Equal(403, Assert.Throws<ApiException>(() => Dto.Match(match, property, search, seller.Id, contact, owner, owner, evaluation, 0, includeLastMessage: true, lastMessage: foreignMessage)).Status);
+    }
+
+    [Fact]
+    public void TargetedDecisionActivityOmitsUnchangedCategoriesAndRetainsAuthoritativeZero()
+    {
+        var id = Guid.NewGuid(); var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var incoming = JsonSerializer.SerializeToElement(new DecisionActivityReceipt("property", id, PendingIncomingLikeCount: 0), options);
+        Assert.Equal(id, incoming.GetProperty("id").GetGuid()); Assert.Equal("property", incoming.GetProperty("kind").GetString());
+        Assert.Equal(0, incoming.GetProperty("pendingIncomingLikeCount").GetInt32());
+        Assert.False(incoming.TryGetProperty("unseenMatchCount", out _)); Assert.False(incoming.TryGetProperty("unreadMessageCount", out _));
+        var mutual = JsonSerializer.SerializeToElement(new DecisionActivityReceipt("search", id, 4, 9), options);
+        Assert.Equal(4, mutual.GetProperty("pendingIncomingLikeCount").GetInt32()); Assert.Equal(9, mutual.GetProperty("unseenMatchCount").GetInt32());
+        Assert.Equal(4, mutual.EnumerateObject().Count());
+        var summary = JsonSerializer.SerializeToElement(new NotificationSummaryReceipt(8, 3, null), options);
+        Assert.Equal(8, summary.GetProperty("unreadCount").GetInt32()); Assert.Equal(3, summary.GetProperty("newCount").GetInt32());
+        Assert.Equal(JsonValueKind.Null, summary.GetProperty("visitedAt").ValueKind); Assert.Equal(3, summary.EnumerateObject().Count());
+    }
+
+    [Fact]
+    public void LatestConversationPreviewsUsePartitionedTopOneSqlAndDeterministicTimestampTies()
+    {
+        var options = new DbContextOptionsBuilder<AppDb>().UseMySql(
+            "Server=localhost;Database=model_only;User=test;Password=test", new MySqlServerVersion(new Version(8, 4, 0))).Options;
+        using var db = new AppDb(options); var selected = Guid.NewGuid(); var foreign = Guid.NewGuid();
+        var sql = ConversationMessages.LatestInMatches(db.Messages.AsNoTracking(), [selected]).ToQueryString();
+        Assert.Contains("ROW_NUMBER()", sql); Assert.Contains("PARTITION BY", sql); Assert.Contains("`MatchId`", sql);
+        Assert.Contains("`CreatedAt` DESC", sql); Assert.Contains("`Id` DESC", sql); Assert.Contains(selected.ToString(), sql);
+        Assert.DoesNotContain("UserNotifications", sql);
+        var at = new DateTime(2026, 12, 13, 12, 0, 0, DateTimeKind.Utc);
+        var low = new Message { Id = Guid.Parse("11111111-1111-1111-1111-111111111111"), MatchId = selected, CreatedAt = at, Text = "Azonos időpont, kisebb azonosító" };
+        var high = new Message { Id = Guid.Parse("99999999-9999-9999-9999-999999999999"), MatchId = selected, CreatedAt = at, Text = "Azonos időpont, nagyobb azonosító" };
+        var outsider = new Message { MatchId = foreign, CreatedAt = at.AddDays(1), Text = "Nem a kiválasztott chat" };
+        var older = new Message { MatchId = selected, CreatedAt = at.AddSeconds(-1), Text = "Régebbi" };
+        Assert.Same(high, Assert.Single(ConversationMessages.LatestInMatches(new[] { high, outsider, older, low }.AsQueryable(), [selected])));
+    }
+
+    [Theory]
     [InlineData("private", "private", true)]
     [InlineData("agent", "private", true)]
     [InlineData("private", "agent", true)]

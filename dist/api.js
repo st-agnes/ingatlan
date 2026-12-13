@@ -366,28 +366,71 @@ function matchFromApi(value,viewerId) {
     score,isExact:score!==null&&value.isExact===true,compatible:typeof value.compatible==='boolean'?value.compatible:null,
     property: propertyFromApi(value.property), search: searchFromApi(value.search ?? value.searchRequest,String((value.search??value.searchRequest)?.ownerId)===viewerId),
     partner: { ...clone(partner), accountType:normalizeAccountType(partner.accountType), id: String(partner.id ?? partner.userId ?? ''), name: partner.name || partner.displayName || '', avatar: partner.avatar || initials(partner.name || partner.displayName), email: partner.email || '', phone: partner.phone || partner.phoneNumber || '' },
-    messages: rows(value.messages).map(messageFromApi), unread: Number(value.unread ?? value.unreadCount ?? 0)
+    messages: value.messagesIncluded===false?[]:rows(value.messages).map(messageFromApi), unread: Number(value.unread ?? value.unreadCount ?? 0),
+    ...(Object.hasOwn(value,'lastMessage')?{lastMessage:value.lastMessage&&typeof value.lastMessage==='object'&&!Array.isArray(value.lastMessage)?messageFromApi(value.lastMessage):null}:{})
   };
+}
+
+// The same account projection is used by a full workspace snapshot and the
+// rare balance/activity-only reconciliation after a concurrent receipt/read.
+// A summary intentionally has no empty placeholder entity or history arrays.
+function profileSummaryFromApi(profile) {
+  const user=profile.user||profile,rawActive=profile.active||profile.activeEntity;
+  const active=rawActive?{kind:String(rawActive.kind).toLowerCase()==='property'?'property':'search',id:String(rawActive.id??rawActive.entityId??'')||null}:
+    {kind:String(profile.activeKind).toLowerCase()==='property'?'property':'search',id:profile.activeEntityId==null?null:String(profile.activeEntityId)};
+  return {
+    user:{accountType:normalizeAccountType(user.accountType),id:String(user.id),...normalizeUserNames(user),name:userDisplayName(user),email:user.email||'',phone:user.phone||user.phoneNumber||'',avatar:user.avatar||initials(userDisplayName(user))},
+    credits:Number(profile.credits??profile.creditBalance??profile.balance??user.credits??0),active,createdAt:user.createdAt,
+    unreadNotificationCount:Number(profile.unreadNotificationCount??user.unreadNotificationCount??0),
+    newNotificationCount:Math.max(0,Number(profile.newNotificationCount??user.newNotificationCount??0)||0),
+    notificationLastVisitAt:typeof profile.notificationLastVisitAt==='string'?profile.notificationLastVisitAt:null,
+    ...(Array.isArray(profile.profileActivity)?{profileActivity:profile.profileActivity.filter(row=>row&&['property','search'].includes(row.kind)&&typeof row.id==='string'&&row.id).map(row=>({kind:row.kind,id:row.id,...Object.fromEntries(['pendingIncomingLikeCount','unreadMessageCount','unseenMatchCount'].map(key=>[key,Math.max(0,Math.trunc(Number(row[key])||0))]))}))}:{}),
+    pendingIncomingLikeCount:Math.max(0,Math.trunc(Number(profile.pendingIncomingLikeCount??user.pendingIncomingLikeCount??0)||0)),
+    likeCost:active?.id?likeCost(user.accountType,active.kind):0
+  };
+}
+function decisionActivityFromApi(value,kind,id) {
+  if(!value||typeof value!=='object'||Array.isArray(value)||!['property','search'].includes(kind)||typeof id!=='string'||!id||id.length>200||value.kind!==kind||value.id!==id)return null;
+  const fields=['pendingIncomingLikeCount','unseenMatchCount'].filter(key=>Number.isSafeInteger(value[key])&&value[key]>=0);
+  return fields.length?{kind,id:String(id),...Object.fromEntries(fields.map(key=>[key,value[key]]))}:null;
+}
+function decisionNotificationSummaryFromApi(value) {
+  if(!value||typeof value!=='object'||Array.isArray(value)||!['unreadCount','newCount'].every(key=>Number.isSafeInteger(value[key])&&value[key]>=0)
+    ||!(value.visitedAt===null||typeof value.visitedAt==='string'&&value.visitedAt.length<=64&&Number.isFinite(Date.parse(value.visitedAt))))return null;
+  return {unreadCount:value.unreadCount,newCount:value.newCount,visitedAt:value.visitedAt};
 }
 
 export class ApiModel {
   constructor(config) { this.mode = 'api'; this.baseUrl = apiBase(config.baseUrl); this.token = config.token; this.active = null; this.userId = null; this.feedbackScenarioCapability = undefined; }
   call(path, method, body, options) { return request(this.baseUrl, this.token, path, method, body, options); }
-  async findLocations(query, limit = 8, {kind = 'search'} = {}) {
+  async findLocations(query, limit = 8, {kind = 'search',signal} = {}) {
+    requireCurrentRead(signal);
     if (!['search','property'].includes(kind)) throw new Error('Érvénytelen helyszínválasztó-típus.');
     const count = Number.isFinite(Number(limit)) ? Math.max(0,Math.min(50,Math.trunc(Number(limit)))) : 8;
     if (!String(query ?? '').trim() || !count) return [];
     const parameters = new URLSearchParams({q:String(query).slice(0,120),limit:String(count),kind});
-    const locations = registerLocations(rows(await this.call('/locations?' + parameters)));
+    const result = await this.call('/locations?' + parameters,'GET',undefined,{signal});
+    requireCurrentRead(signal);
+    const locations = registerLocations(rows(result));
     return locations.filter(location => kind === 'search' || isPropertyLocation(location)).slice(0,count);
   }
-  async findStreets(query, locationId, limit = 8) {
+  async findStreets(query, locationId, limit = 8, {signal} = {}) {
+    requireCurrentRead(signal);
     const location = getLocation(locationId);
     const count = Number.isFinite(Number(limit)) ? Math.max(0,Math.min(50,Math.trunc(Number(limit)))) : 8;
     if (!isPropertyLocation(location) || !String(query ?? '').trim() || !count) return [];
     const parameters = new URLSearchParams({q:String(query).slice(0,120),locationId,limit:String(count)});
-    return registerLocations(rows(await this.call('/streets?' + parameters)))
+    const result = await this.call('/streets?' + parameters,'GET',undefined,{signal});
+    requireCurrentRead(signal);
+    return registerLocations(rows(result))
       .filter(street => streetBelongsToLocation(street,location)).slice(0,count);
+  }
+  async getProfileSummary({signal}={}) {
+    const profile=await this.call('/me','GET',undefined,{signal});requireCurrentRead(signal);
+    // The calling view accepts this snapshot under its captured account and
+    // active-profile scope. A late counter read must not itself undo a newer
+    // acknowledged activation on the shared adapter.
+    return profileSummaryFromApi(profile);
   }
   async getState({signal,includeLedger=true,includeDecisions=true}={}) {
     // Most pages need a fresh balance and owned profiles, not every historical
@@ -403,17 +446,10 @@ export class ApiModel {
     this.active = active;
     const decisionsLoaded=requestDecisions&&entities.decisionsIncluded!==false;
     return {
-      user: { accountType:normalizeAccountType(user.accountType), id: String(user.id), ...normalizeUserNames(user), name: userDisplayName(user), email: user.email || '', phone: user.phone || user.phoneNumber || '', avatar: user.avatar || initials(userDisplayName(user)) },
-      credits: Number(profile.credits ?? profile.creditBalance ?? profile.balance ?? user.credits ?? 0), active,
+      ...profileSummaryFromApi(profile),active,
       properties: rows(entities.properties).map(value=>propertyFromApi(value,String(value.ownerId ?? value.userId ?? '')===this.userId)), searches: rows(entities.searches || entities.searchRequests).map(value=>searchFromApi(value,String(value.ownerId??value.userId??'')===this.userId)),
       decisions: decisionsLoaded?rows(entities.decisions || profile.decisions).map(d=>({...Object.fromEntries(Object.entries(clone(d)).filter(([key])=>key!=='searchRequest')),id:String(d.id),actorId:String(d.actorId),propertyId:String(d.propertyId),searchId:String(d.searchId??d.searchRequestId),property:propertyFromApi(d.property,String(d.property?.ownerId)===this.userId),search:searchFromApi(d.search??d.searchRequest,String((d.search??d.searchRequest)?.ownerId)===this.userId)})):[],decisionsLoaded,
       ledger: rows(ledgerResponse?.ledger || ledgerResponse).map(entry => ({ ...clone(entry), amount: Number(entry.amount ?? entry.delta ?? 0), description: entry.description || entry.reason || '', createdAt: entry.createdAt })),ledgerLoaded,
-      createdAt: user.createdAt,
-      unreadNotificationCount:Number(profile.unreadNotificationCount??user.unreadNotificationCount??0),
-      newNotificationCount:Math.max(0,Number(profile.newNotificationCount??user.newNotificationCount??0)||0),
-      notificationLastVisitAt:typeof profile.notificationLastVisitAt==='string'?profile.notificationLastVisitAt:null,
-      ...(Array.isArray(profile.profileActivity)?{profileActivity:profile.profileActivity.filter(row=>row&&['property','search'].includes(row.kind)&&typeof row.id==='string'&&row.id).map(row=>({kind:row.kind,id:row.id,...Object.fromEntries(['pendingIncomingLikeCount','unreadMessageCount','unseenMatchCount'].map(key=>[key,Math.max(0,Math.trunc(Number(row[key])||0))]))}))}:{}),
-      pendingIncomingLikeCount:Math.max(0,Math.trunc(Number(profile.pendingIncomingLikeCount??user.pendingIncomingLikeCount??0)||0)),
       likeCost:active?.id?likeCost(user.accountType,active.kind):0,
       reportedOwnerIds:[...new Set((Array.isArray(entities.reportedOwnerIds)?entities.reportedOwnerIds:[]).map(String))],
       reportedEntities:reportSummaries(entities.reportedEntities)
@@ -421,7 +457,7 @@ export class ApiModel {
   }
   async recommendations({includeApproximate=false,signal}={}) {
     requireCurrentRead(signal);
-    if (!this.active) await this.getState({signal});
+    if (!this.active) await this.getState({signal,includeLedger:false,includeDecisions:false});
     const requestedActive=this.active?{...this.active}:null;
     if (!requestedActive?.id) return {active:null,items:[],hasApproximate:false,requiresApproximateConsent:false,stage:'empty'};
     const response = await this.call('/feed'+(includeApproximate===true?'?includeApproximate=true':''),'GET',undefined,{signal});
@@ -542,8 +578,17 @@ export class ApiModel {
     const result = await this.call('/decisions', 'POST', { propertyId: item.pair.propertyId, searchRequestId: item.pair.searchId, liked: inputBoolean(liked), ...(allowApproximate===true?{allowApproximate:true}:{}), ...(listingKey!=null?{listingKey}:{}) });
     let match = result.match ? matchFromApi(result.match,this.userId) : null;
     const matchId = match?.id ?? (result.matchId == null ? null : String(result.matchId).trim() || null);
-    if (!match && matchId && resolveMatch !== false) match = (await this.matches()).find(m => m.id === matchId) || null;
-    return { match, matchId, charged: Number(result.charged ?? result.creditsSpent ?? result.creditCost ?? 0), feedbackPrompt:feedbackPromptFromApi(result.feedbackPrompt) };
+    if (!match && matchId && resolveMatch !== false) match = (await this.matches({activeOnly:true,matchId})).find(m => m.id === matchId) || null;
+    const actorKind=counterpartKind==='property'?'search':'property',activity=decisionActivityFromApi(result.activity,actorKind,actorKind==='property'?item.pair.propertyId:item.pair.searchId),notificationSummary=decisionNotificationSummaryFromApi(result.notificationSummary);
+    // The accepted write already carries the authoritative balance. Omit an
+    // absent/invalid legacy total rather than inventing zero or rereading all
+    // owned profiles just to obtain it. Thin inline matches explicitly say
+    // that their existing conversation history has not been loaded.
+    return { match, matchId, charged: Number(result.charged ?? result.creditsSpent ?? result.creditCost ?? 0),
+      ...(Number.isSafeInteger(result.credits)&&result.credits>=0?{credits:result.credits}:{}),
+      ...Object.fromEntries(['recorded','matchCreated'].filter(key=>typeof result[key]==='boolean').map(key=>[key,result[key]])),
+      ...(activity?{activity}:{}),...(notificationSummary?{notificationSummary}:{}),
+      feedbackPrompt:feedbackPromptFromApi(result.feedbackPrompt) };
   }
   async activate(kind, id) { const result = await this.call('/me/active', 'PUT', { kind, id }); this.active = { kind, id }; return result; }
   async saveEntity(kind, data, id, {creationRequestId}={}) {
@@ -572,7 +617,14 @@ export class ApiModel {
     const result = await this.call(`${route}${id ? `/${encodeURIComponent(id)}` : ''}`, id ? 'PUT' : 'POST', payload);
     return kind === 'property' ? propertyFromApi(result,true) : searchFromApi(result,true);
   }
-  async deleteEntity(kind, id) { const result = await this.call(`/${kind === 'property' ? 'properties' : 'searches'}/${encodeURIComponent(id)}`, 'DELETE'); this.active = null; return result; }
+  async deleteEntity(kind, id) {
+    const result = await this.call(`/${kind === 'property' ? 'properties' : 'searches'}/${encodeURIComponent(id)}`, 'DELETE');
+    // Deleting another owned profile does not invalidate the current one.
+    // Check the acknowledged target against the latest selection too: an
+    // activation may have completed while this ordinary write was in flight.
+    if(this.active?.kind===kind&&this.active.id===id)this.active=null;
+    return result;
+  }
   async reportAccount(entityKind,entityId,reason) {
     if(!['property','search'].includes(entityKind)||typeof entityId!=='string'||!entityId.trim())throw new Error('Érvénytelen jelentési profil.');
     return this.call('/reports','POST',{entityKind,entityId,reason:normalizeReportReason(reason)});
@@ -592,7 +644,24 @@ export class ApiModel {
     if (checkoutUrl.protocol !== 'https:' || checkoutUrl.username || checkoutUrl.password) throw new Error('A fizetési cím kizárólag biztonságos HTTPS-cím lehet.');
     return { checkoutUrl: checkoutUrl.href };
   }
-  async matches({signal,activeOnly=false}={}) { return rows(await this.call('/matches'+(activeOnly?'?activeOnly=true':''),'GET',undefined,{signal})).map(value=>matchFromApi(value,this.userId)); }
+  async matches({signal,activeOnly=false,messageMode='full',matchId}={}) {
+    requireCurrentRead(signal);
+    if(!['none','latest','full'].includes(messageMode))throw new Error('Érvénytelen beszélgetés-lekérdezés.');
+    if(matchId!=null&&(typeof matchId!=='string'||!matchId.trim()||matchId.length>200||/[\u0000-\u001f\u007f]/.test(matchId)))throw new Error('Érvénytelen beszélgetésazonosító.');
+    const query=new URLSearchParams();if(activeOnly)query.set('activeOnly','true');if(messageMode!=='full')query.set('messageMode',messageMode);if(matchId!=null)query.set('matchId',matchId);
+    const result=await this.call('/matches'+(query.size?'?'+query:''),'GET',undefined,{signal});requireCurrentRead(signal);
+    return rows(result).map(value=>{
+      if(messageMode==='full')return matchFromApi(value,this.userId);
+      // The requested projection remains explicit even if an older server
+      // returns a larger body. List/card consumers never receive that history.
+      const {messages,lastMessage,...thin}=value;
+      const preview=messageMode!=='latest'?null:Object.hasOwn(value,'lastMessage')?lastMessage:rows(messages).reduce((latest,message)=>{
+        if(!latest)return message;const compared=(Date.parse(message.createdAt)||0)-(Date.parse(latest.createdAt)||0);
+        return compared>0||compared===0&&String(message.id)>String(latest.id)?message:latest;
+      },null);
+      return matchFromApi({...thin,messages:[],messagesIncluded:false,...(messageMode==='latest'?{lastMessage:preview??null}:{})},this.userId);
+    });
+  }
   async sendMessage(matchId, text) { return messageFromApi(await this.call(`/matches/${encodeURIComponent(matchId)}/messages`, 'POST', { text: String(text).trim() })); }
   async markRead(matchId,messageIds,{signal}={}) {
     if(!Array.isArray(messageIds)||messageIds.length>500||messageIds.some(id=>typeof id!=='string'||!id.trim()))throw new Error('Legfeljebb 500 megjelenített üzenetet jelölhetsz olvasottnak.');
@@ -608,13 +677,15 @@ export class ApiModel {
 }
 
 /** Anonymous editors use the same bounded catalogue endpoints as authenticated editors. */
-export async function findPublicLocations(query,limit=12,{kind='search'}={}) {
+export async function findPublicLocations(query,limit=12,{kind='search',signal}={}) {
+  requireCurrentRead(signal);
   if (!hostedMode()) return demoModel.findLocations(query,limit,{kind});
-  return new ApiModel({baseUrl:hostedApiBase(),token:null}).findLocations(query,limit,{kind});
+  return new ApiModel({baseUrl:hostedApiBase(),token:null}).findLocations(query,limit,{kind,signal});
 }
-export async function findPublicStreets(query,locationId,limit=12) {
+export async function findPublicStreets(query,locationId,limit=12,{signal}={}) {
+  requireCurrentRead(signal);
   if (!hostedMode()) return demoModel.findStreets(query,locationId,limit);
-  return new ApiModel({baseUrl:hostedApiBase(),token:null}).findStreets(query,locationId,limit);
+  return new ApiModel({baseUrl:hostedApiBase(),token:null}).findStreets(query,locationId,limit,{signal});
 }
 
 const regionById = id => regions.find(region=>region.id===id)||null;
@@ -798,7 +869,7 @@ export async function connectApi(baseUrl, email, password, registerData) {
   if (!token) throw new Error('Az API nem küldött hitelesítési tokent.');
   const config = { baseUrl: base, token };
   const adapter = new ApiModel(config);
-  await adapter.getState();
+  await adapter.getState({includeLedger:false,includeDecisions:false});
   requireCurrentAuthAttempt(attempt);
   try { attempt.storage.setItem(API_CONFIG_KEY, JSON.stringify(config)); } catch { throw new Error('A kapcsolat nem menthető a böngésző helyi tárhelyére.'); }
   return adapter;
