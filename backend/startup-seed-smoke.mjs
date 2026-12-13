@@ -212,7 +212,7 @@ async function seededActivity(f,rows){
   if(key!=='activityagent'){
    const active=row.matches.filter(item=>(row.entities.active.kind==='search'?item.searchRequest.id:item.property.id)===row.entities.active.id);
    assert.equal(active.length,3,'The initially active profile has several ready conversations');
-   assert.equal(new Set(active.map(item=>item.partner.id)).size,3,'Active conversations involve different people');
+   assert.equal(new Set(active.map(item=>item.contact.id)).size,3,'Active conversations involve different people');
    assert.equal(active.reduce((sum,item)=>sum+item.unread,0),2,'Active chats include both read and unread incoming messages');
    const activity=row.profile.profileActivity;
    assert.equal(activity.find(item=>item.kind===row.entities.active.kind&&item.id===row.entities.active.id).unreadMessageCount,2);

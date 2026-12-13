@@ -842,6 +842,9 @@ body:has(.messages-chat-view) .content{padding-bottom:105px}
 .matched-listing-link>span,.conversation-listing-link>span{display:inline;white-space:normal;overflow:visible}
 .matched-listing-link>svg,.conversation-listing-link>svg,.incoming-card .incoming-title-link>svg,.connection-card .connection-search-title-link>svg{display:inline-block;vertical-align:-2px;margin-left:4px}
 .messages-inbox .conversation-profile-pair.is-compact .conversation-listing-link>svg:last-child{display:inline-block}
+.messages-inbox .conversation-profile-pair.is-compact .conversation-listing-copy>.conversation-listing-link{display:inline-grid;grid-template-columns:minmax(0,max-content) 13px;column-gap:4px;align-items:end;max-width:100%}
+.messages-inbox .conversation-profile-pair.is-compact .conversation-listing-copy>.conversation-listing-link>span{display:block;min-width:0;white-space:normal;overflow-wrap:anywhere}
+.messages-inbox .conversation-profile-pair.is-compact .conversation-listing-copy>.conversation-listing-link>svg:last-child{width:13px;height:13px;margin:0 0 2px}
 @media(max-width:720px){.messages-inbox .conversation-person-label,.messages-chat-view .conversation-person-label{font-size:11px}}
 
 /* A listing entry offers existing profiles before creating another one. */
