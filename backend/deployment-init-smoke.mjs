@@ -396,8 +396,11 @@ DELIMITER ;
  // Production deployment must add its independent read state without deleting
  // conversations or using notification read timestamps as evidence.
  const beforeMessageUpgrade=messagesWithoutReadState();assert.ok(beforeMessageUpgrade);
- query("UPDATE UserNotifications SET ReadAt='2026-12-12 09:00:00.654321' WHERE Kind='message_received' ORDER BY Id LIMIT 1");
- assert.equal(query("SELECT COUNT(*) FROM UserNotifications WHERE Kind='message_received' AND ReadAt IS NOT NULL"),'1','The upgrade fixture must include independently acknowledged message activity.');
+ const acknowledgedMessageNotices=Number(query("SELECT COUNT(*) FROM UserNotifications WHERE Kind='message_received' AND ReadAt IS NOT NULL"));
+ // Canonical chats may already have read receipts. Add one independent
+ // notification acknowledgement without erasing any existing history.
+ query("UPDATE UserNotifications SET ReadAt='2026-12-12 09:00:00.654321' WHERE Kind='message_received' AND ReadAt IS NULL ORDER BY Id LIMIT 1");
+ assert.equal(Number(query("SELECT COUNT(*) FROM UserNotifications WHERE Kind='message_received' AND ReadAt IS NOT NULL")),acknowledgedMessageNotices+1,'The upgrade fixture must add one independently acknowledged message notification.');
  const notificationReads=query("SELECT Id,COALESCE(DATE_FORMAT(ReadAt,'%Y-%m-%d %H:%i:%s.%f'),'unread') FROM UserNotifications ORDER BY Id");
  query(`ALTER TABLE Messages DROP INDEX IX_Messages_MatchId_ReadAt_SenderId, DROP COLUMN ReadAt;
   DELETE FROM __OtthonraSchemaVersions WHERE Version='${messageReadVersion}'`);
