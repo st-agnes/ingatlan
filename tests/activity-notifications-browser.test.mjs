@@ -273,6 +273,9 @@ async function openNotice(page,viewport,id){await interact(viewport,card(page,id
 
 async function accountWideLikes(browser,viewport){
  const t=await fixture(browser,viewport),{page,server,unread,tick}=t;
+ // Current servers return per-profile NEW/TOTAL counters. Legacy omission is
+ // still exercised by the other notification scenarios in this fixture.
+ server.includeProfileActivity=true;
  await inspect(t,async()=>{
   await page.goto(origin+'/#discover',{waitUntil:'domcontentloaded'});await page.locator('#workspace-active-profile').waitFor();await badge(page,9);await incomingBadge(page,0);assert.equal(unread(),8,'An already-read event still counts as new until the notifications menu is visited');assert.equal(server.visits.length,0);
   await navigate(page,viewport,'notifications');await readyNotifications(page);
