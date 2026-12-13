@@ -568,6 +568,18 @@ test('incoming pagination uses encoded query parameters, validates before reques
  const api=adapter();assert.deepEqual(await api.incomingLikes({offset:10,limit:5}),{active:null,items:[],total:0,offset:10,limit:5,hasMore:false,likeCost:0});const url=new URL(calls[0].url);assert.equal(url.pathname,'/api/incoming-likes');assert.equal(url.searchParams.get('offset'),'10');assert.equal(url.searchParams.get('limit'),'5');
  for(const options of [{offset:-1},{offset:1000001},{offset:'1'},{limit:0},{limit:101}])await assert.rejects(api.incomingLikes(options),/lapozási/);assert.equal(calls.length,1);
 });
+test('incoming cursor reads round-trip stable page metadata and expiry without exposing sender receipt internals',async()=>{
+ const snapshotAt='2026-12-13T10:00:00.000Z',expiresAt='2026-12-12T10:00:00.000Z',cursor='opaque +/&?=next',calls=routes({'/api/incoming-likes':{active:{kind:'search',id:ids.search},items:[{...match,propertyId:ids.property,searchRequestId:ids.search,incomingDecisionId:ids.match,incomingSeenAt:null,expiresAt,isExpired:true,recipientSeenAt:'PRIVATE-SEEN',ownerPhone:'PRIVATE-PHONE'}],total:71,hasMore:true,nextCursor:cursor,snapshotAt,offset:0,limit:50}}),api=adapter();
+ const urls=[],routed=globalThis.fetch;globalThis.fetch=(url,options)=>{urls.push(new URL(url));return routed(url,options);};
+ const first=await api.incomingLikes();assert.equal(first.nextCursor,cursor);assert.equal(first.snapshotAt,snapshotAt);assert.equal(first.items[0].expiresAt,expiresAt);assert.equal(first.items[0].isExpired,true);assert.doesNotMatch(JSON.stringify(first),/PRIVATE|recipientSeenAt/);await api.incomingLikes({cursor:first.nextCursor});const url=urls[1];assert.equal(url.searchParams.get('cursor'),cursor);assert.equal(url.searchParams.get('limit'),'50');assert.equal(calls[1].method,'GET');const before=calls.length;for(const value of ['',false,1,{},'x'.repeat(4097),'line\nfeed'])await assert.rejects(api.incomingLikes({cursor:value}),/kurzor/);assert.equal(calls.length,before);
+ const controller=new AbortController();controller.abort();await assert.rejects(api.incomingLikes({signal:controller.signal}),error=>error.code==='API_READ_CANCELLED');assert.equal(calls.length,before);
+});
+test('matched-card pages use one bounded active-profile request and exclude accidental histories while legacy thread reads remain intact',async()=>{
+ const cursor='next +&/?=',snapshotAt='2026-12-13T10:00:00.000Z',calls=routes({'/api/matches':{active:{kind:'search',id:ids.search},items:[{...match,lastMessage:match.messages[0],messagesIncluded:true}],total:65,hasMore:true,nextCursor:cursor,snapshotAt}}),api=adapter(),urls=[],routed=globalThis.fetch;globalThis.fetch=(url,options)=>{urls.push(new URL(url));return routed(url,options);};
+ const first=await api.matchesPage();assert.deepEqual(first.active,{kind:'search',id:ids.search});assert.equal(first.total,65);assert.equal(first.hasMore,true);assert.equal(first.nextCursor,cursor);assert.equal(first.snapshotAt,snapshotAt);assert.equal(first.items.length,1);assert.deepEqual(first.items[0].messages,[]);assert.equal(first.items[0].messagesIncluded,false);assert.equal(Object.hasOwn(first.items[0],'lastMessage'),false);assert.equal(first.items[0].partner.email,match.contact.email);assert.equal(calls.length,1);let url=urls[0];for(const [key,value]of Object.entries({paged:'true',activeOnly:'true',messageMode:'none',limit:'50'}))assert.equal(url.searchParams.get(key),value);
+ await api.getMatchesPage({limit:10,cursor});url=urls[1];assert.equal(url.searchParams.get('cursor'),cursor);assert.equal(url.searchParams.get('limit'),'10');const before=calls.length;for(const options of [{limit:51},{cursor:''},{cursor:false}])await assert.rejects(api.matchesPage(options),/lapozási|kurzor/);assert.equal(calls.length,before);const cancel=new AbortController();cancel.abort();await assert.rejects(api.matchesPage({signal:cancel.signal}),error=>error.code==='API_READ_CANCELLED');assert.equal(calls.length,before);
+ routes({'/api/matches':[match]});const full=await api.matches({activeOnly:true,matchId:ids.match});assert.equal(full[0].messages[0].id,match.messages[0].id);assert.equal(full[0].messages[0].text,match.messages[0].text);
+});
 
 test('notification pages map recipient-safe fields and keep unread and since-visit counts separate',async()=>{
  const notification={id:'refund-notification',kind:'like_refund',amount:2,text:'2 kredit visszatérítve.',decisionId:'paid-decision',createdAt:'2026-11-15T12:00:00Z',readAt:null,userId:'PRIVATE-OWNER',privateField:'PRIVATE-AUDIT'};
@@ -650,6 +662,9 @@ test('hosted landing is anonymous and same-origin, converts HUF and discards pri
  assert.equal(data.searches[0].maxPrice,85);assert.equal(data.searches[0].minPrice,null);assert.equal(data.properties[0].price,72.9);
  assert.equal(JSON.stringify(data).includes('PRIVATE-'),false);assert.equal('id' in data.searches[0],false);assert.equal('images' in data.properties[0],false);
 });
+test('hosted landing retains up to sixteen public cards of both kinds',async()=>{
+ globalThis.OTTHONRA_CONFIG={mode:'api',environment:'test'};globalThis.location={origin:'https://dev.otthonra.hu'};globalThis.fetch=async()=>response({searches:Array.from({length:22},(_,index)=>({title:'Keresés '+index,type:'Lakás',locations:['Budapest']})),properties:Array.from({length:22},(_,index)=>({title:'Ingatlan '+index,type:'Lakás',price:50000000,area:50,rooms:2}))});const data=await fetchLanding();assert.equal(data.searches.length,16);assert.equal(data.properties.length,16);assert.equal(data.properties.at(-1).title,'Ingatlan 15');
+});
 
 test('public landing errors never turn into hosted demo data and invalid regions never make a request',async()=>{
  globalThis.OTTHONRA_CONFIG={mode:'api',environment:'test'};globalThis.location={origin:'https://dev.otthonra.hu'};
@@ -659,11 +674,11 @@ test('public landing errors never turn into hosted demo data and invalid regions
  globalThis.fetch=async()=>{throw new TypeError('offline');};await assert.rejects(fetchLanding(),/API nem érhető/);
 });
 
-test('local public preview uses fictional safe catalog data, prioritizes searches, and returns honest regional emptiness',async()=>{
+test('local public preview returns sixteen safe fictional cards of each kind and honest regional emptiness',async()=>{
  globalThis.OTTHONRA_CONFIG={mode:'demo'};globalThis.fetch=async()=>{throw new Error('Local preview must not fetch');};
  globalThis.localStorage={getItem:()=>{throw new Error('Public preview must not read saved users');}};
  const national=await fetchLanding();assert.equal(national.scope,'national');assert.equal(national.region,null);assert.equal(national.regions.length,20);
- assert.ok(national.searches.length>national.properties.length);assert.ok(national.searches.length<=16);assert.ok(national.properties.length<=8);
+ assert.equal(national.searches.length,16);assert.equal(national.properties.length,16);
  assert.equal(JSON.stringify(national).includes('@'),false);assert.equal(JSON.stringify(national).includes('Pozsonyi'),false);
  const selected=await fetchLanding({region:'HU110'});assert.equal(selected.scope,'region');assert.ok(selected.searches.length);
  const empty=await fetchLanding({region:'HU321'});assert.equal(empty.region.label,'Hajdú-Bihar vármegye');assert.deepEqual(empty.searches,[]);assert.deepEqual(empty.properties,[]);
@@ -1175,6 +1190,9 @@ test('public detail retains only the safe pending incoming receipt fields in its
  const key='property-'+'e'.repeat(64),at='2026-12-13T10:00:00.000Z',raw={available:true,active:{kind:'search',id:ids.search,title:'Saját keresésem'},item:{property:{...property,publicListingKey:key},propertyId:ids.property,searchRequestId:ids.search,likedYou:true,incomingDecisionId:ids.match,incomingSeenAt:at,recipientSeenAt:'PRIVATE-RAW',viewerId:'PRIVATE-VIEWER'},compatible:true,isExact:true,compatibilityScore:100,canDecide:true};
  const calls=routes({['/api/listings/property/'+key+'/context']:raw}),context=await adapter().getListingContext('property',key);assert.equal(context.item.incomingDecisionId,ids.match);assert.equal(context.item.incomingSeenAt,at);assert.equal(calls.length,1);assert.equal(calls[0].method,'GET');assert.doesNotMatch(JSON.stringify(context),/PRIVATE|recipientSeenAt|viewerId|email|phone/);
  assert.equal(listingContextFromApi('property',{...raw,item:{...raw.item,incomingSeenAt:'invalid'}},key).item.incomingSeenAt,null);
+});
+test('public context retains zero percent and explicit failed criteria even when the pair is ineligible',()=>{
+ const key='property-'+'e'.repeat(64),details=[{key:'type',label:'Ingatlan típusa',expected:'Ház',actual:'Lakás',matches:false},{key:'price',label:'Ár',expected:'90 M Ft-ig',actual:'72,9 M Ft',matches:true}],raw={active:{kind:'search',id:ids.search},available:true,item:{property:{...property,publicListingKey:key},propertyId:ids.property,searchRequestId:ids.search,compatibilityScore:0,matchDetails:details},compatibilityScore:0,compatible:false,isExact:false,canDecide:false};const context=listingContextFromApi('property',raw,key);assert.equal(context.compatibilityScore,0);assert.equal(context.item.score,0);assert.deepEqual(context.item.matchDetails,details);assert.equal(context.canDecide,false);
 });
 
 test('listing profile pages keep owner budgets, authoritative scores and bounded authenticated pagination',async()=>{

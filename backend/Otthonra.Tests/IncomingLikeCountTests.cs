@@ -39,4 +39,55 @@ public class IncomingLikeCountTests
         Assert.Equal(7, json.GetProperty("newNotificationCount").GetInt32());
         Assert.Equal(4, json.GetProperty("pendingIncomingLikeCount").GetInt32());
     }
+
+    [Fact]
+    public void KeysetRemainsStableAcrossMoreThanFiftyOwnAcknowledgmentsAndTimestampTies()
+    {
+        var at = new DateTime(2026, 12, 13, 12, 0, 0, DateTimeKind.Utc);
+        var rows = Enumerable.Range(1, 110).Select(index => new IncomingLikeRow {
+            Decision = new Decision { Id = Guid.Parse($"00000000-0000-0000-0000-{index:x12}"),
+                CreatedAt = index > 100 ? at.AddDays(-15).AddMinutes(-index % 9) : at.AddMinutes(-index % 9),
+                RecipientSeenAt = index > 70 && index <= 100 ? at.AddHours(-1) : null },
+            Property = new Property(), Search = new SearchRequest(), PropertyOwnerType = "private", SearchOwnerType = "private",
+            PropertyOwnerFirstName = "Anna", SearchOwnerFirstName = "Péter"
+        }).ToList();
+        var query = rows.AsQueryable().Where(row => row.Decision.CreatedAt <= at);
+        var expected = IncomingLikes.Ordered(query, at).Select(row => row.Decision.Id).ToArray();
+        var scope = ListingPageCursor.Read(null, "incoming", Guid.NewGuid(), "search", Guid.NewGuid(), at);
+        var actual = new List<Guid>();
+        while (true)
+        {
+            var remaining = scope.Last == Guid.Empty ? query : IncomingLikes.After(query, scope);
+            var page = IncomingLikes.Ordered(remaining, at).Take(50).ToArray();
+            if (page.Length == 0) break;
+            actual.AddRange(page.Select(row => row.Decision.Id));
+            foreach (var row in page) row.Decision.RecipientSeenAt ??= at; // Same frozen-clock instant as the snapshot.
+            var last = page[^1].Decision;
+            scope = scope with { Created = last.CreatedAt, Last = last.Id, Rank = IncomingLikes.DisplayRank(last, at) };
+        }
+        Assert.Equal(expected, actual); Assert.Equal(110, actual.Distinct().Count());
+        Assert.Empty(IncomingLikes.ValidUnseen(query, at));
+        var boundary = new Decision { CreatedAt = at.AddDays(-LikeRefundPolicy.ResponseDays) };
+        Assert.False(IncomingLikes.IsExpired(boundary, at.AddTicks(-1))); Assert.True(IncomingLikes.IsExpired(boundary, at));
+        Assert.Equal(2, IncomingLikes.DisplayRank(boundary, at));
+        Assert.Equal(0, IncomingLikes.DisplayRank(new Decision { CreatedAt = at.AddHours(-1), RecipientSeenAt = at }, at));
+        Assert.Equal(1, IncomingLikes.DisplayRank(new Decision { CreatedAt = at.AddHours(-1), RecipientSeenAt = at.AddTicks(-1) }, at));
+    }
+
+    [Theory]
+    [InlineData("property")]
+    [InlineData("search")]
+    public void CursorOrderingAndGuidSeekTranslateBeforeTheBoundedSqlProjection(string kind)
+    {
+        using var db = Context();
+        var user = new User { ActiveKind = kind, ActiveEntityId = Guid.NewGuid() };
+        var at = new DateTime(2026, 12, 13, 12, 0, 0, DateTimeKind.Utc);
+        var cursor = new ListingPageCursor(1, "incoming", user.Id, kind, user.ActiveEntityId.Value, at, at.AddMinutes(-1), Guid.NewGuid());
+        var query = IncomingLikes.After(IncomingLikes.Awaiting(db, user).Where(row => row.Decision.CreatedAt <= at), cursor);
+        var sql = IncomingLikes.Ordered(query, at).Select(row => row.Decision.Id).Take(50).ToQueryString();
+        foreach (var field in new[] { user.Id, user.ActiveEntityId.Value, cursor.Last }) Assert.Contains(field.ToString(), sql);
+        foreach (var token in new[] { "ORDER BY", "CASE", "`RecipientSeenAt`", "`CreatedAt`", "NOT EXISTS", "`Matches`", "LIMIT 50" }) Assert.Contains(token, sql);
+        Assert.True(sql.IndexOf("WHERE", StringComparison.Ordinal) < sql.LastIndexOf("LIMIT 50", StringComparison.Ordinal));
+        foreach (var field in new[] { "Description", "ImagesJson", "Messages", "UserNotifications" }) Assert.DoesNotContain("`" + field + "`", sql);
+    }
 }

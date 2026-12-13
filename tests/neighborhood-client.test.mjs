@@ -23,7 +23,12 @@ test('verified neighborhood membership is a hard gate before exact and partial s
   assert.equal(evaluateMatch(home,search).score,100);
   assert.equal(evaluateMatch({...home,price:100},{...search,maxPrice:60}).eligible,true);
   for(const property of [{...home,neighborhoodIds:[]},{...home,neighborhoodIds:[wrongQuarter.id]},{...home,neighborhoodIds:undefined,neighborhood:quarter.name}]){
-    assert.deepEqual(evaluateMatch(property,{...search,maxPrice:1}),{eligible:false,isExact:false,score:0,reasons:[],matchDetails:[]});
+    const {matchDetails,...evaluation}=evaluateMatch(property,{...search,maxPrice:1});
+    assert.deepEqual(evaluation,{eligible:false,isExact:false,score:0,reasons:[]});
+    assert.deepEqual(matchDetails.find(detail=>detail.key==='location'),{key:'location',label:'Helyszín',expected:quarter.label,actual:'Debrecen',matches:false});
+    assert.equal(matchDetails.find(detail=>detail.key==='price').matches,false);
+    assert.equal(matchDetails.find(detail=>detail.key==='type').matches,true);
+    assert.deepEqual(evaluateMatch(property,{...search,maxPrice:1},{includeReasons:false}),{eligible:false,isExact:false,score:0,reasons:[],matchDetails:[]});
   }
   assert.equal(evaluateMatch({...home,locationId:'city:Szeged'},search).score,100,'polygon membership may cross the source municipality boundary');
   assert.equal(evaluateMatch(home,{...search,locationIds:[wrongQuarter.id,'city:Debrecen']}).score,100);

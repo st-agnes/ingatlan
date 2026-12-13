@@ -358,6 +358,8 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
         b.Entity<Match>().HasIndex(x => new { x.PropertyId, x.SearchRequestId }).IsUnique();
         b.Entity<Match>().HasIndex(x => new { x.PropertyId, x.SellerSeenAt });
         b.Entity<Match>().HasIndex(x => new { x.SearchRequestId, x.BuyerSeenAt });
+        b.Entity<Match>().HasIndex(x => new { x.PropertyId, x.CreatedAt, x.Id });
+        b.Entity<Match>().HasIndex(x => new { x.SearchRequestId, x.CreatedAt, x.Id });
         b.Entity<CreditEntry>().HasIndex(x => x.DecisionId).IsUnique();
         b.Entity<CreditEntry>().HasIndex(x => x.RefundedDecisionId).IsUnique();
         b.Entity<UserNotification>().HasIndex(x => x.DecisionId).IsUnique();

@@ -45,6 +45,24 @@ public class ActivityNotificationsTests
         Assert.Equal(row.PropertyId, target.PropertyId); Assert.Equal(row.SearchRequestId, target.SearchRequestId);
     }
 
+    [Theory]
+    [InlineData("property", "search")]
+    [InlineData("search", "property")]
+    public void ExpiringInterestHasItsOwnUniqueRecipientEventWithoutConsumingTheRefundDecisionKey(string actorKind, string ownKind)
+    {
+        var pair = Pair(); var decision = Like(pair.Property, pair.Search, actorKind);
+        var first = ActivityNotifications.IncomingExpiring(decision, pair.Property, pair.Search, At.AddDays(13));
+        var replay = ActivityNotifications.IncomingExpiring(decision, pair.Property, pair.Search, At.AddDays(13).AddHours(1));
+        Assert.Equal("incoming_expiring", first.Kind);
+        Assert.Equal("incoming_expiring:" + decision.Id.ToString("D"), first.EventKey);
+        Assert.Equal((first.UserId, first.EventKey), (replay.UserId, replay.EventKey));
+        Assert.NotEqual(ActivityNotifications.IncomingLike(decision, pair.Property, pair.Search).EventKey, first.EventKey);
+        Assert.Equal(actorKind == "property" ? pair.Buyer.Id : pair.Seller.Id, first.UserId);
+        Assert.Equal(ownKind, first.EntityKind); Assert.Null(first.DecisionId); Assert.Null(first.ReadAt);
+        var target = NotificationItem.From(first).Target!;
+        Assert.Equal("incoming", target.Page); Assert.Equal(first.PropertyId, target.PropertyId); Assert.Equal(first.SearchRequestId, target.SearchRequestId);
+    }
+
     [Fact]
     public void ReceiptIdentityIsStableAcrossDisplayChangesAndDistinctForDifferentSourceEvents()
     {

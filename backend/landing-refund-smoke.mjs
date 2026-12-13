@@ -42,7 +42,7 @@ function noPrivateFields(value,path=[]){
 async function publicLanding(f){
  const national=await api('/public/landing');assert.equal(national.scope,'national');assert.equal(national.region,null);
  assert.equal(national.regions.length,20);assert.equal(new Set(national.regions.map(r=>r.id)).size,20);
- assert.ok(national.searches.length>0&&national.searches.length<=16);assert.ok(national.properties.length>0&&national.properties.length<=8);
+ assert.ok(national.searches.length>0&&national.searches.length<=16);assert.ok(national.properties.length>0&&national.properties.length<=16);
  for(const page of [national,await api('/public/landing?region=HU222'),await api('/public/landing?region=HU321')]){
   noPrivateFields(page);const raw=JSON.stringify(page);assert.ok(!raw.includes(f.secret),'Public landing exposed a private description or address');
   for(const teaser of [...page.searches,...page.properties]){
@@ -69,17 +69,19 @@ if(mode==='--setup'){
  for(const [key,accountType] of [['seller','private'],['buyer','private'],['agent','agent']]){
   const session=await api('/auth/register',{method:'POST',body:{name:displayNames[key],email:`refund-${key}-${suffix}@example.test`,password:'RefundIntegration2026!',phone:'+36 30 555 0777',accountType}});tokens[key]=session.accessToken;ids[key]=session.user.id;
  }
- for(const key of ['seller','agent'])await api('/credits/demo-topup',{token:tokens[key],method:'POST',body:{amount:20}});
+ // Eleven seller requests spend22 credits; fund this disposable fixture with
+ // the next supported package, while keeping production balances untouched.
+ for(const key of ['seller','agent'])await api('/credits/demo-topup',{token:tokens[key],method:'POST',body:{amount:key==='seller'?50:20}});
  const property={condition:'Jó',buildingFloors:3,hideStreet:true,hideHouseNumber:true,title:'Napfényes otthon az Őrségben',description:secret,locationId:'city:Őriszentpéter',city:'Őriszentpéter',district:'',type:'Lakás',price:55000000,area:77,rooms:3,wholeRooms:3,halfRooms:0,floor:2,address:secret+' street 10',images:[],balcony:false,elevator:false};
  const criteria={title:'Tágas otthont keresek több városban',description:secret,locationIds:['city:Őriszentpéter','city:Debrecen'],city:'Őriszentpéter',type:'Lakás',maxPrice:70000000,minArea:60,maxArea:100,minRooms:2,maxRooms:4,balcony:false,elevator:false};
  const search=await api('/searches',{token:tokens.buyer,method:'POST',body:criteria,status:201});
  const agentSearch=await api('/searches',{token:tokens.agent,method:'POST',body:criteria,status:201});
  await active(tokens.buyer,'search',search.id);await active(tokens.agent,'search',agentSearch.id);
  const properties={},cases={};
- for(const name of ['due','timelyPass','timelyLike','latePass','lateLike','young','freePass','agentDue','privateFree']){
+ for(const name of ['due','timelyPass','timelyLike','latePass','lateLike','young','freePass','agentDue','privateFree','seenBefore','seenAt','seenAfter','warningUnseen','warningSeen','warningFree']){
   const p=await api('/properties',{token:tokens.seller,method:'POST',body:property,status:201});properties[name]=p;
   if(name==='agentDue'){assert.equal((await decision(tokens.agent,p,agentSearch)).charged,1);cases[name]={actor:'agent',kind:'search',propertyId:p.id,searchId:agentSearch.id,expected:1};}
-  else if(name==='privateFree'){await active(tokens.buyer,'search',search.id);assert.equal((await decision(tokens.buyer,p,search)).charged,0);cases[name]={actor:'buyer',kind:'search',propertyId:p.id,searchId:search.id,expected:0};}
+  else if(['privateFree','warningFree'].includes(name)){await active(tokens.buyer,'search',search.id);assert.equal((await decision(tokens.buyer,p,search)).charged,0);cases[name]={actor:'buyer',kind:'search',propertyId:p.id,searchId:search.id,expected:0};}
   else{
    // Each mutual case needs two unconnected fixed profiles. Keep the pending
    // refund search unconnected until its own late reply in --verify.
@@ -87,7 +89,7 @@ if(mode==='--setup'){
     ?await api('/searches',{token:tokens.buyer,method:'POST',body:{...criteria,title:'Önálló kölcsönös visszatérítéspróba: '+name},status:201})
     :search;
    await active(tokens.seller,'property',p.id);assert.equal((await decision(tokens.seller,p,caseSearch,name!=='freePass')).charged,name==='freePass'?0:2);
-   cases[name]={actor:'seller',kind:'property',propertyId:p.id,searchId:caseSearch.id,expected:['due','latePass','lateLike'].includes(name)?2:0};
+   cases[name]={actor:'seller',kind:'property',propertyId:p.id,searchId:caseSearch.id,expected:['due','latePass','lateLike','seenAfter'].includes(name)?2:0};
    if(['timelyPass','timelyLike','latePass','lateLike'].includes(name)){
     await active(tokens.buyer,'search',caseSearch.id);
     await decision(tokens.buyer,p,caseSearch,name.endsWith('Like'));
@@ -120,12 +122,27 @@ if(mode==='--setup'){
 }else{
  const f=JSON.parse(await readFile(fixturePath,'utf8'));
  if(mode==='--verify'){
+  const inbox=await api('/incoming-likes?limit=50',{token:f.tokens.buyer});
+  const expired=inbox.items.find(item=>item.incomingDecisionId===f.cases.due.decisionId);
+  assert.ok(expired,'Expired unanswered requests remain in the recipient history');assert.equal(expired.isExpired,true);assert.equal(expired.incomingSeenAt,null);
+  assert.equal(Date.parse(expired.expiresAt)-Date.parse(f.originalCreatedAt[f.cases.due.decisionId]),14*24*60*60*1000,'The deadline is derived from the immutable original request time');
+  // An actual first view after expiry remains useful history, but cannot erase
+  // the credit refund already owed at the original fourteen-day deadline.
+  const viewed=await api('/incoming-likes/seen',{token:f.tokens.buyer,method:'POST',body:{kind:'search',id:f.search.id,decisionIds:[f.cases.due.decisionId]}});
+  assert.equal(viewed.items.length,1);assert.equal(viewed.items[0].id,f.cases.due.decisionId);assert.ok(Date.parse(viewed.items[0].seenAt));
   // Simultaneous catch-up paths exercise the same durable refunds independently.
   await Promise.all(Array.from({length:12},(_,i)=>api(['/me','/credits/ledger','/notifications','/me/entities'][i%4],{token:f.tokens[i%2===0?'seller':'agent']})));
-  for(const [key,expectedRefund,count] of [['seller',6,3],['agent',1,1],['buyer',0,0]]){
-   const token=f.tokens[key],profile=await api('/me',{token}),baseline=f.notificationBaselines[key];assert.equal(profile.credits,f.balances[key]+expectedRefund);assert.equal(profile.unreadNotificationCount,baseline.unreadCount+count);
-   const notifications=await api('/notifications',{token});assert.equal(notifications.total,baseline.total+count);assert.equal(notifications.unreadCount,baseline.unreadCount+count);assert.equal(notifications.items.length,notifications.total);
+  await Promise.all(Array.from({length:6},()=>api('/notifications',{token:f.tokens.buyer})));
+  for(const [key,expectedRefund,count,warnings] of [['seller',8,4,1],['agent',1,1,0],['buyer',0,0,2]]){
+   const token=f.tokens[key],profile=await api('/me',{token}),baseline=f.notificationBaselines[key];assert.equal(profile.credits,f.balances[key]+expectedRefund);assert.equal(profile.unreadNotificationCount,baseline.unreadCount+count+warnings);
+   if(key==='buyer'){const counts=profile.profileActivity.find(item=>item.kind==='search'&&item.id===f.search.id);assert.equal(counts.pendingIncomingLikeCount,inbox.total,'TOTAL includes the expired retained cards');assert.equal(counts.unseenIncomingLikeCount,2,'Only the young and last-day unseen requests count as NEW; expired unseen rows do not');}
+   const notifications=await api('/notifications',{token});assert.equal(notifications.total,baseline.total+count+warnings);assert.equal(notifications.unreadCount,baseline.unreadCount+count+warnings);assert.equal(notifications.items.length,notifications.total);
    const refundItems=notifications.items.filter(item=>item.kind==='like_refund');assert.equal(refundItems.length,count);
+   const expiring=notifications.items.filter(item=>item.kind==='incoming_expiring');assert.equal(expiring.length,warnings,'Only still-pending requests inside their last24h receive a once-only warning, irrespective of seen state or price');
+   if(warnings){
+    assert.deepEqual(expiring.map(item=>item.target.propertyId).sort(),(key==='seller'?[f.properties.warningFree.id]:[f.properties.warningUnseen.id,f.properties.warningSeen.id]).sort());
+    for(const notice of expiring){assert.equal(notice.target.page,'incoming');assert.equal(notice.target.entityKind,key==='seller'?'property':'search');assert.equal(notice.target.entityId,key==='seller'?f.properties.warningFree.id:f.search.id);assert.equal(notice.decisionId,null);assert.equal(notice.readAt,null);assert.match(notice.text,/24/);const context=await api('/notifications/'+notice.id+'/context',{token});assert.equal(context.available,true);assert.equal(context.item.myDecision,null);assert.equal(context.item.searchRequestId,f.search.id);await api('/notifications/'+notice.id+'/context',{token:f.tokens[key==='seller'?'buyer':'seller'],status:404});}
+   }
    const expectedCases=Object.values(f.cases).filter(c=>c.actor===key&&c.expected>0);
    assert.deepEqual(refundItems.map(n=>n.decisionId).sort(),expectedCases.map(c=>c.decisionId).sort());
    for(const n of refundItems){assert.equal(n.amount,expectedCases.find(c=>c.decisionId===n.decisionId).expected);assert.ok(n.text.includes('14'));assert.equal(n.readAt,null);assert.ok(!Object.hasOwn(n,'userId'));}
@@ -144,9 +161,14 @@ if(mode==='--setup'){
   // A late reply can still match the original like without reclaiming the refund.
   const late=await decision(f.tokens.buyer,f.properties.due,f.search);assert.ok(late.matchId);assert.equal(late.charged,0);
   await active(f.tokens.seller,'property',f.properties.due.id);
-  const repeat=await decision(f.tokens.seller,f.properties.due,f.search);assert.equal(repeat.charged,0);assert.equal(repeat.credits,f.balances.seller+6);
+  const repeat=await decision(f.tokens.seller,f.properties.due,f.search);assert.equal(repeat.charged,0);assert.equal(repeat.recorded,false);assert.equal(repeat.credits,f.balances.seller+8);
+  // Replaying the original request after an opposite rejection neither resends
+  // interest nor starts a new paid period; the opposite choice stays immutable.
+  await active(f.tokens.seller,'property',f.properties.timelyPass.id);
+  const rejectedReplay=await decision(f.tokens.seller,f.properties.timelyPass,{id:f.cases.timelyPass.searchId});assert.equal(rejectedReplay.recorded,false);assert.equal(rejectedReplay.charged,0);
+  await api('/decisions',{token:f.tokens.seller,method:'POST',body:{propertyId:f.properties.timelyPass.id,searchRequestId:f.cases.timelyPass.searchId,liked:false},status:409});
   f.final={};for(const key of Object.keys(f.tokens))f.final[key]={credits:(await api('/me',{token:f.tokens[key]})).credits,notifications:notificationSnapshot(await api('/notifications',{token:f.tokens[key]})),ledger:byId(await api('/credits/ledger',{token:f.tokens[key]}))};
-  await save(f);console.log('Refund API verification passed: exact2/1credits, both timely replies excluded, late replies refunded, free/young decisions excluded, concurrent exactly-once catch-up, private notifications, read state, paging and late match.');
+  await save(f);console.log('Refund API verification passed: seen-before/at-deadline suppress refunds, late views/replies preserve owed credits, seen/unseen last-day warnings arrive once, rejected/expired replay is immutable, concurrent refunds and late mutual match preserve privacy/history.');
  }else if(mode==='--preserved'){
   for(const key of Object.keys(f.tokens)){
    assert.equal((await api('/me',{token:f.tokens[key]})).credits,f.final[key].credits);

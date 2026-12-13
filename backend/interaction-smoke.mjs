@@ -37,8 +37,16 @@ const decision=(token,p,s,liked=true,status=200)=>api('/decisions',{token,method
 async function pendingBadge(token,expected){assert.equal((await api('/me',{token})).pendingIncomingLikeCount,expected,'The navigation badge must count only the active owned profile’s unanswered interests');}
 const displayNames={a1:'Nagy Péter',a2:'Tóth Márk',b1:'Kovács Anna',b2:'Szabó Eszter'};
 function privatePage(page){for(const row of page.items){assert.equal(row.property.address,'');assert.equal(row.myDecision,null);assert.equal(row.matchId,null);for(const entity of [row.property,row.searchRequest]){for(const field of ['phone','email','contact','passwordHash','ownerName'])assert.equal(Object.hasOwn(entity,field),false);assert.ok(['Péter','Márk','Anna','Eszter'].includes(entity.ownerFirstName));}assert.ok(row.matchDetails.length>=5);assert.equal(row.likedYou,true);assert.ok(!Number.isNaN(Date.parse(row.likedAt)));}const serialized=JSON.stringify(page);for(const name of Object.values(displayNames))assert.ok(!serialized.includes(name),'Incoming cards must expose only the first name before contact access');}
+function incomingSnapshot(page){
+ const {snapshotAt,nextCursor,...persisted}=page;
+ assert.equal(typeof snapshotAt,'string');assert.ok(Number.isFinite(Date.parse(snapshotAt)),'Each read captures a valid sorting boundary');
+ assert.ok(Number.isInteger(page.limit)&&page.limit>=1&&page.limit<=50);
+ if(page.hasMore){assert.equal(typeof nextCursor,'string');assert.match(nextCursor,/^[A-Za-z0-9_-]{1,768}$/);}
+ else assert.equal(nextCursor,null);
+ return persisted;
+}
 async function verify(f){
- for(const key of ['a1','b2']){const page=await api('/incoming-likes',{token:f.tokens[key]});privatePage(page);assert.deepEqual(page,f.incoming[key],'Incoming likes changed after a restart');await pendingBadge(f.tokens[key],page.total);}
+ for(const key of ['a1','b2']){const page=await api('/incoming-likes',{token:f.tokens[key]});privatePage(page);assert.deepEqual(incomingSnapshot(page),incomingSnapshot(f.incoming[key]),'Persisted incoming likes changed after a restart');await pendingBadge(f.tokens[key],page.total);}
  for(const key of Object.keys(f.tokens)){const profile=await api('/me',{token:f.tokens[key]});assert.equal(profile.credits,f.balances[key]);assert.deepEqual(await api('/credits/ledger',{token:f.tokens[key]}),f.ledgers[key]);}
  const rows=await api('/me/entities',{token:f.tokens.b2});assert.equal(rows.reportedEntities.length,7);assert.ok(rows.reportedEntities.every(row=>!Object.hasOwn(row,'createdAt')));
  const slim=await api('/me/entities?includeDecisions=false',{token:f.tokens.b2}),{decisions,decisionsIncluded,...unchanged}=rows;

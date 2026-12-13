@@ -6,12 +6,44 @@ namespace Otthonra.Api;
 public static class LikeRefundPolicy
 {
     public const int ResponseDays = 14;
+    public const int WarningHours = 24;
     public static DateTime Deadline(Decision decision) => decision.CreatedAt.AddDays(ResponseDays);
 
     // A delayed job must still refund a late reply; both likes and passes are replies.
     public static bool IsDue(Decision decision, DateTime now, DateTime? repliedAt) =>
         decision.Liked && decision.Charged > 0 && decision.RefundedAt is null
-        && now >= Deadline(decision) && (!repliedAt.HasValue || repliedAt.Value > Deadline(decision));
+        && now >= Deadline(decision)
+        && (!decision.RecipientSeenAt.HasValue || decision.RecipientSeenAt.Value > Deadline(decision))
+        && (!repliedAt.HasValue || repliedAt.Value > Deadline(decision));
+
+    public static bool ShouldWarn(Decision decision, DateTime now, DateTime? repliedAt) =>
+        decision.Liked && decision.RefundedAt is null && repliedAt is null
+        && now >= Deadline(decision).AddHours(-WarningHours) && now < Deadline(decision);
+
+    public static IQueryable<Decision> DueRefunds(AppDb db, DateTime now, Guid? userId = null)
+    {
+        var cutoff = now.AddDays(-ResponseDays);
+        var query = db.Decisions.AsNoTracking().Where(decision => decision.Liked && decision.Charged > 0
+            && decision.RefundedAt == null && decision.CreatedAt <= cutoff
+            && (decision.RecipientSeenAt == null || decision.RecipientSeenAt > decision.CreatedAt.AddDays(ResponseDays))
+            && !db.Decisions.Any(reply => reply.PropertyId == decision.PropertyId
+                && reply.SearchRequestId == decision.SearchRequestId && reply.ActorKind != decision.ActorKind
+                && reply.CreatedAt <= decision.CreatedAt.AddDays(ResponseDays)));
+        return userId.HasValue ? query.Where(decision => decision.ActorUserId == userId.Value) : query;
+    }
+
+    public static IQueryable<Decision> ExpiringRequests(AppDb db, DateTime now, Guid? recipientId = null)
+    {
+        var earliest = now.AddDays(-ResponseDays);
+        var latest = earliest.AddHours(WarningHours);
+        IQueryable<Decision> Side(string kind) => IncomingLikes.AwaitingAll(db, kind)
+            .Where(row => row.Decision.CreatedAt > earliest && row.Decision.CreatedAt <= latest && row.Decision.RefundedAt == null
+                && (!recipientId.HasValue || (kind == "property" ? row.Property.OwnerId : row.Search.OwnerId) == recipientId.Value)
+                && !db.UserNotifications.Any(notification => notification.UserId == (kind == "property" ? row.Property.OwnerId : row.Search.OwnerId)
+                    && notification.EventKey == "incoming_expiring:" + row.Decision.Id.ToString().ToLower()))
+            .Select(row => row.Decision);
+        return Side("property").Concat(Side("search"));
+    }
 }
 
 /// <summary>Durable, replay-safe refunds. Every call uses fresh contexts and database locks.</summary>
@@ -23,17 +55,11 @@ public sealed class LikeRefundService(IServiceScopeFactory scopes, TimeProvider 
     {
         if (feedbackRefunds is not null) await feedbackRefunds.RunAsync(userId, cancellationToken);
         var now = clock.GetUtcNow().UtcDateTime;
-        var cutoff = now.AddDays(-LikeRefundPolicy.ResponseDays);
         List<Guid> candidates;
         await using (var scope = scopes.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<AppDb>();
-            var query = db.Decisions.AsNoTracking().Where(decision => decision.Liked && decision.Charged > 0
-                && decision.RefundedAt == null && decision.CreatedAt <= cutoff
-                && !db.Decisions.Any(reply => reply.PropertyId == decision.PropertyId
-                    && reply.SearchRequestId == decision.SearchRequestId && reply.ActorKind != decision.ActorKind
-                    && reply.CreatedAt <= decision.CreatedAt.AddDays(LikeRefundPolicy.ResponseDays)));
-            if (userId.HasValue) query = query.Where(decision => decision.ActorUserId == userId.Value);
+            var query = LikeRefundPolicy.DueRefunds(db, now, userId);
             candidates = await query.OrderBy(decision => decision.CreatedAt).ThenBy(decision => decision.Id)
                 .Select(decision => decision.Id).Take(BatchSize).ToListAsync(cancellationToken);
         }
@@ -47,6 +73,15 @@ public sealed class LikeRefundService(IServiceScopeFactory scopes, TimeProvider 
                 logger.LogError(error, "Refund for decision {DecisionId} exceeds the credit balance range; continuing the batch.", id);
             }
         }
+        List<Guid> expiring;
+        await using (var scope = scopes.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDb>();
+            expiring = await LikeRefundPolicy.ExpiringRequests(db, clock.GetUtcNow().UtcDateTime, userId)
+                .OrderBy(decision => decision.CreatedAt).ThenBy(decision => decision.Id)
+                .Select(decision => decision.Id).Take(BatchSize).ToListAsync(cancellationToken);
+        }
+        foreach (var id in expiring) await WarnOneAsync(id, cancellationToken);
         return refunded;
     }
 
@@ -57,16 +92,9 @@ public sealed class LikeRefundService(IServiceScopeFactory scopes, TimeProvider 
         var candidate = await db.Decisions.AsNoTracking().SingleOrDefaultAsync(decision => decision.Id == decisionId, cancellationToken);
         if (candidate is null || !LikeRefundPolicy.IsDue(candidate, now, null)) return false;
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
-        // Keep the same lock order as /decisions: actor user, property, search.
-        // The pair locks serialize replies/refunds across all Cloud Run instances.
-        var user = (await db.Users.FromSqlInterpolated($"SELECT * FROM `Users` WHERE `Id` = {candidate.ActorUserId} FOR UPDATE")
-            .ToListAsync(cancellationToken)).SingleOrDefault();
-        if (user is null) return false;
-        var property = (await db.Properties.FromSqlInterpolated($"SELECT * FROM `Properties` WHERE `Id` = {candidate.PropertyId} FOR UPDATE")
-            .ToListAsync(cancellationToken)).SingleOrDefault();
-        var search = (await db.SearchRequests.FromSqlInterpolated($"SELECT * FROM `SearchRequests` WHERE `Id` = {candidate.SearchRequestId} FOR UPDATE")
-            .ToListAsync(cancellationToken)).SingleOrDefault();
-        if (property is null || search is null) return false;
+        var pair = await LockPairAsync(db, candidate, cancellationToken);
+        if (pair is null) return false;
+        var user = pair.Value.Users.Single(row => row.Id == candidate.ActorUserId);
         var original = await db.Decisions.SingleOrDefaultAsync(decision => decision.Id == decisionId, cancellationToken);
         if (original is null) return false; // A scoped test reset already removed this decision.
         var repliedAt = await db.Decisions.AsNoTracking().Where(reply => reply.PropertyId == original.PropertyId
@@ -77,7 +105,7 @@ public sealed class LikeRefundService(IServiceScopeFactory scopes, TimeProvider 
         // the separate unique refund key prevents duplicate positive ledger entries.
         original.RefundedAt = now;
         user.Credits = checked(user.Credits + original.Charged);
-        var text = $"Visszakaptál {original.Charged} kreditet, mert egy kedvelésedre 14 napon belül nem érkezett válasz.";
+        var text = $"Visszakaptál {original.Charged} kreditet, mert kapcsolatfelvételi kérelmedet 14 napon belül nem nézték meg és nem válaszolták meg.";
         db.CreditEntries.Add(new CreditEntry {
             UserId = user.Id, Amount = original.Charged, Description = "14 napja megválaszolatlan kedvelés visszatérítése",
             RefundedDecisionId = original.Id, CreatedAt = now
@@ -88,6 +116,50 @@ public sealed class LikeRefundService(IServiceScopeFactory scopes, TimeProvider 
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return true;
+    }
+
+    private async Task<bool> WarnOneAsync(Guid decisionId, CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDb>();
+        var candidate = await db.Decisions.AsNoTracking().SingleOrDefaultAsync(row => row.Id == decisionId, ct);
+        if (candidate is null || !LikeRefundPolicy.ShouldWarn(candidate, clock.GetUtcNow().UtcDateTime, null)) return false;
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+        var pair = await LockPairAsync(db, candidate, ct);
+        if (pair is null) return false;
+        var (_, property, search) = pair.Value;
+        var recipient = candidate.ActorKind == "property" ? search.OwnerId : property.OwnerId;
+        var recipientKind = candidate.ActorKind == "property" ? "search" : "property";
+        var now = clock.GetUtcNow().UtcDateTime;
+        // Recheck the canonical pending guards under both account/pair locks.
+        // Replies, archival and established connections may change while queued.
+        var pending = await IncomingLikes.AwaitingProfiles(db, recipient, recipientKind)
+            .Select(row => row.Decision).SingleOrDefaultAsync(row => row.Id == decisionId, ct);
+        if (pending is null || !LikeRefundPolicy.ShouldWarn(pending, now, null)) return false;
+        var item = ActivityNotifications.IncomingExpiring(pending, property, search, now);
+        if (await db.UserNotifications.AnyAsync(row => row.UserId == item.UserId && row.EventKey == item.EventKey, ct)) return false;
+        db.UserNotifications.Add(item);
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+        return true;
+    }
+
+    private static async Task<(User[] Users, Property Property, SearchRequest Search)?> LockPairAsync(AppDb db, Decision candidate, CancellationToken ct)
+    {
+        var owners = await (from property in db.Properties.AsNoTracking()
+            from search in db.SearchRequests.AsNoTracking()
+            where property.Id == candidate.PropertyId && search.Id == candidate.SearchRequestId
+            select new { PropertyOwner = property.OwnerId, SearchOwner = search.OwnerId }).SingleOrDefaultAsync(ct);
+        if (owners is null) return null;
+        // Same order as /decisions: all accounts, then property and search.
+        // Sender-only locking can deadlock with a recipient receipt or reply.
+        var users = await ActivityNotifications.LockUsersAsync(db, [candidate.ActorUserId, owners.PropertyOwner, owners.SearchOwner], ct);
+        var propertyRow = (await db.Properties.FromSqlInterpolated($"SELECT * FROM `Properties` WHERE `Id` = {candidate.PropertyId} FOR UPDATE").ToListAsync(ct)).SingleOrDefault();
+        var searchRow = (await db.SearchRequests.FromSqlInterpolated($"SELECT * FROM `SearchRequests` WHERE `Id` = {candidate.SearchRequestId} FOR UPDATE").ToListAsync(ct)).SingleOrDefault();
+        if (propertyRow is null || searchRow is null || propertyRow.OwnerId != owners.PropertyOwner || searchRow.OwnerId != owners.SearchOwner
+            || !(candidate.ActorKind == "property" && candidate.ActorUserId == propertyRow.OwnerId
+                || candidate.ActorKind == "search" && candidate.ActorUserId == searchRow.OwnerId)) return null;
+        return (users, propertyRow, searchRow);
     }
 }
 

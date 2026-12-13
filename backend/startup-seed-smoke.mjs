@@ -63,6 +63,7 @@ async function seededLanding(){
  const {regions}=JSON.parse(await readFile(new URL('./Otthonra.Api/Data/regions.json',import.meta.url),'utf8'));
  const {areas}=JSON.parse(await readFile(new URL('../dist/data/agglomerations.json',import.meta.url),'utf8'));
  const cityRegions=new Map(regions.flatMap(region=>region.settlements.map(city=>[city,region.id])));
+ const propertyCounts=new Map();for(const fixture of DEMO_FIXTURES.filter(item=>item.kind==='property'&&!item.input.archived)){const id=cityRegions.get(fixture.input.city);propertyCounts.set(id,(propertyCounts.get(id)||0)+1);}
  const labelRegions=new Map([...cityRegions].map(([city,id])=>[city,new Set([id])]));
  for(const roman of ['I','II','III','IV','V','VI','VII','VIII','IX','X','XI','XII','XIII','XIV','XV','XVI','XVII','XVIII','XIX','XX','XXI','XXII','XXIII'])labelRegions.set(`Budapest ${roman}. kerület`,new Set(['HU110']));
  for(const area of areas)labelRegions.set(`${area.city} és környéke (${area.settlements.length} település)`,new Set(area.settlements.map(city=>cityRegions.get(city))));
@@ -88,7 +89,7 @@ async function seededLanding(){
   assert.deepEqual(Object.keys(page).sort(),['properties','region','regions','scope','searches']);
   assert.deepEqual(page.regions,expectedRegions);assert.deepEqual(page.region,{id:region.id,label:region.label});assert.equal(page.scope,'region');
   assert.equal(page.searches.length,16,`${region.id}: the shipped catalog needs sixteen search previews`);
-  assert.equal(page.properties.length,8,`${region.id}: the shipped catalog needs eight property previews`);
+  assert.equal(page.properties.length,Math.min(16,propertyCounts.get(region.id)||0),`${region.id}: show up to sixteen property previews from the shipped county catalog`);
   for(const [kind,items,keys] of [['search',page.searches,searchKeys],['property',page.properties,propertyKeys]]){
    const types=new Set(items.map(row=>row.type));assert.ok(types.has('Ház')&&types.has('Lakás'),`${region.id}: ${kind} previews must include houses and apartments`);assert.ok([...types].every(type=>['Ház','Lakás','Nyaraló'].includes(type)));
    for(const [index,row] of items.entries()){
@@ -220,9 +221,15 @@ async function seededActivity(f,rows){
   }
   for(const kind of ['incoming_like','match_created','message_received','credit_added'])assert.ok(notices.items.some(item=>item.kind===kind),key+' needs '+kind);
   const incoming=await api('/incoming-likes?offset=0&limit=50',{token});assert.equal(incoming.total,expected.incoming);assert.deepEqual(incoming.active,row.entities.active);assert.equal(incoming.items.length,50);assert.equal(incoming.hasMore,true);
-  const rest=await api('/incoming-likes?offset=50&limit=50',{token});assert.equal(rest.total,expected.incoming);assert.equal(rest.items.length,expected.incoming-50);assert.equal(rest.hasMore,false);
+  assert.ok(incoming.nextCursor);assert.ok(incoming.snapshotAt);
+  const paintedIds=incoming.items.map(item=>item.incomingDecisionId);assert.equal(new Set(paintedIds).size,50);
+  const receipt=await api('/incoming-likes/seen',{token,method:'POST',body:{...incoming.active,decisionIds:paintedIds}});
+  assert.equal(receipt.items.length,50);assert.equal(receipt.activity.unseenIncomingLikeCount,expected.incoming-50);
+  const rest=await api('/incoming-likes?limit=50&cursor='+encodeURIComponent(incoming.nextCursor),{token});assert.equal(rest.total,expected.incoming);assert.equal(rest.items.length,expected.incoming-50);assert.equal(rest.hasMore,false);
+  assert.equal(rest.snapshotAt,incoming.snapshotAt,'Acknowledging the first fifty keeps the original ordering snapshot');
+  assert.ok(rest.items.every(item=>!paintedIds.includes(item.incomingDecisionId)),'Seen acknowledgments cannot reshuffle cursor pages and skip or repeat requests');
   const pendingItems=[...incoming.items,...rest.items];assert.equal(new Set(pendingItems.map(item=>item.propertyId+':'+item.searchRequestId)).size,expected.incoming,'Pending incoming pages must not repeat or include answered/matched pairs');
-  for(const item of pendingItems){assert.equal(item.myDecision,null);assert.equal(item.matchId,null);assert.equal(item.compatible,true);assert.ok(Number.isInteger(item.compatibilityScore)&&item.compatibilityScore>=20&&item.compatibilityScore<=100);assert.equal(item.isExact,item.compatibilityScore===100);}
+  for(const item of pendingItems){assert.equal(item.myDecision,null);assert.equal(item.matchId,null);assert.equal(item.compatible,true);assert.ok(Number.isInteger(item.compatibilityScore)&&item.compatibilityScore>=20&&item.compatibilityScore<=100);assert.equal(item.isExact,item.compatibilityScore===100);assert.equal(item.isExpired,false);assert.equal(Date.parse(item.expiresAt)-Date.parse(item.likedAt),14*86400000);}
   if(key!=='activityagent'){
    const counterpart=item=>row.entities.active.kind==='property'?item.searchRequest:item.property;
    assert.ok(new Set(pendingItems.map(item=>counterpart(item).ownerId)).size>=8,'Real seeded incoming requests must come from many different owners');

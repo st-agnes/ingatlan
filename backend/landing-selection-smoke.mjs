@@ -43,7 +43,7 @@ if(mode==='--setup'){
  let prior=null;
  for(let i=0;i<8;i++){
   const page=await api('/public/landing?region=HU233');
-  assert.equal(page.scope,'region');assert.equal(page.region.id,'HU233');assert.equal(page.searches.length,16);assert.equal(page.properties.length,8);
+  assert.equal(page.scope,'region');assert.equal(page.region.id,'HU233');assert.equal(page.searches.length,16);assert.equal(page.properties.length,16);
   assert.deepEqual([...new Set(page.searches.map(row=>row.type))].sort(),[...types].sort());
   assert.deepEqual([...new Set(page.properties.map(row=>row.type))].sort(),[...types].sort());
   assert.ok(new Set(page.searches.map(row=>row.maxPrice)).size>=3,'Search previews should cover several budgets');

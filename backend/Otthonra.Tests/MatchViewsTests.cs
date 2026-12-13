@@ -23,6 +23,12 @@ public class MatchViewsTests
             Assert.Contains(entity.GetIndexes(), index => !index.IsUnique && index.Properties.Select(item => item.Name).SequenceEqual(new[] { profile, seen }));
         }
         var match = new Match(); Assert.Null(match.SellerSeenAt); Assert.Null(match.BuyerSeenAt);
+        foreach (var target in new[] { nameof(Match.PropertyId), nameof(Match.SearchRequestId) })
+            Assert.Contains(entity.GetIndexes(), index => index.Properties.Select(item => item.Name)
+                .SequenceEqual(new[] { target, nameof(Match.CreatedAt), nameof(Match.Id) }));
+        var ddl = db.Database.GenerateCreateScript();
+        Assert.Contains("IX_Matches_PropertyId_CreatedAt_Id", ddl);
+        Assert.Contains("IX_Matches_SearchRequestId_CreatedAt_Id", ddl);
     }
 
     [Fact]
@@ -85,5 +91,38 @@ public class MatchViewsTests
         Assert.DoesNotContain("`Description`", sql); Assert.DoesNotContain("`ImagesJson`", sql);
         var seen = db.Model.FindEntityType(typeof(Decision))!.FindProperty(nameof(Decision.RecipientSeenAt))!;
         Assert.Equal(typeof(DateTime?), seen.ClrType); Assert.True(seen.IsNullable); Assert.Null(new Decision().RecipientSeenAt);
+    }
+
+    [Fact]
+    public void OpaqueCursorsBindListOwnerAndActiveProfileAndValidateTimeAndPrecision()
+    {
+        var now = new DateTime(2026, 12, 13, 12, 0, 0, DateTimeKind.Utc).AddTicks(19);
+        var owner = Guid.NewGuid(); var profile = Guid.NewGuid(); var id = Guid.NewGuid();
+        var first = ListingPageCursor.Read(null, "matches", owner, "property", profile, now);
+        Assert.Equal(0, first.Snapshot.Ticks % 10);
+        var value = first.Encode(first.Snapshot.AddMinutes(-1), id);
+        var cursor = ListingPageCursor.Read(value, "matches", owner, "property", profile, now.AddSeconds(1));
+        Assert.Equal(first.Snapshot, cursor.Snapshot); Assert.Equal(id, cursor.Last);
+        Assert.Equal(409, Assert.Throws<ApiException>(() => ListingPageCursor.Read(value, "incoming", owner, "property", profile, now)).Status);
+        Assert.Equal(409, Assert.Throws<ApiException>(() => ListingPageCursor.Read(value, "matches", Guid.NewGuid(), "property", profile, now)).Status);
+        Assert.Equal(409, Assert.Throws<ApiException>(() => ListingPageCursor.Read(value, "matches", owner, "property", Guid.NewGuid(), now)).Status);
+        foreach (var invalid in new[] { "", "bad!", new string('a', 769) })
+            Assert.Equal(400, Assert.Throws<ApiException>(() => ListingPageCursor.Read(invalid, "matches", owner, "property", profile, now)).Status);
+        Assert.Equal(400, Assert.Throws<ApiException>(() => ListingPageCursor.Read(value, "matches", owner, "property", profile, now.AddDays(1).AddSeconds(1))).Status);
+        var future = (first with { Snapshot = first.Snapshot.AddMinutes(1) }).Encode(first.Snapshot, id);
+        Assert.Equal(400, Assert.Throws<ApiException>(() => ListingPageCursor.Read(future, "matches", owner, "property", profile, now)).Status);
+    }
+
+    [Fact]
+    public void MatchKeysetUsesTheSameGuidAndCreationOrderBeforeItsSqlLimit()
+    {
+        using var db = Context();
+        var at = new DateTime(2026, 12, 13, 12, 0, 0, DateTimeKind.Utc); var profile = Guid.NewGuid(); var last = Guid.NewGuid();
+        var cursor = new ListingPageCursor(1, "matches", Guid.NewGuid(), "property", profile, at, at.AddMinutes(-1), last);
+        var sql = MatchViews.After(db.Matches.Where(row => row.PropertyId == profile && row.CreatedAt <= at), cursor)
+            .OrderByDescending(row => row.CreatedAt).ThenByDescending(row => row.Id).Select(row => row.Id).Take(50).ToQueryString();
+        Assert.Contains(profile.ToString(), sql); Assert.Contains(last.ToString(), sql);
+        Assert.Contains("ORDER BY", sql); Assert.Contains("`CreatedAt` DESC", sql); Assert.Contains("`Id` DESC", sql); Assert.Contains("LIMIT 50", sql);
+        Assert.DoesNotContain("`Messages`", sql); Assert.DoesNotContain("`Properties`", sql); Assert.DoesNotContain("`SearchRequests`", sql);
     }
 }

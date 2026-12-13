@@ -131,6 +131,7 @@ async function verify(browser,viewport,kind){
   const fulfilled=await page.locator('#candidate .match-passed').innerText();
   assert.match(fulfilled,/Megfelelő alapterület/);assert.doesNotMatch(fulfilled,/50|85|60|m²|\d+\s*szoba/,'Fulfilled conditions use concise labels without numeric comparison details');
   assert.equal(await page.locator('[data-action="approximate-decline"]').count(),0);assert.ok(await page.locator('#candidate .owner-first-name').count()>0);
+  const partialHref=await page.locator('#candidate .listing-title-link').getAttribute('href');
   await page.reload({waitUntil:'domcontentloaded'});await page.getByRole('heading',{name:'Elfogytak a tökéletes egyezések.',exact:true}).waitFor();assert.equal(await page.locator('#candidate').count(),0,'Consent does not survive a new browser session view');
   await interact(page.locator('[data-action="approximate-accept"]'));await page.locator('#candidate').waitFor();
   if(kind==='search'){
@@ -138,9 +139,26 @@ async function verify(browser,viewport,kind){
    await page.getByRole('heading',{name:'Elfogytak a tökéletes egyezések.',exact:true}).waitFor();assert.equal(await page.locator('#candidate').count(),0,'Editing criteria resets consent');
    // Keep the real zero-score regression, but discovery now hides every
    // below20 result instead of offering an empty partial-consent action.
-   const zeroScore=await page.evaluate(async()=>{const {STORAGE_KEY}=await import('/model.js');const {evaluateMatch}=await import('/matching.js');const raw=JSON.parse(localStorage.getItem(STORAGE_KEY));const search=raw.searches.find(item=>item.id===raw.active.id);Object.assign(search,{maxPrice:1,minArea:1000000,maxArea:null,minRooms:1000,maxRooms:null,floors:[]});localStorage.setItem(STORAGE_KEY,JSON.stringify(raw));return evaluateMatch(raw.properties.find(item=>item.id==='p2'),search).score;});
+   const zeroScore=await page.evaluate(async()=>{const {STORAGE_KEY}=await import('/model.js');const {evaluateMatch}=await import('/matching.js');const raw=JSON.parse(localStorage.getItem(STORAGE_KEY));const search=raw.searches.find(item=>item.id===raw.active.id),property=raw.properties.find(item=>item.id==='p2');Object.assign(search,{maxPrice:1,minArea:1000000,maxArea:null,minRooms:1000,maxRooms:null,floors:[],conditions:['Átlagos'],buildings:['Tégla']});Object.assign(property,{condition:'Jó',building:'Tégla',hideStreet:true,hideHouseNumber:true,street:'PRIVATE ZERO STREET',houseNumber:'PRIVATE ZERO HOUSE'});localStorage.setItem(STORAGE_KEY,JSON.stringify(raw));return evaluateMatch(property,search).score;});
    assert.equal(zeroScore,0,'The display regression must receive a real zero score from the matching algorithm');
    await page.reload({waitUntil:'domcontentloaded'});await page.getByRole('heading',{name:'Nincs több ajánlás egyelőre.',exact:true}).waitFor();assert.equal(await page.locator('#candidate').count(),0,'Real zero-percent results stay out of discovery');assert.equal(await page.locator('[data-action="approximate-accept"]').count(),0,'Below20 candidates must not trigger a phantom partial offer');
+   // The static browser harness proxies clean document entries to the .NET
+   // server. Re-enter through the supported SPA route to restore this demo's
+   // edited local state without depending on an unrelated API process.
+   await page.goto(origin+'/#listing/property/'+partialHref.split('/').at(-1),{waitUntil:'domcontentloaded'});await page.locator('.public-listing-match-score').waitFor();
+   assert.match(await page.locator('.public-listing-match-score').innerText(),/^0%/);
+   const relevance=page.locator('.public-listing-relevance');assert.equal(await relevance.locator('.criterion-different[data-criterion="price"],.criterion-different[data-criterion="rooms"],.criterion-different[data-criterion="area"]').count(),3,'A real zero score still explains each known failed requirement');
+   assert.equal(await relevance.locator('.criterion-passed[data-criterion="condition"],.criterion-passed[data-criterion="building"]').count(),2,'Zero-percent details retain fulfilled criteria too');
+   assert.doesNotMatch(await page.locator('#public-listing').innerText(),/PRIVATE ZERO STREET|PRIVATE ZERO HOUSE/,'The comparison cannot expose hidden address input');
+   const beforeIncompatible=await readState(page);
+   const decisionsBeforeIncompatible=await page.evaluate(async()=>{const {STORAGE_KEY}=await import('/model.js');return JSON.parse(localStorage.getItem(STORAGE_KEY)).decisions;});
+   await page.evaluate(async()=>{const {STORAGE_KEY}=await import('/model.js');const raw=JSON.parse(localStorage.getItem(STORAGE_KEY));Object.assign(raw.searches.find(item=>item.id===raw.active.id),{type:'Ház',maxPrice:80,minArea:50,minRooms:2});localStorage.setItem(STORAGE_KEY,JSON.stringify(raw));});
+   await page.reload({waitUntil:'domcontentloaded'});await page.locator('.public-listing-relevance [data-criterion="type"]').waitFor();
+   assert.match(await page.locator('.public-listing-match-score').innerText(),/^0%/);assert.match(await page.locator('.public-listing-relevance [data-criterion="type"]').innerText(),/Lakás/,'An excluded type is visible as the counterpart’s real type');
+   assert.equal(await page.locator('.public-listing-relevance .criterion-passed[data-criterion="area"]').count(),1);
+   assert.equal(await page.locator('.public-listing-decision-dock [data-action="public-listing-decision"]').count(),0,'Explanations do not make a hard-incompatible pair actionable');
+   const afterIncompatible=await readState(page),decisionsAfterIncompatible=await page.evaluate(async()=>{const {STORAGE_KEY}=await import('/model.js');return JSON.parse(localStorage.getItem(STORAGE_KEY)).decisions;});
+   assert.deepEqual(afterIncompatible.active,beforeIncompatible.active);assert.deepEqual(decisionsAfterIncompatible,decisionsBeforeIncompatible,'Viewing the incompatible advertisement cannot create or alter a persisted decision');assert.equal(afterIncompatible.credits,beforeIncompatible.credits);
   }else{
    await interact(page.locator('[data-action="activate"]').first());await interact(page.locator('.modal [data-action="activate-one"][data-kind="search"][data-id="own-s1"]'));
    // The global switcher preserves discovery while activation refreshes its

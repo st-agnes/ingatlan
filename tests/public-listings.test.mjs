@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {listingHref,parsePublicListingRoute,createPublicRouteLocation,createListingNavigationState,listingNavigationReturn,publicListingLoading,publicAuthorMarkup,publicSearchCard,publicPropertyCard,publicListingMarkup,publicListingError,visibleListingAddress,safeListingImages,listingContextMarkup,listingProfileOptionsMarkup,listingDecisionMarkup,listingScopedConnection,listingOtherConnectionMarkup} from '../dist/public-listings.js';
 import {interestIconMarkup,decisionDockMarkup,mutualContactMarkup,connectionQuickActionsMarkup,INTEREST_SENT_MESSAGE} from '../dist/interest.js';
 import {matchComparisonMarkup} from '../dist/matching-presentation.js';
+import {evaluateMatch} from '../dist/matching.js';
 
 const key='property-'+'a'.repeat(64),searchKey='search-'+'b'.repeat(64);
 const property={kind:'property',key,sourceKey:key,title:'Világos otthon <szöveg>',ownerFirstName:'Anna',ownerAccountType:'private',listing:{
@@ -323,6 +324,34 @@ test('listing relevance shares concise discovery criteria and shows only the opp
  assert.ok(buyer.includes(matchComparisonMarkup(item,{otherIsSearch:false})),'Details use the same markup as discovery');
  const escaped=matchComparisonMarkup({matchDetails:[detail('price','<unsafe>',false,'<expected>','<actual>')]});
  assert.match(escaped,/&lt;unsafe&gt;/);assert.match(escaped,/&lt;actual&gt;/);assert.doesNotMatch(escaped,/<unsafe>|<actual>/);
+});
+test('zero-percent detail and comparison surfaces keep concrete failed criteria and safe fulfilled criteria',()=>{
+ const home={ownerId:'seller',locationId:'city:Debrecen',city:'Debrecen',type:'Lakás',price:10000,area:60,rooms:3,hideStreet:true,street:'PRIVATE-STREET',houseNumber:'PRIVATE-HOUSE'};
+ const search={ownerId:'buyer',locationIds:['city:Debrecen'],type:'Lakás',maxPrice:1,minArea:50,minRooms:4};
+ const evaluation=evaluateMatch(home,search);
+ assert.equal(evaluation.score,0);assert.equal(evaluation.eligible,true);
+ const context={...activeContext,compatibilityScore:0,isExact:false,item:{...evaluation,kind:'property'}};
+ const buyer=listingContextMarkup(context,{kind:'property'});
+ assert.match(buyer,/0% <span>egyezés/);assert.match(buyer,/Az elképzeléseidtől eltérő paraméterek/);
+ assert.match(buyer,/data-criterion="price"/);assert.match(buyer,/10000 M Ft/);assert.match(buyer,/data-criterion="rooms"/);assert.match(buyer,/Megfelelő alapterület/);
+ assert.doesNotMatch(buyer,/data-criterion="(?:type|location)"|PRIVATE-STREET|PRIVATE-HOUSE/);
+ const incompatible=evaluateMatch({...home,type:'Ház'},search);
+ const wrongType=listingContextMarkup({...context,compatible:false,item:{...incompatible,kind:'property'}},{kind:'property'});
+ assert.match(wrongType,/data-criterion="type"/);assert.match(wrongType,/>Ház<\/span>/);assert.match(wrongType,/Teljesülő feltételek/);
+ const elsewhere=evaluateMatch({...home,locationId:'city:Szeged',city:'Szeged'},search);
+ const wrongLocation=matchComparisonMarkup(elsewhere);
+ assert.match(wrongLocation,/data-criterion="location"/);assert.match(wrongLocation,/>Szeged<\/span>/);assert.doesNotMatch(wrongLocation,/NaN|Infinity|km-re/);
+ const sellerEvaluation=evaluateMatch({...home,type:'Ház',price:80},{...search,maxPrice:987.654321,publicMaxPrice:70},{perspective:'seller'});
+ const seller=listingContextMarkup({...context,compatible:false,active:{...context.active,kind:'property'},item:{...sellerEvaluation,kind:'search'}},{kind:'search'});
+ assert.match(seller,/Nem teljesülő feltételek/);assert.match(seller,/legfeljebb 70 M Ft/);assert.match(seller,/>Lakás<\/span>/);
+ assert.doesNotMatch(seller,/987[.,]654321|PRIVATE-STREET|PRIVATE-HOUSE/);
+});
+test('missing zero-percent explanations use one explicit fallback instead of a blank relevance section',()=>{
+ const fallback=/Ehhez az egyezéshez nincsenek megjeleníthető feltételek\./;
+ for(const item of [{score:0},{compatible:false},{eligible:false,matchDetails:[]},{score:0,matchDetails:[{key:'type',label:'Ingatlantípus',expected:'Lakás',actual:'Lakás',matches:true}]}])assert.match(matchComparisonMarkup(item),fallback);
+ assert.match(listingContextMarkup({...activeContext,compatibilityScore:0,item:{kind:'property'}},{kind:'property'}),fallback);
+ assert.equal(matchComparisonMarkup({score:100,matchDetails:[{key:'type',label:'Ingatlantípus',expected:'Lakás',actual:'Lakás',matches:true},{key:'location',label:'Helyszín',expected:'Debrecen',actual:'Debrecen',matches:true}]}),'','Always-fulfilled hard criteria stay omitted rather than claiming missing details');
+ assert.doesNotMatch(listingContextMarkup({...activeContext,compatibilityScore:'unavailable'},{kind:'property'}),/0% <span>egyezés/,'A missing score must not become a fabricated zero');
 });
 test('profile choices show only the expected owned kind with each score, active state and pagination',()=>{
  const page={kind:'search',hasMore:true,items:[

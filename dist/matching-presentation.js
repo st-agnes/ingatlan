@@ -10,17 +10,18 @@ export function matchScoreTitle(value,ownKind='search'){
 }
 
 export function matchComparisonMarkup(item,{otherIsSearch=false}={}){
- let details=Array.isArray(item?.matchDetails)?item.matchDetails.filter(detail=>detail&&!['type','sharedGarden'].includes(detail.key)&&(detail.key!=='location'||detail.matches===false)&&typeof detail.label==='string'&&typeof detail.expected==='string'&&typeof detail.actual==='string'&&typeof detail.matches==='boolean'):[];
+ const unavailable=()=>item?.compatible===false||item?.eligible===false||(item?.score!==null&&item?.score!==undefined&&item?.score!==''&&Number(item.score)===0)?'<p class="detail-copy match-comparison-empty">Ehhez az egyezéshez nincsenek megjeleníthető feltételek.</p>':'';
+ let details=Array.isArray(item?.matchDetails)?item.matchDetails.filter(detail=>detail&&detail.key!=='sharedGarden'&&(!['type','location'].includes(detail.key)||detail.matches===false)&&typeof detail.label==='string'&&typeof detail.expected==='string'&&typeof detail.actual==='string'&&typeof detail.matches==='boolean'):[];
  const floorKeys=new Set(['floor','excludeTopFloor','excludeGroundFloorAndBelow','atticPreference']);
  const floors=details.filter(detail=>floorKeys.has(detail.key));
  if(floors.length){let shown=false;const floor={key:'floor',label:'Emelet',expected:'',actual:'',matches:floors.every(detail=>detail.matches)};details=details.flatMap(detail=>{if(!floorKeys.has(detail.key))return [detail];if(shown)return [];shown=true;return [floor];});}
  if(Array.isArray(item?.matchDetails)&&item.matchDetails.length){
   const passedLabels={price:'Árban megfelelő',rooms:'Megfelelő szobaszám',area:'Megfelelő alapterület',condition:'Megfelelő állapot',floor:'Megfelelő emelet',elevator:'Van lift',balcony:'Van erkély',building:'Megfelelő falazat',heatingType:'Megfelelő fűtés',constructionAge:'Megfelelő építési kor',ceilingHeight:'Megfelelő belmagasság',view:'Megfelelő kilátás'};
   const group=(matches,title)=>{const rows=details.filter(detail=>detail.matches===matches);return rows.length?`<section class="match-group ${matches?'match-passed':'match-different'}"><h4>${title}</h4><ul>${rows.map(detail=>`<li class="match-criterion ${matches?'criterion-passed':'criterion-different'}" data-criterion="${esc(detail.key)}"><span class="criterion-status" aria-label="${matches?'Megfelel':'Eltér'}">${statusIcon(matches)}</span><div>${matches?`<strong>${esc(passedLabels[detail.key]||'Megfelelő '+detail.label.toLocaleLowerCase('hu'))}</strong>`:detail.key==='floor'?'<strong>Nem megfelelő emelet</strong>':`<strong>${esc(detail.label)}</strong><span class="${otherIsSearch?'criterion-expected':'criterion-actual'}">${esc(otherIsSearch?detail.expected:detail.actual)}</span>`}</div></li>`).join('')}</ul></section>`:'';};
-  return details.length?`<div class="feature-tags match-comparison" aria-label="Egyezés a kereséssel">${group(false,otherIsSearch?'Nem teljesülő feltételek':'Az elképzeléseidtől eltérő paraméterek')}${group(true,'Teljesülő feltételek')}</div>`:'';
+  return details.length?`<div class="feature-tags match-comparison" aria-label="Egyezés a kereséssel">${group(false,otherIsSearch?'Nem teljesülő feltételek':'Az elképzeléseidtől eltérő paraméterek')}${group(true,'Teljesülő feltételek')}</div>`:unavailable();
  }
  let labels=(Array.isArray(item?.reasons)?item.reasons:[]).filter(label=>typeof label==='string'&&!/helyszín|elhelyezkedés|ingatlantípus/iu.test(label));
  const floorReasons=labels.filter(label=>/emelet|földszint|szuterén|zárószint|tetőtér/iu.test(label));
  if(floorReasons.length){let shown=false;const label=floorReasons.some(value=>/eltérő|nem megfelelő/iu.test(value))?'Nem megfelelő emelet':'Megfelelő emelet';labels=labels.flatMap(value=>{if(!floorReasons.includes(value))return [value];if(shown)return [];shown=true;return [label];});}
- return labels.length?`<div class="feature-tags ${item?.isExact===false?'partial-tags':''}">${labels.map(label=>`<span class="tag">${statusIcon(item?.isExact!==false)}${esc(label)}</span>`).join('')}</div>`:'';
+ return labels.length?`<div class="feature-tags ${item?.isExact===false?'partial-tags':''}">${labels.map(label=>`<span class="tag">${statusIcon(item?.isExact!==false)}${esc(label)}</span>`).join('')}</div>`:unavailable();
 }

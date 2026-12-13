@@ -39,6 +39,54 @@ public class LikeRefundTests
     }
 
     [Theory]
+    [InlineData(-1, false)]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    public void OnlyAnUnseenOrTooLateViewedRequestCanBeRefunded(int seenTicksAfterDeadline, bool expected)
+    {
+        var decision = Paid(); decision.RecipientSeenAt = LikeRefundPolicy.Deadline(decision).AddTicks(seenTicksAfterDeadline);
+        Assert.Equal(expected, LikeRefundPolicy.IsDue(decision, Created.AddDays(30), null));
+        if (expected) Assert.True(LikeRefundPolicy.IsDue(decision, Created.AddDays(30), Created.AddDays(20)));
+    }
+
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(false, 2)]
+    [InlineData(true, 0)]
+    [InlineData(true, 2)]
+    public void ExpiryWarningsCoverTheLastDayForBothSeenAndUnseenFreeAndPaidRequests(bool seen, int charged)
+    {
+        var decision = Paid(charged); if (seen) decision.RecipientSeenAt = Created.AddDays(1);
+        var deadline = LikeRefundPolicy.Deadline(decision);
+        Assert.False(LikeRefundPolicy.ShouldWarn(decision, deadline.AddHours(-24).AddTicks(-1), null));
+        Assert.True(LikeRefundPolicy.ShouldWarn(decision, deadline.AddHours(-24), null));
+        Assert.True(LikeRefundPolicy.ShouldWarn(decision, deadline.AddTicks(-1), null));
+        Assert.False(LikeRefundPolicy.ShouldWarn(decision, deadline, null));
+        Assert.False(LikeRefundPolicy.ShouldWarn(decision, deadline.AddDays(1), null));
+        Assert.False(LikeRefundPolicy.ShouldWarn(decision, deadline.AddHours(-1), Created.AddDays(2)));
+        decision.RefundedAt = Created.AddDays(14);
+        Assert.False(LikeRefundPolicy.ShouldWarn(decision, deadline.AddHours(-1), null));
+    }
+
+    [Fact]
+    public void RefundAndWarningCandidatesRemainBoundedSqlPredicatesWithDifferentOwnerScopes()
+    {
+        using var db = new AppDb(new DbContextOptionsBuilder<AppDb>().UseMySql(
+            "Server=localhost;Database=model_only;User=test;Password=test", new MySqlServerVersion(new Version(8, 4, 0))).Options);
+        var user = Guid.NewGuid();
+        var due = LikeRefundPolicy.DueRefunds(db, Created.AddDays(15), user).Select(row => row.Id).Take(500).ToQueryString();
+        Assert.Contains("`ActorUserId`", due); Assert.Contains(user.ToString(), due);
+        Assert.Contains("`RecipientSeenAt`", due); Assert.Contains("NOT EXISTS", due); Assert.Contains("LIMIT", due);
+        var warnings = LikeRefundPolicy.ExpiringRequests(db, Created.AddDays(13), user).Select(row => row.Id).Take(500).ToQueryString();
+        foreach (var sql in new[] { due, warnings }) foreach (var field in new[] { "Description", "ImagesJson", "PasswordHash", "Email", "Phone", "Text" })
+            Assert.DoesNotContain("`" + field + "`", sql);
+        foreach (var field in new[] { "`OwnerId`", "`Archived`", "`AccountType`", "`EventKey`", "`UserId`", "NOT EXISTS", "UNION ALL", "incoming_expiring:" })
+            Assert.Contains(field, warnings);
+        Assert.Contains(user.ToString(), warnings);
+        Assert.DoesNotContain("`RecipientSeenAt` IS NULL", warnings); // Seen requests still deserve an expiry reminder.
+    }
+
+    [Theory]
     [InlineData(true, 0)]
     [InlineData(false, 0)]
     [InlineData(false, 2)]

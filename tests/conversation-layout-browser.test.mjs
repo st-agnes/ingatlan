@@ -54,6 +54,11 @@ async function verifyFixedComposer(page,viewport){
  await page.setViewportSize({width:viewport.width,height:Math.max(420,Math.floor(viewport.height*.6))});await input.focus();await verify();
  await page.setViewportSize({width:viewport.width,height:viewport.height});await page.evaluate(value=>{document.body.style.minHeight=value.minHeight;window.scrollTo(0,value.scrollY);},before);await verify();
 }
+async function verifyChatBackSpacing(page){
+ await page.evaluate(()=>window.scrollTo(0,0));
+ const spacing=await page.locator('.messages-chat-toolbar').evaluate(toolbar=>{const back=toolbar.querySelector('[data-action="messages-back"]'),frame=document.querySelector('.messages-chat-view'),header=document.querySelector('.topbar'),r=back.getBoundingClientRect(),f=frame.getBoundingClientRect(),h=header.getBoundingClientRect();return {above:r.top-h.bottom,below:f.top-r.bottom,buttonRight:r.right,frameRight:f.right,buttonWidth:r.width,frameWidth:f.width};});
+ assert.ok(spacing.above>=0&&spacing.below>=0,'The compact Back control stays between the workspace header and chat frame');assert.ok(Math.abs(spacing.above-spacing.below)<=2,'Back has equal space above and below: '+JSON.stringify(spacing));assert.ok(Math.abs(spacing.buttonRight-spacing.frameRight)<=2,'Back aligns with the right edge of the conversation');assert.ok(spacing.buttonWidth<spacing.frameWidth/2,'Back remains compact instead of taking a whole row');
+}
 async function verifyNativeContacts(locator,row){
  const phone=locator.locator('.conversation-contact-actions a[href^="tel:"]'),email=locator.locator('.conversation-contact-actions a[href^="mailto:"]');
  assert.equal(await phone.getAttribute('href'),'tel:'+normalizeHungarianPhone(row.partnerPhone));assert.equal(await email.getAttribute('href'),'mailto:'+row.partnerEmail);
@@ -232,7 +237,7 @@ try{
    const unreadBefore=await page.evaluate(async()=> (await import('/model.js')).model.matches({activeOnly:true}).map(row=>({id:row.id,unread:row.unread})));assert.equal(unreadBefore.find(row=>row.id==='newest-received').unread,2,'Opening the list leaves both received messages unread');
    await page.reload({waitUntil:'domcontentloaded'});await page.locator('.messages-inbox').waitFor();assert.deepEqual(await page.evaluate(async()=> (await import('/model.js')).model.matches({activeOnly:true}).map(row=>({id:row.id,unread:row.unread}))),unreadBefore,'Refreshing the list never acknowledges messages');
    await interact(page.locator('.conversation[data-id="m1"]'));await page.locator('#chat-form').waitFor();assert.equal(new URL(page.url()).hash,'#messages/chat/m1');assert.equal(await page.locator('.messages-inbox,.conversation-row,#message-profile-strip').count(),0,'Opening a row shows one standalone chat without the profile selector');
-   assert.equal(await page.locator('.messages-layout>.chat').count(),1,'Browser parsing keeps the standalone chat inside its white frame');
+   assert.equal(await page.locator('.messages-layout>.chat').count(),1,'Browser parsing keeps the standalone chat inside its white frame');await verifyChatBackSpacing(page);
    assert.equal(await page.locator('.conversation-profile>small').count(),0,'Counterpart cards have no redundant role caption');for(const selector of ['.conversation-listing-card','.conversation-listing-cover','.conversation-listing-location','.conversation-listing-facts'])assert.equal(await page.locator('.chat-header '+selector).count(),1);
    const first=activeRows.find(row=>row.id==='m1');assert.equal(await page.locator('.chat-header .conversation-listing-link').innerText(),first.title);assert.equal(await page.locator('.chat-header .conversation-listing-link').getAttribute('href'),`/ingatlan/${first.key}`);
    assert.ok((await page.locator('.chat-header .conversation-person-label').innerText()).includes(first.partner));await verifyNativeContacts(page.locator('.chat-header'),first);assert.equal(await page.locator('.chat-header .conversation-kind').count(),0);

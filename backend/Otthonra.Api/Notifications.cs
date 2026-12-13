@@ -116,12 +116,12 @@ public static class RefundEndpoints
             var unreadCount = await db.UserNotifications.CountAsync(row => row.UserId == userId && row.ReadAt == null, cancellationToken);
             return Results.Ok(NotificationItem.From(item, unreadCount));
         });
-        api.MapGet("/notifications/{id:guid}/context", async (Guid id, AppDb db, ClaimsPrincipal principal, CancellationToken cancellationToken) =>
-            Results.Ok(await ResolveContextAsync(db, id, principal.UserId(), cancellationToken)));
+        api.MapGet("/notifications/{id:guid}/context", async (Guid id, AppDb db, ClaimsPrincipal principal, TimeProvider clock, CancellationToken cancellationToken) =>
+            Results.Ok(await ResolveContextAsync(db, id, principal.UserId(), clock.GetUtcNow().UtcDateTime, cancellationToken)));
         return api;
     }
 
-    private static async Task<NotificationContext> ResolveContextAsync(AppDb db, Guid id, Guid userId, CancellationToken ct)
+    private static async Task<NotificationContext> ResolveContextAsync(AppDb db, Guid id, Guid userId, DateTime now, CancellationToken ct)
     {
         var row = await db.UserNotifications.AsNoTracking().SingleOrDefaultAsync(item => item.Id == id && item.UserId == userId, ct)
             ?? throw new ApiException(404, "Az értesítés nem található.");
@@ -143,8 +143,9 @@ public static class RefundEndpoints
             return Result(exists, exists && canActivate);
         }
         if (target.Page != "incoming" || property is null || search is null || property.Archived || search.Archived || property.OwnerId == search.OwnerId) return Result(false);
-        if (row.EventKey is null || !row.EventKey.StartsWith("incoming_like:", StringComparison.Ordinal)
-            || !Guid.TryParse(row.EventKey["incoming_like:".Length..], out var decisionId)) return Result(false);
+        var incomingPrefix = row.Kind == "incoming_expiring" ? "incoming_expiring:" : "incoming_like:";
+        if (row.EventKey is null || !row.EventKey.StartsWith(incomingPrefix, StringComparison.Ordinal)
+            || !Guid.TryParse(row.EventKey[incomingPrefix.Length..], out var decisionId)) return Result(false);
         var opposite = row.EntityKind == "property" ? "search" : "property";
         var incoming = await db.Decisions.AsNoTracking().SingleOrDefaultAsync(d => d.Id == decisionId && d.Liked
             && d.PropertyId == property.Id && d.SearchRequestId == search.Id && d.ActorKind == opposite
@@ -170,8 +171,8 @@ public static class RefundEndpoints
         var item = new IncomingLikeItem(Dto.Property(property, ownerAccountType: seller.AccountType, ownerGivenName: seller.FirstName),
             Dto.Search(search, buyer.AccountType, own: row.EntityKind == "search", ownerGivenName: buyer.FirstName), property.Id, search.Id, compatible ? evaluation.Score : 0,
             compatible ? evaluation.Reasons : [], true, incoming.CreatedAt, own is null ? null : own.Liked ? "liked" : "passed", connection?.Id,
-            compatible, evaluation.IsExact, MatchingRanking.ValueForMoney(property), prepared.Specificity, compatible ? evaluation.MatchDetails : [],
-            incoming.Id, incoming.RecipientSeenAt);
+            compatible, evaluation.IsExact, MatchingRanking.ValueForMoney(property), prepared.Specificity, evaluation.MatchDetails,
+            incoming.Id, incoming.RecipientSeenAt, LikeRefundPolicy.Deadline(incoming), IncomingLikes.IsExpired(incoming, now));
         return Result(true, true, item);
     }
 }

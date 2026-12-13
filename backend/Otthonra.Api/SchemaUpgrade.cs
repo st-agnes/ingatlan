@@ -308,6 +308,10 @@ public static class SchemaUpgrade
                 "CREATE INDEX `IX_Matches_PropertyId_SellerSeenAt` ON `Matches` (`PropertyId`, `SellerSeenAt`)", cancellationToken);
             await EnsureIndex(connection, "Matches", "IX_Matches_SearchRequestId_BuyerSeenAt",
                 "CREATE INDEX `IX_Matches_SearchRequestId_BuyerSeenAt` ON `Matches` (`SearchRequestId`, `BuyerSeenAt`)", cancellationToken);
+            await EnsureIndex(connection, "Matches", "IX_Matches_PropertyId_CreatedAt_Id",
+                "CREATE INDEX `IX_Matches_PropertyId_CreatedAt_Id` ON `Matches` (`PropertyId`, `CreatedAt`, `Id`)", cancellationToken);
+            await EnsureIndex(connection, "Matches", "IX_Matches_SearchRequestId_CreatedAt_Id",
+                "CREATE INDEX `IX_Matches_SearchRequestId_CreatedAt_Id` ON `Matches` (`SearchRequestId`, `CreatedAt`, `Id`)", cancellationToken);
             await EnsureActivityStatistics(connection, cancellationToken);
             const string refundForeignKey = "FK_CreditEntries_Decisions_RefundedDecisionId";
             var hasRefundForeignKey = Convert.ToInt32(await Scalar(connection,
