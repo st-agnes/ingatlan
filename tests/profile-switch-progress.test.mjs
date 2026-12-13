@@ -77,7 +77,7 @@ function harness(initial=snapshot()){
  let now=1000,serial=0;const timers=new Map(),calls=[],document=documentHarness();
  const app=document.createElement('main');app.id='app';app.setAttribute('tabindex','-1');document.body.appendChild(app);
  const modalRoot=document.createElement('div');modalRoot.id='modal-root';document.body.appendChild(modalRoot);
- const ctx=vm.createContext({model:{activate:async(kind,id)=>{calls.push({kind,id});return {kind,id};}},state:initial,session:'session-a',landingSessionSnapshot:null,pendingOnboardingCreated:null,pendingOnboardingEntity:null,listingProfilePicker:null,publicListingView:null,
+ const ctx=vm.createContext({model:{activate:async(kind,id)=>{calls.push({kind,id});return {kind,id};}},state:initial,session:'session-a',landingSessionSnapshot:null,pendingOnboardingCreated:null,pendingOnboardingEntity:null,listingProfilePicker:null,publicListingView:null,activityPagingCancellations:0,cancelActivityPaging:()=>{ctx.activityPagingCancellations++;},
   Date:{now:()=>now},setTimeout:(callback,delay)=>{const id=++serial;timers.set(id,{callback,due:now+delay,delay});return id;},clearTimeout:id=>timers.delete(id),
   onboardingSessionKey:()=>ctx.session,sameActive:(a,b)=>(!a?.id&&!b?.id)||(a?.kind===b?.kind&&a?.id===b?.id),
   document,window:{matchMedia:()=>({matches:false})},esc,icon:name=>`<svg data-icon="${name}" aria-hidden="true"></svg>`,num:value=>new Intl.NumberFormat('hu-HU',{maximumFractionDigits:1}).format(value||0),photo:entity=>entity?.images?.[0]||'/assets/living.jpg',rangeLabel:(min,max,unit)=>`${min??''}${min!==null&&min!==undefined&&max!==null&&max!==undefined?'–':''}${max??''} ${unit}`,roomLabel:item=>`${item.rooms??item.fullRooms??0} szoba`,locationLabel:entity=>entity?.city||entity?.location||entity?.locations?.join(', ')||'',entityLocations:entity=>(entity?.locations||[]).map(label=>({label})),locationSummary:entity=>esc(entity?.city||entity?.location||entity?.locations?.join(', ')||'')
@@ -109,6 +109,16 @@ test('a fast activation resolves immediately while a separate timer keeps its di
  const h=harness();await h.api.activateProfile('search','next');assert.deepEqual(h.calls,[{kind:'search',id:'next'}]);
  assert.equal(h.status.hidden,false);assert.equal(complete(h),true);assert.equal([...h.timers.values()][0].delay,2200);
  h.advance(2199);assert.equal(h.status.hidden,false);h.advance(1);assert.equal(h.status.hidden,true);
+});
+
+test('switching profiles retires activity paging before the activation request while selecting the current profile does not',async()=>{
+ const h=harness(),order=[];
+ h.ctx.cancelActivityPaging=()=>{h.ctx.activityPagingCancellations++;order.push('cancel');};
+ h.ctx.model.activate=async()=>{order.push('activate');};
+ await h.api.activateProfile('property','next-property');
+ assert.deepEqual(order,['cancel','activate']);assert.equal(h.ctx.activityPagingCancellations,1);
+ await h.api.activateProfile('property','next-property');
+ assert.deepEqual(order,['cancel','activate','activate']);assert.equal(h.ctx.activityPagingCancellations,1);
 });
 
 test('selecting the already active profile has no progress, including a fresh authoritative snapshot',async()=>{

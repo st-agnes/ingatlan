@@ -23,7 +23,7 @@ const pair={kind:'property',id:'target-property',pair:{propertyId:'target-proper
 const context={available:true,active:{kind:'search',id:'active-search',title:'Az aktív keresésem',locations:['Debrecen'],maxPrice:90},item:pair,canDecide:true,compatible:true,isExact:true,compatibilityScore:100,credits:10,likeCost:2,myDecision:null,hasUnseenExact:false,requiresApproximateConsent:false};
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
 function harness(overrides={}){
- const elements=new Map(),app={innerHTML:''},inserted=[],buttons=[{disabled:false},{disabled:false}],calls={render:[],decisions:[],toasts:[],push:[],replace:[],back:0,expired:[],credits:0,scroll:0,activations:[],profiles:[],editors:[],modals:[],retiredConversations:0,repaints:0};let modal=null;
+ const elements=new Map(),app={innerHTML:''},inserted=[],buttons=[{disabled:false},{disabled:false}],calls={render:[],decisions:[],toasts:[],push:[],replace:[],back:0,expired:[],credits:0,scroll:0,activations:[],profiles:[],editors:[],modals:[],retiredConversations:0,repaints:0,activityPagingCancellations:0};let modal=null;
  const entryValues=new Map(),entryStorage={getItem:key=>entryValues.get(key)??null,setItem:(key,value)=>entryValues.set(key,value),removeItem:key=>entryValues.delete(key)};
  const assignHistoryUrl=url=>{const target=new URL(url,'https://listing.test'+ctx.location.pathname+ctx.location.search+ctx.location.hash);Object.assign(ctx.location,{pathname:target.pathname,search:target.search,hash:target.hash});};
  const ctx=vm.createContext({console,Promise,AbortController,Date,setTimeout:()=>0,clearTimeout:()=>{},location:{pathname:'/',search:'',hash:route},titles:Object.fromEntries(['discover','incoming','matches','messages','notifications','properties','searches','insights','credits','settings'].map(name=>[name,name])),isPublicLanding:()=>false,session:'session-a',busy:false,renderVersion:0,state:{user:{id:'viewer'},active:{kind:'search',id:'active-search'},credits:10},modalCleanup:null,incoming:[],incomingPage:null,workspaceCacheModel:null,workspaceCacheSession:null,imageIndex:0,page:'discover',tab:'recommended',feedbackPrompt:null,deferredFeedbackPrompt:null,matches:[],recommendationGeneration:0,profileCounterVersions:new Map(),notificationReadVersion:0,recommendationScopeFor:()=>'',
@@ -36,6 +36,7 @@ function harness(overrides={}){
   run:async fn=>{const owner=ctx.model,session=ctx.session,origin=ctx.location.hash,release=()=>ctx.model===owner&&ctx.session===session;release.sameView=()=>release()&&ctx.location.hash===origin;release.closeModal=()=>{if(release())ctx.closeModal();};return fn(release);},
   // Scope guards are real product helpers. Queue and counter patching are
   // collaborators here; full frontend tests exercise their actual behavior.
+  cancelActivityPaging:()=>{calls.activityPagingCancellations++;},matchesPageState:null,
   applyDecisionReceipt:(receipt,scope)=>{if(!ctx.currentDecisionScope(scope))return false;if(Number.isFinite(receipt.credits))ctx.state.credits=receipt.credits;return true;},consumeDiscoveryPair:()=>{},repaintCachedDiscovery:async()=>{calls.repaints++;},acceptFeedbackPrompt:prompt=>{ctx.feedbackPrompt=prompt;},
   history:{state:createListingNavigationState('/#discover','property',key,{page:'discover'}),pushState(state,_title,url){this.state=state;calls.push.push({state,url});assignHistoryUrl(url);},replaceState(state,_title,url){this.state=state;calls.replace.push({state,url});assignHistoryUrl(url);},back(){calls.back++;}},window:{scrollTo:()=>{},location:{assign:url=>{calls.assigned=url;}}},...overrides});
  if(ctx.model)ctx.model.activate=async(kind,id)=>{calls.activations.push({kind,id});};
@@ -101,8 +102,10 @@ test('entry selection from landing cannot be redirected by a remembered Messages
 
 test('retiring an active conversation still returns an actual chat route to its Messages list',()=>{
  const h=harness({page:'messages'});h.ctx.location.hash='#messages/chat/old-match';h.ctx.retireChatComposer=()=>{};h.ctx.drawWorkspace=()=>{h.calls.draws=(h.calls.draws||0)+1;};
+ h.ctx.matchesPageState={hasMore:true,nextCursor:'old-profile-page'};
  vm.runInContext(conversationRetirementSource+'retireActiveConversations();',h.ctx);
  assert.equal(h.ctx.routeLocation.hash,'#messages');assert.equal(h.calls.replace.length,1);assert.equal(h.calls.draws,1);
+ assert.equal(h.calls.activityPagingCancellations,1);assert.equal(h.ctx.matchesPageState,null,'An old profile’s page cursor cannot survive conversation retirement');
 });
 
 test('entry login return requires the matching intent, current public destination and unchanged session',async()=>{
