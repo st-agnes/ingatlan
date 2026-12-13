@@ -198,9 +198,15 @@ async function badge(page,value){
 }
 async function incomingBadge(page,value){
  const {server,pendingPairs,profileActivity}=incomingBadgeSources.get(page);assert.equal(pendingPairs().length,value,'Pending total is independent of its first-view receipts');
- const rows=profileActivity().filter(row=>server.includeProfileActivity||row.kind===server.active.kind&&row.id===server.active.id),own=rows.filter(row=>row.kind===server.active.kind&&row.id===server.active.id),other=rows.filter(row=>row.kind!==server.active.kind||row.id!==server.active.id),sum=(items,key)=>items.reduce((total,row)=>total+row[key],0);
- const ownNew=sum(own,'unseenIncomingLikeCount'),otherNew=sum(other,'unseenIncomingLikeCount'),ownTotal=sum(own,'pendingIncomingLikeCount'),count=ownNew||otherNew||ownTotal||sum(other,'pendingIncomingLikeCount'),fresh=!!(ownNew||otherNew),inactive=!ownNew&&(!!otherNew||!ownTotal),text=fresh?`${count} új`:String(count),indicator=page.locator('#incoming-nav-count');
- await eventually(async()=>!count?await indicator.isHidden():await indicator.isVisible()&&await indicator.innerText()===text&&await indicator.evaluate((element,{fresh,inactive})=>element.classList.contains(fresh?'is-new':'is-total')&&element.classList.contains(inactive?'is-inactive':'is-active'),{fresh,inactive}),`The pending badge should show ${text} with its correct scope and freshness`);
+ const indicator=page.locator('#incoming-nav-count');
+ await eventually(async()=>{
+  // The actual after-paint acknowledgement may complete while this UI settles.
+  // Recompute NEW from the durable fixture each attempt; TOTAL remains fixed.
+  const rows=profileActivity().filter(row=>server.includeProfileActivity||row.kind===server.active.kind&&row.id===server.active.id),own=rows.filter(row=>row.kind===server.active.kind&&row.id===server.active.id),other=rows.filter(row=>row.kind!==server.active.kind||row.id!==server.active.id),sum=(items,key)=>items.reduce((total,row)=>total+row[key],0);
+  const ownNew=sum(own,'unseenIncomingLikeCount'),otherNew=sum(other,'unseenIncomingLikeCount'),ownTotal=sum(own,'pendingIncomingLikeCount'),count=ownNew||otherNew||ownTotal||sum(other,'pendingIncomingLikeCount'),fresh=!!(ownNew||otherNew),inactive=!ownNew&&(!!otherNew||!ownTotal),text=fresh?`${count} új`:String(count);
+  return !count?await indicator.isHidden():await indicator.isVisible()&&await indicator.innerText()===text&&await indicator.evaluate((element,{fresh,inactive})=>element.classList.contains(fresh?'is-new':'is-total')&&element.classList.contains(inactive?'is-inactive':'is-active')&&getComputedStyle(element).backgroundColor===(fresh?(inactive?'rgb(43, 97, 181)':'rgb(190, 50, 54)'):(inactive?'rgb(220, 231, 248)':'rgb(245, 220, 223)')),{fresh,inactive});
+ },'The pending badge follows the current durable new/total count, scope and freshness');
+ assert.equal(pendingPairs().length,value,'A view acknowledgement cannot remove a pending request');
 }
 async function inspectIncomingPresentation(page,viewport,server){
  assert.equal(await page.locator('.notice').filter({hasText:'Itt látod, kik kedvelték ezt a profilt.'}).count(),0,'Incoming interests omit the redundant explanatory banner');

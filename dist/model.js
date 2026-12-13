@@ -452,6 +452,14 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
     state=draft;
     return clone(result ?? null);
   };
+  // A restored tab can acknowledge an older rendered snapshot. Apply only its
+  // bounded receipt to the newest account snapshot, preserving other tabs' writes.
+  const latestReceiptState=()=>{
+    let saved=null;try{saved=JSON.parse(storage?.getItem(STORAGE_KEY)||'null');}catch{}
+    if(saved?.version!==3||!Array.isArray(saved.users)||!Array.isArray(saved.properties)||!Array.isArray(saved.searches)||!Array.isArray(saved.matches)||!Array.isArray(saved.decisions)||!Number.isFinite(saved.credits))return state;
+    if(saved.userId!==state.userId){const error=new Error('A munkamenet időközben megváltozott.');error.status=409;throw error;}
+    return migrateLocations(saved);
+  };
   const refundDue = (s,at) => {
     const timestamp = new Date(at).getTime();
     if(!Number.isFinite(timestamp))return [];
@@ -776,12 +784,7 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
     markIncomingLikesSeen(kind,id,decisionIds,{signal}={}) {
       if(signal?.aborted){const error=new Error('Az elavult adatlekérést megszakítottuk.');error.code='API_READ_CANCELLED';throw error;}
       if(!['property','search'].includes(kind)||typeof id!=='string'||!id.trim()||!Array.isArray(decisionIds)||decisionIds.length>500||decisionIds.some(value=>typeof value!=='string'||!value.trim()))throw new Error('Legfeljebb 500 megjelenített kapcsolatfelvételi kérelmet jelölhetsz megtekintettnek.');
-      let latest=state,saved=null;
-      try{saved=JSON.parse(storage?.getItem(STORAGE_KEY)||'null');}catch{}
-      if(saved?.version===3&&Array.isArray(saved.users)&&Array.isArray(saved.properties)&&Array.isArray(saved.searches)&&Array.isArray(saved.matches)&&Array.isArray(saved.decisions)&&Number.isFinite(saved.credits)){
-        if(saved.userId!==state.userId){const error=new Error('A munkamenet időközben megváltozott.');error.status=409;throw error;}
-        latest=migrateLocations(saved);
-      }
+      const latest=latestReceiptState();
       const active=own(latest,kind,id);if(!active||active.archived||latest.active?.kind!==kind||latest.active.id!==id){const error=new Error('Az aktív profil időközben megváltozott.');error.status=409;throw error;}
       const ids=new Set(decisionIds);
       return transact(s=>{
@@ -1096,13 +1099,13 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
       if(signal?.aborted){const error=new Error('Az elavult adatlekérést megszakítottuk.');error.code='API_READ_CANCELLED';throw error;}
       if(!Array.isArray(messageIds)||messageIds.length>500||messageIds.some(id=>typeof id!=='string'||!id.trim()))throw new Error('Legfeljebb 500 megjelenített üzenetet jelölhetsz olvasottnak.');
       const ids=new Set(messageIds);
-      return transact(s=>{const record=s.matches.find(m=>m.id===matchId);if(!record||!getMatch(s,record))throw new Error('A találat nem érhető el.');const at=now();for(const message of record.messages)if(ids.has(message.id)&&message.senderId!==s.userId&&!message.readAt)message.readAt=at;return {matchId,unread:record.messages.filter(message=>message.senderId!==s.userId&&!message.readAt).length};});
+      return transact(s=>{const record=s.matches.find(m=>m.id===matchId);if(!record||!getMatch(s,record))throw new Error('A találat nem érhető el.');const at=now();for(const message of record.messages)if(ids.has(message.id)&&message.senderId!==s.userId&&!message.readAt)message.readAt=at;return {matchId,unread:record.messages.filter(message=>message.senderId!==s.userId&&!message.readAt).length};},latestReceiptState());
     },
     markMatchesSeen(matchIds,{signal}={}) {
       if(signal?.aborted){const error=new Error('Az elavult adatlekérést megszakítottuk.');error.code='API_READ_CANCELLED';throw error;}
       if(!Array.isArray(matchIds)||matchIds.length>500||matchIds.some(id=>typeof id!=='string'||!id.trim()))throw new Error('Legfeljebb 500 megjelenített párosítást jelölhetsz megtekintettnek.');
       const ids=new Set(matchIds);
-      return transact(s=>{const items=[],at=now();for(const record of s.matches){if(!ids.has(record.id)||!getMatch(s,record))continue;const property=s.properties.find(item=>item.id===record.propertyId),field=property.ownerId===s.userId?'propertySeenAt':'searchSeenAt';record[field] ||= at;items.push({id:record.id,seenAt:record[field]});}return {items};});
+      return transact(s=>{const items=[],at=now();for(const record of s.matches){if(!ids.has(record.id)||!getMatch(s,record))continue;const property=s.properties.find(item=>item.id===record.propertyId),field=property.ownerId===s.userId?'propertySeenAt':'searchSeenAt';record[field] ||= at;items.push({id:record.id,seenAt:record[field]});}return {items};},latestReceiptState());
     },
     reset(){const next=migrateLocations(seed(now));try{storage?.setItem(STORAGE_KEY,JSON.stringify(next));}catch{throw new Error('A demó nem állítható vissza.');}state=next;return this.getState();}
   };

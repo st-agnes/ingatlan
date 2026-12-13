@@ -1180,6 +1180,25 @@ test('legacy demo unread totals migrate to exact received messages without rewri
  record.unread=1;record.messages=[{id:'old-read',senderId:'u2',text:'Korábbi',createdAt:at},{id:'last-unread',senderId:'u2',text:'Új',createdAt:at},{id:'own-unseen',senderId:'me',text:'Saját',createdAt:at}];memory.setItem(STORAGE_KEY,JSON.stringify(raw));const before=memory.getItem(STORAGE_KEY),model=createModel(memory,()=>at),row=model.matches().find(item=>item.id==='m1');
  assert.equal(row.unread,1);assert.equal(row.messages[0].readAt,at);assert.equal(row.messages[1].readAt,null);assert.equal(row.messages[2].readAt,null);assert.equal(memory.getItem(STORAGE_KEY),before);model.markRead('m1',['last-unread']);assert.equal(createModel(memory,()=>at).matches().find(item=>item.id==='m1').unread,0);assert.equal(Object.hasOwn(JSON.parse(memory.getItem(STORAGE_KEY)).matches.find(item=>item.id==='m1'),'unread'),false);
 });
+test('stale-tab read and seen acknowledgments preserve newer cross-operation receipts and unrelated account writes',()=>{
+ const memory=store(),at='2026-12-12T10:00:00.000Z',later='2026-12-13T10:00:00.000Z',writer=createModel(memory,()=>at);writer.reset();
+ const staleRead=createModel(memory,()=>later),staleSeen=createModel(memory,()=>later),staleIncoming=createModel(memory,()=>later),incoming=writer.incomingLikes().items[0];assert.ok(incoming);
+ writer.markRead('m1',['seed-message']);writer.markMatchesSeen(['m2']);writer.buyDemoCredits(7);const sent=writer.sendMessage('m2','Másik lapon elküldött friss üzenet.');const notification=writer.notifications().items[0];writer.markNotificationRead(notification.id);writer.activate('search','own-s2');
+ const current=JSON.parse(memory.getItem(STORAGE_KEY));staleSeen.markMatchesSeen(['m1']);let persisted=JSON.parse(memory.getItem(STORAGE_KEY));
+ assert.equal(persisted.matches.find(row=>row.id==='m1').messages[0].readAt,at,'A later match-seen receipt must not undo the already persisted message read');assert.equal(persisted.matches.find(row=>row.id==='m2').searchSeenAt,at);assert.equal(persisted.matches.find(row=>row.id==='m1').searchSeenAt,later);
+ staleRead.markRead('m1',['seed-message']);persisted=JSON.parse(memory.getItem(STORAGE_KEY));assert.equal(persisted.matches.find(row=>row.id==='m1').messages[0].readAt,at,'A stale replay cannot replace the original recipient timestamp');assert.equal(persisted.matches.find(row=>row.id==='m1').searchSeenAt,later);assert.equal(persisted.matches.find(row=>row.id==='m2').searchSeenAt,at);assert.equal(persisted.matches.find(row=>row.id==='m2').messages[0].id,sent.id);
+ for(const field of ['credits','ledger','notifications','decisions','active'])assert.deepEqual(persisted[field],current[field],`A bounded acknowledgment preserves the newest ${field}`);
+ assert.equal(staleRead.getState().active.id,'own-s2','Historical conversation receipts remain authorized without requiring the previously active profile');
+ createModel(memory,()=>later).activate('search','own-s1');staleIncoming.markIncomingLikesSeen('search','own-s1',[incoming.incomingDecisionId]);staleRead.markRead('m1',['seed-message']);staleSeen.markMatchesSeen(['m1']);persisted=JSON.parse(memory.getItem(STORAGE_KEY));assert.equal(persisted.decisions.find(row=>row.id===incoming.incomingDecisionId).recipientSeenAt,later);assert.equal(persisted.matches.find(row=>row.id==='m1').messages[0].readAt,at);assert.equal(persisted.matches.find(row=>row.id==='m1').searchSeenAt,later);
+});
+test('explicit demo read receipts reject replaced accounts and failed writes atomically',()=>{
+ for(const operation of ['message','match','incoming']){
+  const memory=store(),at='2026-12-12T10:00:00.000Z',writer=createModel(memory,()=>at);writer.reset();const stale=createModel(memory,()=>at),before=stale.getState(),incoming=stale.incomingLikes().items[0];
+  const acknowledge=()=>operation==='message'?stale.markRead('m1',['seed-message']):operation==='match'?stale.markMatchesSeen(['m1']):stale.markIncomingLikesSeen('search','own-s1',[incoming.incomingDecisionId]);
+  const saved=memory.getItem(STORAGE_KEY),write=memory.setItem;memory.setItem=()=>{throw new Error('full');};assert.throws(acknowledge,/tárhely/);assert.deepEqual(stale.getState(),before);assert.equal(memory.getItem(STORAGE_KEY),saved);memory.setItem=write;
+  const other=JSON.parse(saved);other.userId='u2';other.active={kind:'property',id:'matched-p1'};memory.setItem(STORAGE_KEY,JSON.stringify(other));const replaced=memory.getItem(STORAGE_KEY);assert.throws(acknowledge,error=>error.status===409);assert.equal(memory.getItem(STORAGE_KEY),replaced);assert.deepEqual(stale.getState(),before);
+ }
+});
 
 test('profile activity counts scalar live-owned activity and persists independent first-seen receipts for each match recipient',()=>{
  const memory=store(),at='2026-12-12T10:00:00.000Z',model=createModel(memory,()=>at);model.activate('search','own-s2');
