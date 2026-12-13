@@ -14,6 +14,28 @@ public sealed record FeedbackPackageInput(int Size, Guid RequestId);
 public sealed record FeedbackAnswerInput(string? Reason);
 public sealed record ImpressionInput(Guid PropertyId, Guid SearchRequestId);
 
+/// <summary>Owner-scoped scalar queries; bodies and viewer identities never leave SQL.</summary>
+public static class SearchStatistics
+{
+    public static IQueryable<SearchImpression> Impressions(AppDb db, Guid id) =>
+        db.SearchImpressions.AsNoTracking().Where(row => row.SearchRequestId == id);
+    public static IQueryable<Guid> InterestedPeople(AppDb db, Guid id) =>
+        db.Decisions.AsNoTracking().Where(row => row.SearchRequestId == id && row.ActorKind == "property" && row.Liked)
+            .Select(row => row.ActorUserId).Distinct();
+    public static IQueryable<Decision> SentInterests(AppDb db, Guid id) =>
+        db.Decisions.AsNoTracking().Where(row => row.SearchRequestId == id && row.ActorKind == "search" && row.Liked);
+    public static IQueryable<SearchImpression> MatchedViews(AppDb db, Guid id)
+    {
+        var matchedUsers = from match in db.Matches.AsNoTracking()
+            join property in db.Properties.AsNoTracking() on match.PropertyId equals property.Id
+            where match.SearchRequestId == id
+            select property.OwnerId;
+        return Impressions(db, id).Where(row => matchedUsers.Contains(row.ViewerUserId));
+    }
+    public static decimal MatchRate(int uniqueViewers, int matchedViewers) => uniqueViewers == 0 ? 0m
+        : Math.Round(100m * matchedViewers / uniqueViewers, 1, MidpointRounding.AwayFromZero);
+}
+
 public static class SellerFeedbackPolicy
 {
     public const int DurationDays = 14;
@@ -71,6 +93,20 @@ public static class SellerFeedback
 
     public static RouteGroupBuilder MapSellerFeedback(this RouteGroupBuilder api)
     {
+        api.MapGet("/searches/{id:guid}/insights", async (Guid id, AppDb db, ClaimsPrincipal principal, CancellationToken cancellationToken) =>
+        {
+            var uid = principal.UserId();
+            await using var snapshot = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken);
+            if (!await db.SearchRequests.AsNoTracking().AnyAsync(row => row.Id == id && row.OwnerId == uid, cancellationToken))
+                throw new ApiException(404, "A keresés nem található.");
+            var uniqueViewers = await SearchStatistics.Impressions(db, id).CountAsync(cancellationToken);
+            var sellerLikes = await SearchStatistics.InterestedPeople(db, id).CountAsync(cancellationToken);
+            var buyerLikes = await SearchStatistics.SentInterests(db, id).CountAsync(cancellationToken);
+            var matchedViewers = await SearchStatistics.MatchedViews(db, id).CountAsync(cancellationToken);
+            await snapshot.CommitAsync(cancellationToken);
+            return Results.Ok(new { searchRequestId = id,
+                stats = new { uniqueViewers, buyerLikes, sellerLikes, matchedViewers, matchRate = SearchStatistics.MatchRate(uniqueViewers, matchedViewers) } });
+        });
         api.MapGet("/properties/{id:guid}/insights", async (Guid id, int? offset, int? limit, AppDb db,
             ClaimsPrincipal principal, FeedbackRefundService refunds, TimeProvider clock, CancellationToken cancellationToken) =>
         {
@@ -165,18 +201,26 @@ public static class SellerFeedback
             var property = await LockedPropertyAsync(db, input.PropertyId, cancellationToken);
             var search = (await db.SearchRequests.FromSqlInterpolated($"SELECT * FROM `SearchRequests` WHERE `Id` = {input.SearchRequestId} FOR UPDATE")
                 .ToListAsync(cancellationToken)).SingleOrDefault() ?? throw new ApiException(404, "A keresés nem található.");
-            if (user.ActiveKind != "search" || user.ActiveEntityId != search.Id || search.OwnerId != uid)
-                throw new ApiException(403, "A megjelenéshez aktiváld a saját keresésedet.");
-            var ownerType = await db.Users.AsNoTracking().Where(row => row.Id == property.OwnerId).Select(row => row.AccountType).SingleAsync(cancellationToken);
-            if (!MatchingRanking.CanRecommend(property, search) || !AccountTypes.CanInteract(user.AccountType, ownerType))
-                throw new ApiException(400, "Ez az ingatlan nem ajánlható az aktív kereséshez.");
-            var recorded = !await db.PropertyImpressions.AnyAsync(row => row.PropertyId == property.Id && row.ViewerUserId == uid, cancellationToken);
-            if (recorded)
+            var buyer = user.ActiveKind == "search" && user.ActiveEntityId == search.Id && search.OwnerId == uid;
+            var seller = user.ActiveKind == "property" && user.ActiveEntityId == property.Id && property.OwnerId == uid;
+            if (!buyer && !seller) throw new ApiException(403, "A megjelenéshez aktiváld a saját ingatlanodat vagy keresésedet.");
+            var otherOwner = buyer ? property.OwnerId : search.OwnerId;
+            var ownerType = await db.Users.AsNoTracking().Where(row => row.Id == otherOwner).Select(row => row.AccountType).SingleAsync(cancellationToken);
+            if (!AccountTypes.CanInteract(user.AccountType, ownerType)) throw new ApiException(400, "Ez a profil nem ajánlható az aktív profilodhoz.");
+            var evaluation = await MatchingPairEvaluation.EvaluateAsync(db, property, search, sellerPerspective: seller,
+                includeReasons: false, cancellationToken: cancellationToken);
+            if (!evaluation.Eligible) throw new ApiException(400, "Ez a profil nem ajánlható az aktív profilodhoz.");
+            var recorded = buyer
+                ? !await db.PropertyImpressions.AnyAsync(row => row.PropertyId == property.Id && row.ViewerUserId == uid, cancellationToken)
+                : !await db.SearchImpressions.AnyAsync(row => row.SearchRequestId == search.Id && row.ViewerUserId == uid, cancellationToken);
+            if (recorded && buyer)
             {
                 db.PropertyImpressions.Add(new PropertyImpression { PropertyId = property.Id, ViewerUserId = uid,
                     SearchRequestId = search.Id, CreatedAt = clock.GetUtcNow().UtcDateTime });
-                await db.SaveChangesAsync(cancellationToken);
             }
+            else if (recorded) db.SearchImpressions.Add(new SearchImpression { SearchRequestId = search.Id, ViewerUserId = uid,
+                PropertyId = property.Id, CreatedAt = clock.GetUtcNow().UtcDateTime });
+            if (recorded) await db.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return Results.Ok(new { recorded });
         });

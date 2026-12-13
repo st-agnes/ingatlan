@@ -355,11 +355,36 @@ api.MapGet("/incoming-likes", async (int? offset, int? limit, AppDb db, ClaimsPr
             compatible ? evaluation.Reasons : [], true, row.Decision.CreatedAt,
             null, null, compatible,
             evaluation.IsExact, MatchingRanking.ValueForMoney(row.Property), prepared.Specificity,
-            compatible ? evaluation.MatchDetails : []);
+            compatible ? evaluation.MatchDetails : [], row.Decision.Id, row.Decision.RecipientSeenAt);
     }).ToArray();
     return Results.Ok(new { active = (object)new { kind, id = activeId }, items, total,
         offset = page.Offset, limit = page.Limit, hasMore = page.Offset + items.Length < total,
         likeCost = AccountTypes.LikeCost(user.AccountType, kind) });
+});
+api.MapPost("/incoming-likes/seen", async (IncomingSeenInput input, AppDb db, ClaimsPrincipal principal, TimeProvider clock, CancellationToken cancellationToken) =>
+{
+    var uid = principal.UserId();
+    var displayed = IncomingLikeViews.DisplayedIds(input.DecisionIds);
+    await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
+    var user = (await ActivityNotifications.LockUsersAsync(db, [uid], cancellationToken)).Single();
+    IncomingLikeViews.ValidateActive(input, user);
+    var live = input.Kind == "property"
+        ? await db.Properties.AnyAsync(row => row.Id == input.Id && row.OwnerId == uid && !row.Archived, cancellationToken)
+        : await db.SearchRequests.AnyAsync(row => row.Id == input.Id && row.OwnerId == uid && !row.Archived, cancellationToken);
+    if (!live) throw new ApiException(409, "A megjelenített profil már nem aktív.");
+    // At most500 scalar IDs, never cards. Locking this recipient serializes
+    // decisions/matches and activation; a separate conditional update avoids
+    // MySQL's target-table restriction on the pending query's self-subqueries.
+    Guid[] eligible = displayed.Length == 0 ? [] : await IncomingLikeViews.PendingDisplayed(db, user, displayed)
+        .Select(row => row.Decision.Id).ToArrayAsync(cancellationToken);
+    var now = clock.GetUtcNow().UtcDateTime;
+    if (eligible.Length > 0) await db.Decisions.Where(row => eligible.Contains(row.Id) && row.RecipientSeenAt == null)
+        .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.RecipientSeenAt, now), cancellationToken);
+    IncomingSeenReceipt[] items = eligible.Length == 0 ? [] : await db.Decisions.AsNoTracking().Where(row => eligible.Contains(row.Id))
+        .OrderBy(row => row.Id).Select(row => new IncomingSeenReceipt(row.Id, row.RecipientSeenAt)).ToArrayAsync(cancellationToken);
+    var unseen = await IncomingLikes.Awaiting(db, user).CountAsync(row => row.Decision.RecipientSeenAt == null, cancellationToken);
+    await tx.CommitAsync(cancellationToken);
+    return Results.Ok(new { items, activity = new DecisionActivityReceipt(input.Kind, input.Id, UnseenIncomingLikeCount: unseen) });
 });
 api.MapPost("/decisions", async (DecisionInput input, AppDb db, ClaimsPrincipal principal, TimeProvider clock, CancellationToken cancellationToken) =>
 {
@@ -438,12 +463,18 @@ api.MapPost("/decisions", async (DecisionInput input, AppDb db, ClaimsPrincipal 
     DecisionActivityReceipt? activity = null;
     if (answeredIncoming || match is not null)
     {
-        int? pending = answeredIncoming ? await IncomingLikes.Awaiting(db, user).CountAsync(cancellationToken) : null;
+        var pendingCounts = answeredIncoming ? await IncomingLikes.Awaiting(db, user).GroupBy(_ => 1)
+            .Select(group => new { Total = group.Count(), Unseen = group.Count(row => row.Decision.RecipientSeenAt == null) })
+            .SingleOrDefaultAsync(cancellationToken) : null;
         var activeId = kind == "property" ? p.Id : s.Id;
-        int? unseen = match is null ? null : kind == "property"
-            ? await db.Matches.AsNoTracking().CountAsync(row => row.PropertyId == activeId && row.SellerSeenAt == null, cancellationToken)
-            : await db.Matches.AsNoTracking().CountAsync(row => row.SearchRequestId == activeId && row.BuyerSeenAt == null, cancellationToken);
-        activity = new(kind!, activeId, pending, unseen);
+        var matchCounts = match is null ? null : await db.Matches.AsNoTracking()
+            .Where(row => kind == "property" && row.PropertyId == activeId || kind == "search" && row.SearchRequestId == activeId)
+            .GroupBy(_ => 1).Select(group => new { Total = group.Count(),
+                Unseen = group.Count(row => kind == "property" ? row.SellerSeenAt == null : row.BuyerSeenAt == null) })
+            .SingleOrDefaultAsync(cancellationToken);
+        activity = new(kind!, activeId, answeredIncoming ? pendingCounts?.Total ?? 0 : null,
+            match is null ? null : matchCounts?.Unseen ?? 0,
+            answeredIncoming ? pendingCounts?.Unseen ?? 0 : null, match is null ? null : matchCounts?.Total ?? 0);
     }
     var notificationSummary = match is null ? null : await DecisionNotificationSummary(db, user, cancellationToken);
     await tx.CommitAsync(cancellationToken); return Results.Ok(new { matchId = match?.Id, match = matchReceipt, recorded = true, matchCreated = match is not null, charged = charge, credits = user.Credits, feedbackPrompt,
@@ -675,8 +706,10 @@ static async Task<Dictionary<Guid, PublicOwnerSummary>> OwnerProfiles(AppDb db, 
 }
 public sealed record PublicOwnerSummary(string AccountType, string FirstName);
 public record FeedItem(object Property, object SearchRequest, Guid PropertyId, Guid SearchRequestId, int CompatibilityScore,
-    string[] Reasons, bool LikedYou, bool IsExact = true, decimal ValueForMoney = 0, int SearchSpecificity = 0, MatchCriterion[]? MatchDetails = null);
+    string[] Reasons, bool LikedYou, bool IsExact = true, decimal ValueForMoney = 0, int SearchSpecificity = 0, MatchCriterion[]? MatchDetails = null,
+    Guid? IncomingDecisionId = null, DateTime? IncomingSeenAt = null);
 public record IncomingLikeItem(object Property, object SearchRequest, Guid PropertyId, Guid SearchRequestId,
     int CompatibilityScore, string[] Reasons, bool LikedYou, DateTime LikedAt, string? MyDecision, Guid? MatchId, bool Compatible,
-    bool IsExact = true, decimal ValueForMoney = 0, int SearchSpecificity = 0, MatchCriterion[]? MatchDetails = null);
+    bool IsExact = true, decimal ValueForMoney = 0, int SearchSpecificity = 0, MatchCriterion[]? MatchDetails = null,
+    Guid? IncomingDecisionId = null, DateTime? IncomingSeenAt = null);
 public partial class Program { }

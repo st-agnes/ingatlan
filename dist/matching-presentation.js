@@ -3,6 +3,12 @@
 const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const statusIcon=matches=>`<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${matches?'<path d="m5 12 4 4L19 6"/>':'<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7h.01"/>'}</svg>`;
 
+export function matchScoreTitle(value,ownKind='search'){
+ const score=value!==null&&value!==undefined&&value!==''&&Number.isFinite(Number(value))?Math.max(0,Math.min(100,Math.round(Number(value)))):null;
+ if(ownKind==='property')return score===null?'Az ingatlanod egyezése ezzel a kereséssel':`Az ingatlanod ${score}%-ban felel meg ennek a keresésnek`;
+ return score===null?'Egyezés a keresési feltételeiddel':`${score}% egyezés a keresési feltételeiddel`;
+}
+
 export function matchComparisonMarkup(item,{otherIsSearch=false}={}){
  let details=Array.isArray(item?.matchDetails)?item.matchDetails.filter(detail=>detail&&!['type','sharedGarden'].includes(detail.key)&&(detail.key!=='location'||detail.matches===false)&&typeof detail.label==='string'&&typeof detail.expected==='string'&&typeof detail.actual==='string'&&typeof detail.matches==='boolean'):[];
  const floorKeys=new Set(['floor','excludeTopFloor','excludeGroundFloorAndBelow','atticPreference']);

@@ -63,6 +63,45 @@ async function afterTwentyPasses(f,p,label){
 }
 const stable=page=>({stats:page.stats,feedback:page.feedback,activePackage:page.activePackage,packages:page.packages});
 
+async function searchStatistics(f){
+ const token=f.tokens.buyer;
+ f.statsSearch=await createSearch(token,'Önálló keresési statisztika');
+ f.statsOtherSearch=await createSearch(token,'Másik, még nem látott keresés');
+ f.statsProperties=[await createProperty(f.tokens.seller,'Első ingatlan a keresés megtekintéséhez'),
+  await createProperty(f.tokens.seller,'Ugyanaz az ember másik ingatlannal'),
+  await createProperty(f.tokens.other,'Második személy ingatlana a statisztikához'),
+  await createProperty(f.tokens.matchedPeer,'Harmadik személy ingatlana a statisztikához')];
+ const stats=()=>api(`/searches/${f.statsSearch.id}/insights`,{token});
+ const initial=await stats();assert.deepEqual(initial,{searchRequestId:f.statsSearch.id,stats:zeroStats});
+ await api(`/searches/${f.statsSearch.id}/insights`,{status:401});
+ await api(`/searches/${f.statsSearch.id}/insights`,{token:f.tokens.seller,status:404});
+ await api(`/searches/${randomUUID()}/insights`,{token,status:404});
+ await active(f.tokens.seller,'property',f.statsProperties[0].id);
+ const feed=await api('/feed',{token:f.tokens.seller});assert.ok(feed.items.some(item=>item.searchRequestId===f.statsSearch.id));
+ assert.deepEqual((await stats()).stats,zeroStats,'Prefetching searches must not fabricate viewed people');
+ const views=await Promise.all([impression(f.tokens.seller,f.statsProperties[0],f.statsSearch),impression(f.tokens.seller,f.statsProperties[0],f.statsSearch)]);
+ assert.equal(views.filter(row=>row.recorded).length,1);
+ await impression(f.tokens.seller,f.statsProperties[1],f.statsSearch,403);
+ await active(f.tokens.seller,'property',f.statsProperties[1].id);
+ assert.equal((await impression(f.tokens.seller,f.statsProperties[1],f.statsSearch)).recorded,false,'One seller with two properties remains one viewer');
+ for(const [owner,index] of [['other',2],['matchedPeer',3]]){
+  await active(f.tokens[owner],'property',f.statsProperties[index].id);
+  assert.equal((await impression(f.tokens[owner],f.statsProperties[index],f.statsSearch)).recorded,true);
+ }
+ await active(token,'search',f.statsSearch.id);await impression(token,f.ownProperty,f.statsSearch,400);
+ await active(f.tokens.seller,'property',f.statsProperties[0].id);await decide(f.tokens.seller,f.statsProperties[0],f.statsSearch,true);
+ await active(f.tokens.seller,'property',f.statsProperties[1].id);await decide(f.tokens.seller,f.statsProperties[1],f.statsSearch,true);
+ await active(token,'search',f.statsSearch.id);
+ assert.ok((await decide(token,f.statsProperties[0],f.statsSearch,true)).matchId);
+ await decide(token,f.statsProperties[2],f.statsSearch,true);
+ f.expectedSearchStats={uniqueViewers:3,buyerLikes:2,sellerLikes:1,matchedViewers:1,matchRate:33.3};
+ const result=await stats();assert.deepEqual(result.stats,f.expectedSearchStats);
+ assert.equal(Object.hasOwn(result,'feedback'),false,'Search insights have no paid seller feedback surface');
+ const raw=JSON.stringify(result);for(const field of ['viewerUserId','ownerId','propertyId','email','phone'])assert.equal(raw.includes(field),false);
+ assert.deepEqual((await api(`/searches/${f.statsOtherSearch.id}/insights`,{token})).stats,zeroStats,'Each search has isolated real impressions and interests');
+ await active(f.tokens.seller,'property',f.properties.main.id);await active(token,'search',f.searchB.id);
+}
+
 if(mode==='--setup'){
  const suffix=randomUUID(),f={tokens:{},ids:{},emails:{},properties:{},packages:{},requests:{},phone:'+36 30 555 0861'};
  for(const [key,name,accountType]of [['seller','Nagy Péter','private'],['buyer','Kovács Anna','private'],['other','Szabó Eszter','agent'],['matchedPeer','Tóth Bence','private']]){
@@ -89,7 +128,9 @@ if(mode==='--setup'){
  assert.equal((await impression(f.tokens.other,f.properties.main,f.otherSearch)).recorded,true);
  await active(f.tokens.seller,'search',f.sellerSearch.id);await impression(f.tokens.seller,f.properties.main,f.sellerSearch,400);
  await impression(f.tokens.buyer,f.ownProperty,f.searchB,400);
- for(const overrides of [{locationIds:['city:Makó'],city:'Makó'},{type:'Ház'}]){const s=await createSearch(f.tokens.buyer,'Kizárt paraméter',overrides);await active(f.tokens.buyer,'search',s.id);await impression(f.tokens.buyer,f.properties.main,s,400);}
+ const nearby=await createSearch(f.tokens.buyer,'Közeli települést is megtekintő kereső',{locationIds:['city:Makó'],city:'Makó'});
+ await active(f.tokens.buyer,'search',nearby.id);assert.equal((await impression(f.tokens.buyer,f.properties.main,nearby)).recorded,false,'A valid nearby partial view is recorded, deduplicated against this same person');
+ const wrongType=await createSearch(f.tokens.buyer,'Eltérő ingatlantípus',{type:'Ház'});await active(f.tokens.buyer,'search',wrongType.id);await impression(f.tokens.buyer,f.properties.main,wrongType,400);
  await api('/credits/demo-topup',{token:f.tokens.seller,method:'POST',body:{amount:100}});await api('/credits/demo-topup',{token:f.tokens.seller,method:'POST',body:{amount:100}});
  // Keep the feedback respondent unconnected. A separate person exercises
  // conversion statistics without blocking later passes on this property.
@@ -105,6 +146,7 @@ if(mode==='--setup'){
  await decide(f.tokens.seller,f.properties.main,blockedSearch,true,409);
  assert.equal((await api('/me',{token:f.tokens.seller})).credits,beforeBlockedCredits);
  assert.deepEqual((await insight(f)).stats,convertedStats,'A blocked duplicate connection cannot add a seller like or conversion');
+ await searchStatistics(f);
  await purchase(f.tokens.buyer,f.ownProperty,10,randomUUID(),402);await purchase(f.tokens.buyer,f.properties.main,10,randomUUID(),404);
  for(const size of [0,11,51])await purchase(f.tokens.seller,f.properties.main,size,randomUUID(),400);
  await purchase(f.tokens.seller,f.properties.main,10,'not-a-uuid',400);
@@ -188,6 +230,7 @@ if(mode==='--setup'){
   assert.deepEqual(stable(await insight(f)),f.expected.main);assert.deepEqual(stable(await insight(f,'pendingExpiry')),f.expected.unanswered);assert.deepEqual(stable(await insight(f,'capacity')),f.expected.capacity);
   assert.equal((await api('/me',{token:f.tokens.seller})).credits,f.expected.credits);assert.deepEqual(notificationSnapshot(await allNotifications(f.tokens.seller)),f.expected.notifications);
   assert.equal((await answer(f.tokens.buyer,f.firstPrompt.id,reasons[0])).alreadyAnswered,true);await answer(f.tokens.buyer,f.expiredPrompt.id,'other',410);
+  assert.deepEqual((await api(`/searches/${f.statsSearch.id}/insights`,{token:f.tokens.buyer})).stats,f.expectedSearchStats,'Search impression and interest aggregates survive a serving restart');
   console.log('Seller feedback restart proof passed: impressions/statistics, anonymous answers, original package charges/refunds, notifications, current campaign and answer idempotency survive.');
  }else throw new Error('Expected --setup, --responses, --capacity, --expired or --preserved.');
 }

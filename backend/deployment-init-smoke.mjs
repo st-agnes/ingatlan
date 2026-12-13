@@ -21,6 +21,7 @@ const image='sha256:'+'a'.repeat(64),otherImage='sha256:'+'b'.repeat(64);
 const derivedNeighborhoodVersion='20261130-derived-neighborhood-names';
 const messageReadVersion='20261212-conversation-message-read-state';
 const profileActivityVersion='20261212-profile-activity-and-match-views';
+const activityStatisticsVersion='20261213-profile-activity-statistics';
 const requestedAt=new Date(Date.now()-60000),timestamp=offset=>new Date(requestedAt.getTime()+offset).toISOString();
 const readUser='otthonra_init_readonly_ci',readPassword='ci-only-deployment-read-password';
 const children=new Set(),pause=milliseconds=>new Promise(done=>setTimeout(done,milliseconds));
@@ -194,6 +195,16 @@ function profileActivityStorage({receipt=true}={}){
 function matchViewsState(){return query("SELECT Id,COALESCE(DATE_FORMAT(SellerSeenAt,'%Y-%m-%d %H:%i:%s.%f'),'unseen'),COALESCE(DATE_FORMAT(BuyerSeenAt,'%Y-%m-%d %H:%i:%s.%f'),'unseen') FROM Matches ORDER BY Id");}
 function messagesWithoutReadState(){return query('SELECT Id,MatchId,SenderId,Text,CreatedAt FROM Messages ORDER BY Id');}
 function messageReadState(){return query("SELECT Id,COALESCE(DATE_FORMAT(ReadAt,'%Y-%m-%d %H:%i:%s.%f'),'unread') FROM Messages ORDER BY Id");}
+function incomingReadState(){return query("SELECT Id,COALESCE(DATE_FORMAT(RecipientSeenAt,'%Y-%m-%d %H:%i:%s.%f'),'unseen') FROM Decisions ORDER BY Id");}
+function activityStatisticsStorage({receipt=true}={}){
+ assert.equal(query("SELECT CONCAT(IS_NULLABLE,':',COLUMN_TYPE) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Decisions' AND COLUMN_NAME='RecipientSeenAt'"),'YES:datetime(6)');
+ assert.equal(query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='SearchImpressions'"),'1');
+ assert.equal(query("SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='SearchImpressions' AND INDEX_NAME='IX_SearchImpressions_SearchRequestId_ViewerUserId'"),'SearchRequestId,ViewerUserId');
+ assert.equal(query("SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Decisions' AND INDEX_NAME='IX_Decisions_SearchStats'"),'SearchRequestId,ActorKind,Liked,ActorUserId,PropertyId');
+ if(!receipt)return;
+ assert.equal(query(`SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='${activityStatisticsVersion}'`),'1');
+ return query(`SELECT AppliedAt FROM __OtthonraSchemaVersions WHERE Version='${activityStatisticsVersion}'`);
+}
 function locationStorage(){
  return {
   properties:query('SELECT Id,OwnerId,HEX(ST_AsWKB(Position)),CreationRequestId,CreationRequestHash,CreationRequestHashVersion FROM Properties ORDER BY Id'),
@@ -449,13 +460,18 @@ DELIMITER ;
  // Upgrade independent first-view receipts without resetting historical matches,
  // message reads or notification reads. Failed deployment cannot be served.
  const originalMatches=query('SELECT Id,PropertyId,SearchRequestId,CreatedAt FROM Matches ORDER BY Id');assert.ok(originalMatches);
+ const originalDecisions=query('SELECT Id,PropertyId,SearchRequestId,ActorKind,ActorUserId,Liked,Charged,CreatedAt,RefundedAt FROM Decisions ORDER BY Id');assert.ok(originalDecisions);
+ activityStatisticsStorage();
+ assert.equal(query('SELECT COUNT(*) FROM SearchImpressions'),'0','The legacy reconstruction starts before any search impression was recorded.');
  // A fresh EF schema may use the new BuyerSeenAt composite index for
  // the SearchRequest foreign key. Retain the older supporting index while
  // deliberately reconstructing the legacy table in this disposable database.
  if(query("SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Matches' AND INDEX_NAME='IX_Matches_SearchRequestId_ProfileUpgradeFixture'")==='0')
   query('CREATE INDEX IX_Matches_SearchRequestId_ProfileUpgradeFixture ON Matches (SearchRequestId)');
  query(`ALTER TABLE Matches DROP INDEX IX_Matches_PropertyId_SellerSeenAt, DROP INDEX IX_Matches_SearchRequestId_BuyerSeenAt, DROP COLUMN SellerSeenAt, DROP COLUMN BuyerSeenAt;
-  DELETE FROM __OtthonraSchemaVersions WHERE Version='${profileActivityVersion}'`);
+  ALTER TABLE Decisions DROP INDEX IX_Decisions_SearchStats, DROP COLUMN RecipientSeenAt;
+  DROP TABLE SearchImpressions;
+  DELETE FROM __OtthonraSchemaVersions WHERE Version IN ('${profileActivityVersion}','${activityStatisticsVersion}')`);
  await rejectsServing({...messageRepeat,ConnectionStrings__MySql:readOnly.ConnectionStrings__MySql});
  assert.equal(query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Matches' AND COLUMN_NAME IN ('SellerSeenAt','BuyerSeenAt')"),'0');
  const activityDeployment={...production,Database__DeploymentId:'ci-deployment-profile-activity',
@@ -473,6 +489,10 @@ DELIMITER ;
  try{
   await initialize(activityDeployment,{success:false});
   profileActivityStorage({receipt:false});
+  activityStatisticsStorage({receipt:false});
+  assert.equal(query(`SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='${activityStatisticsVersion}'`),'0','Physical DDL cannot replace the completed activity/statistics receipt.');
+  assert.equal(query('SELECT COUNT(*) FROM Decisions WHERE RecipientSeenAt IS NOT NULL'),'0','Old requests have no reliable evidence of being displayed.');
+  assert.equal(query('SELECT Id,PropertyId,SearchRequestId,ActorKind,ActorUserId,Liked,Charged,CreatedAt,RefundedAt FROM Decisions ORDER BY Id'),originalDecisions);
   assert.equal(query(`SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='${profileActivityVersion}'`),'0');
   assert.equal(query("SELECT COUNT(*) FROM __OtthonraDeploymentInitializations WHERE DeploymentId='ci-deployment-profile-activity'"),'0');
   assert.equal(query('SELECT Id,PropertyId,SearchRequestId,CreatedAt FROM Matches ORDER BY Id'),originalMatches);
@@ -481,16 +501,22 @@ DELIMITER ;
  }finally{query('DROP TRIGGER ci_profile_activity_receipt_failure',{admin:true});}
  await Promise.all([initialize(activityDeployment),initialize(activityDeployment,{port:5001})]);
  const activityAppliedAt=profileActivityStorage();
+ const statisticsAppliedAt=activityStatisticsStorage();
+ const seenDecisionId=query('SELECT Id FROM Decisions WHERE Liked=1 ORDER BY Id LIMIT 1');assert.match(seenDecisionId,/^[a-f0-9-]{36}$/i);
+ query(`UPDATE Decisions SET RecipientSeenAt='2026-12-12 11:10:09.123456' WHERE Id='${seenDecisionId}'`);
+ const savedIncomingViews=incomingReadState();
  const seenMatchId=query('SELECT Id FROM Matches ORDER BY Id LIMIT 1');assert.match(seenMatchId,/^[a-f0-9-]{36}$/i);
  query(`UPDATE Matches SET SellerSeenAt='2026-12-12 11:12:13.123456' WHERE Id='${seenMatchId}'`);
  const savedViews=matchViewsState();
  await initialize(activityDeployment);
  assert.equal(profileActivityStorage(),activityAppliedAt);
+ assert.equal(activityStatisticsStorage(),statisticsAppliedAt);assert.equal(incomingReadState(),savedIncomingViews);
  assert.equal(matchViewsState(),savedViews,'Repeated deployment must preserve separate recipient first views.');
  assert.equal(messageReadState(),savedReadState);assert.equal(query('SELECT Id,PropertyId,SearchRequestId,CreatedAt FROM Matches ORDER BY Id'),originalMatches);
  const activityReceipts=receipts(),activityArtifacts=artifacts();
  await serve({...activityDeployment,ConnectionStrings__MySql:readOnly.ConnectionStrings__MySql},async()=>{
   assert.equal(matchViewsState(),savedViews);assert.equal(messageReadState(),savedReadState);
+  assert.equal(incomingReadState(),savedIncomingViews);assert.equal(activityStatisticsStorage(),statisticsAppliedAt);
  });
  assert.equal(receipts(),activityReceipts);assert.equal(artifacts(),activityArtifacts);
  // Reproduce an earlier partial migration: all4308 rows and the source hash

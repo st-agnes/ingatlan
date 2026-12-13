@@ -13,6 +13,7 @@ import * as onboardingHelpers from '../dist/onboarding.js';
 import * as contactPolicy from '../dist/contact-policy.js';
 import * as energyRatingHelpers from '../dist/energy-rating.js';
 import * as publicListingHelpers from '../dist/public-listings.js';
+import * as activityPresentation from '../dist/activity-presentation.js';
 import * as listingEntryHelpers from '../dist/listing-entry.js';
 import * as campaignHelpers from '../dist/campaign-pages.js';
 import * as interestHelpers from '../dist/interest.js';
@@ -87,6 +88,7 @@ class Document {
  // rather than the whole article. Keep these two no-id class nodes in the
  // bounded fixture, derived solely from the current rendered parent markup.
  retirePublicMatchSurfaces(parentId){
+  if(['app','modal-root','public-listing'].includes(parentId))for(const [key,element]of this.incomingSurfaces||[]){this.elements.delete(element.id);this.incomingSurfaces.delete(key);}
   for(const [selector,element]of this.publicMatchSurfaces||[]){if(['app','public-listing'].includes(parentId)||element.surfaceParentId===parentId){this.publicMatchSurfaces.delete(selector);this.elements.delete(element.id);}}
  }
  publicMatchSurface(selector){
@@ -124,6 +126,12 @@ class Document {
    if(selectors.some(value=>{const tag=value.match(/^[a-z]+/)?.[0];if(tag&&tag!==match[1].toLowerCase())return false;if(value.includes(':not(.modal-close)')&&element.classList.contains('modal-close'))return false;const negative=[...value.matchAll(/:not\(([^)]+)\)/g)].map(match=>match[1]);const positive=value.replace(/:not\([^)]+\)/g,'');const leaf=positive.trim().split(/[ >]+/).at(-1);for(const [,name]of leaf.matchAll(/\.([\w-]+)/g))if(!element.classList.contains(name))return false;const attributesMatch=fragment=>[...fragment.matchAll(/\[([\w-]+)(?:="([^"]*)")?\]/g)].every(([,name,expected])=>{const actual=element.getAttribute(name);return actual!==null&&(expected===undefined||actual===expected);});if(!attributesMatch(positive))return false;for(const fragment of negative){if(fragment.startsWith('.')&&element.classList.contains(fragment.slice(1)))return false;if(fragment.startsWith('[')&&attributesMatch(fragment))return false;}return true;}))selected.push(element);
   }
   if(selectors.includes('[data-seen-match-id]')&&this.html.includes('id="public-listing"'))for(const selector of ['.public-listing-mutual-dock','#public-listing-connection-context .public-listing-other-connection']){const element=this.publicMatchSurface(selector);if(element?.getAttribute('data-seen-match-id')!==null&&element&&(root===this||root.contains(element))&&!selected.includes(element))selected.push(element);}
+  if(selectors.includes('[data-incoming-decision-id]')){
+   this.incomingSurfaces??=new Map();const content=root.isModal?this.elements.get('modal-root').innerHTML:root===this?this.html:this.elements.get('app').innerHTML;
+   for(const match of content.matchAll(/<(?:article|div)\b[^>]*data-incoming-decision-id="([^"]+)"[^>]*>/g)){
+    const key=(root.isModal?'modal:':'app:')+match[1];let element=this.incomingSurfaces.get(key);if(!element){element=new Element('__incoming-surface-'+key,this,match[0]);element.surfaceParentId=root.isModal?'modal-backdrop':'app';this.incomingSurfaces.set(key,element);this.elements.set(element.id,element);}if(root===this||root.contains(element))selected.push(element);
+   }
+  }
   return selected;
  }
 
@@ -207,7 +215,7 @@ async function setup(options={}){
   OTTHONRA_CONFIG:options.hosted?{mode:'api',environment:options.environment||'test'}:{mode:'demo',environment:'local'},
   canonicalRegions,searchLocations,getLocation,resolveLegacyLocations,MAX_SEARCH_LOCATIONS,toggleMapLocation,...propertyAttributes,...attributeCardArt,...accountHelpers,...feedbackHelpers,...contactPolicy,...energyRatingHelpers,...publicListingHelpers,...campaignHelpers,...interestHelpers,...matchingPresentationHelpers,...userNameHelpers,...phoneNumberHelpers,...Object.fromEntries(Object.entries(onboardingHelpers).filter(([name])=>!['loadDraft','saveDraft','clearDraft'].includes(name))),
   loadDraft:()=>onboardingHelpers.loadDraft(ctx.localStorage),saveDraft:draft=>onboardingHelpers.saveDraft(draft,ctx.localStorage),clearDraft:id=>onboardingHelpers.clearDraft(id,ctx.localStorage),
-  ...listingEntryHelpers,loadListingEntryIntent:()=>listingEntryHelpers.loadListingEntryIntent(entrySessionStorage),saveListingEntryIntent:intent=>listingEntryHelpers.saveListingEntryIntent(intent,entrySessionStorage),clearListingEntryIntent:id=>listingEntryHelpers.clearListingEntryIntent(id,entrySessionStorage),pauseEntryDraftAuth:paused=>listingEntryHelpers.pauseEntryDraftAuth(paused,entrySessionStorage),entryDraftAuthPaused:()=>listingEntryHelpers.entryDraftAuthPaused(entrySessionStorage),sessionStorage:entrySessionStorage,
+  ...listingEntryHelpers,...activityPresentation,loadListingEntryIntent:()=>listingEntryHelpers.loadListingEntryIntent(entrySessionStorage),saveListingEntryIntent:intent=>listingEntryHelpers.saveListingEntryIntent(intent,entrySessionStorage),clearListingEntryIntent:id=>listingEntryHelpers.clearListingEntryIntent(id,entrySessionStorage),pauseEntryDraftAuth:paused=>listingEntryHelpers.pauseEntryDraftAuth(paused,entrySessionStorage),entryDraftAuthPaused:()=>listingEntryHelpers.entryDraftAuthPaused(entrySessionStorage),sessionStorage:entrySessionStorage,
   findPublicLocations:async(query,limit,options)=>searchLocations(query,limit,options),findPublicStreets:async()=>[],API_CONFIG_KEY:'otthonra.api',
   hostedMode:()=>!!options.hosted,deploymentEnvironment:()=>options.hosted?(options.environment||'test'):'local',
   getModel:()=>selected,
@@ -226,7 +234,7 @@ async function setup(options={}){
  });
  const body=source.replace(/^import[^\n]+\n/gm,'').replaceAll("import('./location-map.js')",options.mockMaps?'Promise.resolve({createLocationMap: __createLocationMap})':"import('./location-map.js')");
  options.onDocument?.(document,windowEvents);
- await vm.runInContext(`(async()=>{${body}\nglobalThis.ui={captureDecisionScope,applyFinancialReceipt,applyMatchSeenReceipt,applyNotificationReceipt,applyDecisionReceipt,consumeDiscoveryPair,repaintCachedDiscovery,refillRecommendations,markDiscoveryStale,getRecommendations:()=>feed,getRecommendationPage:()=>recommendationPage,getMatches:()=>matches,render,changePage,openConversation,openMessagesList,parseMessagesRoute,startOnboarding,openEditor,openDetails,openModal,closeModal,openActivation,matchingTags,openFeedbackPackages,openFeedbackPurchase,openFeedbackPrompt,propertyInsightsPage,getFeedbackPrompt:()=>feedbackPrompt,getModelState:()=>state};})()`,ctx);
+ await vm.runInContext(`(async()=>{${body}\nglobalThis.ui={captureDecisionScope,markRenderedIncomingSeen,getIncomingSeenReceipts:()=>[...incomingSeenReceipts],profileCounterVersion,mergeProfileActivityRead,acceptSentMessage,applyIncomingSeenReceipt,applyFinancialReceipt,applyMatchSeenReceipt,applyNotificationReceipt,applyDecisionReceipt,consumeDiscoveryPair,repaintCachedDiscovery,refillRecommendations,markDiscoveryStale,getRecommendations:()=>feed,getRecommendationPage:()=>recommendationPage,getMatches:()=>matches,render,changePage,openConversation,openMessagesList,parseMessagesRoute,startOnboarding,openEditor,openDetails,openModal,closeModal,openActivation,openMessageProfiles,matchingTags,openFeedbackPackages,openFeedbackPurchase,openFeedbackPrompt,propertyInsightsPage,getFeedbackPrompt:()=>feedbackPrompt,getModelState:()=>state};})()`,ctx);
  const click=async(dataset)=>{const target={dataset,closest:()=>target};await document.handlers.click({target,preventDefault(){}})};
  return{model:options.hosted?apiModel:demoModel,document,ctx,click,ui:ctx.ui,connected,disconnected,getSelectedModel:()=>selected,landingCalls,landingSignals,regionStorage,windowEvents,windowListenerCount:type=>(windowListeners.get(type)||[]).length,timers,maps,runAnimationFrame:()=>{const pending=[...animationFrames.values()];animationFrames.clear();for(const callback of pending)callback();},runNextTimer:()=>timers.shift()?.callback(),runTimers:()=>{for(const timer of timers.splice(0))timer.callback();}};
 }
@@ -355,17 +363,17 @@ test('switching the shared header updates its profile while preserving unsaved w
  await t.click({action:'activate'});await t.click({action:'activate-one',kind:'property',id:'own-p1',activationPage:'settings'});
  assert.equal(t.ctx.location.hash,'#settings');assert.equal(t.document.getElementById('profile-form'),form);assert.equal(t.document.getElementById('f-name'),name);assert.equal(name.value,'Még nem mentett saját név');assert.equal(form.dataset.unsaved,'true');
  assert.equal(t.document.getElementById('workspace-active-profile'),header);assert.equal(t.document.getElementById('workspace-profile-switch'),button);assert.equal(header.dataset.activeKind,'property');assert.equal(header.dataset.activeId,'own-p1');
- assert.equal(t.document.getElementById('sidebar'),sidebar);assert.equal(t.document.getElementById('matches-nav-count'),matchesBadge);assert.equal(matchesBadge.hidden,false);assert.equal(matchesBadge.textContent,'3');assert.equal(matchesBadge.classList.contains('is-inactive'),true);assert.equal(t.document.getElementById('matches-nav-button').getAttribute('aria-label'),'Párosítások, 3 új párosítás más profiljaidhoz');assert.equal(incomingBadge.textContent,'1');
+ assert.equal(t.document.getElementById('sidebar'),sidebar);assert.equal(t.document.getElementById('matches-nav-count'),matchesBadge);assert.equal(matchesBadge.hidden,false);assert.equal(matchesBadge.textContent,'3 új');assert.equal(matchesBadge.classList.contains('is-inactive'),true);assert.equal(t.document.getElementById('matches-nav-button').getAttribute('aria-label'),'Párosítások, 3 új párosítás más profiljaidhoz');assert.equal(incomingBadge.textContent,'1 új');
  assert.equal(t.document.getElementById('workspace-profile-title').textContent,t.model.getState().properties.find(item=>item.id==='own-p1').title);assert.equal(t.document.getElementById('workspace-profile-label').textContent,'Aktív ingatlanod');
  button.focus();t.model.activate('search','own-s2');await t.ui.render({preserve:true});assert.equal(t.document.activeElement,button,'Refreshing the header never replaces its focused switch button');assert.equal(t.document.getElementById('f-name'),name);assert.equal(name.value,'Még nem mentett saját név');assert.equal(header.dataset.activeKind,'search');assert.equal(header.dataset.activeId,'own-s2');
- assert.equal(t.document.getElementById('incoming-nav-count'),incomingBadge);assert.equal(incomingBadge.hidden,false);assert.equal(incomingBadge.textContent,'2');assert.equal(incomingBadge.classList.contains('is-inactive'),true);assert.equal(t.document.getElementById('incoming-nav-button').getAttribute('aria-label'),'Kapcsolatfelvételi kérelmek, 2 megválaszolatlan érdeklődés más profiljaidhoz');assert.equal(t.document.getElementById('sidebar'),sidebar);
+ assert.equal(t.document.getElementById('incoming-nav-count'),incomingBadge);assert.equal(incomingBadge.hidden,false);assert.equal(incomingBadge.textContent,'2 új');assert.equal(incomingBadge.classList.contains('is-inactive'),true);assert.equal(t.document.getElementById('incoming-nav-button').getAttribute('aria-label'),'Kapcsolatfelvételi kérelmek, 2 új kérelem más profiljaidhoz');assert.equal(t.document.getElementById('sidebar'),sidebar);
  t.model.activate('search','own-s1');await t.ui.changePage('messages');await t.click({action:'open-chat',id:'m1'});const chat=t.document.getElementById('chat-form');chat.values={message:'Még el nem küldött üzenet'};chat.dataset.unsaved='true';
  const chatHeader=t.document.getElementById('workspace-active-profile'),chatButton=t.document.getElementById('workspace-profile-switch');chatButton.focus();
  await t.click({action:'activate'});await t.click({action:'activate-one',kind:'search',id:'own-s1',activationPage:'messages'});
  assert.equal(t.document.getElementById('chat-form'),chat,'Selecting the already active profile preserves the current composer');assert.equal(chat.values.message,'Még el nem küldött üzenet');assert.equal(t.document.getElementById('workspace-active-profile'),chatHeader);
  await t.click({action:'activate'});await t.click({action:'activate-one',kind:'property',id:'own-p1',activationPage:'messages'});
  assert.equal(t.ctx.location.hash,'#messages');assert.equal(t.document.getElementById('chat-form'),null,'A composer from the previous profile cannot stay usable after activation');assert.equal(t.document.getElementById('workspace-active-profile').dataset.activeKind,'property');assert.equal(t.document.getElementById('workspace-active-profile').dataset.activeId,'own-p1');assert.doesNotMatch(t.document.getElementById('app').innerHTML,/class="conversation-row /);
- assert.equal(t.document.getElementById('incoming-nav-count').hidden,false);assert.match(t.document.getElementById('app').innerHTML,/id="incoming-nav-count"[^>]*>1<\/span>/);assert.equal(t.document.getElementById('incoming-nav-button').getAttribute('aria-label'),'Kapcsolatfelvételi kérelmek, 1 megválaszolatlan érdeklődés az aktív profilodhoz');assert.equal(t.document.getElementById('matches-nav-count').hidden,false);assert.equal(t.document.getElementById('matches-nav-count').classList.contains('is-inactive'),true);
+ assert.equal(t.document.getElementById('incoming-nav-count').hidden,false);assert.match(t.document.getElementById('app').innerHTML,/id="incoming-nav-count"[^>]*>1 új<\/span>/);assert.equal(t.document.getElementById('incoming-nav-button').getAttribute('aria-label'),'Kapcsolatfelvételi kérelmek, 1 új kérelem az aktív profilodhoz');assert.equal(t.document.getElementById('matches-nav-count').hidden,false);assert.equal(t.document.getElementById('matches-nav-count').classList.contains('is-inactive'),true);
 });
 
 test('same-page profile activation closes its acknowledged picker while preserving the workspace form',async context=>{
@@ -390,15 +398,15 @@ test('a delayed same-page activation closes only its own picker after acknowledg
 
 test('a same-page header activation retires an older form refresh before adopting the new active profile',async()=>{
  const baseline={...createModel({getItem:()=>null,setItem:()=>{}}).getState(),pendingIncomingLikeCount:5};let current=baseline,pauseNext=false,releaseOld;const signals=[];
- for(const row of baseline.profileActivity){row.pendingIncomingLikeCount=row.id===baseline.active.id?5:0;row.unseenMatchCount=row.id===baseline.active.id?3:0;}
+ for(const row of baseline.profileActivity){row.pendingIncomingLikeCount=row.id===baseline.active.id?5:0;row.unseenIncomingLikeCount=row.id===baseline.active.id?5:0;row.unseenMatchCount=row.id===baseline.active.id?3:0;}
  const t=await setup({hosted:true,authenticated:true,hash:'#settings',apiOverrides:{getState:async options=>{if(pauseNext){pauseNext=false;const snapshot=current;signals.push(options.signal);return await new Promise(resolve=>{releaseOld=()=>resolve(snapshot);});}return current;},activate:async(kind,id)=>{current={...current,active:{kind,id},pendingIncomingLikeCount:0};}}});
  const form=t.document.getElementById('profile-form'),name=t.document.getElementById('f-name');name.value='Megőrzendő személyes adat';inputEvent(t,name);
  const sidebar=t.document.getElementById('sidebar'),incomingBadge=t.document.getElementById('incoming-nav-count'),matchesBadge=t.document.getElementById('matches-nav-count');
- assert.equal(incomingBadge.hidden,false);assert.match(t.document.getElementById('incoming-nav-button').getAttribute('aria-label'),/5 megválaszolatlan érdeklődés/);assert.equal(matchesBadge.hidden,false);assert.match(t.document.getElementById('matches-nav-button').getAttribute('aria-label'),/3 új párosítás/);
+ assert.equal(incomingBadge.hidden,false);assert.match(t.document.getElementById('incoming-nav-button').getAttribute('aria-label'),/5 új kérelem/);assert.equal(matchesBadge.hidden,false);assert.match(t.document.getElementById('matches-nav-button').getAttribute('aria-label'),/3 új párosítás/);
  pauseNext=true;const older=t.ui.render({preserve:true});await settle();assert.equal(typeof releaseOld,'function');
  await t.click({action:'activate'});await t.click({action:'activate-one',kind:'property',id:'own-p1',activationPage:'settings'});
  assert.equal(signals[0].aborted,true,'An active-profile write cannot reuse a read that began with the old profile');assert.equal(t.document.getElementById('workspace-active-profile').dataset.activeId,'own-p1');
- for(const [id,badge,count] of [['incoming',incomingBadge,5],['matches',matchesBadge,3]]){assert.equal(t.document.getElementById(id+'-nav-count'),badge);assert.equal(badge.hidden,false);assert.equal(badge.textContent,String(count));assert.equal(badge.classList.contains('is-inactive'),true);assert.match(t.document.getElementById(id+'-nav-button').getAttribute('aria-label'),/más profiljaidhoz/);}
+ for(const [id,badge,count] of [['incoming',incomingBadge,5],['matches',matchesBadge,3]]){assert.equal(t.document.getElementById(id+'-nav-count'),badge);assert.equal(badge.hidden,false);assert.equal(badge.textContent,String(count)+' új');assert.equal(badge.classList.contains('is-inactive'),true);assert.match(t.document.getElementById(id+'-nav-button').getAttribute('aria-label'),/más profiljaidhoz/);}
  releaseOld();await older;await settle();assert.equal(t.document.getElementById('workspace-active-profile').dataset.activeId,'own-p1','A late old-profile response cannot restore the previous header');assert.equal(t.document.getElementById('profile-form'),form);assert.equal(name.value,'Megőrzendő személyes adat');
  assert.equal(t.document.getElementById('f-name'),name);assert.equal(t.document.getElementById('sidebar'),sidebar);assert.equal(incomingBadge.hidden,false);assert.equal(matchesBadge.hidden,false);assert.equal(incomingBadge.classList.contains('is-inactive'),true);assert.equal(matchesBadge.classList.contains('is-inactive'),true);
 });
@@ -455,10 +463,10 @@ test('first activation and observed empty-to-active refresh load the profile wit
  }
 });
 
-test('workspace navigation uses contact and finance labels with search-first insights ordering',async()=>{
+test('workspace navigation places current-profile statistics below notifications before owned listings',async()=>{
  const t=await setup(),html=t.document.getElementById('app').innerHTML;
  assert.match(html,/Kapcsolatfelvételi kérelmek/);assert.match(html,/Pénzügyeim/);assert.match(html,/Kereséseim/);assert.doesNotMatch(html,/Téged kedveltek|Krediteim|Keresési igény/);
- const sidebar=html.match(/<aside class="sidebar"[^>]*>([\s\S]*?)<\/aside>/)?.[1];assert.ok(sidebar);assert.doesNotMatch(sidebar,/Magánszemély|Ingatlanközvetítő/,'The account footer does not expose a permanent role caption');assert.ok(sidebar.indexOf('data-page="searches"')<sidebar.indexOf('data-page="insights"'));
+ const sidebar=html.match(/<aside class="sidebar"[^>]*>([\s\S]*?)<\/aside>/)?.[1];assert.ok(sidebar);assert.doesNotMatch(sidebar,/Magánszemély|Ingatlanközvetítő/,'The account footer does not expose a permanent role caption');assert.ok(sidebar.indexOf('data-page="notifications"')<sidebar.indexOf('data-page="insights"'));assert.ok(sidebar.indexOf('data-page="insights"')<sidebar.indexOf('data-page="searches"'));
  for(const [page,name]of [['incoming','inbox'],['matches','connections'],['insights','chart']]){const button=sidebar.match(new RegExp('<button[^>]*data-page="'+page+'"[^>]*>([\\s\\S]*?)<\\/button>'))?.[1];assert.ok(button);assert.match(button,/<svg/);assert.doesNotMatch(button,/M20\.8 4\.6/,'Contact-oriented menus no longer use the heart');}
 });
 test('the workspace header opens a summary whose title links to the owned detail while landing stays direct',async()=>{
@@ -480,10 +488,9 @@ test('own listing actions use that profiles unread count and editor before selec
   await t.click({action:'public-listing-own-edit',kind,id});assert.equal(t.document.getElementById('f-title').value,own.title);assert.deepEqual({...t.ui.getModelState().active},before);assert.equal(reads,readBeforeEdit,'The detail has already loaded a fresh owned state for its editor');
   await t.click({action:'close'});await t.click({action:'public-listing-own-messages',kind,id});await settle();
   assert.deepEqual(activations,[{kind,id}]);assert.deepEqual({...t.ui.getModelState().active},{kind,id});assert.equal(t.ctx.location.hash,'#messages');assert.equal(t.document.getElementById('chat-form'),null,'The own action opens the list without selecting or reading a conversation');
-  if(kind==='property'){
-   await t.click({action:'own-profile',kind,id});await settle();await t.click({action:'public-listing-own-stats',kind,id});await settle();
-   assert.equal(t.ctx.location.hash,'#insights');assert.equal(t.document.getElementById('insights-property').value,id);assert.deepEqual(activations,[{kind,id}],'An already selected own property needs no second activation');
-  }
+  await t.click({action:'own-profile',kind,id});await settle();await t.click({action:'public-listing-own-stats',kind,id});await settle();
+  assert.equal(t.ctx.location.hash,'#insights');assert.ok(t.document.getElementById('app').innerHTML.includes(`data-${kind==='property'?'property':'search'}-id="${id}"`));assert.equal(t.document.getElementById('insights-property'),null);assert.deepEqual(activations,[{kind,id}],'An already selected own profile needs no second activation');
+  if(kind==='search')assert.doesNotMatch(t.document.getElementById('app').innerHTML,/feedback-package-panel|data-action="feedback-packages"/);
  }
 });
 test('own listing controls reject foreign, mismatched, archived and stale profiles',async()=>{
@@ -531,10 +538,19 @@ test('message profiles show only the active and unread cards while the full pick
  const readCards=html=>[...html.matchAll(/<button\b[^>]*class="message-profile-card [^"]*"[^>]*>[\s\S]*?<\/button>/g)].map(match=>match[0]);
  const cards=readCards(t.document.getElementById('app').innerHTML);assert.equal(cards.length,2,'Read inactive profiles belong in the picker rather than the top row');
  assert.match(cards[0],new RegExp(`data-id="${active.id}"`));assert.match(cards[0],/aria-pressed="true"/);assert.match(cards[0],/class="message-profile-state">Aktív profil<\/span>/);assert.match(cards[0],/Saját &lt;keresés&gt; &amp; hosszú profilcím/);
- assert.match(cards[0],/class="profile-activity-badge is-active"[^>]*>3<\/span>/);assert.match(cards[1],new RegExp(`data-id="${other.id}"`));assert.match(cards[1],/class="profile-activity-badge is-inactive"[^>]*>8<\/span>/);
+ assert.match(cards[0],/class="profile-activity-badge is-active is-new"[^>]*>3 új<\/span>/);assert.match(cards[1],new RegExp(`data-id="${other.id}"`));assert.match(cards[1],/class="profile-activity-badge is-inactive is-new"[^>]*>8 új<\/span>/);
  for(const card of cards){const property=card.includes('data-kind="property"');assert.ok(card.includes(`class="message-profile-icon" role="img" aria-label="${property?'Ingatlan':'Keresés'}"`));assert.match(card,/class="message-profile-title"/);if(!card.includes('aria-pressed="true"'))assert.doesNotMatch(card,/message-profile-state/,'Inactive cards use the footer space for their title');}
  await t.click({action:'message-profiles'});const popupCards=readCards(t.document.getElementById('modal-root').innerHTML);assert.equal(popupCards.length,baseline.searches.length+baseline.properties.length);assert.deepEqual(popupCards.slice(0,2),cards,'The full picker reuses the active and unread cards before the remaining read profiles');
  await t.click({action:'close'});await t.click({action:'open-chat',id:'m1'});assert.ok(t.document.getElementById('chat-form'));assert.equal(t.document.getElementById('message-profile-strip'),null,'An opened chat uses the shared header rather than repeating the profile row');
+});
+
+test('incoming, matched and message profile strips share active-first new-only cards and complete total-bearing pickers',async context=>{
+ for(const category of ['incoming','matches','messages'])await context.test(category,async()=>{
+  const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState(),active=snapshot.active,keys=activityPresentation.ACTIVITY_COUNT_FIELDS[category],other=snapshot.profileActivity.find(item=>item.id!==active.id);for(const row of snapshot.profileActivity){row[keys.fresh]=0;row[keys.total]=9;}Object.assign(snapshot.profileActivity.find(item=>item.id===active.id),{[keys.total]:3});Object.assign(other,{[keys.fresh]:2,[keys.total]:7});
+  const t=await setup({hosted:true,authenticated:true,hash:'#'+category,captureAnimationFrames:true,apiOverrides:{getState:()=>structuredClone(snapshot),matches:options=>local.matches(options),incomingLikes:options=>local.incomingLikes(options)}}),html=t.document.getElementById('app').innerHTML,strip=html.match(/<div id="message-profile-strip"[\s\S]*?<\/section>/)?.[0];assert.ok(strip);assert.match(strip,new RegExp('data-activity-page="'+category+'"'));
+  const cards=[...strip.matchAll(/<button[^>]*class="message-profile-card [^"]*"[^>]*>[\s\S]*?<\/button>/g)].map(match=>match[0]);assert.equal(cards.length,2);assert.match(cards[0],new RegExp('data-id="'+active.id+'"'));assert.match(cards[0],/is-active is-total[^>]*>3<\/span>/);assert.match(cards[1],new RegExp('data-id="'+other.id+'"'));assert.match(cards[1],/is-inactive is-new[^>]*>2 új<\/span>/);
+  t.ui.openMessageProfiles(category);const popup=t.document.getElementById('modal-root').innerHTML;assert.match(popup,/message-profile-popup/);assert.match(popup,new RegExp('data-activity-page="'+category+'"'));assert.equal((popup.match(/class="message-profile-card /g)||[]).length,snapshot.properties.length+snapshot.searches.length);assert.match(popup,/is-inactive is-total[^>]*>9<\/span>/,'Read inactive profiles retain their muted totals inside the full picker');
+ });
 });
 
 test('the message profile row is omitted for zero or one live profile even if archived profiles have unread activity',async()=>{
@@ -604,7 +620,7 @@ test('matched conversations show only the active profile and link only the count
   assert.match(card[1],/class="connection-quick-actions"/);assert.ok(card[1].includes(`data-action="open-chat" data-id="${row.id}"`));assert.match(card[1],/>Üzenetek<\/span>/);assert.match(card[1],/>Hívás<\/span>/);assert.match(card[1],/>Email<\/span>/);
   assert.ok(card[1].includes(`href="tel:${phoneNumberHelpers.normalizeHungarianPhone(row.partner.phone)}"`));assert.ok(card[1].includes(`href="mailto:${row.partner.email}"`));assert.equal(/connection-unread-badge/.test(card[1]),row.unread>0);
   assert.doesNotMatch(card[1],/incoming-like|incoming-pass|report-account|decision-dock|mutual-contact-panel|data-action="contact"/);
-  assert.ok(card[1].includes(`data-action="connection-score" data-kind="${kind}" data-id="${entity.id}" data-match-id="${row.id}"`));assert.ok(card[1].includes('aria-label="'+row.score+'% · '+(row.isExact===false?'Részleges egyezés':'egyezés')+'"'),'Mutual cards use the evaluated score, never a fabricated percentage');
+  assert.ok(card[1].includes(`data-action="connection-score" data-kind="${kind}" data-id="${entity.id}" data-match-id="${row.id}"`));assert.ok(card[1].includes('aria-label="'+matchingPresentationHelpers.matchScoreTitle(row.score,active.kind)+'"'),'Mutual cards use the evaluated score and current perspective, never a fabricated percentage');
  }
  await t.click({action:'matched-details',id:rows[0].id});await settle();assert.ok(t.ctx.location.pathname.startsWith('/ingatlan/'));assert.match(t.document.getElementById('app').innerHTML,/public-listing-mutual-dock/);await t.click({action:'public-listing-back'});await settle();assert.equal(t.ctx.location.hash,'#matches');
  t.model.activate('search','own-s2');await t.click({page:'matches'});html=t.document.getElementById('app').innerHTML;
@@ -625,7 +641,7 @@ test('matched quick actions sanitize authorized contact URIs and keep zero or un
   {...base,id:'encoded-contact',score:62,unread:0,partner:{...base.partner,phone:'+36301234567\r\n',email:'partner%0d%0abcc@example.hu'}}
  ];
  const t=await setup({hosted:true,authenticated:true,hash:'#matches',apiOverrides:{getState:()=>local.getState(),matches:()=>cases}}),html=t.document.getElementById('app').innerHTML,cards=[...html.matchAll(/<article\b[^>]*class="[^"]*\bmatched-listing-card\b[^>]*>([\s\S]*?)<\/article>/g)].map(match=>match[1]);
- assert.equal(cards.length,cases.length);assert.match(cards[0],/href="tel:\+36301234567"/);assert.match(cards[0],/href="mailto:partner%2Botthon@example.hu"/);assert.match(cards[0],/connection-unread-badge" aria-label="7 olvasatlan üzenet">7<\/span>/);assert.match(cards[0],/aria-label="0% · /);
+ assert.equal(cards.length,cases.length);assert.match(cards[0],/href="tel:\+36301234567"/);assert.match(cards[0],/href="mailto:partner%2Botthon@example.hu"/);assert.match(cards[0],/connection-unread-badge" aria-label="7 olvasatlan üzenet">7 új<\/span>/);assert.ok(cards[0].includes('aria-label="'+matchingPresentationHelpers.matchScoreTitle(0,'search')+'"'));
  assert.doesNotMatch(cards[1],/incoming-match-score|connection-unread-badge|href="(?:tel:|mailto:)/);assert.equal((cards[1].match(/class="connection-quick-action is-unavailable"/g)||[]).length,2);
  assert.doesNotMatch(cards[2],/href="(?:tel:|mailto:)|connection-unread-badge/);assert.equal((cards[2].match(/aria-disabled="true"/g)||[]).length,2);assert.doesNotMatch(cards[3],/href="mailto:/);
  const anchor={dataset:{action:'connection-contact'},closest(){return this;}},event={target:anchor,defaultPrevented:false,preventDefault(){this.defaultPrevented=true;}};await t.document.handlers.click(event);assert.equal(event.defaultPrevented,false,'A direct contact anchor keeps its native URI action');assert.equal(t.ctx.location.hash,'#matches');assert.equal(t.document.getElementById('modal-root').innerHTML,'');
@@ -662,7 +678,7 @@ test('messages list contains only real exchanges, sorted by actual latest messag
  const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState(),base=local.matches({activeOnly:true}),at='2026-12-12T10:00:00Z';let reads=0;
  const rows=[{...base[0],messages:[{id:'later-z',senderId:base[0].partner.id,text:'Legfrissebb kapott',createdAt:at,readAt:null},{id:'older',senderId:snapshot.user.id,text:'Régebbi küldött',createdAt:'2026-12-11T10:00:00Z'}],unread:7},{...base[1],messages:[{id:'later-a',senderId:snapshot.user.id,text:'Új küldött',createdAt:at}],unread:0},{...base[2],messages:[],unread:0}];
  const t=await setup({hosted:true,authenticated:true,hash:'#messages',captureAnimationFrames:true,apiOverrides:{getState:()=>snapshot,matches:options=>{assert.equal(options.activeOnly,true);return structuredClone(rows);},markRead:()=>{reads++;throw new Error('Inbox history is never read');}}}),html=t.document.getElementById('app').innerHTML;
- assert.deepEqual([...html.matchAll(/data-conversation-id="([^"]+)"/g)].map(match=>match[1]),[base[0].id,base[1].id]);assert.match(html,/Legfrissebb kapott/);assert.doesNotMatch(html,/Régebbi küldött/);assert.match(html,/<time class="conversation-time" datetime="2026-12-12T10:00:00Z"/);assert.match(html,/id="conversation-unread-m1"[^>]*>7<\/span>/);
+ assert.deepEqual([...html.matchAll(/data-conversation-id="([^"]+)"/g)].map(match=>match[1]),[base[0].id,base[1].id]);assert.match(html,/Legfrissebb kapott/);assert.doesNotMatch(html,/Régebbi küldött/);assert.match(html,/<time class="conversation-time" datetime="2026-12-12T10:00:00Z"/);assert.match(html,/id="conversation-unread-m1"[^>]*>7 új<\/span>/);
  assert.equal(t.document.getElementById('chat-form'),null);assert.equal(t.document.getElementById('chat-messages'),null);t.runAnimationFrame();t.runAnimationFrame();await settle();assert.equal(reads,0);
  const title=rows[0].property.title,name=rows[0].partner.name;assert.ok(html.indexOf(title)<html.indexOf('class="conversation-person-label"'));assert.ok(html.includes(name));
 });
@@ -756,10 +772,33 @@ test('incoming and public decisions reuse confirmed receipts instead of reloadin
 });
 
 test('property statistics refresh and package receipts read only the selected property when needed',async()=>{
- const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState(),property=snapshot.properties[0],calls=[],data={propertyId:property.id,stats:{uniqueViewers:4,buyerLikes:1,sellerLikes:1,matchedViewers:0,matchRate:0},feedback:{total:0,items:[],reasonCounts:[],offset:0,limit:50,hasMore:false},activePackage:null,packages:[]};
+ const local=createModel({getItem:()=>null,setItem(){}}),property=local.getState().properties[0];local.activate('property',property.id);const snapshot=local.getState(),calls=[],data={propertyId:property.id,stats:{uniqueViewers:4,buyerLikes:1,sellerLikes:1,matchedViewers:0,matchRate:0},feedback:{total:0,items:[],reasonCounts:[],offset:0,limit:50,hasMore:false},activePackage:null,packages:[]};
  const pkg={id:'package-inline-receipt',size:10,receivedCount:0,remaining:10,status:'active',enabled:true,createdAt:new Date().toISOString(),expiresAt:new Date(Date.now()+14*86400000).toISOString()};
  const t=await setup({hosted:true,authenticated:true,hash:'#insights',apiOverrides:{getState:()=>{calls.push('state');return snapshot;},getPropertyInsights:id=>{calls.push('insights:'+id);return structuredClone(data);},buyFeedbackPackage:()=>{calls.push('buy');return {credits:14,charged:10,package:pkg};}}});
  calls.length=0;await t.click({action:'insights-refresh'});assert.deepEqual(calls,['insights:'+property.id]);calls.length=0;t.ui.openFeedbackPurchase(property.id,10);const request=t.document.getElementById('modal-root').innerHTML.match(/data-request="([^"]+)"/)[1];await t.click({action:'feedback-buy',id:property.id,size:'10',request});await settle();assert.deepEqual(calls,['buy']);assert.equal(t.ui.getModelState().credits,14);assert.match(t.document.getElementById('app').innerHTML,/0 \/ 10 beérkezett/);assert.doesNotMatch(t.document.getElementById('app').innerHTML,/data-action="feedback-packages"/);
+});
+
+test('statistics show only the active search and its real viewer and interest counts without feedback or a selector',async()=>{
+ const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState(),search=snapshot.searches.find(row=>row.id===snapshot.active.id),calls=[];
+ const data={searchRequestId:search.id,stats:{uniqueViewers:40,sellerLikes:9,buyerLikes:6,matchedViewers:7,matchRate:17.5}};
+ const t=await setup({hosted:true,authenticated:true,hash:'#insights',apiOverrides:{getState:()=>local.getState(),getSearchInsights:id=>{calls.push(['search',id]);return structuredClone(data);},getPropertyInsights:()=>{throw new Error('An active search cannot read property statistics');}}});
+ let html=t.document.getElementById('app').innerHTML;assert.deepEqual(calls,[['search',search.id]]);assert.ok(html.includes(`data-search-id="${search.id}"`));for(const text of ['Látták','Kedvelték','Kedvelt ingatlanok','Párosítási arány','17,5','Egy eladó egyszer számít.'])assert.ok(html.includes(text),text);
+ assert.doesNotMatch(html,/id="insights-property"|insights-filter|feedback-package-panel|feedback-results|feedback-packages|Beérkezett visszajelzések/);assert.equal((html.match(/class="panel insight-stat"/g)||[]).length,4);
+ calls.length=0;await t.click({action:'insights-refresh'});assert.deepEqual(calls,[['search',search.id]],'Refreshing reads only this active search');assert.equal(t.ui.getModelState().active.id,search.id);
+});
+
+test('statistics refreshes cannot replace a newer page, profile or authenticated session',async context=>{
+ for(const fence of ['page','profile','session'])await context.test(fence,async()=>{
+  const local=createModel({getItem:()=>null,setItem(){}}),initial=local.getState().active,second=local.getState().searches.find(row=>row.id!==initial.id);let held=false,resolveOld,oldSignal;
+  const payload=(id,views)=>({searchRequestId:id,stats:{uniqueViewers:views,sellerLikes:1,buyerLikes:2,matchedViewers:0,matchRate:0}});
+  const t=await setup({hosted:true,authenticated:true,hash:'#insights',regionStorage:{'otthonra.api':'statistics-session-a'},apiOverrides:{getState:()=>local.getState(),activate:(kind,id)=>local.activate(kind,id),getSearchInsights:(id,options={})=>held&&id===initial.id?new Promise(resolve=>{resolveOld=resolve;oldSignal=options.signal;}):payload(id,id===second.id?7:4)}});
+  held=true;const refresh=t.click({action:'insights-refresh'});await settle();assert.ok(resolveOld);
+  if(fence==='page')await t.click({page:'settings'});
+  else if(fence==='profile')await t.click({action:'activate-one',kind:'search',id:second.id,activationPage:'insights'});
+  else t.regionStorage.set('otthonra.api','statistics-session-b');
+  const route=t.ctx.location.hash,html=t.document.getElementById('app').innerHTML;resolveOld(payload(initial.id,9999));await refresh;await settle();assert.equal(t.ctx.location.hash,route);assert.equal(t.document.getElementById('app').innerHTML,html,'An obsolete receipt cannot redraw the current view');assert.doesNotMatch(t.document.getElementById('app').innerHTML,/9[\s\u00a0]999/);
+  if(fence==='profile'){assert.equal(t.ui.getModelState().active.id,second.id);assert.ok(html.includes(`data-search-id="${second.id}"`));}if(oldSignal&&fence!=='session')assert.equal(oldSignal.aborted,true);
+ });
 });
 
 test('deleting an inactive owned profile updates its list without discarding the active recommendations',async()=>{
@@ -1451,7 +1490,7 @@ test('incoming requests adapt their heading and show relevance, area and rooms w
  const t=await setup({initialRaw:raw});await t.click({page:'incoming'});let html=t.document.getElementById('app').innerHTML;
  assert.match(html,/<h1>Akiknek lehet számodra megfelelő ingatlanuk<\/h1>/);assert.doesNotMatch(html,/Az aktív ingatlanod vagy keresésed iránt érdeklődők egy helyen\.|class="specialization"/);
  const received=t.model.incomingLikes().items;assert.ok(received.some(item=>item.score===100));assert.ok(received.some(item=>item.score<100));assert.equal((html.match(/class="tag incoming-match-score/g)||[]).length,received.length);
- for(const item of received)assert.ok(html.includes(item.score+'% · '+(item.isExact===false?'Részleges egyezés':'egyezés')));
+ for(const item of received)assert.ok(html.includes(matchingPresentationHelpers.matchScoreTitle(item.score,'search')));
  const cards=[...html.matchAll(/<article\b[^>]*class="[^"]*\bincoming-card\b[^>]*>([\s\S]*?)<\/article>/g)];assert.equal(cards.length,received.length);for(const card of cards){assert.match(card[1],/connection-card-top[\s\S]*?owner-info[\s\S]*?incoming-match-score[\s\S]*?<h3/);assert.doesNotMatch(card[1],/data-action="report-account"/,'Reporting belongs to the full listing rather than pending request cards');assert.match(card[1],/data-action="incoming-like"/);assert.match(card[1],/data-action="incoming-pass"/);}
  await t.click({action:'activate-one',kind:'property',id:'own-p1'});html=t.document.getElementById('app').innerHTML;
  assert.match(html,/<h1>Akiknek tetszik az ingatlanod<\/h1>/);assert.match(html,/55–95 m²/);assert.match(html,/2–3,5 szoba/);assert.match(html,/incoming-match-score/);assert.doesNotMatch(html,/class="specialization"|%-ban fókuszált keresés|Az aktív ingatlanod vagy keresésed iránt érdeklődők egy helyen\./);
@@ -1473,10 +1512,10 @@ test('connection score popups reuse incoming criteria for property and search ca
    const before=t.model.getState(),app=t.document.getElementById('app').innerHTML,route=t.ctx.location.hash;
    await t.click({action:'connection-score',kind:item.kind,id:item.id});const html=t.document.getElementById('modal-root').innerHTML;
    assert.match(html,/connection-score-title/);assert.equal(t.document.querySelector('.modal').getAttribute('aria-labelledby'),'connection-score-title');assert.equal(t.document.activeElement.id,'connection-score-title');
-   assert.ok(html.includes(t.ui.matchingTags(item)),'The popup shares discovery comparison wording and perspective');assert.ok(html.includes(item.score+'% egyezés'));
+   assert.ok(html.includes(t.ui.matchingTags(item)),'The popup shares discovery comparison wording and perspective');assert.ok(html.includes(matchingPresentationHelpers.matchScoreTitle(item.score,activeKind)));
    assert.match(html,/Teljesülő feltételek/);if(item.isExact===false)assert.match(html,item.kind==='search'?/Nem teljesülő feltételek/:/Az elképzeléseidtől eltérő paraméterek/);
    assert.doesNotMatch(html,/data-action="(?:incoming-like|incoming-pass|open-chat|contact)"|mailto:|href="tel:|987/);
-   if(item.id==='p2'){assert.match(html,/Otthon &lt;kerttel&gt; &amp; nyugalommal/);assert.doesNotMatch(html,/Otthon <kerttel>/);}
+   assert.doesNotMatch(html,/Otthon &lt;kerttel&gt; &amp; nyugalommal|Otthon <kerttel>|incoming-title-link|match-comparison-summary/);
    assert.equal(t.ctx.location.hash,route);assert.equal(t.document.getElementById('app').innerHTML,app);assert.deepEqual(t.model.getState(),before);
    await t.document.handlers.keydown({key:'Escape',target:{closest:()=>null},preventDefault(){this.defaultPrevented=true;}});assert.equal(t.document.getElementById('modal-root').innerHTML,'');
   }
@@ -1491,7 +1530,7 @@ test('matched score popups load canonical criteria on demand for each perspectiv
   t.model.getListingContext=async(requestedKind,key,options)=>{calls.push({kind:requestedKind,key,signal:options.signal});return original(requestedKind,key,options);};
   assert.equal(calls.length,0);await t.click({action:'connection-score',kind,id:item.id,matchId:row.id});const html=t.document.getElementById('modal-root').innerHTML,context=original(kind,item.publicListingKey);
   assert.equal(calls.length,1);assert.equal(calls[0].kind,kind);assert.equal(calls[0].key,item.publicListingKey);assert.equal(calls[0].signal.aborted,false);
-  assert.ok(html.includes(t.ui.matchingTags(context.item)));assert.match(html,/Teljesülő feltételek/);assert.ok(html.includes(context.item.score+'% egyezés'));assert.ok(html.includes(item.title));assert.doesNotMatch(html,/Egyezési feltételek betöltése|data-action="(?:incoming-like|incoming-pass|open-chat|contact)"|mailto:|href="tel:/);
+  assert.ok(html.includes(t.ui.matchingTags(context.item)));assert.match(html,/Teljesülő feltételek/);assert.ok(html.includes(matchingPresentationHelpers.matchScoreTitle(context.item.score,seller?'property':'search')));assert.ok(!html.includes(item.title),'The shared popup does not repeat the listing title');assert.doesNotMatch(html,/Egyezési feltételek betöltése|data-action="(?:incoming-like|incoming-pass|open-chat|contact)"|mailto:|href="tel:/);
   assert.equal(t.ctx.location.hash,route);assert.equal(t.document.getElementById('app').innerHTML,app);assert.deepEqual(t.model.getState(),before);
   await t.click({action:'close'});assert.equal(calls[0].signal.aborted,true);
  }
@@ -1501,7 +1540,7 @@ test('a matched score response must identify the selected listing and active pai
  t.model.getListingContext=async()=>({...context,matchId:rows[1].id,item:{...context.item,score:37,matchDetails:[{key:'area',label:'Alapterület',expected:'Saját titkos elvárás',actual:'Másik párosítás adata',matches:false}]}});
  await t.click({action:'connection-score',kind:'property',id:item.id,matchId:rows[0].id});let html=t.document.getElementById('modal-root').innerHTML;assert.match(html,/connection-score-retry/);assert.doesNotMatch(html,/Másik párosítás adata|Saját titkos elvárás|37%/);
  const canonical={...context.item,score:37,isExact:false,matchDetails:[{key:'area',label:'Alapterület',expected:'Saját titkos elvárás',actual:'54 m²',matches:false},{key:'rooms',label:'Szobák',expected:'2 szoba',actual:'2 szoba',matches:true}]};
- t.model.getListingContext=async()=>({...context,item:canonical});await t.click({action:'connection-score-retry'});html=t.document.getElementById('modal-root').innerHTML;assert.match(html,/37% egyezés/);assert.match(html,/54 m²/);assert.match(html,/Megfelelő szobaszám/);assert.doesNotMatch(html,/Saját titkos elvárás/);assert.deepEqual(t.model.getState(),before);
+ t.model.getListingContext=async()=>({...context,item:canonical});await t.click({action:'connection-score-retry'});html=t.document.getElementById('modal-root').innerHTML;assert.equal(t.document.getElementById('connection-score-title').textContent,matchingPresentationHelpers.matchScoreTitle(37,'search'));assert.match(html,/54 m²/);assert.match(html,/Megfelelő szobaszám/);assert.doesNotMatch(html,/Saját titkos elvárás/);assert.deepEqual(t.model.getState(),before);
 });
 test('matched score reads expose retry and never substitute redacted card facts for unavailable comparison details',async()=>{
  const t=await setup({hosted:true,authenticated:true});await t.click({page:'matches'});const row=t.model.matches({activeOnly:true})[0],item=row.property,original=t.model.getListingContext,before=t.model.getState(),signals=[];let calls=0;
@@ -1531,13 +1570,13 @@ test('score requests are retired on route, active-profile and session changes',a
 test('the incoming navigation badge is visible outside its page and titles replace the redundant details button',async()=>{
  const t=await setup({initialRaw:incomingFixture()});
  const badgeCount=()=>t.document.getElementById('app').innerHTML.match(/id="incoming-nav-count"[^>]*>([^<]*)/)?.[1];
- assert.equal(badgeCount(),'2');assert.equal(t.document.getElementById('incoming-nav-count').hidden,false);
+ assert.equal(badgeCount(),'2 új');assert.equal(t.document.getElementById('incoming-nav-count').hidden,false);
  await t.click({page:'incoming'});let html=t.document.getElementById('app').innerHTML;
  assert.match(html,/class="listing-title-link incoming-title-link"[^>]*href="\/ingatlan\//);
  assert.doesNotMatch(html,/<button[^>]*data-action="incoming-details"/);
- await t.click({action:'incoming-pass',kind:'property',id:'p1'});assert.equal(badgeCount(),'1');
- await t.click({action:'activate-one',kind:'search',id:'own-s2'});assert.equal(badgeCount(),'1');
- await t.click({action:'incoming-pass',kind:'property',id:'p4'});assert.equal(t.document.getElementById('incoming-nav-count').hidden,false);assert.equal(t.document.getElementById('incoming-nav-count').classList.contains('is-inactive'),true);assert.equal(badgeCount(),'2');
+ await t.click({action:'incoming-pass',kind:'property',id:'p1'});assert.equal(badgeCount(),'1 új');
+ await t.click({action:'activate-one',kind:'search',id:'own-s2'});assert.equal(badgeCount(),'1 új');
+ await t.click({action:'incoming-pass',kind:'property',id:'p4'});assert.equal(t.document.getElementById('incoming-nav-count').hidden,false);assert.equal(t.document.getElementById('incoming-nav-count').classList.contains('is-inactive'),true);assert.equal(badgeCount(),'2 új');
  await t.click({page:'settings'});assert.equal(t.document.getElementById('incoming-nav-count').hidden,false);assert.equal(t.document.getElementById('incoming-nav-count').classList.contains('is-inactive'),true);
 });
 
@@ -1636,7 +1675,7 @@ test('a late public response cannot replace the authentication page',async()=>{
 });
 test('refund notifications show safe unread rows while opening the menu clears only the new-event badge',async()=>{
  let readAt=null,resolveRead,newCount=1,visits=0;const through='2026-11-08T10:30:00Z',wait=new Promise(resolve=>{resolveRead=resolve});const item={id:'notice-1',kind:'like_refund',amount:2,text:'A 2 kreditedet visszatérítettük. <b>biztonságos</b>',decisionId:'decision-1',createdAt:'2026-11-08T10:00:00Z',readAt:null};const state=createModel({getItem:()=>null,setItem:()=>{}}).getState();const t=await setup({hosted:true,authenticated:true,apiOverrides:{getState:async()=>({...state,unreadNotificationCount:readAt?0:1,newNotificationCount:newCount}),notifications:async()=>({items:[{...item,readAt}],total:1,unreadCount:readAt?0:1,newCount,visitThrough:through,offset:0,limit:50,hasMore:false}),markNotificationsVisited:async({through:boundary})=>{assert.equal(boundary,through);visits++;newCount=0;return{newCount,visitedAt:through};},markNotificationRead:async()=>{await wait;readAt='2026-11-08T11:00:00Z';return {...item,readAt,unreadCount:0}}}});
- assert.match(t.document.getElementById('app').innerHTML,/aria-label="Értesítések, 1 új"/);await t.click({page:'notifications'});await settle();let html=t.document.getElementById('app').innerHTML;assert.match(html,/Kreditvisszatérítés/);assert.match(html,/\+2 kredit/);assert.match(html,/&lt;b&gt;biztonságos&lt;\/b&gt;/);assert.match(html,/is-unread/);assert.equal(visits,1);assert.equal(t.ui.getModelState().unreadNotificationCount,1);assert.equal(t.document.getElementById('notifications-nav-count').hidden,true);const marking=t.click({action:'notification-read',id:item.id});await settle();assert.match(t.document.getElementById('app').innerHTML,/is-unread/);resolveRead();await marking;html=t.document.getElementById('app').innerHTML;assert.doesNotMatch(html,/is-unread/);assert.equal(t.document.getElementById('notifications-nav-count').hidden,true);assert.equal(t.document.getElementById('notifications-top-count').hidden,true);assert.match(html,/Elolvasva/);assert.equal((await t.model.getState()).credits,24);
+ assert.match(t.document.getElementById('app').innerHTML,/aria-label="Értesítések, 1 új"/);await t.click({page:'notifications'});await settle();let html=t.document.getElementById('app').innerHTML;assert.match(html,/Kreditvisszatérítés/);assert.match(html,/\+2 kredit/);assert.match(html,/&lt;b&gt;biztonságos&lt;\/b&gt;/);assert.match(html,/is-unread/);assert.equal(visits,1);assert.equal(t.ui.getModelState().unreadNotificationCount,1);assert.equal(t.document.getElementById('notifications-nav-count').hidden,false);assert.equal(t.document.getElementById('notifications-nav-count').classList.contains('is-total'),true);const marking=t.click({action:'notification-read',id:item.id});await settle();assert.match(t.document.getElementById('app').innerHTML,/is-unread/);resolveRead();await marking;html=t.document.getElementById('app').innerHTML;assert.doesNotMatch(html,/is-unread/);assert.equal(t.document.getElementById('notifications-nav-count').hidden,true);assert.equal(t.document.getElementById('notifications-top-count').hidden,true);assert.match(html,/Elolvasva/);assert.equal((await t.model.getState()).credits,24);
 });
 test('notification paging appends unique items and ignores late results after navigation',async()=>{
  const first={id:'n1',kind:'like_refund',amount:1,text:'Első visszatérítés.',createdAt:'2026-11-08T10:00:00Z',readAt:null},second={...first,id:'n2',text:'Második visszatérítés.'};let release;const pending=new Promise(resolve=>{release=resolve});const t=await setup({hosted:true,authenticated:true,apiOverrides:{notifications:async({offset=0}={})=>offset?pending:{items:[first],total:2,unreadCount:2,offset:0,limit:1,hasMore:true}}});await t.click({page:'notifications'});const loading=t.click({action:'notifications-more'});await settle();await t.click({page:'settings'});release({items:[first,second],total:2,unreadCount:2,offset:1,limit:1,hasMore:false});await loading;assert.equal(t.ctx.location.hash,'#settings');assert.doesNotMatch(t.document.getElementById('app').innerHTML,/Második visszatérítés/);
@@ -1656,14 +1695,14 @@ test('notifications gather every profile and event family without activating or 
 test('selected read receipt updates unread rows without changing since-visit badges or refreshing the account',async()=>{
  const base=createModel({getItem:()=>null,setItem:()=>{}}).getState(),item=activityNotice('read-current','incoming_like');let freeze=false,reads=0,stateReads=0;
  const t=await setup({hosted:true,authenticated:true,apiOverrides:{getState:async()=>{stateReads++;if(freeze)return await new Promise(()=>{});return{...base,unreadNotificationCount:7,newNotificationCount:3};},notifications:async()=>({items:[item],total:7,unreadCount:7,offset:0,limit:50,hasMore:false}),markNotificationRead:async id=>{reads++;assert.equal(id,item.id);return{...item,readAt:'2026-11-19T11:00:00Z',unreadCount:4};}}});
- await t.click({page:'notifications'});const before=stateReads;freeze=true;await t.click({action:'notification-read',id:item.id});assert.equal(stateReads,before);assert.equal(reads,1);assert.equal(t.document.getElementById('notifications-nav-count').textContent,'3');assert.equal(t.document.getElementById('notifications-top-count').textContent,'3');assert.equal(t.document.getElementById('notifications-top-button').getAttribute('aria-label'),'Értesítések, 3 új');assert.doesNotMatch(t.document.getElementById('notifications-list').innerHTML,/is-unread/);await t.click({action:'notification-read',id:item.id});assert.equal(reads,1,'Already-read selection must not repeat the write');
+ await t.click({page:'notifications'});const before=stateReads;freeze=true;await t.click({action:'notification-read',id:item.id});assert.equal(stateReads,before);assert.equal(reads,1);assert.equal(t.document.getElementById('notifications-nav-count').textContent,'3 új');assert.equal(t.document.getElementById('notifications-top-count').textContent,'3 új');assert.equal(t.document.getElementById('notifications-top-button').getAttribute('aria-label'),'Értesítések, 3 új');assert.doesNotMatch(t.document.getElementById('notifications-list').innerHTML,/is-unread/);await t.click({action:'notification-read',id:item.id});assert.equal(reads,1,'Already-read selection must not repeat the write');
 });
 test('header notification popup preserves the current settings form and acknowledges only its painted first page',async()=>{
  let visits=0,reads=0;const base=createModel().getState(),through='2026-12-09T12:00:00Z',notice={id:'popup-n1',kind:'credit_added',text:'Popup értesítés',amount:3,createdAt:through,readAt:null,target:{page:'credits'}};
  const t=await setup({hosted:true,authenticated:true,apiOverrides:{getState:async()=>({...base,newNotificationCount:3,unreadNotificationCount:1}),notifications:async()=>({items:[notice],total:1,newCount:3,unreadCount:1,visitedAt:null,visitThrough:through,offset:0,limit:50,hasMore:false}),markNotificationsVisited:async({through:boundary})=>{visits++;assert.equal(boundary,through);assert.ok(t.document.getElementById('notification-popup-list'));return{newCount:1,visitedAt:through};},markNotificationRead:async()=>{reads++;return{...notice,readAt:through,unreadCount:0};}}});
  await t.click({page:'settings'});const form=t.document.getElementById('profile-form'),name=t.document.getElementById('f-name');name.value='Megőrzött név';form.dataset.unsaved='true';name.focus();const before=t.document.getElementById('app').innerHTML;
  assert.match(before,/id="notifications-top-button"[^>]*data-action="notifications-popup"/);assert.doesNotMatch(before,/id="notifications-top-button"[^>]*data-page=/);
- await t.click({action:'notifications-popup'});await settle();assert.equal(t.ctx.location.hash,'#settings');assert.equal(t.document.getElementById('profile-form'),form);assert.equal(name.value,'Megőrzött név');assert.equal(visits,1);assert.equal(t.ui.getModelState().unreadNotificationCount,1,'A menu visit never marks individual events read');assert.equal(t.document.getElementById('notifications-top-count').textContent,'1','Events after the visit boundary remain new');assert.match(t.document.getElementById('notification-popup-root').innerHTML,/Popup értesítés/);
+ await t.click({action:'notifications-popup'});await settle();assert.equal(t.ctx.location.hash,'#settings');assert.equal(t.document.getElementById('profile-form'),form);assert.equal(name.value,'Megőrzött név');assert.equal(visits,1);assert.equal(t.ui.getModelState().unreadNotificationCount,1,'A menu visit never marks individual events read');assert.equal(t.document.getElementById('notifications-top-count').textContent,'1 új','Events after the visit boundary remain new');assert.match(t.document.getElementById('notification-popup-root').innerHTML,/Popup értesítés/);
  await t.click({action:'notification-read',id:notice.id});assert.equal(reads,1);assert.equal(t.ctx.location.hash,'#settings');assert.doesNotMatch(t.document.getElementById('notification-popup-list').innerHTML,/is-unread/);
  await t.click({action:'notifications-popup-close'});assert.equal(t.document.getElementById('notification-popup-root').innerHTML,'');assert.equal(t.document.getElementById('profile-form'),form);assert.equal(name.value,'Megőrzött név');assert.equal(t.document.activeElement,name);assert.equal(t.document.getElementById('notifications-top-button').getAttribute('aria-expanded'),'false');
 });
@@ -1724,7 +1763,7 @@ test('notification visits happen once after a fresh first page paints and preser
  const t=await setup({hosted:true,authenticated:true,apiOverrides:{getState:async()=>({...base,unreadNotificationCount:7,newNotificationCount:newCount,notificationLastVisitAt:visitedAt}),notifications:async({offset=0}={})=>({items:[item],total:2,unreadCount:7,newCount,visitedAt,visitThrough:visits?'2026-11-19T12:00:00Z':through,offset,limit:1,hasMore:!offset}),markNotificationsVisited:async({through:boundary})=>{visits++;assert.equal(boundary,visits===1?through:'2026-11-19T12:00:00Z');assert.ok(t.document.getElementById('notifications-list'),'Visit writes begin only after the list is painted');if(visits===1)return await pending;newCount=0;visitedAt=boundary;return{newCount,visitedAt};}}});
  assert.equal(visits,0);await t.click({page:'notifications'});await settle();assert.equal(visits,1);
  const list=t.document.getElementById('notifications-list');list.focus();assert.equal(list.innerHTMLWasAssigned,undefined);
- newCount=1;visitedAt=through;release({newCount,visitedAt:through});await settle();assert.equal(t.document.getElementById('notifications-list'),list);assert.equal(list.innerHTMLWasAssigned,undefined,'A visit acknowledgement must not remount row buttons');assert.equal(t.document.activeElement,list);assert.equal(t.document.getElementById('notifications-top-count').textContent,'1','An event arriving after the page boundary stays new');assert.equal(t.ui.getModelState().unreadNotificationCount,7);
+ newCount=1;visitedAt=through;release({newCount,visitedAt:through});await settle();assert.equal(t.document.getElementById('notifications-list'),list);assert.equal(list.innerHTMLWasAssigned,undefined,'A visit acknowledgement must not remount row buttons');assert.equal(t.document.activeElement,list);assert.equal(t.document.getElementById('notifications-top-count').textContent,'1 új','An event arriving after the page boundary stays new');assert.equal(t.ui.getModelState().unreadNotificationCount,7);
  await t.ui.render();await t.click({action:'notifications-more'});await settle();assert.equal(visits,1,'Refreshes and pagination are not new menu openings');
  await t.click({page:'settings'});await t.click({page:'notifications'});await settle();assert.equal(visits,2);assert.equal(t.document.getElementById('notifications-top-count').hidden,true);assert.equal(t.ui.getModelState().unreadNotificationCount,7);
 });
@@ -1750,7 +1789,7 @@ test('a delayed visit receipt cannot clear a newer event observed after the serv
  const base=createModel({getItem:()=>null,setItem:()=>{}}).getState(),item=activityNotice('after-visit','incoming_like'),through='2026-11-19T11:00:00.123900Z';let newCount=3,visitedAt='2026-11-19T11:00:00.123100Z',release;
  const pending=new Promise(resolve=>{release=resolve;}),t=await setup({hosted:true,authenticated:true,apiOverrides:{getState:async()=>({...base,newNotificationCount:newCount,notificationLastVisitAt:visitedAt}),notifications:async()=>({items:[item],total:1,unreadCount:1,newCount,visitedAt,visitThrough:through,offset:0,limit:50,hasMore:false}),markNotificationsVisited:async()=>{visitedAt=through;newCount=0;return await pending;}}});
  await t.click({page:'notifications'});await settle();newCount=1;await t.ui.render();assert.equal(t.ui.getModelState().newNotificationCount,1,'A newer microsecond boundary replaces the old count even within one millisecond');
- release({newCount:0,visitedAt:through});await settle();assert.equal(t.ui.getModelState().newNotificationCount,1);assert.equal(t.document.getElementById('notifications-top-count').textContent,'1');assert.equal(t.ui.getModelState().notificationLastVisitAt,through);
+ release({newCount:0,visitedAt:through});await settle();assert.equal(t.ui.getModelState().newNotificationCount,1);assert.equal(t.document.getElementById('notifications-top-count').textContent,'1 új');assert.equal(t.ui.getModelState().notificationLastVisitAt,through);
 });
 
 test('a late older menu-visit receipt cannot overwrite the newer opening or a changed session',async()=>{
@@ -1908,6 +1947,32 @@ test('decision counters use authoritative changed fields and preserve newer read
  const scope=t.ui.captureDecisionScope(seed),receipt={credits:24,recorded:true,matchCreated:true,activity:{...active,pendingIncomingLikeCount:1,unseenMatchCount:4},notificationSummary:{unreadCount:1,newCount:1,visitedAt:null}};assert.equal(t.ui.applyDecisionReceipt(receipt,scope),true);assert.equal(calls.summary,0,'A normal acknowledgement contains every changed counter');assert.equal(t.ui.getModelState().profileActivity[0].pendingIncomingLikeCount,1);assert.equal(t.ui.getModelState().profileActivity[0].unseenMatchCount,4);assert.equal(t.ui.getModelState().newNotificationCount,1);
  snapshot={...snapshot,user:{...snapshot.user},credits:124,profileActivity:[{...active,pendingIncomingLikeCount:0,unseenMatchCount:5,unreadMessageCount:1}],newNotificationCount:2,unreadNotificationCount:2};await t.ui.render();t.ui.applyDecisionReceipt(receipt,scope);await settle();assert.equal(calls.summary,1);assert.equal(t.ui.getModelState().credits,124);assert.equal(t.ui.getModelState().profileActivity[0].pendingIncomingLikeCount,0,'An older incoming-count receipt never decrements a newer snapshot again');assert.equal(t.ui.getModelState().profileActivity[0].unseenMatchCount,5,'An older match count cannot overwrite a newer snapshot');
  t.ui.applyMatchSeenReceipt([{id:'just-painted-later',seenAt:'2026-12-13T10:00:00Z'}],new Map([['just-painted-later',{profile:active,unseen:true}]]));t.ui.applyNotificationReceipt({id:'just-read-later',readAt:'2026-12-13T10:00:00Z',unreadCount:0});summaryRelease(snapshot);await settle();assert.equal(t.ui.getModelState().profileActivity[0].unseenMatchCount,4,'A newer explicit match-view receipt wins over an older compact read');assert.equal(t.ui.getModelState().unreadNotificationCount,0,'A newer notification read remains acknowledged');assert.equal(t.ui.getModelState().newNotificationCount,2,'Menu-visit counting stays independent of item reads');
+});
+
+test('optional activity receipt fields merge atomically and old partial receipts preserve known totals',async()=>{
+ const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState(),active={...snapshot.active},seed=local.feed()[0];let reads=0;
+ snapshot.profileActivity=[{...active,pendingIncomingLikeCount:4,unseenIncomingLikeCount:3,unseenMatchCount:2,totalMatchCount:7,unreadMessageCount:0,conversationCount:5}];
+ const t=await setup({hosted:true,authenticated:true,hash:'#settings',apiOverrides:{getState:()=>{reads++;return structuredClone(snapshot);}}}),scope=t.ui.captureDecisionScope(seed),before={incoming:t.ui.profileCounterVersion(active,'incoming'),matches:t.ui.profileCounterVersion(active,'matches')};
+ const receipt={recorded:false,activity:{...active,pendingIncomingLikeCount:3,unseenIncomingLikeCount:1,unseenMatchCount:4,totalMatchCount:8}};
+ t.ui.applyDecisionReceipt(receipt,scope);let row=t.ui.getModelState().profileActivity[0];assert.equal(row.pendingIncomingLikeCount,3);assert.equal(row.unseenIncomingLikeCount,1);assert.equal(row.unseenMatchCount,4);assert.equal(row.totalMatchCount,8);for(const category of ['incoming','matches'])assert.equal(t.ui.profileCounterVersion(active,category),before[category]+1,'Primary and optional category fields share one atomic version');
+ const late=structuredClone(snapshot),versions=new Map(Object.entries(before).map(([category,version])=>[JSON.stringify([snapshot.user.id,active.kind,active.id,category]),version]));t.ui.mergeProfileActivityRead(late,versions);assert.equal(late.profileActivity[0].unseenIncomingLikeCount,1);assert.equal(late.profileActivity[0].totalMatchCount,8,'A state read begun before the receipt cannot restore either extra field');
+ const partial=t.ui.captureDecisionScope(seed);t.ui.applyDecisionReceipt({recorded:false,activity:{...active,pendingIncomingLikeCount:2,unseenMatchCount:3}},partial);row=t.ui.getModelState().profileActivity[0];assert.equal(row.unseenIncomingLikeCount,1);assert.equal(row.totalMatchCount,8);assert.equal(row.conversationCount,5);assert.equal(reads,1,'Optional counters never require another account read');
+});
+
+test('the first acknowledged message starts exactly one conversation and fences older activity summaries',async()=>{
+ const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState(),rows=local.matches({activeOnly:true}),match=rows[0];let reads=0;
+ match.messages=[];match.messagesIncluded=true;delete match.lastMessage;match.unread=0;const row=snapshot.profileActivity.find(item=>item.kind===snapshot.active.kind&&item.id===snapshot.active.id);row.unreadMessageCount=0;row.conversationCount=0;
+ const t=await setup({hosted:true,authenticated:true,hash:'#messages/chat/'+match.id,captureAnimationFrames:true,apiOverrides:{getState:()=>{reads++;return structuredClone(snapshot);},matches:()=>structuredClone(rows)}}),composer={...t.ui.captureDecisionScope(),matchId:match.id},version=t.ui.profileCounterVersion(snapshot.active,'messages'),initialReads=reads;
+ const message={id:'first-conversation-receipt',matchId:match.id,senderId:snapshot.user.id,text:'Szeretnék érdeklődni.',createdAt:'2026-12-13T10:00:00Z',readAt:null};assert.equal(t.ui.acceptSentMessage(composer,message),true);assert.equal(t.ui.getModelState().profileActivity.find(item=>item.id===snapshot.active.id).conversationCount,1);assert.equal(t.ui.profileCounterVersion(snapshot.active,'messages'),version+1);
+ t.ui.acceptSentMessage(composer,message);t.ui.acceptSentMessage(composer,{...message,id:'second-conversation-receipt',text:'Mikor nézhetném meg?',createdAt:'2026-12-13T10:01:00Z'});assert.equal(t.ui.getModelState().profileActivity.find(item=>item.id===snapshot.active.id).conversationCount,1,'Replayed receipts and later messages cannot create additional chats');assert.equal(t.ui.profileCounterVersion(snapshot.active,'messages'),version+1);assert.equal(t.ui.getMatches().find(item=>item.id===match.id).messages.length,2);
+ const late=structuredClone(snapshot),versions=new Map([[JSON.stringify([snapshot.user.id,snapshot.active.kind,snapshot.active.id,'messages']),version]]);t.ui.mergeProfileActivityRead(late,versions);assert.equal(late.profileActivity.find(item=>item.id===snapshot.active.id).conversationCount,1);assert.equal(reads,initialReads,'Starting a chat patches its local count without account/profile reloads');
+});
+
+test('thin or unknown conversation histories cannot invent new conversation totals from a send receipt',async context=>{
+ for(const field of ['thin-history','unknown-total'])await context.test(field,async()=>{
+  const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState(),rows=local.matches({activeOnly:true}),match=rows[0];match.messages=[];delete match.lastMessage;match.messagesIncluded=field!=='thin-history';const row=snapshot.profileActivity.find(item=>item.id===snapshot.active.id);if(field==='unknown-total')delete row.conversationCount;else row.conversationCount=4;
+  const t=await setup({hosted:true,authenticated:true,hash:'#settings',apiOverrides:{getState:()=>structuredClone(snapshot),matches:()=>structuredClone(rows)}});await t.click({page:'matches'});const version=t.ui.profileCounterVersion(snapshot.active,'messages'),composer={...t.ui.captureDecisionScope(),matchId:match.id};t.ui.acceptSentMessage(composer,{id:'unknown-history-send',matchId:match.id,senderId:snapshot.user.id,text:'Szeretnék érdeklődni.',createdAt:'2026-12-13T10:00:00Z'});const current=t.ui.getModelState().profileActivity.find(item=>item.id===snapshot.active.id);assert.equal(current.conversationCount,field==='unknown-total'?undefined:4);assert.equal(t.ui.profileCounterVersion(snapshot.active,'messages'),version);
+ });
 });
 
 test('insufficient-credit recovery reads only the compact account summary rather than owned profiles',async()=>{
@@ -2088,14 +2153,16 @@ test('feedback decline and expired requests continue discovery without sending a
  }
 });
 
-test('discovery records only the visible buyer card once and ignores stale visibility callbacks',async()=>{
+test('discovery records only the visible card in both directions once and ignores stale visibility callbacks',async()=>{
  const observers=[],calls=[];class Observer{constructor(callback){this.callback=callback;observers.push(this);}observe(){}disconnect(){}}
  const t=await setup({hosted:true,authenticated:true,IntersectionObserver:Observer,apiOverrides:{recordImpression:async(...args)=>calls.push(args)}});
  assert.equal(calls.length,0);const first=observers.at(-1);first.callback([{isIntersecting:false,intersectionRatio:0}]);await settle();assert.equal(calls.length,0);
  first.callback([{isIntersecting:true,intersectionRatio:.5}]);await settle();assert.equal(calls.length,1);assert.equal(calls[0][1],t.model.getState().active.id);
  await t.ui.render();observers.at(-1).callback([{isIntersecting:true,intersectionRatio:.5}]);await settle();assert.equal(calls.length,1,'Repaints do not add another viewer');
  await t.click({page:'properties'});first.callback([{isIntersecting:true,intersectionRatio:1}]);await settle();assert.equal(calls.length,1,'A stale callback cannot count a hidden candidate');
- await t.click({action:'activate-one',kind:'property',id:'own-p1'});assert.equal(calls.length,1,'Seller-side search cards never count as property exposure');
+ await t.click({action:'activate-one',kind:'property',id:'own-p1'});assert.equal(calls.length,1,'An unpainted seller-side search is not an impression');
+ const seller=observers.at(-1),candidate=t.ui.getRecommendations()[0];assert.equal(candidate.kind,'search');seller.callback([{isIntersecting:true,intersectionRatio:.5}]);await settle();assert.equal(calls.length,2);assert.deepEqual(calls[1].slice(0,2),['own-p1',candidate.id],'An actual seller view records this search, not a property impression');
+ await t.ui.render();observers.at(-1).callback([{isIntersecting:true,intersectionRatio:1}]);await settle();assert.equal(calls.length,2,'A search impression is deduplicated across repaints');await t.click({page:'settings'});seller.callback([{isIntersecting:true,intersectionRatio:1}]);await settle();assert.equal(calls.length,2,'A retired search observer cannot record another view');
 });
 
 test('discovery cards put the linked advertisement, owner, prices and readable facts in their role-specific places',async()=>{
@@ -2105,7 +2172,7 @@ test('discovery cards put the linked advertisement, owner, prices and readable f
   const bodyAt=card.indexOf('class="property-body"'),ownerAt=card.indexOf('class="discovery-owner"'),featuresAt=card.indexOf('class="property-features"'),descriptionAt=card.indexOf('class="seller-description"');
   assert.ok(bodyAt>0&&ownerAt>=0&&ownerAt<bodyAt,'The advertiser belongs to the visual hero rather than the details body');
   assert.equal((card.match(/class="owner-first-name"/g)||[]).length,1,'The advertiser is shown once');
-  assert.match(card,/<button[^>]*class="[^"]*\bdiscovery-match-score\b[^"]*"[^>]*data-action="match-info"[^>]*data-kind="(?:property|search)"[^>]*>[\s\S]*?<svg/,'The whole compatibility badge is an accessible explanation button');
+  assert.match(card,/<button[^>]*class="[^"]*\bdiscovery-match-score\b[^"]*"[^>]*data-action="connection-score"[^>]*data-kind="(?:property|search)"[^>]*>[\s\S]*?<svg/,'The whole compatibility badge is an accessible criteria button');
   assert.ok(featuresAt>bodyAt&&descriptionAt>featuresAt,'The basic facts precede the advertisement text');
   if(seller){
    assert.match(html,/id="candidate"[^>]*class="[^"]*discovery-search-card|class="[^"]*discovery-search-card[^>]*id="candidate"/);
@@ -2129,16 +2196,13 @@ test('discovery hero titles and moved descriptions stay escaped in both recommen
  }
 });
 
-test('the complete discovery match badge explains the current perspective and highlights the conclusion without changing the pair',async()=>{
- const copies={
-  property:['Az egyezési százalék azt fejezi ki, mennyiben felel meg az adott ingatlan az általad megadott keresési kritériumoknak.','Minél magasabb értéket kapsz, annál nagyobb eséllyel lesz ez az ingatlan az új otthonod.'],
-  search:['Az egyezési százalék azt fejezi ki, mennyiben passzol az ingatlanod az adott kereséshez.','Minél magasabb értéket kapsz, annál több kritériumnak felel meg az ingatlanod, így annál nagyobb eséllyel fogsz célba érni ennél az ingatlan-keresőnél.']
- };
+test('discovery match percentages open the shared role-aware criteria without reading or changing the pair',async()=>{
  for(const kind of ['property','search']){
-  const t=await setup();if(kind==='search')await t.click({action:'activate-one',kind:'property',id:'own-p1'});const before=t.model.getState(),app=t.document.getElementById('app').innerHTML;
-  await t.click({action:'match-info',kind});const html=t.document.getElementById('modal-root').innerHTML;
-  assert.match(html,/<h2>Mit jelent az egyezési százalék\?<\/h2>/);assert.ok(html.includes(copies[kind][0]));assert.ok(html.includes('<strong>'+copies[kind][1]+'</strong>'));
-  assert.equal(t.document.getElementById('app').innerHTML,app);assert.deepEqual(t.model.getState(),before,'Reading the explanation cannot decide, activate or charge');
+  const t=await setup();if(kind==='search')await t.click({action:'activate-one',kind:'property',id:'own-p1'});const before=t.model.getState(),app=t.document.getElementById('app').innerHTML,item=t.model.feed()[0];let reads=0;
+  t.model.getListingContext=()=>{reads++;throw new Error('The rendered candidate already contains its comparison');};
+  await t.click({action:'connection-score',kind,id:item.id});const html=t.document.getElementById('modal-root').innerHTML;
+  assert.ok(html.includes(kind==='property'?`${item.score}% egyezés a keresési feltételeiddel`:`Az ingatlanod ${item.score}%-ban felel meg ennek a keresésnek`));assert.match(html,/match-comparison/);assert.doesNotMatch(html,/connection-score-title-link|connection-score-summary|Mit jelent az egyezési százalék/);assert.equal(reads,0);
+  assert.equal(t.document.getElementById('app').innerHTML,app);assert.deepEqual(t.model.getState(),before,'Reading criteria cannot decide, activate or charge');
  }
 });
 
@@ -2169,7 +2233,7 @@ test('feedback trial controls require explicit hosted-test capability and reset 
  const t=await setup({hosted:true,authenticated:true,apiOverrides:{getFeedbackScenario:()=>scenario,resetFeedbackScenario:()=>{resets++;return new Promise(resolve=>{release=resolve;});}}});
  assert.match(t.document.getElementById('app').innerHTML,/Visszajelzés-próba|visszajelzes-kereso@otthonra.local/);
  assert.ok(t.document.getElementById('candidate'));const pending=t.click({action:'feedback-scenario-reset'});await settle();assert.equal(resets,1);assert.equal(t.document.getElementById('candidate'),null);assert.match(t.document.getElementById('app').innerHTML,/feedback-scenario-resetting/);release();await pending;assert.equal(t.ctx.location.hash,'#discover');assert.ok(t.document.getElementById('candidate'));
- const selected=[];const seller=await setup({hosted:true,authenticated:true,apiOverrides:{getFeedbackScenario:()=>({...scenario,role:'seller'}),resetFeedbackScenario:()=>{},getPropertyInsights:id=>{selected.push(id);return {stats:{},feedback:{items:[],reasonCounts:[]}};}}});await seller.click({action:'feedback-scenario-reset'});assert.equal(seller.ctx.location.hash,'#insights');assert.equal(selected.at(-1),scenario.propertyId);
+ const selected=[],sellerModel=createModel({getItem:()=>null,setItem(){}});const seller=await setup({hosted:true,authenticated:true,apiOverrides:{getState:()=>sellerModel.getState(),getFeedbackScenario:()=>({...scenario,role:'seller'}),resetFeedbackScenario:()=>sellerModel.activate('property',scenario.propertyId),getPropertyInsights:id=>{selected.push(id);return {stats:{},feedback:{items:[],reasonCounts:[]}};}}});await seller.click({action:'feedback-scenario-reset'});assert.equal(seller.ctx.location.hash,'#insights');assert.equal(selected.at(-1),scenario.propertyId);
  const ordinary=await setup({hosted:true,authenticated:true,apiOverrides:{getFeedbackScenario:()=>({available:false})}});assert.doesNotMatch(ordinary.document.getElementById('app').innerHTML,/feedback-scenario-reset/);
  const production=await setup({hosted:true,authenticated:true,environment:'production',apiOverrides:{getFeedbackScenario:()=>{throw new Error('No test endpoint in production');}}});assert.doesNotMatch(production.document.getElementById('app').innerHTML,/feedback-scenario-reset|Nem érhető el a munkatér/);
 });
@@ -4071,7 +4135,7 @@ test('received messages are acknowledged only after the exact selected history s
  t.model.markRead=(id,ids,options)=>{calls.push({id,ids:[...ids],signal:options.signal});assert.ok(t.document.getElementById('chat-message-seed-message'));return markRead(id,ids,options);};
  await t.click({page:'matches'});assert.equal(calls.length,0);await t.click({action:'open-chat',id:'m1'});assert.equal(calls.length,0);assert.equal(t.model.matches().find(item=>item.id==='m1').unread,1);
  const form=t.document.getElementById('chat-form');form.dataset.unsaved='true';form.focus();t.runAnimationFrame();await settle();assert.equal(calls.length,0,'The first callback precedes the browser paint');t.runAnimationFrame();await settle();
- assert.deepEqual(calls.map(({id,ids})=>({id,ids})),[{id:'m1',ids:['seed-message']}]);assert.equal(t.model.matches().find(item=>item.id==='m1').unread,0);assert.ok(t.model.matches().find(item=>item.id==='m1').messages[0].readAt);assert.equal(t.document.getElementById('chat-form'),form);assert.equal(t.document.activeElement,form);assert.equal(t.document.getElementById('messages-nav-count').hidden,true);assert.equal(t.document.getElementById('conversation-unread-m1').hidden,true);
+ assert.deepEqual(calls.map(({id,ids})=>({id,ids})),[{id:'m1',ids:['seed-message']}]);assert.equal(t.model.matches().find(item=>item.id==='m1').unread,0);assert.ok(t.model.matches().find(item=>item.id==='m1').messages[0].readAt);assert.equal(t.document.getElementById('chat-form'),form);assert.equal(t.document.activeElement,form);assert.equal(t.document.getElementById('messages-nav-count').hidden,false);assert.equal(t.document.getElementById('messages-nav-count').classList.contains('is-total'),true);assert.equal(t.document.getElementById('conversation-unread-m1').hidden,true);
  await t.ui.render({preserve:true});t.runAnimationFrame();t.runAnimationFrame();await settle();assert.equal(calls.length,1);
 });
 
@@ -4081,8 +4145,8 @@ test('a retained chat acknowledges only painted received IDs and preserves newer
  const calls=[],t=await setup({hosted:true,authenticated:true,hash:'#messages/chat/'+base.id,captureAnimationFrames:true,apiOverrides:{getState:()=>snapshot,matches:()=>structuredClone(rows),markRead:async(id,ids,options)=>{calls.push({id,ids:[...ids],signal:options.signal});return await new Promise(resolve=>{finish=resolve;});}}});
  const form=t.document.getElementById('chat-form');form.dataset.unsaved='true';form.focus();rows[0].messages.push({id:'unpainted-arrival',senderId:base.partner.id,text:'Még ki nem rajzolt üzenet',createdAt:at,readAt:null});rows[0].unread=2;snapshot.profileActivity.find(row=>row.kind===snapshot.active.kind&&row.id===snapshot.active.id).unreadMessageCount=2;
  t.runAnimationFrame();t.runAnimationFrame();await settle();assert.deepEqual(calls.map(call=>call.ids),[['painted-received']]);t.ui.openModal('<h2>Másik folyamat</h2>');await t.ui.render({preserve:true});assert.equal(t.document.getElementById('chat-form'),form);assert.equal(t.document.getElementById('chat-message-unpainted-arrival'),null);
- finish({matchId:base.id,unread:0});await settle();assert.equal(t.document.getElementById('messages-nav-count').textContent,'2','A cancelled receipt cannot erase the unread snapshot containing a newer arrival');assert.equal(t.document.getElementById('messages-nav-count').hidden,false);assert.equal(t.document.getElementById('conversation-unread-'+base.id).hidden,false);assert.equal(t.document.getElementById('chat-form'),form);assert.equal(t.document.activeElement,form);
- await t.ui.render({preserve:true});t.runAnimationFrame();t.runAnimationFrame();await settle();assert.equal(calls.length,1,'A retained composer cannot acknowledge history that it has never painted');assert.equal(t.document.getElementById('messages-nav-count').textContent,'2','A retained hidden history cannot clear either unread message');
+ finish({matchId:base.id,unread:0});await settle();assert.equal(t.document.getElementById('messages-nav-count').textContent,'2 új','A cancelled receipt cannot erase the unread snapshot containing a newer arrival');assert.equal(t.document.getElementById('messages-nav-count').hidden,false);assert.equal(t.document.getElementById('conversation-unread-'+base.id).hidden,false);assert.equal(t.document.getElementById('chat-form'),form);assert.equal(t.document.activeElement,form);
+ await t.ui.render({preserve:true});t.runAnimationFrame();t.runAnimationFrame();await settle();assert.equal(calls.length,1,'A retained composer cannot acknowledge history that it has never painted');assert.equal(t.document.getElementById('messages-nav-count').textContent,'2 új','A retained hidden history cannot clear either unread message');
 });
 
 test('route, profile, session, modal, notification popup and hidden-document retirement abort pending chat receipts',async context=>{
@@ -4116,7 +4180,7 @@ test('painted histories acknowledge received messages in sequential bounded batc
  match.messages=Array.from({length:1001},(_value,index)=>({id:'received-'+index,senderId:match.partner.id,text:'Üzenet '+index,createdAt:at,readAt:null}));match.messages.push({id:'own-sent',senderId:snapshot.user.id,text:'Saját',createdAt:at,readAt:null});match.unread=1001;
  rows[1].messages=[{id:'another-match',senderId:rows[1].partner.id,text:'Másik beszélgetés',createdAt:at,readAt:null}];rows[1].unread=1;snapshot.profileActivity.find(row=>row.kind===snapshot.active.kind&&row.id===snapshot.active.id).unreadMessageCount=1002;let remaining=1001;const calls=[];
  const t=await setup({hosted:true,authenticated:true,hash:'#messages/chat/'+match.id,captureAnimationFrames:true,apiOverrides:{getState:()=>snapshot,matches:()=>structuredClone(rows),markRead:async(id,ids)=>{calls.push({id,ids:[...ids]});remaining-=ids.length;return {matchId:id,unread:remaining};}}});
- const form=t.document.getElementById('chat-form');t.runAnimationFrame();t.runAnimationFrame();await settle();assert.deepEqual(calls.map(call=>call.ids.length),[500,500,1]);assert.ok(calls.every(call=>call.id===match.id));assert.equal(new Set(calls.flatMap(call=>call.ids)).size,1001);assert.equal(calls.flatMap(call=>call.ids).includes('own-sent'),false);assert.equal(calls.flatMap(call=>call.ids).includes('another-match'),false);assert.equal(t.document.getElementById('messages-nav-count').textContent,'1');assert.equal(t.document.getElementById('chat-form'),form);
+ const form=t.document.getElementById('chat-form');t.runAnimationFrame();t.runAnimationFrame();await settle();assert.deepEqual(calls.map(call=>call.ids.length),[500,500,1]);assert.ok(calls.every(call=>call.id===match.id));assert.equal(new Set(calls.flatMap(call=>call.ids)).size,1001);assert.equal(calls.flatMap(call=>call.ids).includes('own-sent'),false);assert.equal(calls.flatMap(call=>call.ids).includes('another-match'),false);assert.equal(t.document.getElementById('messages-nav-count').textContent,'1 új');assert.equal(t.document.getElementById('chat-form'),form);
 });
 
 test('resetting the demo retires old message receipts before reused seed IDs return',async()=>{
@@ -4170,12 +4234,12 @@ test('insufficient-credit popup keeps the actual hosted test and Stripe package 
  }
 });
 
-test('incoming and matched comparison titles open their exact listing and browser Back preserves the pair',async()=>{
+test('incoming and matched criteria use role-aware headings while card links preserve contextual Back navigation',async()=>{
  for(const matched of [false,true]){
   const t=await setup({initialRaw:matched?undefined:incomingFixture()});await t.click({page:matched?'matches':'incoming'});
   const row=matched?t.model.matches({activeOnly:true})[0]:null,item=matched?row.property:t.model.incomingLikes().items[0],before=t.model.getState(),route=t.ctx.location.hash;
   await t.click({action:'connection-score',kind:item.kind||'property',id:item.id,...(matched?{matchId:row.id}:{})});const html=t.document.getElementById('modal-root').innerHTML,href=publicListingHelpers.listingHref(item.kind||'property',item.publicListingKey);
-  assert.ok(html.includes(`href="${href}"`));assert.match(html,/connection-score-title-link/);
+  const score=matched?row.score:item.score;assert.ok(html.includes(`${score}% egyezés a keresési feltételeiddel`));assert.doesNotMatch(html,/connection-score-title-link|connection-score-summary/);assert.ok(!html.includes(`href="${href}"`),'Criteria popups contain no advertisement title or detail link');await t.click({action:'close'});
   await t.click(matched?{action:'matched-details',id:row.id}:{action:'incoming-details',kind:item.kind,id:item.id});await settle();assert.equal(t.ctx.location.pathname,href);assert.ok(t.document.getElementById('public-listing'));assert.equal(t.document.getElementById('modal-root').innerHTML,'');assert.deepEqual(t.model.getState(),before);
   await t.click({action:'public-listing-back'});await settle();assert.equal(t.ctx.location.hash,route);assert.deepEqual(t.model.getState(),before);
  }
@@ -4203,23 +4267,60 @@ test('a late insufficient-credit rejection cannot replace a newer dialog or navi
  }
 });
 
-test('navigation activity uses account summaries without fetching matches and prioritizes active red over inactive blue',async()=>{
- const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState();let calls=0;
- for(const row of snapshot.profileActivity)Object.assign(row,{pendingIncomingLikeCount:0,unreadMessageCount:0,unseenMatchCount:0});
- const active=snapshot.profileActivity.find(row=>row.kind===snapshot.active.kind&&row.id===snapshot.active.id),other=snapshot.profileActivity.find(row=>row.id==='own-s2');
- Object.assign(active,{pendingIncomingLikeCount:4,unreadMessageCount:3,unseenMatchCount:2});Object.assign(other,{pendingIncomingLikeCount:9,unreadMessageCount:8,unseenMatchCount:7});
- const t=await setup({hosted:true,authenticated:true,hash:'#settings',apiOverrides:{getState:()=>structuredClone(snapshot),matches:()=>{calls++;throw new Error('Badge-only pages must not fetch conversations');}}});
- for(const [id,count] of [['incoming',4],['messages',3],['matches',2]]){const badge=t.document.getElementById(id+'-nav-count');assert.match(t.document.html,new RegExp('id="'+id+'-nav-count"[^>]*>'+count+'</span>')); assert.equal(badge.classList.contains('is-active'),true);assert.equal(badge.classList.contains('is-inactive'),false);}
- Object.assign(active,{pendingIncomingLikeCount:0,unreadMessageCount:0,unseenMatchCount:0});await t.ui.render({preserve:true});
- for(const [id,count] of [['incoming',9],['messages',8],['matches',7]]){const badge=t.document.getElementById(id+'-nav-count');assert.equal(badge.textContent||t.document.html.match(new RegExp('id="'+id+'-nav-count"[^>]*>([^<]*)'))?.[1],String(count));assert.equal(badge.classList.contains('is-inactive'),true);assert.match(t.document.getElementById(id+'-nav-button').getAttribute('aria-label'),/más profiljaidhoz/);}
+test('all navigation activity prioritizes active new, inactive new, active total and inactive total without extra reads',async()=>{
+ const snapshot=createModel({getItem:()=>null,setItem(){}}).getState();let calls=0;
+ const assign=(row,fresh,total)=>Object.assign(row,{unseenIncomingLikeCount:fresh,pendingIncomingLikeCount:total,unreadMessageCount:fresh,conversationCount:total,unseenMatchCount:fresh,totalMatchCount:total});
+ for(const row of snapshot.profileActivity)assign(row,0,0);
+ const active=snapshot.profileActivity.find(row=>row.kind===snapshot.active.kind&&row.id===snapshot.active.id),other=snapshot.profileActivity.find(row=>row.id==='own-s2');assign(active,2,5);assign(other,7,9);
+ const t=await setup({hosted:true,authenticated:true,hash:'#settings',apiOverrides:{getState:()=>structuredClone(snapshot),matches:()=>{calls++;throw new Error('Badge-only pages must not fetch conversations');},incomingLikes:()=>{calls++;throw new Error('Badge-only pages must not fetch pending cards');}}});
+ for(const [ownNew,ownTotal,otherNew,otherTotal,count,fresh,inactive]of [[2,5,7,9,2,true,false],[0,5,7,9,7,true,true],[0,5,0,9,5,false,false],[0,0,0,9,9,false,true],[0,0,0,0,0,false,true]]){
+  assign(active,ownNew,ownTotal);assign(other,otherNew,otherTotal);await t.ui.render({preserve:true});
+  for(const id of ['incoming','messages','matches']){const badge=t.document.getElementById(id+'-nav-count'),text=badge.textContent||t.document.html.match(new RegExp('id="'+id+'-nav-count"[^>]*>([^<]*)'))?.[1]||'';assert.equal(badge.hidden,!count);assert.equal(text,count?`${count}${fresh?' új':''}`:'');assert.equal(badge.classList.contains(fresh?'is-new':'is-total'),true);assert.equal(badge.classList.contains(inactive?'is-inactive':'is-active'),true);if(count)assert.match(t.document.getElementById(id+'-nav-button').getAttribute('aria-label'),inactive?/más profiljaidhoz/:/aktív profilodhoz/);}
+ }
  assert.equal(calls,0);
+});
+
+test('notification badges prefer new purple events and retain muted-purple unread totals after a menu visit',async()=>{
+ const snapshot=createModel({getItem:()=>null,setItem(){}}).getState();snapshot.newNotificationCount=3;snapshot.unreadNotificationCount=8;
+ const t=await setup({hosted:true,authenticated:true,hash:'#settings',apiOverrides:{getState:()=>structuredClone(snapshot)}});
+ for(const [fresh,total,text]of [[3,8,'3 új'],[0,8,'8'],[0,0,'']]){
+  snapshot.newNotificationCount=fresh;snapshot.unreadNotificationCount=total;snapshot.notificationLastVisitAt=fresh?null:'2026-12-13T10:00:00Z';await t.ui.render({preserve:true});
+  for(const id of ['notifications-nav-count','notifications-top-count']){const expected=id==='notifications-top-count'&&!fresh?'':text,badge=t.document.getElementById(id),label=badge.textContent||t.document.html.match(new RegExp('id="'+id+'"[^>]*>([^<]*)'))?.[1]||'';assert.equal(label,expected);assert.equal(badge.hidden,!expected);assert.equal(badge.classList.contains('is-notification'),true);if(expected)assert.equal(badge.classList.contains(fresh?'is-new':'is-total'),true);}
+ }
+});
+
+test('selecting the already active profile closes any category picker without reads, activation, progress or redraw',async context=>{
+ for(const category of ['incoming','matches','messages'])await context.test(category,async()=>{
+  const local=createModel({getItem:()=>null,setItem(){}}),calls=[];
+  const t=await setup({hosted:true,authenticated:true,hash:'#settings',apiOverrides:{getState:()=>{calls.push('state');return local.getState();},activate:()=>{calls.push('activate');},matches:()=>{calls.push('matches');return [];},incomingLikes:()=>{calls.push('incoming');return {active:local.getState().active,items:[],total:0,offset:0,limit:50,hasMore:false};}}});
+  const form=t.document.getElementById('profile-form'),name=t.document.getElementById('f-name');name.value='Megőrzött félkész név';name.focus();t.ui.openMessageProfiles(category);assert.ok(t.document.getElementById('modal-root').innerHTML.includes('data-activity-page="'+category+'"'));const before=calls.length,route=t.ctx.location.hash,app=t.document.getElementById('app').innerHTML;
+  const popup=t.document.currentModal,target={dataset:{action:'activate-one',...local.getState().active,activationPage:category},closest:selector=>selector==='.message-profile-popup'?popup:selector==='[data-action], [data-page]'||selector==='[data-action],[data-page]'||selector==='[data-page],[data-action]'?target:null};await t.document.handlers.click({target,preventDefault(){}});assert.equal(calls.length,before);assert.equal(t.document.getElementById('modal-root').innerHTML,'');assert.equal(t.document.getElementById('profile-form'),form);assert.equal(name.value,'Megőrzött félkész név');assert.equal(t.document.getElementById('app').innerHTML,app);assert.equal(t.ctx.location.hash,route);assert.equal(t.document.getElementById('active-profile-progress'),null);
+ });
+});
+
+test('incoming views acknowledge only painted IDs after two frames without answering requests or rereading the account',async()=>{
+ const raw=incomingFixture();for(const decision of raw.decisions)if(decision.searchId!=='own-s1')decision.recipientSeenAt='2026-12-13T09:00:00Z';const t=await setup({initialRaw:raw,captureAnimationFrames:true}),calls=[],mark=t.model.markIncomingLikesSeen,before=t.model.getState();t.model.markIncomingLikesSeen=async(kind,id,ids,options)=>{calls.push({kind,id,ids:[...ids]});const result=await mark(kind,id,ids,options);return {...result,items:[...result.items,{id:'unpainted-foreign-id',seenAt:'2026-12-13T10:00:00Z'}]};};
+ await t.click({page:'incoming'});assert.equal(calls.length,0);const incoming=t.model.incomingLikes().items,ids=incoming.map(item=>item.incomingDecisionId);assert.equal(ids.length,2);t.runAnimationFrame();await settle();assert.equal(calls.length,0);t.runAnimationFrame();await settle();assert.deepEqual(calls,[{...before.active,ids}]);
+ assert.ok(!t.ui.getIncomingSeenReceipts().some(([id])=>id==='unpainted-foreign-id'),'Unpainted response IDs cannot enter the acknowledgement journal');const after=t.ui.getModelState(),row=after.profileActivity.find(item=>item.id===before.active.id);assert.equal(row.pendingIncomingLikeCount,2);assert.equal(row.unseenIncomingLikeCount,0);assert.equal(after.credits,before.credits);assert.deepEqual(t.model.getState().decisions,before.decisions);assert.deepEqual(after.notifications,before.notifications);const badge=t.document.getElementById('incoming-nav-count');assert.equal(badge.hidden,false);assert.equal(badge.classList.contains('is-total'),true);
+ await t.ui.render({preserve:true});t.runAnimationFrame();t.runAnimationFrame();await settle();assert.equal(calls.length,1,'Durable first views never repeat their acknowledgement');
+});
+
+test('incoming receipts ignore unpainted IDs and retire on route, profile, modal or hidden-document changes',async context=>{
+ for(const fence of ['route','profile','modal','hidden'])for(const sent of [false,true])await context.test(fence+(sent?' during receipt':' before paint'),async()=>{
+  const t=await setup({initialRaw:incomingFixture(),captureAnimationFrames:true}),calls=[],before=t.model.getState();let finish;
+  t.model.markIncomingLikesSeen=(kind,id,ids,options)=>{calls.push({kind,id,ids:[...ids],signal:options.signal});return new Promise(resolve=>{finish=()=>resolve({items:[...ids.map(id=>({id,seenAt:'2026-12-13T10:00:00Z'})),{id:'unpainted-foreign-id',seenAt:'2026-12-13T10:00:00Z'}],activity:{kind,id,unseenIncomingLikeCount:0}});});};
+  await t.click({page:'incoming'});if(sent){t.runAnimationFrame();t.runAnimationFrame();await settle();assert.equal(calls.length,1);}
+  if(fence==='route')await t.click({page:'settings'});else if(fence==='profile')await t.click({action:'activate-one',kind:'search',id:'own-s2'});else if(fence==='modal')t.ui.openModal('<h2>Másik feladat</h2>');else{t.document.visibilityState='hidden';t.document.hidden=true;await t.document.handlers.visibilitychange({type:'visibilitychange'});}
+  const snapshot=structuredClone(t.ui.getModelState().profileActivity);if(sent){finish();await settle();}else{t.runAnimationFrame();t.runAnimationFrame();await settle();assert.ok(calls.every(call=>call.id!==before.active.id),'The retired profile cannot send a pending receipt');}
+  assert.deepEqual(t.ui.getModelState().profileActivity,snapshot,'Retired receipts cannot alter another view or active profile');assert.equal(t.ui.getModelState().credits,before.credits);assert.deepEqual(t.model.getState().decisions,before.decisions);assert.ok(!t.document.querySelectorAll('[data-incoming-decision-id]').some(element=>element.dataset.incomingDecisionId==='unpainted-foreign-id'));
+ });
 });
 
 test('match-seen receipts acknowledge only the painted match snapshot and leave later matches and messages unseen',async()=>{
  const t=await setup({captureAnimationFrames:true}),calls=[],markSeen=t.model.markMatchesSeen;
  t.model.markMatchesSeen=(ids,options)=>{calls.push({ids:[...ids],signal:options.signal});return markSeen(ids,options);};
  assert.equal(calls.length,0);await t.click({page:'matches'});const rows=t.model.matches({activeOnly:true});assert.equal(calls.length,0);t.runAnimationFrame();await settle();assert.equal(calls.length,0);t.runAnimationFrame();await settle();
- assert.deepEqual(calls.map(call=>call.ids),[rows.map(row=>row.id)]);assert.ok(t.model.matches({activeOnly:true}).every(row=>row.seenAt));assert.equal(t.document.getElementById('matches-nav-count').hidden,true);assert.equal(t.model.matches().find(row=>row.id==='m1').unread,1);assert.equal(t.document.getElementById('messages-nav-count').hidden,false);
+ assert.deepEqual(calls.map(call=>call.ids),[rows.map(row=>row.id)]);assert.ok(t.model.matches({activeOnly:true}).every(row=>row.seenAt));assert.equal(t.document.getElementById('matches-nav-count').hidden,false);assert.equal(t.document.getElementById('matches-nav-count').classList.contains('is-total'),true);assert.equal(t.model.matches().find(row=>row.id==='m1').unread,1);assert.equal(t.document.getElementById('messages-nav-count').hidden,false);
  await t.ui.render({preserve:true});t.runAnimationFrame();t.runAnimationFrame();await settle();assert.equal(calls.length,1,'Viewing the same first-seen receipts never posts again');
 });
 

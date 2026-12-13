@@ -872,3 +872,38 @@ body:has(.messages-chat-view) .content{padding-bottom:105px}
 @media(max-width:600px){.listing-entry-dialog h2{font-size:20px}.listing-entry-cards,.listing-entry-dialog.is-all .listing-entry-cards{grid-template-columns:repeat(auto-fit,112px);gap:10px}.listing-entry-card-select{padding:10px;gap:4px}.listing-entry-card-select>strong{font-size:11px}.listing-entry-card-select>small{font-size:9px}.listing-entry-card-image,.listing-entry-card-icon{height:34px;width:40px}.listing-entry-score{font-size:13px;top:7px;right:7px;padding:4px 6px}.listing-entry-actions .btn{font-size:12px}}
 
 @media(max-width:600px){.listing-entry-card-select>small{display:none}.listing-entry-card-image,.listing-entry-card-icon{height:24px;width:28px;flex-shrink:0}.listing-entry-card-icon svg{height:21px;width:21px}}
+
+/* Compact discovery metrics keep the search itself at the center. */
+#candidate .discovery-search-cover .discovery-metrics>.score,
+#candidate .discovery-search-cover .discovery-metrics>.specialization{font-size:14px;padding:8px 10px;gap:7px}
+#candidate .discovery-search-cover .discovery-metrics>button>svg{width:16px;height:16px}
+#candidate .discovery-search-heading{text-align:center}
+.messages-toolbar.messages-chat-toolbar{justify-content:flex-end;margin:0 0 8px;gap:8px}
+.messages-chat-toolbar .messages-back{font-size:12px;padding:8px 11px;min-height:34px}
+.messages-chat-view .chat-start{font-size:13px;line-height:1.75}
+.messages-chat-view .chat-start>svg{width:25px;height:25px;margin-bottom:9px}
+.message-profile-picker{margin-top:0;margin-bottom:12px}
+.message-profile-picker+.messages-toolbar{margin-top:10px}
+.listing-entry-guest-options{grid-template-columns:repeat(2,minmax(0,200px));justify-content:center;align-items:stretch}
+.listing-entry-guest-options .listing-entry-guest-choice{aspect-ratio:1;min-width:0;min-height:0;padding:20px;font-size:18px;line-height:1.4;overflow-wrap:anywhere;display:flex;align-items:center;justify-content:center}
+.listing-entry-cards>.listing-entry-more-card{width:100%;height:auto;aspect-ratio:1;min-width:0;border-radius:15px;font-size:14px}
+@media(max-width:600px){.listing-entry-guest-options{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.listing-entry-guest-options .listing-entry-guest-choice{padding:10px;font-size:clamp(13px,3.6vw,16px)}.listing-entry-cards>.listing-entry-more-card{font-size:12px}}
+
+/* Statistics always describe the shared active profile; keep panel gaps even. */
+.property-insights,.search-insights{display:grid;gap:22px;min-width:0}
+.property-insights>.insights-toolbar,.search-insights>.insights-toolbar{margin:0;align-items:center}
+.property-insights .insights-property-heading,.search-insights .insights-property-heading{flex:1;min-width:0;margin:0}
+.property-insights>.feedback-package-panel,.property-insights>.feedback-results,.property-insights>.feedback-package-history{margin:0}
+@media(max-width:720px){.property-insights>.insights-toolbar,.search-insights>.insights-toolbar{align-items:stretch}}
+
+/* Saturation distinguishes new activity from existing totals everywhere. */
+.profile-activity-badge{width:auto;min-width:21px;padding:0 6px;white-space:nowrap;line-height:1;font-size:10px;font-weight:750}
+.profile-activity-badge.is-active.is-new,.nav-button.active .profile-activity-badge.is-active.is-new,.conversation-unread,.connection-unread-badge{background:#be3236;color:#fff}
+.profile-activity-badge.is-inactive.is-new,.nav-button.active .profile-activity-badge.is-inactive.is-new{background:#2b61b5;color:#fff}
+.profile-activity-badge.is-active.is-total,.nav-button.active .profile-activity-badge.is-active.is-total{background:#f5dcdf;color:#96383f}
+.profile-activity-badge.is-inactive.is-total,.nav-button.active .profile-activity-badge.is-inactive.is-total{background:#dce7f8;color:#375d91}
+.profile-activity-badge.is-notification.is-new,.nav-button.active .profile-activity-badge.is-notification.is-new,.notification-count{background:#8050a0;color:#fff}
+.profile-activity-badge.is-notification.is-total,.nav-button.active .profile-activity-badge.is-notification.is-total{background:#e8dff1;color:#75518e}
+.message-profile-card>.profile-activity-badge{min-width:22px;max-width:calc(100% - 12px);height:22px;padding:0 5px}
+.conversation-unread,.connection-unread-badge{width:auto;white-space:nowrap;min-width:23px}
+.notification-count{width:auto;min-width:23px;padding:0 4px;white-space:nowrap;font-size:9px}

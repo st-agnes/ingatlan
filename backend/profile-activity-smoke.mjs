@@ -49,6 +49,7 @@ const match = async (account, id) => {
   return result;
 };
 const seen = (account, matchIds, status = 200) => api('/matches/seen', {owner: account, method: 'POST', body: {matchIds}, status});
+const seenIncoming = (account, kind, id, decisionIds, status = 200) => api('/incoming-likes/seen', {owner: account, method: 'POST', body: {kind,id,decisionIds}, status});
 const send = (account, id, text) => api(`/matches/${id}/messages`, {owner: account, method: 'POST', body: {text}, status: 201});
 const read = (account, id, messageIds) => api(`/matches/${id}/messages/read`, {owner: account, method: 'POST', body: {messageIds}});
 const archive = (account, kind, id) => api(`/${kind === 'property' ? 'properties' : 'searches'}/${id}`, {owner: account, method: 'DELETE', status: 204});
@@ -57,7 +58,7 @@ function activity(profile, kind, id, expected) {
   assert.ok(Array.isArray(profile.profileActivity));
   const rows = profile.profileActivity.filter(item => item.kind === kind && item.id === id);
   assert.equal(rows.length, 1, 'Every live owned profile has exactly one summary, including zero activity');
-  assert.deepEqual(Object.keys(rows[0]).sort(), ['id', 'kind', 'pendingIncomingLikeCount', 'unreadMessageCount', 'unseenMatchCount'].sort());
+  assert.deepEqual(Object.keys(rows[0]).sort(), ['id', 'kind', 'pendingIncomingLikeCount', 'unreadMessageCount', 'unseenMatchCount','unseenIncomingLikeCount','totalMatchCount','conversationCount'].sort());
   for (const [key, value] of Object.entries(expected)) assert.equal(rows[0][key], value, `${kind} ${key}`);
   return rows[0];
 }
@@ -83,6 +84,7 @@ async function mutual(propertyAccount, property, searchAccount, search) {
 
 await api('/me', {status: 401});
 await seen(null, [], 401);
+await seenIncoming(null, 'search', randomUUID(), [], 401);
 assert.deepEqual((await me(owner)).profileActivity, []);
 for (const account of [owner, partner, outsider, pendingPartner]) await api('/credits/demo-topup', {owner: account, method: 'POST', body: {amount: 20}});
 
@@ -108,15 +110,38 @@ await decide(pendingPartner, pendingProperty, inactiveSearch);
 let profile = await me(owner);
 assert.equal(profile.activeEntityId, activeSearch.id);
 assert.equal(profile.pendingIncomingLikeCount, 0, 'The legacy active-profile badge remains scoped to the current profile');
-activity(profile, 'search', inactiveSearch.id, {pendingIncomingLikeCount: 1, unreadMessageCount: 0, unseenMatchCount: 0});
+activity(profile, 'search', inactiveSearch.id, {pendingIncomingLikeCount: 1, unseenIncomingLikeCount:1, totalMatchCount:0, conversationCount:0, unreadMessageCount: 0, unseenMatchCount: 0});
 activity(profile, 'search', zeroSearch.id, {pendingIncomingLikeCount: 0, unreadMessageCount: 0, unseenMatchCount: 0});
 activity(profile, 'property', ownedProperty.id, {pendingIncomingLikeCount: 0, unreadMessageCount: 0, unseenMatchCount: 0});
 noActivity(profile, firstProperty.id);
 
 await decide(pendingPartner, pendingProperty, activeSearch);
 assert.equal((await me(owner)).pendingIncomingLikeCount, 1);
+const beforeIncomingSeen=await noticeState(owner),beforeIncomingCredits=(await me(owner)).credits;
+const inboxBefore=await api('/incoming-likes',{owner});assert.equal(inboxBefore.total,1);
+const displayedIncoming=inboxBefore.items[0];assert.match(displayedIncoming.incomingDecisionId,/^[a-f0-9-]{36}$/i);assert.equal(displayedIncoming.incomingSeenAt,null);
+const pendingContext=await api(`/listings/property/${pendingProperty.publicListingKey}/context`,{owner});assert.equal(pendingContext.canDecide,true);
+assert.equal(pendingContext.item.incomingDecisionId,displayedIncoming.incomingDecisionId);assert.equal(pendingContext.item.incomingSeenAt,null,'A direct detail GET exposes the exact pending receipt but never acknowledges it');
+activity(await me(owner),'search',activeSearch.id,{pendingIncomingLikeCount:1,unseenIncomingLikeCount:1});
+await seenIncoming(owner,'search',inactiveSearch.id,[displayedIncoming.incomingDecisionId],409);
+await seenIncoming(owner,'search',activeSearch.id,null,400);
+await seenIncoming(owner,'search',activeSearch.id,['00000000-0000-0000-0000-000000000000'],400);
+await seenIncoming(owner,'search',activeSearch.id,Array(501).fill(displayedIncoming.incomingDecisionId),400);
+assert.deepEqual((await seenIncoming(pendingPartner,'property',pendingProperty.id,[displayedIncoming.incomingDecisionId])).items,[],'The initiator cannot acknowledge the recipient side');
+assert.deepEqual((await seenIncoming(owner,'search',activeSearch.id,[])).items,[]);
+const incomingReceipts=await Promise.all(Array.from({length:6},()=>seenIncoming(owner,'search',activeSearch.id,[displayedIncoming.incomingDecisionId,displayedIncoming.incomingDecisionId,randomUUID()])));
+const incomingFirstSeen=incomingReceipts[0].items[0].seenAt;assert.ok(Number.isFinite(Date.parse(incomingFirstSeen)));
+for(const receipt of incomingReceipts){assert.deepEqual(receipt.items,[{id:displayedIncoming.incomingDecisionId,seenAt:incomingFirstSeen}]);assert.deepEqual(receipt.activity,{kind:'search',id:activeSearch.id,unseenIncomingLikeCount:0});}
+assert.equal((await api('/incoming-likes',{owner})).items[0].incomingSeenAt,incomingFirstSeen);
+assert.equal((await api(`/listings/property/${pendingProperty.publicListingKey}/context`,{owner})).item.incomingSeenAt,incomingFirstSeen);
+activity(await me(owner),'search',activeSearch.id,{pendingIncomingLikeCount:1,unseenIncomingLikeCount:0});
+activity(await me(owner),'search',inactiveSearch.id,{pendingIncomingLikeCount:1,unseenIncomingLikeCount:1});
+assert.deepEqual(await noticeState(owner),beforeIncomingSeen,'Incoming first-view receipts never acknowledge notifications');
+assert.equal((await me(owner)).credits,beforeIncomingCredits);
 await decide(owner, pendingProperty, activeSearch, false);
 assert.equal((await me(owner)).pendingIncomingLikeCount, 0, 'An answered request no longer contributes to pending activity');
+const answeredContext=await api(`/listings/property/${pendingProperty.publicListingKey}/context`,{owner});assert.equal(answeredContext.item.incomingDecisionId,null);assert.equal(answeredContext.item.incomingSeenAt,null);
+assert.deepEqual((await seenIncoming(owner,'search',activeSearch.id,[displayedIncoming.incomingDecisionId])).items,[],'An answered interest no longer belongs to the actionable receipt snapshot');
 await activate(partner, 'property', archivedProperty.id);
 await decide(partner, archivedProperty, archivedSearch);
 activity(await me(owner), 'search', archivedSearch.id, {pendingIncomingLikeCount: 1});
@@ -124,13 +149,14 @@ await archive(owner, 'search', archivedSearch.id);
 noActivity(await me(owner), archivedSearch.id);
 
 const firstMatch = await mutual(partner, firstProperty, owner, inactiveSearch);
+const matchedContext=await api(`/listings/property/${firstProperty.publicListingKey}/context`,{owner});assert.equal(matchedContext.matchId,firstMatch);assert.equal(matchedContext.item.incomingDecisionId,null);assert.equal(matchedContext.item.incomingSeenAt,null,'Established matches must not create another pending-interest receipt');
 const secondMatch = await mutual(outsider, secondProperty, owner, inactiveSearch);
 const propertyMatch = await mutual(owner, ownedProperty, partner, partnerSearch);
 const unrelatedMatch = await mutual(partner, foreignProperty, outsider, foreignSearch);
 await activate(owner, 'search', activeSearch.id);
 profile = await me(owner);
-activity(profile, 'search', inactiveSearch.id, {pendingIncomingLikeCount: 1, unseenMatchCount: 2, unreadMessageCount: 0});
-activity(profile, 'property', ownedProperty.id, {unseenMatchCount: 1, unreadMessageCount: 0});
+activity(profile, 'search', inactiveSearch.id, {pendingIncomingLikeCount: 1, unseenIncomingLikeCount:1, totalMatchCount:2, conversationCount:0, unseenMatchCount: 2, unreadMessageCount: 0});
+activity(profile, 'property', ownedProperty.id, {totalMatchCount:1,conversationCount:0,unseenMatchCount: 1, unreadMessageCount: 0});
 assert.deepEqual(await api('/matches?activeOnly=true', {owner}), []);
 const beforeSwitch = stableActivity(profile);
 await activate(owner, 'property', ownedProperty.id);
@@ -142,8 +168,8 @@ const outgoingFirst = await send(owner, firstMatch, 'Saját válasz');
 const incomingSecond = await send(outsider, secondMatch, 'Másik párosítás üzenete');
 const propertyIncoming = await send(partner, propertyMatch, 'Eladó profilnak érkező üzenet');
 profile = await me(owner);
-activity(profile, 'search', inactiveSearch.id, {unreadMessageCount: 2, unseenMatchCount: 2});
-activity(profile, 'property', ownedProperty.id, {unreadMessageCount: 1, unseenMatchCount: 1});
+activity(profile, 'search', inactiveSearch.id, {conversationCount:2,totalMatchCount:2,unreadMessageCount: 2, unseenMatchCount: 2});
+activity(profile, 'property', ownedProperty.id, {conversationCount:1,totalMatchCount:1,unreadMessageCount: 1, unseenMatchCount: 1});
 activity(await me(partner), 'property', firstProperty.id, {unreadMessageCount: 1, unseenMatchCount: 1});
 assert.equal((await match(owner, firstMatch)).seenAt, null, 'Fetching cards never marks a match viewed');
 assert.equal((await match(partner, firstMatch)).seenAt, null);
@@ -209,7 +235,7 @@ assert.equal((await match(owner, firstMatch)).seenAt, firstSeenAt);
 activity(await me(partner), 'property', firstProperty.id, {unseenMatchCount: 0, unreadMessageCount: 1});
 
 await read(owner, firstMatch, [incomingFirst.id]);
-activity(await me(owner), 'search', inactiveSearch.id, {unseenMatchCount: 0, unreadMessageCount: 1});
+activity(await me(owner), 'search', inactiveSearch.id, {conversationCount:2,totalMatchCount:2,unseenMatchCount: 0, unreadMessageCount: 1});
 assert.equal((await match(owner, secondMatch)).messages.find(item => item.id === incomingSecond.id).readAt, null);
 assert.equal((await match(owner, propertyMatch)).messages.find(item => item.id === propertyIncoming.id).readAt, null);
 const noticesAfterMessageRead = await noticeState(owner);
@@ -220,7 +246,7 @@ const laterMatch = (await decide(owner, pendingProperty, inactiveSearch)).matchI
 assert.ok(laterMatch);
 await seen(owner, [firstMatch, secondMatch]);
 assert.equal((await match(owner, laterMatch)).seenAt, null, 'A later match is never acknowledged by an older displayed snapshot');
-activity(await me(owner), 'search', inactiveSearch.id, {pendingIncomingLikeCount: 0, unseenMatchCount: 1, unreadMessageCount: 1});
+activity(await me(owner), 'search', inactiveSearch.id, {pendingIncomingLikeCount: 0,unseenIncomingLikeCount:0,totalMatchCount:3,conversationCount:2, unseenMatchCount: 1, unreadMessageCount: 1});
 await archive(owner, 'search', inactiveSearch.id);
 noActivity(await me(owner), inactiveSearch.id);
 await activate(owner, 'property', ownedProperty.id);

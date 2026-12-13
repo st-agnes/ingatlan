@@ -56,4 +56,34 @@ public class MatchViewsTests
         Assert.DoesNotContain("`Messages`", sql); Assert.DoesNotContain("`UserNotifications`", sql);
         Assert.DoesNotContain("`Description`", sql); Assert.DoesNotContain("`Latitude`", sql);
     }
+
+    [Fact]
+    public void IncomingFirstViewRequiresABoundedSnapshotAndTheStillActiveProfile()
+    {
+        var id = Guid.NewGuid(); var decisionId = Guid.NewGuid();
+        var user = new User { ActiveKind = "search", ActiveEntityId = id };
+        IncomingLikeViews.ValidateActive(new("search", id, [decisionId]), user);
+        Assert.Equal(new[] { decisionId }, IncomingLikeViews.DisplayedIds([decisionId, decisionId]));
+        Assert.Empty(IncomingLikeViews.DisplayedIds([]));
+        foreach (var invalid in new Guid[]?[] { null, [Guid.Empty], Enumerable.Repeat(decisionId, 501).ToArray() })
+            Assert.Equal(400, Assert.Throws<ApiException>(() => IncomingLikeViews.DisplayedIds(invalid)).Status);
+        Assert.Equal(400, Assert.Throws<ApiException>(() => IncomingLikeViews.ValidateActive(new("other", id, []), user)).Status);
+        Assert.Equal(400, Assert.Throws<ApiException>(() => IncomingLikeViews.ValidateActive(new("search", Guid.Empty, []), user)).Status);
+        Assert.Equal(409, Assert.Throws<ApiException>(() => IncomingLikeViews.ValidateActive(new("property", id, []), user)).Status);
+        Assert.Equal(409, Assert.Throws<ApiException>(() => IncomingLikeViews.ValidateActive(new("search", Guid.NewGuid(), []), user)).Status);
+    }
+
+    [Fact]
+    public void IncomingReceiptsReuseAllPendingOwnershipAndConnectionGuardsWithoutNotificationState()
+    {
+        using var db = Context();
+        var user = new User { ActiveKind = "search", ActiveEntityId = Guid.NewGuid() }; var id = Guid.NewGuid();
+        var sql = IncomingLikeViews.PendingDisplayed(db, user, [id]).Select(row => row.Decision.Id).ToQueryString();
+        foreach (var value in new[] { user.Id, user.ActiveEntityId!.Value, id }) Assert.Contains(value.ToString(), sql);
+        foreach (var field in new[] { "`OwnerId`", "`Archived`", "`ActorUserId`", "`ActorKind`", "`Matches`", "NOT EXISTS" }) Assert.Contains(field, sql);
+        Assert.DoesNotContain("`UserNotifications`", sql); Assert.DoesNotContain("`Messages`", sql);
+        Assert.DoesNotContain("`Description`", sql); Assert.DoesNotContain("`ImagesJson`", sql);
+        var seen = db.Model.FindEntityType(typeof(Decision))!.FindProperty(nameof(Decision.RecipientSeenAt))!;
+        Assert.Equal(typeof(DateTime?), seen.ClrType); Assert.True(seen.IsNullable); Assert.Null(new Decision().RecipientSeenAt);
+    }
 }

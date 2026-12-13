@@ -70,15 +70,17 @@ public static class PublicListingContext
                 ? connectionRow.MatchId : null;
             var alreadyConnected = connectionRow is not null && matchId is null;
             var oppositeKind = buyer ? "property" : "search";
-            var likedYou = await db.Decisions.AsNoTracking().AnyAsync(row => row.PropertyId == property.Id && row.SearchRequestId == search.Id && row.ActorKind == oppositeKind && row.ActorUserId == targetOwner.Id && row.Liked, cancellationToken);
+            var incoming = await db.Decisions.AsNoTracking().Where(row => row.PropertyId == property.Id && row.SearchRequestId == search.Id && row.ActorKind == oppositeKind && row.ActorUserId == targetOwner.Id && row.Liked)
+                .Select(row => new { row.Id, row.RecipientSeenAt }).SingleOrDefaultAsync(cancellationToken);
             var awaitingDecision = prior is null && connectionRow is null && evaluation.Eligible;
             var seller = buyer ? targetOwner : user; var seeker = buyer ? user : targetOwner;
             // Even the owned property is deliberately stripped of coordinates on
             // this compact page context. Its full editor DTO stays owner-only.
             var item = new FeedItem(SafeCard(Dto.Property(property, false, seller.AccountType, ownerGivenName: seller.FirstName), property.Title, property.Description, "Eladó ingatlan"),
                 SafeCard(Dto.Search(search, seeker.AccountType, own: buyer, ownerGivenName: seeker.FirstName), search.Title, search.Description, "Keresés"), property.Id, search.Id,
-                evaluation.Score, evaluation.Reasons, likedYou, evaluation.IsExact,
-                MatchingRanking.ValueForMoney(property), MatchingRanking.Prepare(search, sellerPerspective: !buyer).Specificity, evaluation.MatchDetails);
+                evaluation.Score, evaluation.Reasons, incoming is not null, evaluation.IsExact,
+                MatchingRanking.ValueForMoney(property), MatchingRanking.Prepare(search, sellerPerspective: !buyer).Specificity, evaluation.MatchDetails,
+                awaitingDecision ? incoming?.Id : null, awaitingDecision ? incoming?.RecipientSeenAt : null);
             var myDecision = prior is null ? null : prior.Liked ? "liked" : "passed";
             var reason = alreadyConnected ? "already_connected" : prior is not null ? "already_" + myDecision : matchId.HasValue ? "already_matched"
                 : !evaluation.Eligible ? "incompatible" : null;

@@ -33,11 +33,11 @@ test('a historical match cannot be charged or decided again without a prior acto
 test('demo decision receipts return only the changed active counters and post-commit mutual notification totals',()=>{
  const m=setup(),before=m.getState(),incoming=m.feed().find(item=>item.likedYou);assert.ok(incoming);
  const receipt=m.decide(incoming,true),after=m.getState(),row=after.profileActivity.find(item=>item.kind===after.active.kind&&item.id===after.active.id);
- assert.equal(receipt.matchCreated,true);assert.deepEqual(receipt.activity,{kind:after.active.kind,id:after.active.id,pendingIncomingLikeCount:row.pendingIncomingLikeCount,unseenMatchCount:row.unseenMatchCount});
+ assert.equal(receipt.matchCreated,true);assert.deepEqual(receipt.activity,{kind:after.active.kind,id:after.active.id,pendingIncomingLikeCount:row.pendingIncomingLikeCount,unseenIncomingLikeCount:row.unseenIncomingLikeCount,unseenMatchCount:row.unseenMatchCount,totalMatchCount:row.totalMatchCount});
  assert.deepEqual(receipt.notificationSummary,{unreadCount:after.unreadNotificationCount,newCount:after.newNotificationCount,visitedAt:after.notificationLastVisitAt});assert.ok(receipt.notificationSummary.newCount>before.newNotificationCount,'The receipt includes the newly committed mutual event');
  const ordinary=m.feed().find(item=>!item.likedYou);assert.ok(ordinary);const untouched=m.decide(ordinary,false);assert.equal(untouched.activity,null);assert.equal(untouched.notificationSummary,null,'An ordinary decision does not request or invent unaffected counters');
  const reply=setup(),active=reply.getState().active,prior=reply.getState().pendingIncomingLikeCount,pass=reply.decide(reply.feed().find(item=>item.likedYou),false);
- assert.deepEqual(pass.activity,{kind:active.kind,id:active.id,pendingIncomingLikeCount:prior-1});assert.equal(pass.matchCreated,false);assert.equal(pass.notificationSummary,null);assert.equal(Object.hasOwn(pass.activity,'unseenMatchCount'),false,'A declined incoming interest does not rewrite unrelated unseen matches');
+ assert.deepEqual(pass.activity,{kind:active.kind,id:active.id,pendingIncomingLikeCount:prior-1,unseenIncomingLikeCount:prior-1});assert.equal(pass.matchCreated,false);assert.equal(pass.notificationSummary,null);assert.equal(Object.hasOwn(pass.activity,'unseenMatchCount'),false,'A declined incoming interest does not rewrite unrelated unseen matches');
 });
 test('matched-card scores retain canonical buyer and seller perspectives without changing match history',()=>{
  const memory=store(),clock=()=>new Date('2026-10-31T12:00:00Z').toISOString(),seed=createModel(memory,clock);seed.activate('search','own-s1');
@@ -1184,7 +1184,7 @@ test('legacy demo unread totals migrate to exact received messages without rewri
 test('profile activity counts scalar live-owned activity and persists independent first-seen receipts for each match recipient',()=>{
  const memory=store(),at='2026-12-12T10:00:00.000Z',model=createModel(memory,()=>at);model.activate('search','own-s2');
  const before=model.getState(),active=before.profileActivity.find(row=>row.kind==='search'&&row.id==='own-s2'),inactive=before.profileActivity.find(row=>row.kind==='search'&&row.id==='own-s1');
- assert.deepEqual(active,{kind:'search',id:'own-s2',pendingIncomingLikeCount:0,unreadMessageCount:0,unseenMatchCount:0});assert.equal(inactive.unreadMessageCount,1);assert.equal(inactive.unseenMatchCount,3);
+ assert.deepEqual(active,{kind:'search',id:'own-s2',pendingIncomingLikeCount:0,unseenIncomingLikeCount:0,unreadMessageCount:0,unseenMatchCount:0,totalMatchCount:0,conversationCount:0});assert.equal(inactive.unreadMessageCount,1);assert.equal(inactive.unseenMatchCount,3);assert.equal(inactive.totalMatchCount,3);assert.equal(inactive.conversationCount,1);
  const historical=model.matches().find(row=>row.id==='m1');assert.equal(historical.seenAt,null);const notices=before.unreadNotificationCount;
  assert.deepEqual(model.markMatchesSeen(['m1','m1','unknown']),{items:[{id:'m1',seenAt:at}]});assert.equal(model.matches().find(row=>row.id==='m1').unread,1);assert.equal(model.getState().unreadNotificationCount,notices);assert.equal(model.getState().profileActivity.find(row=>row.id==='own-s1').unseenMatchCount,2);
  const reloaded=createModel(memory,()=> '2026-12-13T10:00:00.000Z');assert.deepEqual(reloaded.markMatchesSeen(['m1']),{items:[{id:'m1',seenAt:at}]});assert.equal(reloaded.matches().find(row=>row.id==='m1').seenAt,at);
@@ -1287,4 +1287,67 @@ test('listing entry uses only viewed-source connections globally and retains a n
  const direct=m.getListingEntry('property',t.cards.get('other-p1').publicListingKey);assert.equal(direct.connection.matchId,'buyer-connection');assert.equal(direct.active,null);assert.deepEqual(direct.alternatives,[]);
  m.activate('property','mine-p2');const inverse=m.getListingEntry('property',t.cards.get('other-p2').publicListingKey);
  assert.equal(inverse.connection,null);assert.equal(inverse.active,null);assert.equal(inverse.alternatives.length,2);assert.ok(inverse.alternatives.some(row=>row.alreadyConnected),'A wrong-kind active profile still offers the existing owned inverse profile for viewing');
+});
+
+function unseenIncomingFixture(){
+ const memory=store(),at='2026-12-13T10:00:00.000Z';createModel(memory,()=>at).buyDemoCredits(1);const raw=JSON.parse(memory.getItem(STORAGE_KEY));
+ raw.matches=[];raw.notifications=[];raw.decisions=[];raw.active={kind:'search',id:'own-s1'};
+ for(const [id,propertyId,searchId,recipientSeenAt]of [['painted','p1','own-s1'],['unpainted','p2','own-s1'],['old-seen','p4','own-s1','2026-12-12T10:00:00.000Z'],['inactive-target','p3','own-s2'],['answered','p5','own-s1']])raw.decisions.push({id,actorKind:'property',actorId:propertyId,propertyId,searchId,liked:true,createdAt:at,...(recipientSeenAt?{recipientSeenAt}:{})});
+ raw.decisions.push({id:'answer',actorKind:'search',actorId:'own-s1',propertyId:'p5',searchId:'own-s1',liked:false,createdAt:at});
+ memory.setItem(STORAGE_KEY,JSON.stringify(raw));return {memory,at,model:createModel(memory,()=>at)};
+}
+test('public detail projects a pending incoming receipt without reading it and removes it after responding',()=>{
+ const t=unseenIncomingFixture(),m=t.model,card=m.incomingLikes().items.find(row=>row.incomingDecisionId==='painted'),saved=t.memory.getItem(STORAGE_KEY);
+ const context=m.getListingContext('property',card.publicListingKey);assert.equal(context.canDecide,true);assert.equal(context.item.incomingDecisionId,'painted');assert.equal(context.item.incomingSeenAt,null);assert.equal(t.memory.getItem(STORAGE_KEY),saved,'A direct detail GET is not an implicit painted acknowledgment');
+ m.markIncomingLikesSeen('search','own-s1',['painted']);assert.equal(m.getListingContext('property',card.publicListingKey).item.incomingSeenAt,t.at);
+ m.decide(context.item,false,{listingKey:card.publicListingKey});const answered=m.getListingContext('property',card.publicListingKey);assert.equal(answered.canDecide,false);assert.equal(Object.hasOwn(answered.item,'incomingDecisionId'),false);
+});
+test('incoming reads remain unseen until an explicit painted receipt, independently of notifications and total pending',()=>{
+ const t=unseenIncomingFixture(),m=t.model,before=m.getState(),profile=()=>m.getState().profileActivity.find(row=>row.id==='own-s1');
+ assert.equal(profile().pendingIncomingLikeCount,3);assert.equal(profile().unseenIncomingLikeCount,2);
+ const saved=t.memory.getItem(STORAGE_KEY),page=m.incomingLikes({limit:1});assert.equal(page.total,3);assert.ok(page.items[0].incomingDecisionId);assert.equal(t.memory.getItem(STORAGE_KEY),saved,'GET/list pagination never marks cards seen');
+ const result=m.markIncomingLikesSeen('search','own-s1',['painted','painted','unknown','inactive-target','answered']);
+ assert.deepEqual(result,{items:[{id:'painted',seenAt:t.at}],activity:{kind:'search',id:'own-s1',unseenIncomingLikeCount:1}});
+ assert.equal(profile().pendingIncomingLikeCount,3);assert.equal(profile().unseenIncomingLikeCount,1);assert.equal(m.incomingLikes().items.find(row=>row.incomingDecisionId==='painted').incomingSeenAt,t.at);assert.equal(m.incomingLikes().items.find(row=>row.incomingDecisionId==='unpainted').incomingSeenAt,null);
+ const after=m.getState();assert.equal(after.credits,before.credits);assert.deepEqual(after.active,before.active);assert.deepEqual(after.ledger,before.ledger);assert.equal(after.unreadNotificationCount,before.unreadNotificationCount);assert.equal(after.newNotificationCount,before.newNotificationCount);
+ const notification=m.notifications().items.find(row=>row.kind==='incoming_like'&&row.target?.propertyId==='p2');assert.ok(notification);m.markNotificationRead(notification.id);assert.equal(profile().unseenIncomingLikeCount,1,'Reading a notification does not read the separate pending card');
+ const raw=JSON.parse(t.memory.getItem(STORAGE_KEY));raw.userId='u1';raw.active={kind:'property',id:'p1'};t.memory.setItem(STORAGE_KEY,JSON.stringify(raw));
+ const sender=createModel(t.memory,()=>t.at).getState().decisions.find(row=>row.id==='painted');assert.equal(Object.hasOwn(sender,'recipientSeenAt'),false,'The recipient receipt is private to the target, not a sender read-status feature');
+});
+test('incoming receipt replays preserve first timestamps, current decisions and captured active/account boundaries across stale tabs',()=>{
+ const t=unseenIncomingFixture(),stale=createModel(t.memory,()=> '2026-12-14T10:00:00.000Z');
+ t.model.markIncomingLikesSeen('search','own-s1',['painted']);assert.deepEqual(stale.markIncomingLikesSeen('search','own-s1',['painted']).items,[{id:'painted',seenAt:t.at}]);
+ const responder=createModel(t.memory,()=>t.at),card=responder.incomingLikes().items.find(row=>row.incomingDecisionId==='unpainted');responder.decide(card,false,{listingKey:card.publicListingKey});
+ assert.deepEqual(stale.markIncomingLikesSeen('search','own-s1',['unpainted']).items,[]);assert.ok(JSON.parse(t.memory.getItem(STORAGE_KEY)).decisions.some(row=>row.propertyId===card.pair.propertyId&&row.actorKind==='search'&&row.liked===false),'A stale tab never resurrects an interest already answered elsewhere');
+ const switching=createModel(t.memory,()=>t.at);switching.activate('search','own-s2');const switched=t.memory.getItem(STORAGE_KEY);assert.throws(()=>stale.markIncomingLikesSeen('search','own-s1',['painted']),error=>error.status===409);assert.equal(t.memory.getItem(STORAGE_KEY),switched);
+ const other=JSON.parse(switched);other.userId='u1';other.active={kind:'property',id:'p1'};t.memory.setItem(STORAGE_KEY,JSON.stringify(other));const otherAccount=t.memory.getItem(STORAGE_KEY);assert.throws(()=>stale.markIncomingLikesSeen('search','own-s1',['painted']),error=>error.status===409);assert.equal(t.memory.getItem(STORAGE_KEY),otherAccount);
+});
+test('incoming receipts reject invalid or cancelled snapshots and failed storage cannot acknowledge a card',()=>{
+ const t=unseenIncomingFixture(),m=t.model,saved=t.memory.getItem(STORAGE_KEY),before=m.getState();
+ for(const args of [['other','own-s1',['painted']],['search','',['painted']],['search','own-s1',null],['search','own-s1',[null]],['search','own-s1',['']],['search','own-s1',Array(501).fill('painted')]])assert.throws(()=>m.markIncomingLikesSeen(...args),/500/);
+ const controller=new AbortController();controller.abort();assert.throws(()=>m.markIncomingLikesSeen('search','own-s1',['painted'],{signal:controller.signal}),error=>error.code==='API_READ_CANCELLED');assert.equal(t.memory.getItem(STORAGE_KEY),saved);
+ const write=t.memory.setItem;t.memory.setItem=()=>{throw new Error('full');};assert.throws(()=>m.markIncomingLikesSeen('search','own-s1',['painted']),/tárhely/);assert.equal(t.memory.getItem(STORAGE_KEY),saved);assert.deepEqual(m.getState(),before);t.memory.setItem=write;
+});
+test('conversation totals count nonempty chats once and remain distinct from unread messages and unseen matches',()=>{
+ const m=setup();
+ const active=()=>m.getState().profileActivity.find(row=>row.id==='own-s1');assert.equal(active().totalMatchCount,3);assert.equal(active().conversationCount,1);assert.equal(active().unreadMessageCount,1);
+ m.markRead('m1',m.matches().find(row=>row.id==='m1').messages.map(row=>row.id));assert.equal(active().unreadMessageCount,0);assert.equal(active().conversationCount,1);
+ m.sendMessage('m2','Egy új beszélgetés első üzenete.');m.sendMessage('m2','Ugyanannak a beszélgetésnek egy újabb üzenete.');assert.equal(active().conversationCount,2);assert.equal(active().totalMatchCount,3);
+ m.markMatchesSeen(['m1','m2','m3']);assert.equal(active().unseenMatchCount,0);assert.equal(active().totalMatchCount,3);assert.equal(active().conversationCount,2);
+});
+test('seller-side search impressions count actual viewers once across owned properties and keep the first viewed pair',()=>{
+ const memory=store(),at='2026-12-13T10:00:00.000Z';createModel(memory,()=>at).buyDemoCredits(1);const raw=JSON.parse(memory.getItem(STORAGE_KEY)),source=raw.properties.find(row=>row.id==='own-p1');
+ raw.properties.push({...source,id:'second-own-property'});raw.matches=[];raw.decisions=[];raw.searchImpressions=[];raw.active={kind:'property',id:'own-p1'};memory.setItem(STORAGE_KEY,JSON.stringify(raw));
+ const m=createModel(memory,()=>at),before=memory.getItem(STORAGE_KEY);m.feed();m.recommendations();assert.equal(memory.getItem(STORAGE_KEY),before,'Background candidates are never inferred as search impressions');
+ assert.deepEqual(m.recordImpression('own-p1','s1'),{recorded:true});assert.deepEqual(m.recordImpression('own-p1','s1'),{recorded:false});m.activate('property','second-own-property');assert.deepEqual(m.recordImpression('second-own-property','s1'),{recorded:false});
+ const stored=JSON.parse(memory.getItem(STORAGE_KEY));assert.equal(stored.searchImpressions.length,1);assert.equal(stored.searchImpressions[0].propertyId,'own-p1');assert.equal(stored.propertyImpressions.length,0);assert.throws(()=>m.recordImpression('p1','s1'));assert.throws(()=>m.recordImpression('second-own-property','own-s1'));
+ stored.userId='u1';stored.active={kind:'search',id:'s1'};memory.setItem(STORAGE_KEY,JSON.stringify(stored));assert.equal(createModel(memory,()=>at).getSearchInsights('s1').stats.uniqueViewers,1);
+});
+test('search statistics use viewer people and owner perspective, exclude unseen match viewers, and never expose property or contact records',()=>{
+ const memory=store(),at='2026-12-13T10:00:00.000Z';createModel(memory,()=>at).buyDemoCredits(1);const raw=JSON.parse(memory.getItem(STORAGE_KEY)),base=raw.properties[0];
+ raw.properties=[{...base,id:'p-a1',ownerId:'u1'},{...base,id:'p-a2',ownerId:'u1'},{...base,id:'p-b',ownerId:'u2'},{...base,id:'p-unseen',ownerId:'u6'}];
+ raw.decisions=[{id:'seller-a1',propertyId:'p-a1',searchId:'own-s1',actorKind:'property',liked:true},{id:'seller-a2',propertyId:'p-a2',searchId:'own-s1',actorKind:'property',liked:true},{id:'seller-b',propertyId:'p-b',searchId:'own-s1',actorKind:'property',liked:true},{id:'buyer-a1',propertyId:'p-a1',searchId:'own-s1',actorKind:'search',liked:true},{id:'buyer-a2',propertyId:'p-a2',searchId:'own-s1',actorKind:'search',liked:true}];
+ raw.searchImpressions=['u1','u3','u4'].map((viewerUserId,index)=>({id:'view-'+index,searchRequestId:'own-s1',propertyId:'p-a1',viewerUserId,createdAt:at}));raw.matches=[{id:'match-a1',propertyId:'p-a1',searchId:'own-s1',messages:[]},{id:'match-a2',propertyId:'p-a2',searchId:'own-s1',messages:[]},{id:'match-unseen',propertyId:'p-unseen',searchId:'own-s1',messages:[]}];memory.setItem(STORAGE_KEY,JSON.stringify(raw));
+ const m=createModel(memory,()=>at),before=memory.getItem(STORAGE_KEY),result=m.getSearchInsights('own-s1');assert.deepEqual(result,{searchRequestId:'own-s1',stats:{uniqueViewers:3,sellerLikes:2,buyerLikes:2,matchedViewers:1,matchRate:33.3}});assert.equal(memory.getItem(STORAGE_KEY),before);assert.doesNotMatch(JSON.stringify(result),/ownerId|viewerUserId|propertyId|email|phone|feedback/);
+ assert.throws(()=>m.getSearchInsights('s1'),/nem található/);const controller=new AbortController();controller.abort();assert.throws(()=>m.getSearchInsights('own-s1',{signal:controller.signal}),error=>error.code==='API_READ_CANCELLED');
 });

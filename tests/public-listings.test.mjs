@@ -288,8 +288,8 @@ test('own listing details replace creation and profile options with their notice
   const markup=publicListingMarkup(detail,{signedIn:true,context,connection:{connected:true}});
   assert.match(markup,/class="public-listing-own-notice"/);assert.match(markup,/class="public-listing-own-message" role="status"/);assert.ok(markup.includes('>Ez a saját '+(kind==='property'?'ingatlanod':'keresésed')+'.</span>'));
   assert.doesNotMatch(markup,/class="public-listing-context|class="public-listing-invitation|data-action="(?:onboarding-start|onboarding-copy-search|public-listing-profiles|public-listing-new-profile|public-listing-decision)"/);
-  for(const action of ['messages','edit'])assert.ok(markup.includes('data-action="public-listing-own-'+action+'" data-kind="'+kind+'" data-id="owned-'+kind+'"'));
-  assert.equal(markup.includes('data-action="public-listing-own-stats"'),kind==='property');assert.match(markup,/3 olvasatlan üzenet/);
+  for(const action of ['messages','stats','edit'])assert.ok(markup.includes('data-action="public-listing-own-'+action+'" data-kind="'+kind+'" data-id="owned-'+kind+'"'));
+  assert.equal(markup.includes('Statisztikák és visszajelzések'),kind==='property');assert.match(markup,/3 olvasatlan üzenet/);
   assert.match(markup,/<h1>/);assert.match(markup,/public-listing-specification/);
  }
  const pending=publicListingMarkup(property,{signedIn:true,context:null});

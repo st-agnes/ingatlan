@@ -144,6 +144,7 @@ jobs:
           node tests/contact-policy.test.mjs
           node tests/onboarding.test.mjs
           node tests/listing-entry.test.mjs
+          node tests/activity-presentation.test.mjs
           node tests/public-listings.test.mjs
           node tests/campaign-pages.test.mjs
           node tests/public-pages.test.mjs

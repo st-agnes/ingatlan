@@ -64,7 +64,7 @@ assign([
   'tests/neighborhood-runtime-data.test.py', 'tests/street-data.test.py'
 ], ['static-checks']);
 for (const [group, paths] of Object.entries(browserTests)) assign(paths, [], [group]);
-assign(['tests/onboarding.test.mjs', 'tests/listing-entry.test.mjs'], ['static-checks']);
+assign(['tests/onboarding.test.mjs', 'tests/listing-entry.test.mjs', 'tests/activity-presentation.test.mjs'], ['static-checks']);
 assign(['tests/hosted-browser.test.mjs', 'tests/feedback-scenario-browser.test.mjs'], ['onboarding-integration']);
 assign([
   'tests/development-smoke.mjs', 'backend/fixtures/previous-schema.sql',
@@ -131,6 +131,7 @@ export const SOURCE_OWNERS = Object.freeze({
   'dist/public-listings.js': ownership(['static-checks'], ['workspace', 'onboarding']),
   'dist/public-listings.css': ownership(['static-checks'], ['workspace', 'onboarding']),
   'dist/listing-entry.js': ownership(['static-checks'], ['workspace', 'onboarding']),
+  'dist/activity-presentation.js': ownership(['static-checks'], ['workspace']),
   'dist/matching-presentation.js': ownership(['static-checks'], ['workspace', 'onboarding']),
   'dist/interest.js': ownership(['static-checks'], ['workspace', 'onboarding']),
   // Frontend controls are verified against simulated API contracts. Real API,

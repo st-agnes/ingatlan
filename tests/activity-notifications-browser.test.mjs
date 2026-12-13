@@ -14,6 +14,7 @@ const playwrightUrl=modulePath?(modulePath.startsWith('file:')?modulePath:pathTo
 const {chromium}=await import(playwrightUrl);
 const origin=new URL(process.argv[2]||'http://127.0.0.1:3000').origin;
 const viewports=[{name:'desktop',width:1280,height:900,touch:false},{name:'tablet',width:800,height:1100,touch:true},{name:'mobile',width:390,height:844,touch:true}];
+const notificationBadgeSources=new WeakMap(),incomingBadgeSources=new WeakMap();
 const city=getLocation('city:Debrecen');
 const ids={user:'10000000-0000-4000-8000-000000000001',search:'20000000-0000-4000-8000-000000000001',property:'30000000-0000-4000-8000-000000000001',inactive:'30000000-0000-4000-8000-000000000002',deleted:'30000000-0000-4000-8000-000000000003',foreignSearch:'40000000-0000-4000-8000-000000000001',foreignProperty:'50000000-0000-4000-8000-000000000001',match:'60000000-0000-4000-8000-000000000001',secondMatch:'60000000-0000-4000-8000-000000000002'};
 const notices=Object.fromEntries(['like','match','message','feedback','credit','refund','completed','expired','deleted'].map((kind,index)=>[kind,`70000000-0000-4000-8000-${String(index+1).padStart(12,'0')}`]));
@@ -49,10 +50,10 @@ async function fixture(browser,viewport){
  const ownedSearch=search(ids.search,ids.user,'Aktív keresés'),foreignSearch=search(ids.foreignSearch,'foreign-search-owner','Régebbi, pontosan ezt az otthont kereső igény');
  foreignSearch.description='Világos, kényelmes otthont keresek, jól használható szobákkal és csendes környezettel. '.repeat(50);
  foreignSearch.ownerFirstName='Eszter';foreignSearch.ownerAccountType='private';foreignSearch.email='PRIVATE_FOREIGN_CONTACT@example.test';foreignSearch.phone='PRIVATE_FOREIGN_PHONE';
- const server={properties:[property(ids.property,ids.user,'Első eladó ingatlan'),property(ids.inactive,ids.user,'Második, nem aktív ingatlan')],searches:[ownedSearch],foreignSearch,active:{kind:'search',id:ids.search},notifications:initialNotices(),gets:[],writes:[],reads:[],messageReads:[],seenReads:[],activations:[],incomingOffsets:[],decisions:[],deletions:[],unhandled:[],errors:[],markGate:null,messageReadGate:null,matchesGate:null,seenGate:null,includeProfileActivity:false,credits:100,lastVisit:null,visits:[],clock:Date.parse(timestamp)+600000};
+ const server={properties:[property(ids.property,ids.user,'Első eladó ingatlan'),property(ids.inactive,ids.user,'Második, nem aktív ingatlan')],searches:[ownedSearch],foreignSearch,active:{kind:'search',id:ids.search},notifications:initialNotices(),gets:[],writes:[],reads:[],messageReads:[],seenReads:[],incomingSeen:new Map(),incomingSeenReads:[],activations:[],incomingOffsets:[],decisions:[],deletions:[],unhandled:[],errors:[],markGate:null,messageReadGate:null,matchesGate:null,seenGate:null,includeProfileActivity:false,credits:100,lastVisit:null,visits:[],clock:Date.parse(timestamp)+600000};
  server.matches=[match(ids.match,property(ids.foreignProperty,'foreign-property-owner','Meglévő párosítás ingatlana'),ownedSearch)];
- const pendingPairs=(profile=server.active)=>{const own=profile?.kind==='property'?server.properties.find(item=>item.id===profile.id):null,allPairs=own?.id===ids.inactive?Array.from({length:51},(_,index)=>({property:clone(own),searchRequest:index===50?clone(server.foreignSearch):search(`40000000-0000-4000-8000-${String(index+100).padStart(12,'0')}`,'other-search-owner',`Újabb érdeklődő ${index+1}`),compatibilityScore:100,isExact:true,compatible:true,likedYou:true,likedAt:timestamp,myDecision:null,matchId:null})):[];return allPairs.filter(item=>!server.decisions.some(decision=>decision.propertyId===item.property.id&&decision.searchRequestId===item.searchRequest.id)&&!server.matches.some(value=>value.property.id===item.property.id&&value.searchRequest.id===item.searchRequest.id));};
- const profileActivity=()=>[['property',server.properties],['search',server.searches]].flatMap(([kind,profiles])=>profiles.filter(profile=>!profile.archived).map(profile=>{const rows=server.matches.filter(match=>(kind==='property'?match.property:match.searchRequest).id===profile.id);return {kind,id:profile.id,pendingIncomingLikeCount:pendingPairs({kind,id:profile.id}).length,unreadMessageCount:rows.reduce((sum,match)=>sum+match.unread,0),unseenMatchCount:rows.filter(match=>!match.seenAt).length};}));
+ const pendingPairs=(profile=server.active)=>{const own=profile?.kind==='property'?server.properties.find(item=>item.id===profile.id):null,allPairs=own?.id===ids.inactive?Array.from({length:51},(_,index)=>({property:clone(own),searchRequest:index===50?clone(server.foreignSearch):search(`40000000-0000-4000-8000-${String(index+100).padStart(12,'0')}`,'other-search-owner',`Újabb érdeklődő ${index+1}`),compatibilityScore:100,isExact:true,compatible:true,likedYou:true,likedAt:timestamp,incomingDecisionId:'50000000-0000-4000-8000-'+String(index+1).padStart(12,'0'),incomingSeenAt:server.incomingSeen.get('50000000-0000-4000-8000-'+String(index+1).padStart(12,'0'))||null,myDecision:null,matchId:null})):[];return allPairs.filter(item=>!server.decisions.some(decision=>decision.propertyId===item.property.id&&decision.searchRequestId===item.searchRequest.id)&&!server.matches.some(value=>value.property.id===item.property.id&&value.searchRequest.id===item.searchRequest.id));};
+ const profileActivity=()=>[['property',server.properties],['search',server.searches]].flatMap(([kind,profiles])=>profiles.filter(profile=>!profile.archived).map(profile=>{const rows=server.matches.filter(match=>(kind==='property'?match.property:match.searchRequest).id===profile.id);return {kind,id:profile.id,pendingIncomingLikeCount:pendingPairs({kind,id:profile.id}).length,unseenIncomingLikeCount:pendingPairs({kind,id:profile.id}).filter(item=>!item.incomingSeenAt).length,totalMatchCount:rows.length,conversationCount:rows.filter(item=>item.messages.length>0).length,unreadMessageCount:rows.reduce((sum,match)=>sum+match.unread,0),unseenMatchCount:rows.filter(match=>!match.seenAt).length};}));
  const unread=()=>server.notifications.filter(item=>!item.readAt).length;
  const newCount=()=>server.notifications.filter(item=>server.lastVisit==null||Date.parse(item.createdAt)>Date.parse(server.lastVisit)).length;
  const tick=()=>new Date(server.clock+=1000).toISOString();
@@ -61,10 +62,19 @@ async function fixture(browser,viewport){
   const to=item.target,own=(to?.entityKind==='property'?server.properties:server.searches).find(entity=>entity.id===to?.entityId);
   const hasMatch=to?.page==='messages'&&server.matches.some(value=>value.id===to.matchId);
   const available=to?.page==='credits'||hasMatch||!!own&&!own.archived;
-  const incoming=available&&item.kind==='incoming_like'?{property:clone(own),searchRequest:clone(server.foreignSearch),propertyId:own.id,searchRequestId:server.foreignSearch.id,compatibilityScore:100,isExact:true,reasons:[],matchDetails:[],likedYou:true,likedAt:timestamp,myDecision:null,matchId:null,compatible:true,searchSpecificity:65,valueForMoney:1}:null;
+  const incoming=available&&item.kind==='incoming_like'?{property:clone(own),searchRequest:clone(server.foreignSearch),propertyId:own.id,searchRequestId:server.foreignSearch.id,compatibilityScore:100,isExact:true,reasons:[],matchDetails:[],likedYou:true,likedAt:timestamp,incomingDecisionId:'50000000-0000-4000-8000-000000000051',incomingSeenAt:server.incomingSeen.get('50000000-0000-4000-8000-000000000051')||null,myDecision:null,matchId:null,compatible:true,searchSpecificity:65,valueForMoney:1}:null;
   return {notification:clone(item),available,target:clone(to),canActivate:available&&!!own&&!own.archived,item:incoming};
  };
  await context.addInitScript(origin=>localStorage.setItem('otthonra.api',JSON.stringify({baseUrl:origin,token:'notification-browser-session'})),origin);
+ await context.addInitScript(()=>{
+  const nativeFetch=globalThis.fetch.bind(globalThis);
+  globalThis.fetch=(input,options={})=>{
+   const url=new URL(typeof input==='string'||input instanceof URL?String(input):input.url,location.href),method=String(options.method||input?.method||'GET').toUpperCase();
+   if(url.pathname!=='/api/incoming-likes/seen'||method!=='POST')return nativeFetch(input,options);
+   let painted=false;try{const ids=JSON.parse(options.body).decisionIds,root=document.querySelector('.modal')||document,visible=new Set([...root.querySelectorAll('[data-incoming-decision-id]')].filter(element=>element.offsetParent!==null&&element.getClientRects().length>0).map(element=>element.dataset.incomingDecisionId));painted=Array.isArray(ids)&&ids.length>0&&ids.every(id=>typeof id==='string'&&visible.has(id));}catch{}
+   const headers=new Headers(options.headers||input?.headers);headers.set('x-fixture-painted-incoming-receipt',painted?'yes':'no');return nativeFetch(input,{...options,headers});
+  };
+ });
  await context.route('https://fonts.googleapis.com/**',route=>route.abort());await context.route('https://fonts.gstatic.com/**',route=>route.abort());
  await context.route('https://get.geojs.io/**',route=>route.fulfill({status:200,contentType:'application/json',body:'{"country_code":"XX"}'}));
  await context.route(`${origin}/runtime-config.js`,route=>route.fulfill({status:200,contentType:'text/javascript',body:'globalThis.OTTHONRA_CONFIG=Object.freeze({mode:"api",environment:"test"});'}));
@@ -98,6 +108,13 @@ async function fixture(browser,viewport){
    const offset=Number(url.searchParams.get('offset')||0),limit=Number(url.searchParams.get('limit')||50);server.incomingOffsets.push(offset);
    const pairs=pendingPairs();
    return json({active:clone(server.active),items:pairs.slice(offset,offset+limit),total:pairs.length,offset,limit,hasMore:offset+limit<pairs.length,likeCost:server.active?.kind==='property'?2:0});
+  }
+  if(path==='/incoming-likes/seen'&&method==='POST'){
+   const body=request.postDataJSON();assert.deepEqual(Object.keys(body).sort(),['decisionIds','id','kind']);assert.ok(Array.isArray(body.decisionIds)&&body.decisionIds.length>0&&body.decisionIds.length<=500);assert.equal(new Set(body.decisionIds).size,body.decisionIds.length);
+   const own=(body.kind==='property'?server.properties:server.searches).find(item=>item.id===body.id&&!item.archived);assert.ok(own,'Only a live owned profile receives view receipts');if(server.active.kind!==body.kind||server.active.id!==body.id)return json({message:'Az aktív profil megváltozott.'},409);
+   assert.equal(request.headers()['x-fixture-painted-incoming-receipt'],'yes','Incoming receipts describe only exact pending cards painted at dispatch');const pending=new Set(pendingPairs(body).map(item=>item.incomingDecisionId));for(const id of body.decisionIds)assert.ok(pending.has(id),'A receipt identifies an authorized still-pending incoming decision');
+   server.incomingSeenReads.push(clone(body));if(server.incomingSeenGate)await server.incomingSeenGate.promise;for(const id of body.decisionIds)if(!server.incomingSeen.has(id))server.incomingSeen.set(id,tick());
+   return json({items:body.decisionIds.map(id=>({id,seenAt:server.incomingSeen.get(id)})),activity:{kind:body.kind,id:body.id,unseenIncomingLikeCount:pendingPairs(body).filter(item=>!item.incomingSeenAt).length}});
   }
   if(path==='/matches'){
    const active=server.active,activeOnly=url.searchParams.get('activeOnly')==='true',messageMode=url.searchParams.get('messageMode')||'full',matchId=url.searchParams.get('matchId');assert.ok(['none','latest','full'].includes(messageMode));
@@ -158,6 +175,7 @@ async function fixture(browser,viewport){
   server.unhandled.push(method+' '+path);return json({message:'Unexpected notification browser fixture route'},404);
  });
  const page=await context.newPage();await page.clock.install({time:new Date()});page.setDefaultTimeout(10000);page.on('pageerror',error=>server.errors.push(error.message));
+ notificationBadgeSources.set(page,{unread,newCount});incomingBadgeSources.set(page,{server,pendingPairs,profileActivity});
  return {context,page,server,unread,newCount,tick};
 }
 async function navigate(page,viewport,destination){
@@ -165,7 +183,7 @@ async function navigate(page,viewport,destination){
  await interact(viewport,page.locator(`.nav-button[data-page="${destination}"]`));await page.waitForFunction(value=>location.hash==='#'+value,destination,{timeout:2000});await finishProfileSwitch(page);
 }
 async function screenshot(page,name){await mkdir(resolve('.local/browser-tests/screenshots'),{recursive:true});await page.screenshot({path:resolve('.local/browser-tests/screenshots',name),fullPage:true}).catch(()=>{});}
-async function inspect(t,verify,name){try{await verify();assert.deepEqual(t.server.unhandled,[]);assert.deepEqual(t.server.errors,[]);}catch(error){await screenshot(t.page,`activity-notifications-${name}-failure.png`);throw error;}finally{t.server.markGate?.release();t.server.messageReadGate?.release();t.server.matchesGate?.release();t.server.seenGate?.release();await t.context.close();}}
+async function inspect(t,verify,name){try{await verify();assert.deepEqual(t.server.unhandled,[]);assert.deepEqual(t.server.errors,[]);}catch(error){await screenshot(t.page,`activity-notifications-${name}-failure.png`);throw error;}finally{t.server.markGate?.release();t.server.incomingSeenGate?.release();t.server.messageReadGate?.release();t.server.matchesGate?.release();t.server.seenGate?.release();await t.context.close();}}
 async function readyNotifications(page){await page.locator('#notifications-list').waitFor();await page.locator('#workspace-refresh-status').waitFor({state:'hidden'});}
 async function matchPayload(server,messageMode,matchId=null){
  await eventually(()=>server.matchGets?.at(-1)?.messageMode===messageMode&&server.matchGets.at(-1).matchId===matchId,'The view requests its scoped message payload');const request=server.matchGets.at(-1);assert.equal(request.activeOnly,true,'Workspace reads remain scoped to the current owned profile');assert.equal(request.messageMode,messageMode,'Each view requests only the message payload that it displays');assert.equal(request.matchId,matchId);
@@ -173,8 +191,17 @@ async function matchPayload(server,messageMode,matchId=null){
  else{assert.equal(request.historyCount,0,'Cards and chat lists never download conversation histories');if(messageMode==='none')assert.equal(request.latestCount,0,'Matched cards do not request unused message previews');}
  return request;
 }
-async function badge(page,value){await eventually(async()=>value===0?await page.locator('#notifications-nav-count').isHidden()&&await page.locator('#notifications-top-count').isHidden():await page.locator('#notifications-nav-count').innerText()===String(value)&&await page.locator('#notifications-top-count').innerText()===String(value),`Both new-event badges should show ${value}`);}
-async function incomingBadge(page,value){const indicator=page.locator('#incoming-nav-count');await eventually(async()=>value===0?await indicator.isHidden():await indicator.isVisible()&&await indicator.innerText()===String(value),`The active-profile pending badge should show ${value}`);}
+async function badge(page,value){
+ const source=notificationBadgeSources.get(page);assert.equal(source.newCount(),value,'The expected new-event count matches the durable menu watermark');
+ const count=value||source.unread(),text=value?`${value} új`:String(count);
+ await eventually(async()=>{for(const selector of ['#notifications-nav-count','#notifications-top-count']){const indicator=page.locator(selector),visibleCount=selector==='#notifications-top-count'?value:count;if(!visibleCount){if(!await indicator.isHidden())return false;}else if(!await indicator.isVisible()||await indicator.innerText()!==text||!await indicator.evaluate((element,fresh)=>element.classList.contains('is-notification')&&element.classList.contains(fresh?'is-new':'is-total'),value>0))return false;}return true;},`The notification menu should show ${text}; the bell retains only new events`);
+}
+async function incomingBadge(page,value){
+ const {server,pendingPairs,profileActivity}=incomingBadgeSources.get(page);assert.equal(pendingPairs().length,value,'Pending total is independent of its first-view receipts');
+ const rows=profileActivity().filter(row=>server.includeProfileActivity||row.kind===server.active.kind&&row.id===server.active.id),own=rows.filter(row=>row.kind===server.active.kind&&row.id===server.active.id),other=rows.filter(row=>row.kind!==server.active.kind||row.id!==server.active.id),sum=(items,key)=>items.reduce((total,row)=>total+row[key],0);
+ const ownNew=sum(own,'unseenIncomingLikeCount'),otherNew=sum(other,'unseenIncomingLikeCount'),ownTotal=sum(own,'pendingIncomingLikeCount'),count=ownNew||otherNew||ownTotal||sum(other,'pendingIncomingLikeCount'),fresh=!!(ownNew||otherNew),inactive=!ownNew&&(!!otherNew||!ownTotal),text=fresh?`${count} új`:String(count),indicator=page.locator('#incoming-nav-count');
+ await eventually(async()=>!count?await indicator.isHidden():await indicator.isVisible()&&await indicator.innerText()===text&&await indicator.evaluate((element,{fresh,inactive})=>element.classList.contains(fresh?'is-new':'is-total')&&element.classList.contains(inactive?'is-inactive':'is-active'),{fresh,inactive}),`The pending badge should show ${text} with its correct scope and freshness`);
+}
 async function inspectIncomingPresentation(page,viewport,server){
  assert.equal(await page.locator('.notice').filter({hasText:'Itt látod, kik kedvelték ezt a profilt.'}).count(),0,'Incoming interests omit the redundant explanatory banner');
  const columns=await page.locator('.incoming-card').evaluateAll(items=>{
@@ -358,18 +385,18 @@ async function profileActivityNavigation(browser,viewport){
  const t=await fixture(browser,viewport),{page,server}=t;
  server.includeProfileActivity=true;server.active={kind:'property',id:ids.property};
  server.matches.push(match(ids.secondMatch,clone(server.properties.find(item=>item.id===ids.inactive)),clone(server.foreignSearch)));
- const indicator=async(pageId,count,scope)=>{
+ const indicator=async(pageId,count,scope,fresh=true)=>{
   // Read one connected navigation snapshot while profile follow-up reads may
   // replace the sidebar. Count, scope, color and accessible label must agree.
-  await eventually(()=>page.evaluate(({pageId,count,scope})=>{
+  await eventually(()=>page.evaluate(({pageId,count,scope,fresh})=>{
    const badge=document.getElementById(pageId+'-nav-count'),button=document.getElementById(pageId+'-nav-button');
    if(!badge?.isConnected||!button?.isConnected||!button.contains(badge))return false;
    const style=getComputedStyle(badge),hidden=badge.hidden||style.display==='none'||style.visibility!=='visible'||badge.getClientRects().length===0;
    if(count===0)return hidden;
-   return !hidden&&badge.textContent.trim()===String(count)&&badge.classList.contains('is-'+scope)&&!badge.classList.contains(scope==='active'?'is-inactive':'is-active')
-    &&style.backgroundColor===(scope==='active'?'rgb(190, 50, 54)':'rgb(43, 97, 181)')
+   return !hidden&&badge.textContent.trim()===String(count)+(fresh?' új':'')&&badge.classList.contains(fresh?'is-new':'is-total')&&badge.classList.contains('is-'+scope)&&!badge.classList.contains(scope==='active'?'is-inactive':'is-active')
+    &&style.backgroundColor===(fresh?(scope==='active'?'rgb(190, 50, 54)':'rgb(43, 97, 181)'):(scope==='active'?'rgb(245, 220, 223)':'rgb(220, 231, 248)'))
     &&(button.getAttribute('aria-label')||'').includes(scope==='active'?'aktív profilodhoz':'más profiljaidhoz');
-  },{pageId,count,scope}),`${pageId} should show ${count} ${scope||''} events with the matching color and accessible scope`);
+  },{pageId,count,scope,fresh}),`${pageId} should show ${count} ${scope||''} events with the matching color and accessible scope`);
  };
  const select=async(kind,id)=>{
   await interact(viewport,page.locator('#workspace-profile-switch'));
@@ -401,9 +428,21 @@ async function profileActivityNavigation(browser,viewport){
   await select('property',ids.inactive);await indicator('messages',1,'active');await indicator('matches',1,'active');await indicator('incoming',50,'active');
   await navigate(page,viewport,'matches');await page.locator(`[data-seen-match-id="${ids.secondMatch}"]`).waitFor();
   await eventually(()=>!!server.matches[1].seenAt,'Only the second profile card is acknowledged after that profile is displayed');
-  await indicator('matches',0);await indicator('messages',1,'active');
+  await indicator('matches',1,'active',false);await indicator('messages',1,'active');
   assert.deepEqual(server.seenReads,[[ids.match],[ids.secondMatch]]);assert.equal(server.messageReads.length,0);
   assert.deepEqual(server.notifications.map(item=>({id:item.id,readAt:item.readAt})),notificationBefore);
+  const decisionsBefore=clone(server.decisions),creditsBefore=server.credits;server.incomingSeenGate=gate();
+  await navigate(page,viewport,'incoming');await page.locator('[data-incoming-decision-id]').first().waitFor();await eventually(()=>server.incomingSeenReads.length===1,'Only painted pending request IDs begin a view receipt');
+  assert.equal(server.incomingSeenReads[0].decisionIds.length,50);assert.equal(server.incomingSeen.size,0,'The new count changes only after the receipt succeeds');await indicator('incoming',50,'active');
+  server.incomingSeenGate.release();server.incomingSeenGate=null;await eventually(()=>server.incomingSeen.size===50,'Every displayed pending request gets its immutable first-view timestamp');await indicator('incoming',50,'active',false);
+  const firstIncomingSeen=[...server.incomingSeen];assert.deepEqual(server.decisions,decisionsBefore,'Viewing requests cannot accept or reject them');assert.equal(server.credits,creditsBefore);assert.deepEqual(server.notifications.map(item=>({id:item.id,readAt:item.readAt})),notificationBefore,'Incoming views do not read account notifications');
+  await page.reload({waitUntil:'domcontentloaded'});await page.locator('[data-incoming-decision-id]').first().waitFor();await page.locator('#workspace-refresh-status').waitFor({state:'hidden'});await indicator('incoming',50,'active',false);assert.deepEqual([...server.incomingSeen],firstIncomingSeen);assert.equal(server.incomingSeenReads.length,1,'A reload reuses durable incoming-view timestamps without another acknowledgement');
+  for(const category of ['incoming','matches','messages']){
+   if(category!=='incoming')await navigate(page,viewport,category);const strip=page.locator('#message-profile-strip');await strip.waitFor();assert.equal(await strip.getAttribute('data-activity-page'),category);assert.equal(await strip.locator('.message-profile-card.is-active').count(),1);
+   await interact(viewport,strip.locator('[data-action="message-profiles"]'));const popup=page.locator('.message-profile-popup');await popup.waitFor();assert.equal(await popup.locator('.message-profile-card').count(),3,'Every category picker contains all live owner profiles');const getsBefore=server.gets.length,activationsBefore=server.activations.length,urlBefore=page.url();
+   await interact(viewport,popup.locator('.message-profile-card.is-active'));await popup.waitFor({state:'detached'});assert.equal(page.url(),urlBefore);assert.equal(server.gets.length,getsBefore,'Selecting the active profile does not reread any endpoint');assert.equal(server.activations.length,activationsBefore);assert.equal(await page.locator('#active-profile-progress:not([hidden])').count(),0);
+  }
+
   console.log(`Profile activity ${viewport.name}: compact inactive blue counts, active red precedence, zero hiding, explicit after-paint match receipts, reload persistence and independent unread messages passed.`);
  },`profile-activity-${viewport.name}`);
 }

@@ -60,7 +60,7 @@ function migrateLocations(state) {
   state.users=state.users.map(user=>{const {name,displayName,...stored}=user;return {...stored,...normalizeUserNames(user),accountType:normalizeAccountType(user.accountType),feedbackPassCounter:Number.isSafeInteger(user.feedbackPassCounter)?Math.max(0,Math.min(FEEDBACK_PROMPT_SPACING,user.feedbackPassCounter)):0};});
   state.reports=Array.isArray(state.reports)?state.reports.map(report=>({...report,reason:report.reason??'suspected_agent'})):[];
   state.notifications=Array.isArray(state.notifications)?state.notifications:[];
-  for(const key of ['propertyImpressions','feedbackPackages','feedbackInvitations'])state[key]=Array.isArray(state[key])?state[key]:[];
+  for(const key of ['propertyImpressions','searchImpressions','feedbackPackages','feedbackInvitations'])state[key]=Array.isArray(state[key])?state[key]:[];
   // Saved search metadata is the bounded subset chosen from the demo's public catalogue.
   for (const search of state.searches) registerLocations(search.locations);
   state.properties = state.properties.map(entity=>{
@@ -390,29 +390,31 @@ function connectedPair(index,property,search) {
  const candidates=[index.propertyBuyers.get(`${property.id}\0${search.ownerId}`),index.searchSellers.get(`${search.id}\0${property.ownerId}`)].filter(Boolean);
  return candidates.sort(newerConnection)[0]||null;
 }
-function pendingIncomingLikeCount(s,profile=s.active,index=connectionIndex(s)) {
+function pendingIncomingLikeCount(s,profile=s.active,index=connectionIndex(s),unseenOnly=false) {
  const active=(profile?.kind==='property'?index.properties:profile?.kind==='search'?index.searches:new Map()).get(profile?.id);if(!active||active.ownerId!==s.userId||active.archived)return 0;
  if(!index.pendingCounts){
-  index.pendingCounts=new Map();
+  index.pendingCounts=new Map();index.unseenPendingCounts=new Map();index.pendingDecisions=new Map();
   for(const row of s.decisions){
    if(!row.liked||!['property','search'].includes(row.actorKind))continue;
    const kind=row.actorKind==='property'?'search':'property',property=index.properties.get(row.propertyId),search=index.searches.get(row.searchId),recipient=kind==='property'?property:search;
    if(!property||!search||!recipient||recipient.ownerId!==s.userId||property.archived||search.archived||property.ownerId===search.ownerId||index.judged[kind].has(connectedPairKey(row))||connectedPair(index,property,search)||!canInteract(index.users.get(property.ownerId)?.accountType,index.users.get(search.ownerId)?.accountType))continue;
    const key=kind+':'+recipient.id;index.pendingCounts.set(key,(index.pendingCounts.get(key)||0)+1);
+   if(!Number.isFinite(storedInstant(row.recipientSeenAt)))index.unseenPendingCounts.set(key,(index.unseenPendingCounts.get(key)||0)+1);
+   if(typeof row.id==='string'&&row.id)index.pendingDecisions.set(row.id,{decision:row,kind,id:recipient.id});
   }
  }
- return index.pendingCounts.get(profile.kind+':'+profile.id)||0;
+ return (unseenOnly?index.unseenPendingCounts:index.pendingCounts).get(profile.kind+':'+profile.id)||0;
 }
 
 function profileActivitySummary(s,selectedProfile=null,{includeUnread=true}={}){
  const index=connectionIndex(s),{properties,searches}=index,profiles=new Map();
- for(const [kind,entities] of [['property',s.properties],['search',s.searches]])for(const entity of entities)if(entity.ownerId===s.userId&&!entity.archived&&(!selectedProfile||selectedProfile.kind===kind&&selectedProfile.id===entity.id)){const profile={kind,id:entity.id};profiles.set(kind+':'+entity.id,{...profile,pendingIncomingLikeCount:pendingIncomingLikeCount(s,profile,index),unreadMessageCount:0,unseenMatchCount:0});}
+ for(const [kind,entities] of [['property',s.properties],['search',s.searches]])for(const entity of entities)if(entity.ownerId===s.userId&&!entity.archived&&(!selectedProfile||selectedProfile.kind===kind&&selectedProfile.id===entity.id)){const profile={kind,id:entity.id};profiles.set(kind+':'+entity.id,{...profile,pendingIncomingLikeCount:pendingIncomingLikeCount(s,profile,index),unseenIncomingLikeCount:pendingIncomingLikeCount(s,profile,index,true),unreadMessageCount:0,unseenMatchCount:0,totalMatchCount:0,conversationCount:0});}
  const liked=new Set(s.decisions.filter(row=>row.liked).map(row=>`${row.actorKind}:${row.propertyId}:${row.searchId}`));
  for(const match of s.matches){
   if(selectedProfile&&(selectedProfile.kind==='property'?match.propertyId:match.searchId)!==selectedProfile.id)continue;
   const property=properties.get(match.propertyId),search=searches.get(match.searchId);if(!property||!search||![property.ownerId,search.ownerId].includes(s.userId)||!liked.has(`property:${property.id}:${search.id}`)||!liked.has(`search:${property.id}:${search.id}`))continue;
   const unread=includeUnread?(match.messages||[]).filter(message=>message.senderId!==s.userId&&!message.readAt).length:0;
-  for(const [kind,entity] of [['property',property],['search',search]]){const row=profiles.get(kind+':'+entity.id);if(!row)continue;row.unreadMessageCount+=unread;if(!match[kind==='property'?'propertySeenAt':'searchSeenAt'])row.unseenMatchCount++;}
+  for(const [kind,entity] of [['property',property],['search',search]]){const row=profiles.get(kind+':'+entity.id);if(!row)continue;row.unreadMessageCount+=unread;row.totalMatchCount++;if(match.messages?.length)row.conversationCount++;if(!match[kind==='property'?'propertySeenAt':'searchSeenAt'])row.unseenMatchCount++;}
  }
  return [...profiles.values()];
 }
@@ -442,8 +444,8 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
     return distance;
   };
   const evaluateDemoMatch=(property,prepared,options={})=>evaluateMatch(property,prepared,{...options,locationDistanceKm:demoLocationDistance(property,prepared)});
-  const transact = fn => {
-    const draft=clone(state);
+  const transact = (fn,base=state) => {
+    const draft=clone(base);
     const result=fn(draft);
     synchronizeActivityNotifications(draft);
     try {storage?.setItem(STORAGE_KEY,JSON.stringify(draft));} catch {throw new Error('A böngésző tárhelye megtelt. A módosítás nem került mentésre.');}
@@ -553,7 +555,7 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
     const data=visibleEntity(candidate,s.users,specificity);
     const mine=s.decisions.find(item=>item.propertyId===property.id&&item.searchId===search.id&&item.actorKind===kind);
     const evaluation=evaluateDemoMatch(property,prepared),match=s.matches.find(item=>item.propertyId===property.id&&item.searchId===search.id);
-    return {...data,kind:kind==='search'?'property':'search',pair:{propertyId:property.id,searchId:search.id},score:evaluation.score,isExact:evaluation.isExact,reasons:evaluation.reasons,matchDetails:evaluation.matchDetails,searchSpecificity:specificity,valueForMoney:valueForMoney(property),likedYou:true,likedAt:decision.createdAt,myDecision:mine?(mine.liked?'liked':'passed'):null,matchId:match&&getMatch(s,match)?match.id:null,compatible:evaluation.eligible};
+    return {...data,kind:kind==='search'?'property':'search',pair:{propertyId:property.id,searchId:search.id},score:evaluation.score,isExact:evaluation.isExact,reasons:evaluation.reasons,matchDetails:evaluation.matchDetails,searchSpecificity:specificity,valueForMoney:valueForMoney(property),likedYou:true,likedAt:decision.createdAt,incomingDecisionId:decision.id,incomingSeenAt:Number.isFinite(storedInstant(decision.recipientSeenAt))?decision.recipientSeenAt:null,myDecision:mine?(mine.liked?'liked':'passed'):null,matchId:match&&getMatch(s,match)?match.id:null,compatible:evaluation.eligible};
   };
   const recommendationSnapshot = (s, options={}) => {
     const includeApproximate=options?.includeApproximate===true;
@@ -654,7 +656,7 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
     getState() {
       processRefunds();
       const profileActivity=profileActivitySummary(state);
-      return clone({profileActivity,pendingIncomingLikeCount:pendingIncomingLikeCount(state),unreadNotificationCount:state.notifications.filter(item=>item.userId===state.userId&&!item.readAt).length,newNotificationCount:newNotificationCount(state),notificationLastVisitAt:state.users.find(user=>user.id===state.userId)?.notificationLastVisitAt??null,user:userProfile(state.users.find(u=>u.id===state.userId)),credits:state.credits,active:state.active,properties:state.properties.filter(p=>p.ownerId===state.userId).map(p=>visibleEntity(p,state.users,undefined,state.userId)),searches:state.searches.filter(q=>q.ownerId===state.userId).map(q=>visibleEntity(q,state.users,undefined,state.userId)),decisions:state.decisions.filter(d=>own(state,d.actorKind,d.actorId)).map(d=>({...d,property:visibleEntity(state.properties.find(p=>p.id===d.propertyId),state.users,undefined,state.userId),search:visibleEntity(state.searches.find(q=>q.id===d.searchId),state.users,undefined,state.userId)})),ledger:state.ledger,createdAt:state.createdAt,likeCost:state.active?.id?likeCost(state.users.find(user=>user.id===state.userId)?.accountType,state.active.kind):0,reportedOwnerIds:[...new Set(state.reports.filter(report=>report.reporterId===state.userId).map(report=>report.reportedUserId))],reportedEntities:state.reports.filter(report=>report.reporterId===state.userId&&['property','search'].includes(report.entityKind)&&typeof report.entityId==='string').map(({entityKind,entityId,reason})=>({entityKind,entityId,reason}))});
+      return clone({profileActivity,pendingIncomingLikeCount:pendingIncomingLikeCount(state),unreadNotificationCount:state.notifications.filter(item=>item.userId===state.userId&&!item.readAt).length,newNotificationCount:newNotificationCount(state),notificationLastVisitAt:state.users.find(user=>user.id===state.userId)?.notificationLastVisitAt??null,user:userProfile(state.users.find(u=>u.id===state.userId)),credits:state.credits,active:state.active,properties:state.properties.filter(p=>p.ownerId===state.userId).map(p=>visibleEntity(p,state.users,undefined,state.userId)),searches:state.searches.filter(q=>q.ownerId===state.userId).map(q=>visibleEntity(q,state.users,undefined,state.userId)),decisions:state.decisions.filter(d=>own(state,d.actorKind,d.actorId)).map(({recipientSeenAt:_recipientSeenAt,...d})=>({...d,property:visibleEntity(state.properties.find(p=>p.id===d.propertyId),state.users,undefined,state.userId),search:visibleEntity(state.searches.find(q=>q.id===d.searchId),state.users,undefined,state.userId)})),ledger:state.ledger,createdAt:state.createdAt,likeCost:state.active?.id?likeCost(state.users.find(user=>user.id===state.userId)?.accountType,state.active.kind):0,reportedOwnerIds:[...new Set(state.reports.filter(report=>report.reporterId===state.userId).map(report=>report.reportedUserId))],reportedEntities:state.reports.filter(report=>report.reporterId===state.userId&&['property','search'].includes(report.entityKind)&&typeof report.entityId==='string').map(({entityKind,entityId,reason})=>({entityKind,entityId,reason}))});
     },
     recommendations(options={}) {
       processRefunds();
@@ -684,6 +686,7 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
       const activeView={...visibleEntity(active,state.users,undefined,state.userId),kind:activeKind};
       const connected=connectionIndex(state),blocker=match||connectedPair(connected,property,search),blocked=!!blocker;
       const existingConnection=blocker&&!match?connectionFromMatch(state,blocker):null;
+      if(other&&!mine&&!blocked&&evaluation.eligible)Object.assign(item,{incomingDecisionId:other.id,incomingSeenAt:Number.isFinite(storedInstant(other.recipientSeenAt))?other.recipientSeenAt:null});
       return {...empty,active:activeView,item,myDecision:mine?(mine.liked?'liked':'passed'):null,matchId:match&&getMatch(state,match)?match.id:null,compatible:evaluation.eligible,isExact:evaluation.isExact,compatibilityScore:evaluation.score,likeCost:cost,canDecide:evaluation.eligible&&!mine&&!blocked,...(existingConnection?{existingConnection}:{}),...(blocked&&!match?{unavailableReason:'already_connected'}:{})};
     },
     getListingConnection(kind,key) {
@@ -765,10 +768,27 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
         const evaluation=evaluateDemoMatch(property,prepared),compatible=evaluation.eligible;
         return {...data,kind:activeKind==='search'?'property':'search',pair:{propertyId:property.id,searchId:search.id},
           score:evaluation.score,isExact:evaluation.isExact,reasons:evaluation.reasons,matchDetails:evaluation.matchDetails,searchSpecificity:specificity,valueForMoney:valueForMoney(property),
-          likedYou:true,likedAt:decision.createdAt,myDecision:null,matchId:null,compatible,_decisionId:String(decision.id)};
+          likedYou:true,likedAt:decision.createdAt,incomingDecisionId:decision.id,incomingSeenAt:Number.isFinite(storedInstant(decision.recipientSeenAt))?decision.recipientSeenAt:null,myDecision:null,matchId:null,compatible,_decisionId:String(decision.id)};
       }).filter(Boolean).sort((a,b)=>String(a.likedAt)===String(b.likedAt)?(a._decisionId===b._decisionId?0:a._decisionId>b._decisionId?-1:1):(String(a.likedAt)>String(b.likedAt)?-1:1));
       const total=items.length;
       return {active:{kind:activeKind,id:active.id},items:items.slice(offset,offset+limit).map(({_decisionId,...item})=>item),total,offset,limit,hasMore:offset+limit<total,likeCost:likeCost(state.users.find(user=>user.id===state.userId)?.accountType,activeKind)};
+    },
+    markIncomingLikesSeen(kind,id,decisionIds,{signal}={}) {
+      if(signal?.aborted){const error=new Error('Az elavult adatlekérést megszakítottuk.');error.code='API_READ_CANCELLED';throw error;}
+      if(!['property','search'].includes(kind)||typeof id!=='string'||!id.trim()||!Array.isArray(decisionIds)||decisionIds.length>500||decisionIds.some(value=>typeof value!=='string'||!value.trim()))throw new Error('Legfeljebb 500 megjelenített kapcsolatfelvételi kérelmet jelölhetsz megtekintettnek.');
+      let latest=state,saved=null;
+      try{saved=JSON.parse(storage?.getItem(STORAGE_KEY)||'null');}catch{}
+      if(saved?.version===3&&Array.isArray(saved.users)&&Array.isArray(saved.properties)&&Array.isArray(saved.searches)&&Array.isArray(saved.matches)&&Array.isArray(saved.decisions)&&Number.isFinite(saved.credits)){
+        if(saved.userId!==state.userId){const error=new Error('A munkamenet időközben megváltozott.');error.status=409;throw error;}
+        latest=migrateLocations(saved);
+      }
+      const active=own(latest,kind,id);if(!active||active.archived||latest.active?.kind!==kind||latest.active.id!==id){const error=new Error('Az aktív profil időközben megváltozott.');error.status=409;throw error;}
+      const ids=new Set(decisionIds);
+      return transact(s=>{
+        const index=connectionIndex(s);pendingIncomingLikeCount(s,{kind,id},index);const items=[],at=now();
+        for(const decisionId of ids){const row=index.pendingDecisions.get(decisionId);if(!row||row.kind!==kind||row.id!==id)continue;const decision=row.decision;if(!Number.isFinite(storedInstant(decision.recipientSeenAt)))decision.recipientSeenAt=at;items.push({id:decisionId,seenAt:decision.recipientSeenAt});}
+        return {items,activity:{kind,id,unseenIncomingLikeCount:pendingIncomingLikeCount(s,{kind,id},connectionIndex(s),true)}};
+      },latest);
     },
     decide(item,liked,options={}) {
       processRefunds();
@@ -803,8 +823,8 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
           if(!record){record={id:uid('match'),...pair,createdAt:now(),unread:0,messages:[]};s.matches.unshift(record);matchCreated=true;}
           match=getMatch(s,record);
         }
-        const activeCounts=matchCreated?profileActivitySummary(s,s.active,{includeUnread:false})[0]:null;
-        const activity=repliedToIncoming||matchCreated?{kind:s.active.kind,id:s.active.id,...(repliedToIncoming?{pendingIncomingLikeCount:activeCounts?.pendingIncomingLikeCount??pendingIncomingLikeCount(s,s.active)}:{}),...(matchCreated?{unseenMatchCount:activeCounts?.unseenMatchCount||0}:{})}:null;
+        const activeCounts=repliedToIncoming||matchCreated?profileActivitySummary(s,s.active,{includeUnread:false})[0]:null;
+        const activity=repliedToIncoming||matchCreated?{kind:s.active.kind,id:s.active.id,...(repliedToIncoming?{pendingIncomingLikeCount:activeCounts?.pendingIncomingLikeCount??0,unseenIncomingLikeCount:activeCounts?.unseenIncomingLikeCount??0}:{}),...(matchCreated?{unseenMatchCount:activeCounts?.unseenMatchCount||0,totalMatchCount:activeCounts?.totalMatchCount||0}:{})}:null;
         return {match,matchId:match?.id??null,charged,credits:s.credits,recorded:true,matchCreated,activity,feedbackPrompt:offeredFeedback};
       });
       // Notification receipts are derived by transact before it acknowledges
@@ -834,6 +854,15 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
         packages:state.feedbackPackages.filter(pkg=>pkg.propertyId===propertyId).sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt))||String(b.id).localeCompare(String(a.id))).slice(0,20).map(pkg=>feedbackPackageView(pkg,at)),
         packageSizes:[...FEEDBACK_PACKAGE_SIZES],durationDays:FEEDBACK_DURATION_DAYS,creditCostPerFeedback:1});
     },
+    getSearchInsights(searchRequestId,{signal}={}) {
+      if(signal?.aborted){const error=new Error('Az elavult adatlekérést megszakítottuk.');error.code='API_READ_CANCELLED';throw error;}
+      const search=own(state,'search',searchRequestId);if(!search)throw new Error('A keresés nem található.');
+      const properties=new Map(state.properties.map(item=>[item.id,item])),viewers=new Set(state.searchImpressions.filter(item=>item.searchRequestId===searchRequestId).map(item=>item.viewerUserId));
+      const sellerLikes=new Set(state.decisions.filter(item=>item.searchId===searchRequestId&&item.actorKind==='property'&&item.liked).map(item=>properties.get(item.propertyId)?.ownerId).filter(id=>id&&id!==search.ownerId)).size;
+      const buyerLikes=new Set(state.decisions.filter(item=>item.searchId===searchRequestId&&item.actorKind==='search'&&item.liked).map(item=>item.propertyId)).size;
+      const matchedViewers=new Set(state.matches.filter(item=>item.searchId===searchRequestId).map(item=>properties.get(item.propertyId)?.ownerId).filter(id=>id&&viewers.has(id))).size;
+      return clone({searchRequestId,stats:{uniqueViewers:viewers.size,sellerLikes,buyerLikes,matchedViewers,matchRate:viewers.size?Math.round(matchedViewers/viewers.size*1000)/10:0}});
+    },
     buyFeedbackPackage(propertyId,size,requestId) {
       if(!FEEDBACK_PACKAGE_SIZES.includes(size))throw new Error('Válassz 10, 20 vagy 50 visszajelzést tartalmazó csomagot.');
       if(typeof requestId!=='string'||!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(requestId)||/^0{8}-(?:0{4}-){3}0{12}$/.test(requestId))throw new Error('Érvényes vásárlási azonosító szükséges.');
@@ -857,11 +886,13 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
       });
     },
     recordImpression(propertyId,searchRequestId) {
-      const property=state.properties.find(item=>item.id===propertyId),search=own(state,'search',searchRequestId);
-      if(state.active?.kind!=='search'||state.active.id!==searchRequestId||!search||!property||!ownersCanInteract(state,property,search)
-        ||!evaluateDemoMatch(property,prepareSearch(search),{includeReasons:false}).eligible)throw new Error('Ez az ingatlan nem érhető el az aktív keresésedhez.');
-      if(state.propertyImpressions.some(item=>item.propertyId===propertyId&&item.viewerUserId===state.userId))return {recorded:false};
-      return transact(s=>{s.propertyImpressions.push({id:uid('impression'),propertyId,viewerUserId:s.userId,searchRequestId,createdAt:now()});return {recorded:true};});
+      const property=state.properties.find(item=>item.id===propertyId),search=state.searches.find(item=>item.id===searchRequestId),kind=state.active?.kind,buyer=kind==='search';
+      const active=kind==='property'?property:buyer?search:null;
+      if(!active||active.ownerId!==state.userId||state.active.id!==active.id||!search||!property||search.archived||property.archived||!ownersCanInteract(state,property,search)
+        ||!evaluateDemoMatch(property,prepareSearch(search,{perspective:buyer?'buyer':'seller'}),{includeReasons:false}).eligible)throw new Error('Ez az ajánlás nem érhető el az aktív profilodhoz.');
+      const collection=buyer?'propertyImpressions':'searchImpressions',target=buyer?'propertyId':'searchRequestId',targetId=buyer?propertyId:searchRequestId;
+      if(state[collection].some(item=>item[target]===targetId&&item.viewerUserId===state.userId))return {recorded:false};
+      return transact(s=>{s[collection].push({id:uid('impression'),propertyId,viewerUserId:s.userId,searchRequestId,createdAt:now()});return {recorded:true};});
     },
     pendingFeedback() {
       processRefunds();return clone(feedbackPrompt(state,pendingFeedbackInvitation(state,now())));

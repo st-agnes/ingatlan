@@ -1,6 +1,29 @@
 namespace Otthonra.Api;
 
 public sealed record MatchSeenReceipt(Guid Id, DateTime? SeenAt);
+public sealed record IncomingSeenReceipt(Guid Id, DateTime? SeenAt);
+
+/// <summary>First display of still-actionable interest, independent of notifications.</summary>
+public static class IncomingLikeViews
+{
+    public static Guid[] DisplayedIds(Guid[]? ids)
+    {
+        if (ids is null || ids.Length > MatchViews.MaximumSeenIds || ids.Contains(Guid.Empty))
+            throw new ApiException(400, "Legfeljebb 500 megjelenített kérelem azonosítója szükséges.");
+        return ids.Distinct().ToArray();
+    }
+
+    public static void ValidateActive(IncomingSeenInput input, User user)
+    {
+        if (input.Kind is not ("property" or "search") || input.Id == Guid.Empty)
+            throw new ApiException(400, "A megjelenített kérelmekhez egy saját aktív profil szükséges.");
+        if (user.ActiveKind != input.Kind || user.ActiveEntityId != input.Id)
+            throw new ApiException(409, "Az aktív profil időközben megváltozott.");
+    }
+
+    public static IQueryable<IncomingLikeRow> PendingDisplayed(AppDb db, User user, Guid[] ids) =>
+        IncomingLikes.Awaiting(db, user).Where(row => ids.Contains(row.Decision.Id));
+}
 
 /// <summary>Explicit, per-recipient first-view receipts, independent of messages and notifications.</summary>
 public static class MatchViews

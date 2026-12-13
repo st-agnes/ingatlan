@@ -35,7 +35,9 @@ test('connected entry offers only viewing, and the full picker search threshold 
  const connected=listingEntryMarkup({sourceKind:'search',signedIn:true,summary:{connection:{connected:true},total:10}});assert.match(connected,/Már felvettétek a kapcsolatot/);assert.match(connected,/Megtekintés/);assert.doesNotMatch(connected,/listing-entry-new|listing-entry-select|listing-entry-more/);
  for(const total of [1,2,10,11]){
   const summary={active:row('active',70,{isActive:true}),alternatives:[row('better',90)],total};
-  assert.equal(listingEntryMarkup({sourceKind:'property',signedIn:true,summary}).includes('>Egyéb</button>'),total>1);
+  const initial=listingEntryMarkup({sourceKind:'property',signedIn:true,summary});
+  assert.equal(initial.includes('listing-entry-more-card'),total>1);
+  if(total>1){assert.match(initial,/data-action="listing-entry-more"[^>]*>Továbbiak/);assert.ok(initial.indexOf('listing-entry-more-card')<initial.indexOf('class="listing-entry-actions"'),'More belongs to the profile-card row, before the separate new-profile action');}
   const all=listingEntryMarkup({sourceKind:'property',signedIn:true,summary,all:true,items:[row('better')],query:'szűkített'});assert.equal(all.includes('id="listing-entry-query"'),total>10);
  }
 });
@@ -43,5 +45,7 @@ test('entry score explanations reuse the same perspective-sensitive fulfilled an
  const details=[{key:'area',label:'Alapterület',expected:'Legalább 60 m²',actual:'50 m²',matches:false},{key:'rooms',label:'Szobaszám',expected:'2 szoba',actual:'2 szoba',matches:true}];
  const seller=listingEntryComparisonMarkup({...row('own'),matchDetails:details},'search'),buyer=listingEntryComparisonMarkup({...row('own'),matchDetails:details},'property');
  assert.match(seller,/Nem teljesülő feltételek/);assert.match(seller,/Legalább 60 m²/);assert.match(buyer,/Az elképzeléseidtől eltérő paraméterek/);assert.match(buyer,/50 m²/);
+ assert.match(seller,/<h2 id="listing-entry-comparison-title">Az ingatlanod 70%-ban felel meg ennek a keresésnek<\/h2>/);assert.match(buyer,/<h2 id="listing-entry-comparison-title">70% egyezés a keresési feltételeiddel<\/h2>/);
+ for(const markup of [seller,buyer])assert.doesNotMatch(markup,/Világos otthont keresek|<a\b|listing-entry-comparison-score/,'Criteria explanations omit the advertisement title and duplicate score');
  assert.match(seller,/Megfelelő szobaszám/);assert.doesNotMatch(seller,/data-action="listing-entry-select"/);
 });

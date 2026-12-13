@@ -87,6 +87,12 @@ public class InteractionTests
         var mutual = JsonSerializer.SerializeToElement(new DecisionActivityReceipt("search", id, 4, 9), options);
         Assert.Equal(4, mutual.GetProperty("pendingIncomingLikeCount").GetInt32()); Assert.Equal(9, mutual.GetProperty("unseenMatchCount").GetInt32());
         Assert.Equal(4, mutual.EnumerateObject().Count());
+        var counts = JsonSerializer.SerializeToElement(new DecisionActivityReceipt("search", id,
+            UnseenIncomingLikeCount: 0, TotalMatchCount: 6), options);
+        Assert.Equal(0, counts.GetProperty("unseenIncomingLikeCount").GetInt32());
+        Assert.Equal(6, counts.GetProperty("totalMatchCount").GetInt32());
+        Assert.False(counts.TryGetProperty("pendingIncomingLikeCount", out _));
+        Assert.False(counts.TryGetProperty("unreadMessageCount", out _));
         var summary = JsonSerializer.SerializeToElement(new NotificationSummaryReceipt(8, 3, null), options);
         Assert.Equal(8, summary.GetProperty("unreadCount").GetInt32()); Assert.Equal(3, summary.GetProperty("newCount").GetInt32());
         Assert.Equal(JsonValueKind.Null, summary.GetProperty("visitedAt").ValueKind); Assert.Equal(3, summary.EnumerateObject().Count());
