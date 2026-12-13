@@ -16,6 +16,7 @@ for (const file of ['location-map.js', 'location-map.css', 'data/map/index.json'
 const optionalCodeFiles = new Set(['vendor/leaflet/leaflet.js', 'vendor/leaflet/leaflet.css', 'vendor/leaflet/LICENSE']);
 for (const name of ['campaign-pages.js','campaign-pages.css']) codeFiles.add(name);
 codeFiles.add('listing-entry.js');
+codeFiles.add('activity-presentation.js');
 const mapCityFile = /^data\/map\/city-[a-f0-9]{20}\.json$/;
 const mapTownFile = /^data\/map\/town-[a-f0-9]{20}\.json$/;
 // Verified from the integrity-checked public npm 6.19.0 archive. Pin the bytes

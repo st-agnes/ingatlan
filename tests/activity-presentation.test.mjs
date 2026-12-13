@@ -1,0 +1,31 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {activityCounts,selectActivityBadge,profileActivityBadge,selectNotificationBadge,activityBadgeText,activityBadgeClasses} from '../dist/activity-presentation.js';
+
+const active={kind:'search',id:'active'},other={kind:'property',id:'other'};
+const fields={incoming:['unseenIncomingLikeCount','pendingIncomingLikeCount'],matches:['unseenMatchCount','totalMatchCount'],messages:['unreadMessageCount','conversationCount']};
+for(const [category,[fresh,total]]of Object.entries(fields)){
+ test(`${category}: active new, inactive new, active existing and inactive existing have distinct priority`,()=>{
+  const rows=[{...active,[fresh]:2,[total]:5},{...other,[fresh]:8,[total]:12}];
+  assert.deepEqual(selectActivityBadge(rows,active,category),{count:2,isNew:true,isInactive:false});
+  rows[0][fresh]=0;assert.deepEqual(selectActivityBadge(rows,active,category),{count:8,isNew:true,isInactive:true});
+  rows[1][fresh]=0;assert.deepEqual(selectActivityBadge(rows,active,category),{count:5,isNew:false,isInactive:false});
+  rows[0][total]=0;assert.deepEqual(selectActivityBadge(rows,active,category),{count:12,isNew:false,isInactive:true});
+  rows[1][total]=0;assert.equal(selectActivityBadge(rows,active,category).count,0);
+ });
+ test(`${category}: each profile has its own new or total badge in a picker`,()=>{
+  assert.deepEqual(profileActivityBadge({...active,[fresh]:2,[total]:9},active,category),{count:2,isNew:true,isInactive:false});
+  assert.deepEqual(profileActivityBadge({...other,[fresh]:0,[total]:9},active,category),{count:9,isNew:false,isInactive:true});
+ });
+}
+test('message totals count conversations independently of the number of unread messages',()=>{
+ assert.deepEqual(activityCounts({unreadMessageCount:12,conversationCount:2},'messages'),{fresh:12,total:2});
+});
+test('notification new-since-visit counts win over unread totals and use purple classes',()=>{
+ const fresh=selectNotificationBadge({newNotificationCount:3,unreadNotificationCount:10});assert.deepEqual(fresh,{count:3,isNew:true,isInactive:false});assert.equal(activityBadgeText(fresh),'3 új');assert.match(activityBadgeClasses(fresh,{notification:true}),/is-notification is-new/);
+ const total=selectNotificationBadge({newNotificationCount:0,unreadNotificationCount:8});assert.deepEqual(total,{count:8,isNew:false,isInactive:false});assert.equal(activityBadgeText(total),'8');assert.match(activityBadgeClasses(total,{notification:true}),/is-notification is-total/);
+});
+test('malformed counts cannot create negative, infinite or NaN badge text',()=>{
+ assert.deepEqual(activityCounts({unreadMessageCount:Infinity,conversationCount:-3},'messages'),{fresh:0,total:0});
+ assert.equal(activityBadgeText({count:0,isNew:true}),'');assert.equal(selectActivityBadge(null,active,'messages').count,0);
+});

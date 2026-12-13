@@ -1171,6 +1171,11 @@ test('listing context retains authoritative scores, pair identifiers and safe pu
  assert.equal(listingContextFromApi('property',{...raw,active:{...raw.active,kind:'property'}}).canDecide,false);
  await assert.rejects(adapter().getListingContext('property','search-'+'d'.repeat(64)),/hirdetés/);
 });
+test('public detail retains only the safe pending incoming receipt fields in its existing read',async()=>{
+ const key='property-'+'e'.repeat(64),at='2026-12-13T10:00:00.000Z',raw={available:true,active:{kind:'search',id:ids.search,title:'Saját keresésem'},item:{property:{...property,publicListingKey:key},propertyId:ids.property,searchRequestId:ids.search,likedYou:true,incomingDecisionId:ids.match,incomingSeenAt:at,recipientSeenAt:'PRIVATE-RAW',viewerId:'PRIVATE-VIEWER'},compatible:true,isExact:true,compatibilityScore:100,canDecide:true};
+ const calls=routes({['/api/listings/property/'+key+'/context']:raw}),context=await adapter().getListingContext('property',key);assert.equal(context.item.incomingDecisionId,ids.match);assert.equal(context.item.incomingSeenAt,at);assert.equal(calls.length,1);assert.equal(calls[0].method,'GET');assert.doesNotMatch(JSON.stringify(context),/PRIVATE|recipientSeenAt|viewerId|email|phone/);
+ assert.equal(listingContextFromApi('property',{...raw,item:{...raw.item,incomingSeenAt:'invalid'}},key).item.incomingSeenAt,null);
+});
 
 test('listing profile pages keep owner budgets, authoritative scores and bounded authenticated pagination',async()=>{
  const key='property-'+'e'.repeat(64),calls=[],controller=new AbortController();
@@ -1445,4 +1450,40 @@ test('ranked entry pagination is an explicit read option and comparison data nev
  const key='search-'+'c'.repeat(64),calls=[];globalThis.fetch=async(url,options)=>{calls.push({url:new URL(url),...options});return response({items:[{profile:{kind:'property',id:ids.property,title:'Saját ingatlan',type:'Lakás',price:75000000,area:65,rooms:3,image:'/assets/home.jpg',publicListingKey:'property-'+'d'.repeat(64)},score:91,compatible:true,isExact:false,alreadyConnected:false,matchDetails:[{key:'price',label:'Ár',expected:'70 M Ft-ig',actual:'75 M Ft',matches:false}]}],total:100,unfilteredTotal:101,offset:50,limit:50,hasMore:false});};
  const result=await adapter().getListingProfiles('search',key,{rank:true,offset:50,q:'saját'});
  assert.equal(calls.length,1);assert.equal(calls[0].method,'GET');assert.equal(calls[0].url.searchParams.get('rank'),'true');assert.equal(calls[0].url.searchParams.get('offset'),'50');assert.equal(calls[0].url.searchParams.get('q'),'saját');assert.equal(result.items[0].profile.price,75);assert.equal(result.items[0].profile.area,65);assert.equal(result.items[0].profile.rooms,3);assert.equal(result.items[0].profile.image,'/assets/home.jpg');assert.equal(result.items[0].matchDetails[0].expected,'70 M Ft-ig');
+});
+
+test('account activity totals remain authoritative optional scalars without extra entity or conversation reads',async()=>{
+ const current={kind:'search',id:ids.search,pendingIncomingLikeCount:4,unreadMessageCount:2,unseenMatchCount:1,unseenIncomingLikeCount:2,totalMatchCount:7,conversationCount:3,recipientSeenAt:'PRIVATE-STAMP',ownerEmail:'PRIVATE-EMAIL'};
+ const legacy={kind:'property',id:ids.property,pendingIncomingLikeCount:0,unreadMessageCount:0,unseenMatchCount:0};
+ const calls=routes(accountRoutes({'/api/me':{...profile,profileActivity:[current,legacy]}})),api=adapter(),summary=await api.getProfileSummary();
+ assert.equal(calls.length,1);assert.equal(summary.profileActivity[0].unseenIncomingLikeCount,2);assert.equal(summary.profileActivity[0].totalMatchCount,7);assert.equal(summary.profileActivity[0].conversationCount,3);assert.deepEqual(summary.profileActivity[1],legacy,'An absent old total is not an authoritative invented zero');assert.doesNotMatch(JSON.stringify(summary),/PRIVATE|recipientSeenAt|ownerEmail/);
+ const invalid={...current,unseenIncomingLikeCount:-1,totalMatchCount:'7',conversationCount:1.5};routes({'/api/me':{...profile,profileActivity:[invalid]}});const row=(await api.getProfileSummary()).profileActivity[0];for(const field of ['unseenIncomingLikeCount','totalMatchCount','conversationCount'])assert.equal(Object.hasOwn(row,field),false);
+});
+test('decision activity acknowledges only its supplied changed incoming and total-match counters',async()=>{
+ const candidate={kind:'property',pair:{propertyId:ids.property,searchId:ids.search}},activity={kind:'search',id:ids.search,pendingIncomingLikeCount:2,unseenIncomingLikeCount:1,unseenMatchCount:3,totalMatchCount:5,conversationCount:777,unreadMessageCount:888};
+ const calls=routes({'/api/decisions':{recorded:true,matchCreated:true,credits:20,activity}}),receipt=await adapter().decide(candidate,true,{resolveMatch:false});
+ assert.deepEqual(receipt.activity,{kind:'search',id:ids.search,pendingIncomingLikeCount:2,unseenMatchCount:3,totalMatchCount:5,unseenIncomingLikeCount:1});assert.equal(calls.length,1);assert.doesNotMatch(JSON.stringify(receipt),/conversationCount|unreadMessageCount|777|888/);
+ routes({'/api/decisions':{recorded:true,activity:{kind:'search',id:ids.search,unseenIncomingLikeCount:0}}});const partial=await adapter().decide(candidate,false,{resolveMatch:false});assert.deepEqual(partial.activity,{kind:'search',id:ids.search,unseenIncomingLikeCount:0});assert.equal(Object.hasOwn(partial.activity,'totalMatchCount'),false);
+});
+test('incoming cards carry private recipient receipts but a list GET never acknowledges them',async()=>{
+ const at='2026-12-13T10:00:00.000Z',calls=routes({'/api/incoming-likes':{active:{kind:'search',id:ids.search},items:[{...match,propertyId:ids.property,searchRequestId:ids.search,incomingDecisionId:ids.match,incomingSeenAt:at,recipientSeenAt:'PRIVATE-RAW',viewerId:'PRIVATE-VIEWER'}],total:1}});
+ const page=await adapter().incomingLikes();assert.equal(page.items[0].incomingDecisionId,ids.match);assert.equal(page.items[0].incomingSeenAt,at);assert.equal(calls.length,1);assert.equal(calls[0].method,'GET');assert.doesNotMatch(JSON.stringify(page),/PRIVATE|recipientSeenAt|viewerId|email|phone/);
+});
+test('painted incoming receipts post bounded deduplicated IDs, project only their counter and preserve current adapter state',async()=>{
+ const at='2026-12-13T10:00:00.000Z',api=adapter();api.active={kind:'property',id:ids.property};
+ const calls=routes({'/api/incoming-likes/seen':{items:[{id:ids.match,seenAt:at,userEmail:'PRIVATE'},{id:'unrequested',seenAt:at},{id:ids.search,seenAt:'bad'}],activity:{kind:'search',id:ids.search,unseenIncomingLikeCount:3,pendingIncomingLikeCount:5,unseenMatchCount:8,totalMatchCount:10,conversationCount:12}}});
+ const result=await api.markIncomingLikesSeen('search',ids.search,[ids.match,ids.match]);assert.deepEqual(result,{items:[{id:ids.match,seenAt:at}],activity:{kind:'search',id:ids.search,unseenIncomingLikeCount:3}});assert.equal(calls.length,1);assert.equal(calls[0].method,'POST');assert.deepEqual(JSON.parse(calls[0].body),{kind:'search',id:ids.search,decisionIds:[ids.match]});assert.deepEqual(api.active,{kind:'property',id:ids.property});
+ for(const args of [['other',ids.search,[ids.match]],['search','',[ids.match]],['search',ids.search,null],['search',ids.search,[null]],['search',ids.search,['']],['search',ids.search,Array(501).fill(ids.match)]])await assert.rejects(api.markIncomingLikesSeen(...args),/500/);assert.equal(calls.length,1);
+ routes({'/api/incoming-likes/seen':{items:[],activity:{kind:'property',id:ids.property,unseenIncomingLikeCount:0}}});assert.deepEqual(await api.markIncomingLikesSeen('search',ids.search,[]),{items:[]},'An unrelated counter receipt cannot reset the captured profile');
+});
+test('incoming receipt cancellation abandons late acknowledgements without automatically retrying a write',async()=>{
+ const api=adapter(),controller=new AbortController();let finish,calls=0;globalThis.fetch=async()=>{calls++;return await new Promise(resolve=>{finish=resolve;});};
+ const pending=api.markIncomingLikesSeen('search',ids.search,[ids.match],{signal:controller.signal});controller.abort();await assert.rejects(pending,error=>error.code==='API_READ_CANCELLED');finish(response({items:[{id:ids.match,seenAt:'2026-12-13T10:00:00Z'}],activity:{kind:'search',id:ids.search,unseenIncomingLikeCount:0}}));assert.equal(calls,1);
+ const cancelled=new AbortController();cancelled.abort();await assert.rejects(api.markIncomingLikesSeen('search',ids.search,[ids.match],{signal:cancelled.signal}),error=>error.code==='API_READ_CANCELLED');assert.equal(calls,1);
+});
+test('search insights use one owner-authenticated read and strictly aggregate without feedback or private respondent details',async()=>{
+ const raw={searchRequestId:ids.search,stats:{uniqueViewers:3,sellerLikes:2,buyerLikes:4,matchedViewers:1,matchRate:33.3,respondents:['PRIVATE']},feedback:{ownerEmail:'PRIVATE'},viewerUserId:'PRIVATE'};
+ const calls=routes({['/api/searches/'+ids.search+'/insights']:raw}),api=adapter(),before={...api},result=await api.getSearchInsights(ids.search);
+ assert.deepEqual(result,{searchRequestId:ids.search,stats:{uniqueViewers:3,sellerLikes:2,buyerLikes:4,matchedViewers:1,matchRate:33.3}});assert.equal(calls.length,1);assert.equal(calls[0].method,'GET');assert.equal(calls[0].headers.Authorization,'Bearer sample-token');assert.equal(api.active,before.active);assert.equal(api.userId,before.userId);assert.doesNotMatch(JSON.stringify(result),/PRIVATE|feedback|viewerUserId|respondent/);
+ await assert.rejects(api.getSearchInsights(''),/keresésazonosító/);assert.equal(calls.length,1);const controller=new AbortController();controller.abort();await assert.rejects(api.getSearchInsights(ids.search,{signal:controller.signal}),error=>error.code==='API_READ_CANCELLED');assert.equal(calls.length,1);
 });

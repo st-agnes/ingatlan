@@ -12,6 +12,11 @@ const fullCoverage = value => {
   assert.deepEqual(value.jobs, [...CI_JOB_IDS]);
   assert.deepEqual(value.browserGroups, [...BROWSER_GROUP_IDS]);
 };
+
+test('activity badges have static and workspace coverage without starting a database',()=>{
+ const source=selected('dist/activity-presentation.js');assert.equal(source.mode,'selected');assert.deepEqual(source.jobs,['static-checks','browser-tests']);assert.deepEqual(source.browserGroups,['workspace']);
+ const unit=selected('tests/activity-presentation.test.mjs');assert.equal(unit.mode,'selected');assert.deepEqual(unit.jobs,['static-checks']);assert.deepEqual(unit.browserGroups,[]);
+});
 const expectedBrowsers = [
   'tests/browser.test.mjs', 'tests/street-search-browser.test.mjs',
   'tests/attributes-browser.test.mjs', 'tests/areas-browser.test.mjs',

@@ -292,7 +292,8 @@ function candidateFromApi(item,activeKind) {
   const property=activeKind==='search';
   const entity=property?propertyFromApi(rawProperty||item):searchFromApi(rawSearch||item);
   const score=Math.round(Number(item.compatibilityScore??item.score??100));
-  return {...entity,kind:property?'property':'search',score,isExact:item.isExact??score===100,searchSpecificity:Number(item.searchSpecificity??entity.searchSpecificity??0),valueForMoney:Number(item.valueForMoney??0),reasons:clone(item.reasons||[]),matchDetails:matchDetailsFromApi(item.matchDetails),pair:{propertyId,searchId},likedYou:!!(item.likedYou??item.hasLiked)};
+  return {...entity,kind:property?'property':'search',score,isExact:item.isExact??score===100,searchSpecificity:Number(item.searchSpecificity??entity.searchSpecificity??0),valueForMoney:Number(item.valueForMoney??0),reasons:clone(item.reasons||[]),matchDetails:matchDetailsFromApi(item.matchDetails),pair:{propertyId,searchId},likedYou:!!(item.likedYou??item.hasLiked),
+    ...(typeof item.incomingDecisionId==='string'&&item.incomingDecisionId.trim()?{incomingDecisionId:item.incomingDecisionId,...(Object.hasOwn(item,'incomingSeenAt')?{incomingSeenAt:typeof item.incomingSeenAt==='string'&&Number.isFinite(Date.parse(item.incomingSeenAt))?item.incomingSeenAt:null}:{})}:{})};
 }
 const notificationPages = new Set(['incoming','messages','insights','credits']);
 const notificationReference = value => typeof value==='string'&&value.trim()&&value.length<=200?value:null;
@@ -348,6 +349,10 @@ function propertyInsightsFromApi(value) {
     activePackage:feedbackPackageFromApi(value?.activePackage),packages:rows(value?.packages).slice(0,20).map(feedbackPackageFromApi).filter(Boolean),
     packageSizes:[...FEEDBACK_PACKAGE_SIZES],durationDays:14,creditCostPerFeedback:1};
 }
+function searchInsightsFromApi(value) {
+  const stats=value?.stats||{};
+  return {searchRequestId:String(value?.searchRequestId??''),stats:{uniqueViewers:feedbackCount(stats.uniqueViewers),sellerLikes:feedbackCount(stats.sellerLikes),buyerLikes:feedbackCount(stats.buyerLikes),matchedViewers:feedbackCount(stats.matchedViewers),matchRate:Math.max(0,Math.min(100,Number(stats.matchRate)||0))}};
+}
 function feedbackScenarioFromApi(value) {
   if(value?.available!==true||!['buyer','seller'].includes(value.role))return {available:false};
   return {available:true,role:value.role,propertyId:String(value.propertyId??''),searchId:String(value.searchId??''),
@@ -384,14 +389,14 @@ function profileSummaryFromApi(profile) {
     unreadNotificationCount:Number(profile.unreadNotificationCount??user.unreadNotificationCount??0),
     newNotificationCount:Math.max(0,Number(profile.newNotificationCount??user.newNotificationCount??0)||0),
     notificationLastVisitAt:typeof profile.notificationLastVisitAt==='string'?profile.notificationLastVisitAt:null,
-    ...(Array.isArray(profile.profileActivity)?{profileActivity:profile.profileActivity.filter(row=>row&&['property','search'].includes(row.kind)&&typeof row.id==='string'&&row.id).map(row=>({kind:row.kind,id:row.id,...Object.fromEntries(['pendingIncomingLikeCount','unreadMessageCount','unseenMatchCount'].map(key=>[key,Math.max(0,Math.trunc(Number(row[key])||0))]))}))}:{}),
+    ...(Array.isArray(profile.profileActivity)?{profileActivity:profile.profileActivity.filter(row=>row&&['property','search'].includes(row.kind)&&typeof row.id==='string'&&row.id).map(row=>({kind:row.kind,id:row.id,...Object.fromEntries(['pendingIncomingLikeCount','unreadMessageCount','unseenMatchCount'].map(key=>[key,Math.max(0,Math.trunc(Number(row[key])||0))])),...Object.fromEntries(['totalMatchCount','conversationCount','unseenIncomingLikeCount'].filter(key=>Number.isSafeInteger(row[key])&&row[key]>=0).map(key=>[key,row[key]]))}))}:{}),
     pendingIncomingLikeCount:Math.max(0,Math.trunc(Number(profile.pendingIncomingLikeCount??user.pendingIncomingLikeCount??0)||0)),
     likeCost:active?.id?likeCost(user.accountType,active.kind):0
   };
 }
 function decisionActivityFromApi(value,kind,id) {
   if(!value||typeof value!=='object'||Array.isArray(value)||!['property','search'].includes(kind)||typeof id!=='string'||!id||id.length>200||value.kind!==kind||value.id!==id)return null;
-  const fields=['pendingIncomingLikeCount','unseenMatchCount'].filter(key=>Number.isSafeInteger(value[key])&&value[key]>=0);
+  const fields=['pendingIncomingLikeCount','unseenMatchCount','totalMatchCount','unseenIncomingLikeCount'].filter(key=>Number.isSafeInteger(value[key])&&value[key]>=0);
   return fields.length?{kind,id:String(id),...Object.fromEntries(fields.map(key=>[key,value[key]]))}:null;
 }
 function decisionNotificationSummaryFromApi(value) {
@@ -517,6 +522,13 @@ export class ApiModel {
     }):[];
     return {active,items,total:Number(response?.total??items.length),offset:Number(response?.offset??offset),limit:Number(response?.limit??limit),hasMore:!!response?.hasMore,likeCost:Number(response?.likeCost??0)};
   }
+  async markIncomingLikesSeen(kind,id,decisionIds,{signal}={}) {
+    if(!['property','search'].includes(kind)||typeof id!=='string'||!id.trim()||!Array.isArray(decisionIds)||decisionIds.length>500||decisionIds.some(value=>typeof value!=='string'||!value.trim()))throw new Error('Legfeljebb 500 megjelenített kapcsolatfelvételi kérelmet jelölhetsz megtekintettnek.');
+    const requested=[...new Set(decisionIds)],allowed=new Set(requested);
+    const value=await this.call('/incoming-likes/seen','POST',{kind,id,decisionIds:requested},{signal,cancelAcknowledgement:true});requireCurrentRead(signal);
+    const activity=decisionActivityFromApi(value?.activity,kind,id);
+    return {items:rows(value).filter(item=>typeof item?.id==='string'&&allowed.has(item.id)&&typeof item.seenAt==='string'&&Number.isFinite(Date.parse(item.seenAt))).map(item=>({id:item.id,seenAt:item.seenAt})),...(activity&&Object.hasOwn(activity,'unseenIncomingLikeCount')?{activity:{kind,id,unseenIncomingLikeCount:activity.unseenIncomingLikeCount}}:{})};
+  }
   async notifications(options={}) {
     const {offset,limit}=normalizeIncomingPagination(options);
     const query=new URLSearchParams({offset:String(offset),limit:String(limit)});
@@ -542,6 +554,11 @@ export class ApiModel {
     id=feedbackId(id,'ingatlanazonosító');
     const {offset,limit}=normalizeIncomingPagination(options);
     return propertyInsightsFromApi(await this.call(`/properties/${encodeURIComponent(id)}/insights?${new URLSearchParams({offset:String(offset),limit:String(limit)})}`,'GET',undefined,{signal:options.signal}));
+  }
+  async getSearchInsights(id,{signal}={}) {
+    id=feedbackId(id,'keresésazonosító');requireCurrentRead(signal);
+    const value=await this.call(`/searches/${encodeURIComponent(id)}/insights`,'GET',undefined,{signal});requireCurrentRead(signal);
+    return searchInsightsFromApi(value);
   }
   async getFeedbackScenario({signal}={}) {
     requireCurrentRead(signal);

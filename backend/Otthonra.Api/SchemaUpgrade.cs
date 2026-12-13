@@ -38,6 +38,7 @@ public static class SchemaUpgrade
     public const string RequiredPropertyAttributesVersion = "20261204-required-property-attributes";
     public const string MessageReadStateVersion = "20261212-conversation-message-read-state";
     public const string ProfileActivityVersion = "20261212-profile-activity-and-match-views";
+    public const string ActivityStatisticsVersion = "20261213-profile-activity-statistics";
     public const string DisposableResetPendingVersion = "20261129-location-reseed-pending";
     private static readonly (string Table, string Column, string Definition)[] Additions =
     [
@@ -103,7 +104,8 @@ public static class SchemaUpgrade
         ("SearchRequests", "PublicMaxPrice", "decimal(18,2) NULL"),
         ("Messages", "ReadAt", "datetime(6) NULL"),
         ("Matches", "SellerSeenAt", "datetime(6) NULL"),
-        ("Matches", "BuyerSeenAt", "datetime(6) NULL")
+        ("Matches", "BuyerSeenAt", "datetime(6) NULL"),
+        ("Decisions", "RecipientSeenAt", "datetime(6) NULL")
     ];
 
     public static async Task ApplyAsync(AppDb db, CancellationToken cancellationToken = default, bool discardUnlocatedProperties = false,
@@ -306,6 +308,7 @@ public static class SchemaUpgrade
                 "CREATE INDEX `IX_Matches_PropertyId_SellerSeenAt` ON `Matches` (`PropertyId`, `SellerSeenAt`)", cancellationToken);
             await EnsureIndex(connection, "Matches", "IX_Matches_SearchRequestId_BuyerSeenAt",
                 "CREATE INDEX `IX_Matches_SearchRequestId_BuyerSeenAt` ON `Matches` (`SearchRequestId`, `BuyerSeenAt`)", cancellationToken);
+            await EnsureActivityStatistics(connection, cancellationToken);
             const string refundForeignKey = "FK_CreditEntries_Decisions_RefundedDecisionId";
             var hasRefundForeignKey = Convert.ToInt32(await Scalar(connection,
                 "SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME = 'CreditEntries' AND CONSTRAINT_NAME = @name AND CONSTRAINT_TYPE = 'FOREIGN KEY'",
@@ -332,6 +335,7 @@ public static class SchemaUpgrade
             await Execute(connection, "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`, `AppliedAt`) VALUES (@version, UTC_TIMESTAMP(6))", cancellationToken, ("version", CanonicalLocationKeysVersion));
             await Execute(connection, "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`, `AppliedAt`) VALUES (@version, UTC_TIMESTAMP(6))", cancellationToken, ("version", MessageReadStateVersion));
             await Execute(connection, "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`, `AppliedAt`) VALUES (@version, UTC_TIMESTAMP(6))", cancellationToken, ("version", ProfileActivityVersion));
+            await Execute(connection, "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`, `AppliedAt`) VALUES (@version, UTC_TIMESTAMP(6))", cancellationToken, ("version", ActivityStatisticsVersion));
             if (Convert.ToInt32(await Scalar(connection,
                     "SELECT COUNT(*) FROM `__OtthonraSchemaVersions` WHERE `Version` = @version",
                     cancellationToken, ("version", ContinuousFeedbackVersion))) == 0)
@@ -552,6 +556,28 @@ public static class SchemaUpgrade
                 $"UPDATE `{table}` SET `PublicListingKey` = CONCAT(@kind, '-', LOWER(SHA2(CONCAT('otthonra:landing-source:v1:', @kind, ':', LOWER(REPLACE(`Id`, '-', ''))), 256))) WHERE `PublicListingKey` IS NULL OR `PublicListingKey` = '' LIMIT 500", ("kind", kind));
             if (await command.ExecuteNonQueryAsync(cancellationToken) == 0) return;
         }
+    }
+
+    private static async Task EnsureActivityStatistics(DbConnection connection, CancellationToken cancellationToken)
+    {
+        await Execute(connection, """
+            CREATE TABLE IF NOT EXISTS `SearchImpressions` (
+                `Id` char(36) COLLATE ascii_general_ci NOT NULL,
+                `SearchRequestId` char(36) COLLATE ascii_general_ci NOT NULL,
+                `ViewerUserId` char(36) COLLATE ascii_general_ci NOT NULL,
+                `PropertyId` char(36) COLLATE ascii_general_ci NOT NULL,
+                `CreatedAt` datetime(6) NOT NULL,
+                CONSTRAINT `PK_SearchImpressions` PRIMARY KEY (`Id`),
+                UNIQUE KEY `IX_SearchImpressions_SearchRequestId_ViewerUserId` (`SearchRequestId`,`ViewerUserId`),
+                KEY `IX_SearchImpressions_PropertyId` (`PropertyId`),
+                KEY `IX_SearchImpressions_ViewerUserId` (`ViewerUserId`),
+                CONSTRAINT `FK_SearchImpressions_SearchRequests_SearchRequestId` FOREIGN KEY (`SearchRequestId`) REFERENCES `SearchRequests` (`Id`) ON DELETE RESTRICT,
+                CONSTRAINT `FK_SearchImpressions_Properties_PropertyId` FOREIGN KEY (`PropertyId`) REFERENCES `Properties` (`Id`) ON DELETE RESTRICT,
+                CONSTRAINT `FK_SearchImpressions_Users_ViewerUserId` FOREIGN KEY (`ViewerUserId`) REFERENCES `Users` (`Id`) ON DELETE RESTRICT
+            ) CHARACTER SET=utf8mb4
+            """, cancellationToken);
+        await EnsureIndex(connection, "Decisions", "IX_Decisions_SearchStats",
+            "CREATE INDEX `IX_Decisions_SearchStats` ON `Decisions` (`SearchRequestId`,`ActorKind`,`Liked`,`ActorUserId`,`PropertyId`)", cancellationToken);
     }
 
     private static async Task EnsureSellerFeedbackTables(DbConnection connection, CancellationToken cancellationToken)

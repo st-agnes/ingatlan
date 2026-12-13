@@ -28,6 +28,13 @@ public class SellerFeedbackSchemaTests
             impression.GetForeignKeys().Select(key => key.PrincipalEntityType.ClrType).OrderBy(type => type.Name).ToArray());
         Assert.All(impression.GetForeignKeys(), key => Assert.Equal(DeleteBehavior.Restrict, key.DeleteBehavior));
         Indexed(db.Model.FindEntityType(typeof(Decision))!, "PropertyId", "ActorKind", "Liked", "ActorUserId", "SearchRequestId");
+        var searchImpression = db.Model.FindEntityType(typeof(SearchImpression))!;
+        Unique(searchImpression, "SearchRequestId", "ViewerUserId");
+        Assert.Equal(new[] { "Id" }, searchImpression.FindPrimaryKey()!.Properties.Select(property => property.Name));
+        Assert.Equal(new[] { typeof(Property), typeof(SearchRequest), typeof(User) },
+            searchImpression.GetForeignKeys().Select(key => key.PrincipalEntityType.ClrType).OrderBy(type => type.Name).ToArray());
+        Assert.All(searchImpression.GetForeignKeys(), key => Assert.Equal(DeleteBehavior.Restrict, key.DeleteBehavior));
+        Indexed(db.Model.FindEntityType(typeof(Decision))!, "SearchRequestId", "ActorKind", "Liked", "ActorUserId", "PropertyId");
     }
 
     [Fact]
@@ -77,7 +84,7 @@ public class SellerFeedbackSchemaTests
     {
         using var db = Context();
         var order = TestDataSeed.DeletionOrder(db.Model).ToList();
-        foreach (var type in new[] { typeof(PropertyImpression), typeof(FeedbackPackage), typeof(FeedbackInvitation) })
+        foreach (var type in new[] { typeof(PropertyImpression), typeof(SearchImpression), typeof(FeedbackPackage), typeof(FeedbackInvitation) })
         {
             var entity = db.Model.FindEntityType(type)!;
             Assert.Contains(entity.GetTableName()!, order);
@@ -100,13 +107,48 @@ public class SellerFeedbackSchemaTests
     {
         using var db = Context();
         var sql = db.Database.GenerateCreateScript();
-        foreach (var identifier in new[] { "PropertyImpressions", "FeedbackPackages", "FeedbackInvitations",
+        foreach (var identifier in new[] { "PropertyImpressions", "SearchImpressions", "FeedbackPackages", "FeedbackInvitations",
             "IX_PropertyImpressions_PropertyId_ViewerUserId", "IX_FeedbackPackages_OwnerId_RequestId",
             "IX_FeedbackInvitations_PackageId_BuyerId", "IX_FeedbackInvitations_DecisionId",
             "IX_CreditEntries_FeedbackPackageId", "IX_CreditEntries_RefundedFeedbackPackageId",
-            "IX_UserNotifications_FeedbackPackageId", "IX_Decisions_PropertyStats", "CK_FeedbackPackages_Size", "CK_FeedbackPackages_Counts" })
+            "IX_UserNotifications_FeedbackPackageId", "IX_Decisions_PropertyStats", "IX_Decisions_SearchStats",
+            "IX_SearchImpressions_SearchRequestId_ViewerUserId", "CK_FeedbackPackages_Size", "CK_FeedbackPackages_Counts" })
             Assert.Contains("`" + identifier + "`", sql);
         Assert.Equal("20261110-seller-feedback-and-insights", SchemaUpgrade.SellerFeedbackVersion);
         Assert.Equal("20261111-continuous-seller-feedback", SchemaUpgrade.ContinuousFeedbackVersion);
+        Assert.Equal("20261213-profile-activity-statistics", SchemaUpgrade.ActivityStatisticsVersion);
     }
+
+    [Fact]
+    public void SearchStatisticsAreTargetScopedSqlAggregatesWithoutLoadingViewerOrListingBodies()
+    {
+        using var db = Context();
+        var id = Guid.NewGuid();
+        var queries = new[] {
+            SearchStatistics.Impressions(db, id).GroupBy(_ => 1).Select(group => group.Count()).ToQueryString(),
+            SearchStatistics.InterestedPeople(db, id).GroupBy(_ => 1).Select(group => group.Count()).ToQueryString(),
+            SearchStatistics.SentInterests(db, id).GroupBy(_ => 1).Select(group => group.Count()).ToQueryString(),
+            SearchStatistics.MatchedViews(db, id).GroupBy(_ => 1).Select(group => group.Count()).ToQueryString()
+        };
+        foreach (var sql in queries)
+        {
+            Assert.Contains(id.ToString("D"), sql); Assert.Contains("`SearchRequestId`", sql);
+            // Pomelo may fold the distinct person projection into
+            // COUNT(DISTINCT ...) instead of wrapping it in COUNT(*).
+            Assert.Matches(@"\bCOUNT\s*\(", sql);
+            foreach (var field in new[] { "Description", "ImagesJson", "Position", "Email", "Phone", "Street", "MaxPrice" })
+                Assert.DoesNotContain("`" + field + "`", sql);
+        }
+        Assert.Contains("DISTINCT", queries[1]);
+        Assert.Contains("`ViewerUserId`", queries[3]); Assert.Contains("`Matches`", queries[3]);
+        Assert.Contains("`OwnerId`", queries[3]);
+    }
+
+    [Theory]
+    [InlineData(0, 0, 0)]
+    [InlineData(3, 1, 33.3)]
+    [InlineData(8, 1, 12.5)]
+    [InlineData(3, 3, 100)]
+    public void SearchMatchRateUsesActualUniqueViewersAndRoundsToOneDecimal(int viewers, int matches, double expected) =>
+        Assert.Equal((decimal)expected, SearchStatistics.MatchRate(viewers, matches));
 }

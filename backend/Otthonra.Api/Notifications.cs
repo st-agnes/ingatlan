@@ -170,7 +170,8 @@ public static class RefundEndpoints
         var item = new IncomingLikeItem(Dto.Property(property, ownerAccountType: seller.AccountType, ownerGivenName: seller.FirstName),
             Dto.Search(search, buyer.AccountType, own: row.EntityKind == "search", ownerGivenName: buyer.FirstName), property.Id, search.Id, compatible ? evaluation.Score : 0,
             compatible ? evaluation.Reasons : [], true, incoming.CreatedAt, own is null ? null : own.Liked ? "liked" : "passed", connection?.Id,
-            compatible, evaluation.IsExact, MatchingRanking.ValueForMoney(property), prepared.Specificity, compatible ? evaluation.MatchDetails : []);
+            compatible, evaluation.IsExact, MatchingRanking.ValueForMoney(property), prepared.Specificity, compatible ? evaluation.MatchDetails : [],
+            incoming.Id, incoming.RecipientSeenAt);
         return Result(true, true, item);
     }
 }

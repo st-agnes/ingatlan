@@ -288,8 +288,10 @@ test('own listing details replace creation and profile options with their notice
   const markup=publicListingMarkup(detail,{signedIn:true,context,connection:{connected:true}});
   assert.match(markup,/class="public-listing-own-notice"/);assert.match(markup,/class="public-listing-own-message" role="status"/);assert.ok(markup.includes('>Ez a saját '+(kind==='property'?'ingatlanod':'keresésed')+'.</span>'));
   assert.doesNotMatch(markup,/class="public-listing-context|class="public-listing-invitation|data-action="(?:onboarding-start|onboarding-copy-search|public-listing-profiles|public-listing-new-profile|public-listing-decision)"/);
-  for(const action of ['messages','edit'])assert.ok(markup.includes('data-action="public-listing-own-'+action+'" data-kind="'+kind+'" data-id="owned-'+kind+'"'));
-  assert.equal(markup.includes('data-action="public-listing-own-stats"'),kind==='property');assert.match(markup,/3 olvasatlan üzenet/);
+  for(const action of ['messages','stats','edit'])assert.ok(markup.includes('data-action="public-listing-own-'+action+'" data-kind="'+kind+'" data-id="owned-'+kind+'"'));
+  assert.equal(markup.includes('Statisztikák és visszajelzések'),kind==='property');assert.match(markup,/3 olvasatlan üzenet/);assert.match(markup,/connection-unread-badge profile-activity-badge is-inactive is-new"[^>]*>3 új<\/span>/);
+  const activeOwn=publicListingMarkup(detail,{signedIn:true,context:{...context,active:{kind,id:'owned-'+kind}}});assert.match(activeOwn,/connection-unread-badge profile-activity-badge is-active is-new"[^>]*>3 új<\/span>/);
+  const ownWithoutComparison=publicListingMarkup(detail,{signedIn:true,context:{...context,active:null,ownProfileActive:false}});assert.match(ownWithoutComparison,/connection-unread-badge profile-activity-badge is-inactive is-new"[^>]*>3 új<\/span>/,'An owned detail with no comparison still uses the verified workspace active identity');
   assert.match(markup,/<h1>/);assert.match(markup,/public-listing-specification/);
  }
  const pending=publicListingMarkup(property,{signedIn:true,context:null});

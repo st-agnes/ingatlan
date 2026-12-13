@@ -186,6 +186,7 @@ public sealed class Decision
     public Guid ActorUserId { get; set; }
     public bool Liked { get; set; }
     public int Charged { get; set; }
+    public DateTime? RecipientSeenAt { get; set; }
     public DateTime? RefundedAt { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
@@ -197,6 +198,14 @@ public sealed class Match
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime? SellerSeenAt { get; set; }
     public DateTime? BuyerSeenAt { get; set; }
+}
+public sealed class SearchImpression
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid SearchRequestId { get; set; }
+    public Guid ViewerUserId { get; set; }
+    public Guid PropertyId { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 public sealed class Message
 {
@@ -273,6 +282,7 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
     public DbSet<CreditEntry> CreditEntries => Set<CreditEntry>();
     public DbSet<UserNotification> UserNotifications => Set<UserNotification>();
     public DbSet<PropertyImpression> PropertyImpressions => Set<PropertyImpression>();
+    public DbSet<SearchImpression> SearchImpressions => Set<SearchImpression>();
     public DbSet<FeedbackPackage> FeedbackPackages => Set<FeedbackPackage>();
     public DbSet<FeedbackInvitation> FeedbackInvitations => Set<FeedbackInvitation>();
     private void PreparePublicListingKeys()
@@ -332,6 +342,13 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
         b.Entity<Message>().ToTable("Messages");
         b.Entity<CreditEntry>().ToTable("CreditEntries");
         b.Entity<UserNotification>().ToTable("UserNotifications");
+        b.Entity<SearchImpression>().ToTable("SearchImpressions");
+        b.Entity<SearchImpression>().HasIndex(row => new { row.SearchRequestId, row.ViewerUserId }).IsUnique();
+        b.Entity<SearchImpression>().HasIndex(row => row.PropertyId);
+        b.Entity<SearchImpression>().HasIndex(row => row.ViewerUserId);
+        b.Entity<SearchImpression>().HasOne<SearchRequest>().WithMany().HasForeignKey(row => row.SearchRequestId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<SearchImpression>().HasOne<Property>().WithMany().HasForeignKey(row => row.PropertyId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<SearchImpression>().HasOne<User>().WithMany().HasForeignKey(row => row.ViewerUserId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<User>().HasIndex(x => x.Email).IsUnique();
         foreach (var name in new[] { nameof(SearchRequest.ExcludeTopFloor), nameof(SearchRequest.ExcludeGroundFloorAndBelow),
             nameof(SearchRequest.AirConditioning), nameof(SearchRequest.PrivateGarden) })
@@ -354,6 +371,7 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
         b.Entity<Property>().HasIndex(x => new { x.Archived, x.Type, x.City });
         b.Entity<Property>().HasIndex(x => new { x.Archived, x.Type, x.StreetId });
         b.Entity<Decision>().HasIndex(x => new { x.SearchRequestId, x.ActorKind, x.PropertyId });
+        b.Entity<Decision>().HasIndex(x => new { x.SearchRequestId, x.ActorKind, x.Liked, x.ActorUserId, x.PropertyId }).HasDatabaseName("IX_Decisions_SearchStats");
         b.Entity<SearchRequest>().HasIndex(x => new { x.OwnerId, x.Archived });
         b.Entity<SearchRequest>().HasIndex(x => new { x.OwnerId, x.CreationRequestId }).IsUnique();
         b.Entity<SearchRequest>().HasIndex(x => new { x.Archived, x.Type, x.City });
@@ -502,12 +520,15 @@ public record ActiveInput(string Kind, Guid Id);
 public record DecisionInput(Guid PropertyId, Guid SearchRequestId, bool Liked, bool AllowApproximate = false, string? ListingKey = null);
 public sealed record DecisionActivityReceipt(string Kind, Guid Id,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PendingIncomingLikeCount = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? UnseenMatchCount = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? UnseenMatchCount = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? UnseenIncomingLikeCount = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? TotalMatchCount = null);
 public sealed record NotificationSummaryReceipt(int UnreadCount, int NewCount, DateTime? VisitedAt);
 public record ReportInput(string EntityKind, Guid EntityId, string? Reason = null);
 public record ReportListingInput(string? Reason = null);
 public record MessageInput(string Text);
 public record MatchSeenInput(Guid[]? MatchIds);
+public record IncomingSeenInput(string Kind, Guid Id, Guid[]? DecisionIds);
 public record MessageReadInput(Guid[]? MessageIds);
 public record TopupInput(int Amount);
 // New optional fields omit their defaults only when serializing inputs, preserving

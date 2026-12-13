@@ -77,7 +77,7 @@ test('entry criteria inspection is read-only and existing-profile selection acti
  const h=harness({getListingEntry:async()=>({kind:'search',active:null,alternatives:[row],total:1,connection:null})});h.ctx.location.hash='#landing';h.ctx.history.state=null;
  h.ctx.model.getState=async()=>({user:{id:'viewer'},active:{kind:'search',id:'active-search'},properties:[],searches:[target]});h.ctx.activateProfile=async(kind,id)=>{h.calls.activations.push({kind,id});};
  await h.api.openListingEntry('search',key,{source:detail});const gate=h.api.entry;h.api.entryScore('search',target.id);
- assert.equal(gate.comparison,row);assert.match(h.calls.modals.at(-1).innerHTML,/2 szoba/);assert.equal(h.calls.activations.length,0);assert.equal(h.calls.decisions.length,0);
+ assert.equal(gate.comparison,row);assert.match(h.calls.modals.at(-1).innerHTML,/2 szoba/);assert.match(h.calls.modals.at(-1).innerHTML,/89% egyezés a keresési feltételeiddel/);assert.doesNotMatch(h.calls.modals.at(-1).innerHTML,/Jobban illő keresésem|<a\b/);assert.equal(h.calls.activations.length,0);assert.equal(h.calls.decisions.length,0);
  await h.api.selectEntryProfile('search','unlisted-profile');assert.equal(h.calls.activations.length,0,'A raw unpainted ID is never an authorized selection');
  await h.api.selectEntryProfile('search',target.id);assert.deepEqual(h.calls.activations,[{kind:'search',id:target.id}]);assert.equal(h.ctx.routeLocation.hash,route);assert.equal(h.ctx.state.active.id,target.id);assert.equal(h.api.entry,null);assert.equal(h.calls.decisions.length,0);assert.equal(h.calls.onboarding?.length||0,0);assert.equal(h.calls.retiredConversations,1);
 });

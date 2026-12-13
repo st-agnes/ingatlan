@@ -30,7 +30,9 @@ public class ProfileActivityTests
         var pending = ProfileActivity.PendingIncomingLikes(db, ownerId).ToQueryString();
         var unread = ProfileActivity.UnreadMessages(db, ownerId).ToQueryString();
         var unseen = ProfileActivity.UnseenMatches(db, ownerId).ToQueryString();
-        foreach (var sql in new[] { pending, unread, unseen })
+        var incomingCounts = ProfileActivity.IncomingCounts(db, ownerId).ToQueryString();
+        var matchCounts = ProfileActivity.MatchCounts(db, ownerId).ToQueryString();
+        foreach (var sql in new[] { pending, unread, unseen, incomingCounts, matchCounts })
         {
             Assert.Contains("COUNT(*)", sql); Assert.Contains("GROUP BY", sql);
             Assert.Contains("UNION ALL", sql); Assert.Contains(ownerId.ToString(), sql);
@@ -44,6 +46,11 @@ public class ProfileActivityTests
         Assert.Contains("`ReadAt` IS NULL", unread); Assert.Contains("`SenderId` <>", unread);
         Assert.Contains("`SellerSeenAt` IS NULL", unseen); Assert.Contains("`BuyerSeenAt` IS NULL", unseen);
         Assert.DoesNotContain("`UserNotifications`", unread); Assert.DoesNotContain("`UserNotifications`", unseen);
+        Assert.Contains("`RecipientSeenAt` IS NULL", incomingCounts);
+        Assert.DoesNotContain("`UserNotifications`", incomingCounts);
+        Assert.Contains("`Messages`", matchCounts); Assert.Contains("EXISTS", matchCounts);
+        Assert.Contains("`SellerSeenAt` IS NULL", matchCounts); Assert.Contains("`BuyerSeenAt` IS NULL", matchCounts);
+        Assert.DoesNotContain("`ReadAt`", matchCounts); // A conversation includes already-read and own sent messages.
     }
 
     [Fact]
@@ -55,10 +62,13 @@ public class ProfileActivityTests
         var summary = ProfileActivity.Compose(profiles,
             [new() { Kind = "property", Id = sharedId, Count = 2 }, new() { Kind = "search", Id = foreignId, Count = 99 }],
             [new() { Kind = "search", Id = sharedId, Count = 3 }],
-            [new() { Kind = "search", Id = sharedId, Count = 1 }]);
+            [new() { Kind = "search", Id = sharedId, Count = 1 }],
+            [new() { Kind = "property", Id = sharedId, Count = 1 }],
+            [new() { Kind = "search", Id = sharedId, Count = 5 }],
+            [new() { Kind = "search", Id = sharedId, Count = 2 }]);
         Assert.Equal(3, summary.Length);
-        Assert.Contains(new ProfileActivityItem("property", sharedId, 2, 0, 0), summary);
-        Assert.Contains(new ProfileActivityItem("search", sharedId, 0, 3, 1), summary);
+        Assert.Contains(new ProfileActivityItem("property", sharedId, 2, 0, 0, 1, 0, 0), summary);
+        Assert.Contains(new ProfileActivityItem("search", sharedId, 0, 3, 1, 0, 5, 2), summary);
         Assert.Contains(new ProfileActivityItem("search", quietId, 0, 0, 0), summary);
         Assert.DoesNotContain(summary, profile => profile.Id == foreignId);
         Assert.Empty(ProfileActivity.Compose([], [], [], []));
@@ -72,7 +82,7 @@ public class ProfileActivityTests
             [new("search", ownId, 2, 3, 1)]);
         var json = JsonSerializer.SerializeToElement(profile, new JsonSerializerOptions(JsonSerializerDefaults.Web));
         var activity = Assert.Single(json.GetProperty("profileActivity").EnumerateArray());
-        Assert.Equal(new[] { "id", "kind", "pendingIncomingLikeCount", "unreadMessageCount", "unseenMatchCount" },
+        Assert.Equal(new[] { "conversationCount", "id", "kind", "pendingIncomingLikeCount", "totalMatchCount", "unreadMessageCount", "unseenIncomingLikeCount", "unseenMatchCount" },
             activity.EnumerateObject().Select(field => field.Name).Order(StringComparer.Ordinal));
         Assert.Equal(ownId, activity.GetProperty("id").GetGuid());
         Assert.DoesNotContain("PRIVATE", json.GetRawText());

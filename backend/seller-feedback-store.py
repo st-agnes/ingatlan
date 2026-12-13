@@ -175,6 +175,7 @@ def snapshot():
         'notifications': rows('UserNotifications', "Id,UserId,FeedbackPackageId,DecisionId,Kind,Amount,Text,DATE_FORMAT(CreatedAt,'%Y-%m-%dT%H:%i:%s.%fZ'),COALESCE(DATE_FORMAT(ReadAt,'%Y-%m-%dT%H:%i:%s.%fZ'),'NULL')", f'FeedbackPackageId IN ({package_ids})'),
         'balances': rows('Users', 'Id,Credits', f'Id IN ({owner_ids})'),
         'impressions': rows('PropertyImpressions', "Id,PropertyId,ViewerUserId,SearchRequestId,DATE_FORMAT(CreatedAt,'%Y-%m-%dT%H:%i:%s.%fZ')", f"PropertyId='{properties['main']}'"),
+        'search_impressions': rows('SearchImpressions', "Id,SearchRequestId,ViewerUserId,PropertyId,DATE_FORMAT(CreatedAt,'%Y-%m-%dT%H:%i:%s.%fZ')", f"SearchRequestId='{uid(fixture['statsSearch']['id'])}'"),
     }
 
 
@@ -182,7 +183,7 @@ if mode == 'prime':
     assert query(f"SELECT FeedbackPassCounter FROM Users WHERE Id='{users['buyer']}'").isdigit()
     query(f"UPDATE Users SET FeedbackPassCounter=19 WHERE Id='{users['buyer']}'")
     # Required account/index relationships exist before exercising the service.
-    for table, index in [('PropertyImpressions', 'IX_PropertyImpressions_PropertyId_ViewerUserId'), ('FeedbackInvitations', 'IX_FeedbackInvitations_PackageId_BuyerId')]:
+    for table, index in [('PropertyImpressions', 'IX_PropertyImpressions_PropertyId_ViewerUserId'), ('SearchImpressions', 'IX_SearchImpressions_SearchRequestId_ViewerUserId'), ('FeedbackInvitations', 'IX_FeedbackInvitations_PackageId_BuyerId')]:
         result = query(f"SELECT NON_UNIQUE FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='{table}' AND INDEX_NAME='{index}' LIMIT 1")
         assert result == '0', f'{table} requires its durable uniqueness index.'
     print('Feedback CI boundary prepared: next new pass reaches the cadence threshold; unique people/impression and person/campaign indexes verified.')
@@ -256,6 +257,13 @@ else:
         users['other']: uid(fixture['otherSearch']['id']),
         users['matchedPeer']: uid(fixture['matchedSearch']['id']),
     }, 'Repeat views through another search must not replace the original person/impression relationship.'
+    search_impressions = [row.split('\t') for row in state['search_impressions'].splitlines()]
+    assert len(search_impressions) == 3
+    assert {uid(row[2]): uid(row[3]) for row in search_impressions} == {
+        users['seller']: uid(fixture['statsProperties'][0]['id']),
+        users['other']: uid(fixture['statsProperties'][2]['id']),
+        users['matchedPeer']: uid(fixture['statsProperties'][3]['id']),
+    }, 'Repeat search views through another property retain the original unique-person relationship.'
     # Every campaign counts only accepted categorical answers from distinct people.
     counts = query(f"""SELECT p.Id,p.ReceivedCount,COUNT(i.Id),COUNT(DISTINCT i.BuyerId)
 FROM FeedbackPackages p LEFT JOIN FeedbackInvitations i ON i.PackageId=p.Id AND i.AnsweredAt IS NOT NULL AND i.Reason<>'decline'
@@ -265,6 +273,7 @@ WHERE p.Id IN ({package_ids}) GROUP BY p.Id,p.ReceivedCount""")
         assert int(recorded) == int(received) == int(people)
     assert query('SELECT COUNT(*) FROM FeedbackPackages WHERE ReceivedCount>Size OR ReceivedCount<0 OR RefundedCredits>Size OR RefundedCredits<0') == '0'
     assert query('SELECT COUNT(*) FROM PropertyImpressions GROUP BY PropertyId,ViewerUserId HAVING COUNT(*)>1') == ''
+    assert query('SELECT COUNT(*) FROM SearchImpressions GROUP BY SearchRequestId,ViewerUserId HAVING COUNT(*)>1') == ''
     if mode == 'record':
         fixture['databaseSnapshot'] = state
         persist(fixture_path, fixture)
