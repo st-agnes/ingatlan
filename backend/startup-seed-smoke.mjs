@@ -63,6 +63,7 @@ async function seededLanding(){
  const {regions}=JSON.parse(await readFile(new URL('./Otthonra.Api/Data/regions.json',import.meta.url),'utf8'));
  const {areas}=JSON.parse(await readFile(new URL('../dist/data/agglomerations.json',import.meta.url),'utf8'));
  const cityRegions=new Map(regions.flatMap(region=>region.settlements.map(city=>[city,region.id])));
+ const propertyCounts=new Map();for(const fixture of DEMO_FIXTURES.filter(item=>item.kind==='property'&&!item.input.archived)){const id=cityRegions.get(fixture.input.city);propertyCounts.set(id,(propertyCounts.get(id)||0)+1);}
  const labelRegions=new Map([...cityRegions].map(([city,id])=>[city,new Set([id])]));
  for(const roman of ['I','II','III','IV','V','VI','VII','VIII','IX','X','XI','XII','XIII','XIV','XV','XVI','XVII','XVIII','XIX','XX','XXI','XXII','XXIII'])labelRegions.set(`Budapest ${roman}. kerület`,new Set(['HU110']));
  for(const area of areas)labelRegions.set(`${area.city} és környéke (${area.settlements.length} település)`,new Set(area.settlements.map(city=>cityRegions.get(city))));
@@ -88,7 +89,7 @@ async function seededLanding(){
   assert.deepEqual(Object.keys(page).sort(),['properties','region','regions','scope','searches']);
   assert.deepEqual(page.regions,expectedRegions);assert.deepEqual(page.region,{id:region.id,label:region.label});assert.equal(page.scope,'region');
   assert.equal(page.searches.length,16,`${region.id}: the shipped catalog needs sixteen search previews`);
-  assert.equal(page.properties.length,8,`${region.id}: the shipped catalog needs eight property previews`);
+  assert.equal(page.properties.length,Math.min(16,propertyCounts.get(region.id)||0),`${region.id}: show up to sixteen property previews from the shipped county catalog`);
   for(const [kind,items,keys] of [['search',page.searches,searchKeys],['property',page.properties,propertyKeys]]){
    const types=new Set(items.map(row=>row.type));assert.ok(types.has('Ház')&&types.has('Lakás'),`${region.id}: ${kind} previews must include houses and apartments`);assert.ok([...types].every(type=>['Ház','Lakás','Nyaraló'].includes(type)));
    for(const [index,row] of items.entries()){
