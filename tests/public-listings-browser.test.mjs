@@ -223,6 +223,21 @@ async function verifySignedIn(browser,viewport){
  const context=await browser.newContext({viewport:{width:viewport.width,height:viewport.height},hasTouch:viewport.touch,reducedMotion:'reduce'});
  await mockMapTiles(context);await mockPublicDocuments(context);
  await context.addInitScript(origin=>localStorage.setItem('otthonra.api',JSON.stringify({baseUrl:origin,token:'public-listing-browser-session'})),origin);
+ await context.addInitScript(()=>{
+  const nativeFetch=globalThis.fetch.bind(globalThis);
+  globalThis.fetch=(input,options={})=>{
+   const url=new URL(typeof input==='string'||input instanceof URL?String(input):input.url,location.href),method=String(options.method||input?.method||'GET').toUpperCase();
+   if(url.pathname!=='/api/matches/seen'||method!=='POST')return nativeFetch(input,options);
+   let painted=false;
+   try{
+    const ids=JSON.parse(options.body).matchIds,root=document.querySelector('.modal')||document;
+    const visible=new Set([...root.querySelectorAll('[data-seen-match-id]')].filter(element=>element.offsetParent!==null&&element.getClientRects().length>0).map(element=>element.dataset.seenMatchId));
+    painted=Array.isArray(ids)&&ids.length>0&&ids.every(id=>typeof id==='string'&&visible.has(id));
+   }catch{}
+   const headers=new Headers(options.headers||input?.headers);headers.set('x-fixture-painted-match-receipt',painted?'yes':'no');
+   return nativeFetch(input,{...options,headers});
+  };
+ });
  await context.route('https://get.geojs.io/**',route=>route.fulfill({contentType:'application/json',body:'{"country_code":"XX"}'}));
  await context.route('https://fonts.googleapis.com/**',route=>route.abort());await context.route('https://fonts.gstatic.com/**',route=>route.abort());
  await context.route('https://images.example.test/**',route=>route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aGRAAAAAASUVORK5CYII=','base64')}));
@@ -301,7 +316,8 @@ async function verifySignedIn(browser,viewport){
   }
   if(path==='/matches/seen'&&method==='POST'){
    const body=request.postDataJSON();assert.deepEqual(Object.keys(body),['matchIds']);assert.ok(Array.isArray(body.matchIds)&&body.matchIds.length>0&&body.matchIds.length<=500);assert.equal(new Set(body.matchIds).size,body.matchIds.length);
-   const authorized=new Set([...authorizedMatchIds,...connectedMatches().map(match=>match.id)]);for(const id of body.matchIds){assert.ok(authorized.has(id),`A view receipt identifies an authorized account match: ${id}`);assert.ok(await page.locator(`[data-seen-match-id="${id}"]`).count()>0,'Only a painted match can be acknowledged');if(!server.seenMatches.has(id))server.seenMatches.set(id,'2026-12-12T10:00:00Z');}
+   assert.equal(request.headers()['x-fixture-painted-match-receipt'],'yes','Only matches visibly painted at request dispatch can be acknowledged');
+   const authorized=new Set([...authorizedMatchIds,...connectedMatches().map(match=>match.id)]);for(const id of body.matchIds){assert.ok(authorized.has(id),`A view receipt identifies an authorized account match: ${id}`);if(!server.seenMatches.has(id))server.seenMatches.set(id,'2026-12-12T10:00:00Z');}
    server.matchViews.push(body);return json({items:body.matchIds.map(id=>({id,seenAt:server.seenMatches.get(id)}))});
   }
   const messageRead=path.match(/^\/matches\/([^/]+)\/messages\/read$/);if(messageRead&&method==='POST'){const match=connectedMatches().find(item=>item.id===messageRead[1]);assert.ok(match,'A receipt identifies an authorized existing match');const body=request.postDataJSON();assert.deepEqual(body,{messageIds:match.messages.filter(message=>message.senderId!==ids.user&&!message.readAt).map(message=>message.id)},'Only the displayed received snapshot is acknowledged');assert.ok(body.messageIds.length>0);const painted=await page.locator('#chat-messages').innerText();assert.ok(match.messages.filter(message=>body.messageIds.includes(message.id)).every(message=>painted.includes(message.text)),'Read receipts follow rendered conversation text');for(const id of body.messageIds)server.readMessages.add(id);server.messageReads.push({matchId:match.id,...body});return json({matchId:match.id,unread:0});}
