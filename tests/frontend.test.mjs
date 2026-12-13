@@ -13,6 +13,7 @@ import * as onboardingHelpers from '../dist/onboarding.js';
 import * as contactPolicy from '../dist/contact-policy.js';
 import * as energyRatingHelpers from '../dist/energy-rating.js';
 import * as publicListingHelpers from '../dist/public-listings.js';
+import * as listingEntryHelpers from '../dist/listing-entry.js';
 import * as campaignHelpers from '../dist/campaign-pages.js';
 import * as interestHelpers from '../dist/interest.js';
 import * as matchingPresentationHelpers from '../dist/matching-presentation.js';
@@ -189,6 +190,8 @@ async function setup(options={}){
  let selected=options.hosted?(options.authenticated?apiModel:null):demoModel;
  const animationFrames=new Map();let animationFrameSerial=0;
  const timers=[],connected=[],disconnected=[],landingCalls=[],landingSignals=[],windowEvents={},windowListeners=new Map(),regionStorage=options.regionStorage instanceof Map?options.regionStorage:new Map(Object.entries(options.regionStorage||{})),maps=[];
+ const tabStorage=options.sessionStorage instanceof Map?options.sessionStorage:new Map(Object.entries(options.sessionStorage||{}));
+ const entrySessionStorage={getItem:key=>tabStorage.get(key)||null,setItem:(key,value)=>tabStorage.set(key,value),removeItem:key=>tabStorage.delete(key)};
  let currentHash=options.hash??(options.pathname&&options.pathname!=='/'?'':options.hosted&&!options.authenticated?'#login':'');
  let currentPath=options.pathname||'/',currentSearch=options.search||'';
  const historyEntries=[{hash:currentHash,pathname:currentPath,search:currentSearch,state:null}];let historyIndex=0;
@@ -204,6 +207,7 @@ async function setup(options={}){
   OTTHONRA_CONFIG:options.hosted?{mode:'api',environment:options.environment||'test'}:{mode:'demo',environment:'local'},
   canonicalRegions,searchLocations,getLocation,resolveLegacyLocations,MAX_SEARCH_LOCATIONS,toggleMapLocation,...propertyAttributes,...attributeCardArt,...accountHelpers,...feedbackHelpers,...contactPolicy,...energyRatingHelpers,...publicListingHelpers,...campaignHelpers,...interestHelpers,...matchingPresentationHelpers,...userNameHelpers,...phoneNumberHelpers,...Object.fromEntries(Object.entries(onboardingHelpers).filter(([name])=>!['loadDraft','saveDraft','clearDraft'].includes(name))),
   loadDraft:()=>onboardingHelpers.loadDraft(ctx.localStorage),saveDraft:draft=>onboardingHelpers.saveDraft(draft,ctx.localStorage),clearDraft:id=>onboardingHelpers.clearDraft(id,ctx.localStorage),
+  ...listingEntryHelpers,loadListingEntryIntent:()=>listingEntryHelpers.loadListingEntryIntent(entrySessionStorage),saveListingEntryIntent:intent=>listingEntryHelpers.saveListingEntryIntent(intent,entrySessionStorage),clearListingEntryIntent:id=>listingEntryHelpers.clearListingEntryIntent(id,entrySessionStorage),pauseEntryDraftAuth:paused=>listingEntryHelpers.pauseEntryDraftAuth(paused,entrySessionStorage),entryDraftAuthPaused:()=>listingEntryHelpers.entryDraftAuthPaused(entrySessionStorage),sessionStorage:entrySessionStorage,
   findPublicLocations:async(query,limit,options)=>searchLocations(query,limit,options),findPublicStreets:async()=>[],API_CONFIG_KEY:'otthonra.api',
   hostedMode:()=>!!options.hosted,deploymentEnvironment:()=>options.hosted?(options.environment||'test'):'local',
   getModel:()=>selected,
@@ -211,6 +215,7 @@ async function setup(options={}){
   fetchPublicListing:options.fetchPublicListing||(async(kind,key)=>{try{return demoPublicListing(kind,key);}catch{const error=new Error('A hirdetés nem található.');error.status=404;throw error;}}),
   getListingContext:options.getListingContext||(async(kind,key,input)=>selected?.getListingContext?.(kind,key,input)??null),
   getListingProfiles:options.getListingProfiles||(async(kind,key,input)=>selected?.getListingProfiles?.(kind,key,input)??{kind:kind==='property'?'search':'property',items:[],total:0,offset:0,limit:50,hasMore:false}),
+  getListingEntry:options.getListingEntry||(async(kind,key,input)=>selected?.getListingEntry?.(kind,key,input)??{kind:kind==='property'?'search':'property',active:null,alternatives:[],total:0,connection:null,unavailableReason:null}),
   getListingMap:options.getListingMap||(async()=>null),
   fetchLanding:async(input={})=>{const {signal,...parameters}=input;landingCalls.push(parameters);landingSignals.push(signal);if(options.fetchLanding)return options.fetchLanding(input);return landingFixture(input.region);},
   detectLandingRegion:options.detectLandingRegion||(async()=>null),
@@ -517,25 +522,37 @@ test('buyer like opens mutual-match dialog; seller activation and recommendation
 test('passing removes a candidate persistently and confirms the completed transition',async()=>{const t=await setup(),id=t.model.feed()[0].id;await t.click({action:'pass'});assert.equal(t.model.feed().some(x=>x.id===id),false);assert.equal(t.model.getState().credits,24);assert.equal(t.document.getElementById('toast').textContent,'Ezt a párosítást többet nem ajánljuk.');});
 test('every navigation page renders, settings inputs have unique IDs',async()=>{const t=await setup();for(const page of ['matches','messages','properties','searches','credits','settings']){await t.click({page});assert.doesNotMatch(t.document.getElementById('app').innerHTML,/Nem érhető el a munkatér/);}const html=t.document.getElementById('app').innerHTML;const ids=[...html.matchAll(/(?:^|\s)id="([^"]+)"/g)].map(m=>m[1]);assert.equal(new Set(ids).size,ids.length,'all IDs within settings must be unique');assert.match(html,/for="api-email"/);});
 test('new search form creates a saved entity and profile form persists changes',async()=>{const t=await setup();await t.click({page:'searches'});await t.click({action:'new',kind:'search'});let form=t.document.getElementById('entity-form');chooseLocation(t,'district:Budapest:11');form.values={title:'Kertvárosi terveink',type:'Lakás',minPrice:'30',maxPrice:'65',minArea:'40',maxArea:'75',minRooms:'2',maxRooms:'4',description:'Zöld környezetben keresünk.',moveIn:'Rugalmas'};submitEntity(t,form.values);await settle();assert.equal(t.model.getState().searches.some(x=>x.title==='Kertvárosi terveink'),true);await t.click({page:'settings'});form=t.document.getElementById('profile-form');form.values={firstName:'Anna',lastName:'Teszt',email:'anna@test.hu',phone:'+36 30 123 4567'};form.handlers.submit({preventDefault(){},currentTarget:form});await settle();assert.equal(t.model.getState().user.name,'Teszt Anna');});
-test('message profile cards identify both profile kinds and reuse active text and unread badges in the popup',async()=>{
+test('message profiles show only the active and unread cards while the full picker preserves every live profile',async()=>{
  const baseline=createModel({getItem:()=>null,setItem(){}}).getState(),active=baseline.active,other=baseline.profileActivity.find(row=>row.kind!==active.kind);
  baseline.searches.find(row=>row.id===active.id).title='Saját <keresés> & hosszú profilcím';
  for(const row of baseline.profileActivity)row.unreadMessageCount=row.id===active.id?3:row.id===other.id?8:0;
- const t=await setup({hosted:true,authenticated:true,hash:'#messages',apiOverrides:{getState:()=>structuredClone(baseline),matches:()=>[]}});
+ const chats=createModel({getItem:()=>null,setItem(){}}).matches({activeOnly:true});
+ const t=await setup({hosted:true,authenticated:true,hash:'#messages',apiOverrides:{getState:()=>structuredClone(baseline),matches:()=>chats}});
  const readCards=html=>[...html.matchAll(/<button\b[^>]*class="message-profile-card [^"]*"[^>]*>[\s\S]*?<\/button>/g)].map(match=>match[0]);
- const cards=readCards(t.document.getElementById('app').innerHTML);assert.equal(cards.length,baseline.searches.length+baseline.properties.length);
+ const cards=readCards(t.document.getElementById('app').innerHTML);assert.equal(cards.length,2,'Read inactive profiles belong in the picker rather than the top row');
  assert.match(cards[0],new RegExp(`data-id="${active.id}"`));assert.match(cards[0],/aria-pressed="true"/);assert.match(cards[0],/class="message-profile-state">Aktív profil<\/span>/);assert.match(cards[0],/Saját &lt;keresés&gt; &amp; hosszú profilcím/);
  assert.match(cards[0],/class="profile-activity-badge is-active"[^>]*>3<\/span>/);assert.match(cards[1],new RegExp(`data-id="${other.id}"`));assert.match(cards[1],/class="profile-activity-badge is-inactive"[^>]*>8<\/span>/);
- for(const card of cards){const property=card.includes('data-kind="property"');assert.ok(card.includes(`class="message-profile-icon" role="img" aria-label="${property?'Ingatlan':'Keresés'}"`));assert.match(card,/class="message-profile-title"/);if(!card.includes('aria-pressed="true"'))assert.match(card,/class="message-profile-state"><\/span>/);}
- await t.click({action:'message-profiles'});assert.deepEqual(readCards(t.document.getElementById('modal-root').innerHTML),cards,'The full picker uses the same square-card content and activity states');
+ for(const card of cards){const property=card.includes('data-kind="property"');assert.ok(card.includes(`class="message-profile-icon" role="img" aria-label="${property?'Ingatlan':'Keresés'}"`));assert.match(card,/class="message-profile-title"/);if(!card.includes('aria-pressed="true"'))assert.doesNotMatch(card,/message-profile-state/,'Inactive cards use the footer space for their title');}
+ await t.click({action:'message-profiles'});const popupCards=readCards(t.document.getElementById('modal-root').innerHTML);assert.equal(popupCards.length,baseline.searches.length+baseline.properties.length);assert.deepEqual(popupCards.slice(0,2),cards,'The full picker reuses the active and unread cards before the remaining read profiles');
+ await t.click({action:'close'});await t.click({action:'open-chat',id:'m1'});assert.ok(t.document.getElementById('chat-form'));assert.equal(t.document.getElementById('message-profile-strip'),null,'An opened chat uses the shared header rather than repeating the profile row');
+});
+
+test('the message profile row is omitted for zero or one live profile even if archived profiles have unread activity',async()=>{
+ const baseline=createModel({getItem:()=>null,setItem(){}}).getState();
+ for(const count of [0,1]){
+  const snapshot=structuredClone(baseline);snapshot.searches=snapshot.searches.map(item=>({...item,archived:count===0||item.id!==snapshot.active.id}));snapshot.properties=snapshot.properties.map(item=>({...item,archived:true}));if(!count)snapshot.active=null;
+  for(const row of snapshot.profileActivity)row.unreadMessageCount=6;
+  const t=await setup({hosted:true,authenticated:true,hash:'#messages',apiOverrides:{getState:()=>snapshot,matches:()=>[]}});
+  assert.equal(t.document.getElementById('message-profile-strip'),null,'Archived profiles do not create an unnecessary switcher');assert.doesNotMatch(t.document.getElementById('app').innerHTML,/class="message-profile-picker"/);
+ }
 });
 
 test('message strip folds by measured square widths and keeps the active card square when space is narrow',()=>{
  const measurement=source.slice(source.indexOf('function measureMessageProfileStrip(){'),source.indexOf('function mountMessageProfileStrip(){'));
- function harness(count,width,size=112){
+ function harness(count,width,size=112,totalProfiles=count){
   const classes=new Set(),style={setProperty(name,value){this[name]=value;},removeProperty(name){delete this[name];}},side=()=>parseFloat(style['--message-profile-size'])||size;
   const card=()=>({hidden:false,getBoundingClientRect:()=>({width:side(),height:side()})}),cards=Array.from({length:count},card),more=card();
-  const row={width,style,classList:{add:name=>classes.add(name),remove:name=>classes.delete(name)},querySelectorAll:()=>cards,querySelector:()=>more,getBoundingClientRect(){return {width:this.width};}};
+  const row={width,style,dataset:{totalProfiles:String(totalProfiles)},classList:{add:name=>classes.add(name),remove:name=>classes.delete(name)},querySelectorAll:()=>cards,querySelector:()=>more,getBoundingClientRect(){return {width:this.width};}};
   const ctx=vm.createContext({document:{getElementById:()=>row},getComputedStyle:()=>({columnGap:'8px'})});vm.runInContext(measurement+';globalThis.measure=measureMessageProfileStrip;',ctx);
   return {row,cards,more,classes,measure:()=>ctx.measure()};
  }
@@ -544,6 +561,27 @@ test('message strip folds by measured square widths and keeps the active card sq
  h.row.width=180;h.measure();assert.deepEqual(h.cards.map(card=>card.hidden),[false,true,true,true,true]);assert.equal(h.more.hidden,false);assert.equal(h.cards[0].getBoundingClientRect().width,86);assert.equal(h.cards[0].getBoundingClientRect().height,86);assert.equal(h.more.getBoundingClientRect().width,86,'More and the active card shrink to equal squares');
  h.row.width=352;h.measure();assert.equal(h.cards[0].getBoundingClientRect().width,112,'A wider row restores the regular square size');
  const single=harness(1,80);single.measure();assert.equal(single.more.hidden,true);assert.equal(single.cards[0].getBoundingClientRect().height,80,'A single profile stays square without an unnecessary overflow action');
+ const readProfiles=harness(2,592,112,5);readProfiles.measure();assert.ok(readProfiles.cards.every(card=>!card.hidden));assert.equal(readProfiles.more.hidden,false,'Read profiles remain reachable even when every unread card fits');
+ readProfiles.row.width=180;readProfiles.measure();assert.equal(readProfiles.more.hidden,false);assert.equal(readProfiles.cards[0].hidden,false);assert.equal(readProfiles.cards[1].hidden,true,'The read-profile access also reserves its share of a narrow row');
+});
+
+test('the chat composer follows the visible keyboard viewport and retires its measurements with the exact chat',()=>{
+ const code=source.slice(source.indexOf('let chatComposerViewportCleanup='),source.indexOf('function measureMessageProfileStrip(){'));
+ function harness(){
+  const styles=()=>({setProperty(name,value){this[name]=value;}}),viewportListeners=new Map(),windowListeners=new Map(),frames=new Map(),observers=[];let serial=0;
+  const panel={style:styles(),getBoundingClientRect:()=>({left:320,width:640})},history={getBoundingClientRect:()=>({top:180})},form={dataset:{},style:styles(),closest:selector=>selector==='.messages-chat-view'?panel:null,getBoundingClientRect:()=>({height:56})};let mounted=form;
+  const viewport={height:500,offsetTop:80,addEventListener:(name,callback)=>viewportListeners.set(name,callback),removeEventListener:(name,callback)=>{if(viewportListeners.get(name)===callback)viewportListeners.delete(name);}};
+  const ctx=vm.createContext({model:{},state:{active:{kind:'search',id:'s1'}},page:'messages',routeLocation:{hash:'#messages/chat/m1'},session:'session-a',onboardingSessionKey:()=>ctx.session,sameActive:(a,b)=>a?.id===b?.id&&a?.kind===b?.kind,visualViewport:viewport,innerHeight:900,document:{getElementById:id=>id==='chat-form'?mounted:id==='chat-messages'?history:null},window:{addEventListener:(name,callback)=>windowListeners.set(name,callback),removeEventListener:(name,callback)=>{if(windowListeners.get(name)===callback)windowListeners.delete(name);}},requestAnimationFrame:callback=>{frames.set(++serial,callback);return serial;},cancelAnimationFrame:id=>frames.delete(id),ResizeObserver:class{constructor(callback){this.callback=callback;this.disconnected=false;observers.push(this);}observe(){}disconnect(){this.disconnected=true;}}});
+  vm.runInContext(code+';globalThis.composerTest={mount:mountChatComposerViewport,cleanup:()=>chatComposerViewportCleanup?.()};',ctx);ctx.composerTest.mount();
+  return{ctx,form,panel,viewport,viewportListeners,windowListeners,frames,observers,replace(){mounted={...form,style:styles()};},flush(){const pending=[...frames.values()];frames.clear();for(const callback of pending)callback();}};
+ }
+ const h=harness();assert.equal(h.form.style['--chat-composer-bottom'],'320px','The form clears the part of the layout viewport hidden by the keyboard');assert.equal(h.form.style['--chat-composer-left'],'321px');assert.equal(h.form.style['--chat-composer-width'],'638px');assert.equal(h.panel.style['--chat-composer-height'],'56px');assert.equal(h.panel.style['--chat-history-available'],'344px');
+ h.viewport.height=330;h.viewport.offsetTop=20;h.viewportListeners.get('resize')();h.viewportListeners.get('scroll')();h.windowListeners.get('scroll')();assert.equal(h.frames.size,1,'Viewport events share one pending layout measurement');h.flush();assert.equal(h.form.style['--chat-composer-bottom'],'550px');assert.equal(h.panel.style['--chat-history-available'],'114px','The keyboard also reduces readable history above the composer');
+ h.viewportListeners.get('resize')();h.ctx.composerTest.cleanup();assert.equal(h.frames.size,0);assert.equal(h.viewportListeners.size,0);assert.equal(h.windowListeners.size,0);assert.ok(h.observers.every(observer=>observer.disconnected),'Leaving the chat releases all viewport observers');
+ for(const fence of ['route','profile','session','form','retired']){
+  const stale=harness(),before={...stale.form.style};if(fence==='route')stale.ctx.routeLocation.hash='#messages';else if(fence==='profile')stale.ctx.state.active.id='s2';else if(fence==='session')stale.ctx.session='session-b';else if(fence==='form')stale.replace();else stale.form.dataset.retired='true';
+  stale.viewport.height=100;stale.viewportListeners.get('resize')();stale.flush();assert.deepEqual({...stale.form.style},before,`An old ${fence} scope cannot reposition the current composer`);stale.ctx.composerTest.cleanup();
+ }
 });
 
 test('matched conversations show only the active profile and link only the counterpart inside each conversation',async()=>{
@@ -554,7 +592,8 @@ test('matched conversations show only the active profile and link only the count
  for(const row of rows){const kind=row.property.ownerId===userId?'search':'property',entity=row[kind];assert.equal(html.includes(publicListingHelpers.listingHref(kind,entity.publicListingKey)),row.messages.length>0);assert.equal(html.includes(entity.title),row.messages.length>0);}
  assert.doesNotMatch(html,/data-profile-side="own"|Saját keresésed|Saját ingatlanod|Másik fél keresése|Másik fél ingatlana/);assert.match(html,/data-profile-side="counterpart"/);
  assert.match(html,/conversation-listing-card/);assert.match(html,/conversation-listing-cover/);assert.match(html,/conversation-listing-location/);assert.match(html,/conversation-listing-facts/);
- assert.doesNotMatch(html,/class="chat"|id="chat-messages"|id="chat-form"/);await t.click({action:'open-chat',id:'m1'});html=t.document.getElementById('app').innerHTML;assert.match(html,/class="chat" aria-label="Aktuális beszélgetés"/);assert.match(html,/id="chat-messages"[^>]*role="log"/);assert.doesNotMatch(html,/class="conversation-row /);
+ const contact=rows.find(row=>row.id==='m1').partner;assert.ok(html.includes('href="tel:'+phoneNumberHelpers.normalizeHungarianPhone(contact.phone)+'"'));assert.ok(html.includes('href="mailto:'+contact.email+'"'));assert.doesNotMatch(html,/class="conversation-kind"/);assert.match(html,/conversation-listing-link[\s\S]*?conversation-person-label[\s\S]*?conversation-contact-actions[\s\S]*?conversation-listing-location/,'The named contact and native quick links follow the advertisement title');
+ assert.doesNotMatch(html,/class="chat"|id="chat-messages"|id="chat-form"/);await t.click({action:'open-chat',id:'m1'});html=t.document.getElementById('app').innerHTML;assert.match(html,/class="chat" aria-label="Aktuális beszélgetés"/);assert.match(html,/id="chat-messages"[^>]*role="log"/);assert.doesNotMatch(html,/class="conversation-row |id="message-profile-strip"/);assert.match(html,/chat-header[\s\S]*?conversation-person-label[\s\S]*?conversation-contact-actions/);assert.ok(html.includes('href="tel:'+phoneNumberHelpers.normalizeHungarianPhone(contact.phone)+'"'));assert.ok(html.includes('href="mailto:'+contact.email+'"'));
  await t.click({page:'matches'});html=t.document.getElementById('app').innerHTML;
  const active=t.model.getState().active;
  for(const row of rows){const kind=row.property.ownerId===userId?'search':'property',entity=row[kind];assert.equal(html.includes(`class="matched-listing-link" href="${publicListingHelpers.listingHref(kind,entity.publicListingKey)}"`),row[active.kind].id===active.id);assert.ok(html.includes(row.partner.name),'The authorized full contact name remains visible in the matched card');}
@@ -2586,11 +2625,18 @@ test('restarting a location search keeps finalized authentication and uncertain-
  }
 });
 
+async function beginNewListingDraft(t,dataset){
+ // These cases isolate existing draft/receipt policy after an explicit New
+ // choice. Real CTA gating is covered by responsive browser/controller tests.
+ t.ui.startOnboarding(dataset.kind,dataset.source,[],{skipEntry:true});
+ await settle();
+}
+
 test('a different teaser automatically replaces the previous draft with a fresh receipt and no overwrite question',async()=>{
  const existing=onboardingHelpers.createDraft('property',{title:'Korábbi ingatlan',type:'Ház'});
  const source=onboardingProperty();
  const t=await setup({hosted:true,hash:'#landing',fetchLanding:async()=>({...landingFixture(''),properties:[source]}),regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(existing)}});
- await t.click({action:'onboarding-start',kind:'search',source:'chosen-property'});
+ await beginNewListingDraft(t,{action:'onboarding-start',kind:'search',source:'chosen-property'});
  assert.equal(t.document.getElementById('modal-root').innerHTML,'');assert.ok(t.document.getElementById('entity-form'));
  const replacement=storedOnboarding(t);assert.notEqual(replacement.id,existing.id);assert.notEqual(replacement.creationRequestId,existing.creationRequestId);assert.equal(replacement.kind,'search');assert.deepEqual(replacement.origin,{kind:'property',key:source.sourceKey});
  assert.equal(Number(t.document.getElementById('f-maxPrice').value),75);assert.equal(Number(t.document.getElementById('f-minArea').value),50);assert.equal(t.document.getElementById('f-maxArea').value,'');assert.equal(t.document.getElementById('f-minRooms').value,'2.5');assert.equal(t.document.getElementById('f-maxRooms').value,'');
@@ -2601,12 +2647,12 @@ test('a different teaser automatically replaces the previous draft with a fresh 
 test('the same listing resumes edited fields and its step when its landing slot and public parameters change',async()=>{
  let source=onboardingProperty();
  const t=await setup({hosted:true,hash:'#landing',fetchLanding:async()=>({...landingFixture(''),properties:[source]})});
- await t.click({action:'onboarding-start',kind:'search',source:source.key});await advanceEditor(t,5);
+ await beginNewListingDraft(t,{action:'onboarding-start',kind:'search',source:source.key});await advanceEditor(t,5);
  const title=t.document.getElementById('f-title');title.value='Saját megőrzött keresésem';title.handlers.input({target:title});t.document.getElementById('entity-form').handlers.input({target:title});
  await editorAction(t,'editor-step-button-2');const price=t.document.getElementById('f-maxPrice');price.value='123';t.document.getElementById('entity-form').handlers.input({target:price});
  await t.click({action:'landing'});const before=storedOnboarding(t);assert.equal(before.step,2);
  source={...source,key:'property-new-slot',price:199,prefill:{...source.prefill,price:199}};
- await t.click({action:'landing-retry'});await t.click({action:'onboarding-start',kind:'search',source:source.key});
+ await t.click({action:'landing-retry'});await beginNewListingDraft(t,{action:'onboarding-start',kind:'search',source:source.key});
  const resumed=storedOnboarding(t);assert.equal(resumed.id,before.id);assert.equal(resumed.creationRequestId,before.creationRequestId);assert.equal(editorStep(t),2);assert.equal(t.document.getElementById('f-maxPrice').value,'123');assert.equal(t.document.getElementById('f-title').value,'Saját megőrzött keresésem');assert.equal(t.document.getElementById('modal-root').innerHTML,'');
 });
 
@@ -2614,9 +2660,9 @@ test('identical-looking listings have separate origins and an opposite-kind teas
  const first=onboardingProperty('first',publicSourceKey('property','a')),second=onboardingProperty('second',publicSourceKey('property','c'));
  const sellerSource={key:'search-source',sourceKey:publicSourceKey('search','a'),title:'Ugyanilyen otthont keresünk',type:'Lakás',locations:['Debrecen'],prefill:{locations:[getLocation('city:Debrecen')],type:'Lakás',minPrice:50,maxPrice:50,minArea:60,maxArea:60,minRooms:2,maxRooms:2}};
  const t=await setup({hosted:true,hash:'#landing',fetchLanding:async()=>({...landingFixture(''),properties:[first,second],searches:[sellerSource]})});
- await t.click({action:'onboarding-start',kind:'search',source:first.key});const initial=storedOnboarding(t);await t.click({action:'landing'});await t.click({action:'onboarding-start',kind:'search',source:second.key});const distinct=storedOnboarding(t);
+ await beginNewListingDraft(t,{action:'onboarding-start',kind:'search',source:first.key});const initial=storedOnboarding(t);await t.click({action:'landing'});await beginNewListingDraft(t,{action:'onboarding-start',kind:'search',source:second.key});const distinct=storedOnboarding(t);
  assert.notEqual(distinct.id,initial.id);assert.deepEqual(distinct.origin,{kind:'property',key:second.sourceKey});assert.equal(t.document.getElementById('modal-root').innerHTML,'');
- await t.click({action:'landing'});await t.click({action:'onboarding-start',kind:'property',source:sellerSource.key});const seller=storedOnboarding(t);
+ await t.click({action:'landing'});await beginNewListingDraft(t,{action:'onboarding-start',kind:'property',source:sellerSource.key});const seller=storedOnboarding(t);
  assert.notEqual(seller.id,distinct.id);assert.equal(seller.kind,'property');assert.deepEqual(seller.origin,{kind:'search',key:sellerSource.sourceKey});assert.equal(t.document.getElementById('modal-root').innerHTML,'');assert.equal(t.document.getElementById('f-street').value,'');
 });
 
@@ -2625,7 +2671,7 @@ test('the same source resumes finalized authentication and uncertain-save phases
  const base=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',{title:'Befejezett saját keresésem',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:85,minArea:45},{origin:onboardingHelpers.originFromListing('property',source.sourceKey)}),'anna@example.hu');
  for(const pending of [base,onboardingHelpers.prepareDraftSave(base,{id:'original-owner',email:'anna@example.hu'})]){
   const t=await setup({hosted:true,hash:'#landing',fetchLanding:async()=>({...landingFixture(''),properties:[source]}),regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(pending)}});
-  await t.click({action:'onboarding-start',kind:'search',source:source.key});const resumed=storedOnboarding(t);
+  await beginNewListingDraft(t,{action:'onboarding-start',kind:'search',source:source.key});const resumed=storedOnboarding(t);
   assert.equal(resumed.id,pending.id);assert.equal(resumed.phase,pending.phase);assert.equal(resumed.creationRequestId,pending.creationRequestId);assert.deepEqual(resumed.completedData,pending.completedData);assert.equal(resumed.expectedEmail,pending.expectedEmail);
   assert.equal(t.document.getElementById('entity-form'),null,'Reusing a pending source cannot reopen editing and mutate an uncertain saved payload');
   if(pending.phase==='saving')assert.match(t.document.getElementById('app').innerHTML,/onboarding-save-retry/);else{assert.equal(t.ctx.location.hash,'#register');assert.ok(t.document.getElementById('hosted-auth-form'));}
@@ -2637,7 +2683,7 @@ test('changing a pending source starts a new unbound draft without carrying the 
  const completed=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',{title:'Régi lezárt keresés',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:85,minArea:45},{origin:onboardingHelpers.originFromListing('property',first.sourceKey)}),'anna@example.hu');
  const pending=onboardingHelpers.prepareDraftSave(completed,{id:'original-owner',email:'anna@example.hu'});
  const t=await setup({hosted:true,hash:'#landing',fetchLanding:async()=>({...landingFixture(''),properties:[first,second]}),regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(pending)}});
- await t.click({action:'onboarding-start',kind:'search',source:second.key});const replacement=storedOnboarding(t);
+ await beginNewListingDraft(t,{action:'onboarding-start',kind:'search',source:second.key});const replacement=storedOnboarding(t);
  assert.notEqual(replacement.id,pending.id);assert.notEqual(replacement.creationRequestId,pending.creationRequestId);assert.equal(replacement.phase,'editing');assert.equal(replacement.expectedEmail,undefined);assert.equal(replacement.ownerId,undefined);assert.equal(replacement.completedData,undefined);assert.deepEqual(replacement.origin,{kind:'property',key:second.sourceKey});assert.ok(t.document.getElementById('entity-form'));assert.equal(t.document.getElementById('modal-root').innerHTML,'');
 });
 
@@ -2798,7 +2844,7 @@ test('blank half rooms serializes as zero without pre-filling that control',asyn
 });
 
 async function finishReplacementSearch(t,source,title){
- await t.click({action:'landing'});await t.click({action:'onboarding-start',kind:'search',source:source.key});
+ await t.click({action:'landing'});await beginNewListingDraft(t,{action:'onboarding-start',kind:'search',source:source.key});
  const replacement=storedOnboarding(t);await advanceEditor(t,5);
  const name=t.document.getElementById('f-title');name.value=title;name.handlers.input({target:name});t.document.getElementById('entity-form').handlers.input({target:name});
  await submitEditor(t);assert.equal(t.ctx.location.hash,'#register','A replacement wizard must remain usable while the abandoned request is pending');
@@ -2845,7 +2891,7 @@ test('an abandoned save completion cannot unlock a replacement authentication or
    writes.push(options.creationRequestId);if(options.creationRequestId===initial.creationRequestId)return await new Promise((resolve,reject)=>{resolveOld=resolve;rejectOld=reject;});return await new Promise(resolve=>{resolveNew=()=>resolve({id:'current-pending-source-saved',...payload});});
   }}});
   const oldForm=t.document.getElementById('hosted-auth-form');oldForm.values={firstName:'Anna',lastName:'Nagy',phone:'+36 30 555 0197',email:'anna@example.hu',password:'secret-password-123',accountType:'private'};const oldSubmitted=oldForm.handlers.submit({preventDefault(){},currentTarget:oldForm});await settle();assert.equal(typeof resolveOld,'function');
-  await t.click({action:'landing'});await t.click({action:'onboarding-start',kind:'search',source:second.key});const replacement=storedOnboarding(t);await advanceEditor(t,5);await submitEditor(t);assert.equal(t.ctx.location.hash,'#register');
+  await t.click({action:'landing'});await beginNewListingDraft(t,{action:'onboarding-start',kind:'search',source:second.key});const replacement=storedOnboarding(t);await advanceEditor(t,5);await submitEditor(t);assert.equal(t.ctx.location.hash,'#register');
   const newForm=t.document.getElementById('hosted-auth-form');newForm.values={firstName:'Anna',lastName:'Nagy',phone:'+36 30 555 0197',email:'anna@example.hu',password:'secret-password-123',accountType:'private'};const newSubmitted=newForm.handlers.submit({preventDefault(){},currentTarget:newForm});await settle();
   if(stage==='authentication')assert.equal(typeof releaseAuth,'function');else assert.equal(typeof resolveNew,'function');
   if(outcome==='success')resolveOld({id:'obsolete-success',...data});else rejectOld(Object.assign(new Error('obsolete request failed'),{status:503}));await oldSubmitted;await settle();
@@ -3648,7 +3694,7 @@ test('a public search can seed either a full matching search draft or a distinct
  await t.click({action:'onboarding-copy-search',source:key});let draft=storedOnboarding(t);assert.equal(draft.kind,'search');assert.equal(Number(draft.data.maxPrice),120);assert.equal(Number(draft.data.minArea),80);assert.equal(Number(draft.data.minRooms),3);assert.equal(draft.data.minEnergyRating,'C');assert.deepEqual([...draft.data.heatingTypes],['Hőszivattyú']);assert.equal(draft.data.description,'');assert.equal(draft.data.hideMaxPrice,false);assert.equal(draft.data.publicMaxPrice,null);assert.deepEqual(draft.origin,onboardingHelpers.originFromSearchCopy(key));
  const identity=draft.id;t.document.getElementById('f-maxPrice').value='135';formInputEvent(t,t.document.getElementById('f-maxPrice'),'input');assert.equal(storedOnboarding(t).data.maxPrice,'135');
  t.ctx.location.hash='#listing/search/'+key;await t.ui.render();await t.click({action:'onboarding-copy-search',source:key});draft=storedOnboarding(t);assert.equal(draft.id,identity);assert.equal(draft.data.maxPrice,'135');
- t.ctx.location.hash='#listing/search/'+key;await t.ui.render();await t.click({action:'onboarding-start',kind:'property',source:key});draft=storedOnboarding(t);assert.equal(draft.kind,'property');assert.notEqual(draft.id,identity);assert.equal(draft.data.type,'Ház');assert.ok(draft.data.price==null||draft.data.price==='','A ranged search cannot invent an exact seller price');assert.deepEqual(draft.origin,onboardingHelpers.originFromListing('search',key));
+ t.ctx.location.hash='#listing/search/'+key;await t.ui.render();await beginNewListingDraft(t,{action:'onboarding-start',kind:'property',source:key});draft=storedOnboarding(t);assert.equal(draft.kind,'property');assert.notEqual(draft.id,identity);assert.equal(draft.data.type,'Ház');assert.ok(draft.data.price==null||draft.data.price==='','A ranged search cannot invent an exact seller price');assert.deepEqual(draft.origin,onboardingHelpers.originFromListing('search',key));
 });
 
 test('adapted public floor-or-attic criteria stay unknown throughout seller draft autosave and completion until explicitly chosen',async()=>{
@@ -3661,7 +3707,7 @@ test('adapted public floor-or-attic criteria stay unknown throughout seller draf
  }finally{globalThis.fetch=previous.fetch;globalThis.OTTHONRA_CONFIG=previous.config;globalThis.location=previous.location;}
  assert.deepEqual(detail.prefill.floors,[0.5,2]);assert.equal(detail.prefill.atticPreference,'only');
  const seed=onboardingHelpers.prefillFromTeaser('property',detail);assert.equal(seed.floor,undefined);assert.equal(seed.isAttic,undefined);
- const t=await setup({hosted:true,hash:'#listing/search/'+key,fetchPublicListing:async()=>detail});await t.click({action:'onboarding-start',kind:'property',source:key});
+ const t=await setup({hosted:true,hash:'#listing/search/'+key,fetchPublicListing:async()=>detail});await beginNewListingDraft(t,{action:'onboarding-start',kind:'property',source:key});
  assert.equal(storedOnboarding(t).data.isAttic,null,'Initial wizard autosave must preserve ambiguous attic state');assert.equal(t.document.getElementById('f-isAttic').checked,false);assert.equal(t.document.getElementById('f-floor').value,'');
  setEditorValues(t,{street:'Teszt utca',houseNumber:'12',price:'65',area:'60',wholeRooms:'2',halfRooms:''});await advanceEditor(t,3);await editorAction(t,'editor-next');assert.equal(editorStep(t),3,'Ambiguous inferred attributes cannot bypass required seller facts');assert.equal(t.document.getElementById('f-floor').value,'');fillRequiredSellerAttributes(t,{condition:'Jó',floor:.5,buildingFloors:3});await advanceEditor(t,5);submitEditor(t);await settle();
  let completed=storedOnboarding(t);assert.equal(completed.phase,'awaiting-auth');assert.equal(completed.completedData.isAttic,null,'Untouched unknown attic is still unknown in the final creation payload');const receipt=completed.creationRequestId;
@@ -3687,7 +3733,7 @@ test('public listing navigation defers pending feedback without blocking CTAs an
   const t=await setup({hosted:true,authenticated:true,hash:'#discover',fetchPublicListing:async()=>detail,apiOverrides:{pendingFeedback:async()=>({feedbackPrompt:prompt})}});
   assert.equal(t.ui.getFeedbackPrompt()?.id,prompt.id);assert.ok(t.document.getElementById('feedback-prompt-title'));
   t.ctx.location.hash='#listing/property/'+key;await t.ui.render();await settle();assert.equal(t.ui.getFeedbackPrompt(),null);assert.equal(t.document.getElementById('feedback-prompt-title'),null);assert.match(t.document.getElementById('app').innerHTML,/Nyilvános otthon/);
-  if(action==='cta'){await t.click({action:'onboarding-start',kind:'search',source:key});assert.equal(t.ctx.location.hash,'#onboarding');assert.ok(t.document.getElementById('entity-form'));}
+  if(action==='cta'){await beginNewListingDraft(t,{action:'onboarding-start',kind:'search',source:key});assert.equal(t.ctx.location.hash,'#onboarding');assert.ok(t.document.getElementById('entity-form'));}
   else{await t.click({action:'auth-mode',mode:'login'});assert.equal(t.ctx.location.hash,'#login');assert.ok(t.document.getElementById('hosted-auth-form'));}
   await settle();assert.equal(t.document.getElementById('feedback-prompt-title'),null,'Deferred feedback must never cover a public page or an unrelated form');
   t.ctx.location.hash='#discover';await t.ui.render();await settle();assert.equal(t.ui.getFeedbackPrompt()?.id,prompt.id);assert.ok(t.document.getElementById('feedback-prompt-title'),'Returning to the workspace restores its still-pending feedback');
@@ -3695,7 +3741,7 @@ test('public listing navigation defers pending feedback without blocking CTAs an
  let pending={id:'public-feedback-flight',propertyId:'p1',title:'Segíts Rékának egy visszajelzéssel',options:feedbackHelpers.FEEDBACK_OPTIONS},resolveAnswer,writes=0;
  const t=await setup({hosted:true,authenticated:true,hash:'#discover',fetchPublicListing:async()=>detail,apiOverrides:{pendingFeedback:async()=>({feedbackPrompt:pending}),answerFeedback:async()=>{writes++;await new Promise(resolve=>{resolveAnswer=resolve;});pending=null;return {accepted:true};}}});
  const answering=t.click({action:'feedback-answer',reason:'layout'});await settle();assert.equal(writes,1);assert.equal(typeof resolveAnswer,'function');
- t.ctx.location.hash='#listing/property/'+key;await t.ui.render();await settle();assert.equal(t.ui.getFeedbackPrompt(),null);await t.click({action:'onboarding-start',kind:'search',source:key});const form=t.document.getElementById('entity-form');assert.ok(form);const description=t.document.getElementById('f-description');description.value='A közben megnyitott űrlap maradjon meg.';formInputEvent(t,description,'input');
+ t.ctx.location.hash='#listing/property/'+key;await t.ui.render();await settle();assert.equal(t.ui.getFeedbackPrompt(),null);await beginNewListingDraft(t,{action:'onboarding-start',kind:'search',source:key});const form=t.document.getElementById('entity-form');assert.ok(form);const description=t.document.getElementById('f-description');description.value='A közben megnyitott űrlap maradjon meg.';formInputEvent(t,description,'input');
  resolveAnswer();await answering;await settle();assert.equal(writes,1);assert.equal(t.document.getElementById('entity-form'),form,'An accepted answer cannot overwrite the unrelated public onboarding form');assert.equal(description.value,'A közben megnyitott űrlap maradjon meg.');assert.equal(t.document.getElementById('feedback-prompt-title'),null);
  t.ctx.location.hash='#discover';await t.ui.render();await settle();assert.equal(t.ui.getFeedbackPrompt(),null);assert.equal(t.document.getElementById('feedback-prompt-title'),null,'The acknowledged deferred invitation must not reopen');
 });
@@ -3704,7 +3750,7 @@ test('a full public listing CTA uses fresh detail parameters before an older tea
  const key=publicSourceKey('property','b'),landing=landingFixture();landing.properties[0]={...landing.properties[0],sourceKey:key,price:60,area:50,rooms:2,prefill:{locations:[getLocation('district:Budapest:13')],type:'Lakás',price:60,area:50,rooms:2,heatingType:'Gázkazán / cirkó'}};
  const detail={...feedbackPublicProperty(key),prefill:{locations:[getLocation('city:Debrecen')],type:'Lakás',price:110,area:88,rooms:3.5,heatingType:'Hőszivattyú',energyRating:'B',energyRatingScheme:'2023'}};
  const t=await setup({hosted:true,hash:'#landing',fetchLanding:async()=>landing,fetchPublicListing:async()=>detail});assert.match(t.document.getElementById('app').innerHTML,/Napfényes erkélyes otthon/);
- t.ctx.location.hash='#listing/property/'+key;await t.ui.render();await t.click({action:'onboarding-start',kind:'search',source:key});const draft=storedOnboarding(t);
+ t.ctx.location.hash='#listing/property/'+key;await t.ui.render();await beginNewListingDraft(t,{action:'onboarding-start',kind:'search',source:key});const draft=storedOnboarding(t);
  assert.equal(draft.kind,'search');assert.equal(Number(draft.data.maxPrice),125,'Fresh110M detail seeds125M after the10% cushion and5M rounding');assert.equal(Number(draft.data.minArea),75);assert.equal(Number(draft.data.minRooms),3.5);assert.deepEqual([...draft.data.locationIds],['city:Debrecen']);assert.deepEqual([...draft.data.heatingTypes],['Hőszivattyú']);assert.equal(draft.data.minEnergyRating,'B');assert.deepEqual(draft.origin,onboardingHelpers.originFromListing('property',key));
 });
 

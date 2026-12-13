@@ -138,7 +138,7 @@ export async function checkPublicListingRefinements(call,baseProperty){
  await call('/searches/'+clonedSearch.id,{token:buyer,method:'DELETE',status:204});await call(searchPath,{status:404});
  const budget=await checkPublicBudgets(call,{buyer,seller});
  await checkListingBudgetContexts(call,budget);
- await checkListingProfileOptions(call,budget);
+ await checkListingProfileOptions(call,budget,baseProperty);
  await checkListingConnections(call,budget,baseProperty,accounts);
  const expected={seller,buyer,propertyId:property.id,searchId:search.id,fields:Object.fromEntries(fields.map(key=>[key,property[key]])),
   search:{atticPreference:search.atticPreference,minEnergyRating:search.minEnergyRating,balcony:search.balcony},publicPath,budget};
@@ -318,7 +318,7 @@ async function checkListingBudgetContexts(call,budget){
  console.log('Shared listing context checks passed: validated direct partial decisions despite remaining exact discoveries, unchanged feed consent, active-pair enforcement, idempotent charges, asymmetric private budgets, prior pass/like/match states, and coordinate-free map descriptors.');
 }
 
-async function checkListingProfileOptions(call,budget){
+async function checkListingProfileOptions(call,budget,baseProperty){
  const {buyer,seller,propertyId,searchId}=budget,propertyKey=source('property',propertyId),searchKey=source('search',searchId);
  const buyerPath='/listings/property/'+propertyKey+'/profiles',sellerPath='/listings/search/'+searchKey+'/profiles';
  await call(buyerPath,{status:401});
@@ -326,7 +326,7 @@ async function checkListingProfileOptions(call,budget){
  await call('/listings/property/property-'+'0'.repeat(64)+'/profiles',{token:buyer,status:404});
  const own=await call(buyerPath,{token:seller});assert.equal(own.unavailableReason,'own_listing');assert.equal(own.total,0);assert.deepEqual(own.items,[]);
  const current=await call('/me/entities',{token:buyer}),wanted=current.searchRequests.find(row=>row.id===searchId);assert.ok(wanted);
- const created=[];
+ const created=[];let entryProperty=null;
  const snapshot=async token=>{
   const entities=await call('/me/entities',{token}),ledger=await call('/credits/ledger',{token});
   return {active:entities.active,decisions:entities.decisions,ledger};
@@ -339,9 +339,9 @@ async function checkListingProfileOptions(call,budget){
   // A page genuinely spans more than fifty live owned rows. Search creation
   // needs no geocoder and reuses this suite's accounts rather than auth bursts.
   for(let index=0;index<51;index++)created.push(await call('/searches',{token:buyer,method:'POST',status:201,body:{
-   title:'Profilválasztó próba '+String(index).padStart(2,'0'),city:index===0?'Debrecen':wanted.city,
+   title:(index===48||index===49?'ZZZ Globálisan legjobb ':'Profilválasztó próba ')+String(index).padStart(2,'0'),city:index===0?'Debrecen':wanted.city,
    locationIds:index===0?['city:Debrecen']:wanted.locationIds,type:index===1?'Ház':wanted.type,
-   maxPrice:90_000_000,publicMaxPrice:70_000_000,balcony:false,elevator:false}}));
+   maxPrice:index===48?250_000_000:index===49?240_000_000:90_000_000,publicMaxPrice:70_000_000,balcony:false,elevator:false}}));
   const archived=created.at(-1);await call('/searches/'+archived.id,{token:buyer,method:'DELETE',status:204});archived.archived=true;
   const before=await snapshot(buyer),owned=(await call('/me/entities',{token:buyer})).searchRequests.filter(row=>!row.archived);
   const first=await call(buyerPath,{token:buyer});assert.equal(first.kind,'search');assert.equal(first.offset,0);assert.equal(first.limit,50);
@@ -365,13 +365,76 @@ async function checkListingProfileOptions(call,budget){
   privateFree(properties);assert.ok(!JSON.stringify(properties).includes('90000000'));assert.ok(!JSON.stringify(properties).includes('80000000'));
   assert.deepEqual(await snapshot(seller),sellerBefore);
   const sellerContext=await call('/listings/search/'+searchKey+'/context',{token:seller});assert.equal(high.score,sellerContext.compatibilityScore);
+  // The two best choices are alphabetically beyond the former first50. Only
+  // a global SQL score before LIMIT can find both for this more expensive ad.
+  entryProperty=await call('/properties',{token:seller,method:'POST',status:201,body:{...baseProperty,
+   title:'Globális profilrangsor próbája',city:wanted.city,locationId:wanted.locationIds[0],type:wanted.type,
+   street:'OTTHONRA TEST',houseNumber:'102',price:200_000_000,area:80,rooms:3,condition:'Jó',floor:1,buildingFloors:3}});
+  const entryKey=source('property',entryProperty.id),entryPath='/listings/property/'+entryKey+'/entry',rankPath='/listings/property/'+entryKey+'/profiles?rank=true';
+  await call(entryPath,{status:401});await call('/listings/property/property-'+'0'.repeat(64)+'/entry',{token:buyer,status:404});
+  assert.equal((await call(entryPath,{token:seller})).unavailableReason,'own_listing');
+  await call('/me/active',{token:buyer,method:'PUT',body:{kind:'search',id:created[2].id}});
+  const entryBefore=await snapshot(buyer),entry=await call(entryPath,{token:buyer});
+  assert.equal(entry.kind,'search');assert.equal(entry.total,owned.length);assert.equal(entry.connection,null);
+  assert.equal(entry.active.profile.id,created[2].id);assert.ok(entry.active.score<100);assert.equal(entry.active.profile.maxPrice,90_000_000);
+  const bestIds=[created[48].id,created[49].id].sort();
+  assert.deepEqual(entry.alternatives.map(row=>row.profile.id).sort(),bestIds);
+  assert.ok(entry.alternatives.every(row=>row.score===100&&!row.isActive&&!row.alreadyConnected));
+  assert.ok(entry.alternatives.every(row=>Array.isArray(row.matchDetails)&&row.profile.publicListingKey===source('search',row.profile.id)));
+  const oldPage=await call('/listings/property/'+entryKey+'/profiles',{token:buyer});
+  assert.ok(bestIds.some(id=>!oldPage.items.some(row=>row.profile.id===id)),'The new ranking must reach beyond the old alphabetic50-row page');
+  const rankedFirst=await call(rankPath,{token:buyer});assert.equal(rankedFirst.items.length,50);assert.equal(rankedFirst.total,owned.length);
+  assert.deepEqual(rankedFirst.items.slice(0,2).map(row=>row.profile.id).sort(),bestIds);
+  assert.ok(rankedFirst.items.every((row,index)=>index===0||row.score<=rankedFirst.items[index-1].score));
+  const rankedSecond=await call(rankPath+'&offset=50',{token:buyer});
+  assert.equal(new Set([...rankedFirst.items,...rankedSecond.items].map(row=>row.profile.id)).size,owned.length);
+  const rankedWrong=[...rankedFirst.items,...rankedSecond.items].find(row=>row.profile.id===created[1].id);assert.equal(rankedWrong.score,0);assert.equal(rankedWrong.compatible,false);
+  const rankedOutside=[...rankedFirst.items,...rankedSecond.items].find(row=>row.profile.id===created[0].id);
+  assert.equal(rankedOutside.compatible,true);assert.equal(rankedOutside.isExact,false);
+  assert.ok(rankedOutside.matchDetails.some(detail=>detail.key==='location'&&!detail.matches),'Source-property ranked choices reuse original-polygon proximity in their explanations');
+  const titleFiltered=await call(rankPath+'&q='+encodeURIComponent('ZZZ Globálisan legjobb'),{token:buyer});
+  assert.equal(titleFiltered.total,2);assert.equal(titleFiltered.unfilteredTotal,owned.length);assert.deepEqual(titleFiltered.items.map(row=>row.profile.id).sort(),bestIds);
+  const noPage=await call(rankPath+'&offset='+owned.length,{token:buyer});assert.equal(noPage.total,owned.length);assert.deepEqual(noPage.items,[]);
+  privateFree(entry);privateFree(rankedFirst);assert.deepEqual(await snapshot(buyer),entryBefore,'Ranked entry reads cannot change active state, decisions, credits or ledger');
+  await call('/me/active',{token:buyer,method:'PUT',body:{kind:'search',id:created[48].id}});
+  assert.deepEqual((await call(entryPath,{token:buyer})).alternatives,[],'An exact active profile has no strictly better alternatives');
+  // An inverse blocked active choice cannot turn the entire owner relationship
+  // into a ban: wholly fresh alternatives still remain usable for the new ad.
+  await call('/me/active',{token:buyer,method:'PUT',body:{kind:'search',id:budget.matchedSearchId}});
+  const inverse=await call(entryPath,{token:buyer});assert.equal(inverse.connection,null);assert.equal(inverse.active.alreadyConnected,true);
+  assert.deepEqual(inverse.alternatives.map(row=>row.profile.id).sort(),bestIds);
+  const actualMatch=(await call('/matches',{token:buyer})).find(row=>row.id===budget.matchId);assert.ok(actualMatch);
+  const connected=await call('/listings/property/'+source('property',actualMatch.property.id)+'/entry',{token:buyer});
+  assert.equal(connected.connection.matchId,budget.matchId);assert.equal(connected.active,null);assert.deepEqual(connected.alternatives,[]);
+  const sellerRanked=await call(sellerPath+'?rank=true',{token:seller});privateFree(sellerRanked);
+  const sellerHigh=sellerRanked.items.find(row=>row.profile.id===propertyId);assert.equal(sellerHigh.score,high.score);
+  assert.ok(sellerRanked.items.every((row,index)=>index===0||row.score<=sellerRanked.items[index-1].score));
+  assert.ok(!JSON.stringify(sellerRanked).includes('90000000'));assert.ok(!JSON.stringify(sellerRanked).includes('80000000'));
+  const sellerEntryBefore=await snapshot(seller),sellerEntryPath='/listings/search/'+searchKey+'/entry';
+  await call(sellerEntryPath,{status:401});
+  assert.equal((await call(sellerEntryPath,{token:buyer})).unavailableReason,'own_listing');
+  const sellerEntry=await call(sellerEntryPath,{token:seller});privateFree(sellerEntry);
+  assert.equal(sellerEntry.kind,'property');assert.equal(sellerEntry.connection,null);
+  assert.equal(sellerEntry.active.profile.id,propertyId);assert.equal(sellerEntry.active.score,high.score);
+  assert.equal(sellerEntry.active.isExact,false,'Entry sellers must use the foreign public70M cap, not its private90M cap');
+  assert.equal(sellerEntry.active.profile.publicListingKey,source('property',propertyId));
+  assert.ok(sellerEntry.active.profile.area>0&&sellerEntry.active.profile.rooms>0);
+  assert.deepEqual(sellerEntry.active.matchDetails,sellerHigh.matchDetails);
+  assert.deepEqual(sellerEntry.alternatives.map(row=>row.profile.id),sellerRanked.items
+   .filter(row=>!row.isActive&&!row.alreadyConnected&&row.score>sellerEntry.active.score).slice(0,2).map(row=>row.profile.id));
+  assert.ok(sellerRanked.items.some(row=>row.profile.locations.some(place=>place.city!==wanted.city)&&row.compatible&&!row.isExact),
+   'Source-search ranking also executes original-polygon proximity for outside-town owned properties');
+  assert.ok(!JSON.stringify(sellerEntry).includes('90000000'));assert.ok(!JSON.stringify(sellerEntry).includes('80000000'));
+  assert.deepEqual(await snapshot(seller),sellerEntryBefore,'Source-search entry and comparison reads cannot activate or mutate either participant');
   await call('/me/active',{token:buyer,method:'PUT',body:{kind:'search',id:created[1].id}});
   const alternate=await call('/listings/property/'+propertyKey+'/context',{token:buyer});assert.equal(alternate.active.id,created[1].id);assert.equal(alternate.compatible,false);
   const selected=await call(buyerPath,{token:buyer});assert.equal(selected.items[0].profile.id,created[1].id);assert.equal(selected.items[0].isActive,true);assert.equal(selected.items[0].score,0);
   const archiveKey=source('search',archived.id);await call('/listings/search/'+archiveKey+'/profiles',{token:seller,status:404});
+  await call('/listings/search/'+archiveKey+'/entry',{token:seller,status:404});
  }finally{
   await call('/me/active',{token:buyer,method:'PUT',body:{kind:'search',id:searchId}});
   for(const row of created)if(!row.archived)await call('/searches/'+row.id,{token:buyer,method:'DELETE',status:204});
+  if(entryProperty)await call('/properties/'+entryProperty.id,{token:seller,method:'DELETE',status:204});
  }
  console.log('Listing profile picker API checks passed: owned opposite kinds, paginated 50+ choices, exact/partial/public-budget scores, read-only state, activation refresh and coordinate/contact privacy.');
 }

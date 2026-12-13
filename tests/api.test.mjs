@@ -1,7 +1,7 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {locations,MAX_SEARCH_LOCATIONS} from '../dist/locations.js';
-import { ApiModel, API_CONFIG_KEY, connectApi, getModel, disconnectApi, hostedMode, deploymentEnvironment, fetchLanding, fetchPublicListing, publicListingFromApi, detectLandingRegion, getListingMap, listingContextFromApi,listingProfilesFromApi,listingConnectionFromApi,findPublicLocations,findPublicStreets } from '../dist/api.js';
+import { ApiModel, API_CONFIG_KEY, connectApi, getModel, disconnectApi, hostedMode, deploymentEnvironment, fetchLanding, fetchPublicListing, publicListingFromApi, detectLandingRegion, getListingMap, listingContextFromApi,listingProfilesFromApi,listingConnectionFromApi,listingEntryFromApi,findPublicLocations,findPublicStreets } from '../dist/api.js';
 
 const creditsTarget={page:'credits',entityKind:null,entityId:null,propertyId:null,searchRequestId:null,matchId:null};
 // Valid seller facts shared by unrelated write-flow fixtures; required-field tests override these explicitly.
@@ -1425,4 +1425,24 @@ test('listing context admits only authorized fixed-profile connection receipts a
  assert.equal(listingContextFromApi('search',seller,searchListingKey).existingConnection.matchId,ids.match);
  const sellerInverse={...seller,existingConnection:{...sellerConnection,property:{...sellerConnection.property,id:ids.property},searchRequest:{...sellerConnection.searchRequest,id:'old-search',publicListingKey:searchKey}}};
  assert.equal(listingContextFromApi('search',sellerInverse,searchListingKey).existingConnection.searchRequest.id,'old-search');
+});
+
+test('listing entry reads one authenticated summary and strictly projects globally ranked own-profile cards',async()=>{
+ const key='property-'+'a'.repeat(64),searchKey='search-'+'b'.repeat(64);
+ const option=(id,score,extra={})=>({profile:{kind:'search',id,title:'Saját keresésem',type:'Lakás',locations:['Budapest'],maxPrice:85000000,publicListingKey:searchKey,password:'PRIVATE-SECRET',email:'PRIVATE-EMAIL'},score,compatible:true,isExact:score===100,isActive:false,alreadyConnected:false,matchDetails:[{key:'area',label:'Alapterület',expected:'Legalább 60 m²',actual:'50 m²',matches:false}],...extra});
+ const raw={kind:'search',active:option(ids.search,75,{isActive:true}),alternatives:[option('best-own',100),option('second-own',90)],total:77,connection:null};
+ const calls=routes({['/api/listings/property/'+key+'/entry']:raw}),summary=await adapter().getListingEntry('property',key);
+ assert.equal(calls.length,1);assert.equal(calls[0].method,'GET');assert.equal(calls[0].headers.Authorization,'Bearer sample-token');assert.equal(summary.total,77);assert.equal(summary.active.profile.maxPrice,85);assert.equal(summary.active.profile.publicListingKey,searchKey);assert.deepEqual(summary.alternatives.map(row=>row.score),[100,90]);assert.equal(summary.alternatives[0].matchDetails[0].actual,'50 m²');assert.doesNotMatch(JSON.stringify(summary),/PRIVATE|password|email/);
+ const connected={connected:true,matchId:ids.match,contact:{id:'other',name:'Péter',email:'contact@example.test',phone:'+36305550101'},property:{id:ids.property,title:'Forrás ingatlan',publicListingKey:key},searchRequest:{id:ids.search,title:'Saját keresésem',publicListingKey:searchKey}};
+ assert.equal(listingEntryFromApi('property',key,{...raw,connection:connected}).connection.matchId,ids.match);
+ assert.equal(listingEntryFromApi('property',key,{...raw,connection:{...connected,property:{...connected.property,publicListingKey:'property-'+'c'.repeat(64)}}}).connection,null,'An inverse different-source connection cannot ban all other owned profiles');
+ const excluded=listingEntryFromApi('property',key,{...raw,alternatives:[option('worse',70),option('blocked',95,{alreadyConnected:true})]});assert.deepEqual(excluded.alternatives,[]);
+ const noActive=listingEntryFromApi('property',key,{...raw,active:null,alternatives:[option('blocked',95,{alreadyConnected:true})]});assert.equal(noActive.alternatives[0].alreadyConnected,true,'Without a relevant active profile, an existing inverse profile remains viewable');
+ const before=calls.length;await assert.rejects(adapter().getListingEntry('property',searchKey),/hirdetés/);assert.equal(calls.length,before);
+});
+
+test('ranked entry pagination is an explicit read option and comparison data never requires activation',async()=>{
+ const key='search-'+'c'.repeat(64),calls=[];globalThis.fetch=async(url,options)=>{calls.push({url:new URL(url),...options});return response({items:[{profile:{kind:'property',id:ids.property,title:'Saját ingatlan',type:'Lakás',price:75000000,area:65,rooms:3,image:'/assets/home.jpg',publicListingKey:'property-'+'d'.repeat(64)},score:91,compatible:true,isExact:false,alreadyConnected:false,matchDetails:[{key:'price',label:'Ár',expected:'70 M Ft-ig',actual:'75 M Ft',matches:false}]}],total:100,unfilteredTotal:101,offset:50,limit:50,hasMore:false});};
+ const result=await adapter().getListingProfiles('search',key,{rank:true,offset:50,q:'saját'});
+ assert.equal(calls.length,1);assert.equal(calls[0].method,'GET');assert.equal(calls[0].url.searchParams.get('rank'),'true');assert.equal(calls[0].url.searchParams.get('offset'),'50');assert.equal(calls[0].url.searchParams.get('q'),'saját');assert.equal(result.items[0].profile.price,75);assert.equal(result.items[0].profile.area,65);assert.equal(result.items[0].profile.rooms,3);assert.equal(result.items[0].profile.image,'/assets/home.jpg');assert.equal(result.items[0].matchDetails[0].expected,'70 M Ft-ig');
 });

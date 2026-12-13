@@ -43,7 +43,7 @@ test('map JavaScript includes transitive demo matching and every client consumer
 });
 
 test('public listing presentation includes signed-in discovery consumers', () => {
-  for (const path of ['dist/public-listings.js', 'dist/public-listings.css', 'dist/matching-presentation.js']) {
+  for (const path of ['dist/public-listings.js', 'dist/public-listings.css', 'dist/matching-presentation.js', 'dist/listing-entry.js']) {
     const plan = selected(path);
     assert.equal(plan.mode, 'selected');
     assert.deepEqual(plan.jobs, ['static-checks', 'browser-tests']);
@@ -67,7 +67,7 @@ test('campaign presentation selects prerender, packaging and public-browser chec
     assert.deepEqual(plan.jobs, ['static-checks', 'browser-tests']);
     assert.deepEqual(plan.browserGroups, ['onboarding']);
   }
-  for (const path of ['tests/campaign-pages.test.mjs', 'tests/public-pages.test.mjs', 'tests/onboarding.test.mjs', 'tests/gcp-deployment.test.mjs']) {
+  for (const path of ['tests/campaign-pages.test.mjs', 'tests/public-pages.test.mjs', 'tests/onboarding.test.mjs', 'tests/listing-entry.test.mjs', 'tests/gcp-deployment.test.mjs']) {
     assert.deepEqual(selected(path).jobs, ['static-checks'], path);
   }
 });

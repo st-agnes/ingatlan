@@ -328,9 +328,11 @@ test('the feedback trial starts with an isolated exact counterpart and canonical
 test('activity catalog links pending interests and message-bearing mutual pairs for three named workspaces',()=>{
  for(const batch of [DEFAULT_BATCH,'activity-trial']){
   const catalog=createDemoCatalog(batch),suffix=batch===DEFAULT_BATCH?'':`--${batch}`;
-  assert.equal(catalog.activityScenarios.length,223);
+  assert.equal(catalog.activityScenarios.length,260);
   if(batch===DEFAULT_BATCH)assert.deepEqual(catalog.activityScenarios,DEMO_ACTIVITY_SCENARIOS);
   const pairs=new Set(),decisions=[];
+  const matched=catalog.activityScenarios.filter(item=>item.actors.length===2),byKey=new Map(catalog.fixtures.map(item=>[item.key,item]));
+  const blocked=item=>matched.some(match=>match.property===item.property&&byKey.get(match.search).owner===byKey.get(item.search).owner||match.search===item.search&&byKey.get(match.property).owner===byKey.get(item.property).owner);
   for(const scenario of catalog.activityScenarios){
    const home=catalog.fixtures.find(item=>item.key===scenario.property),request=catalog.fixtures.find(item=>item.key===scenario.search);
    assert.equal(home.kind,'property');assert.equal(request.kind,'search');assert.ok(canPair(catalog,home,request));
@@ -341,13 +343,13 @@ test('activity catalog links pending interests and message-bearing mutual pairs 
    if(scenario.actors.length===1){assert.equal(scenario.propertyMessage,undefined);assert.equal(scenario.searchMessage,undefined);}
    else{assert.ok(scenario.propertyMessage.length>0&&scenario.searchMessage.length>0);}
   }
-  assert.equal(decisions.length,225);assert.equal(catalog.activityScenarios.filter(item=>item.actors.length===1).length,221);
-  assert.equal(catalog.activityScenarios.filter(item=>item.actors.length===2).length,2);
-  for(const [key,expected] of [['activitybuyer',468],['activityseller',444],['activityagent',490]]){
+  assert.equal(decisions.length,268);assert.equal(catalog.activityScenarios.filter(item=>item.actors.length===1).length,252);
+  assert.equal(catalog.activityScenarios.filter(item=>item.actors.length===2).length,8);
+  for(const [key,expected] of [['activitybuyer',468],['activityseller',438],['activityagent',490]]){
    const user=catalog.users.find(item=>item.key===key+suffix);assert.ok(user);
    const charges=decisions.filter(item=>item.owner===user.key).reduce((sum,item)=>sum+(item.actor==='property'?2:user.accountType==='agent'?1:0),0);
    assert.equal(user.startingCredits-charges,expected);
-   const pending=catalog.activityScenarios.filter(item=>item.actors.length===1&&(user.active.kind==='property'?item.property:item.search)===user.active.key&&item.actors[0]!==user.active.kind);
+   const pending=catalog.activityScenarios.filter(item=>item.actors.length===1&&(user.active.kind==='property'?item.property:item.search)===user.active.key&&item.actors[0]!==user.active.kind&&!blocked(item));
    assert.equal(pending.length,key==='activitybuyer'?62:61,'Each active workspace has more than one full page of unanswered interests');
    assert.equal(new Set(pending.map(item=>user.active.kind==='property'?item.search:item.property)).size,pending.length);
   }
@@ -388,5 +390,25 @@ test('activity workspaces cover many people and compatibility bands in both dire
   }
   const titles=catalog.fixtures.filter(item=>item.kind==='search'&&item.key.startsWith('activity')).map(item=>item.input.title);
   assert.ok(titles.every(title=>/keresek|keresem|keresném|költöznék|szeretnék|vágyom|váltanék|érdekel|megtalálnám/i.test(title)),'Search titles speak in the first person');
+ }
+});
+
+test('both initially active activity profiles have chats with three people and mixed read state across profiles',()=>{
+ const catalog=createDemoCatalog(),byKey=new Map(catalog.fixtures.map(item=>[item.key,item]));
+ const matches=catalog.activityScenarios.filter(item=>item.actors.length===2);
+ for(const owner of ['activitybuyer','activityseller']){
+  const user=catalog.users.find(item=>item.key===owner),field=user.active.kind==='search'?'search':'property';
+  const active=matches.filter(item=>item[field]===user.active.key);
+  assert.equal(active.length,3);
+  assert.equal(new Set(active.map(item=>byKey.get(item[field==='search'?'property':'search']).owner)).size,3);
+  const readFlag=field==='search'?'propertyMessageRead':'searchMessageRead';
+  assert.equal(active.filter(item=>item[readFlag]).length,1);
+  assert.equal(new Set(active.map(item=>item.minutesAgo)).size,3);
+  assert.ok(matches.some(item=>item[field]!==user.active.key&&[byKey.get(item.property).owner,byKey.get(item.search).owner].includes(owner)));
+ }
+ for(const match of matches){
+  const property=byKey.get(match.property),search=byKey.get(match.search);
+  assert.equal(matches.filter(other=>other.property===match.property&&byKey.get(other.search).owner===search.owner
+   ||other.search===match.search&&byKey.get(other.property).owner===property.owner).length,1,'Seeded contacts obey both fixed-profile connection axes');
  }
 });

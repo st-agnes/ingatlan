@@ -117,4 +117,67 @@ public class ListingProfileOptionsTests
             MatchingRanking.Evaluate(property, MatchingRanking.Prepare(search)), "property", property.Id);
         Assert.Equal(0, option.Score); Assert.False(option.IsExact); Assert.False(option.Compatible); Assert.False(option.IsActive);
     }
+
+    [Theory]
+    [InlineData("property")]
+    [InlineData("search")]
+    public void RankedChoicesScoreEveryOwnedCandidateBeforeApplyingTheRequestedPage(string sourceKind)
+    {
+        var user = new User { ActiveKind = sourceKind == "property" ? "search" : "property", ActiveEntityId = Guid.NewGuid() };
+        var property = sourceKind == "property" ? new Property { OwnerId = Guid.NewGuid(), LocationId = "city:Debrecen", City = "Debrecen", Type = "Lakás" } : null;
+        var search = sourceKind == "search" ? new SearchRequest { OwnerId = Guid.NewGuid(), Type = "Lakás", LocationIdsJson = "[\"city:Debrecen\"]" } : null;
+        var query = RecommendationSql.Build(user, property, search, ownedProfiles: new(50, 50, "Kedvenc %_"));
+        var sql = query.Text;
+        var owned = sourceKind == "property" ? "s" : "p";
+        var foreign = sourceKind == "property" ? "p" : "s";
+        Assert.Contains(owned + ".`OwnerId`=@userId", sql);
+        Assert.Contains(foreign + ".`OwnerId`<>@userId", sql);
+        Assert.Contains("LOCATE(@profileQuery," + owned + ".`Title`)", sql);
+        Assert.Contains("ROW_NUMBER() OVER(ORDER BY Score DESC,ProfileId)", sql);
+        Assert.Contains("ORDER BY RankingPosition LIMIT @profileLimit OFFSET @profileOffset", sql);
+        Assert.Contains("THEN 0 ELSE", sql); // Wrong types and street-only mismatches remain honest0% choices.
+        Assert.DoesNotContain("WHERE Score>=", sql);
+        Assert.DoesNotContain("candidate_properties AS", sql); Assert.DoesNotContain("candidate_searches AS", sql);
+        Assert.DoesNotContain("FROM `Decisions`", sql);
+        foreach (var column in new[] { "Description", "ImagesJson", "Phone", "Email", "HouseNumber" }) Assert.DoesNotContain(column, sql);
+        if (sourceKind == "property") Assert.DoesNotContain("PublicMaxPrice", sql);
+        else Assert.Contains("COALESCE(s.`PublicMaxPrice`,s.`MaxPrice`)", sql);
+        Assert.Equal(50, query.Parameters["profileOffset"]); Assert.Equal(50, query.Parameters["profileLimit"]);
+        Assert.Equal("Kedvenc %_", query.Parameters["profileQuery"]);
+        Assert.Equal(user.ActiveEntityId!.Value.ToString("D"), query.Parameters["currentActiveId"]);
+    }
+
+    [Fact]
+    public void SummaryKeepsActiveAndChoosesTwoStrictlyBetterProfilesFromTheGlobalRankedSet()
+    {
+        var user = new User { ActiveKind = "search", ActiveEntityId = Guid.NewGuid() };
+        var property = new Property { OwnerId = Guid.NewGuid(), LocationId = "city:Debrecen", City = "Debrecen" };
+        var query = RecommendationSql.Build(user, property, ownedProfiles: new(Summary: true));
+        Assert.Contains("active_score AS (SELECT Score FROM ranked_profiles WHERE ProfileId=@currentActiveId)", query.Text);
+        Assert.Contains("AND Score>COALESCE((SELECT Score FROM active_score),-1)", query.Text);
+        Assert.Contains("ProfileId<>@currentActiveId AND (NOT AlreadyConnected OR NOT EXISTS(SELECT 1 FROM active_score))", query.Text);
+        Assert.Contains("ORDER BY RankingPosition LIMIT 2", query.Text);
+        Assert.DoesNotContain("LIMIT 50", query.Text);
+        Assert.DoesNotContain("LIMIT @profileLimit", query.Text);
+        Assert.Contains("UNION ALL SELECT", query.Text);
+        Assert.Contains("source_connections AS", query.Text); Assert.Contains("blocked_profiles AS", query.Text);
+        var historical = query.Text[..query.Text.IndexOf("features AS (", StringComparison.Ordinal)];
+        Assert.DoesNotContain("Archived", historical);
+        user.ActiveKind = "property";
+        Assert.Equal(Guid.Empty.ToString("D"), RecommendationSql.Build(user, property, ownedProfiles: new(Summary: true)).Parameters["currentActiveId"]);
+    }
+
+    [Fact]
+    public void OwnedMiniCardsCarryOnlyTheirSafePublicNavigationAndCompactFacts()
+    {
+        var property = new Property { Title = "Saját otthon", Price = 55_000_000m, Area = 66m, Rooms = 2.5m,
+            LocationId = "city:Debrecen", City = "Debrecen", Street = "PRIVATE STREET", HouseNumber = "17",
+            ImagesJson = "[\"https://images.example.test/home.jpg\",\"javascript:bad\"]" };
+        var summary = PublicListingContext.ActiveSummary(property, null)!;
+        Assert.Equal(PublicLanding.SourceKey("property", property.Id), summary.PublicListingKey);
+        Assert.Equal(66m, summary.Area); Assert.Equal(2.5m, summary.Rooms);
+        Assert.Equal("https://images.example.test/home.jpg", summary.Image);
+        var json = JsonSerializer.Serialize(summary, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        foreach (var secret in new[] { "PRIVATE STREET", "houseNumber", "ownerId", "latitude", "longitude", "javascript" }) Assert.DoesNotContain(secret, json);
+    }
 }

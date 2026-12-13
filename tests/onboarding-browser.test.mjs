@@ -34,7 +34,7 @@ async function createFixture(browser,viewport){
  const context=await browser.newContext({viewport:{width:viewport.width,height:viewport.height},hasTouch:viewport.touch,reducedMotion:'reduce'});
  await mockMapTiles(context);
  if(viewport.name==='mobile')await installEditorViewportMock(context);
- const server={user:{id:'10000000-0000-4000-8000-000000000001',email:'onboarding-browser@example.test',firstName:'Fiók',lastName:'Saját',name:'Saját Fiók',accountType:'private',phone:''},authRequests:[],creates:[],lookupRequests:[],rows:new Map(),failAuth:0,failSave:0,active:null,unhandled:[],landing:landing()};
+ const server={user:{id:'10000000-0000-4000-8000-000000000001',email:'onboarding-browser@example.test',firstName:'Fiók',lastName:'Saját',name:'Saját Fiók',accountType:'private',phone:''},authRequests:[],creates:[],lookupRequests:[],rows:new Map(),entries:new Map(),entryRequests:[],activations:[],failAuth:0,failSave:0,active:null,unhandled:[],landing:landing()};
  await context.route('https://fonts.googleapis.com/**',route=>route.abort());await context.route('https://fonts.gstatic.com/**',route=>route.abort());
  await context.route('https://get.geojs.io/**',route=>route.fulfill({status:200,contentType:'application/json',body:'{"country_code":"XX"}'}));
  await context.route(`${origin}/runtime-config.js`,route=>route.fulfill({status:200,contentType:'text/javascript',body:'globalThis.OTTHONRA_CONFIG=Object.freeze({mode:"api",environment:"test"});'}));
@@ -42,6 +42,13 @@ async function createFixture(browser,viewport){
   const request=route.request(),url=new URL(request.url()),path=url.pathname.slice(4),method=request.method();
   const json=(data,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(data)});
   if(path==='/public/landing')return json(server.landing);
+  const publicListing=path.match(/^\/public\/listings\/(property|search)\/([^/]+)$/);
+  if(publicListing){const [,kind,key]=publicListing,teaser=server.landing[kind==='property'?'properties':'searches'].find(item=>item.sourceKey===key);if(!teaser)return json({message:'Nem található.'},404);return json({kind,key,sourceKey:key,href:(kind==='property'?'/ingatlan/':'/kereses/')+key,title:teaser.title,ownerFirstName:teaser.ownerFirstName,ownerAccountType:teaser.ownerAccountType,listing:{...teaser.prefill,title:teaser.title,ownerFirstName:teaser.ownerFirstName,ownerAccountType:teaser.ownerAccountType},prefill:teaser.prefill});}
+  const entry=path.match(/^\/listings\/(property|search)\/([^/]+)\/entry$/);
+  if(entry){server.entryRequests.push({kind:entry[1],key:entry[2]});return json(server.entries.get(entry[1]+':'+entry[2])||{kind:entry[1]==='property'?'search':'property',active:null,alternatives:[],total:0,connection:null,unavailableReason:null});}
+  const publicContext=path.match(/^\/listings\/(property|search)\/([^/]+)\/context$/);
+  if(publicContext){const own=[...server.rows.values()].find(row=>row.id===server.active?.id);return json({available:false,active:own?{...own,kind:server.active.kind}:null,item:null,canDecide:false,myDecision:null,matchId:null,unavailableReason:own?'incompatible':'no_active_profile'});}
+  if(/^\/listings\/(property|search)\/[^/]+\/connection$/.test(path))return json({connected:false});
   if(path==='/locations'){server.lookupRequests.push({authorization:request.headers().authorization,query:url.searchParams.get('q')});const query=url.searchParams.get('q')||'';return json({items:/Szeged/i.test(query)?[otherCity]:/Vénkert/i.test(query)?[quarter]:/Debrecen/i.test(query)?[city,quarter]:[]});}
   if(path==='/streets')return json({items:[]});
   if(['/auth/register','/auth/login'].includes(path)){
@@ -56,7 +63,7 @@ async function createFixture(browser,viewport){
   if(path==='/feedback/pending')return json({feedbackPrompt:null});
   if(path==='/test/feedback-scenario')return json({available:false});
   if(path==='/feed')return json({active:server.active,items:[],stage:'empty',hasApproximate:false});
-  if(path==='/me/active'&&method==='PUT'){server.active=request.postDataJSON();return json(server.active);}
+  if(path==='/me/active'&&method==='PUT'){server.active=request.postDataJSON();server.activations.push(server.active);return json(server.active);}
   if(['/searches','/properties'].includes(path)&&method==='POST'){
    const body=request.postDataJSON(),kind=path==='/searches'?'search':'property';server.creates.push({kind,body});
    assert.match(body.creationRequestId,/^[a-f0-9-]{36}$/,'The completed draft must send its stable creation key');
@@ -79,6 +86,11 @@ async function progress(page,index){
 async function next(page,viewport,index){await interact(viewport,page.locator(index%2?'#editor-next-top':'#editor-next'));await progress(page,index);}
 async function gotoStep(page,viewport,index){await interact(viewport,page.locator(`#editor-step-button-${index}`));await progress(page,index);}
 async function assertNoSourcePrivacy(page){const saved=JSON.stringify(await draft(page));assert.doesNotMatch(saved,/PRIVATE SOURCE|A másik ember|ownerId|ownerEmail|creationRequestHash/);}
+async function startSourceDraft(page,viewport,control){
+ await interact(viewport,control);await page.locator('.listing-entry-dialog').waitFor();
+ assert.equal(await page.locator('#entity-form,#hosted-auth-form').count(),0,'A source CTA first offers an existing or new profile without creating a draft');
+ await interact(viewport,page.locator('[data-action="listing-entry-new"]'));
+}
 async function screenshot(page,name){await mkdir(resolve('.local/browser-tests/screenshots'),{recursive:true});await page.screenshot({path:resolve('.local/browser-tests/screenshots',name),fullPage:true}).catch(()=>{});}
 
 async function verifyWizardAuth(browser,viewport){
@@ -150,19 +162,19 @@ async function verifyTeaserSeeds(browser,viewport){
  const {context,server}=await createFixture(browser,viewport),page=await context.newPage();page.setDefaultTimeout(10000);
  try{
   await page.goto(origin+'/',{waitUntil:'domcontentloaded'});await page.locator('.landing-property-card').waitFor();
-  await interact(viewport,page.locator('.landing-property-card [data-action="onboarding-start"]'));await progress(page,0);assert.match(await page.locator('#location-chips').innerText(),/Vénkert/);assert.notEqual(await page.locator('#f-title').inputValue(),'A másik ember ingatlanhirdetése');
+  await startSourceDraft(page,viewport,page.locator('.landing-property-card [data-action="onboarding-start"]'));await progress(page,0);assert.match(await page.locator('#location-chips').innerText(),/Vénkert/);assert.notEqual(await page.locator('#f-title').inputValue(),'A másik ember ingatlanhirdetése');
   await choosePropertyType(page,'Lakás',locator=>interact(viewport,locator));await progress(page,2);
   for(const [name,value] of Object.entries({minPrice:'',maxPrice:'55',publicMaxPrice:'',minArea:'50',maxArea:'',minRooms:'2.5',maxRooms:''}))assert.equal(await page.locator(`#f-${name}`).inputValue(),value,`Property teaser ${name}`);
   assert.equal(await page.locator('#f-hideMaxPrice').isChecked(),false,'A property-derived search starts with an openly displayed maximum');
   assert.equal(await page.locator('#f-publicMaxPrice').isDisabled(),true);assert.equal(await page.locator('#public-max-price-field').isVisible(),false);
   const searchDraft=await draft(page);assert.equal(searchDraft.data.publicMaxPrice,null);assert.equal(searchDraft.data.hideMaxPrice,false);assert.equal(Number(searchDraft.data.maxPrice),55);
   await assertNoSourcePrivacy(page);await interact(viewport,page.locator('[data-action="onboarding-abandon"]'));await page.locator('.landing-search-card').first().waitFor();
-  await interact(viewport,page.locator('.landing-search-card [data-action="onboarding-start"]').first());await progress(page,0);assert.match(await page.locator('#location-chips').innerText(),/Debrecen/);assert.equal(await page.locator('#f-street').inputValue(),'');assert.equal(await page.locator('#f-houseNumber').inputValue(),'');
+  await startSourceDraft(page,viewport,page.locator('.landing-search-card [data-action="onboarding-start"]').first());await progress(page,0);assert.match(await page.locator('#location-chips').innerText(),/Debrecen/);assert.equal(await page.locator('#f-street').inputValue(),'');assert.equal(await page.locator('#f-houseNumber').inputValue(),'');
   await interact(viewport,page.locator('#editor-next'));await progress(page,0);assert.equal(await page.locator('#f-street').evaluate(element=>element.checkValidity()),false,'A teaser never supplies another property address');
   await page.locator('#f-street').fill('OTTHONRA TEST');await page.locator('#f-houseNumber').fill('1');await choosePropertyType(page,'Lakás',locator=>interact(viewport,locator));await progress(page,2);
   for(const [name,value] of Object.entries({price:'50',area:'60',wholeRooms:'2',halfRooms:'1'}))assert.equal(await page.locator(`#f-${name}`).inputValue(),value,`Exact search teaser ${name}`);
   await assertNoSourcePrivacy(page);await interact(viewport,page.locator('[data-action="onboarding-abandon"]'));await page.locator('.landing-search-card').first().waitFor();
-  await interact(viewport,page.locator('.landing-search-card [data-action="onboarding-start"]').nth(1));await progress(page,0);assert.equal(await page.locator('#property-location-edit').count(),0,'Multiple source towns do not invent the seller location');
+  await startSourceDraft(page,viewport,page.locator('.landing-search-card [data-action="onboarding-start"]').nth(1));await progress(page,0);assert.equal(await page.locator('#property-location-edit').count(),0,'Multiple source towns do not invent the seller location');
   const snapshot=await draft(page);for(const field of ['price','area','rooms','wholeRooms'])assert.ok(snapshot.data[field]==null||snapshot.data[field]==='','Ranges must not be guessed into an exact property');
   assert.equal(server.creates.length,0);assert.equal(server.authRequests.length,0);await assertNoSourcePrivacy(page);
   console.log(`Onboarding seeds ${viewport.name}: property tolerance bounds and finest public neighborhood, exact-only seller fields, ambiguous ranges/towns and private-address protection passed.`);
@@ -185,6 +197,46 @@ async function verifyCrossTabAuth(browser,viewport){
  }catch(error){await screenshot(first,`onboarding-tabs-${viewport.name}-failure.png`);throw error;}finally{await context.close();}
 }
 
+async function verifyListingEntryAuth(browser,viewport){
+ for(const sourceKind of ['property','search']){
+  const {context,server}=await createFixture(browser,viewport),page=await context.newPage();page.setDefaultTimeout(10000);let sibling;
+  const targetKind=sourceKind==='property'?'search':'property',key=sourceKind==='property'?propertySource:searchSource;
+  const own={id:targetKind==='search'?'20000000-0000-4000-8000-000000000091':'30000000-0000-4000-8000-000000000091',kind:targetKind,ownerId:server.user.id,title:targetKind==='search'?'A már feladott keresésem':'A már feladott ingatlanom',type:'Lakás',city:city.city,locationId:city.id,locationIds:[city.id],locations:[city],maxPrice:80000000,price:50000000,area:60,rooms:2,archived:false};
+  server.rows.set('existing:'+targetKind,own);
+  const option={profile:own,score:87,isExact:false,compatible:true,isActive:false,alreadyConnected:false,matchDetails:[{key:'rooms',label:'Szobaszám',expected:'Legalább 3 szoba',actual:'2 szoba',matches:false},{key:'area',label:'Alapterület',expected:'Legalább 50 m²',actual:'60 m²',matches:true}]};
+  server.entries.set(sourceKind+':'+key,{kind:targetKind,active:null,alternatives:[option],total:1,connection:null,unavailableReason:null});
+  try{
+   await page.goto(origin+'/#landing',{waitUntil:'domcontentloaded'});await page.locator('.landing-property-card').waitFor();
+   const savedDraft=await page.evaluate(async pending=>{const drafts=await import('/onboarding.js');let value=drafts.createDraft('search',{title:'Másik, változatlan piszkozat',type:'Lakás',locationIds:['city:Szeged'],maxPrice:90});if(pending)value=drafts.prepareDraftForAuth(value,'onboarding-browser@example.test');drafts.saveDraft(value);return localStorage.getItem('otthonra.onboarding.v1');},sourceKind==='property');
+   const open=async()=>{await interact(viewport,page.locator(`.landing-${sourceKind}-card [data-action="onboarding-start"]`).first());await page.locator('.listing-entry-dialog').waitFor();};
+   await open();const guest=page.locator('.listing-entry-dialog');
+   assert.equal((await guest.locator('[data-action="listing-entry-login"]').innerText()).trim(),sourceKind==='search'?'Az ingatlanom már szerepel a lakáspiac.com-on.':'Már regisztráltam a keresésemet a lakáspiac.com-on');
+   assert.equal((await guest.locator('[data-action="listing-entry-new"]').innerText()).trim(),sourceKind==='search'?'Regisztrálom az ingatlanomat':'Regisztrálom a keresésemet');
+   assert.equal(await page.locator('#entity-form,#hosted-auth-form').count(),0);assert.equal(await rawDraft(page),savedDraft,'Opening the gate preserves an unrelated draft');
+   const before=page.url();await page.keyboard.press('Escape');await guest.waitFor({state:'detached'});assert.equal(page.url(),before,'Dismissing a source gate leaves its originating page in place');await open();
+   await interact(viewport,page.locator('[data-action="listing-entry-login"]'));await page.locator('#hosted-auth-form').waitFor();
+   const intent=await page.evaluate(()=>JSON.parse(sessionStorage.getItem('otthonra.listing-entry.v1')));
+   assert.deepEqual(Object.keys(intent).sort(),['createdAt','id','key','mode','sourceKind','targetKind']);assert.equal(intent.key,key);assert.equal(intent.sourceKind,sourceKind);assert.equal(intent.targetKind,targetKind);assert.equal(intent.mode,'login');
+   assert.doesNotMatch(JSON.stringify(intent),/PRIVATE|ownerId|password|token|address|80000000/,'Authentication return state contains only the public source identity');
+   await page.reload({waitUntil:'domcontentloaded'});await page.locator('#hosted-auth-form').waitFor();
+   const authPage=sourceKind==='search'?(sibling=await context.newPage()):page;
+   if(sibling){await sibling.goto(origin+'/#login',{waitUntil:'domcontentloaded'});await sibling.locator('#hosted-auth-form').waitFor();}
+   await authPage.locator('#f-email').fill(server.user.email);await authPage.locator('#f-password').fill('BrowserOnboarding2026!');await interact(viewport,authPage.locator('#hosted-auth-form button[type="submit"]'));
+   if(sibling){await page.bringToFront();await page.evaluate(()=>window.dispatchEvent(new Event('focus')));}
+   await page.locator('.listing-entry-dialog [data-action="listing-entry-select"]').waitFor();
+   assert.equal(await rawDraft(page),savedDraft,'Login return cannot consume or rewrite an unrelated draft');assert.equal(server.creates.length,0);assert.equal(server.activations.length,0,'Authentication alone never picks a profile');
+   assert.equal(await page.locator('[data-action="listing-entry-more"]').count(),0,'One existing relevant profile needs no all-profiles picker');
+   await interact(viewport,page.locator(`[data-action="listing-entry-score"][data-id="${own.id}"]`));await page.locator('.listing-entry-dialog.is-comparison').waitFor();
+   assert.match(await page.locator('.listing-entry-dialog').innerText(),sourceKind==='search'?/Legalább 3 szoba/:/2 szoba/);assert.equal(server.activations.length,0,'Inspecting criteria does not activate the profile');
+   await interact(viewport,page.locator('[data-action="listing-entry-score-back"]'));
+   await interact(viewport,page.locator(`[data-action="listing-entry-select"][data-id="${own.id}"]`));await page.locator('#public-listing').waitFor();await page.locator('.listing-entry-dialog').waitFor({state:'detached'});
+   assert.deepEqual(server.active,{kind:targetKind,id:own.id});assert.deepEqual(server.activations,[server.active]);assert.equal(server.creates.length,0,'Choosing an existing profile must never create a new entity');assert.equal(await rawDraft(page),savedDraft);
+   const parsed=new URL(page.url());assert.ok(parsed.pathname.includes(key)||parsed.hash.includes(key),'Explicit selection opens the exact source listing');assert.deepEqual(server.unhandled,[]);
+  }catch(error){await screenshot(page,`onboarding-entry-${sourceKind}-${viewport.name}-failure.png`);throw error;}finally{await context.close();}
+ }
+ console.log(`Listing entry authentication ${viewport.name}: both roles, exact guest choices, cancellation, reload, sibling-tab login, retained drafts, criteria-only inspection and explicit existing-profile activation passed.`);
+}
+
 async function pickLocation(page,viewport,prefix,query,id){
  await page.locator(`#${prefix}-input`).fill(query);
  const option=page.locator(`#${prefix}-options [role="option"][data-location-id="${id}"]`);
@@ -197,7 +249,7 @@ async function verifyDraftOrigins(browser,viewport){
  const {context,server}=await createFixture(browser,viewport),page=await context.newPage(),errors=[];page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));
  try{
   await page.goto(origin+'/',{waitUntil:'domcontentloaded'});await page.locator('.landing-property-card').waitFor();
-  await interact(viewport,page.locator('.landing-property-card [data-action="onboarding-start"]'));await progress(page,0);await choosePropertyType(page,'Lakás',locator=>interact(viewport,locator));await progress(page,2);
+  await startSourceDraft(page,viewport,page.locator('.landing-property-card [data-action="onboarding-start"]'));await progress(page,0);await choosePropertyType(page,'Lakás',locator=>interact(viewport,locator));await progress(page,2);
   await page.locator('#f-maxPrice').fill('97');await gotoStep(page,viewport,5);await page.locator('#f-title').fill('Saját megőrzött keresésem');await gotoStep(page,viewport,3);
   const original=await draft(page);assert.equal(original.origin.key,propertySource);
   await showLanding(page);await page.locator('#landing-recent-search').waitFor();assert.match(await page.locator('#landing-recent-search').innerText(),/Legutóbbi keresésed/);
@@ -210,16 +262,16 @@ async function verifyDraftOrigins(browser,viewport){
   const same=server.landing.properties[0],other={...structuredClone(same),sourceKey:publicSourceKey('property','d'),key:'property-1'};
   same.key='property-2';same.price=80000000;same.prefill.price=80000000;server.landing.properties=[other,same];
   await page.reload({waitUntil:'domcontentloaded'});await page.locator('.landing-property-card').first().waitFor();
-  await interact(viewport,page.locator(`.landing-property-card [data-source="${propertySource}"]`));await progress(page,3);await assertNoReplacementPrompt(page);
+  await startSourceDraft(page,viewport,page.locator(`.landing-property-card [data-source="${propertySource}"]`));await progress(page,3);await assertNoReplacementPrompt(page);
   assert.equal((await draft(page)).id,original.id,'Stable entity identity, not card position or changed price, resumes the draft');assert.equal(await page.locator('#f-maxPrice').inputValue(),'97');assert.equal(await page.locator('#f-title').inputValue(),'Saját megőrzött keresésem');
-  await showLanding(page);await interact(viewport,page.locator(`.landing-property-card [data-source="${other.sourceKey}"]`));await progress(page,0);await assertNoReplacementPrompt(page);
+  await showLanding(page);await startSourceDraft(page,viewport,page.locator(`.landing-property-card [data-source="${other.sourceKey}"]`));await progress(page,0);await assertNoReplacementPrompt(page);
   const replacement=await draft(page);assert.notEqual(replacement.id,original.id,'A different, otherwise identical listing starts a new draft');assert.equal(replacement.origin.key,other.sourceKey);assert.equal(await page.locator('#f-maxPrice').inputValue(),'55');
-  await showLanding(page);await interact(viewport,page.locator(`.landing-search-card [data-source="${searchSource}"]`));await progress(page,0);await assertNoReplacementPrompt(page);
+  await showLanding(page);await startSourceDraft(page,viewport,page.locator(`.landing-search-card [data-source="${searchSource}"]`));await progress(page,0);await assertNoReplacementPrompt(page);
   const seller=await draft(page);assert.equal(seller.kind,'property');assert.notEqual(seller.id,replacement.id);assert.equal(seller.origin.key,searchSource);
   await page.locator('#f-street').fill('OTTHONRA TEST');await page.locator('#f-houseNumber').fill('1');await choosePropertyType(page,'Lakás',locator=>interact(viewport,locator));await progress(page,2);await page.locator('#f-price').fill('123');await next(page,viewport,3);
   await showLanding(page);assert.equal(await page.locator('#landing-recent-search').count(),0,'An unfinished seller property is not presented as a recent search');
   server.landing.searches.reverse();server.landing.searches.forEach((item,index)=>item.key=`search-${index+1}`);
-  await page.reload({waitUntil:'domcontentloaded'});await page.locator('.landing-search-card').first().waitFor();await interact(viewport,page.locator(`.landing-search-card [data-source="${searchSource}"]`));await progress(page,3);
+  await page.reload({waitUntil:'domcontentloaded'});await page.locator('.landing-search-card').first().waitFor();await startSourceDraft(page,viewport,page.locator(`.landing-search-card [data-source="${searchSource}"]`));await progress(page,3);
   assert.equal((await draft(page)).id,seller.id);assert.equal(await page.locator('#f-price').inputValue(),'123','A repeated search teaser preserves the owner-entered property fields');
   await showLanding(page);await pickLocation(page,viewport,'landing-location','Debrecen',city.id);await pickLocation(page,viewport,'landing-location','Szeged',otherCity.id);await interact(viewport,page.locator('#landing-search-form button[type="submit"]'));await progress(page,1);await assertNoReplacementPrompt(page);
   const locationsDraft=await draft(page);assert.notEqual(locationsDraft.id,seller.id);assert.equal(await page.locator('#f-type').inputValue(),'');
@@ -229,7 +281,7 @@ async function verifyDraftOrigins(browser,viewport){
   await showLanding(page);await pickLocation(page,viewport,'landing-location','Debrecen',city.id);await interact(viewport,page.locator('#landing-search-form button[type="submit"]'));await progress(page,1);await assertNoReplacementPrompt(page);
   const changed=await draft(page);assert.notEqual(changed.id,locationsDraft.id);assert.deepEqual(changed.data.locationIds,[city.id]);assert.equal(await page.locator('#f-type').inputValue(),'');
   await showLanding(page);const second=await context.newPage();await second.goto(origin+'/#landing',{waitUntil:'domcontentloaded'});await second.locator('#landing-recent-search').waitFor();
-  await interact(viewport,page.locator('.landing-search-card [data-action="onboarding-start"]').first());await progress(page,0);await second.locator('#landing-recent-search').waitFor({state:'detached'});
+  await startSourceDraft(page,viewport,page.locator('.landing-search-card [data-action="onboarding-start"]').first());await progress(page,0);await second.locator('#landing-recent-search').waitFor({state:'detached'});
   await showLanding(page);await page.goto(origin+'/otthonkeresoknek/',{waitUntil:'domcontentloaded'});await interact(viewport,page.locator('.campaign-hero-copy .campaign-primary'));await progress(page,0);assert.equal(await rawDraft(page),null,'An untouched blank search must not be persisted');assert.equal(await second.locator('#landing-recent-search').count(),0,'A second tab must not advertise an empty search');
   await pickLocation(page,viewport,'location','Debrecen',city.id);await second.locator('#landing-recent-search').waitFor();
   await interact(viewport,page.locator('[data-action="onboarding-abandon"]'));await assertFreshLanding(page);await second.locator('#landing-recent-search').waitFor({state:'detached'});
@@ -241,5 +293,5 @@ async function verifyDraftOrigins(browser,viewport){
  }catch(error){await screenshot(page,`onboarding-origins-${viewport.name}-failure.png`);throw error;}finally{await context.close();}
 }
 const browser=await chromium.launch({headless:true});let failures=0;
-try{for(const viewport of viewports)for(const verify of [verifyWizardAuth,verifyTeaserSeeds,verifyCrossTabAuth,verifyDraftOrigins]){try{await verify(browser,viewport);}catch(error){failures++;console.error(`${verify.name} ${viewport.name}: ${error.stack||error}`);}}}finally{await browser.close();}
+try{for(const viewport of viewports)for(const verify of [verifyWizardAuth,verifyTeaserSeeds,verifyCrossTabAuth,verifyDraftOrigins,verifyListingEntryAuth]){try{await verify(browser,viewport);}catch(error){failures++;console.error(`${verify.name} ${viewport.name}: ${error.stack||error}`);}}}finally{await browser.close();}
 if(failures)process.exitCode=1;

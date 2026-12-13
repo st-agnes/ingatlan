@@ -23,6 +23,7 @@ const config = Object.freeze({
 const required = ['index.html','app.js','attribute-card-art.js','contact-policy.js','phone-number.js','user-names.js','energy-rating.js','interest.js','public-listings.js','public-listings.css','style.css','api.js','model.js','matching.js','matching-presentation.js','public-profile.js','feedback.js','onboarding.js','locations.js','locations-data.js','agglomerations-data.js','neighborhoods-data.js','neighborhood-demo-points.js','street-demo-data.js','data/streets.json.gz','regions-data.js','attributes.js','accounts.js','runtime-config.js','data/settlements.json','data/agglomerations.json','THIRD-PARTY-NOTICES.txt'];
 required.push('location-map.js', 'location-map.css', 'data/map/index.json', 'data/map/hierarchy.json', 'data/map/labels.json', 'data/map/style.json', 'vendor/maplibre/maplibre-gl.mjs', 'vendor/maplibre/maplibre-gl-worker.mjs', 'vendor/maplibre/maplibre-gl.css', 'vendor/maplibre/LICENSE.txt', 'vendor/maplibre/provenance.json');
 required.push('campaign-pages.js','campaign-pages.css');
+required.push('listing-entry.js');
 const realIndex = await readFile(join(root,'dist/index.html'),'utf8');
 const vendorAssets = new Map(await Promise.all(required.filter(name => name.startsWith('vendor/maplibre/')).map(async name => [name, await readFile(join(root, 'dist', name))])));
 const mapLayer = JSON.stringify({type:'FeatureCollection', features:[]});

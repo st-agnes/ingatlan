@@ -97,7 +97,7 @@ test('switch progress is a titled modal dialog whose pending request survives an
  assert.equal(h.status.parentElement,h.document.body);assert.equal(h.status.querySelectorAll('button').length,0,'The progress dialog has no dismissal action');
  assert.ok(h.status.querySelector('[role="status"]')||h.status.getAttribute('aria-live'),'Assistive technology receives the progress announcement');
  assert.ok(card(h,'old'));assert.ok(card(h,'new'));assert.equal(complete(h),false,'The new profile cannot look activated before the server acknowledges it');
- assert.equal(h.document.getElementById('active-profile-progress-title').textContent,'Most profilt váltunk');
+ assert.equal(h.document.getElementById('active-profile-progress-title').textContent,'Átváltjuk az aktív profilodat');
  assert.match(h.document.getElementById('active-profile-progress-status').textContent,/Most átváltjuk/);assert.doesNotMatch(h.status.innerHTML,/Ezt a profilt aktiváljuk|átváltottuk/);
  assert.equal(h.timers.size,0,'An unresolved request has no dismissal timer');h.advance(15000);assert.equal(h.status.hidden,false);assert.equal(complete(h),false);
  write.resolve('acknowledged');assert.equal(await pending,'acknowledged');assert.equal(h.status.hidden,false);assert.equal(complete(h),true);

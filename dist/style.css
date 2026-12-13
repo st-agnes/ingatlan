@@ -737,6 +737,39 @@ body:has(.discovery-full-width){--discovery-aside:0px}
 .messages-toolbar{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:20px 0 16px}.messages-toolbar h1{font-size:24px;letter-spacing:-.6px}.messages-toolbar .btn{flex:none}.messages-back svg{transform:rotate(180deg);width:15px;height:15px}
 .messages-inbox{display:grid;min-width:0;padding:8px}.messages-inbox>.conversation-row{position:relative;min-width:0;width:auto;margin:0;padding:17px 18px;border-radius:9px;border-bottom:1px solid var(--line);background:#fff}.messages-inbox>.conversation-row:last-child{border-bottom:0}.messages-inbox>.conversation-row:hover{background:#f7f9f4}.messages-inbox>.conversation-row.has-unread{background:#f6f8f2}.messages-inbox .conversation{position:absolute;inset:0;z-index:1;width:100%;height:100%;min-width:0;margin:0;border-radius:9px;padding:0;background:transparent}.messages-inbox .conversation:focus-visible{outline:2px solid #9aaf89;outline-offset:-3px}.messages-inbox .conversation-context{position:relative;padding:0;display:block;pointer-events:none}.messages-inbox .conversation-kind{display:block;color:#697b60;font-size:10px;font-weight:650;margin-bottom:5px}.messages-inbox .conversation-profile-pair{margin:0}.messages-inbox .conversation-listing-card{padding:0;background:transparent;border:0;gap:13px}.messages-inbox .conversation-listing-cover{width:64px;height:67px}.messages-inbox .conversation-listing-copy>.conversation-listing-link{font-size:15px;position:relative;z-index:2;pointer-events:auto}.messages-inbox .conversation-listing-location,.messages-inbox .conversation-listing-facts{font-size:12px;white-space:normal}.messages-inbox .conversation-summary{display:flex;align-items:center;gap:10px;min-width:0;margin:12px 0 9px}.messages-inbox .conversation-preview{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;line-height:1.6;color:#67745e}.messages-inbox .has-unread .conversation-preview{font-weight:650;color:#354e2e}.conversation-time{font-size:11px;color:#7a8772;white-space:nowrap}.conversation-unread{display:inline-flex;align-items:center;justify-content:center;min-width:23px;height:23px;padding:0 6px;border-radius:20px;background:#be3236;color:#fff;font-size:11px;font-weight:750}.conversation-unread[hidden]{display:none}.conversation-person-label{display:flex;align-items:center;gap:6px;color:#78856e;font-size:11px;line-height:1.5}.conversation-person-label>.advertiser-info{position:relative;z-index:2}.conversation-person-label .account-type-icon{width:22px;height:22px}.conversation-person-label .account-type-icon svg{width:13px;height:13px}
 .messages-layout.messages-chat-view{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);height:620px;max-height:78dvh;min-height:400px}.messages-chat-view .chat-partner-name{display:flex;align-items:center;gap:6px;margin-top:8px;font-size:11px;color:#77836e}.messages-chat-view .chat-header-copy>.conversation-profile-pair{margin-top:0}.messages-chat-view>.chat{min-height:0}.messages-chat-view .chat-form{flex-shrink:0}.messages-chat-view .chat-messages{overflow:auto;min-height:0}
+
+/* Inbox profiles reserve a footer only for the active marker. */
+.message-profile-card{grid-template-rows:24px minmax(0,1fr);font-size:11.5px;line-height:1.25}
+.message-profile-card.is-active{grid-template-rows:24px minmax(0,1fr)14px}
+.message-profile-title{-webkit-line-clamp:3;max-height:3.75em}
+.message-profile-card.is-active .message-profile-title{-webkit-line-clamp:2;max-height:2.5em}
+.message-profile-picker[hidden]{display:none}
+.conversation-listing-copy>.conversation-listing-link{display:block}
+.conversation-listing-copy>.conversation-listing-link>span{display:inline;white-space:normal;overflow:visible}
+.conversation-listing-copy>.conversation-listing-link>svg:last-child{display:inline-block;vertical-align:-2px;margin-left:4px}
+.conversation-person-label{flex-wrap:wrap;margin:5px 0 0;font-size:12px;line-height:1.45;min-width:0}
+.conversation-partner-name{overflow-wrap:anywhere;min-width:0}
+.conversation-contact-actions{display:inline-flex;align-items:center;gap:4px;position:relative;z-index:2;pointer-events:auto;flex:none}
+.conversation-contact-actions>.icon-button{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:7px;background:#f3f5ef;color:#456a51}
+.conversation-contact-actions>.icon-button:hover{background:#e8eee1}
+.conversation-contact-actions svg{width:17px;height:17px}
+.messages-inbox .conversation-person-label>.advertiser-info{pointer-events:auto}
+.messages-inbox .conversation-listing-copy>.conversation-listing-link{display:block}
+.messages-inbox .conversation-summary{margin-bottom:0}
+.messages-chat-view .conversation-person-label{gap:7px}
+.messages-chat-view .conversation-person-label>.conversation-contact-actions{margin-left:auto}
+.messages-chat-view .chat-header .conversation-listing-card{padding:0;border:0;background:transparent;align-items:flex-start}
+.messages-chat-view .chat-header .conversation-listing-link{font-size:15px}
+.messages-chat-view .chat-header-copy{width:100%}
+/* Keep the same composer node above the keyboard and below all dialogs. */
+.messages-layout.messages-chat-view>.chat{padding-bottom:var(--chat-composer-height,78px);grid-template-rows:auto minmax(0,1fr)}
+.messages-chat-view .chat-messages{max-height:var(--chat-history-available,none)}
+.messages-chat-view .chat-form{position:fixed;left:var(--chat-composer-left,281px);width:var(--chat-composer-width,calc(100% - 324px));bottom:var(--chat-composer-bottom,0px);z-index:30;box-sizing:border-box;display:flex;gap:10px;padding:14px 18px calc(14px + env(safe-area-inset-bottom,0px));border:1px solid #dce3d6;border-bottom:0;border-radius:12px 12px 0 0;background:#fff;box-shadow:0 -5px 24px #26352e14}
+.messages-chat-view .chat-form input{font-size:16px;min-height:44px}
+.messages-chat-view .chat-form button{width:44px;min-width:44px;min-height:44px;border-radius:9px}
+body:has(.messages-chat-view) .content{padding-bottom:105px}
+@media(max-width:1150px) and (min-width:721px){.messages-chat-view .chat-form{left:var(--chat-composer-left,236px);width:var(--chat-composer-width,calc(100% - 264px))}}
+@media(max-width:720px){.message-profile-card{font-size:11px}.messages-chat-view .chat-form{left:var(--chat-composer-left,20px);width:var(--chat-composer-width,calc(100% - 40px));padding:10px 11px calc(10px + env(safe-area-inset-bottom,0px))}.messages-inbox .conversation-listing-copy>.conversation-listing-link>svg:last-child{display:inline-block}.conversation-contact-actions>.icon-button{width:32px;height:32px}.messages-chat-view .chat-header .conversation-listing-link{font-size:13px}}
 .new-message-picker>label{display:block;font-size:12px;color:#697960;margin:20px 0 8px}.new-message-picker>input{width:100%;padding:12px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink);font:inherit}.new-message-results{display:grid;gap:8px;margin-top:17px}.new-message-choice{width:100%;display:flex;align-items:center;gap:11px;text-align:left;padding:12px;border:1px solid var(--line);border-radius:9px;background:#fff}.new-message-choice>span:nth-child(2){min-width:0;flex:1;display:grid;gap:5px}.new-message-choice strong{font-size:14px;overflow-wrap:anywhere}.new-message-choice small,.new-message-choice>span>span{font-size:11px;color:#75826a}.new-message-choice>svg{width:16px;height:16px;flex:none}.new-message-choice:hover,.new-message-choice:focus-visible{background:#f2f6ec}
 @media(max-width:720px){.messages-toolbar{margin-top:16px}.messages-toolbar .btn{font-size:12px;padding:10px 12px}.messages-inbox{padding:4px}.messages-inbox>.conversation-row{padding:13px 10px}.messages-inbox .conversation-listing-cover{width:48px;height:58px}.messages-inbox .conversation-listing-copy>.conversation-listing-link{font-size:13px}.messages-inbox .conversation-listing-link>svg:last-child{display:none}.messages-inbox .conversation-listing-location,.messages-inbox .conversation-listing-facts{font-size:11px}.messages-inbox .conversation-summary{flex-wrap:wrap;gap:7px}.messages-inbox .conversation-preview{flex-basis:60%;font-size:12px}.conversation-time{font-size:10px}.messages-layout.messages-chat-view{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);height:620px;min-height:380px;max-height:76dvh}.messages-chat-view .chat-header{padding:12px}.messages-chat-view .conversation-listing-cover{width:42px;height:50px}}
 
@@ -803,3 +836,36 @@ body:has(.discovery-full-width){--discovery-aside:0px}
  #candidate .property-description,
  #candidate .seller-description{font-size:13px;line-height:1.75}
 }
+
+/* A listing's arrow follows its text rather than stretching to the card edge. */
+.matched-listing-link,.conversation-listing-link,.incoming-card .incoming-title-link,.connection-card .connection-search-title-link{display:inline;white-space:normal}
+.matched-listing-link>span,.conversation-listing-link>span{display:inline;white-space:normal;overflow:visible}
+.matched-listing-link>svg,.conversation-listing-link>svg,.incoming-card .incoming-title-link>svg,.connection-card .connection-search-title-link>svg{display:inline-block;vertical-align:-2px;margin-left:4px}
+.messages-inbox .conversation-listing-link>svg:last-child{display:inline-block}
+@media(max-width:720px){.messages-inbox .conversation-person-label,.messages-chat-view .conversation-person-label{font-size:11px}}
+
+/* A listing entry offers existing profiles before creating another one. */
+.listing-entry-dialog{width:min(760px,calc(100vw - 28px));max-width:760px}
+.listing-entry-dialog h2{padding-right:28px;font-size:23px;line-height:1.35;margin-bottom:22px}
+.listing-entry-guest-options{display:grid;gap:14px;margin-top:22px}
+.listing-entry-guest-options .btn{white-space:normal;line-height:1.5;min-height:54px;text-align:center}
+.listing-entry-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;align-items:start}
+.listing-entry-card{position:relative;min-width:0;aspect-ratio:1;border:2px solid #dfe3e8;border-radius:15px;overflow:hidden;background:#fff;box-shadow:0 3px 12px #1f293709}
+.listing-entry-card.is-active{border-color:#c88732;background:#fff4df;color:#754615;box-shadow:0 2px 6px #94602514}
+.listing-entry-card-select{border:0;background:none;color:inherit;width:100%;height:100%;padding:14px;display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-end;gap:6px;cursor:pointer;text-align:left;font:inherit}
+.listing-entry-card-select>strong{font-size:13px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;width:100%}
+.listing-entry-card-select>small{font-size:10px;line-height:1.4;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.listing-entry-card-select>.listing-entry-card-location{display:block;white-space:nowrap;text-overflow:ellipsis;width:100%}
+.listing-entry-card-image,.listing-entry-card-icon{height:42px;width:50px;object-fit:cover;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;margin-bottom:auto}
+.listing-entry-card-icon{color:#87929f;background:#eef0f3}.listing-entry-card-icon svg{height:28px;width:28px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.listing-entry-active-label{color:#a46420;font-size:10px;font-weight:800;min-height:14px}
+.listing-entry-active-label:empty{display:none}
+.listing-entry-score{position:absolute;top:10px;right:10px;border:0;border-radius:8px;background:#fff1df;color:#94521d;font:inherit;font-weight:800;font-size:16px;padding:6px 8px;cursor:pointer;box-shadow:0 1px 5px #0000000c}
+.listing-entry-score span{font-size:12px}.listing-entry-score:hover{background:#ffe5c0}
+.listing-entry-actions{display:flex;justify-content:center;flex-wrap:wrap;gap:12px;margin-top:22px}
+.listing-entry-actions .btn{white-space:normal}.listing-entry-comparison-score{font-size:22px;color:#94521d}
+.listing-entry-dialog.is-all .listing-entry-cards{grid-template-columns:repeat(3,minmax(0,1fr))}
+.listing-entry-dialog .owned-profile-filter{z-index:2;background:white;padding-bottom:14px;margin-bottom:8px}
+@media(max-width:600px){.listing-entry-dialog h2{font-size:20px}.listing-entry-cards,.listing-entry-dialog.is-all .listing-entry-cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.listing-entry-card-select{padding:10px;gap:4px}.listing-entry-card-select>strong{font-size:11px}.listing-entry-card-select>small{font-size:9px}.listing-entry-card-image,.listing-entry-card-icon{height:34px;width:40px}.listing-entry-score{font-size:13px;top:7px;right:7px;padding:4px 6px}.listing-entry-actions .btn{font-size:12px}}
+
+@media(max-width:600px){.listing-entry-card-select>small{display:none}.listing-entry-card-image,.listing-entry-card-icon{height:24px;width:28px;flex-shrink:0}.listing-entry-card-icon svg{height:21px;width:21px}}

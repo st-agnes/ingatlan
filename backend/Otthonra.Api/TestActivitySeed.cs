@@ -24,6 +24,9 @@ public static class TestActivitySeed
                 || string.IsNullOrEmpty(scenario.Property) || string.IsNullOrEmpty(scenario.Search)
                 || !references.TryGetValue(scenario.Property, out var propertyRef) || propertyRef.Kind != "property"
                 || !references.TryGetValue(scenario.Search, out var searchRef) || searchRef.Kind != "search"
+                || scenario.MinutesAgo is < 0 or > 43200
+                || scenario.PropertyMessageRead && scenario.PropertyMessage is null
+                || scenario.SearchMessageRead && scenario.SearchMessage is null
                 || !pairs.Add((propertyRef.Id, searchRef.Id)))
                 throw new InvalidOperationException("Invalid or duplicate activity fixture pair.");
             var property = properties.SingleOrDefault(item => item.Id == propertyRef.Id);
@@ -42,7 +45,7 @@ public static class TestActivitySeed
                 : buyerMatch.IsExact && sellerMatch.IsExact;
             if (seller.Id == buyer.Id || !AccountTypes.CanInteract(seller.AccountType, buyer.AccountType) || !permittedScore)
                 throw new InvalidOperationException("An activity fixture needs a permitted exact pair or an explicitly enabled, same-location partial pair scoring at least 20 in both perspectives.");
-            var at = now.AddMilliseconds(keys.Count * 10);
+            var at = now.AddMinutes(-(scenario.MinutesAgo ?? 0)).AddMilliseconds(keys.Count * 10);
             foreach (var kind in scenario.Actors)
             {
                 var actor = kind == "property" ? seller : buyer;
@@ -72,9 +75,9 @@ public static class TestActivitySeed
             };
             matches.Add(match);
             foreach (var item in ActivityNotifications.MatchCreated(match, property, search)) Add(item);
-            AddMessage(scenario.PropertyMessage, seller, "property");
-            AddMessage(scenario.SearchMessage, buyer, "search");
-            void AddMessage(string? text, User sender, string kind)
+            AddMessage(scenario.PropertyMessage, seller, "property", scenario.PropertyMessageRead);
+            AddMessage(scenario.SearchMessage, buyer, "search", scenario.SearchMessageRead);
+            void AddMessage(string? text, User sender, string kind, bool read)
             {
                 if (text is null) return;
                 var message = new Message {
@@ -82,7 +85,8 @@ public static class TestActivitySeed
                     MatchId = match.Id, SenderId = sender.Id, Text = Rules.Required(text, "test message", 4000),
                     CreatedAt = at.AddMilliseconds(kind == "property" ? 2 : 3)
                 };
-                messages.Add(message); Add(ActivityNotifications.MessageReceived(message, match, property, search));
+                if (read) message.ReadAt = message.CreatedAt.AddMilliseconds(1);
+                messages.Add(message); Add(ActivityNotifications.MessageReceived(message, match, property, search), read);
             }
         }
         return new(decisions.ToArray(), matches.ToArray(), messages.ToArray(), notifications.ToArray());
@@ -97,5 +101,6 @@ public static class TestActivitySeed
 }
 
 public sealed record TestActivityScenario(string Key, string Property, string Search, string[] Actors,
-    string? PropertyMessage = null, string? SearchMessage = null, bool ReadIncoming = false, bool AllowApproximate = false);
+    string? PropertyMessage = null, string? SearchMessage = null, bool ReadIncoming = false, bool AllowApproximate = false,
+    bool PropertyMessageRead = false, bool SearchMessageRead = false, int? MinutesAgo = null);
 public sealed record TestActivityPlan(Decision[] Decisions, Match[] Matches, Message[] Messages, UserNotification[] Notifications);

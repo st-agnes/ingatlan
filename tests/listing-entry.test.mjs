@@ -1,0 +1,47 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {LISTING_ENTRY_STORAGE_KEY,LISTING_ENTRY_DRAFT_PAUSE_KEY,createListingEntryIntent,listingEntryIntent,loadListingEntryIntent,saveListingEntryIntent,clearListingEntryIntent,pauseEntryDraftAuth,entryDraftAuthPaused,listingEntryMarkup,listingEntryCardMarkup,listingEntryComparisonMarkup} from '../dist/listing-entry.js';
+
+const memory=()=>{const values=new Map();return {getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)};};
+const key='property-'+'a'.repeat(64),at=Date.now();
+const row=(id,score=70,extra={})=>({profile:{kind:'search',id,title:'Világos otthont keresek',locations:['Debrecen'],maxPrice:70,minArea:50,minRooms:2},score,compatible:true,isExact:false,...extra});
+
+test('entry return intents preserve only a typed public source and expire without accepting arbitrary navigation',()=>{
+ const storage=memory(),intent=createListingEntryIntent('property',key,'search',at);assert.ok(intent);
+ const saved=saveListingEntryIntent({...intent,ownerId:'PRIVATE-ID',token:'PRIVATE-TOKEN',data:{maxPrice:999}},storage);
+ assert.deepEqual(loadListingEntryIntent(storage),saved);assert.doesNotMatch(storage.getItem(LISTING_ENTRY_STORAGE_KEY),/PRIVATE|999|ownerId|token|data/);
+ for(const change of [{sourceKind:'search'},{targetKind:'property'},{key:'https://evil.example'},{mode:'register'},{createdAt:at+120000},{createdAt:at-25*60*60*1000},{id:'../elsewhere'}])assert.equal(listingEntryIntent({...intent,...change},at),null);
+ assert.equal(clearListingEntryIntent('other-tab-intent',storage),false);assert.deepEqual(loadListingEntryIntent(storage),saved);assert.equal(clearListingEntryIntent(intent.id,storage),true);assert.equal(loadListingEntryIntent(storage),null);
+ storage.setItem(LISTING_ENTRY_STORAGE_KEY,'{"bad":');assert.equal(loadListingEntryIntent(storage),null);
+});
+test('an entry login can pause unrelated draft autosave without rewriting that draft or storing authentication data',()=>{
+ const storage=memory();storage.setItem('otthonra.onboarding.v1','UNCHANGED-DRAFT');pauseEntryDraftAuth(true,storage,at);
+ assert.equal(entryDraftAuthPaused(storage,at+1000),true);assert.equal(storage.getItem('otthonra.onboarding.v1'),'UNCHANGED-DRAFT');assert.equal(storage.getItem(LISTING_ENTRY_DRAFT_PAUSE_KEY),String(at));
+ assert.equal(entryDraftAuthPaused(storage,at+25*60*60*1000),false);pauseEntryDraftAuth(false,storage);assert.equal(entryDraftAuthPaused(storage,at),false);
+});
+test('anonymous entry offers the exact two choices for either source type without profile or credit actions',()=>{
+ const property=listingEntryMarkup({sourceKind:'property'}),search=listingEntryMarkup({sourceKind:'search'});
+ assert.match(property,/Már regisztráltam a keresésemet a lakáspiac\.com-on/);assert.match(property,/Regisztrálom a keresésemet/);
+ assert.match(search,/Az ingatlanom már szerepel a lakáspiac\.com-on\./);assert.match(search,/Regisztrálom az ingatlanomat/);
+ for(const value of [property,search]){assert.equal((value.match(/data-action="listing-entry-login"/g)||[]).length,1);assert.equal((value.match(/data-action="listing-entry-new"/g)||[]).length,1);assert.doesNotMatch(value,/listing-entry-select|data-id=|credit|kredit/);}
+});
+test('profile selection and score comparison are separate non-nested buttons, with an explicit active label',()=>{
+ const markup=listingEntryCardMarkup(row('own-profile',87,{isActive:true}));
+ assert.match(markup,/class="listing-entry-card is-active"/);assert.match(markup,/Aktív profil/);assert.match(markup,/data-action="listing-entry-select" data-kind="search" data-id="own-profile"/);assert.match(markup,/data-action="listing-entry-score" data-kind="search" data-id="own-profile"/);assert.match(markup,/87%/);
+ assert.equal((markup.match(/<button /g)||[]).length,2);assert.ok(markup.indexOf('</button>')<markup.indexOf('data-action="listing-entry-score"'),'Score opens criteria without selecting the card');
+ const unsafe=listingEntryCardMarkup({...row('safe'),profile:{...row('safe').profile,title:'<script>PRIVATE</script>',kind:'property',image:'javascript:alert(1)'}});assert.doesNotMatch(unsafe,/<script>|src="javascript/);
+});
+test('connected entry offers only viewing, and the full picker search threshold uses the total owned count',()=>{
+ const connected=listingEntryMarkup({sourceKind:'search',signedIn:true,summary:{connection:{connected:true},total:10}});assert.match(connected,/Már felvettétek a kapcsolatot/);assert.match(connected,/Megtekintés/);assert.doesNotMatch(connected,/listing-entry-new|listing-entry-select|listing-entry-more/);
+ for(const total of [1,2,10,11]){
+  const summary={active:row('active',70,{isActive:true}),alternatives:[row('better',90)],total};
+  assert.equal(listingEntryMarkup({sourceKind:'property',signedIn:true,summary}).includes('>Egyéb</button>'),total>1);
+  const all=listingEntryMarkup({sourceKind:'property',signedIn:true,summary,all:true,items:[row('better')],query:'szűkített'});assert.equal(all.includes('id="listing-entry-query"'),total>10);
+ }
+});
+test('entry score explanations reuse the same perspective-sensitive fulfilled and unfulfilled criteria',()=>{
+ const details=[{key:'area',label:'Alapterület',expected:'Legalább 60 m²',actual:'50 m²',matches:false},{key:'rooms',label:'Szobaszám',expected:'2 szoba',actual:'2 szoba',matches:true}];
+ const seller=listingEntryComparisonMarkup({...row('own'),matchDetails:details},'search'),buyer=listingEntryComparisonMarkup({...row('own'),matchDetails:details},'property');
+ assert.match(seller,/Nem teljesülő feltételek/);assert.match(seller,/Legalább 60 m²/);assert.match(buyer,/Az elképzeléseidtől eltérő paraméterek/);assert.match(buyer,/50 m²/);
+ assert.match(seller,/Megfelelő szobaszám/);assert.doesNotMatch(seller,/data-action="listing-entry-select"/);
+});
