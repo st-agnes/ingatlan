@@ -1,0 +1,110 @@
+name: Street performance baseline
+
+on:
+  workflow_dispatch:
+  # Run the first measurement before merging its new workflow. Normal product
+  # changes do not add this workload to their existing required CI checks.
+  pull_request:
+    paths:
+      - '.github/workflows/street-performance.yml'
+      - 'scripts/benchmarks/**'
+      - 'backend/Otthonra.Benchmarks/**'
+      - 'tests/street-performance.test.mjs'
+      - 'docs/STREET-PERFORMANCE.md'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: street-performance-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  baseline:
+    name: Street catalogue memory, startup and concurrent typing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: otthonra_perf
+          MYSQL_USER: otthonra
+          MYSQL_PASSWORD: ci-only-benchmark-password
+          MYSQL_ROOT_PASSWORD: ci-only-benchmark-root-password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="MYSQL_PWD=ci-only-benchmark-password mysql -h 127.0.0.1 -u otthonra otthonra_perf -e 'SELECT 1' >/dev/null 2>&1"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+    env:
+      DOTNET_NOLOGO: 'true'
+      DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+      ConnectionStrings__MySql: Server=127.0.0.1;Port=3306;Database=otthonra_perf;User=otthonra;Password=ci-only-benchmark-password;SslMode=None;AllowPublicKeyRetrieval=True
+      OTTHONRA_BENCHMARK_IMAGE: otthonra-street-benchmark:ci
+      OTTHONRA_BENCHMARK_HELPER: .local/street-performance-tools/Otthonra.Benchmarks.dll
+      OTTHONRA_BENCHMARK_OUTPUT: .local/street-performance
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          # Match the normal CI sparse checkout: preserve every runtime input
+          # without fetching the unrelated polygon research archive.
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/data/
+            /data/streets/
+            /data/neighborhoods/search-areas.geojson.gz
+            /data/neighborhoods/sources/country-osm/municipalities.geojson.gz
+            /data/neighborhoods/sources/country-osm/named-nodes.geojson.gz
+      - uses: ./.github/actions/ci-node
+      - uses: ./.github/actions/ci-dotnet
+      - name: Check the benchmark safety and measurement contracts
+        run: node tests/street-performance.test.mjs
+      - name: Publish the isolated catalogue measurement helper
+        run: dotnet publish backend/Otthonra.Benchmarks/Otthonra.Benchmarks.csproj -c Release -o .local/street-performance-tools
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the actual API with its embedded catalogues
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: backend/Dockerfile
+          tags: otthonra-street-benchmark:ci
+          load: true
+          push: false
+          cache-from: |
+            type=gha,scope=otthonra-api-ci
+            type=gha,scope=otthonra-street-performance
+          cache-to: type=gha,mode=max,scope=otthonra-street-performance
+      - name: Measure the constrained API and simulated typing workload
+        run: node scripts/benchmarks/run-street-benchmark.mjs
+      - name: Publish the aggregate measurement summary
+        if: always()
+        run: |
+          node --input-type=module - <<'JS'
+          import {appendFile, readFile} from 'node:fs/promises';
+          import {join} from 'node:path';
+          let report;
+          try {
+            report = await readFile(join(process.env.OTTHONRA_BENCHMARK_OUTPUT, 'report.md'), 'utf8');
+          } catch (error) {
+            if (error.code !== 'ENOENT') throw error;
+            report = '# Street performance baseline\n\nThe measurement did not produce a completed report. Inspect the failed workflow step; this is not a successful performance result.\n';
+          }
+          await appendFile(process.env.GITHUB_STEP_SUMMARY, report);
+          JS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: street-performance-${{ github.run_id }}-${{ github.run_attempt }}
+          include-hidden-files: true
+          # Only explicit public-data measurement reports are downloadable.
+          # Never upload API logs, environment files or container inspect dumps.
+          path: |
+            .local/street-performance/*.json
+            .local/street-performance/*.md
+          retention-days: 14
+          if-no-files-found: warn
