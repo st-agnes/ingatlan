@@ -50,11 +50,17 @@ assertNoContactData(card,[buyer.user.phone,seller.user.phone,buyer.user.email,se
 assert.deepEqual(await call('/matches',{token:b}),[]);
 const pair={propertyId:property.id,searchRequestId:search.id,liked:true};
 await call('/decisions',{method:'POST',token:s,body:pair,status:402});
-await call('/credits/demo-topup',{method:'POST',token:s,body:{amount:20}});
+const topup=await call('/credits/demo-topup',{method:'POST',token:s,body:{amount:20}});assert.equal(topup.credits,20);assert.equal(topup.entry.amount,20);assert.equal(topup.notification.kind,'credit_added');assert.equal(topup.notification.amount,20);assert.equal(topup.notification.target.page,'credits');assert.equal(Object.hasOwn(topup.entry,'userId'),false);assert.equal(Object.hasOwn(topup.notification,'userId'),false);assert.deepEqual((await call('/credits/ledger',{token:s})).find(entry=>entry.id===topup.entry.id),topup.entry,'The topup receipt carries the persisted canonical ledger row');
 const results=await Promise.all([call('/decisions',{method:'POST',token:s,body:pair}),call('/decisions',{method:'POST',token:s,body:pair})]);
 assert.equal(results.reduce((sum,v)=>sum+v.charged,0),2);assert.equal((await call('/me',{token:s})).credits,18);assert.deepEqual(await call('/matches',{token:b}),[]);
+assert.equal(results.filter(result=>result.recorded).length,1);assert.ok(results.every(result=>result.matchCreated===false&&result.match===null));
+assert.ok(results.every(result=>result.activity===null&&result.notificationSummary===null),'Unrelated decisions do not invent changed activity counters');
+const beforeMutualNotes=await call('/notifications',{token:b}),menuVisit=await call('/notifications/visit',{method:'POST',token:b,body:{through:beforeMutualNotes.visitThrough}});
 assert.equal((await call('/feed',{token:s})).items.some(item=>item.searchRequestId===search.id),false);const matchDecision=await call('/decisions',{method:'POST',token:b,body:pair});assert.ok(matchDecision.matchId);assert.equal(matchDecision.charged,0);
+assert.equal(matchDecision.recorded,true);assert.equal(matchDecision.matchCreated,true);assert.equal(matchDecision.match.id,matchDecision.matchId);assert.equal(matchDecision.match.messagesIncluded,false);assert.deepEqual(matchDecision.match.messages,[]);assert.equal(matchDecision.match.unread,0);assert.equal(matchDecision.match.contact.email,seller.user.email);assert.equal(matchDecision.match.contact.phone,seller.user.phone);assert.equal(matchDecision.match.property.addressDetails,null);assert.equal(matchDecision.match.property.address,'');
+const afterMutual=await call('/me',{token:b}),activityAfterMutual=afterMutual.profileActivity.find(row=>row.kind==='search'&&row.id===search.id);assert.deepEqual(matchDecision.activity,{kind:'search',id:search.id,pendingIncomingLikeCount:activityAfterMutual.pendingIncomingLikeCount,unseenMatchCount:activityAfterMutual.unseenMatchCount});assert.deepEqual(matchDecision.notificationSummary,{unreadCount:afterMutual.unreadNotificationCount,newCount:afterMutual.newNotificationCount,visitedAt:afterMutual.notificationLastVisitAt});assert.equal(matchDecision.notificationSummary.visitedAt,menuVisit.visitedAt);assert.equal(Object.hasOwn(matchDecision.activity,'unreadMessageCount'),false,'Unchanged categories are omitted from a decision receipt');
 const matches=await call('/matches',{token:b});assert.equal(matches.length,1);assert.equal(matches[0].contact.email,seller.user.email);assert.equal(matches[0].contact.phone,seller.user.phone);assert.equal(matches[0].property.address,'','A match must still respect the seller’s hidden-address setting');
+assert.equal(matches[0].messagesIncluded,true);for(const field of ['id','createdAt','property','searchRequest','contact','score','isExact','compatible','unread'])assert.deepEqual(matchDecision.match[field],matches[0][field],`Inline match differs from inbox ${field}`);
 assert.equal(matches[0].property.addressDetails,null,'A mutual match keeps coordinate details owner-only');
 for(const key of ['latitude','longitude','postalCode','geocodingAddressKey','geocodingPlaceId'])assert.equal(Object.hasOwn(matches[0].property,key),false,`A buyer match exposed owner-only ${key}`);
 assert.equal(matches[0].property.street,'');assert.equal(matches[0].property.houseNumber,'');
@@ -63,8 +69,25 @@ const matchId=matches[0].id;await call(`/matches/${matchId}/messages`,{method:'P
 const message=await call(`/matches/${matchId}/messages`,{method:'POST',token:b,body:{text:'Szia! Mikor nézhetem meg?'},status:201});assert.equal(message.senderId,buyer.user.id);
 assert.equal((await call('/matches',{token:s}))[0].messages.length,1);
 const retry=await call('/decisions',{method:'POST',token:s,body:pair});assert.equal(retry.charged,0);assert.equal(retry.matchId,matchId);
+assert.equal(retry.recorded,false);assert.equal(retry.matchCreated,false);assert.equal(retry.match.id,matchId);assert.equal(retry.match.messagesIncluded,false);assert.deepEqual(retry.match.messages,[],'A replay receipt must not download conversation history');assert.equal(retry.match.unread,1);assert.equal(retry.match.contact.email,buyer.user.email);assert.ok(Number.isFinite(retry.match.property.addressDetails.latitude));
+assert.equal(retry.activity,null);assert.equal(retry.notificationSummary,null,'A replay cannot announce a new notification counter mutation');
+const replayForBuyer=await call('/decisions',{method:'POST',token:b,body:pair});assert.equal(replayForBuyer.match.unread,0,'The sender does not count their own message as unread');assert.equal(replayForBuyer.match.property.addressDetails,null);assert.equal(replayForBuyer.match.contact.email,seller.user.email);
+const sellerReply=await call(`/matches/${matchId}/messages`,{method:'POST',token:s,body:{text:'Holnap megnézheted.'},status:201});
+const preview=(await call(`/matches?activeOnly=true&messageMode=latest&matchId=${matchId}`,{token:s}))[0];assert.equal(preview.messagesIncluded,false);assert.deepEqual(preview.messages,[]);assert.deepEqual(preview.lastMessage,sellerReply,'The send receipt and persisted latest-message representation are identical');assert.equal(preview.unread,1,'Latest previews retain the complete received-unread count');
+const cardOnly=(await call(`/matches?activeOnly=true&messageMode=none&matchId=${matchId}`,{token:s}))[0];assert.equal(cardOnly.messagesIncluded,false);assert.deepEqual(cardOnly.messages,[]);assert.equal(Object.hasOwn(cardOnly,'lastMessage'),false);assert.equal(cardOnly.unread,1);
+const exactHistory=await call(`/matches?activeOnly=true&matchId=${matchId}`,{token:s});assert.equal(exactHistory.length,1);assert.equal(exactHistory[0].messagesIncluded,true);assert.equal(exactHistory[0].messages.length,2);assert.equal(exactHistory[0].messages.at(-1).id,sellerReply.id);
+assert.deepEqual(await call(`/matches?messageMode=latest&matchId=${matchId}`,{token:o}),[],'Another account cannot load the selected chat or preview');
+assert.deepEqual(await call('/matches?messageMode=full&matchId=invalid-conversation',{token:s}),[]);assert.deepEqual(await call('/matches?messageMode=full&matchId=',{token:s}),[]);
+await call('/matches?messageMode=unknown',{token:s,status:400});
 await call('/decisions',{method:'POST',token:b,body:{...pair,liked:false},status:409});
 assert.equal((await call('/credits/ledger',{token:s})).filter(x=>x.amount<0).length,1);
+const pendingProperty=await call('/properties',{method:'POST',token:s,status:201,body:{...propertyBody,title:'Megválaszolható érdeklődés'}});
+await call('/me/active',{method:'PUT',token:s,body:{kind:'property',id:pendingProperty.id}});
+assert.deepEqual(await call(`/matches?activeOnly=true&messageMode=full&matchId=${matchId}`,{token:s}),[],'An exact chat cannot bypass the active-profile filter');assert.equal((await call(`/matches?messageMode=full&matchId=${matchId}`,{token:s}))[0].messages.length,2,'Account-wide historical contact access remains available explicitly');
+const outgoingOnly=await call('/decisions',{method:'POST',token:b,body:{propertyId:pendingProperty.id,searchRequestId:search.id,liked:true}});assert.equal(outgoingOnly.activity,null);assert.equal(outgoingOnly.notificationSummary,null);
+assert.equal((await call('/me',{token:s})).pendingIncomingLikeCount,1);
+const declinedIncoming=await call('/decisions',{method:'POST',token:s,body:{propertyId:pendingProperty.id,searchRequestId:search.id,liked:false}}),afterDecline=await call('/me',{token:s});assert.deepEqual(declinedIncoming.activity,{kind:'property',id:pendingProperty.id,pendingIncomingLikeCount:afterDecline.pendingIncomingLikeCount});assert.equal(afterDecline.pendingIncomingLikeCount,0);assert.equal(declinedIncoming.notificationSummary,null);assert.equal(Object.hasOwn(declinedIncoming.activity,'unseenMatchCount'),false);
+await call('/me/active',{method:'PUT',token:s,body:{kind:'property',id:property.id}});
 await call(`/properties/${property.id}`,{method:'DELETE',token:o,status:404});
 await call('/me',{status:401});
 
@@ -96,11 +119,16 @@ await call('/properties',{method:'POST',token:s,body:{...propertyBody,type:'Ház
 await call('/properties',{method:'POST',token:s,body:{...propertyBody,type:'Ház',lotArea:0},status:400});
 const apartment=await call(`/properties/${house.id}`,{method:'PUT',token:s,body:{...propertyBody,lotArea:1280}});
 assert.equal(apartment.lotArea,null);
+const ownSearch=await call('/searches',{method:'POST',token:s,status:201,body:{...searchBody,title:'Saját párosítás tiltása'}});
+await call('/me/active',{method:'PUT',token:s,body:{kind:'property',id:property.id}});
+const beforeOwnPair=await call('/me',{token:s}),beforeOwnLedger=await call('/credits/ledger',{token:s});
+for(const liked of [true,false])await call('/decisions',{method:'POST',token:s,body:{propertyId:property.id,searchRequestId:ownSearch.id,liked},status:400});
+assert.equal((await call('/me',{token:s})).credits,beforeOwnPair.credits);assert.deepEqual(await call('/credits/ledger',{token:s}),beforeOwnLedger);assert.ok(!(await call('/me/entities',{token:s})).decisions.some(row=>row.searchRequestId===ownSearch.id),'A forged own pair cannot store a decision');
 if(process.env.OTTHONRA_UPGRADE_FIXTURE){
  const fixturePath=resolve(process.env.OTTHONRA_UPGRADE_FIXTURE);
  const [buyerEntities,sellerEntities,buyerProfile,sellerProfile,sellerLedger]=await Promise.all([call('/me/entities',{token:b}),call('/me/entities',{token:s}),call('/me',{token:b}),call('/me',{token:s}),call('/credits/ledger',{token:s})]);
  await mkdir(dirname(fixturePath),{recursive:true});
- await writeFile(fixturePath,JSON.stringify({buyerToken:b,sellerToken:s,buyerId:buyer.user.id,sellerId:seller.user.id,propertyId:property.id,searchId:search.id,matchId,expectedBuyerCredits:buyerProfile.credits,expectedCredits:sellerProfile.credits,sellerLedger,messageId:message.id,messageText:message.text,messageCount:1,propertyIds:sellerEntities.properties.map(item=>item.id).sort(),searchIds:buyerEntities.searchRequests.map(item=>item.id).sort(),searchLocations:Object.fromEntries(buyerEntities.searchRequests.map(item=>[item.id,item.locationIds])),propertyLocations:Object.fromEntries(sellerEntities.properties.map(item=>[item.id,{latitude:item.addressDetails.latitude,longitude:item.addressDetails.longitude,neighborhoodIds:item.neighborhoodIds}]))}),{mode:0o600});
+ await writeFile(fixturePath,JSON.stringify({buyerToken:b,sellerToken:s,buyerId:buyer.user.id,sellerId:seller.user.id,propertyId:property.id,searchId:search.id,matchId,expectedBuyerCredits:buyerProfile.credits,expectedCredits:sellerProfile.credits,sellerLedger,messageId:message.id,messageText:message.text,messageCount:2,propertyIds:sellerEntities.properties.map(item=>item.id).sort(),searchIds:buyerEntities.searchRequests.map(item=>item.id).sort(),searchLocations:Object.fromEntries(buyerEntities.searchRequests.map(item=>[item.id,item.locationIds])),propertyLocations:Object.fromEntries(sellerEntities.properties.map(item=>[item.id,{latitude:item.addressDetails.latitude,longitude:item.addressDetails.longitude,neighborhoodIds:item.neighborhoodIds}]))}),{mode:0o600});
  await chmod(fixturePath,0o600);
 }
 console.log('API smoke passed: privacy, authorization, compatibility, concurrent single billing, match, messaging, canonical multi-location OR, optional bounds, and house plot area.');

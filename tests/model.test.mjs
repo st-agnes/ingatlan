@@ -18,9 +18,28 @@ test('feed respects every explicit search limit and excludes own or previously j
 test('buyer like is free; contacts appear only after a reciprocal like',()=>{
  const m=setup();const card=m.feed()[0];assert.equal('email'in card,false);assert.equal('phone'in card,false);
  const before=m.getState().credits;const result=m.decide(card,true);
- assert.equal(result.charged,0);assert.equal(m.getState().credits,before);
+ assert.equal(result.charged,0);assert.equal(result.credits,before);assert.equal(result.recorded,true);assert.equal(result.matchCreated,true);assert.equal(result.matchId,result.match?.id);assert.equal(m.getState().credits,before);
  assert.ok(result.match.partner.email);assert.equal(m.matches().length,4);
- const noReciprocal=m.feed().find(p=>!p.likedYou);assert.equal(m.decide(noReciprocal,true).match,null);
+ const noReciprocal=m.feed().find(p=>!p.likedYou),unmatched=m.decide(noReciprocal,true);assert.equal(unmatched.match,null);assert.equal(unmatched.matchId,null);assert.equal(unmatched.matchCreated,false);assert.equal(unmatched.recorded,true);assert.equal(unmatched.credits,before);
+});
+
+test('decision receipts distinguish a new decision from an already existing historical match',()=>{
+ const memory=store(),initial=createModel(memory);initial.activate('search','own-s1');const card=initial.feed()[0],raw=JSON.parse(memory.getItem(STORAGE_KEY));
+ raw.matches.push({id:'historical-before-decision',...card.pair,createdAt:'2026-10-30T12:00:00Z',unread:0,messages:[]});memory.setItem(STORAGE_KEY,JSON.stringify(raw));
+ const m=createModel(memory),before=m.getState(),receipt=m.decide(card,true);
+ assert.equal(receipt.recorded,true);assert.equal(receipt.matchCreated,false);assert.equal(receipt.matchId,'historical-before-decision');assert.equal(receipt.credits,before.credits);
+ assert.equal(JSON.parse(memory.getItem(STORAGE_KEY)).matches.length,raw.matches.length,'Reusing the historical match never inserts a second record');
+ assert.throws(()=>m.decide(card,true),/már döntöttél/);assert.equal(m.getState().credits,receipt.credits,'Rejecting an already recorded demo decision does not debit again');
+});
+
+test('demo decision receipts return only the changed active counters and post-commit mutual notification totals',()=>{
+ const m=setup(),before=m.getState(),incoming=m.feed().find(item=>item.likedYou);assert.ok(incoming);
+ const receipt=m.decide(incoming,true),after=m.getState(),row=after.profileActivity.find(item=>item.kind===after.active.kind&&item.id===after.active.id);
+ assert.equal(receipt.matchCreated,true);assert.deepEqual(receipt.activity,{kind:after.active.kind,id:after.active.id,pendingIncomingLikeCount:row.pendingIncomingLikeCount,unseenMatchCount:row.unseenMatchCount});
+ assert.deepEqual(receipt.notificationSummary,{unreadCount:after.unreadNotificationCount,newCount:after.newNotificationCount,visitedAt:after.notificationLastVisitAt});assert.ok(receipt.notificationSummary.newCount>before.newNotificationCount,'The receipt includes the newly committed mutual event');
+ const ordinary=m.feed().find(item=>!item.likedYou);assert.ok(ordinary);const untouched=m.decide(ordinary,false);assert.equal(untouched.activity,null);assert.equal(untouched.notificationSummary,null,'An ordinary decision does not request or invent unaffected counters');
+ const reply=setup(),active=reply.getState().active,prior=reply.getState().pendingIncomingLikeCount,pass=reply.decide(reply.feed().find(item=>item.likedYou),false);
+ assert.deepEqual(pass.activity,{kind:active.kind,id:active.id,pendingIncomingLikeCount:prior-1});assert.equal(pass.matchCreated,false);assert.equal(pass.notificationSummary,null);assert.equal(Object.hasOwn(pass.activity,'unseenMatchCount'),false,'A declined incoming interest does not rewrite unrelated unseen matches');
 });
 test('matched-card scores retain canonical buyer and seller perspectives without changing match history',()=>{
  const memory=store(),clock=()=>new Date('2026-10-31T12:00:00Z').toISOString(),seed=createModel(memory,clock);seed.activate('search','own-s1');
@@ -505,6 +524,15 @@ function refundFixture({agent=false}={}) {
  const decision=raw.decisions.find(d=>d.propertyId===item.pair.propertyId&&d.searchId===item.pair.searchId&&d.actorKind===(agent?'search':'property'));
  return {storage,m,item,decision,balance,setClock:value=>{clock=value;},reload:()=>createModel(storage,()=>clock)};
 }
+
+test('the decision receipt balance includes refund catch-up performed before the accepted write',()=>{
+ const t=refundFixture(),next=t.m.feed()[0],before=t.m.getState().credits;
+ assert.equal(before,t.balance-2);t.setClock(REFUND_DEADLINE);
+ const receipt=t.m.decide(next,false);
+ assert.equal(receipt.recorded,true);assert.equal(receipt.matchCreated,false);assert.equal(receipt.charged,0);assert.equal(receipt.credits,t.balance);
+ assert.notEqual(receipt.credits,before-receipt.charged,'The receipt cannot be reconstructed from the old UI balance minus this write charge');
+ assert.equal(t.m.getState().credits,receipt.credits);assert.equal(refunds(t.m).length,1);
+});
 
 test('paid unanswered likes refund exactly at fourteen days once, persisting a private notification and ledger reference',()=>{
  const t=refundFixture();t.setClock('2026-11-15T11:59:59.999Z');
@@ -1060,6 +1088,26 @@ test('active-only matches scope leaves account-wide conversations available afte
  m.activate('property','own-p1');assert.deepEqual(m.matches({activeOnly:true}),[]);assert.deepEqual(m.matches().map(row=>row.id),all.map(row=>row.id));
  const original=all[0].messages.length;m.sendMessage(all[0].id,'A profilváltás után is elérem ezt a beszélgetést.');
  assert.equal(m.matches().find(row=>row.id===all[0].id).messages.length,original+1);
+});
+
+test('demo match message projections and exact selection mirror the hosted card list and thread contracts',()=>{
+ const memory=store(),initial=createModel(memory);initial.activate('search','own-s1');const raw=JSON.parse(memory.getItem(STORAGE_KEY)),record=raw.matches.find(row=>row.id==='m1');
+ const other=raw.properties.find(row=>row.id===record.propertyId).ownerId;
+ record.messages=[
+  {id:'received-new',senderId:other,text:'Friss kapott üzenet',createdAt:'2026-12-13T08:02:00Z',readAt:null},
+  {id:'sent-latest',senderId:raw.userId,text:'A legfrissebb elküldött üzenet',createdAt:'2026-12-13T08:03:00Z',readAt:null},
+  {id:'received-read',senderId:other,text:'Már olvasott üzenet',createdAt:'2026-12-13T08:01:00Z',readAt:'2026-12-13T08:02:00Z'},
+  {id:'received-old',senderId:other,text:'Régebbi kapott üzenet a tömb végén',createdAt:'2026-12-13T08:00:00Z',readAt:null}
+ ];memory.setItem(STORAGE_KEY,JSON.stringify(raw));const m=createModel(memory),full=m.matches({activeOnly:true,matchId:'m1'});
+ assert.equal(full.length,1);assert.equal(full[0].messages.length,4);assert.equal(full[0].unread,2);assert.equal(Object.hasOwn(full[0],'lastMessage'),false);
+ const before=memory.getItem(STORAGE_KEY),latest=m.matches({activeOnly:true,messageMode:'latest',matchId:'m1'})[0];
+ assert.equal(latest.messagesIncluded,false);assert.deepEqual(latest.messages,[]);assert.equal(latest.lastMessage.id,'sent-latest');assert.equal(latest.lastMessage.senderId,raw.userId);assert.equal(latest.unread,2);
+ latest.lastMessage.text='A megjelenített másolat módosítása';assert.equal(m.matches({matchId:'m1'})[0].messages.find(message=>message.id==='sent-latest').text,'A legfrissebb elküldött üzenet');
+ const none=m.matches({activeOnly:true,messageMode:'none',matchId:'m1'})[0];assert.equal(none.messagesIncluded,false);assert.deepEqual(none.messages,[]);assert.equal(Object.hasOwn(none,'lastMessage'),false);assert.equal(none.unread,2);assert.equal(memory.getItem(STORAGE_KEY),before,'List and card reads never mark messages or matches seen');
+ assert.deepEqual(m.matches({matchId:'unknown-conversation'}),[]);m.activate('search','own-s2');assert.deepEqual(m.matches({activeOnly:true,messageMode:'latest',matchId:'m1'}),[]);assert.equal(m.matches({messageMode:'latest',matchId:'m1'}).length,1,'An explicit account-wide historical query retains ownership-based access');
+ for(const messageMode of ['',null,false,'recent','FULL'])assert.throws(()=>m.matches({messageMode}),/beszélgetés-lekérdezés/);
+ for(const matchId of ['',false,1,[], 'x'.repeat(201),'bad\nid'])assert.throws(()=>m.matches({matchId}),/beszélgetésazonosító/);
+ const controller=new AbortController();controller.abort();assert.throws(()=>m.matches({signal:controller.signal,messageMode:'none'}),error=>error.code==='API_READ_CANCELLED');
 });
 
 

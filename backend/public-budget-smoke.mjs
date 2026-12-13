@@ -90,6 +90,7 @@ export async function checkPublicBudgets(call,{buyer,seller}){
  await decide(seller,primary,search,true,false,400);assert.equal((await call('/me',{token:seller})).credits,before);
  await call('/credits/demo-topup',{token:seller,method:'POST',body:{amount:20}});
  const match=await decide(seller,primary,search,true,true);assert.equal(match.charged,2);assert.ok(match.matchId);
+ assert.equal(match.match.id,match.matchId);assert.equal(match.match.messagesIncluded,false);assert.deepEqual(match.match.messages,[]);publicBudget(match.match.searchRequest);assert.equal(match.match.searchRequest.maxPrice,70_000_000);assert.equal(match.match.score,protectedRow.compatibilityScore);assert.equal(match.match.isExact,false);
  assert.equal((await decide(seller,primary,search,true,true)).charged,0,'Retry remains exactly-once even with asymmetric budget matching');
  const sellerMatch=(await call('/matches',{token:seller})).find(row=>row.id===match.matchId);assert.ok(sellerMatch);publicBudget(sellerMatch.searchRequest);
  assert.equal(sellerMatch.searchRequest.maxPrice,70_000_000,'A mutual match does not disclose a private negotiation ceiling');
@@ -98,6 +99,7 @@ export async function checkPublicBudgets(call,{buyer,seller}){
  const buyerMatch=(await call('/matches?activeOnly=true',{token:buyer})).find(row=>row.id===match.matchId);assert.ok(buyerMatch);
  assert.equal(buyerMatch.score,100,'The same matched pair uses the owner-only true budget on buyer cards');
  assert.equal(buyerMatch.isExact,true);assert.equal(buyerMatch.compatible,true);
+ const buyerReplay=await decide(buyer,primary,search,true);assert.equal(buyerReplay.recorded,false);assert.equal(buyerReplay.matchCreated,false);assert.equal(buyerReplay.match.searchRequest.maxPrice,80_000_000);assert.equal(buyerReplay.match.score,100);assert.equal(buyerReplay.match.isExact,true);assert.equal(buyerReplay.match.property.addressDetails,null);
  const history=(await call('/me/entities',{token:seller})).decisions.find(row=>row.searchRequestId===search.id);assert.ok(history);publicBudget(history.search);
  assert.equal(history.search.maxPrice,70_000_000);
  await activate(seller,'property',higher.id);

@@ -112,7 +112,7 @@ if(mode==='--setup'){
  const f=JSON.parse(await readFile(fixturePath,'utf8'));
  if(mode==='--verify'){
   // Simultaneous catch-up paths exercise the same durable refunds independently.
-  await Promise.all(Array.from({length:12},(_,i)=>api(i%3===0?'/me':i%3===1?'/credits/ledger':'/notifications',{token:f.tokens[i%2===0?'seller':'agent']})));
+  await Promise.all(Array.from({length:12},(_,i)=>api(['/me','/credits/ledger','/notifications','/me/entities'][i%4],{token:f.tokens[i%2===0?'seller':'agent']})));
   for(const [key,expectedRefund,count] of [['seller',6,3],['agent',1,1],['buyer',0,0]]){
    const token=f.tokens[key],profile=await api('/me',{token}),baseline=f.notificationBaselines[key];assert.equal(profile.credits,f.balances[key]+expectedRefund);assert.equal(profile.unreadNotificationCount,baseline.unreadCount+count);
    const notifications=await api('/notifications',{token});assert.equal(notifications.total,baseline.total+count);assert.equal(notifications.unreadCount,baseline.unreadCount+count);assert.equal(notifications.items.length,notifications.total);

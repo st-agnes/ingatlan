@@ -206,11 +206,13 @@ api.MapPut("/me", async (ProfileInput input, AppDb db, ClaimsPrincipal principal
 });
 api.MapGet("/me/entities", async (bool? includeDecisions, AppDb db, ClaimsPrincipal principal, LikeRefundService refunds, CancellationToken cancellationToken) =>
 {
-    await refunds.RunAsync(principal.UserId(), cancellationToken);
+    var decisionsIncluded = includeDecisions is not false;
+    // Lean workspace reads accompany /me, which owns balance/refund catch-up.
+    // Standalone/default history reads retain their existing durable catch-up.
+    if (decisionsIncluded) await refunds.RunAsync(principal.UserId(), cancellationToken);
     var user = await CurrentUser(db, principal);
     var properties = await db.Properties.AsNoTracking().Where(x => x.OwnerId == user.Id && !x.Archived).OrderByDescending(x => x.CreatedAt).ToListAsync();
     var searches = await db.SearchRequests.AsNoTracking().Where(x => x.OwnerId == user.Id && !x.Archived).OrderByDescending(x => x.CreatedAt).ToListAsync();
-    var decisionsIncluded = includeDecisions is not false;
     object[] decisions = [];
     if (decisionsIncluded)
     {
@@ -229,9 +231,10 @@ api.MapGet("/me/entities", async (bool? includeDecisions, AppDb db, ClaimsPrinci
             property = Dto.Property(row.Property, ownerAccountType: ownerProfiles[row.Property.OwnerId].AccountType, ownerGivenName: ownerProfiles[row.Property.OwnerId].FirstName), search = Dto.Search(row.Search, ownerProfiles[row.Search.OwnerId].AccountType, ownerGivenName: ownerProfiles[row.Search.OwnerId].FirstName, own: row.Search.OwnerId == user.Id)
         }).ToArray();
     }
-    var reportedOwnerIds = await db.UserReports.AsNoTracking().Where(report => report.ReporterId == user.Id).Select(report => report.ReportedUserId).Distinct().ToListAsync();
-    var reportedEntities = await db.UserReports.AsNoTracking().Where(report => report.ReporterId == user.Id)
-        .Select(report => new { report.EntityKind, report.EntityId, report.Reason }).ToListAsync();
+    var reports = await db.UserReports.AsNoTracking().Where(report => report.ReporterId == user.Id)
+        .Select(report => new { report.ReportedUserId, report.EntityKind, report.EntityId, report.Reason }).ToListAsync(cancellationToken);
+    var reportedOwnerIds = reports.Select(report => report.ReportedUserId).Distinct().ToArray();
+    var reportedEntities = reports.Select(report => new { report.EntityKind, report.EntityId, report.Reason }).ToArray();
     return Results.Ok(new { properties = properties.Select(p => Dto.Property(p, true, user.AccountType, ownerGivenName: user.FirstName)), searchRequests = searches.Select(s => Dto.Search(s, user.AccountType, own: true, ownerGivenName: user.FirstName)), decisions, decisionsIncluded, reportedOwnerIds, reportedEntities, active = user.ActiveKind is null ? null : new { kind = user.ActiveKind, id = user.ActiveEntityId } });
 });
 api.MapPut("/me/active", async (ActiveInput input, AppDb db, ClaimsPrincipal principal) =>
@@ -378,18 +381,23 @@ api.MapPost("/decisions", async (DecisionInput input, AppDb db, ClaimsPrincipal 
     if (!ownsActive) throw new ApiException(403, "A döntéshez előbb aktiváld a saját ingatlanodat vagy keresésedet.");
     var directListing = PublicListingContext.IsDirectDecision(input.ListingKey, kind, p, s);
     var counterpartId = kind == "property" ? s.OwnerId : p.OwnerId;
-    var counterpartType = await db.Users.AsNoTracking().Where(owner => owner.Id == counterpartId)
-        .Select(owner => owner.AccountType).SingleAsync();
+    var counterpartType = pairUsers.Single(owner => owner.Id == counterpartId).AccountType;
     if (!AccountTypes.CanInteract(user.AccountType, counterpartType))
         throw new ApiException(400, "Ingatlanközvetítők egymás profiljára nem adhatnak visszajelzést.");
-    var prior = await db.Decisions.SingleOrDefaultAsync(x => x.PropertyId == p.Id && x.SearchRequestId == s.Id && x.ActorKind == kind);
+    // The pair is locked and its unique actor-kind key permits at most two
+    // decisions. Reuse this one lookup for replay and reciprocal interest.
+    var pairDecisions = await db.Decisions.Where(x => x.PropertyId == p.Id && x.SearchRequestId == s.Id).ToArrayAsync(cancellationToken);
+    var prior = pairDecisions.SingleOrDefault(x => x.ActorKind == kind);
     if (prior is not null)
     {
         if (prior.Liked != input.Liked) throw new ApiException(409, "Ezt a párost már elbíráltad. A döntés végleges.");
         var previousMatch = await db.Matches.SingleOrDefaultAsync(x => x.PropertyId == p.Id && x.SearchRequestId == s.Id);
-        var previousPrompt = kind == "search" && !input.Liked ? await SellerFeedback.PendingAsync(db, uid, clock.GetUtcNow().UtcDateTime, cancellationToken) : null;
-        await tx.CommitAsync(); return Results.Ok(new { matchId = previousMatch?.Id, charged = 0, credits = user.Credits, feedbackPrompt = previousPrompt });
+        var previousPrompt = await SellerFeedback.PendingAsync(db, uid, clock.GetUtcNow().UtcDateTime, cancellationToken);
+        var previousReceipt = previousMatch is null ? null : await DecisionMatchReceipt(db, previousMatch, p, s, user, pairUsers, cancellationToken);
+        await tx.CommitAsync(); return Results.Ok(new { matchId = previousMatch?.Id, match = previousReceipt, recorded = false, matchCreated = false, charged = 0, credits = user.Credits, feedbackPrompt = previousPrompt,
+            activity = (DecisionActivityReceipt?)null, notificationSummary = (NotificationSummaryReceipt?)null });
     }
+    if (p.OwnerId == s.OwnerId) throw new ApiException(400, "Saját ingatlanod és saját keresésed között nem hozhatsz létre érdeklődést.");
     var evaluation = await MatchingPairEvaluation.EvaluateAsync(db, p, s,
         sellerPerspective: kind == "property", includeReasons: false, cancellationToken: cancellationToken);
     if (!evaluation.Eligible) throw new ApiException(400, "Az ingatlan helyszíne vagy típusa nem felel meg az aktív keresésnek.");
@@ -406,18 +414,47 @@ api.MapPost("/decisions", async (DecisionInput input, AppDb db, ClaimsPrincipal 
     db.Decisions.Add(decision);
     if (charge > 0) { user.Credits -= charge; db.CreditEntries.Add(new CreditEntry { UserId = uid, Amount = -charge, Description = kind == "search" ? "Ingatlan kedvelése közvetítőként" : "Ingatlan ajánlása egy keresőnek", DecisionId = decision.Id }); }
     Match? match = null;
-    if (input.Liked && await db.Decisions.AnyAsync(x => x.PropertyId == p.Id && x.SearchRequestId == s.Id && x.ActorKind != kind && x.Liked))
+    var oppositeLike = pairDecisions.SingleOrDefault(row => row.ActorKind != kind && row.Liked);
+    if (input.Liked && oppositeLike is not null)
     {
-        match = new Match { PropertyId = p.Id, SearchRequestId = s.Id }; db.Matches.Add(match);
+        match = new Match { PropertyId = p.Id, SearchRequestId = s.Id };
+        match.CreatedAt = NotificationVisits.Normalize(match.CreatedAt);
+        db.Matches.Add(match);
     }
     var feedbackPrompt = kind == "search" && !input.Liked
-        ? await SellerFeedback.OnPassAsync(db, user, p, decision, now, cancellationToken) : null;
-    await db.SaveChangesAsync(); await tx.CommitAsync(); return Results.Ok(new { matchId = match?.Id, charged = charge, credits = user.Credits, feedbackPrompt });
+        ? await SellerFeedback.OnPassAsync(db, user, p, decision, now, cancellationToken)
+        : await SellerFeedback.PendingAsync(db, uid, now, cancellationToken);
+    await db.SaveChangesAsync(cancellationToken);
+    var matchReceipt = match is null ? null : await DecisionMatchReceipt(db, match, p, s, user, pairUsers, cancellationToken, evaluation);
+    // Return only counters affected by this write. Unrelated ordinary decisions
+    // issue no activity/notification count query and never load other profiles.
+    var answeredIncoming = oppositeLike?.ActorUserId == counterpartId;
+    DecisionActivityReceipt? activity = null;
+    if (answeredIncoming || match is not null)
+    {
+        int? pending = answeredIncoming ? await IncomingLikes.Awaiting(db, user).CountAsync(cancellationToken) : null;
+        var activeId = kind == "property" ? p.Id : s.Id;
+        int? unseen = match is null ? null : kind == "property"
+            ? await db.Matches.AsNoTracking().CountAsync(row => row.PropertyId == activeId && row.SellerSeenAt == null, cancellationToken)
+            : await db.Matches.AsNoTracking().CountAsync(row => row.SearchRequestId == activeId && row.BuyerSeenAt == null, cancellationToken);
+        activity = new(kind!, activeId, pending, unseen);
+    }
+    var notificationSummary = match is null ? null : await DecisionNotificationSummary(db, user, cancellationToken);
+    await tx.CommitAsync(cancellationToken); return Results.Ok(new { matchId = match?.Id, match = matchReceipt, recorded = true, matchCreated = match is not null, charged = charge, credits = user.Credits, feedbackPrompt,
+        activity, notificationSummary });
 });
-api.MapGet("/matches", async (bool? activeOnly, AppDb db, ClaimsPrincipal principal, CancellationToken cancellationToken) =>
+api.MapGet("/matches", async (bool? activeOnly, string? messageMode, string? matchId, AppDb db, ClaimsPrincipal principal, HttpContext http, CancellationToken cancellationToken) =>
 {
     var uid = principal.UserId();
+    var mode = (messageMode ?? (http.Request.Query.ContainsKey("messageMode") ? "" : "full")).Trim().ToLowerInvariant();
+    if (mode is not ("none" or "latest" or "full")) throw new ApiException(400, "Érvénytelen beszélgetésnézet.");
+    var exactMatch = http.Request.Query.ContainsKey("matchId");
+    var requestedMatch = Guid.Empty;
+    // A malformed/stale route is an unavailable conversation, not an inbox read.
+    if (exactMatch && (!Guid.TryParse(matchId, out requestedMatch) || requestedMatch == Guid.Empty))
+        return Results.Ok(Array.Empty<object>());
     var matchingRows = db.Matches.AsNoTracking();
+    if (exactMatch) matchingRows = matchingRows.Where(match => match.Id == requestedMatch);
     if (activeOnly == true)
     {
         var active = await db.Users.AsNoTracking().Where(user => user.Id == uid)
@@ -447,16 +484,29 @@ api.MapGet("/matches", async (bool? activeOnly, AppDb db, ClaimsPrincipal princi
         : await ConversationMessages.UnreadInMatches(db.Messages.AsNoTracking(), matchIds, uid)
             .GroupBy(message => message.MatchId).Select(group => new { MatchId = group.Key, Count = group.Count() })
             .ToDictionaryAsync(group => group.MatchId, group => group.Count, cancellationToken);
+    var partnerIds = rows.Select(row => row.Property.OwnerId == uid ? row.Search.OwnerId : row.Property.OwnerId).Distinct().ToArray();
+    var contacts = partnerIds.Length == 0 ? new Dictionary<Guid, ListingConnectionContact>()
+        : (await db.Users.AsNoTracking().Where(user => partnerIds.Contains(user.Id))
+            .Select(user => new { user.Id, user.FirstName, user.LastName, user.Email, user.Phone, user.AccountType })
+            .ToListAsync(cancellationToken)).ToDictionary(user => user.Id,
+                user => new ListingConnectionContact(user.Id, UserNames.Display(user.FirstName, user.LastName), user.Email, user.Phone, user.AccountType));
+    List<Message> messages = matchIds.Length == 0 || mode != "full" ? []
+        : await db.Messages.AsNoTracking().Where(message => matchIds.Contains(message.MatchId))
+            .OrderBy(message => message.MatchId).ThenBy(message => message.CreatedAt).ThenBy(message => message.Id)
+            .ToListAsync(cancellationToken);
+    var histories = messages.GroupBy(message => message.MatchId).ToDictionary(group => group.Key, group => group.ToArray());
+    var latest = matchIds.Length == 0 || mode != "latest" ? new Dictionary<Guid, Message>()
+        : (await ConversationMessages.LatestInMatches(db.Messages.AsNoTracking(), matchIds).ToListAsync(cancellationToken))
+            .ToDictionary(message => message.MatchId);
     var results = new List<object>();
     foreach (var row in rows)
     {
         var partnerId = row.Property.OwnerId == uid ? row.Search.OwnerId : row.Property.OwnerId;
         var evaluation = (row.Property.OwnerId == uid ? sellerEvaluations : buyerEvaluations)[(row.Property.Id, row.Search.Id)];
-        var contact = await db.Users.AsNoTracking().SingleAsync(x => x.Id == partnerId);
-        var messages = await db.Messages.AsNoTracking().Where(x => x.MatchId == row.Match.Id).OrderBy(x => x.CreatedAt).ThenBy(x => x.Id).ToListAsync(cancellationToken);
-        results.Add(new { row.Match.Id, row.Match.CreatedAt, seenAt = row.Property.OwnerId == uid ? row.Match.SellerSeenAt : row.Match.BuyerSeenAt, score = evaluation.Eligible ? (int?)evaluation.Score : null,
-            isExact = evaluation.Eligible && evaluation.IsExact, compatible = evaluation.Eligible,
-            property = Dto.Property(row.Property, row.Property.OwnerId == uid, ownerProfiles[row.Property.OwnerId].AccountType, ownerGivenName: ownerProfiles[row.Property.OwnerId].FirstName, includeOwnedLocationDetails: row.Property.OwnerId == uid), searchRequest = Dto.Search(row.Search, ownerProfiles[row.Search.OwnerId].AccountType, ownerGivenName: ownerProfiles[row.Search.OwnerId].FirstName, own: row.Search.OwnerId == uid), contact = new { contact.Id, contact.Name, contact.Email, contact.Phone, contact.AccountType }, messages = messages.Select(Dto.Message), unread = unreadCounts.GetValueOrDefault(row.Match.Id) });
+        results.Add(Dto.Match(row.Match, row.Property, row.Search, uid, contacts[partnerId],
+            ownerProfiles[row.Property.OwnerId], ownerProfiles[row.Search.OwnerId], evaluation,
+            unreadCounts.GetValueOrDefault(row.Match.Id), mode == "full" ? histories.GetValueOrDefault(row.Match.Id) ?? [] : null,
+            includeLastMessage: mode == "latest", lastMessage: latest.GetValueOrDefault(row.Match.Id)));
     }
     return Results.Ok(results);
 });
@@ -492,11 +542,15 @@ api.MapPost("/matches/{id:guid}/messages", async (Guid id, MessageInput input, A
     await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
     _ = await ActivityNotifications.LockUsersAsync(db, new[] { owners.SellerId, owners.BuyerId }, cancellationToken);
     // Recheck after waiting for account locks: a scoped TEST reset may have removed the match.
-    if (!await (from m in db.Matches.AsNoTracking() join p in db.Properties.AsNoTracking() on m.PropertyId equals p.Id
-        join s in db.SearchRequests.AsNoTracking() on m.SearchRequestId equals s.Id
-        where m.Id == id && p.OwnerId == owners.SellerId && s.OwnerId == owners.BuyerId select m.Id).AnyAsync(cancellationToken))
-        throw new ApiException(404, "A párosítás nem található.");
+    // Track the authorized post-lock pair once; the notification save pipeline
+    // can reuse these exact entities instead of fetching all three again.
+    _ = await (from m in db.Matches.AsTracking() join p in db.Properties.AsTracking() on m.PropertyId equals p.Id
+        join s in db.SearchRequests.AsTracking() on m.SearchRequestId equals s.Id
+        where m.Id == id && p.OwnerId == owners.SellerId && s.OwnerId == owners.BuyerId
+        select new { Match = m, Property = p, Search = s }).SingleOrDefaultAsync(cancellationToken)
+        ?? throw new ApiException(404, "A párosítás nem található.");
     var message = new Message { MatchId = id, SenderId = uid, Text = Rules.Required(input.Text, "üzenet", 4000) };
+    message.CreatedAt = NotificationVisits.Normalize(message.CreatedAt);
     db.Messages.Add(message); await db.SaveChangesAsync(cancellationToken); await transaction.CommitAsync(cancellationToken);
     return Results.Created($"/api/matches/{id}/messages/{message.Id}", Dto.Message(message));
 });
@@ -539,14 +593,26 @@ api.MapGet("/credits/ledger", async (AppDb db, ClaimsPrincipal principal, LikeRe
 });
 if (deployment.AllowDemoTopup)
 {
-    api.MapPost("/credits/demo-topup", async (TopupInput input, AppDb db, ClaimsPrincipal principal) =>
+    api.MapPost("/credits/demo-topup", async (TopupInput input, AppDb db, ClaimsPrincipal principal, CancellationToken cancellationToken) =>
     {
         if (input.Amount is not (20 or 50 or 100 or 250)) throw new ApiException(400, "Válassz 20, 50, 100 vagy 250 tesztkreditet.");
         var uid = principal.UserId(); await using var tx = await db.Database.BeginTransactionAsync();
         var user = (await db.Users.FromSqlInterpolated($"SELECT * FROM `Users` WHERE `Id` = {uid} FOR UPDATE").ToListAsync()).SingleOrDefault() ?? throw new ApiException(401, "A fiók nem található.");
         if (user.Credits > 1_000_000 - input.Amount) throw new ApiException(400, "Elérted a tesztegyenleg felső korlátját.");
-        user.Credits += input.Amount; db.CreditEntries.Add(new CreditEntry { UserId = uid, Amount = input.Amount, Description = deployment.TopupDescription });
-        await db.SaveChangesAsync(); await tx.CommitAsync(); return Results.Ok(new { credits = user.Credits });
+        var entry = new CreditEntry { UserId = uid, Amount = input.Amount, Description = deployment.TopupDescription };
+        // The inline receipt must describe the value persisted by DATETIME(6),
+        // including the credit notification created from this same timestamp.
+        entry.CreatedAt = NotificationVisits.Normalize(entry.CreatedAt);
+        user.Credits += input.Amount; db.CreditEntries.Add(entry);
+        await db.SaveChangesAsync(cancellationToken);
+        var notice = db.ChangeTracker.Entries<UserNotification>().Select(record => record.Entity)
+            .SingleOrDefault(record => record.UserId == uid && record.Kind == "credit_added"
+                && record.EventKey == "credit_added:" + entry.Id.ToString("D"));
+        await tx.CommitAsync(cancellationToken);
+        return Results.Ok(new { credits = user.Credits,
+            entry = new { entry.Id, entry.Amount, entry.Description, entry.CreatedAt, entry.RefundedDecisionId,
+                entry.FeedbackPackageId, entry.RefundedFeedbackPackageId, kind = "other" },
+            notification = notice is null ? null : NotificationItem.From(notice) });
     });
 }
 app.MapPayments();
@@ -563,6 +629,35 @@ static async Task ClearArchivedActive(AppDb db, Guid uid, Guid entityId, bool ar
     if (!archived) return;
     var user = await db.Users.SingleAsync(x => x.Id == uid);
     if (user.ActiveEntityId == entityId) { user.ActiveEntityId = null; user.ActiveKind = null; }
+}
+static async Task<NotificationSummaryReceipt> DecisionNotificationSummary(AppDb db, User user, CancellationToken cancellationToken)
+{
+    // The existing actor account lock covers the new match notification and
+    // its menu-visit boundary. One aggregate reads only this user's scalars.
+    var owned = db.UserNotifications.AsNoTracking().Where(item => item.UserId == user.Id).GroupBy(item => item.UserId);
+    var visitedAt = NotificationVisits.Normalize(user.NotificationLastVisitAt);
+    var counts = visitedAt is DateTime boundary
+        ? await owned.Select(group => new { Unread = group.Count(item => item.ReadAt == null), New = group.Count(item => item.CreatedAt > boundary) }).SingleOrDefaultAsync(cancellationToken)
+        : await owned.Select(group => new { Unread = group.Count(item => item.ReadAt == null), New = group.Count() }).SingleOrDefaultAsync(cancellationToken);
+    return new(counts?.Unread ?? 0, counts?.New ?? 0, visitedAt);
+}
+static async Task<object> DecisionMatchReceipt(AppDb db, Match match, Property property, SearchRequest search,
+    User viewer, User[] participants, CancellationToken cancellationToken, MatchEvaluation? evaluation = null)
+{
+    // A replay can refer to an older conversation. Read only this match's
+    // unread scalar and pair score, never the inbox or any message bodies.
+    var fresh = evaluation is not null;
+    evaluation ??= await MatchingPairEvaluation.EvaluateAsync(db, property, search,
+        sellerPerspective: property.OwnerId == viewer.Id, includeReasons: false, cancellationToken: cancellationToken);
+    var unread = fresh ? 0 : await ConversationMessages.UnreadInMatches(db.Messages.AsNoTracking(), [match.Id], viewer.Id)
+        .CountAsync(cancellationToken);
+    var seller = participants.Single(user => user.Id == property.OwnerId);
+    var buyer = participants.Single(user => user.Id == search.OwnerId);
+    var partner = property.OwnerId == viewer.Id ? buyer : seller;
+    return Dto.Match(match, property, search, viewer.Id,
+        new ListingConnectionContact(partner.Id, partner.Name, partner.Email, partner.Phone, partner.AccountType),
+        new PublicOwnerSummary(seller.AccountType, seller.FirstName),
+        new PublicOwnerSummary(buyer.AccountType, buyer.FirstName), evaluation, unread);
 }
 static async Task<Dictionary<Guid, PublicOwnerSummary>> OwnerProfiles(AppDb db, IEnumerable<Guid> ownerIds)
 {

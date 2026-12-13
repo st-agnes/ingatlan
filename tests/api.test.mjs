@@ -1,7 +1,7 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {locations,MAX_SEARCH_LOCATIONS} from '../dist/locations.js';
-import { ApiModel, API_CONFIG_KEY, connectApi, getModel, disconnectApi, hostedMode, deploymentEnvironment, fetchLanding, fetchPublicListing, publicListingFromApi, detectLandingRegion, getListingMap, listingContextFromApi,listingProfilesFromApi,listingConnectionFromApi } from '../dist/api.js';
+import { ApiModel, API_CONFIG_KEY, connectApi, getModel, disconnectApi, hostedMode, deploymentEnvironment, fetchLanding, fetchPublicListing, publicListingFromApi, detectLandingRegion, getListingMap, listingContextFromApi,listingProfilesFromApi,listingConnectionFromApi,findPublicLocations,findPublicStreets } from '../dist/api.js';
 
 const creditsTarget={page:'credits',entityKind:null,entityId:null,propertyId:null,searchRequestId:null,matchId:null};
 // Valid seller facts shared by unrelated write-flow fixtures; required-field tests override these explicitly.
@@ -100,6 +100,23 @@ test('authentication accepts accessToken and saves no password after verifying a
   assert.notEqual(getModel().mode, 'api');
 });
 
+test('authentication verifies the account before publishing its token without fetching historical decisions or ledger',async()=>{
+ globalThis.localStorage=storage();const calls=[];
+ globalThis.fetch=async(url,options)=>{
+  const target=new URL(url);calls.push({target,...options});
+  assert.equal(globalThis.localStorage.getItem(API_CONFIG_KEY),null,'No unverified credential is published during account verification');
+  if(target.pathname==='/api/auth/login')return response({accessToken:'verified-lean-token'});
+  if(target.pathname==='/api/me')return response(profile);
+  assert.equal(target.pathname,'/api/me/entities','Authentication does not need the private credit ledger');
+  assert.equal(target.searchParams.get('includeDecisions'),'false');
+  return response({properties:[],searches:[search],active:{kind:'search',id:ids.search},decisions:[],decisionsIncluded:false});
+ };
+ const api=await connectApi('https://api.example.hu','anna@example.hu','sample-password');
+ assert.deepEqual(calls.map(call=>call.target.pathname),['/api/auth/login','/api/me','/api/me/entities']);
+ assert.equal(api.userId,ids.user);assert.deepEqual(api.active,{kind:'search',id:ids.search});
+ assert.deepEqual(JSON.parse(globalThis.localStorage.getItem(API_CONFIG_KEY)),{baseUrl:'https://api.example.hu',token:'verified-lean-token'});
+});
+
 test('only a current rejected registration response proves that an unowned draft email can be corrected',async()=>{
   globalThis.localStorage=storage();
   const registration={firstName:'Anna',phone:'+36301234567'};
@@ -186,6 +203,7 @@ test('feed keeps GUID pairs and resolves matchId to contact and message DTOs aft
     '/api/decisions': { matchId: ids.match, charged: 0, credits: 24 },
     '/api/matches': [match]
   }));
+  const targets=[],transport=globalThis.fetch;globalThis.fetch=(url,options)=>{targets.push(new URL(url));return transport(url,options);};
   const api = adapter();
   const card = (await api.feed())[0];
   assert.equal(card.price, 72.9);
@@ -197,11 +215,50 @@ test('feed keeps GUID pairs and resolves matchId to contact and message DTOs aft
   const result = await api.decide(card, true);
   assert.deepEqual(JSON.parse(calls.find(call => call.path === '/api/decisions').body), { propertyId: ids.property, searchRequestId: ids.search, liked: true });
   assert.equal(result.charged, 0);
+  assert.equal(result.credits, 24);
   assert.equal(result.matchId, ids.match);
   assert.equal(result.match.id, ids.match);
   assert.equal(result.match.partner.email, 'peter@example.hu');
   assert.equal(result.match.messages[0].senderId, 'other');
   assert.equal(result.match.search.id, ids.search);
+  const hydration=targets.find(target=>target.pathname==='/api/matches');assert.equal(hydration.searchParams.get('activeOnly'),'true');assert.equal(hydration.searchParams.get('matchId'),ids.match);assert.equal(hydration.searchParams.has('messageMode'),false,'Legacy decision hydration retains full history for the exact authorized thread only');
+});
+
+test('direct recommendation bootstrap reads active identity without fetching decision or credit histories',async()=>{
+ const calls=[];
+ globalThis.fetch=async(url,options)=>{
+  const target=new URL(url);calls.push({target,...options});
+  if(target.pathname==='/api/me')return response(profile);
+  if(target.pathname==='/api/me/entities'){
+   assert.equal(target.searchParams.get('includeDecisions'),'false');
+   return response({properties:[],searches:[search],active:{kind:'search',id:ids.search},decisions:[],decisionsIncluded:false});
+  }
+  assert.equal(target.pathname,'/api/feed','Standalone recommendations never need the private credit ledger');
+  return response({active:{kind:'search',id:ids.search},items:[{property,searchRequest:search,propertyId:ids.property,searchRequestId:ids.search,compatibilityScore:100,isExact:true}]});
+ };
+ const api=adapter(),page=await api.recommendations();
+ assert.deepEqual(api.active,{kind:'search',id:ids.search});assert.equal(api.userId,ids.user);assert.equal(page.items.length,1);
+ assert.equal(calls.length,3);assert.ok(calls.every(call=>call.method==='GET'));
+ await api.recommendations();assert.equal(calls.length,4,'The initialized adapter only requests fresh recommendations on the next explicit call');
+});
+
+test('authenticated and public autocomplete lookups cancel obsolete transport work without replaying it',async()=>{
+ globalThis.OTTHONRA_CONFIG={mode:'api',environment:'test'};globalThis.location={origin:'https://test.example.hu'};
+ const operations=[
+  ['locations',true,(api,signal)=>api.findLocations('Deb',12,{kind:'search',signal})],
+  ['streets',true,(api,signal)=>api.findStreets('Hatvan','city:Debrecen',12,{signal})],
+  ['locations',false,(_api,signal)=>findPublicLocations('Deb',12,{kind:'search',signal})],
+  ['streets',false,(_api,signal)=>findPublicStreets('Hatvan','city:Debrecen',12,{signal})]
+ ];
+ for(const [path,authenticated,lookup]of operations){
+  const calls=[],controller=new AbortController(),api=adapter();let finish;
+  globalThis.fetch=(url,options)=>{calls.push({url:new URL(url),...options});return new Promise(resolve=>{finish=resolve;});};
+  const pending=lookup(api,controller.signal);assert.equal(calls.length,1);assert.equal(calls[0].url.pathname,'/api/'+path);assert.equal(calls[0].method,'GET');
+  assert.equal(!!calls[0].headers.Authorization,authenticated,'Public autocomplete never forwards an authenticated credential');
+  controller.abort();await assert.rejects(pending,error=>error.code==='API_READ_CANCELLED');assert.equal(calls[0].signal.aborted,true);
+  finish(response({items:[]}));await Promise.resolve();assert.equal(calls.length,1,'Retired lookup requests are not retried');
+  await assert.rejects(lookup(api,controller.signal),error=>error.code==='API_READ_CANCELLED');assert.equal(calls.length,1,'An already retired query never reaches the network');
+ }
 });
 
 test('checkout uses numeric credit amount and accepts only a secure redirect URL', async () => {
@@ -839,6 +896,95 @@ test('an acknowledged mutual like can return before optional match hydration wit
  assert.equal((await api.decide(candidate,false,{resolveMatch:false})).matchId,null);assert.equal(emptyCalls.length,1);
 });
 
+test('decision receipts retain authoritative balances and thin authorized match metadata without another request',async()=>{
+ const candidate={kind:'property',pair:{propertyId:ids.property,searchId:ids.search}},api=adapter();api.userId=ids.user;
+ for(const credits of [0,21,24]){
+  const calls=routes({'/api/decisions':{charged:2,credits,recorded:true,matchCreated:true,matchId:ids.match,match:{...match,messages:[],messagesIncluded:false,unread:3}}});
+  const result=await api.decide(candidate,true);
+  assert.equal(result.credits,credits,'The total is the receipt value, never a locally subtracted charge');assert.equal(result.charged,2);
+  assert.equal(result.recorded,true);assert.equal(result.matchCreated,true);
+  assert.equal(result.match.id,ids.match);assert.equal(result.matchId,ids.match);assert.equal(result.match.messagesIncluded,false);assert.deepEqual(result.match.messages,[]);assert.equal(result.match.unread,3);
+  assert.equal(result.match.partner.email,match.contact.email);assert.equal(calls.length,1,'Inline authorization avoids rereading all matches and their message histories');
+  assert.equal(calls[0].path,'/api/decisions');
+ }
+ for(const credits of [undefined,null,'24',-1,1.5,Number.MAX_SAFE_INTEGER+1]){
+  const calls=routes({'/api/decisions':{charged:0,credits,recorded:1,matchCreated:'true'}}),result=await api.decide(candidate,false,{resolveMatch:false});
+  assert.equal(Object.hasOwn(result,'credits'),false,'Unknown legacy totals remain unknown rather than clearing the displayed balance');assert.equal(calls.length,1);
+  assert.equal(Object.hasOwn(result,'recorded'),false);assert.equal(Object.hasOwn(result,'matchCreated'),false);
+ }
+ const calls=routes({'/api/decisions':{charged:0,credits:24,recorded:false,matchCreated:false,matchId:ids.match,match:{...match,messages:[],messagesIncluded:false}}});
+ const replay=await api.decide(candidate,true);assert.equal(replay.recorded,false);assert.equal(replay.matchCreated,false);assert.equal(replay.charged,0);assert.equal(replay.credits,24);assert.equal(calls.length,1,'Replay flags stay false so the client never increments counts twice');
+});
+
+test('decision receipts expose only authoritative changed counters for their exact owned actor',async()=>{
+ const api=adapter(),candidate={kind:'property',pair:{propertyId:ids.property,searchId:ids.search}},visitedAt='2026-12-13T10:00:00.123456Z';
+ const activity={kind:'search',id:ids.search,pendingIncomingLikeCount:0,unseenMatchCount:4,unreadMessageCount:777,ownerPhone:'PRIVATE-EXTRA'};
+ const notificationSummary={unreadCount:7,newCount:2,visitedAt,userEmail:'PRIVATE-EXTRA'};
+ const calls=routes({'/api/decisions':{recorded:true,matchCreated:true,credits:20,activity,notificationSummary}}),receipt=await api.decide(candidate,true,{resolveMatch:false});
+ assert.deepEqual(receipt.activity,{kind:'search',id:ids.search,pendingIncomingLikeCount:0,unseenMatchCount:4});
+ assert.deepEqual(receipt.notificationSummary,{unreadCount:7,newCount:2,visitedAt});assert.doesNotMatch(JSON.stringify(receipt),/PRIVATE-EXTRA|unreadMessageCount/);assert.equal(calls.length,1);
+ for(const value of [null,{},[],{...activity,id:ids.property},{...activity,kind:'property'},{...activity,pendingIncomingLikeCount:-1,unseenMatchCount:'4'}]){
+  routes({'/api/decisions':{recorded:true,activity:value}});assert.equal(Object.hasOwn(await api.decide(candidate,false,{resolveMatch:false}),'activity'),false);
+ }
+ routes({'/api/decisions':{recorded:true,activity:{kind:'property',id:ids.property,pendingIncomingLikeCount:3},notificationSummary:{unreadCount:0,newCount:0,visitedAt:null}}});
+ const seller=await api.decide({kind:'search',pair:candidate.pair},true,{resolveMatch:false});assert.deepEqual(seller.activity,{kind:'property',id:ids.property,pendingIncomingLikeCount:3});assert.deepEqual(seller.notificationSummary,{unreadCount:0,newCount:0,visitedAt:null});
+ for(const value of [null,{},[],{...notificationSummary,unreadCount:-1},{...notificationSummary,newCount:'2'},{...notificationSummary,visitedAt:'not-a-date'}]){
+  routes({'/api/decisions':{recorded:true,notificationSummary:value}});assert.equal(Object.hasOwn(await api.decide(candidate,false,{resolveMatch:false}),'notificationSummary'),false);
+ }
+});
+
+test('thin account reconciliation returns the same current profile fields without loading entities or histories',async()=>{
+ let currentCredits=19;const activity=[{kind:'search',id:ids.search,pendingIncomingLikeCount:2,unreadMessageCount:4,unseenMatchCount:3}];
+ const calls=routes(accountRoutes({'/api/me':()=>response({...profile,credits:currentCredits,profileActivity:activity,newNotificationCount:5,unreadNotificationCount:6,pendingIncomingLikeCount:2,notificationLastVisitAt:'2026-12-13T10:00:00Z'})})),api=adapter();
+ const first=await api.getProfileSummary();assert.equal(calls.length,1);assert.equal(calls[0].path,'/api/me');assert.equal(first.credits,19);assert.deepEqual(first.profileActivity,activity);assert.equal(first.newNotificationCount,5);assert.equal(first.unreadNotificationCount,6);assert.deepEqual(first.active,{kind:'search',id:ids.search});
+ for(const field of ['properties','searches','decisions','ledger','reportedEntities','reportedOwnerIds'])assert.equal(Object.hasOwn(first,field),false,'Summary omission never pretends that '+field+' is empty');
+ const complete=await api.getState({includeLedger:false,includeDecisions:false});for(const key of Object.keys(first))assert.deepEqual(first[key],complete[key],'Summary and full snapshot share the '+key+' projection');
+ currentCredits=17;const latest=await api.getProfileSummary();assert.equal(latest.credits,17);assert.equal(calls.length,4,'The summary is one fresh request with no account cache');assert.equal(api.userId,ids.user);assert.deepEqual(api.active,first.active);
+});
+
+test('an aborted thin account reconciliation cannot overwrite a newer active account reference',async()=>{
+ const api=adapter(),controller=new AbortController();let finish;
+ globalThis.fetch=async()=>await new Promise(resolve=>{finish=resolve;});const pending=api.getProfileSummary({signal:controller.signal});
+ controller.abort();await assert.rejects(pending,error=>error.code==='API_READ_CANCELLED');
+ api.userId='new-user';api.active={kind:'property',id:'new-active'};finish(response({...profile,id:'retired-user',activeEntityId:'retired-active'}));
+ await Promise.resolve();await Promise.resolve();assert.equal(api.userId,'new-user');assert.deepEqual(api.active,{kind:'property',id:'new-active'});
+ let calls=0;globalThis.fetch=async()=>{calls++;throw new Error('Already cancelled');};await assert.rejects(api.getProfileSummary({signal:controller.signal}),error=>error.code==='API_READ_CANCELLED');assert.equal(calls,0);
+});
+
+test('a late successful thin summary is a snapshot and cannot roll back a newer acknowledged adapter selection',async()=>{
+ const api=adapter();api.userId=ids.user;api.active={kind:'search',id:ids.search};let finish;
+ globalThis.fetch=async()=>await new Promise(resolve=>{finish=resolve;});const pending=api.getProfileSummary();
+ api.active={kind:'property',id:ids.property};const latest=api.active;
+ finish(response(profile));const summary=await pending;
+ assert.deepEqual(summary.active,{kind:'search',id:ids.search});assert.equal(api.active,latest,'Only the view may accept or discard the returned old-profile snapshot');assert.equal(api.userId,ids.user);
+});
+
+test('thin inline match receipts do not pretend to include an existing conversation history',async()=>{
+ const api=adapter(),candidate={kind:'property',pair:{propertyId:ids.property,searchId:ids.search}};
+ const calls=routes({'/api/decisions':{credits:24,matchId:ids.match,match:{...match,messagesIncluded:false,unread:7}},'/api/matches':[{...match,messagesIncluded:true}]});
+ const receipt=await api.decide(candidate,true);assert.equal(receipt.match.messagesIncluded,false);assert.deepEqual(receipt.match.messages,[]);assert.equal(receipt.match.unread,7);assert.equal(calls.length,1);
+ const loaded=(await api.matches())[0];assert.equal(loaded.messagesIncluded,true);assert.equal(loaded.messages.length,1);assert.equal(loaded.messages[0].id,match.messages[0].id);
+});
+
+test('deleting an inactive profile keeps the selected profile without fetching state again',async()=>{
+ const calls=routes({['/api/properties/'+ids.property]:null,['/api/searches/'+ids.search]:null}),api=adapter();
+ api.active={kind:'search',id:ids.search};const selected=api.active;
+ assert.equal(await api.deleteEntity('property',ids.property),null);assert.equal(api.active,selected);
+ api.active={kind:'property',id:ids.property};const propertySelected=api.active;
+ await api.deleteEntity('search',ids.search);assert.equal(api.active,propertySelected);
+ await api.deleteEntity('property',ids.property);assert.equal(api.active,null);
+ assert.equal(calls.length,3);assert.ok(calls.every(call=>call.method==='DELETE'),'Deleting a profile needs no follow-up account read');
+});
+
+test('delete acknowledgement cannot clear a newer selection and a failed delete preserves its active profile',async()=>{
+ const api=adapter();let accept;globalThis.fetch=async()=>await new Promise(resolve=>{accept=resolve;});
+ api.active={kind:'search',id:ids.search};const pending=api.deleteEntity('search',ids.search);
+ api.active={kind:'property',id:ids.property};const replacement=api.active;accept(response(null,204));await pending;
+ assert.equal(api.active,replacement,'Only the exact deleted active reference is invalidated after acknowledgement');
+ const calls=routes({['/api/properties/'+ids.property]:()=>response({message:'Temporary delete failure'},503)});
+ await assert.rejects(api.deleteEntity('property',ids.property),error=>error.status===503);assert.equal(api.active,replacement);assert.equal(calls.length,1);
+});
+
 test('apartment height and private garden round-trip while the retired shared garden and derived floor state stay inactive',async()=>{
  const calls=routes({'/api/properties':options=>response({id:ids.property,...JSON.parse(options.body)},201)});
  const input={...exactAddress,title:'Kerti lakás',city:'Debrecen',type:'Lakás',price:60,area:60,rooms:3,floor:'0',buildingFloors:'0',privateGarden:'false',sharedGarden:'true',airConditioning:false,isTopFloor:true};
@@ -1107,6 +1253,36 @@ test('active-only match requests are explicit and default conversation reads rem
  const seen=[];globalThis.fetch=async url=>{seen.push(new URL(url));return response([match]);};
  const api=adapter();assert.equal((await api.matches({activeOnly:true}))[0].id,ids.match);assert.equal(seen[0].pathname,'/api/matches');assert.equal(seen[0].search,'?activeOnly=true');
  assert.equal((await api.matches())[0].partner.name,match.contact.name);assert.equal(seen[1].search,'');
+});
+
+test('match cards and chat lists request only their necessary message projection while an exact thread keeps full history',async()=>{
+ const calls=[],lastMessage={id:'latest-message',userId:'other',body:'A legutóbbi egyeztetés',createdAt:'2026-12-13T10:00:00Z',readAt:null};
+ globalThis.fetch=async(url,options)=>{
+  const target=new URL(url),mode=target.searchParams.get('messageMode')||'full';calls.push({target,...options});
+  return response([{...match,messagesIncluded:mode==='full',messages:match.messages,...(mode==='full'?{}:{lastMessage})}]);
+ };
+ const api=adapter(),latest=(await api.matches({activeOnly:true,messageMode:'latest'}))[0];
+ assert.deepEqual([...calls[0].target.searchParams],[['activeOnly','true'],['messageMode','latest']]);assert.equal(latest.messagesIncluded,false);assert.deepEqual(latest.messages,[]);assert.equal(latest.lastMessage.senderId,'other');assert.equal(latest.lastMessage.text,lastMessage.body);assert.equal(latest.lastMessage.readAt,null);
+ const none=(await api.matches({activeOnly:true,messageMode:'none'}))[0];assert.equal(none.messagesIncluded,false);assert.deepEqual(none.messages,[]);assert.equal(Object.hasOwn(none,'lastMessage'),false,'Matched cards never retain an accidental last-message body either');assert.equal(none.partner.email,match.contact.email);
+ const thread=(await api.matches({activeOnly:true,matchId:ids.match}))[0];assert.equal(calls[2].target.searchParams.get('matchId'),ids.match);assert.equal(calls[2].target.searchParams.has('messageMode'),false);assert.equal(thread.messagesIncluded,true);assert.equal(thread.messages[0].text,match.messages[0].text);assert.equal(thread.messages[0].createdAt,match.messages[0].createdAt);
+ await api.matches();assert.equal(calls[3].target.search,'','The default account-wide full-history contract remains unchanged');
+});
+
+test('exact match query identifiers are bounded and encoded without changing their meaning or exposing a broader fallback',async()=>{
+ const calls=[];globalThis.fetch=async(url,options)=>{calls.push({target:new URL(url),...options});return response([]);};
+ const api=adapter(),id='match/with space&other=true';assert.deepEqual(await api.matches({messageMode:'latest',activeOnly:true,matchId:id}),[]);
+ assert.equal(calls[0].target.pathname,'/api/matches');assert.equal(calls[0].target.searchParams.get('matchId'),id);assert.equal(calls[0].target.searchParams.has('other'),false);
+ assert.deepEqual(await api.matches({activeOnly:true,matchId:'not-a-hosted-guid'}),[],'An invalid or unavailable server target stays an empty exact result');
+ const before=calls.length;for(const messageMode of [null,'','all','LATEST',false,[]])await assert.rejects(api.matches({messageMode}),/beszélgetés-lekérdezés/);
+ for(const matchId of ['',false,1,[], 'x'.repeat(201),'bad\nid'])await assert.rejects(api.matches({matchId}),/beszélgetésazonosító/);
+ assert.equal(calls.length,before,'Invalid projections and identifiers do not start HTTP work');
+});
+
+test('legacy latest-mode responses keep one actual latest preview while explicit modern emptiness remains authoritative',async()=>{
+ const messages=[{...match.messages[0],id:'newest',text:'A legutóbbi üzenet',createdAt:'2026-12-13T10:00:00Z'},{...match.messages[0],id:'older-array-tail',text:'Régi üzenet a tömb végén',createdAt:'2026-12-12T10:00:00Z'}];
+ const api=adapter(),calls=routes({'/api/matches':[{...match,messages,unread:2}]}),legacy=(await api.matches({messageMode:'latest'}))[0];
+ assert.equal(legacy.lastMessage.id,'newest');assert.equal(legacy.lastMessage.text,'A legutóbbi üzenet');assert.deepEqual(legacy.messages,[]);assert.equal(legacy.messagesIncluded,false);assert.equal(legacy.unread,2);assert.equal(calls.length,1);
+ routes({'/api/matches':[{...match,messages,lastMessage:null,messagesIncluded:false}]});const modern=(await api.matches({messageMode:'latest'}))[0];assert.equal(modern.lastMessage,null);assert.deepEqual(modern.messages,[],'An explicitly empty modern preview is never reconstructed from unrelated legacy payload fields');
 });
 
 
