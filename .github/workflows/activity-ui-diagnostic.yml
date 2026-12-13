@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [interaction]
+        suite: [matching, seller-feedback, conversation-layout]
     steps:
       - uses: actions/checkout@v4
         with:
