@@ -246,11 +246,13 @@ test('listing relevance shares concise discovery criteria and shows only the opp
  const item={kind:'property',matchDetails:[detail('type','Típus',true),detail('location','Helyszín',true),detail('price','Ár',false),detail('rooms','Szobaszám',true),detail('floor','Emelet',true),detail('excludeTopFloor','Zárószint',false),detail('atticPreference','Tetőtér',true)]};
  const context={...activeContext,isExact:false,compatibilityScore:73,item};
  const buyer=listingContextMarkup(context,{kind:'property'});
- assert.match(buyer,/Az elképzeléseidtől eltérő paraméterek/);assert.match(buyer,/Teljesülő feltételek/);assert.match(buyer,/Megfelelő szobaszám/);
+ assert.match(buyer,/Az elképzeléseidtől eltérő paraméterek/);assert.doesNotMatch(buyer,/Nem teljesülő feltételek/);assert.match(buyer,/Teljesülő feltételek/);assert.match(buyer,/Megfelelő szobaszám/);
  assert.match(buyer,/MÁSIK INGATLAN ÉRTÉKE/);assert.doesNotMatch(buyer,/SAJÁT KERESÉSI ÉRTÉK/);
  assert.equal((buyer.match(/data-criterion="floor"/g)||[]).length,1);assert.match(buyer,/Nem megfelelő emelet/);assert.doesNotMatch(buyer,/data-criterion="(?:type|location|excludeTopFloor|atticPreference)"/);
  const seller=listingContextMarkup({...context,active:{...context.active,kind:'property'},item:{...item,kind:'search'}},{kind:'search'});
+ assert.match(seller,/Nem teljesülő feltételek/);assert.doesNotMatch(seller,/Az elképzeléseidtől eltérő paraméterek/);assert.match(seller,/Teljesülő feltételek/);
  assert.match(seller,/SAJÁT KERESÉSI ÉRTÉK/);assert.doesNotMatch(seller,/MÁSIK INGATLAN ÉRTÉKE/);
+ assert.ok(seller.includes(matchComparisonMarkup({...item,kind:'search'},{otherIsSearch:true})),'All seller comparison surfaces use the search-specific heading and requested values');
  assert.ok(buyer.includes(matchComparisonMarkup(item,{otherIsSearch:false})),'Details use the same markup as discovery');
  const escaped=matchComparisonMarkup({matchDetails:[detail('price','<unsafe>',false,'<expected>','<actual>')]});
  assert.match(escaped,/&lt;unsafe&gt;/);assert.match(escaped,/&lt;actual&gt;/);assert.doesNotMatch(escaped,/<unsafe>|<actual>/);

@@ -739,3 +739,67 @@ body:has(.discovery-full-width){--discovery-aside:0px}
 .messages-layout.messages-chat-view{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);height:620px;max-height:78dvh;min-height:400px}.messages-chat-view .chat-partner-name{display:flex;align-items:center;gap:6px;margin-top:8px;font-size:11px;color:#77836e}.messages-chat-view .chat-header-copy>.conversation-profile-pair{margin-top:0}.messages-chat-view>.chat{min-height:0}.messages-chat-view .chat-form{flex-shrink:0}.messages-chat-view .chat-messages{overflow:auto;min-height:0}
 .new-message-picker>label{display:block;font-size:12px;color:#697960;margin:20px 0 8px}.new-message-picker>input{width:100%;padding:12px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink);font:inherit}.new-message-results{display:grid;gap:8px;margin-top:17px}.new-message-choice{width:100%;display:flex;align-items:center;gap:11px;text-align:left;padding:12px;border:1px solid var(--line);border-radius:9px;background:#fff}.new-message-choice>span:nth-child(2){min-width:0;flex:1;display:grid;gap:5px}.new-message-choice strong{font-size:14px;overflow-wrap:anywhere}.new-message-choice small,.new-message-choice>span>span{font-size:11px;color:#75826a}.new-message-choice>svg{width:16px;height:16px;flex:none}.new-message-choice:hover,.new-message-choice:focus-visible{background:#f2f6ec}
 @media(max-width:720px){.messages-toolbar{margin-top:16px}.messages-toolbar .btn{font-size:12px;padding:10px 12px}.messages-inbox{padding:4px}.messages-inbox>.conversation-row{padding:13px 10px}.messages-inbox .conversation-listing-cover{width:48px;height:58px}.messages-inbox .conversation-listing-copy>.conversation-listing-link{font-size:13px}.messages-inbox .conversation-listing-link>svg:last-child{display:none}.messages-inbox .conversation-listing-location,.messages-inbox .conversation-listing-facts{font-size:11px}.messages-inbox .conversation-summary{flex-wrap:wrap;gap:7px}.messages-inbox .conversation-preview{flex-basis:60%;font-size:12px}.conversation-time{font-size:10px}.messages-layout.messages-chat-view{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);height:620px;min-height:380px;max-height:76dvh}.messages-chat-view .chat-header{padding:12px}.messages-chat-view .conversation-listing-cover{width:42px;height:50px}}
+
+/* The complete focus label is one accessible explanation button. */
+.specialization.focus-info{display:inline-flex;align-items:center;justify-content:flex-start;gap:7px;flex:0 1 auto;width:auto;height:auto;min-height:36px;max-width:100%;margin:8px 0;padding:6px 9px;border:1px solid transparent;border-radius:7px;font:inherit;font-size:12px;line-height:1.4;text-align:left;white-space:normal}
+.specialization.focus-info>svg{width:17px;height:17px;flex:none}
+
+/* Discovery keeps the listing, its owner and the two independent percentages distinct. */
+#candidate .discovery-hero-top{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,40%);align-items:start;gap:16px;position:relative;z-index:3;min-width:0}
+#candidate .discovery-metrics{display:flex;flex-direction:column;align-items:flex-start;gap:8px;min-width:0}
+#candidate .discovery-metrics>.score,
+#candidate .discovery-metrics>.specialization{position:static;inset:auto;display:inline-flex;align-items:center;justify-content:flex-start;gap:9px;min-width:0;width:auto;max-width:100%;height:auto;min-height:44px;margin:0;padding:9px 12px;border:1px solid #d5e0d0;border-radius:9px;background:#fffffff5;color:#365b3d;font-family:Manrope,sans-serif;font-size:16px;line-height:1.45;font-weight:750;text-align:left;white-space:normal;backdrop-filter:blur(8px);cursor:pointer}
+#candidate .discovery-metrics>.specialization{border-color:#e3c9b0;background:#fff8eef5;color:#8a562f}
+#candidate .discovery-metrics>button>span{min-width:0;overflow-wrap:anywhere}
+#candidate .discovery-metrics>button>svg{width:18px;height:18px;flex:none}
+#candidate .discovery-metrics>button:hover{background:#edf5e9}
+#candidate .discovery-metrics>.specialization:hover{background:#fff0db}
+#candidate .discovery-metrics>button:focus-visible{outline:3px solid #ac7954;outline-offset:3px}
+#candidate .discovery-owner{justify-self:end;min-width:0;max-width:100%;padding:6px 9px;border:1px solid #e0e6dc;border-radius:24px;background:#fffffff5;box-shadow:0 2px 9px #26352e12}
+#candidate .discovery-owner>.owner-info{display:flex;min-width:0;max-width:100%;margin:0;color:#3e553b}
+#candidate .discovery-owner .public-listing-author{min-width:0;max-width:100%;font-size:13px;line-height:1.45}
+#candidate .discovery-owner .owner-first-name{min-width:0;max-width:none;white-space:normal;overflow-wrap:anywhere;text-overflow:clip}
+#candidate .discovery-owner .advertiser-info{flex:none}
+#candidate .property-image>.discovery-hero-top{position:absolute;inset:18px 18px auto}
+#candidate .discovery-search-cover{display:block;height:auto;min-height:245px;padding:21px 24px 25px;background:linear-gradient(135deg,#edf2e8,#e1eadb);overflow:visible}
+#candidate .discovery-search-cover:before,
+#candidate .discovery-search-cover:after{content:none}
+#candidate .discovery-search-heading{position:relative;min-width:0;margin-top:27px}
+#candidate .discovery-search-heading h2{margin:0;max-width:100%;font-size:26px;line-height:1.4;letter-spacing:-.7px;overflow-wrap:anywhere}
+#candidate .discovery-search-heading .listing-title-link{display:inline;white-space:normal;overflow-wrap:anywhere}
+#candidate .discovery-search-heading .price{margin-top:12px;font-size:26px;line-height:1.4;letter-spacing:-.7px;white-space:normal}
+#candidate .discovery-search-heading .price small{font-size:15px}
+#candidate .discovery-title-row{display:flex;align-items:baseline;flex-wrap:wrap;gap:10px 20px;margin-bottom:9px;min-width:0}
+#candidate .discovery-title-row h2{min-width:0;flex:1 1 240px;max-width:100%;font-size:23px;line-height:1.4;letter-spacing:-.5px;overflow-wrap:anywhere}
+#candidate .discovery-title-row .price{flex:none;max-width:100%;font-size:26px;line-height:1.4;white-space:normal}
+#candidate .discovery-title-row .price small{font-size:15px}
+#candidate .property-features{display:flex;flex-wrap:wrap;align-items:flex-start;gap:13px 23px;margin:0 0 15px;padding:14px 0 17px;font-size:15px;line-height:1.6;color:#4f6147}
+#candidate .property-features>span{min-width:0;max-width:100%;align-items:center;gap:8px;overflow-wrap:anywhere}
+#candidate .property-features svg{height:19px;width:19px;flex:none;color:#788e6b}
+#candidate .property-description,
+#candidate .seller-description{display:block;font-size:14px;line-height:1.8;color:#6b7862;overflow-wrap:anywhere}
+#candidate .property-description{margin:13px 0 0}
+#candidate .seller-description{margin-top:12px}
+@media(max-width:720px){
+ #candidate .discovery-hero-top{gap:10px;grid-template-columns:minmax(0,1fr) minmax(0,38%)}
+ #candidate .property-image>.discovery-hero-top{inset:13px 12px auto}
+ #candidate .discovery-metrics{gap:7px}
+ #candidate .discovery-metrics>.score,
+ #candidate .discovery-metrics>.specialization{font-size:15px;line-height:1.4;padding:8px 9px;gap:7px;min-height:44px}
+ #candidate .discovery-metrics>button>svg{width:17px;height:17px}
+ #candidate .discovery-owner{padding:5px 7px;border-radius:18px}
+ #candidate .discovery-owner .public-listing-author{font-size:12px;gap:5px}
+ #candidate .discovery-owner .account-type-icon{width:25px;height:25px;padding:4px}
+ #candidate .discovery-owner .account-type-icon>svg{width:15px;height:15px}
+ #candidate .discovery-search-cover{min-height:225px;padding:16px 16px 21px}
+ #candidate .discovery-search-heading{margin-top:23px}
+ #candidate .discovery-search-heading h2{font-size:23px;letter-spacing:-.45px}
+ #candidate .discovery-search-heading .price{font-size:24px;margin-top:10px}
+ #candidate .discovery-title-row{gap:7px 14px}
+ #candidate .discovery-title-row h2{font-size:21px;flex-basis:190px}
+ #candidate .discovery-title-row .price{font-size:24px}
+ #candidate .property-features{font-size:14px;gap:11px 18px;padding-top:10px;padding-bottom:14px;margin-bottom:13px}
+ #candidate .property-features svg{width:18px;height:18px}
+ #candidate .property-description,
+ #candidate .seller-description{font-size:13px;line-height:1.75}
+}

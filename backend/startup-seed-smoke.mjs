@@ -3,7 +3,7 @@ import {withTestAddress} from './smoke-address.mjs';
 import assert from 'node:assert/strict';
 import {mkdir,readFile,writeFile,chmod} from 'node:fs/promises';
 import {resolve,dirname} from 'node:path';
-import {DEMO_USERS,DEMO_FIXTURES,DEMO_PASSWORD,FEEDBACK_TEST_SCENARIO,DEMO_NEIGHBORHOOD_SCENARIO} from '../scripts/gcp/demo-data.mjs';
+import {DEMO_USERS,DEMO_FIXTURES,DEMO_PASSWORD,FEEDBACK_TEST_SCENARIO,DEMO_NEIGHBORHOOD_SCENARIO,DEMO_ACTIVITY_SCENARIOS} from '../scripts/gcp/demo-data.mjs';
 import {TEST_FIXTURE_VERSION} from '../scripts/gcp/export-demo-data.mjs';
 import {neighborhoods} from '../dist/neighborhoods-data.js';
 import {streetDemoData} from '../dist/street-demo-data.js';
@@ -21,11 +21,27 @@ if(mode==='--production'){assert.equal(health.deployment,'production');assert.eq
 else{assert.equal(health.deployment,'test');assert.equal(health.testDataVersion,version);}
 const agent=DEMO_USERS.find(user=>user.accountType==='agent'),scenario=FEEDBACK_TEST_SCENARIO,scenarioKeys=new Set([scenario.seller,scenario.buyer]);
 const quarterAccountKeys=new Set(['reka','bence','julia','marton']);
-const activityExpected={activitybuyer:{credits:370,decisions:130,matches:2,ledger:66,notifications:75,unread:74,incoming:62},activityseller:{credits:360,decisions:70,matches:1,ledger:71,notifications:72,unread:71,incoming:61},activityagent:{credits:490,decisions:7,matches:1,ledger:8,notifications:71,unread:70,incoming:61}};
+const activityExpected={activitybuyer:{credits:468,decisions:40,matches:2,ledger:17,notifications:75,unread:74,incoming:62},activityseller:{credits:444,decisions:28,matches:1,ledger:29,notifications:72,unread:71,incoming:61},activityagent:{credits:490,decisions:7,matches:1,ledger:8,notifications:71,unread:70,incoming:61}};
 const secondaryInboxes={activitybuyer:[['search','activitybuyer-search-2',3],['search','activitybuyer-seller-search-1',3]],
  activityseller:[['property','activityseller-property-2',3],['property','activityseller-buyer-property-10',3]],activityagent:[['search','activityagent-search-2',6]]};
 const accounts=[...DEMO_USERS.slice(0,3),agent,...DEMO_USERS.filter(user=>scenarioKeys.has(user.key)||quarterAccountKeys.has(user.key)||Object.hasOwn(activityExpected,user.key))];
 const catalog=key=>DEMO_FIXTURES.find(fixture=>fixture.key===key);
+// Derive ordinary participant charges from the declarative graph, rather than
+// assuming only the three named activity accounts can have seeded interests.
+function expectedAccount(user){
+ let decisions=0,charges=0,totalCharged=0,matches=0;
+ for(const source of DEMO_ACTIVITY_SCENARIOS){
+  for(const kind of source.actors){
+   if(catalog(kind==='property'?source.property:source.search).owner!==user.key)continue;
+   const cost=kind==='property'?2:user.accountType==='agent'?1:0;
+   decisions++;totalCharged+=cost;if(cost>0)charges++;
+  }
+  if(source.actors.length===2&&[catalog(source.property).owner,catalog(source.search).owner].includes(user.key))matches++;
+ }
+ const trialCharge=user.key===scenario.seller?10:0;
+ return {credits:(user.startingCredits??100)-totalCharged-trialCharge,decisions,matches,ledger:1+charges+(trialCharge?1:0)};
+}
+
 async function allNotifications(token){
  const first=await api('/notifications?offset=0&limit=50',{token}),items=[...first.items];let page=first;
  while(page.hasMore){page=await api(`/notifications?offset=${page.offset+page.limit}&limit=50`,{token});assert.equal(page.total,first.total);items.push(...page.items);}
@@ -147,7 +163,7 @@ async function fresh(f){
  await seededLanding();
  const rows=await snapshot(f);
  for(const row of rows){
-  const user=accounts.find(user=>user.key===row.key),isTrial=scenarioKeys.has(user.key),isSeller=user.key===scenario.seller,activity=activityExpected[row.key],balance=activity?.credits??(isSeller?90:100);
+  const user=accounts.find(user=>user.key===row.key),isTrial=scenarioKeys.has(user.key),isSeller=user.key===scenario.seller,activity=activityExpected[row.key],expected=expectedAccount(user),balance=expected.credits;
   assert.equal(row.profile.accountType,user.accountType??'private');assert.equal(row.profile.credits,balance);
   assert.equal(row.profile.firstName,user.firstName);assert.equal(row.profile.lastName,user.lastName);
   assert.equal(row.entities.properties.length,DEMO_FIXTURES.filter(item=>item.owner===user.key&&item.kind==='property').length);
@@ -162,13 +178,15 @@ async function fresh(f){
    }
   }
   assert.equal(row.entities.searchRequests.length,DEMO_FIXTURES.filter(item=>item.owner===user.key&&item.kind==='search').length);
-  if(activity){assert.equal(row.entities.decisions.length,activity.decisions);assert.equal(row.matches.length,activity.matches);}else{assert.deepEqual(row.entities.decisions,[]);assert.deepEqual(row.matches,[]);}assert.deepEqual(row.entities.reportedOwnerIds,[]);
-  assert.equal(row.ledger.length,activity?.ledger??(isSeller?2:1));assert.equal(row.ledger.reduce((sum,item)=>sum+item.amount,0),balance);
-  assert.equal(row.ledger.filter(item=>item.amount===(activity?500:100)).length,1);
+  assert.equal(row.entities.decisions.length,expected.decisions);assert.equal(row.matches.length,expected.matches);assert.deepEqual(row.entities.reportedOwnerIds,[]);
+  if(activity)for(const field of ['credits','decisions','matches','ledger'])assert.equal(expected[field],activity[field],'The canonical graph agrees with its fixed activity-account contract');
+  assert.equal(row.ledger.length,expected.ledger);assert.equal(row.ledger.reduce((sum,item)=>sum+item.amount,0),balance);
+  assert.equal(row.ledger.filter(item=>item.amount===(user.startingCredits??100)).length,1);
   if(isSeller)assert.equal(row.ledger.filter(item=>item.amount===-10&&item.feedbackPackageId).length,1);
   assert.ok([...row.entities.properties,...row.entities.searchRequests].every(item=>item.ownerAccountType===(user.accountType??'private')));
   const active=entity(row,catalog(user.active.key));assert.ok(active);assert.deepEqual(row.entities.active,{kind:user.active.kind,id:active.id});
-  const feed=await api('/feed',{token:f.tokens[row.key]});assert.ok(feed.items.length>=(isTrial?1:30),`${row.key} must start with its compatible recommendations`);
+  const feed=await api('/feed',{token:f.tokens[row.key]});assert.ok(feed.items.length>=(isTrial?1:row.key==='activitybuyer'?23:30),`${row.key} must start with its compatible recommendations`);
+  if(row.key==='activitybuyer')assert.equal(feed.items.length,23,'The narrower activity buyer retains its measured exact recommendations before partial consent');
   feed.items.forEach(item=>canonicalNeighborhoods(item.property));
   if(isTrial)assert.equal(feed.items.length,1,'The feedback trial starts at its sole exact counterpart');
   assert.equal(feed.likeCost,user.active.kind==='property'?2:user.accountType==='agent'?1:0);
@@ -194,7 +212,15 @@ async function seededActivity(f,rows){
   const incoming=await api('/incoming-likes?offset=0&limit=50',{token});assert.equal(incoming.total,expected.incoming);assert.deepEqual(incoming.active,row.entities.active);assert.equal(incoming.items.length,50);assert.equal(incoming.hasMore,true);
   const rest=await api('/incoming-likes?offset=50&limit=50',{token});assert.equal(rest.total,expected.incoming);assert.equal(rest.items.length,expected.incoming-50);assert.equal(rest.hasMore,false);
   const pendingItems=[...incoming.items,...rest.items];assert.equal(new Set(pendingItems.map(item=>item.propertyId+':'+item.searchRequestId)).size,expected.incoming,'Pending incoming pages must not repeat or include answered/matched pairs');
-  for(const item of pendingItems){assert.equal(item.myDecision,null);assert.equal(item.matchId,null);assert.equal(item.compatible,true);assert.equal(item.isExact,true);}
+  for(const item of pendingItems){assert.equal(item.myDecision,null);assert.equal(item.matchId,null);assert.equal(item.compatible,true);assert.ok(Number.isInteger(item.score)&&item.score>=20&&item.score<=100);assert.equal(item.isExact,item.score===100);}
+  if(key!=='activityagent'){
+   const counterpart=item=>row.entities.active.kind==='property'?item.searchRequest:item.property;
+   assert.ok(new Set(pendingItems.map(item=>counterpart(item).ownerId)).size>=8,'Real seeded incoming requests must come from many different owners');
+   assert.ok(new Set(pendingItems.map(item=>item.score)).size>=10,'Real MySQL incoming relevance must contain many distinct values');
+   assert.ok(pendingItems.some(item=>item.score===100));assert.ok(pendingItems.some(item=>item.score<80),'The prepared inbox must include meaningful partial matches');
+   const sent=row.entities.decisions.filter(item=>item.actorKind===row.entities.active.kind&&item.actorId===row.entities.active.id);
+   assert.ok(new Set(sent.map(item=>(row.entities.active.kind==='property'?item.search:item.property).ownerId)).size>=8,'The active profile must also have sent interests to many different people');
+  }
   const pending=notices.items.find(item=>item.kind==='incoming_like'&&item.target?.entityId===row.entities.active.id);assert.ok(pending);
   const context=await api('/notifications/'+pending.id+'/context',{token});assert.equal(context.available,true);assert.equal(context.canActivate,true);assert.equal(context.target.entityId,row.entities.active.id);assert.equal(context.item.myDecision,null);
   const raw=JSON.stringify(context);for(const user of DEMO_USERS){assert.ok(!raw.includes(user.email));assert.ok(!raw.includes(user.phone));}
@@ -208,7 +234,7 @@ async function seededActivity(f,rows){
    assert.equal(summary.pendingIncomingLikeCount,count,'Switching profiles updates the pending-interest badge');
    assert.equal(scoped.total,count);assert.equal(scoped.items.length,count);assert.equal(scoped.hasMore,false);
    assert.deepEqual(scoped.active,{kind,id:profile.id});
-   for(const item of scoped.items){assert.equal(kind==='property'?item.propertyId:item.searchRequestId,profile.id);assert.equal(item.myDecision,null);assert.equal(item.matchId,null);assert.equal(item.compatible,true);assert.equal(item.isExact,true);}
+   for(const item of scoped.items){assert.equal(kind==='property'?item.propertyId:item.searchRequestId,profile.id);assert.equal(item.myDecision,null);assert.equal(item.matchId,null);assert.equal(item.compatible,true);assert.ok(item.score>=20&&item.score<=100);assert.equal(item.isExact,item.score===100);}
   }
   await api('/me/active',{token,method:'PUT',body:row.entities.active});
   assert.equal((await api('/me',{token})).pendingIncomingLikeCount,expected.incoming,'Restoring the initial profile restores its independent badge');
@@ -218,7 +244,7 @@ async function seededActivity(f,rows){
   const afterRead=await api('/me',{token});assert.equal(afterRead.credits,expected.credits,'Reading or resolving an activity cannot debit credits');assert.equal(afterRead.newNotificationCount,expected.notifications,'Reading an individual receipt does not acknowledge a menu visit');
   await api('/notifications/'+pending.id+'/context',{token:f.tokens.anna,status:404});
  }
- console.log('Prepared activity accounts passed: 62/61/61 unanswered incoming interests across multiple pages, separate 3/3/2 profile inboxes and matching badges, inactive-profile targets, likes/matches/messages, role-based fees, contacts hidden and independent first-read/new-since-visit counters.');
+ console.log('Prepared activity accounts passed: 62/61/61 unanswered incoming interests across multiple pages, diverse sender/recipient owners and real partial scores, separate 3/3/2 profile inboxes and matching badges, inactive-profile targets, likes/matches/messages, role-based fees, contacts hidden and independent first-read/new-since-visit counters.');
 }
 async function seededNeighborhoods(f,rows){
  const quarter=DEMO_NEIGHBORHOOD_SCENARIO,row=key=>rows.find(item=>item.key===key);

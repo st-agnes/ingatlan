@@ -809,7 +809,7 @@ test('discovering a newly saved search waits for activation then opens its recom
  assert.match(html,/Neked ajánljuk/);
  assert.match(html,/Új keresés/);
  assert.match(html,/class="tab active" data-action="tab" data-tab="recommended"/);
- assert.match(html,/class="property-card"/);
+ assert.match(html,/class="(?:[^" ]+ )*property-card(?: [^" ]+)*"/);
  assert.ok(html.includes(t.model.feed()[0].title));
 });
 
@@ -1404,7 +1404,7 @@ test('connection score popups reuse incoming criteria for property and search ca
    await t.click({action:'connection-score',kind:item.kind,id:item.id});const html=t.document.getElementById('modal-root').innerHTML;
    assert.match(html,/connection-score-title/);assert.equal(t.document.querySelector('.modal').getAttribute('aria-labelledby'),'connection-score-title');assert.equal(t.document.activeElement.id,'connection-score-title');
    assert.ok(html.includes(t.ui.matchingTags(item)),'The popup shares discovery comparison wording and perspective');assert.ok(html.includes(item.score+'% egyezés'));
-   assert.match(html,/Teljesülő feltételek/);if(item.isExact===false)assert.match(html,/Az elképzeléseidtől eltérő paraméterek/);
+   assert.match(html,/Teljesülő feltételek/);if(item.isExact===false)assert.match(html,item.kind==='search'?/Nem teljesülő feltételek/:/Az elképzeléseidtől eltérő paraméterek/);
    assert.doesNotMatch(html,/data-action="(?:incoming-like|incoming-pass|open-chat|contact)"|mailto:|href="tel:|987/);
    if(item.id==='p2'){assert.match(html,/Otthon &lt;kerttel&gt; &amp; nyugalommal/);assert.doesNotMatch(html,/Otthon <kerttel>/);}
    assert.equal(t.ctx.location.hash,route);assert.equal(t.document.getElementById('app').innerHTML,app);assert.deepEqual(t.model.getState(),before);
@@ -1896,7 +1896,7 @@ test('discovery shows concise fulfilled conditions and only the other party valu
   const t=await setup({hosted:true,authenticated:true,apiOverrides:{getState:()=>own,recommendations:({includeApproximate=false}={})=>includeApproximate?{items:[card],stage:'approximate'}:{items:[],stage:'empty',requiresApproximateConsent:true}}});
   await t.click({action:'approximate-accept'});
   const html=t.ui.matchingTags(card);
-  assert.match(html,/Az elképzeléseidtől eltérő paraméterek/);assert.match(html,/Teljesülő feltételek/);
+  assert.match(html,kind==='search'?/Nem teljesülő feltételek/:/Az elképzeléseidtől eltérő paraméterek/);assert.match(html,/Teljesülő feltételek/);
   assert.match(html,/Árban megfelelő/);assert.match(html,/Megfelelő alapterület/);
   assert.doesNotMatch(html,/PRIVATE-LOCATION|PRIVATE-TYPE|data-criterion="(?:location|type)"/);
   assert.doesNotMatch(html,/50–80|65 m²|85 M Ft|72,9 M Ft|Keresés:|Ingatlan:/,'Fulfilled criteria never repeat detailed bounds or listing values');
@@ -1941,7 +1941,7 @@ test('nearby location mismatches show only the other party location and escape b
  const location={key:'location',label:'Helyszín',expected:'Vénkert <keresett> & környéke',actual:'Másik városrész <ingatlan> & környéke',matches:false};
  for(const kind of ['property','search']){
   const html=t.ui.matchingTags({kind,isExact:false,matchDetails:[location,{key:'type',label:'Típus',expected:'PRIVATE-TYPE',actual:'PRIVATE-TYPE',matches:true}]});
-  assert.match(html,/Az elképzeléseidtől eltérő paraméterek/);assert.match(html,/data-criterion="location"/);
+  assert.match(html,kind==='search'?/Nem teljesülő feltételek/:/Az elképzeléseidtől eltérő paraméterek/);assert.match(html,/data-criterion="location"/);
   assert.doesNotMatch(html,/<keresett>|<ingatlan>|PRIVATE-TYPE/);
   if(kind==='property'){
    assert.match(html,/Másik városrész &lt;ingatlan&gt; &amp; környéke/);assert.doesNotMatch(html,/Vénkert/);
@@ -2006,11 +2006,56 @@ test('discovery records only the visible buyer card once and ignores stale visib
  await t.click({action:'activate-one',kind:'property',id:'own-p1'});assert.equal(calls.length,1,'Seller-side search cards never count as property exposure');
 });
 
-test('focused-search badge opens a plain explanation and separates focus from the match percentage',async()=>{
+test('discovery cards put the linked advertisement, owner, prices and readable facts in their role-specific places',async()=>{
+ for(const seller of [false,true]){
+  const t=await setup();if(seller)await t.click({action:'activate-one',kind:'property',id:'own-p1'});
+  const html=t.document.getElementById('app').innerHTML,card=html.match(/<article\b[^>]*id="candidate"[^>]*>([\s\S]*?)<\/article>/)?.[1];assert.ok(card);
+  const bodyAt=card.indexOf('class="property-body"'),ownerAt=card.indexOf('class="discovery-owner"'),featuresAt=card.indexOf('class="property-features"'),descriptionAt=card.indexOf('class="seller-description"');
+  assert.ok(bodyAt>0&&ownerAt>=0&&ownerAt<bodyAt,'The advertiser belongs to the visual hero rather than the details body');
+  assert.equal((card.match(/class="owner-first-name"/g)||[]).length,1,'The advertiser is shown once');
+  assert.match(card,/<button[^>]*class="[^"]*\bdiscovery-match-score\b[^"]*"[^>]*data-action="match-info"[^>]*data-kind="(?:property|search)"[^>]*>[\s\S]*?<svg/,'The whole compatibility badge is an accessible explanation button');
+  assert.ok(featuresAt>bodyAt&&descriptionAt>featuresAt,'The basic facts precede the advertisement text');
+  if(seller){
+   assert.match(html,/id="candidate"[^>]*class="[^"]*discovery-search-card|class="[^"]*discovery-search-card[^>]*id="candidate"/);
+   const titleAt=card.indexOf('<h2>'),budgetAt=card.indexOf('class="price"');assert.ok(titleAt>=0&&titleAt<bodyAt&&budgetAt>titleAt&&budgetAt<bodyAt,'The search title and its budget occupy the hero, budget below the title');
+   assert.match(card,/<h2><a class="listing-title-link"/);assert.doesNotMatch(card,/class="avatar"|seller-status/,'Search hero has no unexplained initial or redundant status');
+   assert.match(card,/<div class="discovery-metrics">[\s\S]*?discovery-match-score[\s\S]*?<button[^>]*class="[^"]*specialization[^"]*"[^>]*data-action="focus-info"/,'Focus follows compatibility in the shared hero metric stack');
+  }else{
+   assert.match(html,/id="candidate"[^>]*class="[^"]*discovery-property-card|class="[^"]*discovery-property-card[^>]*id="candidate"/);
+   assert.doesNotMatch(card,/save-note|data-action="focus-info"/,'The owner replaces the old image information button, and properties have no search-focus badge');
+   const titleAt=card.indexOf('discovery-title-row'),locationAt=card.indexOf('listing-location-link');assert.ok(titleAt>bodyAt&&locationAt>titleAt,'The linked title and price precede the location');
+   assert.match(card,/<div class="[^"]*discovery-title-row[^"]*">[\s\S]*?<h2><a class="listing-title-link"[\s\S]*?class="price"/);
+  }
+ }
+});
+
+test('discovery hero titles and moved descriptions stay escaped in both recommendation perspectives',async()=>{
+ for(const kind of ['property','search']){
+  const local=createModel({getItem:()=>null,setItem(){}});if(kind==='search')local.activate('property','own-p1');const snapshot=local.getState(),item={...local.feed()[0],title:'Fényes <otthon> & saját tér',description:'Nyugalom <b>és</b> jó közlekedés.'};assert.equal(item.kind,kind);
+  const t=await setup({hosted:true,authenticated:true,apiOverrides:{getState:()=>snapshot,recommendations:()=>({active:snapshot.active,items:[item],stage:'exact'})}}),html=t.document.getElementById('app').innerHTML;
+  assert.match(html,/Fényes &lt;otthon&gt; &amp; saját tér/);assert.match(html,/Nyugalom &lt;b&gt;és&lt;\/b&gt; jó közlekedés\./);assert.doesNotMatch(html,/<otthon>|Nyugalom <b>/);
+ }
+});
+
+test('the complete discovery match badge explains the current perspective and highlights the conclusion without changing the pair',async()=>{
+ const copies={
+  property:['Az egyezési százalék azt fejezi ki, mennyiben felel meg az adott ingatlan az általad megadott keresési kritériumoknak.','Minél magasabb értéket kapsz, annál nagyobb eséllyel lesz ez az ingatlan az új otthonod.'],
+  search:['Az egyezési százalék azt fejezi ki, mennyiben passzol az ingatlanod az adott kereséshez.','Minél magasabb értéket kapsz, annál több kritériumnak felel meg az ingatlanod, így annál nagyobb eséllyel fogsz célba érni ennél az ingatlan-keresőnél.']
+ };
+ for(const kind of ['property','search']){
+  const t=await setup();if(kind==='search')await t.click({action:'activate-one',kind:'property',id:'own-p1'});const before=t.model.getState(),app=t.document.getElementById('app').innerHTML;
+  await t.click({action:'match-info',kind});const html=t.document.getElementById('modal-root').innerHTML;
+  assert.match(html,/<h2>Mit jelent az egyezési százalék\?<\/h2>/);assert.ok(html.includes(copies[kind][0]));assert.ok(html.includes('<strong>'+copies[kind][1]+'</strong>'));
+  assert.equal(t.document.getElementById('app').innerHTML,app);assert.deepEqual(t.model.getState(),before,'Reading the explanation cannot decide, activate or charge');
+ }
+});
+
+test('the complete focused-search badge opens the updated explanation and highlights its final sentence',async()=>{
  const t=await setup();await t.click({action:'activate-one',kind:'property',id:'own-p1'});
- let html=t.document.getElementById('app').innerHTML;assert.match(html,/[\d,]+%-ban fókuszált keresés/);assert.match(html,/data-action="focus-info"/);assert.doesNotMatch(html,/Specializáltság:/);
- await t.click({action:'focus-info'});html=t.document.getElementById('modal-root').innerHTML;
- assert.match(html,/Mit jelent a fókuszált keresés\?/);assert.match(html,/szűkebb ár-, méret- és szobatartomány/);assert.match(html,/kártya tetején látható egyezési százalék/);
+ let html=t.document.getElementById('app').innerHTML;assert.match(html,/[\d,]+%-ban fókuszált keresés/);assert.match(html,/<button[^>]*class="[^"]*specialization[^"]*"[^>]*data-action="focus-info"/);assert.doesNotMatch(html,/Specializáltság:/);
+ const before=t.model.getState();await t.click({action:'focus-info'});html=t.document.getElementById('modal-root').innerHTML;
+ assert.match(html,/Mit jelent a fókuszált keresés\?/);assert.ok(html.includes('A százalék azt mutatja, mennyire szűkítette a kereső a megadott igényeit. A pontosabb helyszín, a szűkebb ár-, méret- és szobatartomány, valamint a több kiválasztott feltétel magasabb értéket eredményez.'));
+ assert.ok(html.includes('<strong>Minél magasabb értéket kapsz, annál nagyobb lehet az előnyöd más ingatlanokkal szemben, amennyiben a tied megfelel a keresési kritériumok zömének.</strong>'));assert.doesNotMatch(html,/kártya tetején látható egyezési százalék/);assert.deepEqual(t.model.getState(),before);
 });
 
 test('the report dialog contains ordered radios only and a duplicate report persists as its own reason',async()=>{

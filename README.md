@@ -24,7 +24,7 @@ A publikus árkeret kipróbálásához Bence (`bence@otthonra.local`) „Teszt �
 | Kedvelések és értesítések próbája | `aktivitas-kereso@otthonra.local`, `aktivitas-elado@otthonra.local`, `aktivitas-ingatlanos@otthonra.local` |
 | További magánszemélyek | `reka@otthonra.local`, `bence@otthonra.local`, `julia@otthonra.local`, `marton@otthonra.local`, `lilla@otthonra.local`, `balazs@otthonra.local` |
 
-Minden fiókban van aktiválható keresés vagy ingatlan, és az eredeti példafiókok 100 ingyenes tesztkredittel indulnak. A közvetítők aktív kereséssel indulnak: például Dániellel rögtön kipróbálható az 1 kredites keresői kedvelés. Anna, Péter és Eszter eredeti alapmintái mellett sok új, egymáshoz illő magánszemély- és közvetítői ajánlat szerepel. A példafiókok megosztott, kitalált tesztadatokhoz tartoznak. Mind a 19 vármegyében és Budapesten vannak lakások és házak, kisebb garzontól nagy családi házig, eltérő árakkal, méretekkel és szobaszámokkal. A keresések között nyitott korlátú példák is szerepelnek.
+Minden fiókban van aktiválható keresés vagy ingatlan. Anna, Péter és Eszter változatlanul 100 tesztkredittel indulnak; a többi fióknál a kezdeti keretből már levontuk az előkészített fizetős érdeklődéseket. A közvetítők aktív kereséssel indulnak: például Dániellel rögtön kipróbálható az 1 kredites keresői érdeklődés. Anna, Péter és Eszter eredeti alapmintái mellett sok új, egymáshoz illő magánszemély- és közvetítői ajánlat szerepel. A példafiókok megosztott, kitalált tesztadatokhoz tartoznak. Mind a 19 vármegyében és Budapesten vannak lakások és házak, kisebb garzontól nagy családi házig, eltérő árakkal, méretekkel és szobaszámokkal. A keresések között nyitott korlátú példák is szerepelnek.
 
 ### Beérkező érdeklődések és értesítések kipróbálása
 
@@ -32,24 +32,26 @@ A következő fiókok a következő szokásos tesztdeploy után használhatók, 
 
 | E-mail-cím | Kezdő aktív profil | Tesztkredit |
 |---|---|---|
-| `aktivitas-kereso@otthonra.local` | Magánszemély keresési igénye | 370 |
-| `aktivitas-elado@otthonra.local` | Magánszemély eladó ingatlana | 360 |
-| `aktivitas-ingatlanos@otthonra.local` | Ingatlanközvetítő keresési igénye | 490 |
+| `aktivitas-kereso@otthonra.local` | Magánszemély keresése | 468 |
+| `aktivitas-elado@otthonra.local` | Magánszemély eladó ingatlana | 444 |
+| `aktivitas-ingatlanos@otthonra.local` | Ingatlanközvetítő keresése | 490 |
 
-A **Téged kedveltek** menüben a keresőnek **62**, az eladónak és a közvetítőnek **61–61**, még megválaszolatlan érdeklődése van az aktív profilján; az 50-es lapozás is kipróbálható. A viszonzott párok a **Párosítások** között szerepelnek. Dórának 62 ingatlana és 62 keresése, Áronnak 62 ingatlana és két keresése, Nórának két ingatlana és két keresése van. Az **Értesítések** között beérkező érdeklődés, létrejött párosítás és új üzenet is szerepel, olvasott és még nem olvasott példákkal, inaktív profilokra vonatkozó eseményekkel. A menü jelvénye a legutóbbi megnyitás óta érkezett új eseményeket mutatja. Ezek a fiókok 500 tesztkredites induló keretet kapnak; a fenti egyenlegekből már levontuk a minták fizetős érdeklődéseit, és a kreditnapló ezeket is tartalmazza.
+A **Kapcsolatfelvételi kérelmek** menüben a keresőnek **62**, az eladónak és a közvetítőnek **61–61**, még megválaszolatlan érdeklődése van az aktív profilján; az 50-es lapozás is kipróbálható. Dóra és Áron aktív profilján a beérkező kérelmek **11 különböző felhasználótól** érkeznek, tökéletes és részleges találatokkal: a keresői oldalon 57–100%, az eladói oldalon 51–100% közötti értékekkel. Az aktív keresés 10, az aktív ingatlan 11 különböző embernek küldött érdeklődését is előkészítettük. A címek változatos, természetes megfogalmazásúak; a keresések egyes szám első személyben szólnak.
 
-A **Téged kedveltek** lista és a mellette látható szám mindig az **aktív profilhoz** tartozik. A többi profil eseménye az **Értesítések** között is elérhető. A többprofilos működés kipróbálásához válts ezekre a saját profilokra:
+A viszonzott párok a **Párosítások** között szerepelnek. Dórának 14 ingatlana és 15 keresése, Áronnak 14 ingatlana és két keresése, Nórának két ingatlana és két keresése van. Az **Értesítések** között beérkező érdeklődés, létrejött párosítás és új üzenet is szerepel, olvasott és még nem olvasott példákkal, inaktív profilokra vonatkozó eseményekkel. A menü jelvénye a legutóbbi megnyitás óta érkezett új eseményeket mutatja. Ezek a fiókok 500 tesztkredites induló keretet kapnak; a fenti egyenlegekből már levontuk a minták fizetős érdeklődéseit, és a kreditnapló ezeket is tartalmazza.
+
+A **Kapcsolatfelvételi kérelmek** lista és a mellette látható szám mindig az **aktív profilhoz** tartozik. A többi profil eseménye az **Értesítések** között is elérhető. A többprofilos működés kipróbálásához válts ezekre a saját profilokra:
 
 | Fiók | Profil címe | Megválaszolatlan érdeklődés |
 |---|---|---|
-| `aktivitas-kereso` | Aktivitás-próba · Teszt Dóra 1. keresése | 62 |
-| `aktivitas-kereso` | Aktivitás-próba · Teszt Dóra 2. keresése | 3 |
-| `aktivitas-kereso` | Aktivitás-próba · Teszt Dóra 3. keresése | 3 |
-| `aktivitas-elado` | Aktivitás-próba · Teszt Áron 1. lakása | 61 |
-| `aktivitas-elado` | Aktivitás-próba · Teszt Áron 2. lakása | 3 |
-| `aktivitas-elado` | Aktivitás-próba · Teszt Áron 3. lakása | 3 |
-| `aktivitas-ingatlanos` | Aktivitás-próba · Teszt Nóra 1. keresése | 61 |
-| `aktivitas-ingatlanos` | Aktivitás-próba · Teszt Nóra 2. keresése | 6 |
+| `aktivitas-kereso` | Megtalálnám az otthonomat Budapest térségében · 65 m²-től, 3 szobától | 62 |
+| `aktivitas-kereso` | Otthont váltanék: 2 szobára van szükségem · Budapest · 40 m²-től, 2 szobától | 3 |
+| `aktivitas-kereso` | Tágasabb otthonra vágyom Budapest környékén · 40 m²-től, 2 szobától | 3 |
+| `aktivitas-elado` | 3 szoba és egy új lehetőség Budapest környékén | 61 |
+| `aktivitas-elado` | 68 m², ahol minden szobának megvan a helye | 3 |
+| `aktivitas-elado` | Új lakóra vár ez a 3 szobás lakás · Budapest · 48 m², 3 szoba | 3 |
+| `aktivitas-ingatlanos` | Hosszú távra keresek lakást Budapest térségében · 60 m²-től, 2,5 szobától | 61 |
+| `aktivitas-ingatlanos` | 100 millióig keresek lakást | 6 |
 
 A sok további mintaprofil a hosszú beérkező listák ellenoldalát biztosítja. Ezekhez külön nem készítettünk mindenhol érdeklődést; a fenti profilokkal viszont a váltás, a különálló számlálók és a már meglévő párosítás melletti új érdeklődés is kipróbálható.
 
@@ -69,7 +71,7 @@ A workflow alapból beköti a már létrehozott `otthonra-geocoding-dev` Secret 
 
 **Minden új teszt Cloud Run-revízió friss tesztállapotot kap:** az alkalmazásadatok törlődnek, majd visszaállnak a fenti példafiókok, ingatlanok, keresések és kezdő kreditek. Ez a tesztelés közben létrehozott saját fiókokat, döntéseket, párosításokat és üzeneteket is törli. Azonos revízió új példányának indulásakor vagy újraindításakor az adatok megmaradnak; egy korábban már feltöltött régi revízió újraindítása sem törli az újabb tesztállapotot.
 
-Az automatikus tesztfeltöltés kizárólag `Deployment__Environment=test` és `Database__SeedTestFixtures=true` mellett fut. A csomag verziója `20261204-test-fixtures-v15`; a teszttelepítő bekapcsolja a megfelelő jelzőt. A példafiókok külön keresztnév- és vezetéknév-mezőket használnak; a nyilvános hirdetői név a keresztnév. A szokásos éles környezetben ez a törlés és feltöltés nem fut le.
+Az automatikus tesztfeltöltés kizárólag `Deployment__Environment=test` és `Database__SeedTestFixtures=true` mellett fut. A csomag verziója `20261213-test-fixtures-v16`; a teszttelepítő bekapcsolja a megfelelő jelzőt. A példafiókok külön keresztnév- és vezetéknév-mezőket használnak; a nyilvános hirdetői név a keresztnév. A szokásos éles környezetben ez a törlés és feltöltés nem fut le.
 
 **A visszatérítések ütemezésének első telepítésekor** a teljes `bash scripts/gcp/run-dev.sh` parancs szükséges a Cloud Shellben, a frissített tároló gyökeréből; ez létrehozza az új tesztütemezőt is. A későbbi kiadások a megszokott Actions workflow-val mennek.
 
