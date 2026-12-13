@@ -411,4 +411,22 @@ test('both initially active activity profiles have chats with three people and m
   assert.equal(matches.filter(other=>other.property===match.property&&byKey.get(other.search).owner===search.owner
    ||other.search===match.search&&byKey.get(other.property).owner===property.owner).length,1,'Seeded contacts obey both fixed-profile connection axes');
  }
+ const events=new Map(catalog.users.map(user=>[user.key,{total:1,read:0}])); // Initial credit receipt.
+ for(const scenario of catalog.activityScenarios){
+  const property=byKey.get(scenario.property),search=byKey.get(scenario.search);
+  for(const actor of scenario.actors){
+   const recipient=events.get(actor==='property'?search.owner:property.owner);
+   recipient.total++;recipient.read+=!!scenario.readIncoming;
+  }
+  if(scenario.actors.length!==2)continue;
+  events.get(property.owner).total++;events.get(search.owner).total++; // One match receipt per participant.
+  for(const [text,read,recipient] of [
+   [scenario.propertyMessage,scenario.propertyMessageRead,search.owner],
+   [scenario.searchMessage,scenario.searchMessageRead,property.owner]
+  ])if(text){events.get(recipient).total++;events.get(recipient).read+=!!read;}
+ }
+ for(const [owner,total,unread] of [['activitybuyer',100,98],['activityseller',96,94],['activityagent',71,70]]){
+  const event=events.get(owner);assert.equal(event.total,total);assert.equal(event.total-event.read,unread);
+ }
+ assert.equal([...events.values()].reduce((sum,event)=>sum+event.total,0),317);
 });

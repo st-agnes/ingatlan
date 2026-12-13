@@ -1913,7 +1913,7 @@ function activeProfileMatchRows(rows,snapshot=state){
 function activeProfileMatches(){return activeProfileMatchRows(matches);}
 function retireActiveConversations(){
  retireChatComposer();matches=[];matchesInitialized=false;matchesScope='';chatId=null;
- if(page==='messages'&&!isPublicListing()){history.replaceState(null,'','/'+(location.search||'')+'#messages');workspaceLoading=true;drawWorkspace();}
+ if(page==='messages'&&parseMessagesRoute(routeLocation.hash)){history.replaceState(null,'','/'+(location.search||'')+'#messages');workspaceLoading=true;drawWorkspace();}
 }
 function mergeProfileActivityRead(next,snapshot){
  if(next?.user?.id!==state?.user?.id||!Array.isArray(next.profileActivity)||!Array.isArray(state?.profileActivity))return;

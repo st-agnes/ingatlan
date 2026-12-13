@@ -21,7 +21,7 @@ if(mode==='--production'){assert.equal(health.deployment,'production');assert.eq
 else{assert.equal(health.deployment,'test');assert.equal(health.testDataVersion,version);}
 const agent=DEMO_USERS.find(user=>user.accountType==='agent'),scenario=FEEDBACK_TEST_SCENARIO,scenarioKeys=new Set([scenario.seller,scenario.buyer]);
 const quarterAccountKeys=new Set(['reka','bence','julia','marton']);
-const activityExpected={activitybuyer:{credits:468,decisions:43,matches:5,ledger:17,notifications:105,unread:103,incoming:62},activityseller:{credits:438,decisions:31,matches:4,ledger:32,notifications:100,unread:98,incoming:61},activityagent:{credits:490,decisions:7,matches:1,ledger:8,notifications:72,unread:71,incoming:61}};
+const activityExpected={activitybuyer:{credits:468,decisions:43,matches:5,ledger:17,notifications:100,unread:98,incoming:62},activityseller:{credits:438,decisions:31,matches:4,ledger:32,notifications:96,unread:94,incoming:61},activityagent:{credits:490,decisions:7,matches:1,ledger:8,notifications:71,unread:70,incoming:61}};
 const secondaryInboxes={activitybuyer:[['search','activitybuyer-search-2',2],['search','activitybuyer-seller-search-1',2]],
  activityseller:[['property','activityseller-property-2',2],['property','activityseller-buyer-property-10',3]],activityagent:[['search','activityagent-search-2',5]]};
 const accounts=[...DEMO_USERS.slice(0,3),agent,...DEMO_USERS.filter(user=>scenarioKeys.has(user.key)||quarterAccountKeys.has(user.key)||Object.hasOwn(activityExpected,user.key))];

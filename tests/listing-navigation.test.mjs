@@ -15,6 +15,8 @@ const listingSource=source.slice(source.indexOf('let currentPublicListing='),sou
 const messagesRouteSource=source.slice(source.indexOf('function parseMessagesRoute('),source.indexOf('let chatComposerContext='));
 const decisionScopeSource=source.slice(source.indexOf('function currentDecisionScope('),source.indexOf('function boundedReceipt('));
 const entrySource=source.slice(source.indexOf('let listingEntryGate='),source.indexOf('function startSearchCopy('));
+const activeAdoptionSource=source.slice(source.indexOf('function adoptAcknowledgedActiveProfile('),source.indexOf('function hasWorkingWorkspaceForm('));
+const conversationRetirementSource=source.slice(source.indexOf('function retireActiveConversations('),source.indexOf('function mergeProfileActivityRead('));
 const key='property-'+'a'.repeat(64),route='#listing/property/'+key;
 const detail={kind:'property',key,sourceKey:key,title:'A kiválasztott ingatlan',listing:{type:'Lakás',location:'Debrecen',price:70,area:60,rooms:2,images:[]}};
 const pair={kind:'property',id:'target-property',pair:{propertyId:'target-property',searchId:'active-search'},isExact:true};
@@ -78,6 +80,29 @@ test('entry criteria inspection is read-only and existing-profile selection acti
  assert.equal(gate.comparison,row);assert.match(h.calls.modals.at(-1).innerHTML,/2 szoba/);assert.equal(h.calls.activations.length,0);assert.equal(h.calls.decisions.length,0);
  await h.api.selectEntryProfile('search','unlisted-profile');assert.equal(h.calls.activations.length,0,'A raw unpainted ID is never an authorized selection');
  await h.api.selectEntryProfile('search',target.id);assert.deepEqual(h.calls.activations,[{kind:'search',id:target.id}]);assert.equal(h.ctx.routeLocation.hash,route);assert.equal(h.ctx.state.active.id,target.id);assert.equal(h.api.entry,null);assert.equal(h.calls.decisions.length,0);assert.equal(h.calls.onboarding?.length||0,0);assert.equal(h.calls.retiredConversations,1);
+});
+
+test('entry selection from landing cannot be redirected by a remembered Messages workspace page',async()=>{
+ for(const sourceKind of ['property','search']){
+  const ownKind=sourceKind==='property'?'search':'property',sourceKey=sourceKind+'-'+'e'.repeat(64),profile={kind:ownKind,id:'better-owned-profile',title:'Jobban illő saját profil',type:'Lakás'},row={profile,score:95,compatible:true,isExact:false,isActive:false,matchDetails:[]};
+  const h=harness({page:'messages',getListingEntry:async()=>({kind:ownKind,active:null,alternatives:[row],total:1,connection:null})});
+  h.ctx.location.hash='#landing';h.ctx.history.state=null;h.ctx.drawWorkspace=()=>{h.calls.draws=(h.calls.draws||0)+1;};
+  Object.assign(h.ctx,{retireChatComposer:()=>{h.calls.retiredConversations++;},cancelWorkspaceRead:()=>{},closeStaleConnectionScore:()=>{},updateWorkspaceActiveProfile:()=>{},updateActiveProfileNav:()=>{}});
+  vm.runInContext(activeAdoptionSource+conversationRetirementSource,h.ctx);
+  h.ctx.model.getState=async()=>({user:{id:'viewer'},active:{kind:ownKind,id:'old-owned-profile'},properties:ownKind==='property'?[profile]:[],searches:ownKind==='search'?[profile]:[]});
+  h.ctx.activateProfile=async(kind,id)=>{h.calls.activations.push({kind,id});};
+  await h.api.openListingEntry(ownKind,sourceKey,{source:{...detail,kind:sourceKind,key:sourceKey,sourceKey}});await h.api.selectEntryProfile(ownKind,profile.id);
+  assert.deepEqual(h.calls.activations,[{kind:ownKind,id:profile.id}]);assert.deepEqual(h.calls.replace,[],'Retiring an old conversation must not rewrite a non-message route');
+  assert.equal(h.calls.draws||0,0,'The remembered workspace page must not replace the landing page with Messages');
+  assert.deepEqual(h.calls.push.map(value=>value.url),[listingHref(sourceKind,sourceKey)]);assert.equal(h.ctx.routeLocation.hash,'#listing/'+sourceKind+'/'+sourceKey);
+  assert.equal(h.ctx.history.state.otthonraListingNavigation.from,'/#landing');assert.equal(h.api.entry,null);assert.equal(h.calls.decisions.length,0);assert.equal(h.calls.onboarding?.length||0,0);
+ }
+});
+
+test('retiring an active conversation still returns an actual chat route to its Messages list',()=>{
+ const h=harness({page:'messages'});h.ctx.location.hash='#messages/chat/old-match';h.ctx.retireChatComposer=()=>{};h.ctx.drawWorkspace=()=>{h.calls.draws=(h.calls.draws||0)+1;};
+ vm.runInContext(conversationRetirementSource+'retireActiveConversations();',h.ctx);
+ assert.equal(h.ctx.routeLocation.hash,'#messages');assert.equal(h.calls.replace.length,1);assert.equal(h.calls.draws,1);
 });
 
 test('entry login return requires the matching intent, current public destination and unchanged session',async()=>{

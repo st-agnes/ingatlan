@@ -153,6 +153,15 @@ public class TestActivitySeedTests
         }
         foreach (var user in Plan.Users.Where(item => item.Email.StartsWith("aktivitas-", StringComparison.Ordinal)))
         {
+            // The plan's activity receipts exclude the initial credit receipt
+            // which SaveChanges adds independently for every seeded account.
+            var expected = user.Email switch {
+                "aktivitas-kereso@otthonra.local" => (Total: 99, Unread: 97),
+                "aktivitas-elado@otthonra.local" => (Total: 95, Unread: 93),
+                _ => (Total: 70, Unread: 69)
+            };
+            Assert.Equal(expected.Total, Plan.Notifications.Count(item => item.UserId == user.Id));
+            Assert.Equal(expected.Unread, Plan.Notifications.Count(item => item.UserId == user.Id && item.ReadAt is null));
             Assert.Contains(Plan.Notifications, item => item.UserId == user.Id && item.EntityId != user.ActiveEntityId);
             Assert.Contains(Plan.Notifications, item => item.UserId == user.Id && item.ReadAt is null);
             Assert.Contains(Plan.Notifications, item => item.UserId == user.Id && item.ReadAt is not null);
