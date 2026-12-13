@@ -61,7 +61,11 @@ public sealed class MatchingGeographyTests
         var connectionString = Environment.GetEnvironmentVariable("ConnectionStrings__MySql");
         Assert.False(string.IsNullOrWhiteSpace(connectionString));
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        await using var connection = new MySqlConnection(connectionString);
+        // Session-local index fixtures below use readable textual CHAR(36)
+        // identities. Disable the driver's Guid conversion only for this test
+        // connection; production still uses its ordinary Guid column mapping.
+        var fixtureConnection = new MySqlConnectionStringBuilder(connectionString) { GuidFormat = MySqlGuidFormat.None };
+        await using var connection = new MySqlConnection(fixtureConnection.ConnectionString);
         await connection.OpenAsync(deadline.Token);
         await using var command = connection.CreateCommand();
         command.CommandText = $"CREATE TEMPORARY TABLE `MatchingCanonicalIdentityRegression` (`Id` VARCHAR(255) CHARACTER SET utf8mb4 COLLATE {MatchingGeography.IdentityCollation} NOT NULL PRIMARY KEY) ENGINE=InnoDB";
