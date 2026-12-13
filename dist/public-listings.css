@@ -123,7 +123,7 @@ body:has(.modal) .public-listing-decision-dock{visibility:hidden;pointer-events:
 .landing .landing-showcase .compact-listing-card .landing-budget strong{font-size:17px}
 .landing .landing-showcase .compact-listing-card .landing-property-price{font-size:18px}
 @media(max-width:1100px){.landing .landing-showcase .landing-search-grid,.landing .landing-showcase .landing-property-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:720px){.landing .landing-showcase{gap:11px}.landing .landing-showcase .landing-search-grid,.landing .landing-showcase .landing-property-grid{grid-template-columns:minmax(0,1fr)}.landing .landing-showcase .compact-listing-card .landing-search-specs,.landing .landing-showcase .compact-listing-card .landing-property-specs{font-size:11px;min-height:31px;max-height:31px}}
+@media(max-width:720px){.landing .landing-showcase{gap:11px}.landing .landing-showcase .landing-search-grid,.landing .landing-showcase .landing-property-grid{grid-template-columns:minmax(0,1fr)}.landing .landing-showcase .landing-search-card{padding-top:8px}.landing .landing-showcase .compact-listing-card h3.landing-ad-title{margin:3px 0}.landing .landing-showcase .compact-listing-card .landing-budget{margin:3px 0}.landing .landing-showcase .compact-listing-card .landing-search-specs,.landing .landing-showcase .compact-listing-card .landing-property-specs{font-size:11px;min-height:31px;max-height:31px;margin:2px 0 3px}.landing .landing-showcase .compact-listing-card .landing-card-cta{margin-bottom:6px}}
 .landing-showcase{grid-template-columns:repeat(6,minmax(0,1fr));gap:10px}
 .landing-showcase>.landing-demands{grid-column:span 4;min-width:0}
 .landing-showcase>.landing-properties{grid-column:span 2;min-width:0}

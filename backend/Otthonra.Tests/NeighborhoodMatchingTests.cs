@@ -73,7 +73,10 @@ public sealed class NeighborhoodMatchingTests
         Assert.False(result.IsExact);
         Assert.Equal(0, result.Score);
         Assert.Empty(result.Reasons);
-        Assert.Empty(result.MatchDetails);
+        var location = Assert.Single(result.MatchDetails.Where(value => value.Key == "location"));
+        Assert.False(location.Matches);
+        Assert.Equal(LocationCatalog.Get(Venkert)!.Label, location.Expected);
+        Assert.True(result.MatchDetails.Single(value => value.Key == "type").Matches);
     }
 
     [Fact]
@@ -115,7 +118,9 @@ public sealed class NeighborhoodMatchingTests
         Assert.False(excluded.Eligible);
         Assert.Equal(0, excluded.Score);
         Assert.Empty(excluded.Reasons);
-        Assert.Empty(excluded.MatchDetails);
+        Assert.False(excluded.MatchDetails.Single(value => value.Key == "location").Matches);
+        Assert.False(excluded.MatchDetails.Single(value => value.Key == "price").Matches);
+        Assert.True(excluded.MatchDetails.Single(value => value.Key == "type").Matches);
     }
 
     [Fact]

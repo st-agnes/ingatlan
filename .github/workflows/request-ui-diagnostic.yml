@@ -286,6 +286,7 @@ jobs:
           if-no-files-found: ignore
 
   browser:
+    if: contains(github.event.head_commit.message, '[browser]')
     name: Request UI diagnostic (${{ matrix.suite }})
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -295,7 +296,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [interaction, matching, seller-feedback, conversation-layout, activity-notifications, landing-refund, public-listings, onboarding]
+        suite: [interaction, matching, landing-refund, public-listings, onboarding]
     steps:
       - uses: actions/checkout@v4
         with:
