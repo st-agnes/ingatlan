@@ -79,7 +79,7 @@ if(mode==='--setup'){
  for(const name of ['due','timelyPass','timelyLike','latePass','lateLike','young','freePass','agentDue','privateFree']){
   const p=await api('/properties',{token:tokens.seller,method:'POST',body:property,status:201});properties[name]=p;
   if(name==='agentDue'){assert.equal((await decision(tokens.agent,p,agentSearch)).charged,1);cases[name]={actor:'agent',kind:'search',propertyId:p.id,searchId:agentSearch.id,expected:1};}
-  else if(name==='privateFree'){assert.equal((await decision(tokens.buyer,p,search)).charged,0);cases[name]={actor:'buyer',kind:'search',propertyId:p.id,searchId:search.id,expected:0};}
+  else if(name==='privateFree'){await active(tokens.buyer,'search',search.id);assert.equal((await decision(tokens.buyer,p,search)).charged,0);cases[name]={actor:'buyer',kind:'search',propertyId:p.id,searchId:search.id,expected:0};}
   else{
    // Each mutual case needs two unconnected fixed profiles. Keep the pending
    // refund search unconnected until its own late reply in --verify.

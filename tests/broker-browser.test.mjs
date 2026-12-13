@@ -24,7 +24,11 @@ async function verifyWorkspace(browser,viewport){
  async function reportReason(id,reason){await interact(reportFor(id));await page.getByRole('heading',{name:'Milyen szabálytalanságot tapasztaltál?',exact:true}).waitFor();await interact(page.locator(`#f-reportReason input[name="reportReason"][value="${reason}"]`));await interact(page.locator('.modal [data-action="confirm-report"]'));await page.locator('.modal').waitFor({state:'detached'});}
  try{
   await go(page);
-  await page.evaluate(async()=>{const {createModel,STORAGE_KEY}=await import('/model.js');let serialized;const demo=createModel({getItem:()=>null,setItem:(_key,value)=>{serialized=value;}});demo.activate('search','own-s1');const fixture=JSON.parse(serialized);fixture.users.find(user=>user.id==='me').accountType='agent';fixture.users.find(user=>user.id==='u1').accountType='private';fixture.users.find(user=>user.id==='u2').accountType='agent';fixture.credits=1;fixture.reports=[];localStorage.setItem(STORAGE_KEY,JSON.stringify(fixture));});
+  await page.evaluate(async()=>{const {createModel,STORAGE_KEY}=await import('/model.js');let serialized;const demo=createModel({getItem:()=>null,setItem:(_key,value)=>{serialized=value;}});demo.activate('search','own-s1');const fixture=JSON.parse(serialized);fixture.users.find(user=>user.id==='me').accountType='agent';fixture.users.find(user=>user.id==='u1').accountType='private';fixture.users.find(user=>user.id==='u2').accountType='agent';
+   // Keep the report candidate independent of the existing match owned by u2:
+   // another property of an already connected owner must no longer appear.
+   fixture.users.push({...fixture.users.find(user=>user.id==='u2'),id:'unconnected-agent'});fixture.properties.find(item=>item.id==='p2').ownerId='unconnected-agent';
+   fixture.credits=1;fixture.reports=[];localStorage.setItem(STORAGE_KEY,JSON.stringify(fixture));});
   await go(page);
   assert.equal((await current(page)).user.accountType,'agent');assert.equal((await current(page)).credits,1);
   let candidate=await first(page);assert.equal(candidate.id,'p1');assert.equal(candidate.ownerAccountType,'private');
