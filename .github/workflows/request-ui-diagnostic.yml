@@ -1,0 +1,330 @@
+name: Request expiry and UI diagnostics
+on:
+  push:
+    branches: [codex/request-ui-diagnostics-20261213]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  backend:
+    if: contains(github.event.head_commit.message, '[backend]')
+    concurrency:
+      group: request-ui-diagnostic-backend
+      cancel-in-progress: false
+    name: Build and test (MySQL ${{ matrix.mysql }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        mysql: ["8.4"]
+    services:
+      mysql:
+        image: mysql:${{ matrix.mysql }}
+        env:
+          MYSQL_DATABASE: otthonra_ci
+          MYSQL_USER: otthonra
+          MYSQL_PASSWORD: ci-only-password
+          MYSQL_ROOT_PASSWORD: ci-only-root-password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="MYSQL_PWD=ci-only-password mysql -h 127.0.0.1 -u otthonra otthonra_ci -e 'SELECT 1' >/dev/null 2>&1"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+    env:
+      DOTNET_NOLOGO: "true"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__MySql: Server=127.0.0.1;Port=3306;Database=otthonra_ci;User=otthonra;Password=ci-only-password
+      Jwt__Key: ci-only-signing-key-for-disposable-test-environment-2026
+      Database__Initialize: "true"
+      Database__SeedDemo: "true"
+      Database__SeedTestFixtures: "false"
+      Geocoding__EnableTestGeocoder: "true"
+      Credits__EnableDemoTopup: "true"
+      OTTHONRA_UPGRADE_FIXTURE: .local/upgrade-fixture.json
+      OTTHONRA_TEST_MYSQL_CACHING_SHA2: "true"
+      OTTHONRA_TEST_MYSQL_USER: otthonra_proxy_ci
+      OTTHONRA_TEST_MYSQL_PASSWORD: ci-only-proxy-password
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          # Sparse checkout implicitly uses blob:none. An explicit filter
+          # would override sparse-checkout in actions/checkout.
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/data/
+            /data/streets/
+            /data/neighborhoods/search-areas.geojson.gz
+            /data/neighborhoods/sources/country-osm/municipalities.geojson.gz
+            /data/neighborhoods/sources/country-osm/named-nodes.geojson.gz
+      - uses: ./.github/actions/ci-dotnet
+      - uses: ./.github/actions/ci-node
+      - name: Restore and build .NET
+        run: |
+          dotnet restore backend/Otthonra.Tests/Otthonra.Tests.csproj
+          dotnet build backend/Otthonra.Tests/Otthonra.Tests.csproj --configuration Release --no-restore
+      - name: Create a fresh account for the proxy TCP authentication regression
+        run: docker exec --env MYSQL_PWD=ci-only-root-password "${{ job.services.mysql.id }}" mysql --user=root --execute="CREATE USER 'otthonra_proxy_ci'@'%' IDENTIFIED WITH caching_sha2_password BY 'ci-only-proxy-password'; GRANT SELECT ON otthonra_ci.* TO 'otthonra_proxy_ci'@'%';"
+      - name: Run API unit tests without database configuration
+        run: env -u ConnectionStrings__MySql -u OTTHONRA_TEST_MYSQL_CACHING_SHA2 -u OTTHONRA_TEST_MYSQL_USER -u OTTHONRA_TEST_MYSQL_PASSWORD dotnet test backend/Otthonra.Tests/Otthonra.Tests.csproj --configuration Release --no-build --filter "Layer!=Database" --logger "trx;LogFileName=api-unit-tests.trx"
+      - name: Run database-dependent .NET tests on MySQL
+        run: |
+          python3 - <<'PY'
+          import os
+          assert os.environ.get('OTTHONRA_TEST_MYSQL_CACHING_SHA2') == 'true', 'The database tests must be enabled rather than skipped.'
+          assert all(os.environ.get(key) for key in ['ConnectionStrings__MySql', 'OTTHONRA_TEST_MYSQL_USER', 'OTTHONRA_TEST_MYSQL_PASSWORD']), 'The disposable database test configuration is incomplete.'
+          PY
+          dotnet test backend/Otthonra.Tests/Otthonra.Tests.csproj --configuration Release --no-build --filter "Layer=Database" --logger "trx;LogFileName=database-tests.trx"
+      - name: Verify disjoint API unit and database test results
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          directory = Path('backend/Otthonra.Tests/TestResults')
+          ns = {'t': 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010'}
+          def results(name):
+              root = ET.parse(directory / name).getroot()
+              methods = {}
+              for unit in root.findall('.//t:TestDefinitions/t:UnitTest', ns):
+                  method = unit.find('t:TestMethod', ns)
+                  methods[unit.attrib['id']] = method.attrib['className'].split(',')[0] + '.' + method.attrib['name']
+              rows = [(methods[row.attrib['testId']], row.attrib['outcome']) for row in root.findall('.//t:Results/t:UnitTestResult', ns)]
+              assert rows and all(outcome == 'Passed' for _, outcome in rows), name + ' must contain successful executed tests without skips.'
+              return rows
+          unit = results('api-unit-tests.trx')
+          database = results('database-tests.trx')
+          expected = {
+              'Otthonra.Tests.LocationRelationshipConcurrencyTests.StaleEditorsRestoreTheirExplicitLocationListsWithoutResurrectingOtherEditorsLinks',
+              'Otthonra.Tests.CloudSqlProxyAuthenticationTests.FreshCachingSha2AuthenticationOverLoopbackTcpRequiresPublicKeyRetrieval',
+              'Otthonra.Tests.MatchingGeographyTests.MySqlCanonicalPrimaryKeysKeepKomloAndKomloDistinct'
+          }
+          assert len(database) == len(expected) and {name for name, _ in database} == expected, 'Every real MySQL fact must execute exactly once.'
+          assert {name for name, _ in unit}.isdisjoint(expected), 'The API unit filter must exclude every database fact.'
+          pure_geography = {name for name, _ in unit if name.startswith('Otthonra.Tests.MatchingGeographyTests.')}
+          assert len(pure_geography) == 5, 'The five pure geography facts must remain in the API unit group.'
+          print(f'API unit cases: {len(unit)}; database facts: {len(database)}; no overlap or skipped cases.')
+          PY
+      - name: Start the actual development supervisor with seeded MySQL
+        run: node scripts/dev.mjs --background
+      - name: Test real development restarts, recovery and configured ports
+        run: node tests/development-smoke.mjs
+      - name: Test real MySQL and API flows through web proxy
+        run: node backend/smoke.mjs http://127.0.0.1:3000
+      - name: Verify imported neighborhood polygons, exact addresses and matching through MySQL
+        run: |
+          node backend/neighborhood-smoke.mjs http://127.0.0.1:3000 --setup "${{ job.services.mysql.id }}"
+          node scripts/dev.mjs --restart
+          node backend/neighborhood-smoke.mjs http://127.0.0.1:3000 --verify "${{ job.services.mysql.id }}"
+          node backend/neighborhood-smoke.mjs http://127.0.0.1:3000 --stale "${{ job.services.mysql.id }}"
+          node scripts/dev.mjs --restart
+          node backend/neighborhood-smoke.mjs http://127.0.0.1:3000 --rebuilt "${{ job.services.mysql.id }}"
+          node scripts/dev.mjs --restart
+          node backend/neighborhood-smoke.mjs http://127.0.0.1:3000 --verify "${{ job.services.mysql.id }}"
+      - name: Test graded matching, ranking and consent through the real MySQL API
+        run: |
+          node backend/matching-smoke.mjs http://127.0.0.1:3000
+          python3 backend/matching-store-smoke.py "${{ job.services.mysql.id }}"
+      - name: Preserve an existing notification table through the feedback upgrade
+        run: |
+          node scripts/dev.mjs --stop
+          python3 backend/seller-feedback-store.py "${{ job.services.mysql.id }}" legacy-notification
+          node scripts/dev.mjs --background
+          python3 backend/seller-feedback-store.py "${{ job.services.mysql.id }}" upgraded-notification
+          node scripts/dev.mjs --restart
+          python3 backend/seller-feedback-store.py "${{ job.services.mysql.id }}" preserved-notification
+      - name: Verify seller statistics, paid feedback, quota races and exactly-once package refunds
+        run: |
+          node backend/seller-feedback-smoke.mjs http://127.0.0.1:3000 --setup
+          python3 backend/seller-feedback-store.py "${{ job.services.mysql.id }}" prime
+          node backend/seller-feedback-smoke.mjs http://127.0.0.1:3000 --responses
+          python3 backend/seller-feedback-store.py "${{ job.services.mysql.id }}" capacity
+          node backend/seller-feedback-smoke.mjs http://127.0.0.1:3000 --capacity
+          python3 backend/seller-feedback-store.py "${{ job.services.mysql.id }}" age
+          node backend/seller-feedback-smoke.mjs http://127.0.0.1:3000 --expired
+          python3 backend/seller-feedback-store.py "${{ job.services.mysql.id }}" record
+          node scripts/dev.mjs --restart
+          node backend/seller-feedback-smoke.mjs http://127.0.0.1:3000 --preserved
+          python3 backend/seller-feedback-store.py "${{ job.services.mysql.id }}" verify
+      - name: Simulate the previous schema in the disposable CI database
+        run: |
+          node scripts/dev.mjs --stop
+          docker exec -i --env MYSQL_PWD=ci-only-password "${{ job.services.mysql.id }}" mysql --user=otthonra otthonra_ci < backend/fixtures/previous-schema.sql
+      - name: Upgrade existing data and verify preservation
+        run: |
+          node scripts/dev.mjs --background
+          node backend/upgrade-smoke.mjs http://127.0.0.1:3000
+          python3 backend/onboarding-store.py "${{ job.services.mysql.id }}" --schema-only
+      - name: Verify schema upgrade is idempotent
+        run: |
+          node scripts/dev.mjs --stop
+          node scripts/dev.mjs --background
+          node backend/upgrade-smoke.mjs http://127.0.0.1:3000
+          python3 backend/onboarding-store.py "${{ job.services.mysql.id }}" --schema-only
+      - name: Verify canonical search location backfill and covering indexes
+        run: python3 backend/matching-store-smoke.py "${{ job.services.mysql.id }}"
+      - name: Verify attributes, city areas and seller fields against MySQL and after a restart
+        run: |
+          node backend/attributes-smoke.mjs http://127.0.0.1:3000
+          node backend/areas-smoke.mjs http://127.0.0.1:3000
+          node backend/seller-form-smoke.mjs http://127.0.0.1:3000
+          node scripts/dev.mjs --restart
+          node backend/attributes-smoke.mjs http://127.0.0.1:3000 --verify
+          node backend/areas-smoke.mjs http://127.0.0.1:3000 --verify
+          node backend/seller-form-smoke.mjs http://127.0.0.1:3000 --verify
+      - name: Verify broker billing, reports and UTC timestamp persistence
+        run: |
+          node scripts/dev.mjs --restart
+          node backend/broker-smoke.mjs http://127.0.0.1:3000
+          python3 backend/report-store-smoke.py "${{ job.services.mysql.id }}" record
+          node scripts/dev.mjs --restart
+          node backend/broker-smoke.mjs http://127.0.0.1:3000 --verify
+          python3 backend/report-store-smoke.py "${{ job.services.mysql.id }}" verify
+      - name: Verify incoming likes, account visibility and report-reason migration
+        run: |
+          node scripts/dev.mjs --restart
+          node backend/interaction-smoke.mjs http://127.0.0.1:3000
+          python3 backend/interaction-store-smoke.py "${{ job.services.mysql.id }}" record
+          node scripts/dev.mjs --restart
+          node backend/interaction-smoke.mjs http://127.0.0.1:3000 --verify
+          python3 backend/interaction-store-smoke.py "${{ job.services.mysql.id }}" verify
+          node scripts/dev.mjs --stop
+          python3 backend/interaction-store-smoke.py "${{ job.services.mysql.id }}" legacy
+          node scripts/dev.mjs --background
+          node backend/interaction-smoke.mjs http://127.0.0.1:3000 --legacy-upgrade
+          python3 backend/interaction-store-smoke.py "${{ job.services.mysql.id }}" upgraded
+          node scripts/dev.mjs --restart
+          python3 backend/interaction-store-smoke.py "${{ job.services.mysql.id }}" upgraded
+      - name: Verify public landing privacy, reports and exactly-once overdue refunds on MySQL
+        run: |
+          node scripts/dev.mjs --restart
+          node backend/landing-refund-smoke.mjs http://127.0.0.1:3000 --setup
+          node scripts/dev.mjs --restart
+          python3 backend/refund-store-smoke.py "${{ job.services.mysql.id }}" age
+          node backend/landing-refund-smoke.mjs http://127.0.0.1:3000 --verify
+          python3 backend/refund-store-smoke.py "${{ job.services.mysql.id }}" record
+          node scripts/dev.mjs --restart
+          node backend/landing-refund-smoke.mjs http://127.0.0.1:3000 --preserved
+          python3 backend/refund-store-smoke.py "${{ job.services.mysql.id }}" verify
+      - name: Verify diverse public samples change on refresh inside the candidate cache
+        run: |
+          node backend/landing-selection-smoke.mjs http://127.0.0.1:3000 --setup
+          node scripts/dev.mjs --restart
+          node backend/landing-selection-smoke.mjs http://127.0.0.1:3000 --verify
+      - name: Verify public SEO HTML, privacy, real 404 responses and dev indexing protection
+        run: node backend/public-seo-smoke.mjs http://127.0.0.1:3000
+      - name: Start the API with the hosted test configuration
+        run: |
+          node scripts/dev.mjs --stop
+          ASPNETCORE_ENVIRONMENT=Production Deployment__Environment=test Database__SeedDemo=false node scripts/dev.mjs --background
+      - name: Verify hosted test deployment capabilities
+        run: |
+          node backend/deployment-smoke.mjs http://127.0.0.1:3000 test
+          node backend/smoke.mjs http://127.0.0.1:3000
+      - name: Verify ordinary Production never exposes free credits
+        run: |
+          node scripts/dev.mjs --stop
+          ASPNETCORE_ENVIRONMENT=Production Deployment__Environment=production Geocoding__EnableTestGeocoder=false Database__SeedDemo=false Seo__IndexingEnabled=true Seo__PublicOrigin=https://otthonra.example node scripts/dev.mjs --background
+          node backend/deployment-smoke.mjs http://127.0.0.1:3000 production
+          node backend/public-seo-smoke.mjs http://127.0.0.1:3000 --production
+      - name: Verify embedded test fixtures and safe resets per deployment revision
+        run: |
+          node scripts/dev.mjs --stop
+          ASPNETCORE_ENVIRONMENT=Production Deployment__Environment=test Database__SeedDemo=false Database__SeedTestFixtures=true K_REVISION=ci-fixtures-a node scripts/dev.mjs --background
+          node backend/startup-seed-smoke.mjs http://127.0.0.1:3000 --initial
+          python3 backend/startup-seed-store.py "${{ job.services.mysql.id }}" changed
+          python3 backend/street-store-smoke.py "${{ job.services.mysql.id }}" record
+          node scripts/dev.mjs --stop
+          ASPNETCORE_ENVIRONMENT=Production Deployment__Environment=test Database__SeedDemo=false Database__SeedTestFixtures=true K_REVISION=ci-fixtures-a node scripts/dev.mjs --background
+          node backend/startup-seed-smoke.mjs http://127.0.0.1:3000 --preserved
+          python3 backend/street-store-smoke.py "${{ job.services.mysql.id }}" verify
+          python3 backend/street-store-smoke.py "${{ job.services.mysql.id }}" stale
+          ASPNETCORE_ENVIRONMENT=Production Deployment__Environment=test Database__SeedDemo=false Database__SeedTestFixtures=true K_REVISION=ci-fixtures-a node scripts/dev.mjs --restart
+          python3 backend/street-store-smoke.py "${{ job.services.mysql.id }}" rebuilt
+          ASPNETCORE_ENVIRONMENT=Production Deployment__Environment=test Database__SeedDemo=false Database__SeedTestFixtures=true K_REVISION=ci-fixtures-a node scripts/dev.mjs --restart
+          python3 backend/street-store-smoke.py "${{ job.services.mysql.id }}" verify
+          node backend/street-smoke.mjs http://127.0.0.1:3000
+          node scripts/dev.mjs --stop
+          ASPNETCORE_ENVIRONMENT=Production Deployment__Environment=test Database__SeedDemo=false Database__SeedTestFixtures=true K_REVISION=ci-fixtures-b node scripts/dev.mjs --background
+          node backend/startup-seed-smoke.mjs http://127.0.0.1:3000 --reset
+          python3 backend/startup-seed-store.py "${{ job.services.mysql.id }}" reset
+          python3 backend/street-store-smoke.py "${{ job.services.mysql.id }}" verify
+          node scripts/dev.mjs --stop
+          ASPNETCORE_ENVIRONMENT=Production Deployment__Environment=test Database__SeedDemo=false Database__SeedTestFixtures=true K_REVISION=ci-fixtures-a node scripts/dev.mjs --background
+          node backend/startup-seed-smoke.mjs http://127.0.0.1:3000 --preserved
+          node scripts/dev.mjs --stop
+          ASPNETCORE_ENVIRONMENT=Production Deployment__Environment=production Geocoding__EnableTestGeocoder=false Database__SeedDemo=false Database__SeedTestFixtures=true K_REVISION=ci-fixtures-production node scripts/dev.mjs --background
+          node backend/startup-seed-smoke.mjs http://127.0.0.1:3000 --production
+          python3 backend/startup-seed-store.py "${{ job.services.mysql.id }}" reset
+          python3 backend/street-store-smoke.py "${{ job.services.mysql.id }}" verify
+      - name: Verify deployment-only initialization and read-only serving against MySQL
+        run: |
+          node scripts/dev.mjs --stop
+          node backend/deployment-init-smoke.mjs "${{ job.services.mysql.id }}"
+      - name: Show development startup logs on failure
+        if: failure()
+        run: tail -n 80 .local/dev.log 2>/dev/null || true
+      - name: Stop development supervisor
+        if: always()
+        run: node scripts/dev.mjs --stop
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dotnet-test-results-mysql-${{ matrix.mysql }}
+          path: backend/Otthonra.Tests/TestResults/*.trx
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: browser-failure-screenshots-mysql-${{ matrix.mysql }}
+          include-hidden-files: true
+          path: .local/browser-tests/screenshots/*.png
+          if-no-files-found: ignore
+
+  browser:
+    name: Request UI diagnostic (${{ matrix.suite }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: request-ui-diagnostic-${{ matrix.suite }}
+      cancel-in-progress: true
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [interaction, matching, seller-feedback, conversation-layout, activity-notifications, landing-refund, public-listings, onboarding]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/data/
+            /data/streets/
+            /data/neighborhoods/search-areas.geojson.gz
+            /data/neighborhoods/sources/country-osm/municipalities.geojson.gz
+            /data/neighborhoods/sources/country-osm/named-nodes.geojson.gz
+      - uses: ./.github/actions/ci-node
+        with:
+          browser: 'true'
+      - name: Run the affected browser suite
+        env:
+          DIAGNOSTIC_SUITE: ${{ matrix.suite }}
+        run: |
+          mkdir -p .local/browser-tests
+          WEB_PORT=3000 node scripts/serve-web.mjs > .local/browser-tests/static-server.log 2>&1 &
+          diagnostic_web_pid=$!
+          trap 'kill "$diagnostic_web_pid" 2>/dev/null || true' EXIT
+          node --input-type=module - <<'JS'
+          let ready = false;
+          for (let attempt = 0; attempt < 30; attempt++) {
+            try { if ((await fetch('http://127.0.0.1:3000/', {signal: AbortSignal.timeout(500)})).ok) { ready = true; break; } } catch {}
+            await new Promise(resolve => setTimeout(resolve, 100));
+          }
+          if (!ready) throw new Error('The diagnostic static web server did not start.');
+          JS
+          node "tests/${DIAGNOSTIC_SUITE}-browser.test.mjs" http://127.0.0.1:3000
