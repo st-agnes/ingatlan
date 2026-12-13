@@ -132,7 +132,10 @@ public class SellerFeedbackSchemaTests
         };
         foreach (var sql in queries)
         {
-            Assert.Contains(id.ToString("D"), sql); Assert.Contains("`SearchRequestId`", sql); Assert.Contains("COUNT(*)", sql);
+            Assert.Contains(id.ToString("D"), sql); Assert.Contains("`SearchRequestId`", sql);
+            // Pomelo may fold the distinct person projection into
+            // COUNT(DISTINCT ...) instead of wrapping it in COUNT(*).
+            Assert.Matches(@"\bCOUNT\s*\(", sql);
             foreach (var field in new[] { "Description", "ImagesJson", "Position", "Email", "Phone", "Street", "MaxPrice" })
                 Assert.DoesNotContain("`" + field + "`", sql);
         }

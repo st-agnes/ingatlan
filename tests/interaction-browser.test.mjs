@@ -53,19 +53,25 @@ async function fit(locator){const geometry=await locator.evaluate(element=>({wid
 async function matchContacts(page){
  const methods=page.locator('.modal .matched-contact-methods');await methods.waitFor();assert.equal(await methods.locator('.matched-contact-method').count(),2,'A new mutual match exposes both authorized contact methods immediately');assert.equal(await methods.locator('a[href^="mailto:"]').getAttribute('href'),'mailto:peter@example.hu');assert.equal(await methods.locator('a[href^="tel:"]').getAttribute('href'),'tel:+36 30 555 0141');assert.equal(await page.locator('.modal [data-action="open-chat"]').innerText(),'Üzenet küldése');await fit(methods);
 }
+async function activityBadge(page,category){
+ // The explicit first-view receipt can complete between assertions. Read the
+ // authoritative demo summary and its currently connected navigation together.
+ await page.waitForFunction(async category=>{
+  const state=(await import('/model.js')).model.getState(),keys={incoming:['unseenIncomingLikeCount','pendingIncomingLikeCount'],matches:['unseenMatchCount','totalMatchCount'],messages:['unreadMessageCount','conversationCount']}[category];
+  const own=state.profileActivity.filter(row=>row.kind===state.active.kind&&row.id===state.active.id),other=state.profileActivity.filter(row=>row.kind!==state.active.kind||row.id!==state.active.id),sum=(rows,key)=>rows.reduce((total,row)=>total+(Number(row[key])||0),0),ownNew=sum(own,keys[0]),otherNew=sum(other,keys[0]),ownTotal=sum(own,keys[1]),otherTotal=sum(other,keys[1]),count=ownNew||otherNew||ownTotal||otherTotal,fresh=ownNew>0||otherNew>0,inactive=!ownNew&&(otherNew>0||!ownTotal),badge=document.getElementById(category+'-nav-count'),button=document.getElementById(category+'-nav-button');
+  if(!badge?.isConnected||!button?.contains(badge))return false;if(!count)return badge.hidden;
+  const color=fresh?(inactive?'rgb(43, 97, 181)':'rgb(190, 50, 54)'):(inactive?'rgb(220, 231, 248)':'rgb(245, 220, 223)');
+  return !badge.hidden&&badge.textContent.trim()===String(count)+(fresh?' új':'')&&badge.classList.contains(fresh?'is-new':'is-total')&&badge.classList.contains(inactive?'is-inactive':'is-active')&&getComputedStyle(badge).backgroundColor===color&&(button.getAttribute('aria-label')||'').includes(inactive?'más profiljaidhoz':'az aktív profilodhoz');
+ },category);
+}
 async function pendingBadge(page,value,{inactiveCount}={}){
  const state=await current(page),activity=state.profileActivity;
  assert.ok(Array.isArray(activity),'Incoming badges use the authoritative account activity summary');
  const active=activity.find(row=>row.kind===state.active.kind&&row.id===state.active.id),activeCount=active?.pendingIncomingLikeCount||0;
  assert.equal(activeCount,value,'The expected pending count belongs to the selected profile');
- const otherCount=activity.filter(row=>row.kind!==state.active.kind||row.id!==state.active.id).reduce((sum,row)=>sum+row.pendingIncomingLikeCount,0),displayed=activeCount||otherCount,inactive=activeCount===0&&otherCount>0,badge=page.locator('#incoming-nav-count');
+ const otherCount=activity.filter(row=>row.kind!==state.active.kind||row.id!==state.active.id).reduce((sum,row)=>sum+row.pendingIncomingLikeCount,0);
  if(inactiveCount!==undefined)assert.equal(otherCount,inactiveCount,'Pending interests on the other owned profiles remain available');
- assert.equal(await badge.isHidden(),displayed===0);
- if(displayed){
-  assert.equal(await badge.innerText(),String(displayed));assert.equal(await badge.evaluate(element=>element.classList.contains('is-inactive')),inactive);assert.equal(await badge.evaluate(element=>element.classList.contains('is-active')),!inactive);
-  assert.equal(await badge.evaluate(element=>getComputedStyle(element).backgroundColor),inactive?'rgb(43, 97, 181)':'rgb(190, 50, 54)');
-  assert.match(await page.locator('#incoming-nav-button').getAttribute('aria-label'),inactive?/más profiljaidhoz/:/az aktív profilodhoz/);
- }
+ await activityBadge(page,'incoming');
 }
 async function scorePopup(page,interact,card,{matched=false,escape=false}={}){
  const score=card.locator('button.incoming-match-score[data-action="connection-score"]');assert.equal(await score.count(),1,'Every connection percentage is an accessible button');assert.equal(await score.getAttribute('aria-haspopup'),'dialog');
@@ -97,13 +103,13 @@ async function matchedActions(page,interact,card,{unread=0,openChat=false}={}){
  const matchId=await card.getAttribute('data-match-id'),match=await page.evaluate(async id=>(await import('/model.js')).model.matches({activeOnly:true}).find(item=>item.id===id),matchId),actions=card.locator('.connection-quick-actions');assert.equal(match.unread,unread,'The fixture has the expected actual received unread count');
  assert.equal(await card.locator('.decision-dock,.mutual-contact-panel,[data-action="contact"],[data-action="incoming-like"],[data-action="incoming-pass"],[data-action="report-account"]').count(),0,'Matched cards use direct contact choices without decision controls');
  assert.equal(await actions.locator('.connection-quick-action').count(),3);const chat=actions.locator('[data-action="open-chat"]');assert.match(await chat.innerText(),/^Üzenetek/);assert.equal(await chat.getAttribute('data-id'),matchId);
- const phone=actions.locator('a[href^="tel:"]'),email=actions.locator('a[href^="mailto:"]');assert.equal(await phone.innerText(),'Hívás');assert.equal(await phone.getAttribute('href'),'tel:'+match.partner.phone.replace(/\s/g,''));assert.equal(await email.innerText(),'Email');assert.equal(await email.getAttribute('href'),'mailto:'+match.partner.email);assert.equal(await chat.locator('.connection-unread-badge').count(),unread?1:0,'The per-conversation badge exists only for unread messages');if(unread)assert.equal(await chat.locator('.connection-unread-badge').innerText(),String(unread));await fit(actions);
+ const phone=actions.locator('a[href^="tel:"]'),email=actions.locator('a[href^="mailto:"]');assert.equal(await phone.innerText(),'Hívás');assert.equal(await phone.getAttribute('href'),'tel:'+match.partner.phone.replace(/\s/g,''));assert.equal(await email.innerText(),'Email');assert.equal(await email.getAttribute('href'),'mailto:'+match.partner.email);assert.equal(await chat.locator('.connection-unread-badge').count(),unread?1:0,'The per-conversation badge exists only for unread messages');if(unread)assert.equal(await chat.locator('.connection-unread-badge').innerText(),String(unread)+' új');await fit(actions);
  if(openChat){
   const before=await current(page),beforeUrl=page.url();
   // Keep the operating system's contact handlers outside this isolated
   // browser, while exercising each real anchor and its bubbling click.
   for(const link of [phone,email]){await link.evaluate(element=>element.addEventListener('click',event=>event.preventDefault(),{once:true}));await interact(link);assert.equal(page.url(),beforeUrl,'A contact choice does not follow the enclosing card');assert.equal(await page.locator('.modal,#public-listing').count(),0);}
-  await interact(chat);await page.locator('#chat-form').waitFor();assert.equal(new URL(page.url()).hash,'#messages/chat/'+matchId);assert.equal(await page.locator('#chat-messages').getAttribute('data-match-id'),matchId);assert.equal(await page.locator('.conversation-row').count(),0,'An opened chat has its own page');await page.waitForFunction(async id=>(await import('/model.js')).model.matches({activeOnly:true}).find(match=>match.id===id)?.unread===0,matchId);await page.locator('#messages-nav-count').waitFor({state:'hidden'});const persisted=await raw(page),storedMatch=persisted.matches.find(item=>item.id===matchId);assert.ok(storedMatch.messages.filter(message=>message.senderId!==persisted.userId).every(message=>!!message.readAt),'Displayed received messages persist their read timestamps before leaving the conversation');const after=await current(page);assert.deepEqual(after.active,before.active);assert.deepEqual(after.decisions,before.decisions);assert.equal(after.credits,before.credits);
+  await interact(chat);await page.locator('#chat-form').waitFor();assert.equal(new URL(page.url()).hash,'#messages/chat/'+matchId);assert.equal(await page.locator('#chat-messages').getAttribute('data-match-id'),matchId);assert.equal(await page.locator('.conversation-row').count(),0,'An opened chat has its own page');await page.waitForFunction(async id=>(await import('/model.js')).model.matches({activeOnly:true}).find(match=>match.id===id)?.unread===0,matchId);await activityBadge(page,'messages');const persisted=await raw(page),storedMatch=persisted.matches.find(item=>item.id===matchId);assert.ok(storedMatch.messages.filter(message=>message.senderId!==persisted.userId).every(message=>!!message.readAt),'Displayed received messages persist their read timestamps before leaving the conversation');const after=await current(page);assert.deepEqual(after.active,before.active);assert.deepEqual(after.decisions,before.decisions);assert.equal(after.credits,before.credits);
  }
 }
 async function incomingPresentation(page,activeKind,interact){

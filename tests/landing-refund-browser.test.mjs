@@ -140,7 +140,14 @@ async function verifyRefundAndReport(browser,viewport){
   assert.equal(state.credits,paid.balance);assert.equal(state.ledger.filter(item=>item.type==='like_refund').length,1);assert.ok(state.decisions.find(item=>item.id===paid.decisionId)?.refundedAt);assert.equal(refunds.length,1,'The paid decision creates exactly one refund event');
   const refund=refunds[0],genericNotifications=ownNotifications.filter(item=>item.id!==refund.id),genericUnread=genericNotifications.filter(item=>!item.readAt).length,notificationIds=stored.notifications.map(item=>item.id).sort();
   assert.ok(genericNotifications.length>0,'Existing account activity is backfilled alongside the refund');assert.equal(refund.amount,2);assert.equal(refund.readAt,null);assert.equal(state.unreadNotificationCount,genericUnread+1);
-  const badges=async count=>{await page.waitForFunction(expected=>['notifications-nav-count','notifications-top-count'].every(id=>{const badge=document.getElementById(id);return badge&&badge.hidden===(expected===0)&&(expected===0||badge.textContent===String(expected));}),count);};
+  const badges=async count=>{
+   const unread=(await demoState(page)).unreadNotificationCount,navCount=count||unread;
+   await page.waitForFunction(({fresh,total})=>{
+    const nav=document.getElementById('notifications-nav-count'),bell=document.getElementById('notifications-top-count'),text=fresh?`${fresh} új`:String(total);
+    return nav&&bell&&bell.hidden===(fresh===0)&&(!fresh||bell.textContent===`${fresh} új`)&&nav.hidden===(total===0)&&(!total||nav.textContent===text)&&nav.classList.contains('is-notification')&&nav.classList.contains('is-new')===(fresh>0)&&nav.classList.contains('is-total')===(fresh===0);
+   },{fresh:count,total:navCount});
+   if(navCount)assert.equal(await page.locator('#notifications-nav-count').evaluate(element=>getComputedStyle(element).backgroundColor),count?'rgb(128, 80, 160)':'rgb(232, 223, 241)','New events are vivid purple; unread totals remain muted after a menu visit');
+  };
   const bell=page.locator('#notifications-top-button[data-action="notifications-popup"]');assert.equal(await bell.isVisible(),true,'Notifications must remain visible on mobile');assert.ok((await bell.getAttribute('aria-label')).includes(`${state.newNotificationCount} új`));assert.equal(state.newNotificationCount,ownNotifications.length,'Read status does not replace the menu-visit count');await badges(state.newNotificationCount);
   const workspaceHeader=await page.locator('.topbar').elementHandle();await page.evaluate(()=>{globalThis.__refundCandidate=document.getElementById('candidate');});
   const openNotifications=async()=>{const before=new URL(page.url()).hash;await interact(bell);await page.locator('#notification-popup-list').waitFor();await badges(0);assert.equal(new URL(page.url()).hash,before,'Opening the header popup keeps the current workspace route');};

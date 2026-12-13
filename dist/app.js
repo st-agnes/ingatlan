@@ -423,7 +423,7 @@ function cancelListingMap(){listingMapRequest?.controller?.abort();listingMapReq
 function publicListingMapAvailable(detail){if(detail.kind==='property')return true;const places=detail.prefill?.locations;return Array.isArray(places)?places.some(place=>['city','district','neighborhood','area'].includes(place?.kind||getLocation(place?.id)?.kind)):entityLocations(detail.listing||{}).some(place=>place.kind!=='street');}
 function drawPublicListing(){
  const view=publicListingView;if(!view||view.route!==routeLocation.hash)return;
- const own=ownPublicListingProfile(view),context=own?{...view.context,ownProfile:{kind:view.detail.kind,id:own.id},ownProfileActivity:state.profileActivity?.find(row=>row.kind===view.detail.kind&&row.id===own.id)||{kind:view.detail.kind,id:own.id,unreadMessageCount:0}}:view.context;
+ const own=ownPublicListingProfile(view),context=own?{...view.context,ownProfile:{kind:view.detail.kind,id:own.id},ownProfileActive:sameActive(state.active,{kind:view.detail.kind,id:own.id}),ownProfileActivity:state.profileActivity?.find(row=>row.kind===view.detail.kind&&row.id===own.id)||{kind:view.detail.kind,id:own.id,unreadMessageCount:0}}:view.context;
  document.getElementById('app').innerHTML=publicListingMarkup(view.detail,{context:view.contextError?null:context,connection:view.connection,...listingHeaderNavigation(),mapAvailable:publicListingMapAvailable(view.detail),includeApproximate:view.includeApproximate});
  decoratePublicMatchSeen(view);
  if(view.contextError)document.getElementById('public-listing')?.insertAdjacentHTML('afterbegin','<div class="notice" role="status">Az aktív profil adatai most nem tölthetők be. <button class="btn btn-outline" data-action="public-listing-retry">Újrapróbálom</button></div>');
