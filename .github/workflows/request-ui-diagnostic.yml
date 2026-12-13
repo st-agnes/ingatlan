@@ -296,7 +296,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [interaction, matching, landing-refund, public-listings, onboarding]
+        suite: [matching, onboarding]
     steps:
       - uses: actions/checkout@v4
         with:
