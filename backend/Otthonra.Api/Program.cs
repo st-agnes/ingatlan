@@ -417,7 +417,9 @@ api.MapPost("/decisions", async (DecisionInput input, AppDb db, ClaimsPrincipal 
     var oppositeLike = pairDecisions.SingleOrDefault(row => row.ActorKind != kind && row.Liked);
     if (input.Liked && oppositeLike is not null)
     {
-        match = new Match { PropertyId = p.Id, SearchRequestId = s.Id }; db.Matches.Add(match);
+        match = new Match { PropertyId = p.Id, SearchRequestId = s.Id };
+        match.CreatedAt = NotificationVisits.Normalize(match.CreatedAt);
+        db.Matches.Add(match);
     }
     var feedbackPrompt = kind == "search" && !input.Liked
         ? await SellerFeedback.OnPassAsync(db, user, p, decision, now, cancellationToken)
@@ -548,6 +550,7 @@ api.MapPost("/matches/{id:guid}/messages", async (Guid id, MessageInput input, A
         select new { Match = m, Property = p, Search = s }).SingleOrDefaultAsync(cancellationToken)
         ?? throw new ApiException(404, "A párosítás nem található.");
     var message = new Message { MatchId = id, SenderId = uid, Text = Rules.Required(input.Text, "üzenet", 4000) };
+    message.CreatedAt = NotificationVisits.Normalize(message.CreatedAt);
     db.Messages.Add(message); await db.SaveChangesAsync(cancellationToken); await transaction.CommitAsync(cancellationToken);
     return Results.Created($"/api/matches/{id}/messages/{message.Id}", Dto.Message(message));
 });
@@ -597,6 +600,9 @@ if (deployment.AllowDemoTopup)
         var user = (await db.Users.FromSqlInterpolated($"SELECT * FROM `Users` WHERE `Id` = {uid} FOR UPDATE").ToListAsync()).SingleOrDefault() ?? throw new ApiException(401, "A fiók nem található.");
         if (user.Credits > 1_000_000 - input.Amount) throw new ApiException(400, "Elérted a tesztegyenleg felső korlátját.");
         var entry = new CreditEntry { UserId = uid, Amount = input.Amount, Description = deployment.TopupDescription };
+        // The inline receipt must describe the value persisted by DATETIME(6),
+        // including the credit notification created from this same timestamp.
+        entry.CreatedAt = NotificationVisits.Normalize(entry.CreatedAt);
         user.Credits += input.Amount; db.CreditEntries.Add(entry);
         await db.SaveChangesAsync(cancellationToken);
         var notice = db.ChangeTracker.Entries<UserNotification>().Select(record => record.Entity)

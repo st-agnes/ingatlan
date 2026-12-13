@@ -71,6 +71,13 @@ async function fixture(browser,viewport){
  await context.route(`${origin}/api/**`,async route=>{
   const request=route.request(),url=new URL(request.url()),path=url.pathname.slice(4),method=request.method();
   const json=async(data,status=200)=>{try{return await route.fulfill({status,contentType:'application/json',body:data==null?'':JSON.stringify(data)});}catch(error){if(!/closed|handled|intercept|abort/i.test(String(error)))throw error;}};
+  const paintSnapshot=async()=>{try{return await page.evaluate(()=>({visibility:document.visibilityState,matchIds:[...document.querySelectorAll('[data-seen-match-id]')].filter(element=>element.offsetParent!==null).map(element=>element.dataset.seenMatchId),chatText:document.getElementById('chat-messages')?.innerText||''}));}catch(error){
+   // A previous fixture's already queued receipt may be cancelled as its
+   // document is retired. Abort before recording or mutating that receipt;
+   // every accepted request below still proves its actual rendered snapshot.
+   if(!/Execution context was destroyed|Target page, context or browser has been closed|Cannot find context|Target closed/i.test(String(error)))throw error;
+   try{await route.abort('aborted');}catch(abortError){if(!/closed|handled|intercept|abort/i.test(String(abortError)))throw abortError;}return null;
+  }};
   if(method==='GET')server.gets.push(path);else server.writes.push({path,method,body:request.postData()?request.postDataJSON():null});
   if(path==='/public/landing')return json({regions:[],region:null,scope:'national',searches:[],properties:[]});
   if(path==='/me'&&method==='GET')return json({id:ids.user,name:'Teszt Tulajdonos',email:'owner@example.test',phone:'',accountType:server.accountType||'private',credits:server.credits,unreadNotificationCount:unread(),newNotificationCount:newCount(),notificationLastVisitAt:server.lastVisit,pendingIncomingLikeCount:pendingPairs().length,...(server.includeProfileActivity?{profileActivity:profileActivity()}:{} )});
@@ -101,9 +108,9 @@ async function fixture(browser,viewport){
   }
   if(path==='/matches/seen'&&method==='POST'){
    const body=request.postDataJSON();assert.deepEqual(Object.keys(body),['matchIds']);assert.ok(Array.isArray(body.matchIds)&&body.matchIds.length>0&&body.matchIds.length<=500);assert.equal(new Set(body.matchIds).size,body.matchIds.length);
-   const rendered=await page.locator('[data-seen-match-id]').evaluateAll(elements=>elements.filter(element=>element.offsetParent!==null).map(element=>element.dataset.seenMatchId));
-   assert.ok(body.matchIds.every(id=>rendered.includes(id)),'Every acknowledged match must have a visible rendered card, conversation or mutual-interest dialog');
-   assert.equal(await page.evaluate(()=>document.visibilityState),'visible');server.seenReads.push([...body.matchIds]);
+   const painted=await paintSnapshot();if(!painted)return;
+   assert.ok(body.matchIds.every(id=>painted.matchIds.includes(id)),'Every acknowledged match must have a visible rendered card, conversation or mutual-interest dialog');
+   assert.equal(painted.visibility,'visible');server.seenReads.push([...body.matchIds]);
    const pending=server.seenGate;if(pending)await pending.promise;
    const items=body.matchIds.map(id=>server.matches.find(item=>item.id===id)).filter(Boolean);for(const item of items)item.seenAt??=tick();
    return json({items:items.map(item=>({id:item.id,seenAt:item.seenAt}))});
@@ -112,7 +119,7 @@ async function fixture(browser,viewport){
    const item=server.matches.find(value=>value.id===matchRead[1]);if(!item)return json({message:'A párosítás nem található.'},404);
    const body=request.postDataJSON();assert.deepEqual(Object.keys(body),['messageIds']);assert.ok(Array.isArray(body.messageIds)&&body.messageIds.length>0&&body.messageIds.length<=500);assert.equal(new Set(body.messageIds).size,body.messageIds.length);
    const received=body.messageIds.map(id=>item.messages.find(message=>message.id===id));assert.ok(received.every(message=>message&&message.senderId!==ids.user),'Only received messages can be acknowledged');
-   const painted=await page.locator('#chat-messages').innerText();assert.ok(received.every(message=>painted.includes(message.text)),'A message receipt is sent only after its text has rendered in the conversation');server.messageReads.push({matchId:item.id,messageIds:[...body.messageIds]});
+   const painted=await paintSnapshot();if(!painted)return;assert.ok(received.every(message=>painted.chatText.includes(message.text)),'A message receipt is sent only after its text has rendered in the conversation');server.messageReads.push({matchId:item.id,messageIds:[...body.messageIds]});
    const pending=server.messageReadGate;if(pending)await pending.promise;for(const message of received)message.readAt??=tick();item.unread=item.messages.filter(message=>message.senderId!==ids.user&&!message.readAt).length;return json({matchId:item.id,unread:item.unread});
   }
   if(path==='/feedback/pending')return json({feedbackPrompt:null});
