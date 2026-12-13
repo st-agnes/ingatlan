@@ -96,7 +96,7 @@ async function screenshot(page,name){await mkdir(resolve('.local/browser-tests/s
 async function verifyWizardAuth(browser,viewport){
  const {context,server}=await createFixture(browser,viewport),page=await context.newPage(),errors=[];page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(10000);
  try{
-  await page.goto(origin+'/',{waitUntil:'domcontentloaded'});await page.locator('.landing-property-card').waitFor();
+  await page.goto(origin+'/',{waitUntil:'domcontentloaded'});await page.locator('.landing-property-card').first().waitFor();
   await interact(viewport,page.locator('#landing-search-form button[type="submit"]'));
   assert.equal(await page.locator('#entity-form,#hosted-auth-form').count(),0,'An empty query cannot skip choosing a canonical location');assert.match(await page.locator('#landing-location-error').innerText(),/Válassz/);
   const initialGeometry=await landingGeometry(page);
@@ -161,8 +161,8 @@ async function verifyWizardAuth(browser,viewport){
 async function verifyTeaserSeeds(browser,viewport){
  const {context,server}=await createFixture(browser,viewport),page=await context.newPage();page.setDefaultTimeout(10000);
  try{
-  await page.goto(origin+'/',{waitUntil:'domcontentloaded'});await page.locator('.landing-property-card').waitFor();
-  await startSourceDraft(page,viewport,page.locator('.landing-property-card [data-action="onboarding-start"]'));await progress(page,0);assert.match(await page.locator('#location-chips').innerText(),/Vénkert/);assert.notEqual(await page.locator('#f-title').inputValue(),'A másik ember ingatlanhirdetése');
+  await page.goto(origin+'/',{waitUntil:'domcontentloaded'});await page.locator('.landing-property-card').first().waitFor();
+  await startSourceDraft(page,viewport,page.locator('.landing-property-card [data-action="onboarding-start"]').first());await progress(page,0);assert.match(await page.locator('#location-chips').innerText(),/Vénkert/);assert.notEqual(await page.locator('#f-title').inputValue(),'A másik ember ingatlanhirdetése');
   await choosePropertyType(page,'Lakás',locator=>interact(viewport,locator));await progress(page,2);
   for(const [name,value] of Object.entries({minPrice:'',maxPrice:'55',publicMaxPrice:'',minArea:'50',maxArea:'',minRooms:'2.5',maxRooms:''}))assert.equal(await page.locator(`#f-${name}`).inputValue(),value,`Property teaser ${name}`);
   assert.equal(await page.locator('#f-hideMaxPrice').isChecked(),false,'A property-derived search starts with an openly displayed maximum');
@@ -184,7 +184,7 @@ async function verifyTeaserSeeds(browser,viewport){
 async function verifyCrossTabAuth(browser,viewport){
  const {context,server}=await createFixture(browser,viewport),first=await context.newPage();first.setDefaultTimeout(10000);let second;
  try{
-  await first.goto(origin+'/',{waitUntil:'domcontentloaded'});await first.locator('.landing-property-card').waitFor();
+  await first.goto(origin+'/',{waitUntil:'domcontentloaded'});await first.locator('.landing-property-card').first().waitFor();
   await first.evaluate(async({city,email})=>{const {createDraft,saveDraft,prepareDraftForAuth}=await import('/onboarding.js');saveDraft(prepareDraftForAuth(createDraft('search',{title:'Több lapon folytatott keresés',type:'Lakás',locationIds:[city.id],locations:[city],minPrice:null,maxPrice:80,minArea:50,maxArea:null,minRooms:null,maxRooms:null,balcony:false,elevator:false},{editor:{locations:[city]}}),email));},{city,email:server.user.email});
   await first.goto(origin+'/#register');await first.locator('#hosted-auth-form').waitFor();second=await context.newPage();await second.goto(origin+'/#register');await second.locator('#hosted-auth-form').waitFor();
   const key=(await draft(first)).creationRequestId;
@@ -206,7 +206,7 @@ async function verifyListingEntryAuth(browser,viewport){
   const option={profile:own,score:87,isExact:false,compatible:true,isActive:false,alreadyConnected:false,matchDetails:[{key:'rooms',label:'Szobaszám',expected:'Legalább 3 szoba',actual:'2 szoba',matches:false},{key:'area',label:'Alapterület',expected:'Legalább 50 m²',actual:'60 m²',matches:true}]};
   server.entries.set(sourceKind+':'+key,{kind:targetKind,active:null,alternatives:[option],total:1,connection:null,unavailableReason:null});
   try{
-   await page.goto(origin+'/#landing',{waitUntil:'domcontentloaded'});await page.locator('.landing-property-card').waitFor();
+   await page.goto(origin+'/#landing',{waitUntil:'domcontentloaded'});await page.locator('.landing-property-card').first().waitFor();
    const savedDraft=await page.evaluate(async pending=>{const drafts=await import('/onboarding.js');let value=drafts.createDraft('search',{title:'Másik, változatlan piszkozat',type:'Lakás',locationIds:['city:Szeged'],maxPrice:90});if(pending)value=drafts.prepareDraftForAuth(value,'onboarding-browser@example.test');drafts.saveDraft(value);return localStorage.getItem('otthonra.onboarding.v1');},sourceKind==='property');
    const open=async()=>{await interact(viewport,page.locator(`.landing-${sourceKind}-card [data-action="onboarding-start"]`).first());await page.locator('.listing-entry-dialog').waitFor();};
    await open();const guest=page.locator('.listing-entry-dialog');
@@ -248,8 +248,8 @@ async function assertNoReplacementPrompt(page){assert.equal(await page.locator('
 async function verifyDraftOrigins(browser,viewport){
  const {context,server}=await createFixture(browser,viewport),page=await context.newPage(),errors=[];page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));
  try{
-  await page.goto(origin+'/',{waitUntil:'domcontentloaded'});await page.locator('.landing-property-card').waitFor();
-  await startSourceDraft(page,viewport,page.locator('.landing-property-card [data-action="onboarding-start"]'));await progress(page,0);await choosePropertyType(page,'Lakás',locator=>interact(viewport,locator));await progress(page,2);
+  await page.goto(origin+'/',{waitUntil:'domcontentloaded'});await page.locator('.landing-property-card').first().waitFor();
+  await startSourceDraft(page,viewport,page.locator('.landing-property-card [data-action="onboarding-start"]').first());await progress(page,0);await choosePropertyType(page,'Lakás',locator=>interact(viewport,locator));await progress(page,2);
   await page.locator('#f-maxPrice').fill('97');await gotoStep(page,viewport,5);await page.locator('#f-title').fill('Saját megőrzött keresésem');await gotoStep(page,viewport,3);
   const original=await draft(page);assert.equal(original.origin.key,propertySource);
   await showLanding(page);await page.locator('#landing-recent-search').waitFor();assert.match(await page.locator('#landing-recent-search').innerText(),/Legutóbbi keresésed/);

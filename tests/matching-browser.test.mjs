@@ -151,12 +151,14 @@ async function verify(browser,viewport,kind){
    assert.equal(await relevance.locator('.criterion-passed[data-criterion="condition"],.criterion-passed[data-criterion="building"]').count(),2,'Zero-percent details retain fulfilled criteria too');
    assert.doesNotMatch(await page.locator('#public-listing').innerText(),/PRIVATE ZERO STREET|PRIVATE ZERO HOUSE/,'The comparison cannot expose hidden address input');
    const beforeIncompatible=await readState(page);
+   const decisionsBeforeIncompatible=await page.evaluate(async()=>{const {STORAGE_KEY}=await import('/model.js');return JSON.parse(localStorage.getItem(STORAGE_KEY)).decisions;});
    await page.evaluate(async()=>{const {STORAGE_KEY}=await import('/model.js');const raw=JSON.parse(localStorage.getItem(STORAGE_KEY));Object.assign(raw.searches.find(item=>item.id===raw.active.id),{type:'Ház',maxPrice:80,minArea:50,minRooms:2});localStorage.setItem(STORAGE_KEY,JSON.stringify(raw));});
    await page.reload({waitUntil:'domcontentloaded'});await page.locator('.public-listing-relevance [data-criterion="type"]').waitFor();
    assert.match(await page.locator('.public-listing-match-score').innerText(),/^0%/);assert.match(await page.locator('.public-listing-relevance [data-criterion="type"]').innerText(),/Lakás/,'An excluded type is visible as the counterpart’s real type');
    assert.equal(await page.locator('.public-listing-relevance .criterion-passed[data-criterion="area"]').count(),1);
    assert.equal(await page.locator('.public-listing-decision-dock [data-action="public-listing-decision"]').count(),0,'Explanations do not make a hard-incompatible pair actionable');
-   const afterIncompatible=await readState(page);assert.deepEqual(afterIncompatible.active,beforeIncompatible.active);assert.deepEqual(afterIncompatible.decisions,beforeIncompatible.decisions);assert.equal(afterIncompatible.credits,beforeIncompatible.credits);
+   const afterIncompatible=await readState(page),decisionsAfterIncompatible=await page.evaluate(async()=>{const {STORAGE_KEY}=await import('/model.js');return JSON.parse(localStorage.getItem(STORAGE_KEY)).decisions;});
+   assert.deepEqual(afterIncompatible.active,beforeIncompatible.active);assert.deepEqual(decisionsAfterIncompatible,decisionsBeforeIncompatible,'Viewing the incompatible advertisement cannot create or alter a persisted decision');assert.equal(afterIncompatible.credits,beforeIncompatible.credits);
   }else{
    await interact(page.locator('[data-action="activate"]').first());await interact(page.locator('.modal [data-action="activate-one"][data-kind="search"][data-id="own-s1"]'));
    // The global switcher preserves discovery while activation refreshes its
