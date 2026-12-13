@@ -42,7 +42,7 @@ function searchDetail(){
 function landing(regionId){
  return{regions:[{id:'HU321',label:'Hajdú-Bihar vármegye'}],region:regionId==='HU321'?{id:'HU321',label:'Hajdú-Bihar vármegye'}:null,scope:regionId==='HU321'?'region':'national',
   searches:Array.from({length:16},(_,index)=>({key:'search-'+index,sourceKey:index===0?searchKey:key('search',index%2?'e':'b'),title:index?'Másik otthont keresünk':'Zöld környéken keresünk otthont',ownerFirstName:'Péter',ownerAccountType:'agent',type:'Lakás',locations:[city.label],minPrice:50000000,maxPrice:70000000,minArea:45,maxArea:90,minRooms:2,maxRooms:4,prefill:searchCriteria})),
-  properties:Array.from({length:8},(_,index)=>({key:'property-'+index,sourceKey:index===0?propertyKey:key('property',index%2?'c':'d'),title:index?'Másik eladó otthon':'Világos <b>otthon</b> és csend',ownerFirstName:'Anna',ownerAccountType:'private',type:'Lakás',location:city.label,price:50000000,area:60,rooms:2.5,image:images[0],prefill:propertyDetail().prefill}))};
+  properties:Array.from({length:16},(_,index)=>({key:'property-'+index,sourceKey:index===0?propertyKey:key('property',index%2?'c':'d'),title:index?'Másik eladó otthon':'Világos <b>otthon</b> és csend',ownerFirstName:'Anna',ownerAccountType:'private',type:'Lakás',location:city.label,price:50000000,area:60,rooms:2.5,image:images[0],prefill:propertyDetail().prefill}))};
 }
 const publicShell=await readFile(new URL('../dist/index.html',import.meta.url),'utf8');
 const listingRoute=page=>{const url=new URL(page.url());return parsePublicListingRoute(url.hash||url.pathname);};
@@ -105,7 +105,7 @@ async function verify(browser,viewport){
  const detail=async(kind,sourceKey)=>{await page.goto(`${origin}/#listing/${kind}/${sourceKey}`,{waitUntil:'domcontentloaded'});await page.locator('#public-listing').waitFor();};
  try{
   await page.goto(`${origin}/#landing`,{waitUntil:'domcontentloaded'});await page.waitForFunction(()=>document.querySelector('#landing-region')?.value==='HU321'&&document.querySelector('#landing-results')?.getAttribute('aria-busy')==='false');
-  assert.equal(await page.locator('.landing-search-card').count(),16);assert.equal(await page.locator('.landing-property-card').count(),8);
+  assert.equal(await page.locator('.landing-search-card').count(),16);assert.equal(await page.locator('.landing-property-card').count(),16);
   assert.equal(await page.locator('#landing-demands-title').innerText(),'Jelenleg ingatlant keresnek');assert.equal(await page.locator('#landing-properties-title').innerText(),'Eladó ingatlanok');
   assert.equal(await page.locator('.landing-location-source,.location-source,.street-source,.landing-buyer-hook,.landing-hero-actions [data-intent="search"]').count(),0);
   await assertCompactCardGeometry(page);
@@ -316,7 +316,9 @@ async function verifySignedIn(browser,viewport){
   if(path==='/me/active'&&method==='PUT'){const selected=request.postDataJSON();assert.ok((selected.kind==='search'?ownSearches:ownProperties).some(item=>item.id===selected.id&&!item.archived),'Only an owned live profile can be activated');server.activations.push(selected);server.active=selected;return json(selected);}
   if(path==='/credits/ledger')return json({items:[]});if(path==='/matches'){
    assert.equal(url.searchParams.get('activeOnly'),'true','Workspace conversations request SQL-side active-profile scope');const messageMode=url.searchParams.get('messageMode')||'full',matchId=url.searchParams.get('matchId');assert.ok(['none','latest','full'].includes(messageMode));if(messageMode==='full')assert.ok(matchId,'Public entry loads only the exact authorized thread history');
-   const items=connectedMatches().filter(match=>(server.active.kind==='search'?match.searchRequest.id:match.property.id)===server.active.id&&(!matchId||match.id===matchId)).map(match=>{if(messageMode==='full')return {...match,messagesIncluded:true};return {...match,messages:[],messagesIncluded:false,...(messageMode==='latest'?{lastMessage:match.messages.at(-1)||null}:{})};});return json({items});
+   const items=connectedMatches().filter(match=>(server.active.kind==='search'?match.searchRequest.id:match.property.id)===server.active.id&&(!matchId||match.id===matchId)).map(match=>{if(messageMode==='full')return {...match,messagesIncluded:true};return {...match,messages:[],messagesIncluded:false,...(messageMode==='latest'?{lastMessage:match.messages.at(-1)||null}:{})};});
+   if(url.searchParams.get('paged')==='true'){const limit=Number(url.searchParams.get('limit'));assert.equal(messageMode,'none','Paged matches never include message history');assert.equal(matchId,null);assert.ok(Number.isInteger(limit)&&limit>0&&limit<=50,'A match page stays bounded');assert.ok(items.length<=limit,'This fixture fits inside one bounded match page');return json({active:{...server.active},items,total:items.length,hasMore:false,nextCursor:null,snapshotAt:'2026-12-13T21:00:00Z'});}
+   return json({items});
   }
   if(path==='/matches/seen'&&method==='POST'){
    const body=request.postDataJSON();assert.deepEqual(Object.keys(body),['matchIds']);assert.ok(Array.isArray(body.matchIds)&&body.matchIds.length>0&&body.matchIds.length<=500);assert.equal(new Set(body.matchIds).size,body.matchIds.length);

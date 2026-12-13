@@ -104,7 +104,10 @@ public sealed class StreetMatchingTests
         Assert.False(evaluation.Eligible);
         Assert.Equal(0, evaluation.Score);
         Assert.Empty(evaluation.Reasons);
-        Assert.Empty(evaluation.MatchDetails);
+        var location = Assert.Single(evaluation.MatchDetails.Where(value => value.Key == "location"));
+        Assert.False(location.Matches);
+        Assert.Equal(street.Label, location.Expected);
+        Assert.True(evaluation.MatchDetails.Single(value => value.Key == "type").Matches);
         Assert.True(Rules.Compatible(property, Wanted("city:" + street.City)));
     }
 
