@@ -475,7 +475,7 @@ export class ApiModel {
     if(!originFromListing(kind,key))throw new Error('A hirdetés nem érhető el.');
     const value=await this.call(`/listings/${kind}/${key}/context`,'GET',undefined,{signal});
     requireCurrentRead(signal);
-    return listingContextFromApi(kind,value);
+    return listingContextFromApi(kind,value,key);
   }
   async getListingConnection(kind,key,{signal}={}) {
     if(!originFromListing(kind,key))throw new Error('A hirdetés nem érhető el.');
@@ -732,9 +732,10 @@ export async function fetchPublicListing(kind,key,{signal}={}) {
 }
 
 /** The authenticated endpoint computes eligibility and scores; public details cannot be rescored safely. */
-export function listingContextFromApi(kind,value={}) {
+export function listingContextFromApi(kind,value={},key=null) {
   const raw=value.active,active=raw&&['property','search'].includes(raw.kind)&&typeof raw.id==='string'&&raw.id?{
     kind:raw.kind,id:raw.id,title:inputText(raw.title),type:inputText(raw.type),
+    ...(originFromListing(raw.kind,raw.publicListingKey)?{publicListingKey:raw.publicListingKey}:{}),
     locations:(Array.isArray(raw.locations)?raw.locations:[]).map(location=>typeof location==='string'?location:inputText(location?.label)).filter(Boolean),
     locationIds:(Array.isArray(raw.locationIds)?raw.locationIds:[]).filter(id=>typeof id==='string'&&getLocation(id)),
     price:millions(nullableNumber(raw.price)),minPrice:millions(nullableNumber(raw.minPrice)),maxPrice:millions(nullableNumber(raw.maxPrice)),
@@ -743,11 +744,13 @@ export function listingContextFromApi(kind,value={}) {
   const item=active&&active.kind!==kind&&value.item?candidateFromApi(value.item,active.kind):null;
   const hasPair=!!(item?.pair.propertyId&&item?.pair.searchId),myDecision=['liked','passed'].includes(value.myDecision)?value.myDecision:null;
   const score=nullableNumber(value.compatibilityScore??item?.score),hasUnseenExact=value.hasUnseenExact===true;
-  const reasons=new Set(['no_active_profile','opposite_profile_required','own_listing','agent_pair_forbidden','incompatible','exact_matches_remaining','already_liked','already_passed','already_matched']);
-  return {active,item,available:value.available!==false,myDecision,matchId:typeof value.matchId==='string'?value.matchId:null,
+  const reasons=new Set(['no_active_profile','opposite_profile_required','own_listing','agent_pair_forbidden','incompatible','exact_matches_remaining','already_liked','already_passed','already_matched','already_connected']);
+  const receipt=connectionReceiptFromApi(value.existingConnection),own=active?.kind==='property'?receipt.property:receipt.searchRequest,foreign=kind==='property'?receipt.property:receipt.searchRequest;
+  const existingConnection=receipt.connected&&value.available!==false&&originFromListing(kind,key)&&active&&active.kind!==kind&&hasPair&&item.publicListingKey===key&&item.ownerId===receipt.contact.id&&(own.id===active.id||foreign.publicListingKey===key)?receipt:null;
+  return {active,item,available:value.available!==false,myDecision,matchId:typeof value.matchId==='string'?value.matchId:null,...(existingConnection?{existingConnection}:{}),
     compatible:value.compatible===true,isExact:value.isExact===true,compatibilityScore:score==null?null:Math.max(0,Math.min(100,Math.round(score))),
     likeCost:Math.max(0,nullableNumber(value.likeCost)??0),credits:Math.max(0,nullableNumber(value.credits)??0),
-    canDecide:value.available!==false&&value.canDecide===true&&value.compatible===true&&!!active&&active.kind!==kind&&hasPair&&!myDecision&&!value.matchId,
+    canDecide:value.available!==false&&value.canDecide===true&&value.compatible===true&&!!active&&active.kind!==kind&&hasPair&&!myDecision&&!value.matchId&&!existingConnection&&value.unavailableReason!=='already_connected',
     requiresApproximateConsent:value.requiresApproximateConsent===true,hasUnseenExact,unavailableReason:reasons.has(value.unavailableReason)?value.unavailableReason:null};
 }
 export async function getListingContext(kind,key,options={}) {
@@ -756,18 +759,22 @@ export async function getListingContext(kind,key,options={}) {
   return typeof model?.getListingContext==='function'?model.getListingContext(kind,key,options):null;
 }
 /** Contact data is admitted only from an explicit matched, listing-bound receipt. */
-export function listingConnectionFromApi(kind,key,value={}) {
+function connectionReceiptFromApi(value={}) {
   const absent={connected:false};
-  if(!originFromListing(kind,key)||value?.connected!==true)return absent;
+  if(value?.connected!==true)return absent;
   const text=(value,max)=>typeof value==='string'?value.trim().slice(0,max):'';
   const profile=(value,profileKind)=>{
     if(!value||!text(value.id,150)||!originFromListing(profileKind,value.publicListingKey))return null;
     return {id:text(value.id,150),title:publicTitle(value.title,profileKind==='property'?'Eladó ingatlan':'Keresés'),publicListingKey:value.publicListingKey};
   };
   const property=profile(value.property,'property'),searchRequest=profile(value.searchRequest,'search');
-  const target=kind==='property'?property:searchRequest,matchId=text(value.matchId,150),id=text(value.contact?.id,150);
-  if(!matchId||!id||!property||!searchRequest||target.publicListingKey!==key)return absent;
+  const matchId=text(value.matchId,150),id=text(value.contact?.id,150);
+  if(!matchId||!id||!property||!searchRequest)return absent;
   return {connected:true,matchId,...(Object.hasOwn(value,'seenAt')?{seenAt:typeof value.seenAt==='string'?value.seenAt:null}:{}),contact:{id,name:text(value.contact.name,100),email:text(value.contact.email,254),phone:text(value.contact.phone,40),accountType:normalizeAccountType(value.contact.accountType)},property,searchRequest};
+}
+export function listingConnectionFromApi(kind,key,value={}) {
+  const connection=connectionReceiptFromApi(value),target=kind==='property'?connection.property:connection.searchRequest;
+  return originFromListing(kind,key)&&connection.connected&&target.publicListingKey===key?connection:{connected:false};
 }
 export async function getListingConnection(kind,key,options={}) {
   if(!originFromListing(kind,key))throw new Error('A hirdetés nem érhető el.');

@@ -45,13 +45,13 @@ A **Kapcsolatfelvételi kérelmek** lista és a mellette látható szám mindig 
 | Fiók | Profil címe | Megválaszolatlan érdeklődés |
 |---|---|---|
 | `aktivitas-kereso` | Megtalálnám az otthonomat Budapest térségében · 65 m²-től, 3 szobától | 62 |
-| `aktivitas-kereso` | Otthont váltanék: 2 szobára van szükségem · Budapest · 40 m²-től, 2 szobától | 3 |
-| `aktivitas-kereso` | Tágasabb otthonra vágyom Budapest környékén · 40 m²-től, 2 szobától | 3 |
+| `aktivitas-kereso` | Otthont váltanék: 2 szobára van szükségem · Budapest · 40 m²-től, 2 szobától | 2 |
+| `aktivitas-kereso` | Tágasabb otthonra vágyom Budapest környékén · 40 m²-től, 2 szobától | 2 |
 | `aktivitas-elado` | 3 szoba és egy új lehetőség Budapest környékén | 61 |
-| `aktivitas-elado` | 68 m², ahol minden szobának megvan a helye | 3 |
+| `aktivitas-elado` | 68 m², ahol minden szobának megvan a helye | 2 |
 | `aktivitas-elado` | Új lakóra vár ez a 3 szobás lakás · Budapest · 48 m², 3 szoba | 3 |
 | `aktivitas-ingatlanos` | Hosszú távra keresek lakást Budapest térségében · 60 m²-től, 2,5 szobától | 61 |
-| `aktivitas-ingatlanos` | 100 millióig keresek lakást | 6 |
+| `aktivitas-ingatlanos` | 100 millióig keresek lakást | 5 |
 
 A sok további mintaprofil a hosszú beérkező listák ellenoldalát biztosítja. Ezekhez külön nem készítettünk mindenhol érdeklődést; a fenti profilokkal viszont a váltás, a különálló számlálók és a már meglévő párosítás melletti új érdeklődés is kipróbálható.
 

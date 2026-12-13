@@ -120,6 +120,100 @@ public class PublicListingConnectionsTests
         Assert.False(absent.GetProperty("connected").GetBoolean()); Assert.Equal(JsonValueKind.Null, absent.GetProperty("contact").ValueKind);
     }
 
+    [Fact]
+    public void ExistingConnectionBlocksEitherReusedProfileButDoesNotBecomeAnAccountWideBan()
+    {
+        var f = Pair();
+        var otherHome = new Property { OwnerId = f.Seller.Id };
+        var otherSearch = new SearchRequest { OwnerId = f.Buyer.Id };
+        var outsiderHome = new Property { OwnerId = f.Outsider.Id };
+        var outsiderSearch = new SearchRequest { OwnerId = f.Outsider.Id };
+        var homes = new[] { f.Home, otherHome, outsiderHome }.AsQueryable();
+        var searches = new[] { f.Search, otherSearch, outsiderSearch }.AsQueryable();
+        var matches = new[] { f.Match }.AsQueryable();
+        bool Blocks(Property home, SearchRequest search) => PublicListingConnections.PairMatches(matches, homes, searches,
+            home.Id, search.Id, home.OwnerId, search.OwnerId).Any();
+
+        Assert.True(Blocks(f.Home, f.Search));
+        Assert.True(Blocks(f.Home, otherSearch));
+        Assert.True(Blocks(otherHome, f.Search));
+        Assert.False(Blocks(otherHome, otherSearch));
+        Assert.False(Blocks(f.Home, outsiderSearch));
+        Assert.False(Blocks(outsiderHome, f.Search));
+        // Deleting an owned profile must not let the same participant connect
+        // to the already matched foreign profile again through another one.
+        f.Home.Archived = f.Search.Archived = true;
+        Assert.True(Blocks(f.Home, otherSearch));
+        Assert.True(Blocks(otherHome, f.Search));
+    }
+
+    [Theory]
+    [InlineData("property")]
+    [InlineData("search")]
+    public void ContextMayReturnTheActualExistingPairForEitherBlockedAxisWithoutInventingANewMatch(string kind)
+    {
+        var f = Pair();
+        f.Match.SellerSeenAt = At.AddMinutes(2); f.Match.BuyerSeenAt = At.AddMinutes(3);
+        var otherHome = new Property { OwnerId = f.Seller.Id };
+        var otherSearch = new SearchRequest { OwnerId = f.Buyer.Id };
+        var homes = new[] { f.Home, otherHome }.AsQueryable(); var searches = new[] { f.Search, otherSearch }.AsQueryable();
+        var users = new[] { f.Seller, f.Buyer, f.Outsider }.AsQueryable(); var matches = new[] { f.Match }.AsQueryable();
+        var viewer = kind == "property" ? f.Buyer : f.Seller;
+        var contact = kind == "property" ? f.Seller : f.Buyer;
+        foreach (var (home, search) in new[] { (f.Home, otherSearch), (otherHome, f.Search) })
+        {
+            var row = PublicListingConnections.ForPair(matches, homes, searches, users, viewer.Id,
+                home.Id, search.Id, home.OwnerId, search.OwnerId).Single();
+            Assert.Equal(f.Match.Id, row.MatchId); Assert.Equal(contact.Id, row.ContactId);
+            Assert.Equal(f.Home.Id, row.PropertyId); Assert.Equal(f.Search.Id, row.SearchRequestId);
+            Assert.True(row.PropertyId != home.Id || row.SearchRequestId != search.Id);
+            var json = JsonSerializer.SerializeToElement(PublicListingConnections.From(row), WebJson);
+            Assert.Equal(f.Home.Id, json.GetProperty("property").GetProperty("id").GetGuid());
+            Assert.Equal(f.Search.Id, json.GetProperty("searchRequest").GetProperty("id").GetGuid());
+            Assert.Equal(kind == "property" ? f.Match.BuyerSeenAt : f.Match.SellerSeenAt,
+                json.GetProperty("seenAt").GetDateTime());
+            foreach (var secret in new[] { "98765432", "65000000", "PRIVATE STREET", "SECRET HOUSE", "latitude", "longitude", "ownerId", "messages" })
+                Assert.DoesNotContain(secret, json.GetRawText());
+        }
+        Assert.Empty(PublicListingConnections.ForPair(matches, homes, searches, users, f.Outsider.Id,
+            f.Home.Id, otherSearch.Id, f.Seller.Id, f.Buyer.Id));
+        Assert.Empty(PublicListingConnections.ForPair(matches, homes, searches, users, viewer.Id,
+            otherHome.Id, otherSearch.Id, f.Seller.Id, f.Buyer.Id));
+        // The public standalone endpoint keeps its narrower viewed-entity
+        // authorization even when contextual duplicate prevention is broader.
+        Assert.Empty(PublicListingConnections.ForListing(matches, homes, searches, users, viewer.Id,
+            kind, kind == "property" ? otherHome.Id : otherSearch.Id));
+    }
+
+    [Fact]
+    public void ContextPrefersTheActualCurrentPairOverNewerHistoricalCrossProfileConnections()
+    {
+        var f = Pair(); var otherHome = new Property { OwnerId = f.Seller.Id }; var otherSearch = new SearchRequest { OwnerId = f.Buyer.Id };
+        var newer = new Match { PropertyId = f.Home.Id, SearchRequestId = otherSearch.Id, CreatedAt = At.AddDays(1) };
+        var newest = new Match { PropertyId = otherHome.Id, SearchRequestId = f.Search.Id, CreatedAt = At.AddDays(2) };
+        foreach (var viewer in new[] { f.Seller, f.Buyer })
+        {
+            var row = PublicListingConnections.ForPair(new[] { newest, newer, f.Match }.AsQueryable(),
+                new[] { f.Home, otherHome }.AsQueryable(), new[] { f.Search, otherSearch }.AsQueryable(),
+                new[] { f.Seller, f.Buyer }.AsQueryable(), viewer.Id, f.Home.Id, f.Search.Id, f.Seller.Id, f.Buyer.Id).First();
+            Assert.Equal(f.Match.Id, row.MatchId);
+        }
+    }
+
+    [Fact]
+    public void ContextConnectionQueryIsBoundedAndProjectsNoPrivateListingFields()
+    {
+        using var db = Context();
+        var sellerId = Guid.NewGuid(); var buyerId = Guid.NewGuid();
+        var sql = PublicListingConnections.ForPair(db.Matches, db.Properties, db.SearchRequests, db.Users,
+            buyerId, Guid.NewGuid(), Guid.NewGuid(), sellerId, buyerId).Take(1).ToQueryString();
+        Assert.Contains("LIMIT", sql); Assert.Contains("ORDER BY", sql); Assert.Contains("INNER JOIN", sql);
+        Assert.Contains(sellerId.ToString(), sql); Assert.Contains(buyerId.ToString(), sql);
+        Assert.Contains("`PropertyId`", sql); Assert.Contains("`SearchRequestId`", sql); Assert.Contains("`OwnerId`", sql);
+        foreach (var field in new[] { "Latitude", "Longitude", "Position", "MaxPrice", "PublicMaxPrice", "Messages", "ActiveEntityId", "ActiveKind", "Street", "PasswordHash", "Archived" })
+            Assert.DoesNotContain(field, sql);
+    }
+
     [Theory]
     [InlineData("property")]
     [InlineData("search")]

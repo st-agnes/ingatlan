@@ -28,7 +28,7 @@ async function account(role) {
   }});
   return {id: session.user.id, token: session.accessToken};
 }
-const owner = await account('owner'), partner = await account('partner'), outsider = await account('outsider');
+const owner = await account('owner'), partner = await account('partner'), outsider = await account('outsider'), pendingPartner = await account('pending');
 const criteria = {city: 'Debrecen', locationIds: ['city:Debrecen'], type: 'Lakás', minPrice: null, maxPrice: 90000000,
   minArea: 20, maxArea: null, minRooms: 1, maxRooms: null, balcony: false, elevator: false};
 const listing = {buildingFloors: 3, hideStreet: true, hideHouseNumber: true, locationId: 'city:Debrecen', city: 'Debrecen',
@@ -84,7 +84,7 @@ async function mutual(propertyAccount, property, searchAccount, search) {
 await api('/me', {status: 401});
 await seen(null, [], 401);
 assert.deepEqual((await me(owner)).profileActivity, []);
-for (const account of [owner, partner]) await api('/credits/demo-topup', {owner: account, method: 'POST', body: {amount: 20}});
+for (const account of [owner, partner, outsider, pendingPartner]) await api('/credits/demo-topup', {owner: account, method: 'POST', body: {amount: 20}});
 
 const activeSearch = await createSearch(owner, 'Aktív profil');
 const inactiveSearch = await createSearch(owner, 'Másik profil');
@@ -92,8 +92,10 @@ const zeroSearch = await createSearch(owner, 'Esemény nélküli profil');
 const archivedSearch = await createSearch(owner, 'Archivált profil');
 const ownedProperty = await createProperty(owner, 'Saját eladó profil');
 const firstProperty = await createProperty(partner, 'Első párosított ingatlan');
-const secondProperty = await createProperty(partner, 'Második párosított ingatlan');
-const pendingProperty = await createProperty(partner, 'Függő kapcsolatfelvétel');
+// One search may have several independent people in its inbox and matches,
+// but may not reconnect the same person's other property after a mutual match.
+const secondProperty = await createProperty(outsider, 'Második párosított ingatlan');
+const pendingProperty = await createProperty(pendingPartner, 'Függő kapcsolatfelvétel');
 const archivedProperty = await createProperty(partner, 'Archivált profilhoz ajánlott ingatlan');
 const foreignProperty = await createProperty(partner, 'Más fiókok párosítása');
 const partnerSearch = await createSearch(partner, 'A másik fél keresése');
@@ -101,8 +103,8 @@ const foreignSearch = await createSearch(outsider, 'choice specialneedle idegen 
 const outsiderProperty = await createProperty(outsider, 'choice specialneedle idegen ingatlan');
 
 await activate(owner, 'search', activeSearch.id);
-await activate(partner, 'property', pendingProperty.id);
-await decide(partner, pendingProperty, inactiveSearch);
+await activate(pendingPartner, 'property', pendingProperty.id);
+await decide(pendingPartner, pendingProperty, inactiveSearch);
 let profile = await me(owner);
 assert.equal(profile.activeEntityId, activeSearch.id);
 assert.equal(profile.pendingIncomingLikeCount, 0, 'The legacy active-profile badge remains scoped to the current profile');
@@ -111,7 +113,7 @@ activity(profile, 'search', zeroSearch.id, {pendingIncomingLikeCount: 0, unreadM
 activity(profile, 'property', ownedProperty.id, {pendingIncomingLikeCount: 0, unreadMessageCount: 0, unseenMatchCount: 0});
 noActivity(profile, firstProperty.id);
 
-await decide(partner, pendingProperty, activeSearch);
+await decide(pendingPartner, pendingProperty, activeSearch);
 assert.equal((await me(owner)).pendingIncomingLikeCount, 1);
 await decide(owner, pendingProperty, activeSearch, false);
 assert.equal((await me(owner)).pendingIncomingLikeCount, 0, 'An answered request no longer contributes to pending activity');
@@ -122,7 +124,7 @@ await archive(owner, 'search', archivedSearch.id);
 noActivity(await me(owner), archivedSearch.id);
 
 const firstMatch = await mutual(partner, firstProperty, owner, inactiveSearch);
-const secondMatch = await mutual(partner, secondProperty, owner, inactiveSearch);
+const secondMatch = await mutual(outsider, secondProperty, owner, inactiveSearch);
 const propertyMatch = await mutual(owner, ownedProperty, partner, partnerSearch);
 const unrelatedMatch = await mutual(partner, foreignProperty, outsider, foreignSearch);
 await activate(owner, 'search', activeSearch.id);
@@ -137,7 +139,7 @@ assert.equal((await me(owner)).activeEntityId, ownedProperty.id, 'Summary reads 
 
 const incomingFirst = await send(partner, firstMatch, 'Első beérkező üzenet');
 const outgoingFirst = await send(owner, firstMatch, 'Saját válasz');
-const incomingSecond = await send(partner, secondMatch, 'Másik párosítás üzenete');
+const incomingSecond = await send(outsider, secondMatch, 'Másik párosítás üzenete');
 const propertyIncoming = await send(partner, propertyMatch, 'Eladó profilnak érkező üzenet');
 profile = await me(owner);
 activity(profile, 'search', inactiveSearch.id, {unreadMessageCount: 2, unseenMatchCount: 2});
@@ -201,7 +203,7 @@ assert.equal((await seen(owner, [firstMatch])).items[0].seenAt, firstSeenAt);
 assert.equal((await seen(owner, Array(500).fill(firstMatch))).items[0].seenAt, firstSeenAt, 'The maximum bounded snapshot is accepted and deduplicated');
 activity(await me(owner), 'search', inactiveSearch.id, {unseenMatchCount: 0, unreadMessageCount: 2});
 activity(await me(owner), 'property', ownedProperty.id, {unseenMatchCount: 1, unreadMessageCount: 1});
-activity(await me(partner), 'property', secondProperty.id, {unseenMatchCount: 1});
+activity(await me(outsider), 'property', secondProperty.id, {unseenMatchCount: 1});
 await seen(partner, [firstMatch]);
 assert.equal((await match(owner, firstMatch)).seenAt, firstSeenAt);
 activity(await me(partner), 'property', firstProperty.id, {unseenMatchCount: 0, unreadMessageCount: 1});

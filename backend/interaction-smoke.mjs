@@ -91,12 +91,19 @@ if(mode==='--verify'){
  const matchB=await decision(tokens.b2,entities.b1.p,entities.b2.s);assert.equal(matchB.charged,0);assert.ok(matchB.matchId);
  const afterMatch=await api('/incoming-likes',{token:tokens.b2});assert.equal(afterMatch.total,0);assert.deepEqual(afterMatch.items,[]);assert.ok((await api('/matches',{token:tokens.b2})).some(row=>row.id===matchB.matchId));
  await pendingBadge(tokens.b2,0);
- const extras=[];for(let index=0;index<3;index++){const row=await api('/properties',{token:tokens.b1,method:'POST',body:{...property,title:'Később nem illeszkedő ajánlat '+index},status:201});extras.push(row);await active(tokens.b1,'property',row.id);await decision(tokens.b1,row,entities.b2.s);}const extra=extras[0];
+ // The original search already matched b1. Use a fresh search for pending
+ // b1 offers, while retaining real passed/matched rows in that same inbox.
+ const pagingSearch=await api('/searches',{token:tokens.b2,method:'POST',body:{...search,title:'Lapozható, önálló kapcsolatfelvételi próba'},status:201});entities.b2.pagingSearch=pagingSearch;
+ await active(tokens.b2,'search',pagingSearch.id);
+ await decision(tokens.a2,entities.a2.p,pagingSearch);await decision(tokens.b2,entities.a2.p,pagingSearch,false);
+ const pagingMatchedHome=await api('/properties',{token:tokens.a1,method:'POST',body:{...property,title:'Lapozási próbában már párosított ajánlat'},status:201});
+ await active(tokens.a1,'property',pagingMatchedHome.id);await decision(tokens.a1,pagingMatchedHome,pagingSearch);assert.ok((await decision(tokens.b2,pagingMatchedHome,pagingSearch)).matchId);
+ const extras=[];for(let index=0;index<3;index++){const row=await api('/properties',{token:tokens.b1,method:'POST',body:{...property,title:'Később nem illeszkedő ajánlat '+index},status:201});extras.push(row);await active(tokens.b1,'property',row.id);await decision(tokens.b1,row,pagingSearch);}const extra=extras[0];
  const pages=[];for(let offset=0;offset<3;offset++){const page=await api(`/incoming-likes?offset=${offset}&limit=1`,{token:tokens.b2});assert.equal(page.total,3);assert.equal(page.items.length,1);assert.equal(page.offset,offset);assert.equal(page.hasMore,offset<2);privatePage(page);pages.push(page);}assert.deepEqual(pages.flatMap(page=>page.items.map(row=>row.propertyId)).sort(),extras.map(row=>row.id).sort());
  await pendingBadge(tokens.b2,3);
  const pastEnd=await api('/incoming-likes?offset=3&limit=1',{token:tokens.b2});assert.equal(pastEnd.total,3);assert.deepEqual(pastEnd.items,[]);assert.equal(pastEnd.hasMore,false);
- let incomingB=await api('/incoming-likes',{token:tokens.b2});assert.equal(incomingB.items.some(row=>row.propertyId===entities.a2.p.id||row.propertyId===entities.b1.p.id),false,'Passed and mutual interests must be excluded before counting and pagination');
- await api('/searches/'+entities.b2.s.id,{token:tokens.b2,method:'PUT',body:{...search,maxPrice:10000000}});
+ let incomingB=await api('/incoming-likes',{token:tokens.b2});assert.equal(incomingB.items.some(row=>row.propertyId===entities.a2.p.id||row.propertyId===pagingMatchedHome.id),false,'Passed and mutual interests on this same profile must be excluded before counting and pagination');
+ await api('/searches/'+pagingSearch.id,{token:tokens.b2,method:'PUT',body:{...search,maxPrice:10000000}});
  incomingB=await api('/incoming-likes',{token:tokens.b2});assert.equal(incomingB.total,3);
  await pendingBadge(tokens.b2,3);
  assert.ok(incomingB.items.every(row=>row.compatible===true&&row.isExact===false&&row.compatibilityScore>=0&&row.compatibilityScore<100),
@@ -109,16 +116,16 @@ if(mode==='--verify'){
    'The incoming partial card must retain satisfied conditions beside the actual requested price');
  }
  assert.equal(incomingB.items.find(row=>row.propertyId===extra.id).myDecision,null);
- await decision(tokens.b2,extra,entities.b2.s,true,400);
- await api('/searches/'+entities.b2.s.id,{token:tokens.b2,method:'PUT',body:search});await api('/properties/'+extra.id,{token:tokens.b1,method:'DELETE',status:204});assert.equal((await api('/incoming-likes',{token:tokens.b2})).total,2);await pendingBadge(tokens.b2,2);
+ await decision(tokens.b2,extra,pagingSearch,true,400);
+ await api('/searches/'+pagingSearch.id,{token:tokens.b2,method:'PUT',body:search});await api('/properties/'+extra.id,{token:tokens.b1,method:'DELETE',status:204});assert.equal((await api('/incoming-likes',{token:tokens.b2})).total,2);await pendingBadge(tokens.b2,2);
  const secondSearch=await api('/searches',{token:tokens.a1,method:'POST',body:{...search,title:'Másik aktív keresés'},status:201});await active(tokens.a1,'search',secondSearch.id);assert.equal((await api('/incoming-likes',{token:tokens.a1})).total,0);await active(tokens.a1,'search',entities.a1.s.id);assert.equal((await api('/incoming-likes',{token:tokens.a1})).total,0);
  await pendingBadge(tokens.a1,0);
- await decision(tokens.b2,entities.a1.p,entities.b2.s);await active(tokens.a1,'property',entities.a1.p.id);const sellerIncoming=await api('/incoming-likes',{token:tokens.a1});assert.equal(sellerIncoming.total,1);assert.equal(sellerIncoming.items[0].searchRequestId,entities.b2.s.id);assert.equal(sellerIncoming.likeCost,2);privatePage(sellerIncoming);
+ await active(tokens.b2,'search',entities.b2.s.id);await decision(tokens.b2,entities.a1.p,entities.b2.s);await active(tokens.a1,'property',entities.a1.p.id);const sellerIncoming=await api('/incoming-likes',{token:tokens.a1});assert.equal(sellerIncoming.total,1);assert.equal(sellerIncoming.items[0].searchRequestId,entities.b2.s.id);assert.equal(sellerIncoming.likeCost,2);privatePage(sellerIncoming);
  await pendingBadge(tokens.a1,1);
  const sellerResponse=await decision(tokens.a1,entities.a1.p,entities.b2.s);assert.equal(sellerResponse.charged,2);assert.ok(sellerResponse.matchId);
  assert.equal((await api('/incoming-likes',{token:tokens.a1})).total,0);assert.ok((await api('/matches',{token:tokens.a1})).some(row=>row.id===sellerResponse.matchId));
  await pendingBadge(tokens.a1,0);
- const scoped=await api('/incoming-likes?entityId='+entities.a2.p.id,{token:tokens.b2});assert.equal(scoped.active.id,entities.b2.s.id);assert.equal(scoped.total,2);
+ await active(tokens.b2,'search',pagingSearch.id);const scoped=await api('/incoming-likes?entityId='+entities.a2.p.id,{token:tokens.b2});assert.equal(scoped.active.id,pagingSearch.id);assert.equal(scoped.total,2);
  const reportStart=new Date().toISOString(),reports=[];
  const report=async(key,owner,kind,id,reason,status=201)=>{const receipt=await api('/reports',{token:tokens[key],method:'POST',body:{entityKind:kind,entityId:id,reason},status});if(status<400){assert.equal(Object.hasOwn(receipt,'createdAt'),false);assert.equal(receipt.reason,reason);if(!receipt.alreadyReported)reports.push({id:receipt.id,reporterId:ids[key],reportedUserId:ids[owner],entityKind:kind,entityId:id,reason});}return receipt;};
  const anchor=await report('b2','b1','property',entities.b1.p.id,'suspected_agent');const misleading=await report('b2','b1','property',entities.b1.p.id,'misleading_content');assert.notEqual(anchor.id,misleading.id);assert.equal((await report('b2','b1','property',entities.b1.p.id,'misleading_content',200)).id,misleading.id);

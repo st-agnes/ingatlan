@@ -1396,3 +1396,33 @@ test('public mutual connections carry only the viewer first-seen evidence and re
  const result=listingConnectionFromApi('property',key,value);assert.equal(result.seenAt,value.seenAt);assert.doesNotMatch(JSON.stringify(result),/PRIVATE-PARTNER/);
  assert.equal(listingConnectionFromApi('property',key,{...value,seenAt:null}).seenAt,null);delete value.seenAt;assert.equal(Object.hasOwn(listingConnectionFromApi('property',key,value),'seenAt'),false);
 });
+
+
+test('listing context admits only authorized fixed-profile connection receipts and keeps exact match IDs separate',async()=>{
+ const key='property-'+'a'.repeat(64),otherKey='property-'+'c'.repeat(64),searchKey='search-'+'b'.repeat(64);
+ const connection={connected:true,matchId:ids.match,contact:{id:'other',name:'Kovács Péter',email:'peter@example.test',phone:'+36305550101',accountType:'private',token:'PRIVATE-TOKEN'},property:{id:ids.property,title:'Eredeti ingatlan',publicListingKey:key,coordinates:'PRIVATE-POINT'},searchRequest:{id:'old-own-search',title:'Korábbi keresésem',publicListingKey:searchKey,maxPrice:123456789}};
+ const raw={available:true,active:{kind:'search',id:ids.search,title:'Másik keresésem',publicListingKey:'search-'+'d'.repeat(64)},item:{property:{...property,publicListingKey:key},searchRequest:search,propertyId:ids.property,searchRequestId:ids.search},compatible:true,isExact:true,canDecide:true,unavailableReason:'already_connected',matchId:null,existingConnection:connection};
+ const calls=routes({['/api/listings/property/'+key+'/context']:raw}),context=await adapter().getListingContext('property',key);
+ assert.equal(calls.length,1);assert.equal(context.canDecide,false);assert.equal(context.unavailableReason,'already_connected');assert.equal(context.matchId,null);assert.equal(context.existingConnection.matchId,ids.match);assert.equal(context.existingConnection.searchRequest.id,'old-own-search');
+ assert.equal(context.active.publicListingKey,raw.active.publicListingKey);assert.doesNotMatch(JSON.stringify(context),/PRIVATE|123456789/);
+ const inverse={...raw,existingConnection:{...connection,property:{...connection.property,id:'old-other-property',publicListingKey:otherKey},searchRequest:{...connection.searchRequest,id:ids.search}}};
+ const inverted=listingContextFromApi('property',inverse,key);assert.equal(inverted.existingConnection.property.publicListingKey,otherKey);assert.equal(inverted.existingConnection.searchRequest.id,ids.search);assert.equal(inverted.canDecide,false);assert.equal(inverted.matchId,null);
+ assert.deepEqual(listingConnectionFromApi('property',key,inverse.existingConnection),{connected:false},'The standalone contact endpoint remains strictly bound to the viewed listing');
+ for(const value of [
+  {...inverse,existingConnection:{...inverse.existingConnection,searchRequest:{...connection.searchRequest,id:'unrelated-own-search'}}},
+  {...raw,existingConnection:{...connection,contact:{...connection.contact,id:'different-owner'}}},
+  {...raw,existingConnection:{...connection,searchRequest:{...connection.searchRequest,publicListingKey:key}}},
+  {...raw,existingConnection:{...connection,property:{...connection.property,id:''}}},
+  {...raw,existingConnection:{...connection,connected:false}},
+  {...raw,available:false},
+  {...raw,item:{...raw.item,property:{...raw.item.property,publicListingKey:otherKey}}},
+  {...raw,active:null},
+  {...raw,active:{...raw.active,kind:'property'}}
+ ]){const rejected=listingContextFromApi('property',value,key);assert.equal(rejected.existingConnection,undefined);assert.equal(rejected.canDecide,false,'Even a malformed connection cannot reenable a server-blocked decision');}
+ assert.equal(listingContextFromApi('property',raw).existingConnection,undefined,'Unbound projections must not disclose a cross-profile contact');
+ const searchListingKey='search-'+'f'.repeat(64),sellerConnection={...connection,property:{...connection.property,id:'old-own-property'},searchRequest:{...connection.searchRequest,id:ids.search,publicListingKey:searchListingKey}};
+ const seller={...raw,active:{kind:'property',id:ids.property,title:'Másik saját ingatlanom'},item:{property,searchRequest:{...search,ownerId:'other',publicListingKey:searchListingKey},propertyId:ids.property,searchRequestId:ids.search},existingConnection:sellerConnection};
+ assert.equal(listingContextFromApi('search',seller,searchListingKey).existingConnection.matchId,ids.match);
+ const sellerInverse={...seller,existingConnection:{...sellerConnection,property:{...sellerConnection.property,id:ids.property},searchRequest:{...sellerConnection.searchRequest,id:'old-search',publicListingKey:searchKey}}};
+ assert.equal(listingContextFromApi('search',sellerInverse,searchListingKey).existingConnection.searchRequest.id,'old-search');
+});

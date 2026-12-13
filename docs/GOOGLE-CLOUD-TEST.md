@@ -249,17 +249,17 @@ A **Kapcsolatfelvételi kérelmek** lista és a menüpont számlálója csak az 
 | Fiók | Saját profil címe | Függő érdeklődés |
 |---|---|---|
 | `aktivitas-kereso` | Megtalálnám az otthonomat Budapest térségében · 65 m²-től, 3 szobától | 62 |
-| `aktivitas-kereso` | Otthont váltanék: 2 szobára van szükségem · Budapest · 40 m²-től, 2 szobától | 3 |
-| `aktivitas-kereso` | Tágasabb otthonra vágyom Budapest környékén · 40 m²-től, 2 szobától | 3 |
+| `aktivitas-kereso` | Otthont váltanék: 2 szobára van szükségem · Budapest · 40 m²-től, 2 szobától | 2 |
+| `aktivitas-kereso` | Tágasabb otthonra vágyom Budapest környékén · 40 m²-től, 2 szobától | 2 |
 | `aktivitas-elado` | 3 szoba és egy új lehetőség Budapest környékén | 61 |
-| `aktivitas-elado` | 68 m², ahol minden szobának megvan a helye | 3 |
+| `aktivitas-elado` | 68 m², ahol minden szobának megvan a helye | 2 |
 | `aktivitas-elado` | Új lakóra vár ez a 3 szobás lakás · Budapest · 48 m², 3 szoba | 3 |
 | `aktivitas-ingatlanos` | Hosszú távra keresek lakást Budapest térségében · 60 m²-től, 2,5 szobától | 61 |
-| `aktivitas-ingatlanos` | 100 millióig keresek lakást | 6 |
+| `aktivitas-ingatlanos` | 100 millióig keresek lakást | 5 |
 
-A többi mintaprofil a hosszú listák ellenoldalaként szolgál. Az összes saját profil eseménye továbbra is az **Értesítések** között látható; a fenti további profiloknak külön beérkező mintáik is vannak.
+A korábban létrejött párosítás másik saját profillal nem ismételhető meg: az adott hirdetéshez ugyanaz a felhasználó csak egyszer kapcsolódhat. A régi, emiatt már nem megválaszolható érdeklődések előzménye megmarad, de nem szerepelnek a kérelmek és az ajánlások között. A többi mintaprofil a hosszú listák ellenoldalaként szolgál. Az összes saját profil eseménye továbbra is az **Értesítések** között látható; a fenti további profiloknak külön beérkező mintáik is vannak.
 
-A minták összesen 225 döntést, köztük 221 függő érdeklődést és két kölcsönös párosítást, valamint négy üzenetet tartalmaznak. Az értesítések menü jelvénye a legutóbbi megnyitás óta érkezett eseményeket számolja, függetlenül az egyes sorok olvasottságától. Ezeket a backend a beágyazott tesztadatokkal együtt hozza létre. Az azonos revízió újraindítása megőrzi az eseményeket és az olvasottságot; egy új tesztrevízió a mintákat is újra létrehozza.
+A minták összesen 225 döntést, köztük 221 egyoldalú érdeklődést és két kölcsönös párosítást, valamint négy üzenetet tartalmaznak. Az értesítések menü jelvénye a legutóbbi megnyitás óta érkezett eseményeket számolja, függetlenül az egyes sorok olvasottságától. Ezeket a backend a beágyazott tesztadatokkal együtt hozza létre. Az azonos revízió újraindítása megőrzi az eseményeket és az olvasottságot; egy új tesztrevízió a mintákat is újra létrehozza.
 
 ### Automatikus alaphelyzetbe állítás telepítéskor
 

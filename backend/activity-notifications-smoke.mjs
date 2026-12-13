@@ -141,7 +141,10 @@ await active(recipient,'search',searchA.id);resolved=await context(recipient,mes
 assert.deepEqual(await api('/matches?activeOnly=true',{token:recipient.token}),[],'Active-profile cards exclude unread historical conversations');
 await api(`/searches/${searchB.id}`,{token:recipient.token,method:'DELETE',status:204});
 assert.equal((await readMessages(recipient,matchId,[])).unread,2,'Archived owned profiles retain account-wide conversation access');
-await decide(sender,p1,searchA);const otherMutual=await decide(recipient,p1,searchA);assert.ok(otherMutual.matchId);
+// Both fixed profiles must be unconnected for a new conversation between the
+// same two people. The original property retains its archived-search history.
+const otherProperty=await createProperty(sender,'Másik ingatlan az új kereséshez');await active(sender,'property',otherProperty.id);
+await decide(sender,otherProperty,searchA);const otherMutual=await decide(recipient,otherProperty,searchA);assert.ok(otherMutual.matchId);
 const otherMessage=await api(`/matches/${otherMutual.matchId}/messages`,{token:sender.token,method:'POST',body:{text:'Másik kereséshez tartozó beszélgetés.'},status:201});
 assert.equal((await readMessages(recipient,matchId,[otherMessage.id])).unread,2);
 assert.equal((await conversation(recipient,otherMutual.matchId)).messages.find(item=>item.id===otherMessage.id).readAt,null,'A displayed ID from another conversation cannot acknowledge that message');

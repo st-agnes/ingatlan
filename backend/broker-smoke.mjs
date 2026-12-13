@@ -88,7 +88,8 @@ if(process.argv[3]==='--verify'){
  await call('/credits/demo-topup',{token:agent,method:'POST',body:{amount:20}});
  const likes=await Promise.all([call('/decisions',{token:agent,method:'POST',body:pair(property,search)}),call('/decisions',{token:agent,method:'POST',body:pair(property,search)})]);
  assert.equal(likes.reduce((sum,x)=>sum+x.charged,0),1);const matchId=likes.find(x=>x.matchId)?.matchId;assert.ok(matchId);assert.equal((await call('/me',{token:agent})).credits,19);
- const additional=[];for(let index=0;index<20;index++)additional.push(await call('/properties',{token:seller,method:'POST',body:{...propertyBody,title:`Közvetítői kreditpróba ${index}`},status:201}));
+ // Keep credit-exhaustion likes independent of the already matched seller.
+ const additional=[];for(let index=0;index<20;index++)additional.push(await call('/properties',{token:privateUser,method:'POST',body:{...propertyBody,title:`Közvetítői kreditpróba ${index}`},status:201}));
  for(const p of additional.slice(0,18))assert.equal((await call('/decisions',{token:agent,method:'POST',body:pair(p,search)})).charged,1);
  assert.equal((await call('/me',{token:agent})).credits,1);
  const lastResults=await Promise.all(additional.slice(18).map(p=>call('/decisions',{token:agent,method:'POST',body:pair(p,search),status:[200,402]})));

@@ -182,6 +182,19 @@ await decide(buyer,close,primary,true,false,400);
 assert.equal((await decide(buyer,close,primary,true,true)).charged,0);
 assert.equal((await decide(buyer,close,primary,true,true)).charged,0);
 
+// A new exact listing resets earlier approximate consent before a connection
+// exists. Once connected, this search must exclude this seller's other homes.
+const rankingHome = await property('Seller specialization ranking property', {
+  price:80_000_000,area:80,rooms:4,condition:'Jó',building:'Tégla',
+  constructionAge:'10–30 év közötti',view:'Kertre néző',ceilingHeight:'3 m alatti',
+  heatingType:'Gázkazán',floor:2,balcony:true,elevator:true
+});
+const newlyExact = await feed(buyer,true);
+assert.equal(newlyExact.stage,'exact');
+assert.deepEqual(newlyExact.items.map(propertyId),[rankingHome.id],
+  'A new exact listing must restore the exact stage after earlier approximate consent');
+await decide(buyer,far,primary,true,true,400);
+
 // Near matches still use the ordinary two-sided matching and exactly-once billing.
 await activate(seller,'property',close.id);
 assert.equal((await feed(seller)).requiresApproximateConsent,true);
@@ -202,16 +215,9 @@ assert.equal(matched.property.street,'');assert.equal(matched.property.houseNumb
 await api(`/matches/${matched.id}/messages`,{token:secondBuyer.token,method:'POST',body:{text:'Forbidden outsider message'},status:404});
 
 // Seller order: existing likes, percentage, then search specialization.
-const rankingHome = await property('Seller specialization ranking property', {
-  price:80_000_000,area:80,rooms:4,condition:'Jó',building:'Tégla',
-  constructionAge:'10–30 év közötti',view:'Kertre néző',ceilingHeight:'3 m alatti',
-  heatingType:'Gázkazán',floor:2,balcony:true,elevator:true
-});
-const newlyExact = await feed(buyer,true);
-assert.equal(newlyExact.stage,'exact');
-assert.deepEqual(newlyExact.items.map(propertyId),[rankingHome.id],
-  'A new exact listing must restore the exact stage after earlier approximate consent');
-await decide(buyer,far,primary,true,true,400);
+const rankingSearch = await search('Fresh exact seller ranking search');
+assert.equal((await feed(buyer,true)).items.some(item=>propertyId(item)===rankingHome.id),false,
+  'The already connected search cannot reconnect with another home of this seller');
 const broad = await search('Broad seller ranking search', {
   maxPrice:150_000_000,minArea:40,minRooms:1,
   locationIds:[`city:${town}`,'city:Tiszafüred','city:Karcag']
@@ -227,13 +233,13 @@ const partialSearch = await search('Already interested partial seller ranking se
 await activate(secondBuyer,'search',partialSearch.id);
 assert.equal((await feed(secondBuyer)).requiresApproximateConsent,true);
 assert.equal((await decide(secondBuyer,rankingHome,partialSearch,true,true)).charged,0);
-await activate(buyer,'search',primary.id);
-assert.equal((await decide(buyer,rankingHome,primary,true)).charged,0);
+await activate(buyer,'search',rankingSearch.id);
+assert.equal((await decide(buyer,rankingHome,rankingSearch,true)).charged,0);
 await activate(seller,'property',rankingHome.id);
 const ranked = await feed(seller,true);
 assert.equal(ranked.stage,'exact');assert.equal(ranked.items.length,3);
 assert.ok(ranked.items.every(item=>item.isExact&&score(item)===100));
-assert.equal(searchId(ranked.items[0]),primary.id,'A liked exact search comes first');
+assert.equal(searchId(ranked.items[0]),rankingSearch.id,'A liked exact search comes first');
 assert.equal(searchId(ranked.items[1]),specific.id);
 assert.equal(searchId(ranked.items[2]),broad.id);
 assert.ok(ranked.items[1].searchSpecificity>ranked.items[2].searchSpecificity);

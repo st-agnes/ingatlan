@@ -1,5 +1,5 @@
 import {campaignPage,campaignMetadata,campaignBenefits} from './campaign-pages.js';
-import {listingHref,parsePublicListingRoute,createPublicRouteLocation,createListingNavigationState,listingNavigationReturn,accountTypeIconMarkup,publicAuthorMarkup,publicSearchCard,publicPropertyCard,publicListingMarkup,listingDecisionMarkup,listingProfileOptionsMarkup,publicListingLoading,publicListingError} from './public-listings.js';
+import {listingHref,parsePublicListingRoute,createPublicRouteLocation,createListingNavigationState,listingNavigationReturn,accountTypeIconMarkup,publicAuthorMarkup,publicSearchCard,publicPropertyCard,publicListingMarkup,listingDecisionMarkup,listingScopedConnection,listingOtherConnectionMarkup,listingProfileOptionsMarkup,publicListingLoading,publicListingError} from './public-listings.js';
 import {matchComparisonMarkup} from './matching-presentation.js';
 import {FEEDBACK_OPTIONS,FEEDBACK_PACKAGE_SIZES} from './feedback.js';
 import {ACCOUNT_TYPE_OPTIONS, REPORT_REASON_OPTIONS, getReportReasons, normalizeAccountType, likeCost} from './accounts.js';
@@ -427,6 +427,20 @@ function drawPublicListing(){
  if(view.contextError)document.getElementById('public-listing')?.insertAdjacentHTML('afterbegin','<div class="notice" role="status">Az aktív profil adatai most nem tölthetők be. <button class="btn btn-outline" data-action="public-listing-retry">Újrapróbálom</button></div>');
 }
 function currentListingConnectionView(view){return !!view&&view===publicListingView&&view.route===routeLocation.hash&&view.model===model&&view.session===onboardingSessionKey();}
+function publicListingContactConnection(view){
+ if(!currentListingConnectionView(view)||view.context?.unavailableReason==='own_listing')return null;
+ return listingScopedConnection(view.context,{kind:view.detail.kind,connection:view.connection})||view.connection;
+}
+function publicListingConnectionForMatch(view,id){
+ if(!currentListingConnectionView(view)||view.context?.unavailableReason==='own_listing')return null;
+ const scoped=listingScopedConnection(view.context,{kind:view.detail.kind,connection:view.connection});
+ return [scoped,view.connection].find(connection=>connection?.connected===true&&connection.matchId===id)||null;
+}
+function patchPublicListingConnectionContext(view){
+ if(!currentListingConnectionView(view))return;
+ const slot=document.getElementById('public-listing-connection-context');
+ if(slot)slot.innerHTML=listingOtherConnectionMarkup(view.context,{kind:view.detail.kind,connection:view.connection});
+}
 function ownPublicListingProfile(view,kind=view?.detail?.kind,id){
  if(!currentListingConnectionView(view)||view.contextError||view.context?.unavailableReason!=='own_listing'||!workspaceCacheCurrent()||!['property','search'].includes(kind)||view.detail.kind!==kind)return null;
  const keys=[view.detail.sourceKey,view.detail.key].filter(Boolean);
@@ -458,6 +472,7 @@ async function loadPublicListingConnection(view){
   const connection=await view.model.getListingConnection(view.detail.kind,view.detail.key,controller?{signal:controller.signal}:{});
   if(listingConnectionRequest!==request||!currentListingConnectionView(view)||controller?.signal.aborted)return;
   view.connection=connection?.connected===true?connection:null;view.connectionChecked=true;view.connectionError=false;
+  patchPublicListingConnectionContext(view);
   const author=document.getElementById('public-listing-author');
   if(author){const item={...view.detail.listing,ownerFirstName:view.detail.ownerFirstName||view.detail.listing?.ownerFirstName,ownerAccountType:view.detail.ownerAccountType||view.detail.listing?.ownerAccountType};author.outerHTML=publicAuthorMarkup(item,{id:'public-listing-author',clickable:true,contactAvailable:!!view.connection});}
   if(view.connection){
@@ -479,9 +494,9 @@ async function openPublicListingContact(){
  if(busy||!currentListingConnectionView(view)||view.model&&!ensureWorkspaceSession())return;
  if(view.model&&view.context?.unavailableReason!=='own_listing'&&!view.connection?.connected)await loadPublicListingConnection(view);
  if(!currentListingConnectionView(view)||document.querySelector('.modal')!==originModal)return;
- const connection=view.connection;
+ const connection=publicListingContactConnection(view);
  if(view.model&&connection?.connected&&view.context?.unavailableReason!=='own_listing'){
-  openContact(connection.matchId,{id:connection.matchId,partner:connection.contact,property:connection.property,search:connection.searchRequest,counterpartKind:view.detail.kind});return;
+  openContact(connection.matchId,{id:connection.matchId,partner:connection.contact,property:connection.property,search:connection.searchRequest,counterpartKind:view.detail.kind,showOwnProfile:true});return;
  }
  if(view.connectionError){toast('Az elérhetőségeket most nem sikerült betölteni. Próbáld újra.',true);return;}
  const item={ownerFirstName:view.detail.ownerFirstName||view.detail.listing?.ownerFirstName,ownerAccountType:view.detail.ownerAccountType||view.detail.listing?.ownerAccountType};
@@ -489,10 +504,10 @@ async function openPublicListingContact(){
 }
 async function openPublicListingChat(id){
  const view=publicListingView,originModal=document.querySelector('.modal');
- if(busy||!currentListingConnectionView(view)||!ensureWorkspaceSession()||!id||id!==(view.connection?.matchId||view.context?.matchId))return;
+ if(busy||!currentListingConnectionView(view)||!ensureWorkspaceSession()||!id||!publicListingConnectionForMatch(view,id)&&id!==view.context?.matchId)return;
  if(!view.connection?.connected)await loadPublicListingConnection(view);
  if(!currentListingConnectionView(view)||document.querySelector('.modal')!==originModal)return;
- const connection=view.connection;if(!connection?.connected||connection.matchId!==id)return;
+ const connection=publicListingConnectionForMatch(view,id);if(!connection)return;
  const kind=view.detail.kind==='property'?'search':'property',profile=kind==='property'?connection.property:connection.searchRequest;
  await run(async release=>{
   // Contact lookup remains account-wide, but entering the inbox explicitly
@@ -534,7 +549,11 @@ async function publicListingPage({refresh=false}={}){
   if(context?.active&&results[2].status==='fulfilled'){const own=(context.active.kind==='property'?state?.properties:state?.searches)?.find(item=>item.id===context.active.id&&!item.archived);if(own)context={...context,active:{...context.active,publicListingKey:own.publicListingKey}};}
   const unauthorized=results.slice(1).find(result=>result.status==='rejected'&&result.reason?.status===401);if(unauthorized){await expireSession(unauthorized.reason.message);return false;}
   currentPublicListing=detail;publicListingRoute=route;
-  publicListingView={route,detail,context,map:null,connection:null,model:owner,session,contextError:!!owner&&(activeChanged||results[1].status==='rejected'||results[2].status==='rejected'),includeApproximate:previous?.route===route&&previous?.session===session&&previous?.context?.active?.id===context?.active?.id&&previous?.context?.active?.kind===context?.active?.kind&&previous.includeApproximate===true};
+  const contextError=!!owner&&(activeChanged||results[1].status==='rejected'||results[2].status==='rejected'),connection=!contextError&&context?.existingConnection?.connected===true?context.existingConnection:null;
+  // The authenticated context can name a different owned profile's existing
+  // relationship. In that case the viewed listing's optional lookup would be
+  // both redundant and, for the inverse exclusion, the wrong pair to ask for.
+  publicListingView={route,detail,context,map:null,connection,connectionChecked:!!connection,model:owner,session,contextError,includeApproximate:previous?.route===route&&previous?.session===session&&previous?.context?.active?.id===context?.active?.id&&previous?.context?.active?.kind===context?.active?.kind&&previous.includeApproximate===true};
   publicPageMetadata({title:`${detail.title||detail.listing?.title||'Hirdetés'} · lakáspiac.com`,description:String(detail.listing?.description||[detail.listing?.type,detail.listing?.location,detail.kind==='search'?'Otthont keres':'Eladó ingatlan'].filter(Boolean).join(' · ')).replace(/\s+/g,' ').slice(0,170),path:listingHref(detail.kind,detail.sourceKey||detail.key)});
   drawPublicListing();void loadPublicListingConnection(publicListingView);return true;
  }catch(error){if(!current()||error.code==='API_READ_CANCELLED'||controller?.signal?.aborted)return false;document.getElementById('app').innerHTML=publicListingError(error.status===404,listingHeaderNavigation());return false;}
@@ -607,6 +626,7 @@ function patchPublicDecision(view,context,result,liked,match){
  if(!currentListingConnectionView(view))return;
  view.context={...context,myDecision:liked?'liked':'passed',canDecide:false,credits:state.credits,matchId:result.matchId||match?.id||null};
  if(match?.partner){view.connection={connected:true,matchId:match.id,contact:match.partner,property:match.property,searchRequest:match.search,unread:match.unread||0,...(Object.hasOwn(match,'seenAt')?{seenAt:match.seenAt}:{})};view.connectionChecked=true;view.connectionError=false;}
+ patchPublicListingConnectionContext(view);
  const dock=document.querySelector('.public-listing-decision-dock');if(dock)dock.outerHTML=listingDecisionMarkup(view.context,{kind:view.detail.kind,connection:view.connection});
  const author=document.getElementById('public-listing-author');if(author&&view.connection?.connected)author.outerHTML=publicAuthorMarkup({...view.detail.listing,ownerFirstName:view.detail.ownerFirstName||view.detail.listing?.ownerFirstName,ownerAccountType:view.detail.ownerAccountType||view.detail.listing?.ownerAccountType},{id:'public-listing-author',clickable:true,contactAvailable:true});
  decoratePublicMatchSeen(view);
@@ -1277,10 +1297,12 @@ function recommendationScopeFor(next){const active=next?.active,entity=(active?.
 // another feed read. Short batches already describe the end/partial boundary.
 let recommendationRefill=null,recommendationBatchComplete=false,recommendationDeferredExact=null,recommendationNeedsPaint=false;
 const recommendationConsumed=new Set();
+let recommendationConnectionModel=null,recommendationConnectionScope='';
+const recommendationConnectedOwners=new Set();
 let decisionReceiptScope='',decisionReceiptModel=null,decisionReceiptRevision=0,decisionCounterRead=null;const decisionReceiptPairs=new Set(),decisionReceiptMatches=new Set(),profileCounterVersions=new Map();
 function clearDecisionReceiptJournal(){decisionReceiptRevision++;decisionReceiptModel=null;decisionReceiptScope='';decisionReceiptPairs.clear();decisionReceiptMatches.clear();}
 function cancelRecommendationRefill(){const pending=recommendationRefill;recommendationRefill=null;pending?.controller?.abort();}
-function clearRecommendationBuffer(){cancelRecommendationRefill();decisionCounterRead?.controller?.abort();decisionCounterRead=null;recommendationConsumed.clear();recommendationBatchComplete=false;recommendationDeferredExact=null;recommendationNeedsPaint=false;}
+function clearRecommendationBuffer(){cancelRecommendationRefill();decisionCounterRead?.controller?.abort();decisionCounterRead=null;recommendationConsumed.clear();recommendationConnectionModel=null;recommendationConnectionScope='';recommendationConnectedOwners.clear();recommendationBatchComplete=false;recommendationDeferredExact=null;recommendationNeedsPaint=false;}
 function decisionPairKey(item){const pair=item?.pair;return pair?.propertyId&&pair?.searchId?JSON.stringify([String(pair.propertyId),String(pair.searchId)]):null;}
 function currentDecisionScope(scope,{criteria=false,view=false}={}){
  return !!scope&&scope.model===model&&scope.session===onboardingSessionKey()&&scope.userId===state?.user?.id&&sameActive(scope.active,state?.active)&&(!criteria||scope.generation===recommendationGeneration&&scope.scope===recommendationScopeFor(state))&&(!view||scope.route===routeLocation.hash&&scope.page===page);
@@ -1288,6 +1310,44 @@ function currentDecisionScope(scope,{criteria=false,view=false}={}){
 function profileCounterVersion(profile,pageId){return profileCounterVersions.get(JSON.stringify([state?.user?.id,profile?.kind,profile?.id,pageId]))||0;}
 function captureDecisionScope(candidate){return {model,session:onboardingSessionKey(),userId:state?.user?.id,active:state?.active?{...state.active}:null,candidate,scope:recommendationScopeFor(state),generation:recommendationGeneration,route:routeLocation.hash,page,activitySnapshot:state?.profileActivity,userSnapshot:state?.user,counterVersions:Object.fromEntries(['incoming','matches','messages'].map(key=>[key,profileCounterVersion(state?.active,key)])),notificationReads:notificationReadVersion,credits:state?.credits};}
 function boundedReceipt(set,key){if(!key)return false;const first=!set.has(key);set.add(key);while(set.size>500)set.delete(set.values().next().value);return first;}
+function connectedRecommendationScope(scope){return JSON.stringify([scope.session,scope.userId,scope.active?.kind,scope.active?.id,scope.scope]);}
+function currentRecommendationConnections(){
+ return recommendationConnectedOwners.size&&recommendationConnectionModel===model&&recommendationConnectionScope===connectedRecommendationScope({session:onboardingSessionKey(),userId:state?.user?.id,active:state?.active,scope:recommendationScopeFor(state)})?recommendationConnectedOwners:null;
+}
+function connectedRecommendationCandidate(item,owners=currentRecommendationConnections()){
+ if(!owners)return false;
+ const active=state?.active,pair=item?.pair;
+ // For this fixed owned profile, both exclusion axes reduce to the owner of
+ // the opposite profile. Keep this journal local to the same active criteria.
+ return !!pair&&(active?.kind==='property'?pair.propertyId===active.id:pair.searchId===active?.id)&&owners.has(item?.ownerId);
+}
+function filterConnectedIncomingPage(response){
+ const owners=currentRecommendationConnections();if(!owners||!Array.isArray(response?.items))return response;
+ const items=response.items.filter(item=>!connectedRecommendationCandidate(item,owners));
+ const total=Math.max(items.length,Number(state?.pendingIncomingLikeCount)||0);
+ return {...response,items,total,hasMore:items.length<total};
+}
+function pruneConnectedRecommendations(){
+ const owners=currentRecommendationConnections();feed=feed.filter(item=>!connectedRecommendationCandidate(item,owners));
+ if(recommendationDeferredExact)recommendationDeferredExact.items=recommendationDeferredExact.items.filter(item=>!connectedRecommendationCandidate(item,owners));
+ if(recommendationPage)recommendationPage={...recommendationPage,items:feed,stage:feed.length?recommendationPage.stage:'empty',requiresApproximateConsent:!feed.length&&!approximateConsent&&!!recommendationPage.hasApproximate};
+ if(incomingPage){incomingPage=filterConnectedIncomingPage({...incomingPage,items:incoming});incoming=incomingPage.items;}
+ else incoming=incoming.filter(item=>!connectedRecommendationCandidate(item,owners));
+}
+function recordDecisionConnection(result,scope){
+ if(result.matchCreated!==true||!currentDecisionScope(scope,{criteria:true}))return;
+ const pair=scope.candidate?.pair,inline=result.match,otherKind=scope.active.kind==='property'?'search':'property';
+ const validated=inline?.id&&activeProfileMatchRows([inline]).length&&inline.property?.id===pair?.propertyId&&inline.search?.id===pair?.searchId;
+ const ownerId=validated?inline[otherKind]?.ownerId||scope.candidate?.ownerId:scope.candidate?.ownerId;
+ if(!pair||!ownerId){
+  // Old receipts without a counterpart owner cannot safely keep a ranked
+  // batch. Re-read only the feed on return; never reload the whole workspace.
+  cancelRecommendationRefill();recommendationPage=null;feed=[];recommendationDeferredExact=null;return;
+ }
+ const journal=connectedRecommendationScope(scope);
+ if(recommendationConnectionModel!==model||recommendationConnectionScope!==journal){recommendationConnectionModel=model;recommendationConnectionScope=journal;recommendationConnectedOwners.clear();}
+ boundedReceipt(recommendationConnectedOwners,ownerId);pruneConnectedRecommendations();
+}
 function applyDecisionNotificationSummary(summary,scope){
  if(!summary)return false;
  const stable=scope.notificationReads===notificationReadVersion&&scope.userSnapshot===state?.user;
@@ -1341,6 +1401,7 @@ function applyDecisionReceipt(result,scope){
   matches=[merged,...matches.filter(item=>item.id!==inline.id)];boundedReceipt(decisionReceiptMatches,inline.id);
   if(!known&&result.matchCreated===true&&!activity&&scope.activitySnapshot===state.profileActivity&&scope.counterVersions.matches===profileCounterVersion(scope.active,'matches'))updateProfileActivityCount(scope.active,'matches',profileActivityCounts('matches',scope.active)+1);
  }
+ recordDecisionConnection(result,scope);
  if(result.notificationSummary)reconcile=applyDecisionNotificationSummary(result.notificationSummary,scope)||reconcile;
  if(reconcile)reconcileDecisionCounters(scope);
  updateWorkspaceActiveProfile();updateActiveProfileNav();return true;
@@ -1353,7 +1414,7 @@ function consumeDiscoveryPair(item){
  if(recommendationPage)recommendationPage={...recommendationPage,items:feed,stage:feed.length?recommendationPage.stage:'empty',requiresApproximateConsent:!feed.length&&!approximateConsent&&!!recommendationPage.hasApproximate};return fresh;
 }
 function adoptRecommendationPage(recommended,{append=false}={}){
- const raw=Array.isArray(recommended?.items)?recommended.items:[],seen=new Set(),items=raw.filter(item=>{const key=decisionPairKey(item);if(!key||recommendationConsumed.has(key)||seen.has(key))return false;seen.add(key);return true;}),exact=items.filter(item=>item.isExact!==false),wasPartial=recommendationPage?.stage==='approximate';
+ const raw=Array.isArray(recommended?.items)?recommended.items:[],seen=new Set(),owners=currentRecommendationConnections(),items=raw.filter(item=>{const key=decisionPairKey(item);if(!key||recommendationConsumed.has(key)||connectedRecommendationCandidate(item,owners)||seen.has(key))return false;seen.add(key);return true;}),exact=items.filter(item=>item.isExact!==false),wasPartial=recommendationPage?.stage==='approximate';
  recommendationBatchComplete=raw.length>=50;
  if(append&&wasPartial&&(exact.length||recommended?.stage==='exact')&&feed.length){recommendationDeferredExact={...recommended,items:exact};return;}
  if(exact.length||recommended?.stage==='exact')approximateConsent=false;
@@ -1562,7 +1623,7 @@ async function render(options={}){
    if(refreshMatches){matches=mergeActiveMatchRead(nextMatches,nextState,{exactMatchId,messageMode,preserveUnread:profileCounterVersion(nextState.active,'messages')!==(profileVersionsAtStart.get(JSON.stringify([nextState.user?.id,nextState.active?.kind,nextState.active?.id,'messages']))||0)});matchesInitialized=!exactMatchId;matchesScope=nextMatchesScope;}
    else if(nextMatchesScope!==matchesScope){matches=[];matchesInitialized=false;matchesScope='';}
    if(activeChanged&&targetPage==='messages'){retireChatComposer();chatId=null;history.replaceState(null,'','/'+(location.search||'')+'#messages');}
-   if(targetPage==='incoming'){incomingPage=nextIncoming;incoming=incomingPage&&sameActive(incomingPage.active,state.active)?incomingPage.items:[];}
+   if(targetPage==='incoming'){incomingPage=filterConnectedIncomingPage(nextIncoming);incoming=incomingPage&&sameActive(incomingPage.active,state.active)?incomingPage.items:[];}
    if(targetPage==='notifications')notificationPage=mergeNotificationReads(nextNotifications);
    if(needsDiscovery){
     acceptFeedbackPrompt(normalizeFeedbackPrompt(pending));
@@ -1702,7 +1763,7 @@ async function loadMoreIncoming(){
  if(page!=='incoming'||!incomingPage?.hasMore||paginationFlights.has('incoming'))return;
  const flight={};paginationFlights.set('incoming',flight);
  const expectedVersion=renderVersion,expectedActive={...state.active},offset=incoming.length,limit=incomingPage.limit;
- try{await run(async currentSession=>{const response=await model.incomingLikes({offset,limit});if(!currentSession()||expectedVersion!==renderVersion||page!=='incoming'||!sameActive(expectedActive,state.active)||!sameActive(response.active,expectedActive))return;const seen=new Set(incoming.map(item=>`${item.pair?.propertyId}:${item.pair?.searchId}`));incoming=[...incoming,...response.items.filter(item=>{const key=`${item.pair?.propertyId}:${item.pair?.searchId}`;if(seen.has(key))return false;seen.add(key);return true;})];incomingPage={...response,items:incoming};drawWorkspace();},{readOnly:true});}finally{if(paginationFlights.get('incoming')===flight)paginationFlights.delete('incoming');}
+ try{await run(async currentSession=>{const response=await model.incomingLikes({offset,limit});if(!currentSession()||expectedVersion!==renderVersion||page!=='incoming'||!sameActive(expectedActive,state.active)||!sameActive(response.active,expectedActive))return;const seen=new Set(incoming.map(item=>`${item.pair?.propertyId}:${item.pair?.searchId}`));incoming=[...incoming,...response.items.filter(item=>{const key=`${item.pair?.propertyId}:${item.pair?.searchId}`;if(seen.has(key))return false;seen.add(key);return true;})];incomingPage=filterConnectedIncomingPage({...response,items:incoming});incoming=incomingPage.items;drawWorkspace();},{readOnly:true});}finally{if(paginationFlights.get('incoming')===flight)paginationFlights.delete('incoming');}
 }
 function likedPage(){if(state.decisionsLoaded===false)return '<p class="detail-copy" role="status">Korábbi érdeklődések betöltése…</p>';const decisions=state.decisions.filter(d=>d.actorKind===state.active.kind&&d.actorId===state.active.id&&d.liked);return `<div class="notice">${icon('info')}A kedveléseid mentve vannak. A beszélgetés akkor nyílik meg, ha a másik fél is érdeklődik. Ha egy fizetős kedvelésre 14 napig nem érkezik kedvelés vagy elutasítás, visszakapod a ráfordított kreditet.${isSeller()?' Minden elküldött ajánlás 2 kreditbe kerül.':currentLikeCost()?' Ingatlanközvetítőként egy kedvelés 1 kreditbe kerül.':''}</div>${decisions.length?`<div class="liked-grid">${decisions.map(d=>{const m=matches.find(m=>m.property.id===d.propertyId&&m.search.id===d.searchId),e=isSeller()?(d.search||m?.search):(d.property||m?.property);if(!e)return `<div class="panel" style="padding:20px"><span class="tag">Visszajelzésre várunk</span><p class="detail-copy">${date(d.createdAt)} – Elmentettük az érdeklődésedet.</p></div>`;return `<article class="entity-card">${isSeller()?`<div class="entity-search-cover">${icon('search')}<span>ELKÜLDÖTT AJÁNLÁS</span></div>`:`<div class="entity-card-image"><img src="${esc(photo(e))}" alt="${esc(e.title)}"></div>`}<div class="entity-card-content"><span class="tag">${icon(m?'heart':d.refundedAt?'wallet':'clock')}${m?'Kölcsönös találat':d.refundedAt?'Kredit visszatérítve':'Visszajelzésre várunk'}</span>${ownerInfo(e)}${d.refundedAt?`<p class="refund-label">+${num(d.charged||0)} kredit visszatérítve · 14 napig nem érkezett válasz.</p>`:''}<h3>${esc(e.title)}</h3><p>${esc(locationLabel(e))} · ${isSeller()?`${rangeLabel(e.minPrice,e.maxPrice,'M Ft')}`:`${num(e.price)} M Ft · ${num(e.area)} m²`}</p>${reportControl(e,isSeller()?'search':'property')}<button class="btn btn-outline btn-full" style="margin-top:15px" data-action="${m?'open-chat':'saved-detail'}" data-id="${m?m.id:d.id}">${icon(m?'chat':'info')}${m?'Üzenetet írok':'Részletek'}</button></div></article>`}).join('')}</div>`:empty('Itt gyűlnek a kedvenceid.','Kedveld a hozzád illő ajánlásokat. Ha kölcsönös az érdeklődés, már beszélgethettek is.','heart','Ajánlások felfedezése','recommended')}`}
 function entitiesPage(){const property=page==='properties',kind=property?'property':'search',items=(property?state.properties:state.searches).filter(e=>!e.archived);return items.length?`<section class="owned-profiles" data-owned-profile-scope>${ownedProfileFilterMarkup(items.length,'owned-entities-filter')}<div class="entity-grid">${items.map(e=>{const active=state.active.kind===kind&&state.active.id===e.id;return `<article class="entity-card" data-owned-profile-title="${esc(e.title||'')}">${property?`<div class="entity-card-image"><img src="${esc(photo(e))}" alt="${esc(e.title)}">${active?'<span class="score">● Aktív ingatlan</span>':''}</div>`:`<div class="entity-search-cover">${icon('search')}<span>${active?'● AKTÍV KERESÉS':'KERESÉS'}</span></div>`}<div class="entity-card-content"><div class="location">${icon('pin')}${esc(locationLabel(e))}</div>${agentBadge(e)}${property?'':specialization(e)}<h3>${ownedProfileTitleMarkup(kind,e)}</h3><p>${property?`${num(e.area)} m² · ${roomLabel(e)} · ${num(e.price)} M Ft${lotLabel(e)?` · ${lotLabel(e)}`:''}`:`${rangeLabel(e.minPrice,e.maxPrice,'M Ft')} · ${rangeLabel(e.minArea,e.maxArea,'m²')} · ${rangeLabel(e.minRooms,e.maxRooms,'szoba')}`}</p>${property?`<button class="btn btn-outline btn-full property-insights-button" data-action="property-insights" data-id="${esc(e.id)}">${icon('chart')}Statisztikák és visszajelzések</button>`:''}<div class="entity-actions"><button class="btn ${active?'btn-soft':'btn-dark'}" data-action="activate-one" data-kind="${kind}" data-id="${e.id}">${icon(active?'check':'compass')}${active?'Felfedezés':'Aktiválás'}</button><button class="btn btn-outline" data-action="edit" data-kind="${kind}" data-id="${e.id}">${icon('edit')}Szerkesztés</button><button class="icon-button" data-action="delete" data-kind="${kind}" data-id="${e.id}" aria-label="Profil törlése" title="Profil törlése">${icon('trash')}</button></div></div></article>`}).join('')}</div><p class="detail-copy owned-profile-no-results" data-owned-profile-no-results hidden>Nincs a címnek megfelelő profil.</p></section>`:empty(property?'Az ingatlanod története itt kezdődik.':'Milyen otthont keresel?','Hozd létre az első profilodat, majd aktiváld az ajánlásokhoz.',property?'home':'search','Új létrehozása','new')}
@@ -1716,11 +1777,17 @@ function matchSeenAttributes(match){
  return `data-seen-match-id="${esc(match.id)}" data-seen-state="${Object.hasOwn(match,'seenAt')?(match.seenAt?'seen':'unseen'):'unknown'}"${owned?` data-seen-profile-kind="${kind}" data-seen-profile-id="${esc(entity.id)}"`:''}`;
 }
 function decoratePublicMatchSeen(view){
- if(!currentListingConnectionView(view)||!view.connection?.connected)return;
- const element=document.getElementById('public-listing');if(!element)return;
- const kind=view.detail.kind==='property'?'search':'property',entity=kind==='property'?view.connection.property:view.connection.searchRequest;
- element.dataset.seenMatchId=view.connection.matchId;element.dataset.seenState=Object.hasOwn(view.connection,'seenAt')?(view.connection.seenAt?'seen':'unseen'):'unknown';
- if(entity&&((kind==='property'?state?.properties:state?.searches)||[]).some(row=>row.id===entity.id&&row.ownerId===state?.user?.id)){element.dataset.seenProfileKind=kind;element.dataset.seenProfileId=entity.id;}
+ if(!currentListingConnectionView(view))return;
+ const root=document.getElementById('public-listing');if(!root)return;
+ for(const field of ['seenMatchId','seenState','seenProfileKind','seenProfileId'])delete root.dataset[field];
+ const kind=view.detail.kind==='property'?'search':'property',scoped=listingScopedConnection(view.context,{kind:view.detail.kind,connection:view.connection});
+ const displayed=[[document.querySelector('.public-listing-mutual-dock'),scoped],[document.querySelector('#public-listing-connection-context .public-listing-other-connection'),view.connection]];
+ for(const [element,connection]of displayed){
+  if(!element||!connection?.connected)continue;
+  const entity=kind==='property'?connection.property:connection.searchRequest;
+  element.dataset.seenMatchId=connection.matchId;element.dataset.seenState=Object.hasOwn(connection,'seenAt')?(connection.seenAt?'seen':'unseen'):'unknown';
+  if(entity&&((kind==='property'?state?.properties:state?.searches)||[]).some(row=>row.id===entity.id&&row.ownerId===state?.user?.id)){element.dataset.seenProfileKind=kind;element.dataset.seenProfileId=entity.id;}
+ }
  markRenderedMatchesSeen();
 }
 
@@ -2809,7 +2876,7 @@ function matchContactMethodsMarkup(partner){
  if(!partner)return '';
  return `<div class="matched-contact-methods">${partner.phone?`<a class="matched-contact-method" href="tel:${esc(partner.phone)}">${icon('phone')}<span><small>Telefon</small><strong>${esc(partner.phone)}</strong></span>${icon('arrow')}</a>`:''}${partner.email?`<a class="matched-contact-method" href="mailto:${esc(partner.email)}">${icon('mail')}<span><small>E-mail</small><strong>${esc(partner.email)}</strong></span>${icon('arrow')}</a>`:''}</div>`;
 }
-function openContact(id,providedMatch=null){const m=providedMatch?.id===id?providedMatch:matches.find(x=>x.id===id);if(!m?.partner)return;const counterpart=matchCounterpart(m),item=counterpart.entity;openModal(`<div class="eyebrow">Kölcsönös érdeklődés</div><h2>Most már kapcsolódhattok.</h2><p class="modal-description contact-person-name">${partnerBadge(m.partner)}<span>${esc(m.partner.name)}</span></p><div class="contact-listing-context">${matchedListingLink(m,{label:true})}</div>${item?reportControl(item,counterpart.kind):''}${matchContactMethodsMarkup(m.partner)}<div class="modal-actions"><button class="btn btn-dark" data-action="${providedMatch?.id===id?'public-listing-open-chat':'open-chat'}" data-id="${esc(m.id)}">${icon('chat')}Üzenet küldése</button></div>`)}
+function openContact(id,providedMatch=null){const m=providedMatch?.id===id?providedMatch:matches.find(x=>x.id===id);if(!m?.partner)return;const counterpart=matchCounterpart(m),item=counterpart.entity;openModal(`<div class="eyebrow">Kölcsönös érdeklődés</div><h2>Most már kapcsolódhattok.</h2><p class="modal-description contact-person-name">${partnerBadge(m.partner)}<span>${esc(m.partner.name)}</span></p><div class="contact-listing-context">${matchedListingLink(m,{label:true})}</div>${providedMatch?.showOwnProfile?`<div class="contact-own-profile-context">${matchedListingLink(m,{label:true,own:true})}</div>`:''}${item?reportControl(item,counterpart.kind):''}${matchContactMethodsMarkup(m.partner)}<div class="modal-actions"><button class="btn btn-dark" data-action="${providedMatch?.id===id?'public-listing-open-chat':'open-chat'}" data-id="${esc(m.id)}">${icon('chat')}Üzenet küldése</button></div>`)}
 function celebrate(m,{publicListing=false}={}){if(!m?.partner)return;openModal(`<div id="match-celebrate" class="match-celebrate" ${matchSeenAttributes(m)}><div class="eyebrow">Kapcsolat az otthonhoz</div><div class="match-connection-art"><span class="avatar">${esc(state.user.avatar||initials(state.user.name))}</span>${icon('contact')}<span class="avatar photo">${esc(m.partner.avatar||initials(m.partner.name))}</span></div><h2>Kölcsönös az érdeklődés!</h2><p>Beszéljétek meg a következő lépést!</p>${matchContactMethodsMarkup(m.partner)}<div class="match-celebrate-actions"><button class="btn btn-orange" data-action="${publicListing?'public-listing-open-chat':'open-chat'}" data-id="${esc(m.id)}">${icon('chat')}Üzenet küldése</button><button class="btn btn-outline" data-action="close">${publicListing?'Bezárás':'Felfedezek tovább'}</button></div></div>`)}
 
 function scrollToNextRecommendation(){(document.getElementById('candidate')||document.querySelector('.approximate-offer,.empty-state'))?.scrollIntoView?.({block:'start',behavior:'instant'});}

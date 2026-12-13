@@ -398,6 +398,12 @@ api.MapPost("/decisions", async (DecisionInput input, AppDb db, ClaimsPrincipal 
             activity = (DecisionActivityReceipt?)null, notificationSummary = (NotificationSummaryReceipt?)null });
     }
     if (p.OwnerId == s.OwnerId) throw new ApiException(400, "Saját ingatlanod és saját keresésed között nem hozhatsz létre érdeklődést.");
+    // Both participants' account rows are already locked. Cross-profile
+    // decisions by either side therefore serialize with the same owner pair;
+    // checking after immutable replay prevents a second connection without
+    // adding denormalized owner columns or weakening accepted receipts.
+    if (await PublicListingConnections.HasConnectionAsync(db, p, s, cancellationToken))
+        throw new ApiException(409, "Ezzel a hirdetővel ehhez az ingatlanhoz vagy kereséshez már kapcsolatban vagytok. Nyisd meg a meglévő kapcsolatot.");
     var evaluation = await MatchingPairEvaluation.EvaluateAsync(db, p, s,
         sellerPerspective: kind == "property", includeReasons: false, cancellationToken: cancellationToken);
     if (!evaluation.Eligible) throw new ApiException(400, "Az ingatlan helyszíne vagy típusa nem felel meg az aktív keresésnek.");

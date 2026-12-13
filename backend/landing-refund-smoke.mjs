@@ -81,11 +81,20 @@ if(mode==='--setup'){
   if(name==='agentDue'){assert.equal((await decision(tokens.agent,p,agentSearch)).charged,1);cases[name]={actor:'agent',kind:'search',propertyId:p.id,searchId:agentSearch.id,expected:1};}
   else if(name==='privateFree'){assert.equal((await decision(tokens.buyer,p,search)).charged,0);cases[name]={actor:'buyer',kind:'search',propertyId:p.id,searchId:search.id,expected:0};}
   else{
-   await active(tokens.seller,'property',p.id);assert.equal((await decision(tokens.seller,p,search,name!=='freePass')).charged,name==='freePass'?0:2);
-   cases[name]={actor:'seller',kind:'property',propertyId:p.id,searchId:search.id,expected:['due','latePass','lateLike'].includes(name)?2:0};
-   if(['timelyPass','timelyLike','latePass','lateLike'].includes(name))await decision(tokens.buyer,p,search,name.endsWith('Like'));
+   // Each mutual case needs two unconnected fixed profiles. Keep the pending
+   // refund search unconnected until its own late reply in --verify.
+   const caseSearch=['timelyLike','lateLike'].includes(name)
+    ?await api('/searches',{token:tokens.buyer,method:'POST',body:{...criteria,title:'Önálló kölcsönös visszatérítéspróba: '+name},status:201})
+    :search;
+   await active(tokens.seller,'property',p.id);assert.equal((await decision(tokens.seller,p,caseSearch,name!=='freePass')).charged,name==='freePass'?0:2);
+   cases[name]={actor:'seller',kind:'property',propertyId:p.id,searchId:caseSearch.id,expected:['due','latePass','lateLike'].includes(name)?2:0};
+   if(['timelyPass','timelyLike','latePass','lateLike'].includes(name)){
+    await active(tokens.buyer,'search',caseSearch.id);
+    await decision(tokens.buyer,p,caseSearch,name.endsWith('Like'));
+   }
   }
  }
+ await active(tokens.buyer,'search',search.id);
  const reports=[];
  for(const [entityKind,entityId] of [['property',properties.due.id],['search',agentSearch.id]]){
   const receipt=await api('/reports',{token:tokens.buyer,method:'POST',body:{entityKind,entityId,reason:'no_longer_current'},status:201});

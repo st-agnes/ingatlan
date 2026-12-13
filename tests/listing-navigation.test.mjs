@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import fs from 'node:fs/promises';
-import {listingHref,parsePublicListingRoute,createListingNavigationState,listingNavigationReturn,createPublicRouteLocation,publicListingMarkup,listingDecisionMarkup,publicListingLoading,publicListingError,listingProfileOptionsMarkup,publicAuthorMarkup} from '../dist/public-listings.js';
+import {listingHref,parsePublicListingRoute,createListingNavigationState,listingNavigationReturn,createPublicRouteLocation,publicListingMarkup,listingDecisionMarkup,publicListingLoading,publicListingError,listingProfileOptionsMarkup,publicAuthorMarkup,listingScopedConnection,listingOtherConnectionMarkup} from '../dist/public-listings.js';
 import * as interestHelpers from '../dist/interest.js';
 
 const source=await fs.readFile(new URL('../dist/app.js',import.meta.url),'utf8');
@@ -21,7 +21,7 @@ function harness(overrides={}){
  const elements=new Map(),app={innerHTML:''},inserted=[],buttons=[{disabled:false},{disabled:false}],calls={render:[],decisions:[],toasts:[],push:[],replace:[],back:0,expired:[],credits:0,scroll:0,activations:[],profiles:[],editors:[],modals:[],retiredConversations:0,repaints:0};let modal=null;
  const assignHistoryUrl=url=>{const target=new URL(url,'https://listing.test'+ctx.location.pathname+ctx.location.search+ctx.location.hash);Object.assign(ctx.location,{pathname:target.pathname,search:target.search,hash:target.hash});};
  const ctx=vm.createContext({console,Promise,AbortController,Date,setTimeout:()=>0,clearTimeout:()=>{},location:{pathname:'/',search:'',hash:route},titles:Object.fromEntries(['discover','incoming','matches','messages','notifications','properties','searches','insights','credits','settings'].map(name=>[name,name])),isPublicLanding:()=>false,session:'session-a',busy:false,renderVersion:0,state:{user:{id:'viewer'},active:{kind:'search',id:'active-search'},credits:10},modalCleanup:null,incoming:[],incomingPage:null,workspaceCacheModel:null,workspaceCacheSession:null,imageIndex:0,page:'discover',tab:'recommended',feedbackPrompt:null,deferredFeedbackPrompt:null,matches:[],recommendationGeneration:0,profileCounterVersions:new Map(),notificationReadVersion:0,recommendationScopeFor:()=>'',
-  listingHref,parsePublicListingRoute,createListingNavigationState,listingNavigationReturn,publicListingMarkup,listingDecisionMarkup,publicListingLoading,publicListingError,listingProfileOptionsMarkup,publicAuthorMarkup,publicPageMetadata:metadata=>{ctx.document.title=metadata.title;},...interestHelpers,
+  listingHref,parsePublicListingRoute,createListingNavigationState,listingNavigationReturn,publicListingMarkup,listingDecisionMarkup,publicListingLoading,publicListingError,listingProfileOptionsMarkup,publicAuthorMarkup,listingScopedConnection,listingOtherConnectionMarkup,publicPageMetadata:metadata=>{ctx.document.title=metadata.title;},...interestHelpers,
   document:{title:'',activeElement:null,addEventListener(){},createElement(){const node={hidden:true,innerHTML:'',className:'',attributes:{},setAttribute(name,value){this.attributes[name]=String(value);},getAttribute(name){return this.attributes[name]??null;},contains(target){return target===this;},focus(){ctx.document.activeElement=this;}};node.classList={add:name=>{node.className=[...new Set([...node.className.split(' ').filter(Boolean),name])].join(' ');},remove:name=>{node.className=node.className.split(' ').filter(value=>value!==name).join(' ');}};return node;},body:{style:{overflow:''},appendChild:element=>elements.set(element.id,element)},getElementById(id){if(elements.has(id))return elements.get(id);if(id==='active-profile-progress-status'&&elements.get('active-profile-progress')?.innerHTML.includes(id)){const status={textContent:''};elements.set(id,status);return status;}if(id==='app')return app;if(id==='public-listing'&&app.innerHTML.includes('id="public-listing"'))return {insertAdjacentHTML:(_position,value)=>inserted.push(value)};return null;},querySelector:selector=>selector==='.modal'?modal:null,querySelectorAll:()=>buttons},
   workspaceCacheCurrent:()=>true,model:{getState:async()=>({active:{kind:'search',id:'active-search'}}),decide:async(item,liked,options)=>{calls.decisions.push({item,liked,options});return {}; }},
   onboardingSessionKey:()=>ctx.session,sameActive:(a,b)=>a?.id===b?.id&&a?.kind===b?.kind,fetchPublicListing:async()=>detail,getListingContext:async()=>context,getListingProfiles:async(...args)=>{calls.profiles.push(args);return {kind:'search',items:[{profile:context.active,score:100,isExact:true,compatible:true,isActive:true},{profile:{...context.active,id:'second-search',title:'Másik keresésem'},score:73,isExact:false,compatible:true,isActive:false}],total:2,offset:0,limit:50,hasMore:false};},getListingMap:async()=>({kind:'property',available:true,locationIds:['city:Debrecen'],externalUrl:null}),
@@ -224,19 +224,20 @@ test('own listings, forbidden agent pairs and signed-out viewers never open a pr
 const connectedReceipt=()=>({connected:true,matchId:'existing-match',contact:{id:'partner',name:'Kapcsolat Anna',email:'anna@example.test',phone:'+36 30 555 0191',accountType:'private'},property:{id:'target-property',title:detail.title,publicListingKey:key},searchRequest:{id:'owned-search',title:'A kapcsolódó keresésem',publicListingKey:'search-'+'b'.repeat(64)}});
 const settleConnection=()=>new Promise(resolve=>setImmediate(resolve));
 
-test('an optional slow connection never delays details and patches only author and decision dock when ready',async()=>{
- const pending=deferred(),author={outerHTML:''},dock={outerHTML:''},stateOptions=[],h=harness();
- const original=h.ctx.document.getElementById;h.ctx.document.getElementById=id=>id==='public-listing-author'?author:original(id);
- const query=h.ctx.document.querySelector;h.ctx.document.querySelector=selector=>selector==='.public-listing-decision-dock'?dock:query(selector);
+test('a late authorized connection keeps a cross-profile exclusion blocked and names its existing contact profile',async()=>{
+ const blocked={...context,canDecide:false,unavailableReason:'already_connected'},pending=deferred(),author={outerHTML:''},dock={outerHTML:''},notice={innerHTML:''},stateOptions=[],h=harness({getListingContext:async()=>blocked});
+ const original=h.ctx.document.getElementById;h.ctx.document.getElementById=id=>id==='public-listing-author'?author:id==='public-listing-connection-context'?notice:original(id);
+ const query=h.ctx.document.querySelector;h.ctx.document.querySelector=selector=>selector==='.public-listing-decision-dock'?(dock.outerHTML?dock:null):selector==='.public-listing-page>.landing-footer'?{insertAdjacentHTML(position,markup){assert.equal(position,'beforebegin');dock.outerHTML=markup;}}:query(selector);
  h.ctx.model.getListingConnection=async()=>pending.promise;h.ctx.model.getState=async options=>{stateOptions.push(options);return {user:{id:'viewer'},active:{kind:'search',id:'active-search'}};};
  assert.equal(await h.api.publicListingPage(),true);const painted=h.app.innerHTML;
- assert.match(painted,/data-action="public-listing-decision"/);assert.match(painted,/public-listing-contact-info/);assert.doesNotMatch(painted,/anna@example.test/);
+ assert.doesNotMatch(painted,/data-action="public-listing-decision"/);assert.match(painted,/public-listing-contact-info/);assert.doesNotMatch(painted,/anna@example.test/);
  assert.equal(stateOptions[0].includeLedger,false);assert.equal(stateOptions[0].includeDecisions,false);
  pending.resolve(connectedReceipt());await settleConnection();
  assert.equal(h.app.innerHTML,painted,'Optional contact enhancement never remounts the listing or active-profile controls');
  assert.match(author.outerHTML,/public-listing-contact-info/);assert.doesNotMatch(author.outerHTML,/anna@example.test|555 0191|Kapcsolat Anna/);
- assert.match(dock.outerHTML,/public-listing-mutual-dock/);assert.doesNotMatch(dock.outerHTML,/public-listing-decision"/);
- assert.equal(h.api.view.connection.matchId,'existing-match');
+ assert.match(dock.outerHTML,/public-listing-mutual-dock/);assert.doesNotMatch(dock.outerHTML,/data-action="public-listing-decision"/);assert.match(dock.outerHTML,/data-action="public-listing-open-chat" data-id="existing-match"/);assert.match(notice.innerHTML,/public-listing-other-connection/);assert.match(notice.innerHTML,/A kapcsolódó keresésem/);assert.match(notice.innerHTML,/data-action="public-listing-contact-info"/);
+ assert.equal(h.api.view.connection.matchId,'existing-match');assert.equal(h.api.view.context.matchId,undefined);assert.equal(h.api.view.context.active.id,'active-search');assert.equal(h.api.view.context.canDecide,false);assert.equal(h.calls.activations.length,0);assert.equal(h.calls.decisions.length,0);
+ await h.api.decidePublicListing(true);assert.equal(h.calls.decisions.length,0,'A forged stale decision control cannot resubmit a blocked relationship');
 });
 test('contact action reuses an in-flight authorized lookup and fences navigation before opening',async()=>{
  for(const navigate of ['none','route','modal']){
@@ -313,10 +314,12 @@ test('contact chat navigation loads exactly the authorized conversation with its
 });
 
 test('cross-profile contact chat entry selects only the exact existing owned profile before loading its inbox',async()=>{
- const h=harness(),{reads}=prepareContactChat(h,{active:{kind:'property',id:'own-property'}}),order=[];
+ for(const active of [{kind:'property',id:'own-property'},{kind:'search',id:'other-owned-search'}]){
+ const h=harness(),{reads}=prepareContactChat(h,{active}),order=[];
  h.ctx.model.activate=async(kind,id)=>{order.push('activate');h.calls.activations.push({kind,id});};h.ctx.model.markRead=async id=>{order.push('read');reads.push(id);};
  await h.api.openPublicListingChat('existing-match');
  assert.equal(h.ctx.document.getElementById('active-profile-progress').hidden,false);assert.deepEqual(h.calls.activations,[{kind:'search',id:'owned-search'}]);assert.deepEqual(order,['activate']);assert.equal(h.calls.retiredConversations,1);assert.equal(h.ctx.state.active.kind,'search');assert.equal(h.ctx.state.active.id,'owned-search');assert.deepEqual(reads,[],'The rendered chat owns its later message acknowledgement');assert.equal(h.ctx.chatId,'existing-match');assert.equal(h.ctx.location.hash,'#messages/chat/existing-match');assert.equal(h.calls.render.at(-1).resolveMatchId,'existing-match');assert.equal(h.calls.decisions.length,0,'Selecting a previous conversation cannot send a new interest');
+ }
 });
 
 test('an archived or missing conversation profile never reactivates a listing or opens another active inbox',async()=>{

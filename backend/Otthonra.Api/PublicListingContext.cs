@@ -12,7 +12,8 @@ public sealed record ListingActiveSummary(string Kind, Guid Id, string Title, st
 public sealed record ListingInteractionContext(bool Available, ListingActiveSummary? Active = null, FeedItem? Item = null,
     string? MyDecision = null, Guid? MatchId = null, bool Compatible = false, bool IsExact = false,
     int CompatibilityScore = 0, int LikeCost = 0, int Credits = 0, bool CanDecide = false,
-    bool RequiresApproximateConsent = false, bool HasUnseenExact = false, string? UnavailableReason = null);
+    bool RequiresApproximateConsent = false, bool HasUnseenExact = false, string? UnavailableReason = null,
+    ListingConnection? ExistingConnection = null);
 public sealed record PublicListingMap(string Kind, bool Available, string[] LocationIds, string? ExternalUrl = null);
 
 /// <summary>Shared public pages use ordinary active-profile authorization and decision endpoints.</summary>
@@ -61,10 +62,15 @@ public static class PublicListingContext
             var buyer = activeSearch is not null;
             var evaluation = await MatchingPairEvaluation.EvaluateAsync(db, property, search, sellerPerspective: !buyer, cancellationToken: cancellationToken);
             var prior = await db.Decisions.AsNoTracking().SingleOrDefaultAsync(row => row.PropertyId == property.Id && row.SearchRequestId == search.Id && row.ActorKind == active.Kind && row.ActorUserId == user.Id, cancellationToken);
-            var matchId = await db.Matches.AsNoTracking().Where(row => row.PropertyId == property.Id && row.SearchRequestId == search.Id).Select(row => (Guid?)row.Id).SingleOrDefaultAsync(cancellationToken);
+            var connectionRow = await PublicListingConnections.ForPair(db.Matches.AsNoTracking(),
+                db.Properties.AsNoTracking(), db.SearchRequests.AsNoTracking(), db.Users.AsNoTracking(),
+                user.Id, property.Id, search.Id, property.OwnerId, search.OwnerId).FirstOrDefaultAsync(cancellationToken);
+            Guid? matchId = connectionRow is not null && connectionRow.PropertyId == property.Id && connectionRow.SearchRequestId == search.Id
+                ? connectionRow.MatchId : null;
+            var alreadyConnected = connectionRow is not null && matchId is null;
             var oppositeKind = buyer ? "property" : "search";
             var likedYou = await db.Decisions.AsNoTracking().AnyAsync(row => row.PropertyId == property.Id && row.SearchRequestId == search.Id && row.ActorKind == oppositeKind && row.ActorUserId == targetOwner.Id && row.Liked, cancellationToken);
-            var awaitingDecision = prior is null && matchId is null && evaluation.Eligible;
+            var awaitingDecision = prior is null && connectionRow is null && evaluation.Eligible;
             var seller = buyer ? targetOwner : user; var seeker = buyer ? user : targetOwner;
             // Even the owned property is deliberately stripped of coordinates on
             // this compact page context. Its full editor DTO stays owner-only.
@@ -73,11 +79,11 @@ public static class PublicListingContext
                 evaluation.Score, evaluation.Reasons, likedYou, evaluation.IsExact,
                 MatchingRanking.ValueForMoney(property), MatchingRanking.Prepare(search, sellerPerspective: !buyer).Specificity, evaluation.MatchDetails);
             var myDecision = prior is null ? null : prior.Liked ? "liked" : "passed";
-            var reason = prior is not null ? "already_" + myDecision : matchId.HasValue ? "already_matched"
+            var reason = alreadyConnected ? "already_connected" : prior is not null ? "already_" + myDecision : matchId.HasValue ? "already_matched"
                 : !evaluation.Eligible ? "incompatible" : null;
             var result = new ListingInteractionContext(true, active, item, myDecision, matchId, evaluation.Eligible,
                 evaluation.IsExact, evaluation.Score, cost, user.Credits, awaitingDecision,
-                false, false, reason);
+                false, false, reason, alreadyConnected ? PublicListingConnections.From(connectionRow) : null);
             await snapshot.CommitAsync(cancellationToken);
             return Results.Ok(result);
         }).RequireAuthorization();

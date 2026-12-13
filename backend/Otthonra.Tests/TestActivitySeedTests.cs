@@ -10,6 +10,13 @@ public class TestActivitySeedTests
     private static readonly Lazy<TestDataPlan> Built = new(() => TestDataSeed.BuildPlan(TestDataSeed.LoadCatalog()));
     private static TestDataPlan Plan => Built.Value;
     private static readonly DateTime Now = new(2026, 11, 26, 12, 0, 0, DateTimeKind.Utc);
+    private static bool AlreadyConnected(Decision decision)
+    {
+        var property = Plan.Properties.Single(item => item.Id == decision.PropertyId);
+        var search = Plan.Searches.Single(item => item.Id == decision.SearchRequestId);
+        return PublicListingConnections.PairMatches(Plan.Matches.AsQueryable(), Plan.Properties.AsQueryable(), Plan.Searches.AsQueryable(),
+            property.Id, search.Id, property.OwnerId, search.OwnerId).Any();
+    }
 
     [Fact]
     public void ActivityChargesFollowActorRolesAndBalancesEqualTheLedger()
@@ -135,7 +142,7 @@ public class TestActivitySeedTests
             && (user.ActiveKind == "property" ? item.PropertyId : item.SearchRequestId) == user.ActiveEntityId
             && !Plan.Decisions.Any(own => own.ActorUserId == user.Id && own.ActorKind == user.ActiveKind
                 && own.PropertyId == item.PropertyId && own.SearchRequestId == item.SearchRequestId)
-            && !Plan.Matches.Any(match => match.PropertyId == item.PropertyId && match.SearchRequestId == item.SearchRequestId)).ToArray();
+            && !AlreadyConnected(item)).ToArray();
         Assert.Equal(count, pending.Length);
         Assert.Equal(count, pending.Select(item => (item.PropertyId, item.SearchRequestId)).Distinct().Count());
         Assert.Equal(count, pending.Select(item => item.CreatedAt).Distinct().Count());
@@ -145,11 +152,11 @@ public class TestActivitySeedTests
     public void SeveralOwnedProfilesHaveSeparatePendingInboxesWithoutChangingTheInitialSelection()
     {
         var expected = new[] {
-            ("activitybuyer", "search", "activitybuyer-search-2", 3),
-            ("activitybuyer", "search", "activitybuyer-seller-search-1", 3),
-            ("activityseller", "property", "activityseller-property-2", 3),
+            ("activitybuyer", "search", "activitybuyer-search-2", 2),
+            ("activitybuyer", "search", "activitybuyer-seller-search-1", 2),
+            ("activityseller", "property", "activityseller-property-2", 2),
             ("activityseller", "property", "activityseller-buyer-property-10", 3),
-            ("activityagent", "search", "activityagent-search-2", 6)
+            ("activityagent", "search", "activityagent-search-2", 5)
         };
         foreach (var (ownerKey, kind, fixtureKey, count) in expected)
         {
@@ -162,9 +169,24 @@ public class TestActivitySeedTests
                 && (kind == "property" ? item.PropertyId : item.SearchRequestId) == id
                 && !Plan.Decisions.Any(own => own.ActorUserId == owner.Id && own.ActorKind == kind
                     && own.PropertyId == item.PropertyId && own.SearchRequestId == item.SearchRequestId)
-                && !Plan.Matches.Any(match => match.PropertyId == item.PropertyId && match.SearchRequestId == item.SearchRequestId)).ToArray();
+                && !AlreadyConnected(item)).ToArray();
             Assert.Equal(count, pending.Length);
             Assert.Equal(count, pending.Select(item => (item.PropertyId, item.SearchRequestId)).Distinct().Count());
+        }
+    }
+
+    [Fact]
+    public void HistoricalOneSidedInterestsStayInTheLedgerButCannotCreateDuplicateConnections()
+    {
+        var blocked = Plan.Decisions.Where(item => AlreadyConnected(item)
+            && !Plan.Matches.Any(match => match.PropertyId == item.PropertyId && match.SearchRequestId == item.SearchRequestId)).ToArray();
+        Assert.Equal(4, blocked.Length);
+        Assert.Equal(225, Plan.Decisions.Length);
+        foreach (var item in blocked)
+        {
+            Assert.True(item.Liked);
+            Assert.Contains(Plan.Notifications, notification => notification.EventKey == "incoming_like:" + item.Id.ToString("D"));
+            if (item.Charged > 0) Assert.Contains(Plan.Credits, credit => credit.DecisionId == item.Id && credit.Amount == -item.Charged);
         }
     }
 

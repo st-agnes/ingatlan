@@ -11,10 +11,55 @@ public sealed record ListingConnectionRow(Guid MatchId, DateTime CreatedAt,
     Guid PropertyId, string PropertyTitle, string? PropertyKey,
     Guid SearchRequestId, string SearchTitle, string? SearchKey,
     Guid ContactId, string ContactName, string Email, string Phone, string AccountType, DateTime? SeenAt);
+public sealed class ListingConnectionPair
+{
+    public required Match Match { get; init; }
+    public required Property Property { get; init; }
+    public required SearchRequest Search { get; init; }
+}
 
 /// <summary>Existing contact access belongs to the viewed matched pair, independently of the active profile.</summary>
 public static class PublicListingConnections
 {
+    // Ownership is immutable and remains significant after an owned profile is
+    // archived. Archiving must not make an established connection repeatable.
+    public static IQueryable<ListingConnectionPair> Pairs(IQueryable<Match> matches,
+        IQueryable<Property> properties, IQueryable<SearchRequest> searches) =>
+        from match in matches
+        join property in properties on match.PropertyId equals property.Id
+        join search in searches on match.SearchRequestId equals search.Id
+        select new ListingConnectionPair { Match = match, Property = property, Search = search };
+
+    public static IQueryable<ListingConnectionPair> PairMatches(IQueryable<Match> matches,
+        IQueryable<Property> properties, IQueryable<SearchRequest> searches,
+        Guid propertyId, Guid searchRequestId, Guid sellerId, Guid buyerId) =>
+        Pairs(matches, properties, searches).Where(row =>
+            row.Property.OwnerId == sellerId && row.Search.OwnerId == buyerId
+            && (row.Match.PropertyId == propertyId || row.Match.SearchRequestId == searchRequestId));
+
+    public static Task<bool> HasConnectionAsync(AppDb db, Property property, SearchRequest search,
+        CancellationToken cancellationToken = default) =>
+        PairMatches(db.Matches.AsNoTracking(), db.Properties.AsNoTracking(), db.SearchRequests.AsNoTracking(),
+            property.Id, search.Id, property.OwnerId, search.OwnerId).AnyAsync(cancellationToken);
+
+    // The pair is an authenticated, live candidate. This projection may return
+    // an older counterpart owned by the same participant: that is the existing
+    // connection which blocks a duplicate, not a match for the new pair.
+    public static IQueryable<ListingConnectionRow> ForPair(IQueryable<Match> matches, IQueryable<Property> properties,
+        IQueryable<SearchRequest> searches, IQueryable<User> users, Guid viewerId,
+        Guid propertyId, Guid searchRequestId, Guid sellerId, Guid buyerId) =>
+        from row in PairMatches(matches, properties, searches, propertyId, searchRequestId, sellerId, buyerId)
+        join contact in users on (row.Property.OwnerId == viewerId ? row.Search.OwnerId : row.Property.OwnerId) equals contact.Id
+        where sellerId != buyerId && (viewerId == sellerId || viewerId == buyerId) && contact.Id != viewerId
+        orderby (row.Match.PropertyId == propertyId && row.Match.SearchRequestId == searchRequestId) descending,
+            row.Match.CreatedAt descending, row.Match.Id descending
+        select new ListingConnectionRow(row.Match.Id, row.Match.CreatedAt,
+            row.Property.Id, row.Property.Title, row.Property.PublicListingKey,
+            row.Search.Id, row.Search.Title, row.Search.PublicListingKey,
+            contact.Id, contact.LastName == "" ? contact.FirstName : contact.LastName + " " + contact.FirstName,
+            contact.Email, contact.Phone, contact.AccountType,
+            row.Property.OwnerId == viewerId ? row.Match.SellerSeenAt : row.Match.BuyerSeenAt);
+
     public static IEndpointRouteBuilder MapListingConnectionEndpoints(this IEndpointRouteBuilder endpoints)
     {
         endpoints.MapGet("/api/listings/{kind}/{key}/connection", async Task<IResult>

@@ -22,8 +22,8 @@ else{assert.equal(health.deployment,'test');assert.equal(health.testDataVersion,
 const agent=DEMO_USERS.find(user=>user.accountType==='agent'),scenario=FEEDBACK_TEST_SCENARIO,scenarioKeys=new Set([scenario.seller,scenario.buyer]);
 const quarterAccountKeys=new Set(['reka','bence','julia','marton']);
 const activityExpected={activitybuyer:{credits:468,decisions:40,matches:2,ledger:17,notifications:75,unread:74,incoming:62},activityseller:{credits:444,decisions:28,matches:1,ledger:29,notifications:72,unread:71,incoming:61},activityagent:{credits:490,decisions:7,matches:1,ledger:8,notifications:71,unread:70,incoming:61}};
-const secondaryInboxes={activitybuyer:[['search','activitybuyer-search-2',3],['search','activitybuyer-seller-search-1',3]],
- activityseller:[['property','activityseller-property-2',3],['property','activityseller-buyer-property-10',3]],activityagent:[['search','activityagent-search-2',6]]};
+const secondaryInboxes={activitybuyer:[['search','activitybuyer-search-2',2],['search','activitybuyer-seller-search-1',2]],
+ activityseller:[['property','activityseller-property-2',2],['property','activityseller-buyer-property-10',3]],activityagent:[['search','activityagent-search-2',5]]};
 const accounts=[...DEMO_USERS.slice(0,3),agent,...DEMO_USERS.filter(user=>scenarioKeys.has(user.key)||quarterAccountKeys.has(user.key)||Object.hasOwn(activityExpected,user.key))];
 const catalog=key=>DEMO_FIXTURES.find(fixture=>fixture.key===key);
 // Derive ordinary participant charges from the declarative graph, rather than
@@ -235,6 +235,21 @@ async function seededActivity(f,rows){
    assert.equal(scoped.total,count);assert.equal(scoped.items.length,count);assert.equal(scoped.hasMore,false);
    assert.deepEqual(scoped.active,{kind,id:profile.id});
    for(const item of scoped.items){assert.equal(kind==='property'?item.propertyId:item.searchRequestId,profile.id);assert.equal(item.myDecision,null);assert.equal(item.matchId,null);assert.equal(item.compatible,true);assert.ok(item.compatibilityScore>=20&&item.compatibilityScore<=100);assert.equal(item.isExact,item.compatibilityScore===100);}
+  }
+  if(key==='activitybuyer'){
+   // Dóra's third search has a historical incoming offer from Áron's second
+   // property, already matched to her second search. Preserve the history,
+   // but neither the inbox nor notification may open another decision.
+   const otherRow=rows.find(item=>item.key==='activityseller');
+   const home=entity(otherRow,catalog('activityseller-property-2'));
+   const third=entity(row,catalog('activitybuyer-seller-search-1'));
+   const existing=row.matches.find(item=>item.property.id===home.id);assert.ok(existing);
+   const context=await api('/listings/property/'+home.publicListingKey+'/context',{token});
+   assert.equal(context.active.id,third.id);assert.equal(context.matchId,null);assert.equal(context.canDecide,false);
+   assert.equal(context.unavailableReason,'already_connected');assert.equal(context.existingConnection.matchId,existing.id);
+   assert.equal(context.existingConnection.searchRequest.id,existing.searchRequest.id);
+   const historicNotice=notices.items.find(item=>item.kind==='incoming_like'&&item.target?.entityId===third.id&&item.target?.propertyId===home.id);assert.ok(historicNotice);
+   const unavailable=await api('/notifications/'+historicNotice.id+'/context',{token});assert.equal(unavailable.available,false);assert.equal(unavailable.item,null);
   }
   await api('/me/active',{token,method:'PUT',body:row.entities.active});
   assert.equal((await api('/me',{token})).pendingIncomingLikeCount,expected.incoming,'Restoring the initial profile restores its independent badge');
