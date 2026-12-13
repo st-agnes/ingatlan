@@ -483,11 +483,17 @@ export class ApiModel {
     requireCurrentRead(signal);
     return listingConnectionFromApi(kind,key,value);
   }
-  async getListingProfiles(kind,key,{offset=0,limit=50,q='',signal}={}) {
+  async getListingEntry(kind,key,{signal}={}) {
+    if(!originFromListing(kind,key))throw new Error('A hirdetés nem érhető el.');
+    const value=await this.call(`/listings/${kind}/${key}/entry`,'GET',undefined,{signal});
+    requireCurrentRead(signal);return listingEntryFromApi(kind,key,value);
+  }
+  async getListingProfiles(kind,key,{offset=0,limit=50,q='',rank=false,signal}={}) {
     if(!originFromListing(kind,key))throw new Error('A hirdetés nem érhető el.');
     const page=normalizeListingProfilePagination({offset,limit}),query=new URLSearchParams({offset:String(page.offset),limit:String(page.limit)}),search=String(q??'').trim();
     if(search.length>120)throw new Error('A keresés legfeljebb 120 karakter lehet.');
     if(search)query.set('q',search);
+    if(rank===true)query.set('rank','true');
     const value=await this.call(`/listings/${kind}/${key}/profiles?${query}`,'GET',undefined,{signal});
     requireCurrentRead(signal);
     return listingProfilesFromApi(kind,value,page);
@@ -739,7 +745,8 @@ export function listingContextFromApi(kind,value={},key=null) {
     locations:(Array.isArray(raw.locations)?raw.locations:[]).map(location=>typeof location==='string'?location:inputText(location?.label)).filter(Boolean),
     locationIds:(Array.isArray(raw.locationIds)?raw.locationIds:[]).filter(id=>typeof id==='string'&&getLocation(id)),
     price:millions(nullableNumber(raw.price)),minPrice:millions(nullableNumber(raw.minPrice)),maxPrice:millions(nullableNumber(raw.maxPrice)),
-    minArea:nullableNumber(raw.minArea),maxArea:nullableNumber(raw.maxArea),minRooms:nullableNumber(raw.minRooms),maxRooms:nullableNumber(raw.maxRooms)
+    minArea:nullableNumber(raw.minArea),maxArea:nullableNumber(raw.maxArea),minRooms:nullableNumber(raw.minRooms),maxRooms:nullableNumber(raw.maxRooms),
+    ...(raw.kind==='property'?{area:nullableNumber(raw.area),rooms:nullableNumber(raw.rooms),image:typeof raw.image==='string'&&(/^https:\/\//i.test(raw.image)||/^\/assets\/[a-z0-9._/-]+$/i.test(raw.image)&&!raw.image.split('/').includes('..'))?raw.image:null}:{})
   }:null;
   const item=active&&active.kind!==kind&&value.item?candidateFromApi(value.item,active.kind):null;
   const hasPair=!!(item?.pair.propertyId&&item?.pair.searchId),myDecision=['liked','passed'].includes(value.myDecision)?value.myDecision:null;
@@ -788,7 +795,8 @@ export function listingProfilesFromApi(kind,value={},page={offset:0,limit:50}) {
     if(!raw||raw.kind!==expected||typeof raw.id!=='string'||!raw.id)continue;
     const profile=listingContextFromApi(kind,{active:raw}).active;if(!profile)continue;
     const score=nullableNumber(row.score);
-    items.push({profile,score:row.compatible===true&&score!=null?Math.max(0,Math.min(100,Math.round(score))):0,isExact:row.compatible===true&&row.isExact===true,compatible:row.compatible===true,isActive:row.isActive===true});
+    items.push({profile,score:row.compatible===true&&score!=null?Math.max(0,Math.min(100,Math.round(score))):0,isExact:row.compatible===true&&row.isExact===true,compatible:row.compatible===true,isActive:row.isActive===true,
+      ...(Object.hasOwn(row,'alreadyConnected')?{alreadyConnected:row.alreadyConnected===true}:{}),...(Array.isArray(row.matchDetails)?{matchDetails:matchDetailsFromApi(row.matchDetails)}:{})});
   }
   const offset=Number.isSafeInteger(value.offset)&&value.offset>=0?value.offset:page.offset,limit=Number.isSafeInteger(value.limit)&&value.limit>0&&value.limit<=50?value.limit:page.limit;
   const total=Number.isSafeInteger(value.total)&&value.total>=0?value.total:offset+items.length;
@@ -800,6 +808,18 @@ export async function getListingProfiles(kind,key,options={}) {
   const model=getModel();
   if(typeof model?.getListingProfiles!=='function')throw new Error('A profilválasztó most nem érhető el.');
   return model.getListingProfiles(kind,key,options);
+}
+export function listingEntryFromApi(kind,key,value={}) {
+  const active=listingProfilesFromApi(kind,{items:value.active?[value.active]:[]}).items[0]||null;
+  const alternatives=listingProfilesFromApi(kind,{items:Array.isArray(value.alternatives)?value.alternatives.slice(0,2):[]}).items.filter(row=>row.profile.id!==active?.profile.id&&(!active||!row.alreadyConnected&&row.score>active.score));
+  const connection=listingConnectionFromApi(kind,key,value.connection);
+  return {kind:kind==='property'?'search':'property',active,alternatives,total:Number.isSafeInteger(value.total)&&value.total>=0?value.total:0,connection:connection.connected?connection:null,
+    unavailableReason:['own_listing','agent_pair_forbidden'].includes(value.unavailableReason)?value.unavailableReason:null};
+}
+export async function getListingEntry(kind,key,options={}) {
+  if(!originFromListing(kind,key))throw new Error('A hirdetés nem érhető el.');
+  const model=getModel();if(typeof model?.getListingEntry!=='function')throw new Error('A profilválasztó most nem érhető el.');
+  return model.getListingEntry(kind,key,options);
 }
 function listingMapFromApi(kind,value) {
   const locationIds=[...new Set((Array.isArray(value?.locationIds)?value.locationIds:[]).filter(id=>typeof id==='string'&&getLocation(id)&&!isStreetId(id)))];

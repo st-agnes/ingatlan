@@ -604,6 +604,15 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
       requiresApproximateConsent:!exact.length&&approximate.length>0&&!includeApproximate,
       stage:exact.length?'exact':includeApproximate&&approximate.length?'approximate':'empty'};
   };
+  const listingProfileOption=(entity,kind,candidate,connections)=>{
+    const property=kind==='property'?entity:candidate,search=kind==='search'?entity:candidate;
+    const evaluation=evaluateDemoMatch(property,prepareSearch(search,{perspective:kind==='property'?'seller':'buyer'}));
+    const view=visibleEntity(entity,state.users,undefined,state.userId),profile={kind,id:view.id,title:view.title,type:view.type,publicListingKey:view.publicListingKey,
+      locations:(kind==='search'?view.locations:[view.location]).filter(Boolean).map(place=>place.label),locationIds:kind==='search'?view.locationIds:[view.locationId],
+      ...(kind==='search'?{minPrice:view.minPrice,maxPrice:view.maxPrice,minArea:view.minArea,maxArea:view.maxArea,minRooms:view.minRooms,maxRooms:view.maxRooms}:{price:view.price,area:view.area,rooms:view.rooms,image:view.images?.[0]||null})};
+    return {profile,score:evaluation.eligible?evaluation.score:0,isExact:evaluation.eligible&&evaluation.isExact,compatible:evaluation.eligible,isActive:state.active?.kind===kind&&state.active.id===entity.id,
+      alreadyConnected:!!connectedPair(connections,property,search),matchDetails:evaluation.matchDetails};
+  };
   return {
     prepareRecommendations(options={}) {
       if(options.signal?.aborted)return false;
@@ -715,13 +724,27 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
       const owned=(opposite==='property'?state.properties:state.searches).filter(entity=>entity.ownerId===state.userId&&!entity.archived)
         .sort((a,b)=>Number(state.active?.kind===opposite&&b.id===state.active.id)-Number(state.active?.kind===opposite&&a.id===state.active.id)||String(a.title).localeCompare(String(b.title),'hu')||String(a.id).localeCompare(String(b.id)));
       const filtered=normalizedQuery?owned.filter(entity=>String(entity.title||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('hu').includes(normalizedQuery)):owned;
-      const items=filtered.slice(page.offset,page.offset+page.limit).map(entity=>{
+      const ranked=options.rank===true,connections=ranked?connectionIndex(state):null;
+      const rankedRows=ranked?filtered.map(entity=>listingProfileOption(entity,opposite,candidate,connections)).sort((a,b)=>b.score-a.score||String(a.profile.title).localeCompare(String(b.profile.title),'hu')||String(a.profile.id).localeCompare(String(b.profile.id))):null;
+      const items=ranked?rankedRows.slice(page.offset,page.offset+page.limit):filtered.slice(page.offset,page.offset+page.limit).map(entity=>{
         const property=kind==='property'?candidate:entity,search=kind==='search'?candidate:entity,evaluation=evaluateDemoMatch(property,prepareSearch(search,{perspective:opposite==='property'?'seller':'buyer'}));
         const view=visibleEntity(entity,state.users,undefined,state.userId),profile={kind:opposite,id:view.id,title:view.title,type:view.type,locations:(opposite==='search'?view.locations:[view.location]).filter(Boolean).map(place=>place.label),locationIds:opposite==='search'?view.locationIds:[view.locationId],
           ...(opposite==='search'?{minPrice:view.minPrice,maxPrice:view.maxPrice,minArea:view.minArea,maxArea:view.maxArea,minRooms:view.minRooms,maxRooms:view.maxRooms}:{price:view.price})};
         return {profile,score:evaluation.eligible?evaluation.score:0,isExact:evaluation.eligible&&evaluation.isExact,compatible:evaluation.eligible,isActive:state.active?.kind===opposite&&state.active.id===entity.id};
       });
       return {...empty,items,total:filtered.length,unfilteredTotal:owned.length,hasMore:page.offset+items.length<filtered.length};
+    },
+    getListingEntry(kind,key) {
+      const opposite=kind==='property'?'search':'property',candidate=(kind==='property'?state.properties:state.searches).find(entity=>!entity.archived&&demoSourceKey(kind,entity.id)===key);
+      if(!candidate)throw new Error('A hirdetés már nem érhető el.');
+      const empty={kind:opposite,active:null,alternatives:[],total:0,connection:null,unavailableReason:null};
+      if(candidate.ownerId===state.userId)return {...empty,unavailableReason:'own_listing'};
+      const owned=(opposite==='property'?state.properties:state.searches).filter(entity=>entity.ownerId===state.userId&&!entity.archived),connection=this.getListingConnection(kind,key);
+      if(connection.connected)return {...empty,total:owned.length,connection};
+      if(!ownersCanInteract(state,kind==='property'?candidate:{ownerId:state.userId},kind==='search'?candidate:{ownerId:state.userId}))return {...empty,unavailableReason:'agent_pair_forbidden'};
+      const connections=connectionIndex(state),rows=owned.map(entity=>listingProfileOption(entity,opposite,candidate,connections)).sort((a,b)=>b.score-a.score||String(a.profile.title).localeCompare(String(b.profile.title),'hu')||String(a.profile.id).localeCompare(String(b.profile.id)));
+      const active=rows.find(row=>row.isActive)||null,alternatives=rows.filter(row=>!row.isActive&&(!active||!row.alreadyConnected&&row.score>active.score)).slice(0,2);
+      return {...empty,active,alternatives,total:rows.length};
     },
     incomingLikes(options={}) {
       const {offset,limit}=normalizeIncomingPagination(options);

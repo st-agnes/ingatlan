@@ -4,7 +4,7 @@ import {matchComparisonMarkup} from './matching-presentation.js';
 import {FEEDBACK_OPTIONS,FEEDBACK_PACKAGE_SIZES} from './feedback.js';
 import {ACCOUNT_TYPE_OPTIONS, REPORT_REASON_OPTIONS, getReportReasons, normalizeAccountType, likeCost} from './accounts.js';
 import { searchLocations, getLocation, resolveLegacyLocations, MAX_SEARCH_LOCATIONS, toggleMapLocation } from './locations.js';
-import { getModel, connectApi, disconnectApi, hostedMode, deploymentEnvironment, fetchLanding, fetchPublicListing, getListingContext, getListingProfiles, getListingMap, detectLandingRegion, findPublicLocations, findPublicStreets, API_CONFIG_KEY } from './api.js';
+import { getModel, connectApi, disconnectApi, hostedMode, deploymentEnvironment, fetchLanding, fetchPublicListing, getListingContext, getListingProfiles, getListingEntry, getListingMap, detectLandingRegion, findPublicLocations, findPublicStreets, API_CONFIG_KEY } from './api.js';
 import { DRAFT_STORAGE_KEY, createDraft, updateDraft, loadDraft, saveDraft, clearDraft, prepareDraftForAuth, releaseDraftAuthEmail, bindDraft, prepareDraftSave, prefillFromTeaser, suggestEntityTitle, originFromListing, originFromSearchCopy, prefillFromSearchClone, originFromLocations, originBlank, sameDraftOrigin, isEmptySearchDraft } from './onboarding.js';
 import { CONDITION_OPTIONS, BUILDING_OPTIONS, CONSTRUCTION_AGE_OPTIONS, VIEW_OPTIONS, CEILING_HEIGHT_OPTIONS, FLOOR_OPTIONS, HEATING_OPTIONS, PARKING_OPTIONS, normalizeCondition, normalizeBuilding, normalizePropertyRooms, roomLabel } from './attributes.js';
 import { attributeCardIllustration, buildingHelp } from './attribute-card-art.js';
@@ -14,6 +14,7 @@ import {interestIconMarkup,decisionDockMarkup,mutualContactMarkup,connectionQuic
 import {normalizeUserNames} from './user-names.js';
 import {normalizeHungarianPhone} from './phone-number.js';
 import {regions as canonicalRegions} from './regions-data.js';
+import {listingEntryMarkup,listingEntryComparisonMarkup,createListingEntryIntent,loadListingEntryIntent,saveListingEntryIntent,clearListingEntryIntent,pauseEntryDraftAuth,entryDraftAuthPaused} from './listing-entry.js';
 
 const routeLocation=createPublicRouteLocation(location,history,()=>window.dispatchEvent?.(new Event('hashchange')));
 
@@ -303,7 +304,7 @@ function showActiveProfileProgress(scope,active,{pending=false,previous,profile}
  let root=document.getElementById('active-profile-progress');
  if(!root){root=document.createElement('div');root.id='active-profile-progress';root.className='active-profile-progress';root.hidden=true;root.setAttribute('role','dialog');root.setAttribute('aria-modal','true');root.setAttribute('aria-labelledby','active-profile-progress-title');root.setAttribute('aria-describedby','active-profile-progress-status');root.setAttribute('tabindex','-1');document.body.appendChild(root);}
  root.classList.remove('is-complete');root.setAttribute('aria-busy',String(pending));
- root.innerHTML=`<div class="active-profile-progress-dialog"><h2 id="active-profile-progress-title">Most profilt váltunk</h2><div class="active-profile-switch-cards">${activeProfileSwitchCardMarkup(previous,'old')}<span class="active-profile-switch-arrow" aria-hidden="true">${icon('arrow')}</span>${activeProfileSwitchCardMarkup(profile,'new')}</div><p id="active-profile-progress-status" role="status" aria-live="polite" aria-atomic="true">Most átváltjuk az aktív profilt…</p></div>`;
+ root.innerHTML=`<div class="active-profile-progress-dialog"><h2 id="active-profile-progress-title">Átváltjuk az aktív profilodat</h2><div class="active-profile-switch-cards">${activeProfileSwitchCardMarkup(previous,'old')}<span class="active-profile-switch-arrow" aria-hidden="true">${icon('arrow')}</span>${activeProfileSwitchCardMarkup(profile,'new')}</div><p id="active-profile-progress-status" role="status" aria-live="polite" aria-atomic="true">Most átváltjuk az aktív profilt…</p></div>`;
  root.hidden=false;focusActiveProfileProgress();return progress;
 }
 function finishActiveProfileProgress(progress,success){
@@ -760,7 +761,115 @@ function toggleAccountTypeHelp(button){
  const wrapper=button.closest('.advertiser-info');if(!wrapper)return;
  if(wrapper.classList.contains('is-open'))closeAccountTypeHelp(wrapper);else showAccountTypeHelp(button);
 }
+let listingEntryGate=null,listingEntryAuthResume=null;
+function currentListingEntry(gate=listingEntryGate){
+ return !!gate&&listingEntryGate===gate&&gate.model===model&&gate.session===onboardingSessionKey()&&gate.route===routeLocation.hash&&document.querySelector('.modal')===gate.modal;
+}
+function paintListingEntry(gate=listingEntryGate){
+ if(!currentListingEntry(gate))return;
+ const input=gate.modal.querySelector('#listing-entry-query'),focused=input===document.activeElement,selection=focused?[input.selectionStart,input.selectionEnd]:null;
+ gate.modal.classList.toggle('is-all',gate.all);gate.modal.classList.toggle('is-comparison',!!gate.comparison);
+ gate.modal.innerHTML=`<button class="modal-close" data-action="close" aria-label="Bezárás">${icon('close')}</button>${gate.comparison?listingEntryComparisonMarkup(gate.comparison,gate.sourceKind):listingEntryMarkup({sourceKind:gate.sourceKind,signedIn:!!gate.model,summary:{...gate.summary,hasMore:gate.page?.hasMore},all:gate.all,items:gate.page?.items||[],query:gate.queryText,loading:gate.loading,error:gate.error,busy:gate.busy||!!gate.model&&!gate.summary})}`;
+ const next=gate.modal.querySelector('#listing-entry-query');next?.addEventListener('input',()=>{
+  if(!currentListingEntry(gate)||gate.busy)return;gate.queryText=next.value.slice(0,120);const query=gate.queryText.trim();if(query===gate.query)return;
+  gate.query=query;clearTimeout(gate.queryTimer);gate.controller?.abort();gate.requestVersion++;gate.loading=true;gate.error='';gate.page={items:[],offset:0,limit:50,hasMore:false};paintListingEntry(gate);
+  gate.queryTimer=setTimeout(()=>{if(currentListingEntry(gate)){gate.loading=false;void loadListingEntry(gate);}},180);
+ });
+ if(focused&&next){next.focus({preventScroll:true});if(selection?.every(value=>typeof value==='number'))next.setSelectionRange?.(...selection);}
+}
+function entrySource(sourceKind,key){
+ return currentPublicListing?.kind===sourceKind&&currentPublicListing.sourceKey===key?currentPublicListing:(sourceKind==='property'?landingData?.properties:landingData?.searches)?.find(item=>item.sourceKey===key||item.key===key)||null;
+}
+async function openListingEntry(targetKind,key,{source=null}={}){
+ const sourceKind=targetKind==='property'?'search':targetKind==='search'?'property':null;
+ if(!sourceKind||!originFromListing(sourceKind,key))return false;
+ const selected=source||entrySource(sourceKind,key);if(!selected){toast('Ez a hirdetés már nem érhető el. Frissítsd az oldalt.',true);return false;}
+ cleanupPublicEditor();openModal(listingEntryMarkup({sourceKind,signedIn:!!model,loading:!!model}),true);
+ const gate={sourceKind,key,targetKind,source:selected,model,session:onboardingSessionKey(),route:routeLocation.hash,modal:document.querySelector('.modal'),summary:null,page:null,all:false,comparison:null,query:'',queryText:'',queryTimer:null,requestVersion:0,controller:null,loading:false,error:'',busy:false};
+ listingEntryGate=gate;gate.modal.classList.add('listing-entry-dialog');gate.modal.setAttribute('aria-labelledby','listing-entry-title');
+ const cleanup=modalCleanup;modalCleanup=()=>{cleanup?.();gate.controller?.abort();clearTimeout(gate.queryTimer);if(listingEntryGate===gate)listingEntryGate=null;};
+ if(model)await loadListingEntry(gate);return currentListingEntry(gate);
+}
+async function loadListingEntry(gate=listingEntryGate,{more=false}={}){
+ if(!currentListingEntry(gate)||!gate.model||gate.loading||gate.busy)return;
+ gate.controller?.abort();const controller=new AbortController(),version=++gate.requestVersion,query=gate.query;gate.controller=controller;gate.loading=true;gate.error='';paintListingEntry(gate);
+ try{
+  if(!gate.all)gate.summary=await getListingEntry(gate.sourceKind,gate.key,{signal:controller.signal});
+  else{
+   const offset=more?gate.page.offset+gate.page.limit:0,next=await getListingProfiles(gate.sourceKind,gate.key,{rank:true,offset,limit:50,q:query,signal:controller.signal});
+   if(!currentListingEntry(gate)||version!==gate.requestVersion||query!==gate.query||controller.signal.aborted)return;
+   const previous=more?gate.page.items:[],seen=new Set(previous.map(row=>row.profile.id));gate.page={...next,items:[...previous,...next.items.filter(row=>!seen.has(row.profile.id))]};
+  }
+ }catch(error){
+  if(!currentListingEntry(gate)||version!==gate.requestVersion||controller.signal.aborted||error.code==='API_READ_CANCELLED')return;
+  if(error.status===401){await expireSession(error.message);return;}gate.error=error.message||'A profilokat most nem sikerült betölteni.';
+ }finally{if(currentListingEntry(gate)&&version===gate.requestVersion){gate.loading=false;paintListingEntry(gate);}}
+}
+async function entryTarget(gate){
+ if(!currentListingEntry(gate))return;
+ const {sourceKind,key}=gate,same=parsePublicListingRoute(routeLocation.hash);closeModal(true);
+ if(same?.kind===sourceKind&&same.key===key)await publicListingPage({refresh:true});
+ else if(pushListingNavigation(sourceKind,key))await render({reuse:true});
+ window.scrollTo?.({top:0,behavior:'instant'});
+}
+async function selectEntryProfile(kind,id){
+ const gate=listingEntryGate;if(busy||!currentListingEntry(gate)||gate.busy||!gate.model)return;
+ const rows=gate.all?gate.page?.items||[]:[gate.summary?.active,...(gate.summary?.alternatives||[])].filter(Boolean),row=rows.find(item=>item.profile.kind===kind&&item.profile.id===id);if(!row)return;
+ gate.busy=true;paintListingEntry(gate);
+ await run(async release=>{
+  try{
+   const latest=await gate.model.getState({includeLedger:false,includeDecisions:false});if(!release()||!currentListingEntry(gate))return;
+   const own=(kind==='property'?latest.properties:latest.searches)?.find(item=>item.id===id&&!item.archived);if(!own)throw new Error('Ez a profil már nem választható ki.');
+   state=latest;workspaceCacheModel=gate.model;workspaceCacheSession=gate.session;
+   if(!sameActive(latest.active,{kind,id})){
+    await activateProfile(kind,id,{owner:gate.model,session:gate.session,snapshot:latest,profile:row.profile});if(!release()||!currentListingEntry(gate))return;
+    adoptAcknowledgedActiveProfile(kind,id);resetRecommendations();markDiscoveryStale();incoming=[];incomingPage=null;retireActiveConversations();
+   }
+   if(release()&&currentListingEntry(gate))await entryTarget(gate);
+  }catch(error){if(!currentListingEntry(gate))return;gate.busy=false;gate.error=error.message||'A profil most nem választható ki.';paintListingEntry(gate);throw error;}
+ });
+}
+function entryNewProfile(){
+ const gate=listingEntryGate;if(!currentListingEntry(gate)||gate.busy||gate.model&&!gate.summary||gate.summary?.connection?.connected)return;
+ clearListingEntryIntent();pauseEntryDraftAuth(false);startOnboarding(gate.targetKind,gate.key,[],{skipEntry:true,source:gate.source});
+}
+function entryScore(kind,id){
+ const gate=listingEntryGate;if(!currentListingEntry(gate)||gate.busy)return;
+ const rows=gate.all?gate.page?.items||[]:[gate.summary?.active,...(gate.summary?.alternatives||[])].filter(Boolean),row=rows.find(item=>item.profile.kind===kind&&item.profile.id===id);if(!row)return;
+ gate.comparison=row;paintListingEntry(gate);gate.modal.setAttribute('aria-labelledby','listing-entry-comparison-title');
+}
+function startListingEntryLogin(){
+ const gate=listingEntryGate;if(!currentListingEntry(gate)||gate.model)return;
+ try{const intent=saveListingEntryIntent(createListingEntryIntent(gate.sourceKind,gate.key,gate.targetKind));if(!pauseEntryDraftAuth(true)){clearListingEntryIntent(intent.id);throw new Error('A folytatáshoz engedélyezd a böngésző helyi tárolását.');}}catch(error){toast(error.message,true);return;}
+ closeModal(true);authMessage='';initError=null;authMode='login';routeLocation.hash='login';authPage();
+}
+async function resumeListingEntryAfterAuth(expectedId){
+ const intent=loadListingEntryIntent();if(!intent||expectedId&&intent.id!==expectedId)return false;
+ const target=parsePublicListingRoute(routeLocation.hash),allowed=['#login','#register'].includes(routeLocation.hash)||target?.kind===intent.sourceKind&&target.key===intent.key;
+ if(!allowed)return false;
+ const owner=getModel();if(!owner||hosted&&!onboardingSessionKey())return false;
+ if(listingEntryAuthResume?.id===intent.id)return true;
+ const resume={id:intent.id,model:owner,session:onboardingSessionKey()};listingEntryAuthResume=resume;model=owner;
+ const current=()=>listingEntryAuthResume===resume&&loadListingEntryIntent()?.id===intent.id&&model===owner&&onboardingSessionKey()===resume.session;
+ try{
+  if(!target){closeModal(true);if(!pushListingNavigation(intent.sourceKind,intent.key))return false;}
+  await publicListingPage({refresh:true});if(!current()||!currentPublicListing||!parsePublicListingRoute(routeLocation.hash)||currentPublicListing.sourceKey!==intent.key)return false;
+  clearListingEntryIntent(intent.id);await openListingEntry(intent.targetKind,intent.key,{source:currentPublicListing});return true;
+ }finally{if(listingEntryAuthResume===resume)listingEntryAuthResume=null;}
+}
+document.addEventListener('click',async event=>{
+ const target=event.target.closest?.('[data-action]'),action=target?.dataset.action;if(!action?.startsWith('listing-entry-'))return;
+ event.preventDefault();event.stopImmediatePropagation();const gate=listingEntryGate;if(!currentListingEntry(gate))return;
+ if(action==='listing-entry-login')startListingEntryLogin();else if(action==='listing-entry-new')entryNewProfile();
+ else if(action==='listing-entry-select')await selectEntryProfile(target.dataset.kind,target.dataset.id);
+ else if(action==='listing-entry-score')entryScore(target.dataset.kind,target.dataset.id);
+ else if(action==='listing-entry-score-back'){gate.comparison=null;gate.modal.setAttribute('aria-labelledby','listing-entry-title');paintListingEntry(gate);}
+ else if(action==='listing-entry-view')await entryTarget(gate);
+ else if(action==='listing-entry-retry')await loadListingEntry(gate);
+ else if(action==='listing-entry-more'){if(gate.loading)return;const more=gate.all;if(!more){gate.all=true;gate.page={items:[],offset:0,limit:50,hasMore:false};}await loadListingEntry(gate,{more});}
+},true);
 function startSearchCopy(sourceKey){
+ clearListingEntryIntent();pauseEntryDraftAuth(false);
  const source=currentPublicListing?.kind==='search'&&currentPublicListing.sourceKey===sourceKey?currentPublicListing:null;
  if(!source){toast('A keresést már nem lehet megnyitni. Frissítsd az oldalt.',true);return;}
  const origin=originFromSearchCopy(sourceKey),existing=readOnboardingDraft();
@@ -1079,6 +1188,7 @@ function bindLandingPicker(){
  draw(isMapSearch()?landingSelected.at(-1)?.id||'':'');
 }
 function resumeOnboardingDraft(expectedId,{locationStart=false}={}){
+ clearListingEntryIntent();pauseEntryDraftAuth(false);
  cleanupPublicEditor();
  let draft=readOnboardingDraft();invalidateReplacedOnboardingWork(draft);
  if(!draft||expectedId&&draft.id!==expectedId){refreshRecentSearch();return;}
@@ -1092,8 +1202,11 @@ function resumeOnboardingDraft(expectedId,{locationStart=false}={}){
  if(document.getElementById('onboarding-page'))document.getElementById('app').innerHTML='';
  routeLocation.hash='onboarding';onboardingPage();
 }
-function startOnboarding(kind,sourceKey,locations=[]){
- const source=sourceKey?((isPublicListing()&&currentPublicListing?.sourceKey===sourceKey&&currentPublicListing.kind===(kind==='search'?'property':'search')?currentPublicListing:null)||(kind==='search'?landingData?.properties:landingData?.searches)?.find(item=>item.sourceKey===sourceKey||item.key===sourceKey)):null;
+function startOnboarding(kind,sourceKey,locations=[],{skipEntry=false,source:providedSource=null}={}){
+ if(sourceKey&&!skipEntry){void openListingEntry(kind,sourceKey);return;}
+ clearListingEntryIntent();pauseEntryDraftAuth(false);
+ const retained=providedSource&&(providedSource.sourceKey===sourceKey||providedSource.key===sourceKey)?providedSource:null;
+ const source=sourceKey?(retained||(isPublicListing()&&currentPublicListing?.sourceKey===sourceKey&&currentPublicListing.kind===(kind==='search'?'property':'search')?currentPublicListing:null)||(kind==='search'?landingData?.properties:landingData?.searches)?.find(item=>item.sourceKey===sourceKey||item.key===sourceKey)):null;
  if(sourceKey&&!source){toast('Ez a hirdetés már nem látható a válogatásban. Válassz egy másikat.',true);return;}
  cleanupPublicEditor();
  const origin=source?originFromListing(kind==='search'?'property':'search',source.sourceKey):locations.length?originFromLocations(locations):originBlank(kind);
@@ -1129,6 +1242,7 @@ function onboardingSavePage(draft,user,error='',allowEdit=false){
 }
 function onboardingSessionKey(){try{return globalThis.localStorage?.getItem(API_CONFIG_KEY)||'';}catch{return '';}}
 async function completeOnboardingDraft(){
+ if(entryDraftAuthPaused())return false;
  const draft=readOnboardingDraft();invalidateReplacedOnboardingWork(draft);
  if(onboardingSaving||!model||!draft||!['awaiting-auth','saving'].includes(draft.phase)||!draft.expectedEmail)return false;
  onboardingSaving=true;
@@ -1181,6 +1295,7 @@ function showOnboardingCreated(){
 }
 function openPropertyCreated(property){openModal(`<div class="eyebrow">Sikeres mentés</div><h2>Elkészült az ingatlanhirdetésed.</h2><p class="modal-description">Elmentettük a(z) <strong>${esc(property.title)}</strong> hirdetésedet. Fedezd fel az érdeklődő keresőket! A gombbal ezt az ingatlant aktiválod.</p><div class="modal-actions search-created-actions"><button class="btn btn-outline" data-action="close">Később</button><button class="btn btn-orange" data-action="discover-property" data-id="${esc(property.id)}">${icon('compass')}Keresők felfedezése</button></div>`);}
 async function resumeOnboardingSession(event){
+ if(entryDraftAuthPaused())return;
  const draft=readOnboardingDraft();invalidateReplacedOnboardingWork(draft);if(!draft)return;
  if(draft.phase==='editing'){if(isOnboarding()&&onboardingRenderedDraft&&onboardingRenderedDraft!==JSON.stringify(draft)){cleanupPublicEditor();document.getElementById('app').innerHTML='';onboardingPage();}return;}
  if(!draft.expectedEmail||onboardingSaving)return;
@@ -1190,14 +1305,14 @@ async function resumeOnboardingSession(event){
 
 function authPage(){cancelLandingReadIfAway();
  cleanupPublicEditor();
- let draft=readOnboardingDraft();const registering=authMode==='register';
+ let draft=entryDraftAuthPaused()?null:readOnboardingDraft();const registering=authMode==='register';
  document.title=`${registering?'Regisztráció':'Bejelentkezés'} · lakáspiac.com`;
  document.getElementById('app').innerHTML=`<main class="auth-main"><a class="brand" href="#landing" data-action="landing">lakáspiac.com</a><button class="auth-back" data-action="landing">← Vissza a kezdőoldalra</button><div class="notice" style="margin:24px 0">${icon('shield')}<strong>${esc(environmentLabel())}</strong>${hostedTest?' · Kipróbálásra szánt környezet.':''}</div><form class="panel settings-panel" id="hosted-auth-form">${onboardingAuthNotice(draft)}<h1 style="font-size:25px;margin-bottom:12px">${registering?'Hozd létre a fiókodat.':'Jelentkezz be a lakáspiac.com-ra.'}</h1>${registering?'':'<p class="detail-copy">Folytasd ott, ahol abbahagytad: a mentett kereséseid és ingatlanjaid várnak.</p>'}${registering?nameFields({}, {registration:true}):''}${registering?privateField('email','E-mail-cím',draft?.expectedEmail||'','email','required autocomplete="username" placeholder="pl. pelda@example.com"'):field('email','E-mail-cím',draft?.expectedEmail||'','email','required autocomplete="username" placeholder="pl. pelda@example.com"')}${field('password','Jelszó','','password','required minlength="6" maxlength="128" placeholder="Legalább 6 karakter" autocomplete="'+(registering?'new-password':'current-password')+'"')}${registering?phoneField('phone','',{inlinePrivacy:true})+registrationPrivacyNotice()+accountTypeSelect():''}<p id="auth-error" class="auth-error" role="alert" tabindex="-1">${esc(authMessage||initError||'')}</p><button class="btn btn-dark btn-full" type="submit">${registering?'Fiók létrehozása':'Bejelentkezés'}</button><button class="btn btn-outline btn-full" style="margin-top:12px" type="button" data-action="auth-mode" data-mode="${registering?'login':'register'}">${registering?'Már van fiókom':'Új fiókot hozok létre'}</button></form>${registering?'<p class="auth-required-legend"><span class="required-marker" aria-hidden="true">*</span>: kötelezően kitöltendő mező</p>':''}</main>`;
  decorateRequiredFields(document.getElementById('hosted-auth-form'));bindPhoneValidation(document.getElementById('f-phone'));
  document.getElementById('hosted-auth-form').addEventListener('submit',async e=>{
   e.preventDefault();if(busy)return;
   const form=e.currentTarget,data=Object.fromEntries(new FormData(form)),button=form.querySelector?.('button[type="submit"]'),errorBox=document.getElementById('auth-error');
-  const submission={form,draftId:draft?.id};let authDraft=null;authSubmission=submission;
+  const submission={form,draftId:draft?.id,entryId:loadListingEntryIntent()?.id};let authDraft=null;authSubmission=submission;
   if(button)button.disabled=true;if(errorBox)errorBox.textContent='';busy=true;
   try{
    if(registering&&!String(data.phone||'').trim())throw new Error('Add meg a telefonszámodat.');
@@ -1212,7 +1327,7 @@ function authPage(){cancelLandingReadIfAway();
    }
    const connected=await connectApi(location.origin,data.email,data.password,registering?{...normalizeUserNames(data,{strict:true}),phone:normalizeHungarianPhone(data.phone),accountType:data.accountType||'private'}:undefined);
    if(authSubmission!==submission||document.getElementById('hosted-auth-form')!==form||!['#login','#register'].includes(routeLocation.hash))return;
-   model=connected;authMessage='';initError=null;if(await completeOnboardingDraft())return;
+   model=connected;authMessage='';initError=null;if(submission.entryId&&await resumeListingEntryAfterAuth(submission.entryId))return;if(await completeOnboardingDraft())return;
    page='discover';tab='recommended';imageIndex=0;routeLocation.hash='discover';await render();
   }catch(error){
    if(authSubmission===submission&&error.code!=='AUTH_ATTEMPT_SUPERSEDED'&&document.getElementById('hosted-auth-form')===form){
@@ -1556,7 +1671,7 @@ async function render(options={}){
  if(isMapView()){renderVersion++;cancelPublicListingRequest();cancelNotificationOpens();cancelWorkspaceRead();impressionObserver?.disconnect();impressionObserver=null;if(feedbackPrompt){deferredFeedbackPrompt=feedbackPrompt;feedbackPrompt=null;}cleanupPublicEditor();closeModal(true);await listingMapPage();return true;}
  cancelListingMap();
  if(isMapSearch()){renderVersion++;cancelPublicListingRequest();cancelNotificationOpens();cancelWorkspaceRead();impressionObserver?.disconnect();impressionObserver=null;if(feedbackPrompt){deferredFeedbackPrompt=feedbackPrompt;feedbackPrompt=null;}if(document.getElementById('map-search-page'))return true;cleanupPublicEditor();closeModal(true);drawMapSearchPage();return true;}
- if(isPublicListing()){if(feedbackPrompt){deferredFeedbackPrompt=feedbackPrompt;feedbackPrompt=null;}cancelWorkspaceRead();impressionObserver?.disconnect();cleanupPublicEditor();closeModal(true);await publicListingPage();return true;}
+ if(isPublicListing()){if(feedbackPrompt){deferredFeedbackPrompt=feedbackPrompt;feedbackPrompt=null;}cancelWorkspaceRead();impressionObserver?.disconnect();cleanupPublicEditor();closeModal(true);await publicListingPage();if(!listingEntryAuthResume)void resumeListingEntryAfterAuth();return true;}
  cancelPublicListingRequest();
  invalidateReplacedOnboardingWork();
  if(page!=='notifications'||isMapSearch()||isMapView()||isPublicLanding()||isOnboarding()||['#login','#register'].includes(routeLocation.hash))cancelNotificationOpens();
@@ -1798,7 +1913,7 @@ function activeProfileMatchRows(rows,snapshot=state){
 function activeProfileMatches(){return activeProfileMatchRows(matches);}
 function retireActiveConversations(){
  retireChatComposer();matches=[];matchesInitialized=false;matchesScope='';chatId=null;
- if(page==='messages'&&!isPublicListing()){history.replaceState(null,'','/'+(location.search||'')+'#messages');workspaceLoading=true;drawWorkspace();}
+ if(page==='messages'&&parseMessagesRoute(routeLocation.hash)){history.replaceState(null,'','/'+(location.search||'')+'#messages');workspaceLoading=true;drawWorkspace();}
 }
 function mergeProfileActivityRead(next,snapshot){
  if(next?.user?.id!==state?.user?.id||!Array.isArray(next.profileActivity)||!Array.isArray(state?.profileActivity))return;
@@ -1823,9 +1938,17 @@ function matchedListingLink(match,{className='matched-listing-link',label=false,
  const href=listingHref(kind,entity.publicListingKey),title=esc(entity.title||'Kapcsolódó hirdetés');
  return `${label?`<small>${own?(kind==='property'?'Saját ingatlanod':'Saját keresésed'):(kind==='property'?'Kapcsolódó ingatlan':'Kapcsolódó keresés')}</small>`:''}${href?`<a class="${className}" href="${esc(href)}" title="${title}">${icon(kind==='property'?'home':'search')}<span>${title}</span>${icon('arrow')}</a>`:`<span class="${className} is-unavailable">${title}</span>`}`;
 }
-function matchProfilePairMarkup(match,{compact=false}={}){
+function conversationContactActions(match){
+ const partner=match?.partner||{};let phone='';try{phone=normalizeHungarianPhone(partner.phone);}catch{}
+ const email=typeof partner.email==='string'?partner.email.trim():'',emailValid=email.length<=254&&/^[^\s\u0000-\u001f\u007f-\u009f@<>(),;:"\\?%&#]+@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$/i.test(email);
+ return `<span class="conversation-contact-actions" aria-label="Elérhetőségek">${phone?`<a class="icon-button" data-action="connection-contact" href="tel:${esc(phone)}" aria-label="${esc(partner.name||'Partner')} hívása">${icon('phone')}</a>`:''}${emailValid?`<a class="icon-button" data-action="connection-contact" href="mailto:${esc(encodeURIComponent(email).replace(/%40/g,'@'))}" aria-label="Email küldése: ${esc(partner.name||'partner')}">${icon('mail')}</a>`:''}</span>`;
+}
+function conversationPartnerMarkup(match,{contacts=false,unread=false}={}){
+ return `<div class="conversation-person-label">${partnerBadge(match.partner)}<span class="conversation-partner-name">${esc(match.partner?.name)}</span>${unread?`<span class="conversation-unread" id="conversation-unread-${esc(match.id)}" ${match.unread?'':'hidden'}>${Math.max(0,Number(match.unread)||0)}</span>`:''}${contacts?conversationContactActions(match):''}</div>`;
+}
+function matchProfilePairMarkup(match,{compact=false,partner=false,contacts=false,unread=false}={}){
  const {kind,entity}=matchCounterpart(match);if(!entity)return '';
- return `<div class="conversation-profile-pair is-single ${compact?'is-compact':''}" aria-label="Kapcsolódó hirdetés"><article class="conversation-profile is-partner conversation-listing-card" data-profile-side="counterpart"><span class="conversation-listing-cover ${kind==='search'?'is-search':''}" aria-hidden="true">${kind==='property'?`<img src="${esc(photo(entity))}" alt="" loading="lazy">`:icon('search')}</span><div class="conversation-listing-copy">${matchedListingLink(match,{className:'conversation-listing-link'})}<p class="conversation-listing-location">${esc(locationLabel(entity))}</p><p class="conversation-listing-facts">${esc(matchListingFacts(entity,kind))}</p></div></article></div>`;
+ return `<div class="conversation-profile-pair is-single ${compact?'is-compact':''}" aria-label="Kapcsolódó hirdetés"><article class="conversation-profile is-partner conversation-listing-card" data-profile-side="counterpart"><span class="conversation-listing-cover ${kind==='search'?'is-search':''}" role="img" aria-label="${kind==='property'?'Ingatlan':'Keresés'}">${kind==='property'?`<img src="${esc(photo(entity))}" alt="" loading="lazy">`:icon('search')}</span><div class="conversation-listing-copy">${matchedListingLink(match,{className:'conversation-listing-link'})}${partner?conversationPartnerMarkup(match,{contacts,unread}):''}<p class="conversation-listing-location">${esc(locationLabel(entity))}</p><p class="conversation-listing-facts">${esc(matchListingFacts(entity,kind))}</p></div></article></div>`;
 }
 function matchListingFacts(item,kind){
  if(!item)return '';
@@ -1972,21 +2095,49 @@ function bindOwnedProfileFilters(root=document){
 function messageProfiles(){return liveOwnedProfiles().map((row,index)=>({...row,index,unread:profileActivityCounts('messages',{kind:row.kind,id:row.profile.id})})).sort((a,b)=>Number(sameActive(state.active,{kind:b.kind,id:b.profile.id}))-Number(sameActive(state.active,{kind:a.kind,id:a.profile.id}))||b.unread-a.unread||a.index-b.index);}
 function messageProfileCardMarkup(row){
  const active=sameActive(state.active,{kind:row.kind,id:row.profile.id});
- return `<button type="button" class="message-profile-card ${active?'is-active':''}" data-action="activate-one" data-activation-page="messages" data-kind="${row.kind}" data-id="${esc(row.profile.id)}" data-owned-profile-title="${esc(row.profile.title||'')}" aria-pressed="${active}"><span class="message-profile-icon" role="img" aria-label="${row.kind==='property'?'Ingatlan':'Keresés'}">${icon(row.kind==='property'?'home':'search')}</span><span class="message-profile-title">${esc(row.profile.title||'Profil')}</span><span class="message-profile-state">${active?'Aktív profil':''}</span>${row.unread?`<span class="profile-activity-badge ${active?'is-active':'is-inactive'}" aria-label="${num(row.unread)} olvasatlan üzenet">${num(row.unread)}</span>`:''}</button>`;
+ return `<button type="button" class="message-profile-card ${active?'is-active':''}" data-action="activate-one" data-activation-page="messages" data-kind="${row.kind}" data-id="${esc(row.profile.id)}" data-owned-profile-title="${esc(row.profile.title||'')}" aria-pressed="${active}"><span class="message-profile-icon" role="img" aria-label="${row.kind==='property'?'Ingatlan':'Keresés'}">${icon(row.kind==='property'?'home':'search')}</span><span class="message-profile-title">${esc(row.profile.title||'Profil')}</span>${active?'<span class="message-profile-state">Aktív profil</span>':''}${row.unread?`<span class="profile-activity-badge ${active?'is-active':'is-inactive'}" aria-label="${num(row.unread)} olvasatlan üzenet">${num(row.unread)}</span>`:''}</button>`;
+}
+function messageProfileStripCards(rows){
+ const visible=rows.filter(row=>row.unread>0||sameActive(state.active,{kind:row.kind,id:row.profile.id}));
+ return `${visible.map(messageProfileCardMarkup).join('')}<button type="button" class="message-profile-more" data-action="message-profiles"${visible.length===rows.length?' hidden':''}>Továbbiak megtekintése ${icon('chevron')}</button>`;
 }
 function messageProfileStripMarkup(){
- const rows=messageProfiles();return rows.length?`<section class="message-profile-picker" aria-label="Saját profilok beszélgetései"><div id="message-profile-strip" class="message-profile-strip">${rows.map(messageProfileCardMarkup).join('')}<button type="button" class="message-profile-more" data-action="message-profiles" hidden>Továbbiak megtekintése ${icon('chevron')}</button></div></section>`:'';
+ const rows=messageProfiles();return rows.length>1?`<section class="message-profile-picker" aria-label="Saját profilok beszélgetései"><div id="message-profile-strip" class="message-profile-strip" data-total-profiles="${rows.length}">${messageProfileStripCards(rows)}</div></section>`:'';
 }
 let messageProfileStripCleanup=null;
+let chatComposerViewportCleanup=null;
+function mountChatComposerViewport(){
+ chatComposerViewportCleanup?.();chatComposerViewportCleanup=null;
+ const form=document.getElementById('chat-form'),panel=form?.closest?.('.messages-chat-view');
+ if(!form||!panel||typeof panel.getBoundingClientRect!=='function')return;
+ const owner=model,session=onboardingSessionKey(),active={...state?.active},route=routeLocation.hash,viewport=globalThis.visualViewport;
+ let frame=null;
+ const current=()=>model===owner&&session===onboardingSessionKey()&&sameActive(active,state?.active)&&page==='messages'&&routeLocation.hash===route&&document.getElementById('chat-form')===form&&form.dataset.retired!=='true';
+ const measure=()=>{
+  frame=null;if(!current())return;
+  const bounds=panel.getBoundingClientRect(),width=Math.max(0,bounds.width-2);if(!width)return;
+  const viewportBottom=viewport?viewport.offsetTop+viewport.height:globalThis.innerHeight,bottom=Math.max(0,(globalThis.innerHeight||viewportBottom)-viewportBottom);
+  form.style.setProperty('--chat-composer-left',`${Math.max(0,bounds.left+1)}px`);form.style.setProperty('--chat-composer-width',`${width}px`);form.style.setProperty('--chat-composer-bottom',`${bottom}px`);
+  const height=form.getBoundingClientRect().height;if(height){
+   panel.style.setProperty('--chat-composer-height',`${height}px`);
+   const list=document.getElementById('chat-messages');if(typeof list?.getBoundingClientRect==='function')panel.style.setProperty('--chat-history-available',`${Math.max(60,viewportBottom-height-list.getBoundingClientRect().top)}px`);
+  }
+ };
+ const schedule=()=>{if(frame!==null||!current())return;frame=typeof requestAnimationFrame==='function'?requestAnimationFrame(measure):setTimeout(measure,0);};
+ const observer=typeof ResizeObserver==='function'?new ResizeObserver(schedule):null;observer?.observe(panel);observer?.observe(form);
+ window.addEventListener('resize',schedule);window.addEventListener('scroll',schedule,{passive:true});viewport?.addEventListener('resize',schedule);viewport?.addEventListener('scroll',schedule);measure();
+ chatComposerViewportCleanup=()=>{observer?.disconnect();window.removeEventListener?.('resize',schedule);window.removeEventListener?.('scroll',schedule);viewport?.removeEventListener('resize',schedule);viewport?.removeEventListener('scroll',schedule);if(frame!==null){if(typeof cancelAnimationFrame==='function')cancelAnimationFrame(frame);else clearTimeout(frame);}frame=null;};
+}
 function measureMessageProfileStrip(){
  const row=document.getElementById('message-profile-strip');if(!row||typeof row.getBoundingClientRect!=='function')return;
  const cards=[...row.querySelectorAll('.message-profile-card')],more=row.querySelector('.message-profile-more');if(!cards.length||!more)return;
- row.style.removeProperty('--message-profile-size');for(const card of cards)card.hidden=false;more.hidden=true;
+ const hasOtherProfiles=Number(row.dataset.totalProfiles)>cards.length;
+ row.style.removeProperty('--message-profile-size');for(const card of cards)card.hidden=false;more.hidden=!hasOtherProfiles;
  const width=row.getBoundingClientRect().width;if(!width)return;
  const gap=typeof getComputedStyle==='function'?parseFloat(getComputedStyle(row).columnGap)||0:8;
  let widths=cards.map(card=>card.getBoundingClientRect().width);const total=widths.reduce((sum,value)=>sum+value,0)+gap*Math.max(0,cards.length-1);
- if(cards.length===1&&widths[0]>width){row.style.setProperty('--message-profile-size',`${width}px`);row.classList.remove('has-overflow');return;}
- if(total<=width+1){row.classList.remove('has-overflow');return;}
+ if(!hasOtherProfiles&&cards.length===1&&widths[0]>width){row.style.setProperty('--message-profile-size',`${width}px`);row.classList.remove('has-overflow');return;}
+ if(!hasOtherProfiles&&total<=width+1){row.classList.remove('has-overflow');return;}
  row.classList.add('has-overflow');more.hidden=false;
  // When the active card and More cannot fit, keep both square at the same size.
  if(widths[0]+more.getBoundingClientRect().width+gap>width+1){row.style.setProperty('--message-profile-size',`${Math.max(1,Math.floor((width-gap)/2))}px`);widths=cards.map(card=>card.getBoundingClientRect().width);}
@@ -1994,6 +2145,7 @@ function measureMessageProfileStrip(){
  cards.forEach((card,index)=>{const next=used+(index?gap:0)+widths[index];if(index>0&&(overflowed||next>available+1)){card.hidden=true;overflowed=true;}else used=next;});
 }
 function mountMessageProfileStrip(){
+ mountChatComposerViewport();
  messageProfileStripCleanup?.();messageProfileStripCleanup=null;
  const row=document.getElementById('message-profile-strip');if(!row)return;
  const measure=()=>measureMessageProfileStrip();
@@ -2001,7 +2153,7 @@ function mountMessageProfileStrip(){
  messageProfileStripCleanup=()=>{observer?.disconnect();window.removeEventListener?.('resize',measure);};
 }
 function updateMessageProfilePicker(){
- const row=document.getElementById('message-profile-strip');if(row){const focused=row.contains?.(document.activeElement)?document.activeElement:null,kind=focused?.dataset.kind,id=focused?.dataset.id,more=focused?.dataset.action==='message-profiles';row.innerHTML=`${messageProfiles().map(messageProfileCardMarkup).join('')}<button type="button" class="message-profile-more" data-action="message-profiles" hidden>Továbbiak megtekintése ${icon('chevron')}</button>`;measureMessageProfileStrip();if(focused){const target=more?row.querySelector('.message-profile-more'):[...row.querySelectorAll('.message-profile-card')].find(card=>card.dataset.kind===kind&&card.dataset.id===id);if(target&&!target.hidden)target.focus?.({preventScroll:true});}}
+ const row=document.getElementById('message-profile-strip');if(row){const rows=messageProfiles();if(row.parentElement)row.parentElement.hidden=rows.length<=1;const focused=row.contains?.(document.activeElement)?document.activeElement:null,kind=focused?.dataset.kind,id=focused?.dataset.id,more=focused?.dataset.action==='message-profiles';row.dataset.totalProfiles=String(rows.length);row.innerHTML=messageProfileStripCards(rows);measureMessageProfileStrip();if(focused){const target=more?row.querySelector('.message-profile-more'):[...row.querySelectorAll('.message-profile-card')].find(card=>card.dataset.kind===kind&&card.dataset.id===id);if(target&&!target.hidden)target.focus?.({preventScroll:true});}}
 }
 function openMessageProfiles(){
  const rows=messageProfiles();openModal(`<section class="message-profile-popup" data-owned-profile-scope><h2>Saját profilok beszélgetései</h2>${ownedProfileFilterMarkup(rows.length,'message-profile-filter',{sticky:true})}<div class="message-profile-popup-list">${rows.map(messageProfileCardMarkup).join('')}</div><p class="detail-copy owned-profile-no-results" data-owned-profile-no-results hidden>Nincs a címnek megfelelő profil.</p></section>`,true);document.querySelector('.modal')?.classList?.add('profile-picker-dialog');bindOwnedProfileFilters(document.querySelector('.modal'));
@@ -2017,6 +2169,7 @@ function validChatComposer(context=chatComposerContext){
  return !!context&&context.model===model&&context.session===onboardingSessionKey()&&context.userId===state?.user?.id&&sameActive(context.active,state.active)&&page==='messages'&&routeLocation.hash===context.route&&parseMessagesRoute()?.id===context.matchId&&chatId===context.matchId&&document.getElementById('chat-form')===context.form&&context.form.dataset.retired!=='true'&&activeProfileMatches().some(match=>match.id===context.matchId);
 }
 function retireChatComposer(){
+ chatComposerViewportCleanup?.();chatComposerViewportCleanup=null;
  cancelChatRead();const context=chatComposerContext;chatComposerContext=null;cancelPostSendHistory(context);context?.sentMessages?.clear();
  if(context?.form){context.form.dataset.retired='true';for(const input of context.form.querySelectorAll('input,button'))input.disabled=true;}
 }
@@ -2061,7 +2214,7 @@ function conversationTime(message){
 }
 function conversationRowMarkup({match,last}){
  const {kind,entity}=matchCounterpart(match),unread=Math.max(0,Number(match.unread)||0);
- return `<article class="conversation-row ${unread?'has-unread':''}" data-conversation-id="${esc(match.id)}"><button type="button" class="conversation" data-action="open-chat" data-id="${esc(match.id)}" aria-label="${esc(entity?.title||'Beszélgetés')} – beszélgetés megnyitása"><span class="sr-only">Beszélgetés megnyitása</span></button><div class="conversation-context"><span class="conversation-kind">${kind==='property'?'Ingatlan':'Keresés'}</span>${matchProfilePairMarkup(match,{compact:true})}</div><div class="conversation-summary"><span class="conversation-preview">${esc(last.text)}</span>${conversationTime(last)}<span class="conversation-unread" id="conversation-unread-${esc(match.id)}" aria-label="${unread} olvasatlan üzenet" ${unread?'':'hidden'}>${unread}</span></div><div class="conversation-person-label">${partnerBadge(match.partner)}<span>${esc(match.partner?.name)}</span></div></article>`;
+ return `<article class="conversation-row ${unread?'has-unread':''}" data-conversation-id="${esc(match.id)}"><button type="button" class="conversation" data-action="open-chat" data-id="${esc(match.id)}" aria-label="${esc(entity?.title||'Beszélgetés')} – beszélgetés megnyitása"><span class="sr-only">Beszélgetés megnyitása</span></button><div class="conversation-context">${matchProfilePairMarkup(match,{compact:true,partner:true,contacts:true})}</div><div class="conversation-summary"><span class="conversation-preview">${esc(last.text)}</span>${conversationTime(last)}<span class="conversation-unread" id="conversation-unread-${esc(match.id)}" aria-label="${unread} olvasatlan üzenet" ${unread?'':'hidden'}>${unread}</span></div></article>`;
 }
 function chatHistoryMarkup(current){
  return `<div class="chat-start">${icon('contact')}Kölcsönös az érdeklődés!<br>Beszéljétek meg a következő lépést!</div>${[...(current.messages||[])].sort(compareMessages).map(message=>`<div id="chat-message-${esc(message.id)}" data-message-id="${esc(message.id)}" class="bubble ${message.senderId===state.user.id?'mine':''}">${esc(message.text)}<small>${new Date(message.createdAt).toLocaleTimeString('hu-HU',{hour:'2-digit',minute:'2-digit'})}</small></div>`).join('')}`;
@@ -2106,11 +2259,11 @@ function updateRenderedChatHistory(context){
  list.innerHTML=chatHistoryMarkup(current);list.scrollTop=list.scrollHeight;scheduleChatRead();
 }
 function messagesPage(){
- const profiles=messageProfileStripMarkup(),route=parseMessagesRoute(),back='<button type="button" class="btn btn-outline messages-back" data-action="messages-back">'+icon('chevron')+'Vissza az üzenetekhez</button>';
+ const route=parseMessagesRoute(),profiles=route?.id||route?.invalid?'':messageProfileStripMarkup(),back='<button type="button" class="btn btn-outline messages-back" data-action="messages-back">'+icon('chevron')+'Vissza az üzenetekhez</button>';
  if(route?.id||route?.invalid){
   const current=!route.invalid&&activeProfileMatches().find(match=>match.id===route.id);
   if(!current)return `${profiles}<div class="messages-toolbar">${back}</div>${workspaceLoading?'<p class="detail-copy" role="status">Beszélgetés betöltése…</p>':empty('Ez a beszélgetés nem érhető el.','Válaszd ki az érintett saját profilt, vagy térj vissza az üzenetekhez.','chat','Vissza az üzenetekhez','messages-back')}`;
-  return `${profiles}<div class="messages-toolbar">${back}</div><div class="panel messages-layout messages-chat-view"><section class="chat" aria-label="Aktuális beszélgetés"><div class="chat-header"><div class="chat-header-copy">${matchProfilePairMarkup(current)}<div class="chat-partner-name">${partnerBadge(current.partner)}<span>${esc(current.partner?.name)}</span><span class="conversation-unread" id="conversation-unread-${esc(current.id)}" ${current.unread?'':'hidden'}>${Math.max(0,Number(current.unread)||0)}</span></div></div><button class="icon-button" data-action="contact" data-id="${esc(current.id)}" aria-label="Elérhetőségek">${icon('phone')}</button></div><div class="chat-messages" id="chat-messages" ${matchSeenAttributes(current)} data-match-id="${esc(current.id)}" role="log" aria-label="Üzenetek">${chatHistoryMarkup(current)}</div><form class="chat-form" id="chat-form" data-match-id="${esc(current.id)}"><input id="chat-message-input" name="message" aria-label="Üzenet szövege" placeholder="Írd meg az első gondolatodat…" maxlength="4000" required autocomplete="off"><button id="chat-send-button" type="submit" aria-label="Üzenet küldése">${icon('send')}</button></form></section></div>`;
+  return `<div class="messages-toolbar">${back}</div><div class="panel messages-layout messages-chat-view"><section class="chat" aria-label="Aktuális beszélgetés"><div class="chat-header"><div class="chat-header-copy">${matchProfilePairMarkup(current,{partner:true,contacts:true,unread:true})}</div></div><div class="chat-messages" id="chat-messages" ${matchSeenAttributes(current)} data-match-id="${esc(current.id)}" role="log" aria-label="Üzenetek">${chatHistoryMarkup(current)}</div><form class="chat-form" id="chat-form" data-match-id="${esc(current.id)}"><input id="chat-message-input" name="message" aria-label="Üzenet szövege" placeholder="Írd meg az első gondolatodat…" maxlength="4000" required autocomplete="off"><button id="chat-send-button" type="submit" aria-label="Üzenet küldése">${icon('send')}</button></form></section></div>`;
  }
  const rows=conversationRows();
  return `${profiles}<div class="messages-toolbar"><h1>Üzenetek</h1><button type="button" class="btn btn-dark" data-action="new-message">${icon('plus')}Új üzenet</button></div>${rows.length?`<section class="panel messages-inbox" aria-label="Beszélgetések">${rows.map(conversationRowMarkup).join('')}</section>`:workspaceLoading?'<p class="detail-copy" role="status">Beszélgetések frissítése…</p>':empty('Még nincs üzenetváltásod.','Indíts beszélgetést egy kölcsönös találattal az Új üzenet gombbal.','chat','Új üzenet','new-message')}`;
@@ -2119,7 +2272,7 @@ function newMessageChoices(context,query=''){
  if(!context||context.model!==model||context.session!==onboardingSessionKey()||context.userId!==state?.user?.id||!sameActive(context.active,state.active))return;
  const needle=ownedProfileTitleQuery(query),rows=activeProfileMatches().filter(match=>{const {kind,entity}=matchCounterpart(match);return !needle||ownedProfileTitleQuery([entity?.title,match.partner?.name,locationLabel(entity),kind==='property'?'ingatlan':'keresés'].join(' ')).includes(needle);});
  const results=document.getElementById('new-message-results');if(!results)return;
- results.innerHTML=rows.map(match=>{const {kind,entity}=matchCounterpart(match);return `<button type="button" class="new-message-choice" data-action="start-chat" data-id="${esc(match.id)}"><span class="conversation-listing-cover" aria-hidden="true">${kind==='property'?`<img src="${esc(photo(entity))}" alt="" loading="lazy">`:icon('search')}</span><span><small>${kind==='property'?'Ingatlan':'Keresés'}</small><strong>${esc(entity?.title||'Kapcsolódó hirdetés')}</strong><span>${esc(match.partner?.name)}</span></span>${icon('chevron')}</button>`;}).join('');
+ results.innerHTML=rows.map(match=>{const {kind,entity}=matchCounterpart(match);return `<button type="button" class="new-message-choice" data-action="start-chat" data-id="${esc(match.id)}"><span class="conversation-listing-cover" role="img" aria-label="${kind==='property'?'Ingatlan':'Keresés'}">${kind==='property'?`<img src="${esc(photo(entity))}" alt="" loading="lazy">`:icon('search')}</span><span><strong>${esc(entity?.title||'Kapcsolódó hirdetés')}</strong><span>${esc(match.partner?.name)}</span></span>${icon('chevron')}</button>`;}).join('');
  const empty=document.getElementById('new-message-empty');if(empty){empty.hidden=!!rows.length;empty.textContent=needle?'Nincs a keresésnek megfelelő találat.':'Még nincs kölcsönös találatod ezzel a profillal.';}
 }
 async function openNewMessage(){
@@ -2931,6 +3084,7 @@ if(campaignStart)startOnboarding(campaignStart[1]);
 const hash=routeLocation.hash.slice(1);if(titles[hash])page=hash;syncMessagesRoute();
 async function refreshOnboardingState(event){
  if(event?.type==='storage'&&event.key&&![API_CONFIG_KEY,DRAFT_STORAGE_KEY].includes(event.key))return;
+ if(await resumeListingEntryAfterAuth())return;
  if(event?.type==='storage'&&(!event.key||event.key===DRAFT_STORAGE_KEY))onboardingTransientDraft=null;
  invalidateReplacedOnboardingWork();refreshRecentSearch();await resumeOnboardingSession(event);refreshRecentSearch();
 }

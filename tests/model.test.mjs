@@ -1267,3 +1267,24 @@ test('blocked exact candidates are removed before the 50-card limit and partial-
  assert.deepEqual(snapshot.items,[]);assert.equal(snapshot.hasApproximate,true);assert.equal(snapshot.requiresApproximateConsent,true);assert.equal(snapshot.stage,'empty');
  const partial=m.recommendations({includeApproximate:true});assert.deepEqual(partial.items.map(row=>row.id),['allowed-partial']);assert.equal(partial.stage,'approximate');assert.ok(partial.items[0].score<100);
 });
+
+test('listing entry ranks every owned profile before pagination and suggests only the best two improvements',()=>{
+ for(const [kind,targetKind,targetId,activeId]of [['search','property','other-p2','mine-s1'],['property','search','other-s2','mine-p1']]){
+  const t=connectedProfileFixture(),raw=JSON.parse(t.memory.getItem(STORAGE_KEY)),list=kind==='search'?'searches':'properties',base=raw[list].find(row=>row.id===activeId),foreign=raw[list].filter(row=>row.ownerId!==raw.userId);
+  const profile=(id,title,good=false)=>({...base,id,title,...(kind==='search'?{maxPrice:good?100:10,minPrice:null}:{price:good?70:200})});
+  raw[list]=[...foreign,profile(activeId,'Aktív profil'),...Array.from({length:74},(_,index)=>profile('alphabetically-first-'+index,'A korábbi profil '+index)),profile('globally-best-1','Z legjobb profil 1',true),profile('globally-best-2','Z legjobb profil 2',true)];
+  raw.matches=[];raw.decisions=[];raw.notifications=[];raw.active={kind,id:activeId};t.memory.setItem(STORAGE_KEY,JSON.stringify(raw));
+  const m=createModel(t.memory,t.clock),key=t.cards.get(targetId).publicListingKey,before=t.memory.getItem(STORAGE_KEY),summary=m.getListingEntry(targetKind,key);
+  assert.equal(summary.total,77);assert.equal(summary.active.profile.id,activeId);assert.ok(summary.active.score<100);assert.deepEqual(summary.alternatives.map(row=>row.profile.id),['globally-best-1','globally-best-2']);assert.ok(summary.alternatives.every(row=>row.score===100&&row.matchDetails.length>0));
+  const first=m.getListingProfiles(targetKind,key,{rank:true,limit:50}),second=m.getListingProfiles(targetKind,key,{rank:true,offset:50,limit:50});
+  assert.deepEqual(first.items.slice(0,2).map(row=>row.profile.id),['globally-best-1','globally-best-2']);assert.equal(first.total,77);assert.equal(second.items.length,27);assert.equal(new Set([...first.items,...second.items].map(row=>row.profile.id)).size,77);
+  const filtered=m.getListingProfiles(targetKind,key,{rank:true,q:'legjobb'});assert.equal(filtered.total,2);assert.equal(filtered.unfilteredTotal,77);assert.deepEqual(filtered.items.map(row=>row.profile.id),['globally-best-1','globally-best-2']);
+  assert.equal(t.memory.getItem(STORAGE_KEY),before,'Ranking and reading criteria neither activate profiles nor save any entity');
+ }
+});
+test('listing entry uses only viewed-source connections globally and retains a no-active inverse fallback',()=>{
+ const t=connectedProfileFixture(),m=t.model;
+ const direct=m.getListingEntry('property',t.cards.get('other-p1').publicListingKey);assert.equal(direct.connection.matchId,'buyer-connection');assert.equal(direct.active,null);assert.deepEqual(direct.alternatives,[]);
+ m.activate('property','mine-p2');const inverse=m.getListingEntry('property',t.cards.get('other-p2').publicListingKey);
+ assert.equal(inverse.connection,null);assert.equal(inverse.active,null);assert.equal(inverse.alternatives.length,2);assert.ok(inverse.alternatives.some(row=>row.alreadyConnected),'A wrong-kind active profile still offers the existing owned inverse profile for viewing');
+});

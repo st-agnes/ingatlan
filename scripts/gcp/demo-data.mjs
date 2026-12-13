@@ -456,6 +456,65 @@ export function createDemoCatalog(batch = DEFAULT_BATCH) {
       {key:activityKey(`activity-seller-outgoing-${index+1}`),property:activityKey('activityseller-property-1'),search:`${owner}-budapest-search-4`,actors:['property'],allowApproximate:true}
     );
   }
+  // Both default workspaces already have several live conversations with
+  // different people. Earlier one-sided requests remain useful history;
+  // the connection rule hides those that can no longer be answered.
+  const conversations=[
+    ['buyer-reka','reka-budapest-13-3','activitybuyer-search-1',4,false,true,
+      'Szia Dóra! Megnéztem az elképzeléseidet, nálunk a harmadik szoba dolgozóként működik.',
+      'Szia Réka! Ez jól hangzik, szombaton meg tudnám nézni a lakást.'],
+    ['buyer-bence','bence-budapest-13-3','activitybuyer-search-1',45,true,false,
+      'Szia Dóra! A lakás csendes udvarra néz. Küldhetek még képet a nappaliról?',
+      'Köszönöm Bence, a fényviszonyokra kíváncsi lennék!'],
+    ['buyer-julia','julia-budapest-13-3','activitybuyer-search-1',180,false,false,
+      'Szia! Jövő hét elején délután is meg tudom mutatni az ingatlant.',
+      'Szia Júlia! A kedd délután megfelelő lenne, egyeztessünk telefonon.'],
+    ['seller-marton','activityseller-property-1','marton-budapest-search-1',12,true,false,
+      'Szia Márton! A lakásomban külön nyílik a két háló, és közel van a villamos.',
+      'Szia Áron! Pont ilyen elosztást keresek. Mikor lehetne megnézni?'],
+    ['seller-lilla','activityseller-property-1','lilla-budapest-search-1',80,false,true,
+      'Szia Lilla! A hirdetésben szereplő lakás még elérhető, rugalmasan mutatom.',
+      'Szia Áron! Köszönöm, péntek délután ráérnék egy megtekintésre.'],
+    ['seller-balazs','activityseller-property-1','balazs-budapest-search-1',1440,false,false,
+      'Szia Balázs! A környéken több park is van, és a lakás azonnal költözhető.',
+      'Szia Áron! Érdekelne, írjuk össze a megtekintés előtt a kérdéseket.']
+  ];
+  const conversationKey=key=>key.startsWith('activity')?activityKey(key):key.replace(/^(reka|bence|julia|marton|lilla|balazs)-/,(_,owner)=>owner+keySuffix+'-');
+  for(const [key,property,search,minutesAgo,propertyMessageRead,searchMessageRead,propertyMessage,searchMessage] of conversations)
+    activityScenarios.push({key:activityKey('activity-chat-'+key),property:conversationKey(property),search:conversationKey(search),
+      actors:['property','search'],allowApproximate:true,minutesAgo,propertyMessageRead,searchMessageRead,propertyMessage,searchMessage});
+
+  const byKey=new Map(fixtures.map(item=>[item.key,item]));
+  const matched=activityScenarios.filter(item=>item.actors.length===2);
+  const blocked=(property,search)=>matched.some(item=>{
+    const previousProperty=byKey.get(item.property),previousSearch=byKey.get(item.search);
+    return item.property===property.key&&previousSearch.owner===search.owner
+      || item.search===search.key&&previousProperty.owner===property.owner;
+  });
+  // Keep the existing fifty-row inbox pagination examples after some of their
+  // former senders became contacts. Reuse unused, compatible catalog profiles.
+  const activityParticipants=new Set([...extraUsers.map(user=>activityKey(user.key)),...activityUsers.map(user=>activityKey(user.key))]);
+  for(const [ownerKey,target] of [['activitybuyer',62],['activityseller',61]]){
+    const user=users.find(item=>item.key===activityKey(ownerKey)),active=byKey.get(user.active.key);
+    const pairFor=candidate=>active.kind==='property'?[active,candidate]:[candidate,active];
+    const pending=()=>activityScenarios.filter(item=>item.actors.length===1&&item.actors[0]!==active.kind
+      && item[active.kind==='property'?'property':'search']===active.key
+      && !blocked(byKey.get(item.property),byKey.get(item.search))).length;
+    let number=0;
+    for(const candidate of fixtures){
+      if(pending()>=target)break;
+      if(candidate.kind===active.kind||candidate.owner===user.key||!activityParticipants.has(candidate.owner)||candidate.input.type!=='Lakás'||candidate.input.city!=='Budapest')continue;
+      const location=candidate.kind==='property'?candidate.input.locationId:candidate.input.locationIds;
+      if(candidate.kind==='property'?location!=='district:Budapest:13':!location?.some(id=>['district:Budapest:13','city:Budapest','area:Budapest'].includes(id)))continue;
+      const [property,search]=pairFor(candidate);
+      if(blocked(property,search)||activityScenarios.some(item=>item.property===property.key&&item.search===search.key))continue;
+      // These replacement cases use broad base searches or ordinary flats;
+      // both independent matching implementations validate every pair below.
+      activityScenarios.push({key:activityKey(`activity-${ownerKey}-replacement-${++number}`),property:property.key,search:search.key,
+        actors:[candidate.kind],allowApproximate:true});
+    }
+    if(pending()!==target)throw new Error('Insufficient independent pending activity profiles.');
+  }
   // These fictional street/house identifiers never represent a real address.
   // Startup assigns explicitly synthetic catalogue points, then asks MySQL for
   // polygon membership; it never invokes Google to manufacture fixture data.

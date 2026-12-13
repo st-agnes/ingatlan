@@ -8,7 +8,8 @@ namespace Otthonra.Api;
 
 public sealed record ListingActiveSummary(string Kind, Guid Id, string Title, string Type, Location[] Locations,
     string[] LocationIds, decimal? Price = null, decimal? MinPrice = null, decimal? MaxPrice = null,
-    decimal? MinArea = null, decimal? MaxArea = null, decimal? MinRooms = null, decimal? MaxRooms = null);
+    decimal? MinArea = null, decimal? MaxArea = null, decimal? MinRooms = null, decimal? MaxRooms = null,
+    string? PublicListingKey = null, decimal? Area = null, decimal? Rooms = null, string? Image = null);
 public sealed record ListingInteractionContext(bool Available, ListingActiveSummary? Active = null, FeedItem? Item = null,
     string? MyDecision = null, Guid? MatchId = null, bool Compatible = false, bool IsExact = false,
     int CompatibilityScore = 0, int LikeCost = 0, int Credits = 0, bool CanDecide = false,
@@ -133,13 +134,16 @@ public static class PublicListingContext
         {
             var place = LocationCatalog.ForProperty(property);
             Location[] locations = place is null ? [] : [place];
-            return new("property", property.Id, property.Title, property.Type, locations, locations.Select(row => row.Id).ToArray(), Price: property.Price);
+            return new("property", property.Id, property.Title, property.Type, locations, locations.Select(row => row.Id).ToArray(), Price: property.Price,
+                PublicListingKey: property.PublicListingKey ?? PublicLanding.SourceKey("property", property.Id),
+                Area: property.Area, Rooms: property.Rooms, Image: PublicListings.Images(property.ImagesJson).FirstOrDefault());
         }
         if (search is null) return null;
         var selected = LocationCatalog.ForSearch(search);
         return new("search", search.Id, search.Title, search.Type, selected, selected.Select(row => row.Id).ToArray(),
             MinPrice: search.MinPrice, MaxPrice: search.MaxPrice, MinArea: search.MinArea, MaxArea: search.MaxArea,
-            MinRooms: search.MinRooms, MaxRooms: search.MaxRooms);
+            MinRooms: search.MinRooms, MaxRooms: search.MaxRooms,
+            PublicListingKey: search.PublicListingKey ?? PublicLanding.SourceKey("search", search.Id));
     }
 
     public static PublicListingMap SearchMap(SearchRequest search)

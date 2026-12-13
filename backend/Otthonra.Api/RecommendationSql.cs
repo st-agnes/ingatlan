@@ -19,12 +19,19 @@ public static class RecommendationSql
         bool LikedYou, decimal ValueForMoney, int Specificity, double DistanceSquared, double LocationDistanceKm);
 
     public sealed record Query(string Text, IReadOnlyDictionary<string, object?> Parameters);
+    public sealed record OwnedProfileSelection(int Offset = 0, int Limit = 50, string Query = "", bool Summary = false);
+    public sealed record RankedOwnedProfile(Guid Id, int Score, bool IsExact, bool Compatible, bool AlreadyConnected, double? LocationDistanceKm);
 
     public static Query Build(User user, Property? property = null, SearchRequest? search = null,
-        bool exact = true, bool existsOnly = false, string[]? boundingBoxesWkt = null, double? radiusKm = null)
+        bool exact = true, bool existsOnly = false, string[]? boundingBoxesWkt = null, double? radiusKm = null,
+        OwnedProfileSelection? ownedProfiles = null)
     {
         if ((property is null) == (search is null)) throw new ArgumentException("Supply exactly one active entity.");
+        if (ownedProfiles is not null) exact = false;
         var buyer = search is not null;
+        // Discovery fixes an owned entity; the listing entry fixes the foreign
+        // entity instead. Query shape and price perspective are independent.
+        var sellerPerspective = ownedProfiles is null ? !buyer : buyer;
         var parameters = new Dictionary<string, object?> {
             ["userId"] = user.Id.ToString("D"), ["activeId"] = (search?.Id ?? property!.Id).ToString("D"),
             ["agent"] = AccountTypes.Agent, ["userIsAgent"] = user.AccountType == AccountTypes.Agent,
@@ -38,7 +45,7 @@ public static class RecommendationSql
             // whose Properties/SearchLocations columns still use an AI collation.
             return $"SELECT j.`Value` COLLATE utf8mb4_bin FROM JSON_TABLE(@{name}, '$[*]' COLUMNS (`Value` VARCHAR(191) PATH '$')) AS j";
         }
-        var activePrepared = buyer ? MatchingRanking.Prepare(search!) : null;
+        var activePrepared = buyer ? MatchingRanking.Prepare(search!, sellerPerspective) : null;
         string exactLocation;
         string geography;
         var buyerExactBranches=new List<string>();
@@ -73,7 +80,7 @@ public static class RecommendationSql
             exactLocation = $"EXISTS (SELECT 1 FROM `SearchLocations` sl WHERE sl.`SearchRequestId`=s.`Id` AND sl.`LocationId` IN ({acceptedSql}))";
             geography = $"(SELECT MIN(ST_Distance({PointSql}, a.`Boundary`))/1000.0 FROM `SearchLocations` gl JOIN `MatchingLocationMembers` lm ON lm.`SelectionId`=gl.`LocationId` COLLATE utf8mb4_bin JOIN `MatchingLocationAreas` a ON a.`Id`=lm.`AreaId` WHERE gl.`SearchRequestId`=s.`Id`)";
         }
-        var maxPrice = buyer ? "s.`MaxPrice`" : "COALESCE(s.`PublicMaxPrice`,s.`MaxPrice`)";
+        var maxPrice = sellerPerspective ? "COALESCE(s.`PublicMaxPrice`,s.`MaxPrice`)" : "s.`MaxPrice`";
         var house = Equal("s.`Type`", "Ház");
         var flat = Equal("s.`Type`", "Lakás");
         var floorKnown = "(p.`Floor` IS NOT NULL AND p.`Floor` BETWEEN -5 AND 200 AND (p.`Floor`=0.5 OR MOD(p.`Floor`,1)=0))";
@@ -166,6 +173,76 @@ public static class RecommendationSql
             coarseSearchJoin="JOIN candidate_searches candidates ON candidates.`Id`=s.`Id`";
         }
         var activeOwner=buyer?"s":"p";
+        if (ownedProfiles is not null)
+        {
+            var candidate = buyer ? "p" : "s";
+            parameters["sourceOwnerId"] = (search?.OwnerId ?? property!.OwnerId).ToString("D");
+            parameters["currentActiveId"] = (user.ActiveKind == (buyer ? "property" : "search")
+                ? user.ActiveEntityId ?? Guid.Empty : Guid.Empty).ToString("D");
+            parameters["profileQuery"] = ownedProfiles.Query;
+            parameters["profileOffset"] = ownedProfiles.Offset;
+            parameters["profileLimit"] = ownedProfiles.Limit;
+            var ownTable = buyer ? "Properties" : "SearchRequests";
+            var foreignTable = buyer ? "SearchRequests" : "Properties";
+            var ownKey = buyer ? "PropertyId" : "SearchRequestId";
+            var foreignKey = buyer ? "SearchRequestId" : "PropertyId";
+            var profileFinal = ownedProfiles.Summary ? """
+                , active_score AS (SELECT Score FROM ranked_profiles WHERE ProfileId=@currentActiveId),
+                alternatives AS (
+                    SELECT ProfileId,Score,IsExact,Compatible,AlreadyConnected,LocationDistanceKm,RankingPosition
+                    FROM ranked_profiles
+                    WHERE ProfileId<>@currentActiveId AND (NOT AlreadyConnected OR NOT EXISTS(SELECT 1 FROM active_score))
+                        AND Score>COALESCE((SELECT Score FROM active_score),-1)
+                    ORDER BY RankingPosition LIMIT 2
+                )
+                SELECT ProfileId,Score,IsExact,Compatible,AlreadyConnected,LocationDistanceKm FROM (
+                    SELECT ProfileId,Score,IsExact,Compatible,AlreadyConnected,LocationDistanceKm,RankingPosition FROM ranked_profiles WHERE ProfileId=@currentActiveId
+                    UNION ALL SELECT ProfileId,Score,IsExact,Compatible,AlreadyConnected,LocationDistanceKm,RankingPosition FROM alternatives
+                ) choices ORDER BY ProfileId=@currentActiveId DESC,RankingPosition
+                """ : """
+                SELECT ProfileId,Score,IsExact,Compatible,AlreadyConnected,LocationDistanceKm FROM ranked_profiles
+                ORDER BY RankingPosition LIMIT @profileLimit OFFSET @profileOffset
+                """;
+            // Rank all owned candidates in SQL before paging. The window keeps
+            // this shared score projection materialized for active/top-two
+            // selection without transferring the unselected profile bodies.
+            var profileSql = $"""
+                WITH source_connections AS (
+                    SELECT linked.`Id` FROM `Matches` linked
+                    JOIN `{ownTable}` own_profile ON own_profile.`Id`=linked.`{ownKey}`
+                    WHERE linked.`{foreignKey}`=@activeId AND own_profile.`OwnerId`=@userId LIMIT 1
+                ), blocked_profiles AS (
+                    SELECT DISTINCT linked.`{ownKey}` AS `Id` FROM `{ownTable}` own_profile
+                    JOIN `Matches` linked ON linked.`{ownKey}`=own_profile.`Id`
+                    JOIN `{foreignTable}` counterpart ON counterpart.`Id`=linked.`{foreignKey}`
+                    WHERE own_profile.`OwnerId`=@userId AND counterpart.`OwnerId`=@sourceOwnerId
+                ), features AS (
+                    SELECT {candidate}.`Id` AS ProfileId,p.`Id` AS PropertyId,s.`Id` AS SearchRequestId,
+                        {exactLocation} AS ExactLocation,{geo} AS LocationDistanceKm,
+                        (s.`Type`='' OR p.`Type`=s.`Type`) AS TypeCompatible,
+                        EXISTS(SELECT 1 FROM source_connections) OR EXISTS(SELECT 1 FROM blocked_profiles blocked WHERE blocked.`Id`={candidate}.`Id`) AS AlreadyConnected,
+                        {features}
+                    FROM `Properties` p JOIN `SearchRequests` s ON {activeGate}
+                    JOIN `Users` owner ON owner.`Id`={activeOwner}.`OwnerId`
+                    JOIN `MatchingLocationAreas` place ON place.`Id`=({PropertyLocationSql()}) COLLATE utf8mb4_bin AND place.`Kind` IN ('city','district')
+                    WHERE p.`Archived`=0 AND s.`Archived`=0 AND {candidate}.`OwnerId`=@userId
+                        AND {activeOwner}.`OwnerId`<>@userId AND (NOT @userIsAgent OR owner.`AccountType`<>@agent)
+                        AND (@profileQuery='' OR LOCATE(@profileQuery,{candidate}.`Title`)>0)
+                ), distances AS (
+                    SELECT ProfileId,PropertyId,SearchRequestId,ExactLocation,LocationDistanceKm,AlreadyConnected,
+                        TypeCompatible,({q}) AS DistanceSquared FROM features
+                ), profile_scores AS (
+                    SELECT ProfileId,AlreadyConnected,LocationDistanceKm,TypeCompatible AND LocationDistanceKm IS NOT NULL AS Compatible,
+                        TypeCompatible AND LocationDistanceKm IS NOT NULL AND {exactPredicate} AS IsExact,
+                        CASE WHEN NOT TypeCompatible OR LocationDistanceKm IS NULL THEN 0 ELSE {score} END AS Score
+                    FROM distances
+                ), ranked_profiles AS (
+                    SELECT profile_scores.*,ROW_NUMBER() OVER(ORDER BY Score DESC,ProfileId) AS RankingPosition FROM profile_scores
+                )
+                {profileFinal}
+                """;
+            return new Query(profileSql, parameters);
+        }
         var sql = $"""
             WITH {ConnectedCandidateCtes(buyer)}, {coarseCte} features AS (
                 SELECT {selectedColumns},
@@ -245,6 +322,17 @@ public static class RecommendationSql
             return result.ToArray();
         },cancellationToken);
     }
+
+    public static Task<RankedOwnedProfile[]> SelectOwnedProfilesAsync(AppDb db, User user,
+        Property? property, SearchRequest? search, OwnedProfileSelection selection, CancellationToken cancellationToken = default) =>
+        ExecuteAsync(db, Build(user, property, search, ownedProfiles: selection), async reader => {
+            var result = new List<RankedOwnedProfile>(selection.Summary ? 3 : selection.Limit);
+            while (await reader.ReadAsync(cancellationToken))
+                result.Add(new(reader.GetGuid(0), Convert.ToInt32(reader.GetValue(1)),
+                    Convert.ToBoolean(reader.GetValue(2)), Convert.ToBoolean(reader.GetValue(3)), Convert.ToBoolean(reader.GetValue(4)),
+                    reader.IsDBNull(5) ? null : Convert.ToDouble(reader.GetValue(5))));
+            return result.ToArray();
+        }, cancellationToken);
 
     private sealed record Bounds(double West,double South,double East,double North);
     private static async Task<int> CountIncomingAsync(AppDb db,User user,Property property,CancellationToken cancellationToken)

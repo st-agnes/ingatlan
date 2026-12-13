@@ -73,8 +73,10 @@ expected = {
     'payment_orders': 0,
     'feedback_packages': 1, 'feedback_invitations': 0, 'feedback_ready_buyers': 1,
     'notifications': seed_notices + (6 if phase == 'changed' else 1),
-    # Three prepared seen events plus one explicit first-read action per activity account.
-    'read_notifications': sum(len(row['actors']) for row in scenarios if row.get('readIncoming')) + 3,
+    # Prepared incoming/message reads plus one explicit first-read action per
+    # activity account; notification reads stay independent of message reads.
+    'read_notifications': sum(len(row['actors']) for row in scenarios if row.get('readIncoming'))
+        + sum(bool(row.get(field)) for row in scenarios for field in ('propertyMessageRead', 'searchMessageRead')) + 3,
 }
 for name, value in expected.items():
     assert actual[name] == value, f'Incorrect startup fixture {name}: expected {value}, received {actual[name]}.'

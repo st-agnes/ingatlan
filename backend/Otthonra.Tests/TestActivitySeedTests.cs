@@ -21,12 +21,12 @@ public class TestActivitySeedTests
     [Fact]
     public void ActivityChargesFollowActorRolesAndBalancesEqualTheLedger()
     {
-        Assert.Equal(225, Plan.Decisions.Length);
-        Assert.Equal(2, Plan.Matches.Length);
-        Assert.Equal(4, Plan.Messages.Length);
-        Assert.Equal(316, Plan.Decisions.Sum(item => item.Charged));
-        Assert.Equal(169, Plan.Decisions.Count(item => item.Charged > 0));
-        Assert.Equal(225, Plan.Decisions.Select(item => (item.PropertyId, item.SearchRequestId, item.ActorKind)).Distinct().Count());
+        Assert.Equal(268, Plan.Decisions.Length);
+        Assert.Equal(8, Plan.Matches.Length);
+        Assert.Equal(16, Plan.Messages.Length);
+        Assert.Equal(369, Plan.Decisions.Sum(item => item.Charged));
+        Assert.Equal(200, Plan.Decisions.Count(item => item.Charged > 0));
+        Assert.Equal(268, Plan.Decisions.Select(item => (item.PropertyId, item.SearchRequestId, item.ActorKind)).Distinct().Count());
         foreach (var decision in Plan.Decisions)
         {
             var property = Plan.Properties.Single(item => item.Id == decision.PropertyId);
@@ -59,7 +59,7 @@ public class TestActivitySeedTests
         }
         Assert.All(Plan.Users, user => Assert.Equal(user.Credits, Plan.Credits.Where(item => item.UserId == user.Id).Sum(item => item.Amount)));
         Assert.Equal(468, Plan.Users.Single(item => item.Email == "aktivitas-kereso@otthonra.local").Credits);
-        Assert.Equal(444, Plan.Users.Single(item => item.Email == "aktivitas-elado@otthonra.local").Credits);
+        Assert.Equal(438, Plan.Users.Single(item => item.Email == "aktivitas-elado@otthonra.local").Credits);
         Assert.Equal(490, Plan.Users.Single(item => item.Email == "aktivitas-ingatlanos@otthonra.local").Credits);
     }
 
@@ -79,24 +79,52 @@ public class TestActivitySeedTests
             Assert.All(messages, item => { Assert.True(item.CreatedAt > match.CreatedAt); Assert.False(string.IsNullOrWhiteSpace(item.Text)); });
         }
         Assert.All(Plan.Messages, item => Assert.Contains(Plan.Matches, match => match.Id == item.MatchId));
-        Assert.Equal(221, Plan.Decisions.Count(item => !Plan.Matches.Any(match => match.PropertyId == item.PropertyId && match.SearchRequestId == item.SearchRequestId)));
+        Assert.Equal(252, Plan.Decisions.Count(item => !Plan.Matches.Any(match => match.PropertyId == item.PropertyId && match.SearchRequestId == item.SearchRequestId)));
+    }
+
+    [Theory]
+    [InlineData("aktivitas-kereso@otthonra.local")]
+    [InlineData("aktivitas-elado@otthonra.local")]
+    public void InitialActiveProfilesHaveSeveralDifferentConversationsAndSeparateInactiveUnreadMessages(string email)
+    {
+        var user = Plan.Users.Single(item => item.Email == email);
+        var active = Plan.Matches.Where(item => (user.ActiveKind == "search" ? item.SearchRequestId : item.PropertyId) == user.ActiveEntityId).ToArray();
+        Assert.Equal(3, active.Length);
+        var people = active.Select(item => user.ActiveKind == "search"
+            ? Plan.Properties.Single(profile => profile.Id == item.PropertyId).OwnerId
+            : Plan.Searches.Single(profile => profile.Id == item.SearchRequestId).OwnerId);
+        Assert.Equal(3, people.Distinct().Count());
+        var received = Plan.Messages.Where(item => active.Any(match => match.Id == item.MatchId) && item.SenderId != user.Id).ToArray();
+        Assert.Equal(2, received.Count(item => item.ReadAt is null));
+        Assert.Single(received, item => item.ReadAt is not null);
+        Assert.Equal(3, received.Select(item => item.CreatedAt).Distinct().Count());
+        Assert.Contains(Plan.Messages, item => item.SenderId != user.Id && item.ReadAt is null && Plan.Matches.Any(match => match.Id == item.MatchId
+            && !active.Any(current => current.Id == match.Id) && (Plan.Properties.Any(profile => profile.Id == match.PropertyId && profile.OwnerId == user.Id)
+                || Plan.Searches.Any(profile => profile.Id == match.SearchRequestId && profile.OwnerId == user.Id))));
+        foreach (var match in Plan.Matches)
+        {
+            var property = Plan.Properties.Single(item => item.Id == match.PropertyId);
+            var search = Plan.Searches.Single(item => item.Id == match.SearchRequestId);
+            Assert.Single(PublicListingConnections.PairMatches(Plan.Matches.AsQueryable(), Plan.Properties.AsQueryable(), Plan.Searches.AsQueryable(),
+                property.Id, search.Id, property.OwnerId, search.OwnerId));
+        }
     }
 
     [Fact]
     public void NotificationsHaveUniqueStableIdsCorrectOwnedTargetsAndReadTimestamps()
     {
-        Assert.Equal(233, Plan.Notifications.Length);
-        Assert.Equal(225, Plan.Notifications.Count(item => item.Kind == "incoming_like"));
-        Assert.Equal(4, Plan.Notifications.Count(item => item.Kind == "match_created"));
-        Assert.Equal(4, Plan.Notifications.Count(item => item.Kind == "message_received"));
-        Assert.Equal(3, Plan.Notifications.Count(item => item.ReadAt is not null));
-        Assert.Equal(230, Plan.Notifications.Count(item => item.ReadAt is null));
+        Assert.Equal(300, Plan.Notifications.Length);
+        Assert.Equal(268, Plan.Notifications.Count(item => item.Kind == "incoming_like"));
+        Assert.Equal(16, Plan.Notifications.Count(item => item.Kind == "match_created"));
+        Assert.Equal(16, Plan.Notifications.Count(item => item.Kind == "message_received"));
+        Assert.Equal(7, Plan.Notifications.Count(item => item.ReadAt is not null));
+        Assert.Equal(293, Plan.Notifications.Count(item => item.ReadAt is null));
         var ids = Plan.Users.Select(item => item.Id).Concat(Plan.Properties.Select(item => item.Id))
             .Concat(Plan.Searches.Select(item => item.Id)).Concat(Plan.Credits.Select(item => item.Id))
             .Concat(Plan.Decisions.Select(item => item.Id)).Concat(Plan.Matches.Select(item => item.Id))
             .Concat(Plan.Messages.Select(item => item.Id)).Concat(Plan.Notifications.Select(item => item.Id)).ToArray();
         Assert.Equal(ids.Length, ids.Distinct().Count());
-        Assert.Equal(233, Plan.Notifications.Select(item => (item.UserId, item.EventKey)).Distinct().Count());
+        Assert.Equal(300, Plan.Notifications.Select(item => (item.UserId, item.EventKey)).Distinct().Count());
         foreach (var item in Plan.Notifications)
         {
             Assert.Equal(TestDataSeed.StableId($"activity-notification:{item.UserId:D}:{item.EventKey}"), item.Id);
@@ -110,7 +138,7 @@ public class TestActivitySeedTests
             Assert.Equal(item.EntityKind, target.EntityKind); Assert.Equal(item.EntityId, target.EntityId);
             Assert.Equal(item.PropertyId, target.PropertyId); Assert.Equal(item.SearchRequestId, target.SearchRequestId);
             Assert.Equal(item.MatchId, target.MatchId);
-            if (item.ReadAt is { } read) { Assert.Equal("incoming_like", item.Kind); Assert.Equal(item.CreatedAt.AddMilliseconds(1), read); Assert.Equal(DateTimeKind.Utc, read.Kind); }
+            if (item.ReadAt is { } read) { Assert.Contains(item.Kind, new[] { "incoming_like", "message_received" }); Assert.Equal(item.CreatedAt.AddMilliseconds(1), read); Assert.Equal(DateTimeKind.Utc, read.Kind); }
             if (item.Kind == "incoming_like")
             {
                 var source = Plan.Decisions.Single(source => item.EventKey == "incoming_like:" + source.Id.ToString("D"));
@@ -125,6 +153,15 @@ public class TestActivitySeedTests
         }
         foreach (var user in Plan.Users.Where(item => item.Email.StartsWith("aktivitas-", StringComparison.Ordinal)))
         {
+            // The plan's activity receipts exclude the initial credit receipt
+            // which SaveChanges adds independently for every seeded account.
+            var expected = user.Email switch {
+                "aktivitas-kereso@otthonra.local" => (Total: 99, Unread: 97),
+                "aktivitas-elado@otthonra.local" => (Total: 95, Unread: 93),
+                _ => (Total: 70, Unread: 69)
+            };
+            Assert.Equal(expected.Total, Plan.Notifications.Count(item => item.UserId == user.Id));
+            Assert.Equal(expected.Unread, Plan.Notifications.Count(item => item.UserId == user.Id && item.ReadAt is null));
             Assert.Contains(Plan.Notifications, item => item.UserId == user.Id && item.EntityId != user.ActiveEntityId);
             Assert.Contains(Plan.Notifications, item => item.UserId == user.Id && item.ReadAt is null);
             Assert.Contains(Plan.Notifications, item => item.UserId == user.Id && item.ReadAt is not null);
@@ -180,8 +217,8 @@ public class TestActivitySeedTests
     {
         var blocked = Plan.Decisions.Where(item => AlreadyConnected(item)
             && !Plan.Matches.Any(match => match.PropertyId == item.PropertyId && match.SearchRequestId == item.SearchRequestId)).ToArray();
-        Assert.Equal(4, blocked.Length);
-        Assert.Equal(225, Plan.Decisions.Length);
+        Assert.Equal(41, blocked.Length);
+        Assert.Equal(268, Plan.Decisions.Length);
         foreach (var item in blocked)
         {
             Assert.True(item.Liked);
@@ -307,6 +344,8 @@ public class TestActivitySeedTests
     [InlineData("insufficient-credits")]
     [InlineData("message-without-match")]
     [InlineData("empty-message")]
+    [InlineData("read-without-message")]
+    [InlineData("invalid-message-age")]
     public void InvalidActivityGraphsFailDuringPlanConstructionBeforeAnyDatabaseAccess(string failure)
     {
         var graph = new Graph();
@@ -333,6 +372,8 @@ public class TestActivitySeedTests
             case "insufficient-credits": graph.Seller.Credits = 1; break;
             case "message-without-match": scenarios = [scenario with { Actors = ["property"], SearchMessage = "Nem lehet üzenet" }]; break;
             case "empty-message": scenarios = [scenario with { SearchMessage = " " }]; break;
+            case "read-without-message": scenarios = [scenario with { SearchMessage = null, SearchMessageRead = true }]; break;
+            case "invalid-message-age": scenarios = [scenario with { MinutesAgo = -1 }]; break;
         }
         // No AppDb or connection is available to this helper: rejection precedes reset SQL.
         Assert.ThrowsAny<Exception>(() => graph.Build(scenarios));

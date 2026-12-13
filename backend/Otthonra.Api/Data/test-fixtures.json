@@ -1,5 +1,5 @@
 {
-  "version": "20261213-test-fixtures-v16",
+  "version": "20261213-test-fixtures-v17",
   "password": "OtthonraDemo2026!",
   "users": [
     {
@@ -41512,6 +41512,375 @@
       "search": "balazs-budapest-search-4",
       "actors": [
         "property"
+      ],
+      "allowApproximate": true
+    },
+    {
+      "key": "activity-chat-buyer-reka",
+      "property": "reka-budapest-13-3",
+      "search": "activitybuyer-search-1",
+      "actors": [
+        "property",
+        "search"
+      ],
+      "allowApproximate": true,
+      "minutesAgo": 4,
+      "propertyMessageRead": false,
+      "searchMessageRead": true,
+      "propertyMessage": "Szia Dóra! Megnéztem az elképzeléseidet, nálunk a harmadik szoba dolgozóként működik.",
+      "searchMessage": "Szia Réka! Ez jól hangzik, szombaton meg tudnám nézni a lakást."
+    },
+    {
+      "key": "activity-chat-buyer-bence",
+      "property": "bence-budapest-13-3",
+      "search": "activitybuyer-search-1",
+      "actors": [
+        "property",
+        "search"
+      ],
+      "allowApproximate": true,
+      "minutesAgo": 45,
+      "propertyMessageRead": true,
+      "searchMessageRead": false,
+      "propertyMessage": "Szia Dóra! A lakás csendes udvarra néz. Küldhetek még képet a nappaliról?",
+      "searchMessage": "Köszönöm Bence, a fényviszonyokra kíváncsi lennék!"
+    },
+    {
+      "key": "activity-chat-buyer-julia",
+      "property": "julia-budapest-13-3",
+      "search": "activitybuyer-search-1",
+      "actors": [
+        "property",
+        "search"
+      ],
+      "allowApproximate": true,
+      "minutesAgo": 180,
+      "propertyMessageRead": false,
+      "searchMessageRead": false,
+      "propertyMessage": "Szia! Jövő hét elején délután is meg tudom mutatni az ingatlant.",
+      "searchMessage": "Szia Júlia! A kedd délután megfelelő lenne, egyeztessünk telefonon."
+    },
+    {
+      "key": "activity-chat-seller-marton",
+      "property": "activityseller-property-1",
+      "search": "marton-budapest-search-1",
+      "actors": [
+        "property",
+        "search"
+      ],
+      "allowApproximate": true,
+      "minutesAgo": 12,
+      "propertyMessageRead": true,
+      "searchMessageRead": false,
+      "propertyMessage": "Szia Márton! A lakásomban külön nyílik a két háló, és közel van a villamos.",
+      "searchMessage": "Szia Áron! Pont ilyen elosztást keresek. Mikor lehetne megnézni?"
+    },
+    {
+      "key": "activity-chat-seller-lilla",
+      "property": "activityseller-property-1",
+      "search": "lilla-budapest-search-1",
+      "actors": [
+        "property",
+        "search"
+      ],
+      "allowApproximate": true,
+      "minutesAgo": 80,
+      "propertyMessageRead": false,
+      "searchMessageRead": true,
+      "propertyMessage": "Szia Lilla! A hirdetésben szereplő lakás még elérhető, rugalmasan mutatom.",
+      "searchMessage": "Szia Áron! Köszönöm, péntek délután ráérnék egy megtekintésre."
+    },
+    {
+      "key": "activity-chat-seller-balazs",
+      "property": "activityseller-property-1",
+      "search": "balazs-budapest-search-1",
+      "actors": [
+        "property",
+        "search"
+      ],
+      "allowApproximate": true,
+      "minutesAgo": 1440,
+      "propertyMessageRead": false,
+      "searchMessageRead": false,
+      "propertyMessage": "Szia Balázs! A környéken több park is van, és a lakás azonnal költözhető.",
+      "searchMessage": "Szia Áron! Érdekelne, írjuk össze a megtekintés előtt a kérdéseket."
+    },
+    {
+      "key": "activity-activitybuyer-replacement-1",
+      "property": "daniel-kozvetito-budapest-13-1",
+      "search": "activitybuyer-search-1",
+      "actors": [
+        "property"
+      ],
+      "allowApproximate": true
+    },
+    {
+      "key": "activity-activitybuyer-replacement-2",
+      "property": "daniel-kozvetito-budapest-13-3",
+      "search": "activitybuyer-search-1",
+      "actors": [
+        "property"
+      ],
+      "allowApproximate": true
+    },
+    {
+      "key": "activity-activitybuyer-replacement-3",
+      "property": "daniel-kozvetito-budapest-13-4",
+      "search": "activitybuyer-search-1",
+      "actors": [
+        "property"
+      ],
+      "allowApproximate": true
+    },
+    {
+      "key": "activity-activitybuyer-replacement-4",
+      "property": "kata-kozvetito-budapest-13-2",
+      "search": "activitybuyer-search-1",
+      "actors": [
+        "property"
+      ],
+      "allowApproximate": true
+    },
+    {
+      "key": "activity-activitybuyer-replacement-5",
+      "property": "kata-kozvetito-budapest-13-3",
+      "search": "activitybuyer-search-1",
+      "actors": [
+        "property"
+      ],
+      "allowApproximate": true
+    },
+    {
+      "key": "activity-activitybuyer-replacement-6",
+      "property": "kata-kozvetito-budapest-13-4",
+      "search": "activitybuyer-search-1",
+      "actors": [
+        "property"
+      ],
+      "allowApproximate": true
+    },
+    {
+      "key": "activity-activitybuyer-replacement-7",
+      "property": "gabor-kozvetito-budapest-13-2",
+      "search": "activitybuyer-search-1",
+      "actors": [
+        "property"
+      ],
+      "allowApproximate": true
+    },
+    {
+      "key": "activity-activitybuyer-replacement-8",
+      "property": "gabor-kozvetito-budapest-13-3",
+      "search": "activitybuyer-search-1",
+      "actors": [
+        "property"
+      ],
+      "allowApproximate": true
+    },
+    {
+      "key": "activity-activitybuyer-replacement-9",
+      "property": "gabor-kozvetito-budapest-13-4",
+      "search": "activitybuyer-search-1",
+      "actors": [
+        "property"
+      ],
+      "allowApproximate": true
+    },
+    {
+      "key": "activity-activitybuyer-replacement-10",
+      "property": "marton-budapest-13-2",
+      "search": "activitybuyer-search-1",
+      "actors": [
+        "property"
+      ],
+      "allowApproximate": true
+    },
+    {
+      "key": "activity-activitybuyer-replacement-11",
+      "property": "marton-budapest-13-3",
+      "search": "activitybuyer-search-1",
+      "actors": [
+        "property"
+      ],
+      "allowApproximate": true
+    },
+    {
+      "key": "activity-activitybuyer-replacement-12",
+      "property": "marton-budapest-13-4",
+      "search": "activitybuyer-search-1",
+      "actors": [
+        "property"
+      ],
+      "allowApproximate": true
+    },
+    {
+      "key": "activity-activitybuyer-replacement-13",
+      "property": "lilla-budapest-13-2",
+      "search": "activitybuyer-search-1",
+      "actors": [
+        "property"
+      ],
+      "allowApproximate": true
+    },
+    {
+      "key": "activity-activitybuyer-replacement-14",
+      "property": "lilla-budapest-13-3",
+      "search": "activitybuyer-search-1",
+      "actors": [
+        "property"
+      ],
+      "allowApproximate": true
+    },
+    {
+      "key": "activity-activitybuyer-replacement-15",
+      "property": "lilla-budapest-13-4",
+      "search": "activitybuyer-search-1",
+      "actors": [
+        "property"
+      ],
+      "allowApproximate": true
+    },
+    {
+      "key": "activity-activitybuyer-replacement-16",
+      "property": "balazs-budapest-13-2",
+      "search": "activitybuyer-search-1",
+      "actors": [
+        "property"
+      ],
+      "allowApproximate": true
+    },
+    {
+      "key": "activity-activityseller-replacement-1",
+      "property": "activityseller-property-1",
+      "search": "daniel-kozvetito-budapest-search-1",
+      "actors": [
+        "search"
+      ],
+      "allowApproximate": true
+    },
+    {
+      "key": "activity-activityseller-replacement-2",
+      "property": "activityseller-property-1",
+      "search": "daniel-kozvetito-budapest-search-2",
+      "actors": [
+        "search"
+      ],
+      "allowApproximate": true
+    },
+    {
+      "key": "activity-activityseller-replacement-3",
+      "property": "activityseller-property-1",
+      "search": "daniel-kozvetito-budapest-search-3",
+      "actors": [
+        "search"
+      ],
+      "allowApproximate": true
+    },
+    {
+      "key": "activity-activityseller-replacement-4",
+      "property": "activityseller-property-1",
+      "search": "kata-kozvetito-budapest-search-1",
+      "actors": [
+        "search"
+      ],
+      "allowApproximate": true
+    },
+    {
+      "key": "activity-activityseller-replacement-5",
+      "property": "activityseller-property-1",
+      "search": "kata-kozvetito-budapest-search-2",
+      "actors": [
+        "search"
+      ],
+      "allowApproximate": true
+    },
+    {
+      "key": "activity-activityseller-replacement-6",
+      "property": "activityseller-property-1",
+      "search": "kata-kozvetito-budapest-search-3",
+      "actors": [
+        "search"
+      ],
+      "allowApproximate": true
+    },
+    {
+      "key": "activity-activityseller-replacement-7",
+      "property": "activityseller-property-1",
+      "search": "gabor-kozvetito-budapest-search-1",
+      "actors": [
+        "search"
+      ],
+      "allowApproximate": true
+    },
+    {
+      "key": "activity-activityseller-replacement-8",
+      "property": "activityseller-property-1",
+      "search": "gabor-kozvetito-budapest-search-2",
+      "actors": [
+        "search"
+      ],
+      "allowApproximate": true
+    },
+    {
+      "key": "activity-activityseller-replacement-9",
+      "property": "activityseller-property-1",
+      "search": "gabor-kozvetito-budapest-search-3",
+      "actors": [
+        "search"
+      ],
+      "allowApproximate": true
+    },
+    {
+      "key": "activity-activityseller-replacement-10",
+      "property": "activityseller-property-1",
+      "search": "reka-budapest-search-1",
+      "actors": [
+        "search"
+      ],
+      "allowApproximate": true
+    },
+    {
+      "key": "activity-activityseller-replacement-11",
+      "property": "activityseller-property-1",
+      "search": "reka-budapest-search-2",
+      "actors": [
+        "search"
+      ],
+      "allowApproximate": true
+    },
+    {
+      "key": "activity-activityseller-replacement-12",
+      "property": "activityseller-property-1",
+      "search": "reka-budapest-search-3",
+      "actors": [
+        "search"
+      ],
+      "allowApproximate": true
+    },
+    {
+      "key": "activity-activityseller-replacement-13",
+      "property": "activityseller-property-1",
+      "search": "bence-budapest-search-1",
+      "actors": [
+        "search"
+      ],
+      "allowApproximate": true
+    },
+    {
+      "key": "activity-activityseller-replacement-14",
+      "property": "activityseller-property-1",
+      "search": "bence-budapest-search-2",
+      "actors": [
+        "search"
+      ],
+      "allowApproximate": true
+    },
+    {
+      "key": "activity-activityseller-replacement-15",
+      "property": "activityseller-property-1",
+      "search": "bence-budapest-search-3",
+      "actors": [
+        "search"
       ],
       "allowApproximate": true
     }
