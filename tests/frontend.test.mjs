@@ -497,6 +497,19 @@ test('own listing actions use that profiles unread count and editor before selec
   if(kind==='search')assert.doesNotMatch(t.document.getElementById('app').innerHTML,/feedback-package-panel|data-action="feedback-packages"/);
  }
 });
+test('owned editor cancellation and saving restore the exact clean listing URL and its original history state',async context=>{
+ for(const kind of ['property','search'])for(const action of ['cancel','save'])await context.test(kind+' '+action,async()=>{
+  const t=await setup({hash:'#settings',initialRaw:configuredCriteriaRaw(kind)}),before=t.model.getState(),id=kind==='property'?'own-p1':'own-s1',own=before[kind==='property'?'properties':'searches'].find(row=>row.id===id),href=publicListingHelpers.listingHref(kind,own.publicListingKey),writes=[],save=t.model.saveEntity;
+  await t.click({action:'own-profile',kind,id});await settle();assert.equal(t.ctx.location.pathname,href);assert.equal(t.ctx.history.state?.otthonraListingNavigation?.from,'/#settings','The owned detail has a real workspace return destination');
+  const originalState={...t.ctx.history.state,listingHistoryProbe:{origin:'settings',selectedPhoto:2}},originalUrl=href+'?view=profile&from=settings';t.ctx.history.replaceState(originalState,'',originalUrl);const originalStateJson=JSON.stringify(t.ctx.history.state);
+  t.model.saveEntity=(...args)=>{writes.push(args);return save(...args);};await t.click({action:'public-listing-own-edit',kind,id});assert.equal(t.ctx.location.hash,`#editor/${kind}/${id}`);assert.ok(t.document.getElementById('onboarding-page'));assert.equal(t.document.getElementById('entity-form').dataset.editing,'true');
+  const description='A saját részletes hirdetésből módosított leírás.';t.document.getElementById('f-description').value=description;
+  if(action==='save'){await advanceEditor(t,5);await submitEditor(t);}else await t.click({action:'editor-cancel'});await settle();
+  assert.equal(t.ctx.location.pathname+t.ctx.location.search+t.ctx.location.hash,originalUrl);assert.equal(JSON.stringify(t.ctx.history.state),originalStateJson,'Returning from the editor preserves the listing back-navigation receipt and unrelated history metadata');assert.equal(t.document.getElementById('entity-form'),null);assert.ok(t.document.getElementById('public-listing'));assert.match(t.document.getElementById('app').innerHTML,/public-listing-own-notice/);assert.doesNotMatch(t.document.getElementById('modal-root').innerHTML,/data-action="discover-(?:property|search)"/);
+  assert.equal(writes.length,action==='save'?1:0);if(action==='save'){assert.equal(writes[0][0],kind);assert.equal(writes[0][2],id);assert.equal(writes[0][1].description,description);assert.equal(writes[0][3],undefined,'An existing profile update never uses a creation receipt');assert.match(t.document.getElementById('toast').textContent,/módosításokat elmentettük/);}const after=t.model.getState();assert.deepEqual(after.active,before.active);assert.equal(after.credits,before.credits);assert.equal(after[kind==='property'?'properties':'searches'].length,before[kind==='property'?'properties':'searches'].length);
+  await t.click({action:'public-listing-back'});await settle();assert.equal(t.ctx.location.pathname+t.ctx.location.search+t.ctx.location.hash,'/#settings','Listing Back returns to the original workspace rather than reopening the editor');assert.ok(t.document.getElementById('profile-form'));assert.equal(t.document.getElementById('entity-form'),null);
+ });
+});
 test('own listing controls reject foreign, mismatched, archived and stale profiles',async()=>{
  for(const retirement of ['foreign','other-own','kind','missing','archived','route']){
   const t=await setup();await t.click({action:'own-profile',kind:'property',id:'own-p1'});await settle();const own=t.ui.getModelState().properties.find(item=>item.id==='own-p1'),before=structuredClone(t.model.getState().active);
