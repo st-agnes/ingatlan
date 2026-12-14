@@ -1,0 +1,158 @@
+name: Shared wizard diagnostics
+on:
+  push:
+    branches: [codex/shared-wizard-diagnostics-20261214]
+permissions:
+  contents: read
+jobs:
+  onboarding-integration:
+    if: contains(github.event.head_commit.message, '[hosted]')
+    concurrency:
+      group: shared-wizard-diagnostic-hosted
+      cancel-in-progress: false
+    name: Hosted UI and onboarding API integration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: otthonra_ci
+          MYSQL_USER: otthonra
+          MYSQL_PASSWORD: ci-only-password
+          MYSQL_ROOT_PASSWORD: ci-only-root-password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="MYSQL_PWD=ci-only-password mysql -h 127.0.0.1 -u otthonra otthonra_ci -e 'SELECT 1' >/dev/null 2>&1"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+    env:
+      DOTNET_NOLOGO: "true"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+      ASPNETCORE_ENVIRONMENT: Production
+      Deployment__Environment: test
+      ConnectionStrings__MySql: Server=127.0.0.1;Port=3306;Database=otthonra_ci;User=otthonra;Password=ci-only-password
+      Jwt__Key: ci-only-signing-key-for-disposable-test-environment-2026
+      Database__Initialize: "true"
+      Database__SeedDemo: "false"
+      Database__SeedTestFixtures: "false"
+      Geocoding__EnableTestGeocoder: "true"
+      Credits__EnableDemoTopup: "true"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          # Sparse checkout implicitly uses blob:none. An explicit filter
+          # would override sparse-checkout in actions/checkout.
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/data/
+            /data/streets/
+            /data/neighborhoods/search-areas.geojson.gz
+            /data/neighborhoods/sources/country-osm/municipalities.geojson.gz
+            /data/neighborhoods/sources/country-osm/named-nodes.geojson.gz
+      - uses: ./.github/actions/ci-dotnet
+      - uses: ./.github/actions/ci-node
+        with:
+          browser: 'true'
+      - name: Build the integration API
+        run: |
+          dotnet restore backend/Otthonra.Api/Otthonra.Api.csproj
+          dotnet build backend/Otthonra.Api/Otthonra.Api.csproj --no-restore
+      - name: Verify anonymous drafts and authenticated creation before the legacy suite
+        run: |
+          node scripts/dev.mjs --background
+          node backend/onboarding-smoke.mjs http://127.0.0.1:3000
+          python3 backend/onboarding-store.py "${{ job.services.mysql.id }}"
+          node scripts/dev.mjs --restart
+          node backend/onboarding-smoke.mjs http://127.0.0.1:3000 --verify
+          python3 backend/onboarding-store.py "${{ job.services.mysql.id }}"
+      - name: Verify account-wide activity notifications, feedback and legacy receipt upgrades
+        run: |
+          node backend/activity-notifications-smoke.mjs http://127.0.0.1:3000
+          python3 backend/activity-notifications-store.py "${{ job.services.mysql.id }}" --prepare-feedback
+          node backend/activity-notifications-smoke.mjs http://127.0.0.1:3000 --feedback
+          python3 backend/activity-notifications-store.py "${{ job.services.mysql.id }}"
+          node scripts/dev.mjs --stop
+          python3 backend/activity-notifications-store.py "${{ job.services.mysql.id }}" --prepare-upgrade
+          node scripts/dev.mjs --background
+          node backend/activity-notifications-smoke.mjs http://127.0.0.1:3000 --verify-upgrade
+          python3 backend/activity-notifications-store.py "${{ job.services.mysql.id }}"
+          node scripts/dev.mjs --restart
+          node backend/activity-notifications-smoke.mjs http://127.0.0.1:3000 --verify
+          python3 backend/activity-notifications-store.py "${{ job.services.mysql.id }}"
+      - name: Verify per-profile event summaries and explicit match views
+        run: node backend/profile-activity-smoke.mjs http://127.0.0.1:3000
+      - name: Test hosted login, persistence and test credits in Chromium
+        run: node tests/hosted-browser.test.mjs http://127.0.0.1:3000
+      - name: Test the repeatable hosted feedback scenario on desktop, tablet and mobile
+        run: |
+          node scripts/dev.mjs --stop
+          Database__SeedTestFixtures=true K_REVISION=ci-ui-fixtures node scripts/dev.mjs --background
+          node tests/feedback-scenario-browser.test.mjs http://127.0.0.1:3000
+      - name: Show onboarding startup logs on failure
+        if: failure()
+        run: tail -n 80 .local/dev.log 2>/dev/null || true
+      - name: Stop onboarding integration supervisor
+        if: always()
+        run: node scripts/dev.mjs --stop
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: onboarding-browser-failure
+          include-hidden-files: true
+          path: |
+            .local/browser-tests/screenshots/onboarding-*.png
+            .local/browser-tests/screenshots/hosted-*.png
+            .local/browser-tests/screenshots/feedback-scenario-*.png
+          if-no-files-found: ignore
+
+
+  browser:
+    if: contains(github.event.head_commit.message, '[browser]')
+    name: Wizard diagnostic (${{ matrix.suite }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: shared-wizard-diagnostic-${{ matrix.suite }}
+      cancel-in-progress: true
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        suite: [browser, street-search, attributes, areas, neighborhood-search, seller-form, broker, interaction, matching, seller-feedback, conversation-layout, onboarding, public-listings, landing-refund, tab-resume, activity-notifications]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/data/
+            /data/streets/
+            /data/neighborhoods/search-areas.geojson.gz
+            /data/neighborhoods/sources/country-osm/municipalities.geojson.gz
+            /data/neighborhoods/sources/country-osm/named-nodes.geojson.gz
+      - uses: ./.github/actions/ci-node
+        with:
+          browser: 'true'
+      - name: Run the relevant browser suite
+        env:
+          WIZARD_SUITE: ${{ matrix.suite }}
+        run: |
+          mkdir -p .local/browser-tests
+          WEB_PORT=3000 node scripts/serve-web.mjs > .local/browser-tests/static-server.log 2>&1 &
+          wizard_web_pid=$!
+          trap 'kill "$wizard_web_pid" 2>/dev/null || true' EXIT
+          node --input-type=module - <<'JS'
+          let ready = false;
+          for (let attempt = 0; attempt < 30; attempt++) {
+            try { if ((await fetch('http://127.0.0.1:3000/', {signal: AbortSignal.timeout(500)})).ok) { ready = true; break; } } catch {}
+            await new Promise(resolve => setTimeout(resolve, 100));
+          }
+          if (!ready) throw new Error('The diagnostic frontend did not start.');
+          JS
+          if [ "$WIZARD_SUITE" = "browser" ]; then node tests/browser.test.mjs http://127.0.0.1:3000; else node "tests/${WIZARD_SUITE}-browser.test.mjs" http://127.0.0.1:3000; fi
