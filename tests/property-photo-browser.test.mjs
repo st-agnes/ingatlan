@@ -18,16 +18,12 @@ const photoUrl=(id,variant='gallery.webp')=>`${photoOrigin}/property-photos/${id
 const ownKey='property-'+'1'.repeat(64),publicKey='property-'+'a'.repeat(64);
 const propertyId='30000000-0000-4000-8000-000000000001';
 const city={id:'city:Debrecen',kind:'city',city:'Debrecen',label:'Debrecen'};
-// One physical touch stream per page. Mixing a detached secondary CDP drag
-// with Playwright's primary-session taps can suppress Chromium's later click synthesis.
+// Keep the raw drag session attached for the page lifetime; ordinary controls
+// retain Playwright's standard tap/click actionability and native event delivery.
 const touchSessions=new WeakMap();
 async function touchSession(page){let session=touchSessions.get(page);if(!session){session=await page.context().newCDPSession(page);touchSessions.set(page,session);}return session;}
 const point=(x,y)=>({x,y,id:1,radiusX:1,radiusY:1,force:1});
-async function touchTap(locator){
- await locator.tap({trial:true});const box=await locator.boundingBox();assert.ok(box,'The touch target has an actionable bounding box');const cdp=await touchSession(locator.page());
- await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point(box.x+box.width/2,box.y+box.height/2)]});await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
-}
-const interact=(viewport,locator)=>viewport.touch?touchTap(locator):locator.click();
+const interact=(viewport,locator)=>viewport.touch?locator.tap():locator.click();
 const clone=value=>JSON.parse(JSON.stringify(value));
 const propertyData=()=>({title:'Fényképes családi ház',type:'Ház',locationId:city.id,locationIds:[city.id],locations:[city],city:city.city,street:'OTTHONRA TEST',houseNumber:'12',price:50000000,area:90,lotArea:450,rooms:3,wholeRooms:3,halfRooms:0,condition:'Jó',images:[],photoCapacity:10,photoSlots:[],expiredPhotoCount:0,availablePhotoSlots:10,description:'Saját fényképekkel feltöltött ingatlan.'});
 const draft=page=>page.evaluate(async()=> (await import('/onboarding.js')).loadDraft());
