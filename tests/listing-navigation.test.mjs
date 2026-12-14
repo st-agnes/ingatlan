@@ -308,7 +308,7 @@ test('own listings, forbidden agent pairs and signed-out viewers never open a pr
 const connectedReceipt=()=>({connected:true,matchId:'existing-match',contact:{id:'partner',name:'Kapcsolat Anna',email:'anna@example.test',phone:'+36 30 555 0191',accountType:'private'},property:{id:'target-property',title:detail.title,publicListingKey:key},searchRequest:{id:'owned-search',title:'A kapcsolódó keresésem',publicListingKey:'search-'+'b'.repeat(64)}});
 const settleConnection=()=>new Promise(resolve=>setImmediate(resolve));
 
-test('a late authorized connection keeps a cross-profile exclusion blocked and names its existing contact profile',async()=>{
+test('a late authorized connection keeps a cross-profile exclusion blocked without extra own-profile copy',async()=>{
  const blocked={...context,canDecide:false,unavailableReason:'already_connected'},pending=deferred(),author={outerHTML:''},dock={outerHTML:''},notice={innerHTML:''},stateOptions=[],h=harness({getListingContext:async()=>blocked});
  const original=h.ctx.document.getElementById;h.ctx.document.getElementById=id=>id==='public-listing-author'?author:id==='public-listing-connection-context'?notice:original(id);
  const query=h.ctx.document.querySelector;h.ctx.document.querySelector=selector=>selector==='.public-listing-decision-dock'?(dock.outerHTML?dock:null):selector==='.public-listing-page>.landing-footer'?{insertAdjacentHTML(position,markup){assert.equal(position,'beforebegin');dock.outerHTML=markup;}}:query(selector);
@@ -319,7 +319,7 @@ test('a late authorized connection keeps a cross-profile exclusion blocked and n
  pending.resolve(connectedReceipt());await settleConnection();
  assert.equal(h.app.innerHTML,painted,'Optional contact enhancement never remounts the listing or active-profile controls');
  assert.match(author.outerHTML,/public-listing-contact-info/);assert.doesNotMatch(author.outerHTML,/anna@example.test|555 0191|Kapcsolat Anna/);
- assert.match(dock.outerHTML,/public-listing-mutual-dock/);assert.doesNotMatch(dock.outerHTML,/data-action="public-listing-decision"/);assert.match(dock.outerHTML,/data-action="public-listing-open-chat" data-id="existing-match"/);assert.match(notice.innerHTML,/public-listing-other-connection/);assert.match(notice.innerHTML,/A kapcsolódó keresésem/);assert.match(notice.innerHTML,/data-action="public-listing-contact-info"/);
+ assert.match(dock.outerHTML,/public-listing-mutual-dock/);assert.doesNotMatch(dock.outerHTML,/data-action="public-listing-decision"/);assert.match(dock.outerHTML,/data-action="public-listing-open-chat" data-id="existing-match"/);assert.equal(notice.innerHTML,'','The authorized contact enhancement does not repeat the other owned profile.');
  assert.equal(h.api.view.connection.matchId,'existing-match');assert.equal(h.api.view.context.matchId,undefined);assert.equal(h.api.view.context.active.id,'active-search');assert.equal(h.api.view.context.canDecide,false);assert.equal(h.calls.activations.length,0);assert.equal(h.calls.decisions.length,0);
  await h.api.decidePublicListing(true);assert.equal(h.calls.decisions.length,0,'A forged stale decision control cannot resubmit a blocked relationship');
 });

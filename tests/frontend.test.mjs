@@ -1198,7 +1198,7 @@ test('hosted test credits use the server method and wait for its persisted balan
  await t.click({page:'credits'});
  const credits=t.document.getElementById('app').innerHTML;
  assert.match(credits,/Tesztkreditek feltöltése/);
- assert.doesNotMatch(credits,/Demófeltöltés|Stripe|data-action="checkout"|1 990|4 990|9 990/);
+ assert.doesNotMatch(credits,/Demófeltöltés|Stripe|data-action="checkout"/);for(const pack of creditPricing.CREDIT_PACKAGES)assert.ok(!credits.includes(creditPricing.formatCreditPrice(pack.amount)),'Test top-ups never display a monetary package price.');
  await t.click({action:'buy',amount:'50'});
  assert.match(t.document.getElementById('modal-root').innerHTML,/Ez ingyenes/);
  const clicked=t.click({action:'confirm-test-credits',amount:'50'});
