@@ -17,6 +17,7 @@ const optionalCodeFiles = new Set(['vendor/leaflet/leaflet.js', 'vendor/leaflet/
 for (const name of ['campaign-pages.js','campaign-pages.css']) codeFiles.add(name);
 codeFiles.add('listing-entry.js');
 codeFiles.add('activity-presentation.js');
+codeFiles.add('credit-pricing.js');
 for (const name of ['property-photo-editor.js', 'property-photo-editor.css', 'property-photo-drafts.js', 'property-photo-gallery.js', 'property-photo-gallery.css', 'property-photo-policy.js']) codeFiles.add(name);
 const mapCityFile = /^data\/map\/city-[a-f0-9]{20}\.json$/;
 const mapTownFile = /^data\/map\/town-[a-f0-9]{20}\.json$/;
@@ -111,6 +112,8 @@ async function collectFiles(directory, relative = '') {
       // Exact search boundaries remain server-only; map layers are separate,
       // simplified and content-addressed city files loaded by the viewport.
       if (key === 'data/neighborhoods.json.gz') continue;
+      // Canonical pricing is embedded by .NET and generated into credit-pricing.js.
+      if (key === 'data/credit-pricing.json') continue;
       if (!codeFiles.has(key) && !optionalCodeFiles.has(key) && !mapCityFile.test(key) && !mapTownFile.test(key) && !(key.startsWith('assets/') && assetExtensions.has(extname(name).toLowerCase()))) throw new Error(`Unexpected frontend file; refusing to publish: ${key}`);
       result.push({path, key});
     } else throw new Error(`Not a regular frontend file: ${key}`);

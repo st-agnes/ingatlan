@@ -49,13 +49,45 @@ test('a busy image processor may reject a retryable upload without changing its 
  assert.deepEqual(await adapter().uploadPropertyPhoto(new Blob(['jpeg'],{type:'image/jpeg'}),{requestId:key}),asset);assert.equal(calls,2);
 });
 
-test('property writes retain explicit photo capacity and reject galleries exceeding the selected allowance',async()=>{
- const images=Array.from({length:21},(_,index)=>`https://photos.example.test/${index}.webp`),data={...exactAddress,title:'Sok fényképes ingatlan',locationId:'district:Budapest:13',type:'Lakás',price:72.9,area:64,rooms:3,images,photoCapacity:21};let sent;
- globalThis.fetch=async(_url,options)=>{sent=JSON.parse(options.body);return response({...property,ownerId:ids.user,images,photoCapacity:21});};
- const saved=await adapter().saveEntity('property',data,ids.property);assert.equal(sent.photoCapacity,21);assert.deepEqual(sent.images,images);assert.equal(saved.photoCapacity,21);assert.equal(saved.images.length,21);
- await assert.rejects(adapter().saveEntity('property',{...data,photoCapacity:20},ids.property),/férőhely/);
- await assert.rejects(adapter().saveEntity('property',{...data,photoCapacity:undefined},ids.property),/férőhely/);
- const publicDetail=publicListingFromApi('property','property-'+'a'.repeat(64),{kind:'property',sourceKey:'property-'+'a'.repeat(64),title:property.title,listing:{...property,photoCapacity:200,images}});assert.equal(Object.hasOwn(publicDetail.listing,'photoCapacity'),false);assert.equal(publicDetail.listing.images.length,21);
+test('photo writes keep linear selected capacity and leave mixed expired ownership validation to the server',async()=>{
+ const images=Array.from({length:12},(_,index)=>`https://photos.example.test/${index}.webp`),data={...exactAddress,title:'Sok fényképes ingatlan',locationId:'district:Budapest:13',type:'Lakás',price:72.9,area:64,rooms:3,images,photoCapacity:12,photoPurchaseCredits:2};let sent;
+ globalThis.fetch=async(_url,options)=>{sent=JSON.parse(options.body);return response({...property,ownerId:ids.user,images,photoCapacity:12});};
+ const saved=await adapter().saveEntity('property',data,ids.property);assert.equal(sent.photoCapacity,12);assert.equal(sent.photoPurchaseCredits,2);assert.deepEqual(sent.images,images);assert.equal(saved.photoCapacity,12);assert.equal(saved.images.length,12);
+ await adapter().saveEntity('property',{...data,photoCapacity:10},ids.property);assert.equal(sent.photoCapacity,10,'Expired own images may exceed active capacity; only the backend knows purchased rights');
+ await assert.rejects(adapter().saveEntity('property',{...data,photoCapacity:111},ids.property),/10 és 110/);
+ await assert.rejects(adapter().saveEntity('property',{...data,images:Array.from({length:111},(_,index)=>`https://photos.example.test/${index}.webp`),photoCapacity:110},ids.property),/110/);
+ await assert.rejects(adapter().saveEntity('property',{...data,images:[images[0],images[0]]},ids.property),/csak egyszer/);
+ const publicDetail=publicListingFromApi('property','property-'+'a'.repeat(64),{kind:'property',sourceKey:'property-'+'a'.repeat(64),title:property.title,listing:{...property,photoCapacity:12,photoSlots:[{id:'secret-slot',url:images[11]}],expiredPhotoCount:1,availablePhotoSlots:0,images}});for(const field of ['photoCapacity','photoSlots','expiredPhotoCount','availablePhotoSlots'])assert.equal(Object.hasOwn(publicDetail.listing,field),false);assert.equal(publicDetail.listing.images.length,12);
+});
+
+test('owned photo slots retain only safe renewal metadata and are never forwarded as editable rights',async()=>{
+ const slot={id:'55555555-5555-5555-5555-555555555555',url:'https://photos.example.test/expired.webp',expiresAt:'2026-12-01T10:00:00Z',expired:true,isFree:false,ownerEmail:'PRIVATE',renewalRequestId:'PRIVATE'};
+ const api=adapter(),calls=routes(accountRoutes({'/api/me/entities':{properties:[{...property,ownerId:ids.user,images:[slot.url],photoCapacity:10,photoSlots:[slot,{...slot,id:'bad',expiresAt:'invalid'}],expiredPhotoCount:1,availablePhotoSlots:10}],searchRequests:[search]}}));
+ const saved=(await api.getState()).properties[0];assert.deepEqual(saved.photoSlots,[{id:slot.id,url:slot.url,expiresAt:slot.expiresAt,expired:true,isFree:false}]);assert.equal(saved.expiredPhotoCount,1);assert.equal(saved.availablePhotoSlots,10);assert.doesNotMatch(JSON.stringify(saved),/PRIVATE|renewalRequestId|ownerEmail/);
+ routes({['/api/properties/'+ids.property]:options=>{const body=JSON.parse(options.body);for(const field of ['photoSlots','expiredPhotoCount','availablePhotoSlots'])assert.equal(Object.hasOwn(body,field),false);return response({...property,ownerId:ids.user,...body});}});
+ await api.saveEntity('property',{...saved,...exactAddress,photoSlots:[{...slot,expiresAt:'2099-01-01T00:00:00Z'}]},ids.property);
+ assert.equal(calls.length,3);
+});
+
+test('photo renewal sends one explicit authenticated receipt and validates property and slot binding',async()=>{
+ const api=adapter(),slotId='55555555-5555-5555-5555-555555555555',requestId='66666666-6666-4666-8666-666666666666',slot={id:slotId,url:'https://photos.example.test/paid.webp',expiresAt:'2027-06-14T10:00:00Z',expired:false,isFree:false};let count=0;
+ globalThis.fetch=async(url,options)=>{count++;assert.equal(url,`https://api.example.hu/api/properties/${ids.property}/photo-slots/${slotId}/renew`);assert.equal(options.method,'POST');assert.equal(options.headers.Authorization,'Bearer sample-token');assert.deepEqual(JSON.parse(options.body),{requestId});return response({property:{...property,ownerId:ids.user,photoSlots:[slot],photoCapacity:11,images:[slot.url]},credits:23,charged:1,slot});};
+ const receipt=await api.renewPropertyPhotoSlot(ids.property,slotId,{requestId});assert.equal(receipt.credits,23);assert.equal(receipt.charged,1);assert.equal(receipt.slot.expiresAt,slot.expiresAt);assert.equal(receipt.property.photoSlots[0].id,slotId);assert.equal(count,1);
+ for(const args of [['',slotId,{requestId}],[ids.property,'',{requestId}],[ids.property,slotId,{requestId:'bad'}]])await assert.rejects(api.renewPropertyPhotoSlot(...args),/azonosító/);assert.equal(count,1);
+ globalThis.fetch=async()=>response({property:{...property,id:'other'},credits:23,charged:1,slot});await assert.rejects(api.renewPropertyPhotoSlot(ids.property,slotId,{requestId}),/válasza/);
+ globalThis.fetch=async()=>response({message:'Nincs elegendő kredit.'},402);await assert.rejects(api.renewPropertyPhotoSlot(ids.property,slotId,{requestId}),error=>error.status===402);
+});
+
+test('photo renewal never retries an uncertain debit and respects a cancelled owner view',async()=>{
+ const api=adapter(),slotId='55555555-5555-5555-5555-555555555555',requestId='66666666-6666-4666-8666-666666666666';let count=0;
+ globalThis.fetch=async()=>{count++;return response({message:'Bizonytalan válasz'},503);};await assert.rejects(api.renewPropertyPhotoSlot(ids.property,slotId,{requestId}),error=>error.status===503);assert.equal(count,1);
+ const controller=new AbortController();controller.abort();await assert.rejects(api.renewPropertyPhotoSlot(ids.property,slotId,{requestId,signal:controller.signal}),error=>error.code==='API_READ_CANCELLED');assert.equal(count,1);
+});
+
+test('photo expiry notifications preserve the exact owned photo editor target without an incoming pair',async()=>{
+ const target={page:'photos',entityKind:'property',entityId:ids.property,propertyId:ids.property,searchRequestId:null,matchId:null};
+ routes({'/api/notifications/n1/context':{notification:{id:'n1',kind:'photo_expired',target},target,available:true,canActivate:true}});
+ const context=await adapter().getNotificationContext('n1');assert.equal(context.available,true);assert.equal(context.canActivate,true);assert.deepEqual(context.target,target);assert.equal(context.item,null);
 });
 
 test('matched-card metadata preserves server perspective and never invents a perfect historical score',async()=>{
@@ -1534,4 +1566,13 @@ test('search insights use one owner-authenticated read and strictly aggregate wi
  const calls=routes({['/api/searches/'+ids.search+'/insights']:raw}),api=adapter(),before={...api},result=await api.getSearchInsights(ids.search);
  assert.deepEqual(result,{searchRequestId:ids.search,stats:{uniqueViewers:3,sellerLikes:2,buyerLikes:4,matchedViewers:1,matchRate:33.3}});assert.equal(calls.length,1);assert.equal(calls[0].method,'GET');assert.equal(calls[0].headers.Authorization,'Bearer sample-token');assert.equal(api.active,before.active);assert.equal(api.userId,before.userId);assert.doesNotMatch(JSON.stringify(result),/PRIVATE|feedback|viewerUserId|respondent/);
  await assert.rejects(api.getSearchInsights(''),/keresésazonosító/);assert.equal(calls.length,1);const controller=new AbortController();controller.abort();await assert.rejects(api.getSearchInsights(ids.search,{signal:controller.signal}),error=>error.code==='API_READ_CANCELLED');assert.equal(calls.length,1);
+});
+
+test('photo purchase authorization preserves zero versus historical absence and rejects unbounded budgets',async()=>{
+ const data={...exactAddress,title:'Kifejezetten jóváhagyott költség',locationId:'district:Budapest:13',type:'Lakás',price:70,area:60,rooms:3,images:[]};let calls=0,last;
+ globalThis.fetch=async(_url,options)=>{calls++;last=JSON.parse(options.body);return response({...property,ownerId:ids.user});};
+ await adapter().saveEntity('property',data,ids.property);assert.equal(Object.hasOwn(last,'photoPurchaseCredits'),false,'Old frozen receipt payloads retain the missing field');
+ await adapter().saveEntity('property',{...data,photoPurchaseCredits:0},ids.property);assert.equal(last.photoPurchaseCredits,0);
+ await adapter().saveEntity('property',{...data,photoPurchaseCredits:'100'},ids.property);assert.equal(last.photoPurchaseCredits,100);
+ for(const photoPurchaseCredits of [-1,0.5,101,'bad',true])await assert.rejects(adapter().saveEntity('property',{...data,photoPurchaseCredits},ids.property),/kredit|fénykép/);assert.equal(calls,3);
 });

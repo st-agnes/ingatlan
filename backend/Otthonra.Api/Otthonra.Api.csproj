@@ -6,6 +6,7 @@
     <Compile Include="../Otthonra.StreetIndex/StreetSearchText.cs" Link="StreetIndex/StreetSearchText.cs" />
     <EmbeddedResource Include="Data/test-fixtures.json" LogicalName="Otthonra.Api.TestFixtures.json" />
     <EmbeddedResource Include="Data/regions.json" LogicalName="Otthonra.Api.Regions.json" />
+    <EmbeddedResource Include="../../dist/data/credit-pricing.json" LogicalName="Otthonra.Api.CreditPricing.json" />
     <EmbeddedResource Include="../../dist/data/settlements.json" LogicalName="Otthonra.Api.Settlements.json" />
     <EmbeddedResource Include="../../dist/data/agglomerations.json" LogicalName="Otthonra.Api.Agglomerations.json" />
     <EmbeddedResource Include="../../dist/data/neighborhoods.json.gz" LogicalName="Otthonra.Api.Neighborhoods.json.gz" />

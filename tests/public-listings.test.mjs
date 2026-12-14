@@ -4,6 +4,7 @@ import {listingHref,parsePublicListingRoute,createPublicRouteLocation,createList
 import {interestIconMarkup,decisionDockMarkup,mutualContactMarkup,connectionQuickActionsMarkup,INTEREST_SENT_MESSAGE} from '../dist/interest.js';
 import {matchComparisonMarkup} from '../dist/matching-presentation.js';
 import {evaluateMatch} from '../dist/matching.js';
+import {MAX_PROPERTY_PHOTOS} from '../dist/property-photo-policy.js';
 
 const key='property-'+'a'.repeat(64),searchKey='search-'+'b'.repeat(64);
 const property={kind:'property',key,sourceKey:key,title:'Világos otthon <szöveg>',ownerFirstName:'Anna',ownerAccountType:'private',listing:{
@@ -96,10 +97,10 @@ test('public photo collages show five bounded tiles while teaser cards use the s
  assert.ok(markup.includes(images[0]));assert.ok(markup.includes(images[1].replace('gallery.webp','thumb.webp')));
  const teaser=publicPropertyCard({...detail.listing,sourceKey:key});assert.ok(teaser.includes(images[0].replace('gallery.webp','thumb.webp')));assert.ok(!teaser.includes(images[0]));
 });
-test('public detail sanitization retains the purchased 200-photo capacity without rendering an unbounded page',()=>{
- const images=Array.from({length:200},(_,index)=>`https://photos.example/property-photos/${String(index).padStart(32,'0')}/gallery.webp`),detail={...property,listing:{...property.listing,images}};
- assert.equal(safeListingImages(detail.listing).length,200);assert.equal(safeListingImages(detail.listing).at(-1),images.at(-1));
- const markup=publicListingMarkup(detail);assert.equal((markup.match(/data-action="photo-gallery-open"/g)||[]).length,5);assert.match(markup,/>\+195<\/span>/);assert.ok(!markup.includes(images.at(-1)));
+test('public detail sanitization retains the shared photo maximum and rejects overflow without rendering an unbounded page',()=>{
+ const images=Array.from({length:MAX_PROPERTY_PHOTOS+1},(_,index)=>`https://photos.example/property-photos/${String(index).padStart(32,'0')}/gallery.webp`),detail={...property,listing:{...property.listing,images}};
+ const safe=safeListingImages(detail.listing);assert.equal(safe.length,MAX_PROPERTY_PHOTOS);assert.equal(safe.at(-1),images[MAX_PROPERTY_PHOTOS-1]);assert.ok(!safe.includes(images[MAX_PROPERTY_PHOTOS]));
+ const markup=publicListingMarkup(detail);assert.equal((markup.match(/data-action="photo-gallery-open"/g)||[]).length,5);assert.ok(markup.includes('>+'+(MAX_PROPERTY_PHOTOS-5)+'</span>'));assert.ok(!markup.includes(images.at(-1)));
 });
 test('public detail visibility cannot accidentally echo a hidden house number through legacy address fields',()=>{
  const detail={...property,listing:{...property.listing,hideStreet:false,hideHouseNumber:true,address:'Titkos út 99999'}};
@@ -180,11 +181,9 @@ test('an existing listing connection prevents reconnecting through another owned
   assert.match(markup,/public-listing-mutual-dock/);assert.match(markup,/data-action="public-listing-open-chat" data-id="other-profile-match"/);
   assert.match(markup,/href="mailto:authorized@example.test"/);assert.match(markup,/href="tel:\+36305550191"/);
   assert.equal((markup.match(/id="public-listing-connection-context"/g)||[]).length,1);
-  assert.match(markup,new RegExp('A másik '+(activeKind==='search'?'kereséseddel':'ingatlanoddal')+' már kapcsolatban vagytok:'));
-  assert.match(markup,/Másik &lt;saját&gt; profil/);assert.doesNotMatch(markup,/<saját>/);
-  assert.ok(markup.includes(`href="${listingHref(activeKind,ownKey)}" data-action="own-profile" data-kind="${activeKind}" data-id="${otherId}"`));
-  assert.ok(markup.indexOf('id="public-listing-connection-context"')>markup.indexOf('class="public-listing-description"'),'The historical relationship is shown separately below the advertisement');
-  assert.match(listingOtherConnectionMarkup(context,{kind,connection}),/data-action="public-listing-contact-info"/,'The named existing relationship remains independently inspectable');
+  assert.doesNotMatch(markup,/A másik (?:kereséseddel|ingatlanoddal)|Másik &lt;saját&gt; profil|public-listing-other-connection/,'An established contact does not explain another owned profile');
+  assert.ok(!markup.includes(`data-id="${otherId}"`),'The historical owned profile is not rendered as extra context');
+  assert.equal(listingOtherConnectionMarkup(context,{kind,connection}),'','Existing contact choices remain sufficient without a separate relationship notice');
   const sameProfile={...connection,[field]:{...connection[field],id:context.active.id}};
   assert.equal(listingOtherConnectionMarkup(context,{kind,connection:sameProfile}),'','A stale same-profile response cannot be described as a different profile');
  }
@@ -199,7 +198,7 @@ test('the authenticated context can supply an existing connection without anothe
    assert.equal(listingScopedConnection(context,{kind,connection}),existingConnection,'A verified context connection remains authoritative even if an optional lookup has stale negative data');
    const markup=publicListingMarkup(detail,{signedIn:true,context,connection});
    assert.doesNotMatch(markup,/data-action="public-listing-decision"/);assert.match(markup,/data-action="public-listing-open-chat" data-id="existing-context-match"/);
-   assert.match(markup,/href="mailto:already@example.test"/);assert.match(markup,/Korábbi saját profil/);assert.match(markup,/Anna elérhetőségei és beszélgetés/);
+   assert.match(markup,/href="mailto:already@example.test"/);assert.doesNotMatch(markup,/Korábbi saját profil|public-listing-other-connection/);assert.match(markup,/Anna elérhetőségei és beszélgetés/);
   }
   const currentOwned={...existingConnection,[field]:{...existingConnection[field],id:context.active.id}};
   assert.equal(listingOtherConnectionMarkup({...context,existingConnection:currentOwned},{kind}),'','The inverse exclusion does not call the currently owned profile another profile');

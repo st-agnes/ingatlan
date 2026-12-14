@@ -191,10 +191,11 @@ api.MapNotifications();
 api.MapPropertyPhotos();
 api.MapSellerFeedback();
 if (deployment.IsTest && builder.Configuration.GetValue<bool>("Database:SeedTestFixtures")) api.MapFeedbackTestScenario();
-api.MapGet("/me", async (AppDb db, ClaimsPrincipal principal, LikeRefundService refunds, CancellationToken cancellationToken) =>
+api.MapGet("/me", async (AppDb db, ClaimsPrincipal principal, LikeRefundService refunds, TimeProvider clock, CancellationToken cancellationToken) =>
 {
     var userId = principal.UserId();
     await refunds.RunAsync(userId, cancellationToken);
+    await PropertyPhotoTerms.ProcessDueAsync(db, clock.GetUtcNow().UtcDateTime, userId, cancellationToken);
     var user = await CurrentUser(db, principal);
     var unreadNotificationCount = await db.UserNotifications.CountAsync(item => item.UserId == userId && item.ReadAt == null, cancellationToken);
     var newNotificationCount = await NotificationVisits.Since(db.UserNotifications.AsNoTracking(), userId, user.NotificationLastVisitAt).CountAsync(cancellationToken);
@@ -288,12 +289,12 @@ api.MapPut("/properties/{id:guid}", async (Guid id, PropertyInput input, AppDb d
     var owner = (await ActivityNotifications.LockUsersAsync(db, [uid], cancellationToken)).Single();
     var p = (await db.Properties.FromSqlInterpolated($"SELECT * FROM `Properties` WHERE `Id` = {id} FOR UPDATE").ToListAsync(cancellationToken))
         .SingleOrDefault(row => row.OwnerId == uid && !row.Archived) ?? throw new ApiException(404, "Az ingatlan nem található.");
-    var capacity = p.PhotoCapacity;
+    var photoTerms = p.PhotoSlotsJson;
+    var photoWorkAt = p.PhotoWorkAt;
     db.Entry(p).CurrentValues.SetValues(proposed);
     p.NeighborhoodIdsJson = proposed.NeighborhoodIdsJson;
-    p.PhotoCapacity = capacity;
-    // Validate capacity again against the current locked row, not a stale editor snapshot.
-    if (Dto.Strings(p.ImagesJson).Length > PropertyPhotoCapacity.Resolve(capacity, input.PhotoCapacity)) throw new ApiException(400, "Nincs elegendő képférőhely.");
+    p.PhotoSlotsJson = photoTerms;
+    p.PhotoWorkAt = photoWorkAt;
     await PropertyPhotos.BindAsync(db, p, input, owner, app.Services.GetRequiredService<PropertyImageSettings>(), DateTime.UtcNow, cancellationToken);
     // Address, coordinates and memberships are one value, even when a concurrent
     // editor changed the row while this request was waiting on the provider.

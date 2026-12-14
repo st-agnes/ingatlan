@@ -10,6 +10,7 @@ COPY backend/Otthonra.Api/ backend/Otthonra.Api/
 COPY backend/Otthonra.StreetIndex/ backend/Otthonra.StreetIndex/
 COPY dist/data/settlements.json dist/data/settlements.json
 COPY dist/data/agglomerations.json dist/data/agglomerations.json
+COPY dist/data/credit-pricing.json dist/data/credit-pricing.json
 COPY dist/data/neighborhoods.json.gz dist/data/neighborhoods.json.gz
 COPY dist/data/streets.json.gz dist/data/streets.json.gz
 COPY data/neighborhoods/sources/country-osm/municipalities.geojson.gz data/neighborhoods/sources/country-osm/municipalities.geojson.gz

@@ -140,12 +140,10 @@ export function listingScopedConnection(context,{kind,connection}={}){
  delete scoped.seenAt;
  return scoped;
 }
-export function listingOtherConnectionMarkup(context,{kind,connection}={}){
- if(context?.unavailableReason==='own_listing'||context?.matchId)return '';
- const raw=existingListingConnection(context,connection),active=relevantListingActive(context,kind),profile=active?.kind==='property'?raw?.property:raw?.searchRequest;
- if(!active||typeof profile?.id!=='string'||!profile.id||profile.id===active.id)return '';
- const href=listingHref(active.kind,profile.publicListingKey),title=esc(profile.title||(active.kind==='search'?'Másik keresésed':'Másik ingatlanod'));
- return `<aside class="public-listing-other-connection" aria-label="Kapcsolat egy másik saját profiloddal"><div><p>A másik ${active.kind==='search'?'kereséseddel':'ingatlanoddal'} már kapcsolatban vagytok:</p>${href?`<a class="own-profile-link" href="${esc(href)}" data-action="own-profile" data-kind="${active.kind}" data-id="${esc(profile.id)}">${title}</a>`:`<strong>${title}</strong>`}</div><button type="button" class="btn btn-outline" data-action="public-listing-contact-info">Kapcsolatfelvétel</button></aside>`;
+export function listingOtherConnectionMarkup(){
+ // The established relationship still authorizes contact choices, without
+ // explaining which of the viewer's own profiles originally connected.
+ return '';
 }
 export function listingDecisionMarkup(context,{kind,connection}={}){
  if(!['property','search'].includes(kind)||context?.unavailableReason==='own_listing')return '';

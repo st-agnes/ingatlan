@@ -19,6 +19,8 @@ public sealed record LandingPropertyTeaser(string Key, string Title, string Type
     string OwnerAccountType, string OwnerFirstName = "", LandingPropertyPrefill? Prefill = null, string SourceKey = "", string Image = "")
 {
     public string Href => "#listing/property/" + SourceKey;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public DateTime? ImageExpiresAt { get; init; }
 }
 public sealed record PublicLandingResponse(IReadOnlyList<LandingRegion> Regions, LandingRegion? Region,
     string Scope, LandingSearchTeaser[] Searches, LandingPropertyTeaser[] Properties);
@@ -91,11 +93,15 @@ public static class PublicLanding
         if (location is null) return null;
         var type = SafeType(property.Type);
         var rooms = Rules.RoomCounts(property);
+        var image = PropertyPhotoTerms.VisibleImages(property).FirstOrDefault() ?? "";
+        var imageExpiry = PropertyPhotoTerms.Read(property).FirstOrDefault(slot => slot.Url is not null && slot.Url == image)?.ExpiresAt;
         return (new LandingPropertyTeaser("", PublicListings.Title(property.Title, "Eladó " + type.ToLowerInvariant()), type, location.Label,
             property.Price, property.Area, rooms.WholeRooms >= 0 ? rooms.WholeRooms : null,
             rooms.HalfRooms >= 0 ? rooms.HalfRooms : null, property.Rooms,
             type == "Ház" ? SafeBound(property.LotArea) : null, AccountTypes.PublicType(accountType), ownerGivenName is null ? PublicProfile.FirstName(ownerName) : PublicProfile.GivenName(ownerGivenName),
-            LandingPrefill.Property(property, location), SourceKey("property", property.Id), PublicListings.Images(property.ImagesJson).FirstOrDefault() ?? ""),
+            LandingPrefill.Property(property, location), SourceKey("property", property.Id), image) {
+                ImageExpiresAt = imageExpiry
+            },
             RegionCatalog.ForLocation(location));
     }
 }
@@ -110,6 +116,7 @@ public sealed class PublicLandingSnapshot
         public LandingCandidatePool<LandingPropertyTeaser> Properties { get; } = new(random);
     }
     private readonly Dictionary<string, Content> contents;
+    public DateTime? PhotoDeadline { get; private set; }
 
     public PublicLandingSnapshot(Random? random = null)
     {
@@ -131,6 +138,7 @@ public sealed class PublicLandingSnapshot
     public void Add(Property property, string? accountType, string? ownerName = null, string? ownerGivenName = null)
     {
         if (PublicLanding.PropertyTeaser(property, accountType, ownerName, ownerGivenName) is not { } item) return;
+        if (PropertyPhotoTerms.NextExpiry(property) is { } deadline && (PhotoDeadline is null || deadline < PhotoDeadline)) PhotoDeadline = deadline;
         var candidate = new LandingCandidate<LandingPropertyTeaser>(property.Id, item.Teaser, LandingTraits.From(item.Teaser));
         foreach (var id in item.Regions.Prepend(""))
         {
@@ -148,7 +156,8 @@ public sealed class PublicLandingSnapshot
                 Prefill = LandingPrefill.Clone(candidate.Value.Prefill)
             }).ToArray();
             var properties = content.Properties.Select(16).Select((candidate, index) => candidate.Value with {
-                Key = "property-" + (index + 1), Prefill = LandingPrefill.Clone(candidate.Value.Prefill)
+                Key = "property-" + (index + 1), Prefill = LandingPrefill.Clone(candidate.Value.Prefill),
+                Image = candidate.Value.ImageExpiresAt <= DateTime.UtcNow ? "" : candidate.Value.Image
             }).ToArray();
             return new(RegionCatalog.All, region, region is null ? "national" : "region", searches, properties);
         }
@@ -172,7 +181,7 @@ public sealed class PublicLandingCache
             if (previous is not null && previous.ExpiresAt > DateTime.UtcNow) return previous.Snapshot;
             var snapshot = new PublicLandingSnapshot();
             await ReadSnapshotAsync(db, snapshot, cancellationToken);
-            Volatile.Write(ref cached, new Cached(DateTime.UtcNow.AddSeconds(60), snapshot));
+            Volatile.Write(ref cached, new Cached(snapshot.PhotoDeadline is { } deadline && deadline < DateTime.UtcNow.AddSeconds(60) ? deadline : DateTime.UtcNow.AddSeconds(60), snapshot));
             return snapshot;
         }
         finally { gate.Release(); }
@@ -202,7 +211,7 @@ public sealed class PublicLandingCache
             p.`Rooms`,p.`WholeRooms`,p.`HalfRooms`,p.`LotArea`,p.`Condition`,p.`Building`,
             p.`ConstructionAge`,p.`View`,p.`CeilingHeight`,p.`Floor`,p.`FloorIsUpperRange`,
             p.`BuildingFloors`,p.`AirConditioning`,p.`PrivateGarden`,p.`HeatingType`,
-            p.`Balcony`,p.`Elevator`,p.`Title`,p.`ImagesJson`,p.`IsAttic`,
+            p.`Balcony`,p.`Elevator`,p.`Title`,p.`ImagesJson`,p.`PhotoSlotsJson`,p.`IsAttic`,
             p.`EnergyRating`,p.`EnergyRatingScheme`,u.`FirstName`,u.`AccountType`,
             COALESCE((SELECT JSON_ARRAYAGG(n.`NeighborhoodId`) FROM `PropertyNeighborhoods` n
                 WHERE n.`PropertyId`=p.`Id`),JSON_ARRAY()) AS `NeighborhoodIdsJson`
@@ -271,7 +280,7 @@ public sealed class PublicLandingCache
                         FloorIsUpperRange = Flag(reader, "FloorIsUpperRange"), BuildingFloors = Integer(reader, "BuildingFloors"),
                         AirConditioning = NullableFlag(reader, "AirConditioning"), PrivateGarden = NullableFlag(reader, "PrivateGarden"),
                         HeatingType = Text(reader, "HeatingType"), Balcony = NullableFlag(reader, "Balcony"),
-                        Elevator = Flag(reader, "Elevator"), Title = Text(reader, "Title"), ImagesJson = Text(reader, "ImagesJson"),
+                        Elevator = Flag(reader, "Elevator"), Title = Text(reader, "Title"), ImagesJson = Text(reader, "ImagesJson"), PhotoSlotsJson = Text(reader, "PhotoSlotsJson"),
                         IsAttic = NullableFlag(reader, "IsAttic"), EnergyRating = Text(reader, "EnergyRating"),
                         EnergyRatingScheme = Text(reader, "EnergyRatingScheme"), NeighborhoodIdsJson = Text(reader, "NeighborhoodIdsJson")
                     }, Text(reader, "AccountType"), ownerGivenName: Text(reader, "FirstName"));

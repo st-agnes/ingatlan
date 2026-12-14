@@ -66,6 +66,7 @@ public static class ActivityNotifications
         var page = item.Kind switch {
             "incoming_like" or "incoming_expiring" => "incoming", "match_created" or "message_received" => "messages",
             "feedback_received" or "feedback_completed" or "feedback_expired" => "insights",
+            "photo_expired" => "photos",
             "credit_added" or "like_refund" or "feedback_refund" => "credits", _ => null
         };
         return page is null ? null : new(page, item.EntityKind, item.EntityId, item.PropertyId, item.SearchRequestId, item.MatchId);

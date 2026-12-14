@@ -933,6 +933,22 @@ body:has(.messages-chat-view) .content{padding-bottom:105px}
 .connection-card.is-expired .entity-card-content,.connection-card.is-expired .entity-card-content p{color:#858981}.connection-card.is-expired a.listing-title-link{color:#858981;text-decoration:underline;cursor:pointer}
 .connection-card.is-expired .account-type-icon{background:#eeefeb;border-color:#dadcd6;color:#92968e}.connection-card.is-expired .incoming-match-score{background:#e0e3db;border-color:#d3d7cc;color:#818879;cursor:default}
 .connection-card.is-expired .decision-dock{filter:grayscale(1);opacity:.6}.connection-card.is-expired .incoming-expiry-label{color:#898d83;background:#f2f3ef;border-color:#d9dcd4}
-#candidate .discovery-incoming-interest{grid-column:1/-1;justify-self:center;max-width:100%;padding:8px 13px;border:1px solid #e3bd89;border-radius:9px;background:#fff0dcf5;color:#8d531f;font-size:12px;line-height:1.4;font-weight:750;text-align:center;box-shadow:0 2px 8px #0000000c}
+/* Keep all discovery labels anchored to the same top row, including narrow phones. */
+#candidate .discovery-hero-top>.discovery-metrics{grid-column:1;grid-row:1}
+#candidate .discovery-hero-top>.discovery-owner{grid-column:-2/-1;grid-row:1}
+#candidate .discovery-hero-top:has(>.discovery-incoming-interest){grid-template-columns:minmax(0,1fr) minmax(0,1.35fr) minmax(0,1fr);gap:10px}
+#candidate .discovery-incoming-interest{grid-column:2;grid-row:1;justify-self:center;align-self:start;min-width:0;max-width:100%;padding:7px 10px;border:1px solid #be3236;border-radius:9px;background:#be3236;color:#fff;text-align:center;overflow-wrap:normal;box-shadow:0 2px 8px #0000000c}
+#candidate .discovery-hero-top .discovery-metrics>.score,
+#candidate .discovery-hero-top .discovery-metrics>.specialization,
+#candidate .discovery-incoming-interest{font-family:Manrope,sans-serif;font-size:12px;line-height:1.4;font-weight:750}
+#candidate .discovery-hero-top .discovery-metrics>.score,
+#candidate .discovery-hero-top .discovery-metrics>.specialization{min-height:36px;padding:6px 8px;gap:6px}
+#candidate .discovery-hero-top .discovery-metrics>button>svg{width:16px;height:16px}
+@media(max-width:720px){#candidate .discovery-hero-top:has(>.discovery-incoming-interest){gap:7px}#candidate .discovery-incoming-interest{padding:6px 7px}}
 .decision-dock .decision-labels,.discovery-decision-dock .decision-labels{font-size:11px;font-weight:650}.decision-dock .decision-labels small,.discovery-decision-dock .decision-like-caption small{font-size:10px;font-weight:650}
 body:has(.messages-chat-view) .content{padding-top:8px}.messages-toolbar.messages-chat-toolbar{padding:0;margin:0 0 8px}.messages-layout.messages-chat-view{margin-top:0}
+
+/* Keep long photo saves visible without replacing the editor or its draft. */
+.photo-upload-progress-panel{position:fixed;z-index:1400;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);width:min(440px,calc(100vw - 32px));padding:20px 24px;border:1px solid #d5dacd;border-radius:14px;background:#fff;box-shadow:0 12px 45px #17251635;color:#293d2d;pointer-events:none}
+.photo-upload-progress-panel strong{display:block;font-size:19px;font-weight:800;line-height:1.35}.photo-upload-progress-panel p{margin:8px 0 12px;font-size:14px;line-height:1.5}.photo-upload-progress-panel progress{display:block;width:100%;height:13px;accent-color:#668249}
+.entity-card-image .expired-property-photos{position:absolute;z-index:2;right:10px;top:10px;border:0;border-radius:7px;background:#bb3037;color:#fff;padding:7px 10px;font-size:12px;font-weight:750;cursor:pointer}.entity-card-image:has(.expired-property-photos)>.score{right:auto;left:10px}

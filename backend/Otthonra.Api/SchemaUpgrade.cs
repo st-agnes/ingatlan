@@ -44,7 +44,8 @@ public static class SchemaUpgrade
     private static readonly (string Table, string Column, string Definition)[] Additions =
     [
         ("Properties", "LocationId", "varchar(255) NOT NULL DEFAULT ''"),
-        ("Properties", "PhotoCapacity", "int NOT NULL DEFAULT 10"),
+        ("Properties", "PhotoSlotsJson", "longtext NULL"),
+        ("Properties", "PhotoWorkAt", "datetime(6) NULL"),
         ("Properties", "LotArea", "decimal(18,2) NULL"),
         ("Properties", "ConstructionAge", "varchar(255) NOT NULL DEFAULT ''"),
         ("Properties", "View", "varchar(255) NOT NULL DEFAULT ''"),
@@ -156,13 +157,8 @@ public static class SchemaUpgrade
             await EnsureIndex(connection, "__PropertyPhotoGarbage", "IX_PropertyPhotoGarbage_CreatedAt_AssetId", "CREATE INDEX `IX_PropertyPhotoGarbage_CreatedAt_AssetId` ON `__PropertyPhotoGarbage` (`CreatedAt`,`AssetId`)", cancellationToken);
             await EnsureColumn(connection, "PropertyPhotoAssets", "LeaseId", "char(36) COLLATE ascii_general_ci NULL", cancellationToken);
             await EnsureColumn(connection, "PropertyPhotoAssets", "LeaseExpiresAt", "datetime(6) NULL", cancellationToken);
-            if (Convert.ToInt32(await Scalar(connection, "SELECT COUNT(*) FROM `__OtthonraSchemaVersions` WHERE `Version`=@version", cancellationToken, ("version", PropertyImagesVersion))) == 0)
-            {
-                // The former editor allowed twelve photos. Existing owners keep
-                // those images and receive the twenty-slot tier without a debit.
-                await Execute(connection, "UPDATE `Properties` SET `PhotoCapacity`=20 WHERE `PhotoCapacity`=10 AND CASE WHEN JSON_VALID(`ImagesJson`) THEN JSON_LENGTH(`ImagesJson`) ELSE 0 END > 10", cancellationToken);
-                await Execute(connection, "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`,`AppliedAt`) VALUES (@version,UTC_TIMESTAMP(6))", cancellationToken, ("version", PropertyImagesVersion));
-            }
+            await Execute(connection, "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`,`AppliedAt`) VALUES (@version,UTC_TIMESTAMP(6))", cancellationToken, ("version", PropertyImagesVersion));
+            await UpgradePhotoTerms(connection, repairSyntheticPropertyAttributes, cancellationToken);
             await UpgradeUserNames(connection, cancellationToken);
             // Must precede any EF backfill: the current model reads Position
             // directly and no longer maps the two legacy scalar columns.
@@ -467,6 +463,76 @@ public static class SchemaUpgrade
         }
         await Execute(connection, "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`,`AppliedAt`) VALUES (@version,UTC_TIMESTAMP(6))",
             cancellationToken, ("version", RequiredPropertyAttributesVersion));
+    }
+
+    private static async Task UpgradePhotoTerms(DbConnection connection, bool repairSynthetic, CancellationToken ct)
+    {
+        await Execute(connection, """
+            CREATE TABLE IF NOT EXISTS `PhotoRenewalReceipts` (
+                `OwnerId` char(36) COLLATE ascii_general_ci NOT NULL,
+                `RequestId` char(36) COLLATE ascii_general_ci NOT NULL,
+                `PropertyId` char(36) COLLATE ascii_general_ci NOT NULL,
+                `SlotId` char(36) COLLATE ascii_general_ci NOT NULL,
+                `ExpiresAt` datetime(6) NOT NULL,`CreatedAt` datetime(6) NOT NULL,
+                PRIMARY KEY (`OwnerId`,`RequestId`), KEY `IX_PhotoRenewalReceipts_PropertyId` (`PropertyId`),
+                CONSTRAINT `FK_PhotoRenewalReceipts_Users_OwnerId` FOREIGN KEY (`OwnerId`) REFERENCES `Users` (`Id`) ON DELETE RESTRICT,
+                CONSTRAINT `FK_PhotoRenewalReceipts_Properties_PropertyId` FOREIGN KEY (`PropertyId`) REFERENCES `Properties` (`Id`) ON DELETE RESTRICT
+            ) CHARACTER SET=utf8mb4
+            """, ct);
+        var oldCapacity = await HasColumn(connection, "Properties", "PhotoCapacity", ct);
+        var applied = Convert.ToInt32(await Scalar(connection,
+            "SELECT COUNT(*) FROM `__OtthonraSchemaVersions` WHERE `Version`=@version", ct, ("version", PropertyPhotoTerms.Version))) != 0;
+        if (!applied || oldCapacity)
+        {
+            await Execute(connection, "UPDATE `Properties` SET `PhotoSlotsJson`='[]' WHERE `PhotoSlotsJson` IS NULL", ct);
+            string? after = null;
+            var expires = DateTime.UtcNow.AddMonths(6);
+            while (true)
+            {
+                var rows = new List<(string Id, string Images, int Capacity, string Metadata)>();
+                await using (var read = connection.CreateCommand())
+                {
+                    read.CommandText = "SELECT `Id`,`ImagesJson`," + (oldCapacity ? "`PhotoCapacity`" : "10") + ",`PhotoSlotsJson` FROM `Properties` WHERE (@after IS NULL OR `Id`>@after) ORDER BY `Id` LIMIT 100";
+                    var parameter = read.CreateParameter(); parameter.ParameterName = "@after"; parameter.Value = (object?)after ?? DBNull.Value; read.Parameters.Add(parameter);
+                    await using var reader = await read.ExecuteReaderAsync(ct);
+                    while (await reader.ReadAsync(ct)) rows.Add((reader.GetGuid(0).ToString("D"), reader.GetString(1), reader.GetInt32(2), reader.GetString(3)));
+                }
+                if (rows.Count == 0) break;
+                foreach (var row in rows)
+                {
+                    if (row.Metadata != "[]") continue;
+                    var originalImages = Dto.Strings(row.Images);
+                    if (originalImages.Length > PropertyPhotoTerms.Maximum && !repairSynthetic)
+                        throw new InvalidOperationException("A property exceeds the 110-image limit; correct its images before upgrading.");
+                    var images = originalImages.Distinct(StringComparer.Ordinal).Take(PropertyPhotoTerms.Maximum).ToArray();
+                    if (images.Length != originalImages.Length)
+                    {
+                        await using var trim = connection.CreateCommand();
+                        trim.CommandText = "UPDATE `Properties` SET `ImagesJson`=@images WHERE `Id`=@id";
+                        foreach (var (name, value) in new (string, object)[] { ("@images", System.Text.Json.JsonSerializer.Serialize(images)), ("@id", row.Id) })
+                        { var parameter = trim.CreateParameter(); parameter.ParameterName = name; parameter.Value = value; trim.Parameters.Add(parameter); }
+                        await trim.ExecuteNonQueryAsync(ct);
+                        foreach (var removed in originalImages.Except(images, StringComparer.Ordinal))
+                            await Execute(connection, "UPDATE `PropertyPhotoAssets` SET `PropertyId`=NULL,`ExpiresAt`=DATE_ADD(UTC_TIMESTAMP(6),INTERVAL 7 DAY) WHERE `PropertyId`=@id AND `Url`=@url", ct, ("id", row.Id), ("url", removed));
+                    }
+                    var paidUrls = images.Skip(PropertyPhotoTerms.Free).Take(PropertyPhotoTerms.PaidMaximum).ToArray();
+                    var count = Math.Clamp(Math.Max(row.Capacity - PropertyPhotoTerms.Free, paidUrls.Length), 0, PropertyPhotoTerms.PaidMaximum);
+                    if (count == 0) continue;
+                    var property = new Property();
+                    PropertyPhotoTerms.Write(property, Enumerable.Range(0, count).Select(i => new PaidPhotoSlot(Guid.NewGuid(), i < paidUrls.Length ? paidUrls[i] : null, expires)));
+                    await using var update = connection.CreateCommand(); update.CommandText = "UPDATE `Properties` SET `PhotoSlotsJson`=@metadata,`PhotoWorkAt`=@at WHERE `Id`=@id AND `PhotoSlotsJson`='[]'";
+                    foreach (var (name, value) in new (string, object)[] { ("@metadata", property.PhotoSlotsJson), ("@at", expires), ("@id", row.Id) })
+                    { var parameter = update.CreateParameter(); parameter.ParameterName = name; parameter.Value = value; update.Parameters.Add(parameter); }
+                    await update.ExecuteNonQueryAsync(ct);
+                }
+                after = rows[^1].Id;
+            }
+            // Durable per-slot rights replace the former permanent scalar, including after interrupted DDL.
+            if (oldCapacity) await Execute(connection, "ALTER TABLE `Properties` DROP COLUMN `PhotoCapacity`", ct);
+        }
+        await EnsureIndex(connection, "Properties", "IX_Properties_PhotoWorkAt_Id", "CREATE INDEX `IX_Properties_PhotoWorkAt_Id` ON `Properties` (`PhotoWorkAt`,`Id`)", ct);
+        await EnsureIndex(connection, "Properties", "IX_Properties_OwnerId_PhotoWorkAt_Id", "CREATE INDEX `IX_Properties_OwnerId_PhotoWorkAt_Id` ON `Properties` (`OwnerId`,`PhotoWorkAt`,`Id`)", ct);
+        await Execute(connection, "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`,`AppliedAt`) VALUES (@version,UTC_TIMESTAMP(6))", ct, ("version", PropertyPhotoTerms.Version));
     }
 
     private static async Task UpgradeUserNames(DbConnection connection, CancellationToken cancellationToken)

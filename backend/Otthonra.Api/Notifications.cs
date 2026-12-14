@@ -91,6 +91,7 @@ public static class RefundEndpoints
             var (start, count) = IncomingLikes.Page(offset, limit);
             var userId = principal.UserId();
             await refunds.RunAsync(userId, cancellationToken);
+            await PropertyPhotoTerms.ProcessDueAsync(db, clock.GetUtcNow().UtcDateTime, userId, cancellationToken);
             var visitThrough = NotificationVisits.Normalize(clock.GetUtcNow().UtcDateTime);
             var lastVisit = NotificationVisits.Normalize(await db.Users.AsNoTracking().Where(user => user.Id == userId)
                 .Select(user => user.NotificationLastVisitAt).SingleAsync(cancellationToken));
@@ -139,7 +140,7 @@ public static class RefundEndpoints
             : row.EntityKind == "search" && search?.OwnerId == userId && search.Id == row.EntityId;
         if (!owned) return Result(false);
         var canActivate = row.EntityKind == "property" ? !property!.Archived : !search!.Archived;
-        if (target.Page == "insights") return Result(canActivate, canActivate);
+        if (target.Page is "insights" or "photos") return Result(canActivate, canActivate);
         if (target.Page == "messages")
         {
             var exists = property is not null && search is not null && row.MatchId is { } matchId

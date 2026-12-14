@@ -122,7 +122,16 @@ public sealed class Property
     public bool? Balcony { get; set; } = false;
     public bool Elevator { get; set; }
     public string ImagesJson { get; set; } = "[]";
-    public int PhotoCapacity { get; set; } = 10;
+    public string PhotoSlotsJson { get; set; } = "[]";
+    public DateTime? PhotoWorkAt { get; set; }
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public int PhotoCapacity
+    {
+        get => PropertyPhotoTerms.Capacity(this, DateTime.UtcNow);
+        // Used only by older fixture builders; no second capacity value is persisted.
+        set => PropertyPhotoTerms.Write(this, Enumerable.Range(0, Math.Clamp(value - 10, 0, 100))
+            .Select(_ => new PaidPhotoSlot(Guid.NewGuid(), null, DateTime.UtcNow.AddMonths(6))));
+    }
     public bool Archived { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
@@ -473,11 +482,15 @@ public static class Dto
                 provider = p.GeocodingProvider, quality = p.GeocodingQuality,
                 geocodingStatus = p.Latitude.HasValue && p.Longitude.HasValue ? "located" : "missing" } : null,
             neighborhoodIds = neighborhoods.Select(area => area.Id).ToArray(), neighborhoods,
-            p.Description, locationId = location?.Id ?? p.LocationId, location, p.Type, p.Price, p.Area, p.LotArea, p.Rooms, wholeRooms = rooms.WholeRooms, halfRooms = rooms.HalfRooms, p.Floor, p.FloorIsUpperRange, p.IsAttic, p.BuildingFloors, p.PrivateGarden, condition = PropertyAttributes.NormalizeCondition(p.Condition), building = PropertyAttributes.NormalizeBuilding(p.Building), p.ConstructionAge, p.View, p.CeilingHeight, heatingType = PropertyAttributes.NormalizeHeating(p.HeatingType), p.Insulated, p.EnergyRating, p.EnergyRatingScheme, p.AirConditioning, p.SolarPanels, p.ParkingType, parkingTypes = PropertyAttributes.Parking(p), p.Balcony, p.Elevator, Images = Strings(p.ImagesJson), p.Archived, p.CreatedAt };
+            p.Description, locationId = location?.Id ?? p.LocationId, location, p.Type, p.Price, p.Area, p.LotArea, p.Rooms, wholeRooms = rooms.WholeRooms, halfRooms = rooms.HalfRooms, p.Floor, p.FloorIsUpperRange, p.IsAttic, p.BuildingFloors, p.PrivateGarden, condition = PropertyAttributes.NormalizeCondition(p.Condition), building = PropertyAttributes.NormalizeBuilding(p.Building), p.ConstructionAge, p.View, p.CeilingHeight, heatingType = PropertyAttributes.NormalizeHeating(p.HeatingType), p.Insulated, p.EnergyRating, p.EnergyRatingScheme, p.AirConditioning, p.SolarPanels, p.ParkingType, parkingTypes = PropertyAttributes.Parking(p), p.Balcony, p.Elevator, Images = own && includeOwnedLocationDetails ? Strings(p.ImagesJson) : PropertyPhotoTerms.VisibleImages(p), p.Archived, p.CreatedAt };
         if (!own || !includeOwnedLocationDetails) return result;
         var owned = JsonSerializer.SerializeToElement(result, new JsonSerializerOptions(JsonSerializerDefaults.Web))
             .EnumerateObject().ToDictionary(field => field.Name, field => (object?)field.Value.Clone(), StringComparer.Ordinal);
-        owned["photoCapacity"] = p.PhotoCapacity;
+        var photoNow = DateTime.UtcNow;
+        owned["photoCapacity"] = PropertyPhotoTerms.Capacity(p, photoNow);
+        owned["photoSlots"] = PropertyPhotoTerms.OwnedSlots(p, photoNow);
+        owned["expiredPhotoCount"] = PropertyPhotoTerms.ExpiredCount(p, photoNow);
+        owned["availablePhotoSlots"] = PropertyPhotoTerms.Available(p, photoNow);
         return owned;
     }
     public static object Search(SearchRequest s, string ownerAccountType = AccountTypes.Private, string? ownerName = null, bool own = false, string? ownerGivenName = null)
@@ -555,7 +568,8 @@ public record PropertyInput(string Title, string City, string? District, string?
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool? HideHouseNumber = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool? IsAttic = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] string? EnergyRatingScheme = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PhotoCapacity = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PhotoCapacity = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PhotoPurchaseCredits = null);
 public record SearchInput(string Title, string City, string[]? Districts, string? Description, string Type, decimal? MinPrice, decimal? MaxPrice, decimal? MinArea, decimal? MaxArea, decimal? MinRooms, decimal? MaxRooms, bool Balcony, bool Elevator, string? MoveIn, string? Financing, bool Archived = false, string[]? LocationIds = null, string[]? Conditions = null, string[]? Buildings = null, string[]? ConstructionAges = null, string[]? Views = null, string? CeilingHeight = null, decimal[]? Floors = null, string[]? HeatingTypes = null, Guid? CreationRequestId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ExcludeTopFloor = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ExcludeGroundFloorAndBelow = false,

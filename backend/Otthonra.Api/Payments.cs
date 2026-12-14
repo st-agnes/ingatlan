@@ -27,11 +27,6 @@ public record CheckoutInput(int Amount);
 public static class Payments
 {
     private const long MaximumWebhookBytes = 256 * 1024;
-    // HUF card charges use two decimal minor units in Stripe, unlike HUF payouts.
-    private static readonly IReadOnlyDictionary<int, long> Packages = new Dictionary<int, long>
-    {
-        [20] = 199_000, [60] = 499_000, [150] = 999_000
-    };
 
     public static void Configure(ModelBuilder b)
     {
@@ -45,7 +40,7 @@ public static class Payments
     {
         app.MapPost("/api/credits/checkout", async Task<IResult> (CheckoutInput input, ClaimsPrincipal principal, AppDb db, IConfiguration config, IHttpClientFactory clients, CancellationToken cancellationToken) =>
         {
-            if (!Packages.TryGetValue(input.Amount, out var price)) throw new ApiException(400, "Válassz 20, 60 vagy 150 kredites csomagot.");
+            if (!CreditPricing.TryPackageAmountMinor(input.Amount, out var price)) throw new ApiException(400, $"Válassz {string.Join(", ", CreditPricing.PackageAmounts)} kredites csomagot.");
             var secret = config["Stripe:SecretKey"];
             var success = config["Stripe:SuccessUrl"];
             var cancel = config["Stripe:CancelUrl"];
@@ -53,7 +48,7 @@ public static class Payments
                 throw new ApiException(503, "A bankkártyás fizetés még nincs beállítva. Kérjük, próbáld később.");
             var userId = principal.UserId();
             if (!await db.Users.AnyAsync(u => u.Id == userId, cancellationToken)) throw new ApiException(401, "A fiók nem található.");
-            var order = new PaymentOrder { UserId = userId, Credits = input.Amount, AmountMinor = price };
+            var order = new PaymentOrder { UserId = userId, Credits = input.Amount, AmountMinor = price, Currency = CreditPricing.Currency };
             db.Set<PaymentOrder>().Add(order);
             await db.SaveChangesAsync(cancellationToken);
             using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.stripe.com/v1/checkout/sessions");
@@ -69,9 +64,9 @@ public static class Payments
                 ["metadata[orderId]"] = order.Id.ToString(),
                 ["metadata[userId]"] = userId.ToString(),
                 ["line_items[0][quantity]"] = "1",
-                ["line_items[0][price_data][currency]"] = "huf",
+                ["line_items[0][price_data][currency]"] = order.Currency,
                 ["line_items[0][price_data][unit_amount]"] = price.ToString(CultureInfo.InvariantCulture),
-                ["line_items[0][price_data][product_data][name]"] = $"Otthonra – {input.Amount} kredit"
+                ["line_items[0][price_data][product_data][name]"] = $"lakáspiac.com – {input.Amount} kredit"
             });
             HttpResponseMessage response;
             try { response = await clients.CreateClient("stripe").SendAsync(request, cancellationToken); }
