@@ -495,7 +495,7 @@ public static class SchemaUpgrade
                     read.CommandText = "SELECT `Id`,`ImagesJson`," + (oldCapacity ? "`PhotoCapacity`" : "10") + ",`PhotoSlotsJson` FROM `Properties` WHERE (@after IS NULL OR `Id`>@after) ORDER BY `Id` LIMIT 100";
                     var parameter = read.CreateParameter(); parameter.ParameterName = "@after"; parameter.Value = (object?)after ?? DBNull.Value; read.Parameters.Add(parameter);
                     await using var reader = await read.ExecuteReaderAsync(ct);
-                    while (await reader.ReadAsync(ct)) rows.Add((reader.GetString(0), reader.GetString(1), reader.GetInt32(2), reader.GetString(3)));
+                    while (await reader.ReadAsync(ct)) rows.Add((reader.GetGuid(0).ToString("D"), reader.GetString(1), reader.GetInt32(2), reader.GetString(3)));
                 }
                 if (rows.Count == 0) break;
                 foreach (var row in rows)
