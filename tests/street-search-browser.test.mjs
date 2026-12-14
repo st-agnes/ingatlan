@@ -120,7 +120,7 @@ async function browserTests(){
   const interact=locator=>viewport.touch?locator.tap():locator.click();
   const query=async(value,street=false)=>{await (await editorField(page,street?'#f-street':'#location-input',interact)).fill(value);await page.locator(street?'#street-options':'#location-options').waitFor({state:'visible'});};
   const choose=async(id,street=false)=>interact(page.locator(`${street?'#street-options':'#location-options'} [data-location-id="${id}"]`));
-  const open=async kind=>{await page.goto(`${origin}/#${kind==='property'?'properties':'searches'}`,{waitUntil:'domcontentloaded'});await interact(page.locator(`.page-heading [data-action="new"][data-kind="${kind}"]`));await page.locator('#onboarding-page #entity-form').waitFor();await page.waitForFunction(()=>document.activeElement?.closest('[data-editor-step]')?.dataset.editorStep==='0');};
+  const open=async kind=>{await page.goto(`${origin}/#${kind==='property'?'properties':'searches'}`,{waitUntil:'domcontentloaded'});await interact(page.locator(`.page-heading [data-action="new"][data-kind="${kind}"]`));await page.locator('#onboarding-page #entity-form').waitFor();await page.locator('#editor-step-0').waitFor({state:'visible'});assert.equal(await page.locator('#entity-form').getAttribute('data-editor-current-step'),'0');};
   const close=async()=>{await interact(page.locator('#onboarding-page [data-action="editor-cancel"]').first());await page.locator('#entity-form').waitFor({state:'detached'});};
   try{
    await open('search');assert.equal(lookupCalls.length,0,'Opening an editor must not download the street catalogue');

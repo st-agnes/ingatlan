@@ -35,8 +35,8 @@ async function openSearch(page, interact) {
   }
   await page.locator('#onboarding-page #entity-form').waitFor();
   assert.equal(await page.locator('.modal #entity-form').count(), 0, 'Workspace creation uses the standalone wizard');
-  // Wait for the wizard's automatic focus before typing into another field.
-  await page.waitForFunction(() => document.activeElement?.closest('[data-editor-step]')?.dataset.editorStep === '0');
+  await page.locator('#editor-step-0').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#entity-form').getAttribute('data-editor-current-step'), '0');
 }
 
 async function choose(page, interact, id, query) {

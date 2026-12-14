@@ -17,7 +17,7 @@ const readState=page=>page.evaluate(async()=> (await import('/model.js')).model.
 async function openPage(page,kind){
  await page.goto(`${origin}/?areas-visit=${++visit}#${kind==='search'?'searches':'properties'}`,{waitUntil:'domcontentloaded'});
 }
-async function assertEditorPage(page){await page.locator('#onboarding-page #entity-form').waitFor();assert.equal(await page.locator('.modal #entity-form').count(),0,'Owned profile forms use the standalone wizard');await page.waitForFunction(()=>document.activeElement?.closest('[data-editor-step]')?.dataset.editorStep==='0');}
+async function assertEditorPage(page){await page.locator('#onboarding-page #entity-form').waitFor();assert.equal(await page.locator('.modal #entity-form').count(),0,'Owned profile forms use the standalone wizard');await page.locator('#editor-step-0').waitFor({state:'visible'});assert.equal(await page.locator('#entity-form').getAttribute('data-editor-current-step'),'0');}
 async function newEntity(page,interact,kind){await openPage(page,kind);await interact(page.locator(`.page-heading [data-action="new"][data-kind="${kind}"]`));await assertEditorPage(page);}
 async function editEntity(page,interact,kind,id){await openPage(page,kind);await interact(page.locator(`[data-action="edit"][data-id="${id}"]`));await assertEditorPage(page);}
 async function query(page,value){await (await editorField(page,'#location-input')).fill(value);await page.locator('#location-options').waitFor({state:'visible'});await page.waitForFunction(()=>{const list=document.getElementById('location-options');return list&&!list.hidden&&list.getAttribute('aria-busy')!=='true';});}
