@@ -22,7 +22,7 @@ export const BROWSER_GROUPS = Object.freeze({
     'tests/interaction-browser.test.mjs',
     'tests/matching-browser.test.mjs',
     'tests/seller-feedback-browser.test.mjs',
-    'tests/conversation-layout-browser.test.mjs'
+    'tests/conversation-layout-browser.test.mjs', 'tests/property-photo-browser.test.mjs'
   ]),
   onboarding: Object.freeze([
     'tests/onboarding-browser.test.mjs',

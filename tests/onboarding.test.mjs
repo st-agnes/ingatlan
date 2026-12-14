@@ -85,11 +85,11 @@ test('empty cleanup never removes a replacement or a frozen creation receipt fro
 
 test('expanded map selections preserve every supported location through save, reload and origin matching',()=>{
   const entries=locations.filter(location=>location.kind==='city').slice(0,MAX_SEARCH_LOCATIONS);
-  const storage=store(),draft=createDraft('search',{locationIds:entries.map(item=>item.id),conditions:Array(60).fill('Jó'),images:Array(20).fill('https://example.hu/home.jpg')},{now:NOW,origin:originFromLocations(entries),editor:{locations:entries}});
+  const storage=store(),draft=createDraft('search',{locationIds:entries.map(item=>item.id),conditions:Array(60).fill('Jó'),images:Array(220).fill('https://example.hu/home.jpg')},{now:NOW,origin:originFromLocations(entries),editor:{locations:entries}});
   saveDraft(draft,storage);const restored=loadDraft(storage,{now:NOW});
   assert.equal(restored.data.locationIds.length,MAX_SEARCH_LOCATIONS);assert.equal(restored.editor.locations.length,MAX_SEARCH_LOCATIONS);
   assert.equal(sameDraftOrigin(restored,'search',originFromLocations([...entries].reverse())),true);
-  assert.equal(restored.data.conditions.length,50);assert.equal(restored.data.images.length,12);
+  assert.equal(restored.data.conditions.length,50);assert.equal(restored.data.images.length,200);
 });
 
 test('legacy five-topic drafts migrate only navigation and stay stable across tabs and repeated reloads',()=>{

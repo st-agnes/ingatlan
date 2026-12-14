@@ -203,6 +203,30 @@ Az új Cloud Run-revízió a titok `latest` verzióját közvetlenül a `Geocodi
 
 A helyi, szerveroldali megfelelő a `Geocoding__Google__ApiKey` környezeti változó. A városrészek generált adatainak offline ellenőrzése: `python3 scripts/import-neighborhoods.py --check`. A címkeresési szolgáltató elérhetőségét az adatbázis-health sikeres válasza önmagában nem bizonyítja.
 
+## Ingatlanfotók a meglévő R2 teszttárolóban
+
+Az ingatlanfotók szerveroldali tárolásához a telepítő a már meglévő **`lakaspiac-images-dev`** Cloudflare R2 bucketet használja, az EU végponttal: `https://f3475e98a89e095081f4ab3cad060b9d.eu.r2.cloudflarestorage.com`. A képek nyilvános alapcíme `https://pub-064ae91f60244b25a3e4eced4a8e94ab.r2.dev`. A bootstrap nem hoz létre R2-bucketet vagy Cloudflare-hozzáférést.
+
+A két meglévő Google Secret Manager-titok neve `otthonra-r2-access-key-dev` és `otthonra-r2-secret-key-dev`. A futtatási szolgáltatásfióknak mindkettőhöz `secretmanager.secretAccessor` olvasási jogosultság kell. A GitHub telepítési szolgáltatásfiókja a telepítés előtti ellenőrzéshez csak a két titok metaadatait olvassa, titkonként `secretmanager.viewer` jogosultsággal; a titkok értékének olvasására nem kap jogosultságot. A módosítás összevonása után, a telepítés indítása előtt másold be Cloud Shellbe ezt az egyetlen soros parancsot. Mind a négy kötést csak a két megnevezett titkon állítja be, és hiba esetén megáll:
+
+```sh
+(set -e; for otthonra_r2_secret in otthonra-r2-access-key-dev otthonra-r2-secret-key-dev; do gcloud secrets add-iam-policy-binding "$otthonra_r2_secret" --project=ingatlan-513620 --member=serviceAccount:otthonra-runtime-dev@ingatlan-513620.iam.gserviceaccount.com --role=roles/secretmanager.secretAccessor; gcloud secrets add-iam-policy-binding "$otthonra_r2_secret" --project=ingatlan-513620 --member=serviceAccount:otthonra-deploy-dev@ingatlan-513620.iam.gserviceaccount.com --role=roles/secretmanager.viewer; done)
+```
+
+Ezután elég az **Actions → Deploy Google Cloud test → Run workflow → main** telepítést elindítani: a `use_r2_images` jelölő alapból be van kapcsolva. A telepítő automatikusan hozzáadja a fenti rögzített, nem titkos tárolóbeállításokat és a két titok nevét az adott futás privát, ideiglenes konfigurációjához. Sem a helyi `.local/gcp/dev-config.json`, sem a `GCP_DEV_CONFIG` repository variable kézi JSON-szerkesztése nem szükséges.
+
+Cloud Shellből ugyanez, a privát naplózást és a végső ellenőrzést megtartva:
+
+```sh
+bash scripts/gcp/run-dev.sh --deploy-only --r2-images
+```
+
+A teljes `bash scripts/gcp/run-dev.sh --r2-images` futás az infrastruktúra előkészítését is elvégzi; a közvetlen `bash scripts/gcp/deploy-dev.sh --r2-images` parancs szintén használható. A `--r2-images` és a `--google-geocoding` kapcsoló együtt is megadható. A két R2-kulcs `latest` verzióját kizárólag az API-konténer kapja meg `PropertyImages__AccessKeyId` és `PropertyImages__SecretAccessKey` néven; az adatbázis-inicializáló Jobnak nincs rájuk szüksége.
+
+Bekapcsolt R2 esetén a telepítő az adatbázis, az API és a Hosting módosítása előtt ellenőrzi, hogy mindkét titok legújabb verziója létezik és engedélyezett. Az ellenőrzés nem olvassa ki a titkok értékét; hiányzó vagy tiltott verziónál a telepítés rövid hibaüzenettel megáll. A futtatási hozzáférést a fenti `secretAccessor` kötések biztosítják; a kulcsot ne tedd Gitbe, parancssori argumentumba, manifestbe, naplóba vagy frontendkonfigurációba. Kulcscsere után új API-revízió telepítése szükséges.
+
+R2 nélküli telepítéshez vedd ki a `use_r2_images` jelölést, illetve Cloud Shellben hagyd el a kapcsolót. Ha a manifest nem tartalmaz kifejezett R2-beállítást, ilyenkor sem R2-titok, sem R2-konfiguráció nem szükséges, az ingatlanfotók feltöltése pedig kikapcsolva marad. Egy korábban kifejezetten megadott, ismert tesztkonfigurációt a jelölő kikapcsolása vagy a kapcsoló elhagyása nem töröl; az azonos projekt bootstrapjének ismétlése is megőrzi.
+
 ## Használat és ellenőrzés
 
 A telepítés az új Cloud Run API-t a Hosting módosítása előtt ellenőrzi. A Firebase közzétételének befejezése után a webes ellenőrzés legfeljebb 12 alkalommal, 5 másodperces várakozással kérdezi le újra az oldalt, a runtime-konfigurációt és az API állapotát. Minden kérés külön URL-paramétert kap, és tiltja a gyorsítótárazást. Átmenetileg még korábbi Hosting-útvonal válaszolhat; siker csak az aktuális beágyazott tesztadat-verzióval lehetséges. Tartós eltérésnél a napló kiírja a hibás útvonalat és feltételt, verzióeltérésnél a kapott és az elvárt verziót is. A 401/403 válasz azonnal megállítja az ellenőrzést. A „release complete” után kapott ellenőrzési hiba nem vonja vissza automatikusan a már közzétett kiadást.
@@ -313,7 +337,8 @@ Az alaptelepítés külön tesztadatbázist használ, amelyben a telepítés ini
 | Adatbázis | `otthonra_dev`, standard automatikus mentésekkel |
 | Hosting | `otthonra-dev-PROJECTNUMBER`, Google által kezelt HTTPS |
 | Artifact Registry | `otthonra-dev`, a backend konténerképei |
-| Titkok | `otthonra-mysql-dev`, `otthonra-jwt-dev`, opcionálisan `otthonra-geocoding-dev` a Secret Managerben |
+| Titkok | `otthonra-mysql-dev`, `otthonra-jwt-dev`, opcionálisan `otthonra-geocoding-dev`, `otthonra-r2-access-key-dev` és `otthonra-r2-secret-key-dev` a Secret Managerben |
+| Ingatlanfotók | Opcionálisan a meglévő `lakaspiac-images-dev` R2 bucket, EU végponttal; a telepítő nem hozza létre |
 | Futtatási identitás | `otthonra-runtime-dev` szolgáltatásfiók |
 | Visszatérítések időzítése | `otthonra-refunds-dev` Cloud Scheduler-feladat, óránként, külön OIDC-kérési identitással |
 | GitHub-telepítési identitás | `otthonra-deploy-dev` és az `otthonra-dev` Workload Identity pool |
@@ -340,6 +365,8 @@ Módosítás összevonása után várd meg az új `main` commit CI-jét, majd **
 
 A `use_google_geocoding` jelölő alapból bekapcsolja a már létrehozott `otthonra-geocoding-dev` titok használatát. A meglévő `GCP_DEV_CONFIG` értékét ehhez nem kell frissíteni. Ha még nincs Google-kulcs és futtatási hozzáférés, a jelölést a kulcs nélküli teszttelepítéshez vedd ki; a részletes beállítás a fenti Google-címkeresési szakaszban szerepel.
 
+A `use_r2_images` jelölő szintén alapból be van kapcsolva a meglévő R2 teszttárolóhoz. Ehhez sem kell a `GCP_DEV_CONFIG` értékét szerkeszteni. A futtatási szolgáltatásfiók két, titkonként korlátozott jogosultságát a fenti R2-szakasz parancsaival lehet beállítani. R2 nélküli telepítéshez vedd ki ezt a jelölést is; a korábbi kifejezett manifestbeállítást ez nem törli.
+
 A GitHub rövid életű OIDC-hitelesítéssel, Workload Identity Federationön keresztül kap telepítési hozzáférést; nem készül letölthető szolgáltatásfiók-JSON-kulcs. Az identitás feltételei a tároló és tulajdonos állandó GitHub-azonosítójára, a workflow fájljára és az engedélyezett ágakra korlátoznak. A backend képe digest alapján rögzített, a Hosting API-átirányítása a hozzá tartozó Cloud Run-revízióhoz kötött.
 
 A Firebase Hosting telepítőjének jogosultsága jelenleg projektszintű. Új éles Hosting-site bevezetése előtt ezt a hozzáférést újra kell tervezni. Ugyanebben a projektben később létrehozható éles környezet, de az a jelen telepítésnek nem része.
@@ -355,6 +382,8 @@ bash scripts/gcp/deploy-dev.sh
 ```
 
 Ha a Google-címkeresést használod, a fenti parancshoz is add hozzá a `--google-geocoding` kapcsolót, vagy használd a `bash scripts/gcp/run-dev.sh --deploy-only --google-geocoding` parancsot a privát naplózással együtt.
+
+Ingatlanfotókhoz a `--r2-images` kapcsolót is add meg. Mindkét szolgáltatással a szokásos frissítés: `bash scripts/gcp/run-dev.sh --deploy-only --google-geocoding --r2-images`; a helyi manifestet és a GitHub-változót ehhez nem kell átírni.
 
 Az infrastruktúra bootstrapjét akkor kell ismét futtatni, ha az előkészítés korábban félbeszakadt vagy a konfigurációját tudatosan frissítjük. A telepítők minden Google-parancsban a megadott projektet és a teszt-erőforrásokat választják ki.
 

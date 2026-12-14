@@ -74,6 +74,14 @@ export function buildCloudRunService({config, existingService, imageDigest, revi
                 literal('Scheduler__ServiceAccountEmail', `otthonra-refunds-dev@${config.projectId}.iam.gserviceaccount.com`),
                 literal('Credits__EnableDemoTopup', 'true'), literal('Cors__Origins__0', `https://${config.siteId}.web.app`),
                 secret('ConnectionStrings__MySql', config.mysqlSecret), secret('Jwt__Key', config.jwtSecret),
+                literal('PropertyImages__Enabled', config.propertyImagesBucket ? 'true' : 'false'),
+                ...(config.propertyImagesBucket ? [
+                  literal('PropertyImages__Endpoint', config.propertyImagesEndpoint),
+                  literal('PropertyImages__Bucket', config.propertyImagesBucket),
+                  literal('PropertyImages__PublicBaseUrl', config.propertyImagesPublicBaseUrl),
+                  secret('PropertyImages__AccessKeyId', config.propertyImagesAccessKeySecret),
+                  secret('PropertyImages__SecretAccessKey', config.propertyImagesSecretKeySecret)
+                ] : []),
                 ...(config.googleGeocodingSecret ? [secret('Geocoding__Google__ApiKey', config.googleGeocodingSecret)] : [])
               ],
               startupProbe: probe('/api/health', 8080)

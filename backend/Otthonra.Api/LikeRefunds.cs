@@ -176,6 +176,7 @@ public sealed class LikeRefundWorker(IServiceScopeFactory scopes, ILogger<LikeRe
             {
                 await using var scope = scopes.CreateAsyncScope();
                 await scope.ServiceProvider.GetRequiredService<LikeRefundService>().RunAsync(cancellationToken: stoppingToken);
+                await scope.ServiceProvider.GetRequiredService<PropertyPhotoCleanup>().RunAsync(stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
             catch (Exception error) { logger.LogError(error, "Could not process overdue like refunds; a later invocation will retry."); }

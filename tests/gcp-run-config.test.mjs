@@ -5,6 +5,8 @@ import {spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {buildCloudRunService, SQL_PROXY_IMAGE} from '../scripts/gcp/prepare-run.mjs';
+import {DEV_PROPERTY_IMAGES} from '../scripts/gcp/prepare-site.mjs';
+import {buildInitializerJob} from '../scripts/gcp/prepare-initializer.mjs';
 
 const config = {
   projectId: 'ingatlan-513620', projectNumber: '123456789012', region: 'europe-west1',
@@ -26,7 +28,7 @@ const input = {config, existingService, imageDigest, revisionSuffix: 'dev-202611
 
 function service(change = {}) { return buildCloudRunService({...input, ...change}); }
 
-async function deploymentProbe(manifest, args, action) {
+async function deploymentProbe(manifest, args, action, environment = {}) {
   const root = await mkdtemp(join(tmpdir(), 'otthonra-geocoding-config-'));
   try {
     const bin = join(root, 'bin'), script = join(root, 'scripts/gcp'), local = join(root, '.local/gcp');
@@ -41,6 +43,10 @@ async function deploymentProbe(manifest, args, action) {
     await writeFile(join(bin, 'gcloud'), `#!/usr/bin/env node
 const fs=require('node:fs'),path=require('node:path');
 fs.appendFileSync('calls.jsonl',JSON.stringify(process.argv.slice(2))+'\\n');
+if(process.argv.slice(2,5).join(' ')==='secrets versions describe') {
+ if(process.env.R2_SECRET_FAILURE==='true'){console.error('private-marker-do-not-log');process.exit(1);}
+ console.log(process.env.R2_SECRET_STATE || 'ENABLED');process.exit(0);
+}
 if(process.argv.slice(2,5).join(' ')==='run services describe') {
  const dir=fs.readdirSync('.local/gcp').find(name=>name.startsWith('deployment.'));
  const file=path.join('.local/gcp',dir,'config.json');
@@ -50,7 +56,7 @@ if(process.argv.slice(2,5).join(' ')==='run services describe') {
 process.exit(91);
 `, {mode: 0o700});
     const result = spawnSync('bash', ['scripts/gcp/deploy-dev.sh', '--config', configPath, ...args], {
-      cwd: root, encoding: 'utf8', timeout: 10000, env: {...process.env, PATH: bin + ':' + process.env.PATH, OBSERVED: observed}
+      cwd: root, encoding: 'utf8', timeout: 10000, env: {...process.env, PATH: bin + ':' + process.env.PATH, OBSERVED: observed, ...environment}
     });
     await action({root, result, observed});
     assert.equal(await readFile(configPath, 'utf8'), original, 'Stored config must remain byte-identical.');
@@ -93,21 +99,90 @@ test('the Google opt-in cannot repair an untrusted config by hiding an invalid s
 test('the Actions deploy command uses the checked default without changing GCP_DEV_CONFIG', async () => {
   const workflow = await readFile(new URL('../.github/workflows/deploy-dev.yml', import.meta.url), 'utf8');
   assert.match(workflow, /use_google_geocoding:\s+description:[^\n]+\s+type: boolean\s+default: true/);
+  assert.match(workflow, /use_r2_images:\s+description:[^\n]+\s+type: boolean\s+default: true/);
   const step = workflow.split('- name: Build and deploy the test API and frontend')[1];
   assert.match(step, /USE_GOOGLE_GEOCODING: \$\{\{ inputs\.use_google_geocoding \}\}/);
+  assert.match(step, /USE_R2_IMAGES: \$\{\{ inputs\.use_r2_images \}\}/);
   const command = step.split('run: |\n')[1].split('\n').map(line => line.startsWith('          ') ? line.slice(10) : line).join('\n');
   const root = await mkdtemp(join(tmpdir(), 'otthonra-actions-geocoding-'));
   try {
     await mkdir(join(root, 'scripts/gcp'), {recursive: true});
     await writeFile(join(root, 'scripts/gcp/deploy-dev.sh'), 'printf "%s\\n" "$@" > observed-args\n');
-    for (const enabled of ['true', 'false']) {
+    for (const enabled of ['true', 'false']) for (const r2Enabled of ['true', 'false']) {
       const result = spawnSync('bash', ['-e', '-c', command], {cwd: root, encoding: 'utf8', timeout: 5000,
-        env: {...process.env, USE_GOOGLE_GEOCODING: enabled, GCP_DEV_CONFIG: JSON.stringify(config)}});
+        env: {...process.env, USE_GOOGLE_GEOCODING: enabled, USE_R2_IMAGES: r2Enabled, GCP_DEV_CONFIG: JSON.stringify(config)}});
       assert.equal(result.status, 0, result.stderr);
       assert.deepEqual((await readFile(join(root, 'observed-args'), 'utf8')).trim().split('\n'),
-        ['--config', '.local/gcp/dev-config.json', ...(enabled === 'true' ? ['--google-geocoding'] : [])]);
+        ['--config', '.local/gcp/dev-config.json', ...(enabled === 'true' ? ['--google-geocoding'] : []), ...(r2Enabled === 'true' ? ['--r2-images'] : [])]);
     }
   } finally { await rm(root, {recursive: true, force: true}); }
+});
+
+test('R2 opt-in adds fixed known fields privately and preflights both latest secrets without reading payloads', async () => {
+  for (const args of [['--r2-images'], ['--google-geocoding', '--r2-images']]) await deploymentProbe(config, args, async ({root, result, observed}) => {
+    assert.equal(result.status, 42, result.stderr);
+    const effective = JSON.parse(await readFile(observed, 'utf8'));
+    assert.equal(effective.mode, 0o600);
+    assert.deepEqual(effective.config, {...config, ...DEV_PROPERTY_IMAGES, ...(args.includes('--google-geocoding') ? {googleGeocodingSecret: 'otthonra-geocoding-dev'} : {})});
+    const calls = (await readFile(join(root, 'calls.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
+    assert.deepEqual(calls.slice(0, 2), Object.values(DEV_PROPERTY_IMAGES).slice(-2).map(secret =>
+      ['secrets', 'versions', 'describe', 'latest', '--secret', secret, '--project', config.projectId, '--format=value(state)']));
+    assert.equal(calls.length, 3);
+    assert.deepEqual(calls[2].slice(0, 4), ['run', 'services', 'describe', config.serviceName]);
+    assert.doesNotMatch(JSON.stringify(calls), /versions","access/);
+  });
+});
+
+test('explicit known R2 config remains enabled without the new checkbox or command flag', async () => {
+  await deploymentProbe({...config, ...DEV_PROPERTY_IMAGES}, [], async ({result, observed}) => {
+    assert.equal(result.status, 42, result.stderr);
+    assert.deepEqual(JSON.parse(await readFile(observed, 'utf8')).config, {...config, ...DEV_PROPERTY_IMAGES});
+  });
+});
+
+test('missing, inaccessible or disabled R2 latest secrets stop before any release change without printing diagnostics', async () => {
+  for (const environment of [{R2_SECRET_FAILURE: 'true'}, {R2_SECRET_STATE: 'DISABLED'}, {R2_SECRET_STATE: 'DESTROYED'}])
+    await deploymentProbe(config, ['--r2-images'], async ({root, result, observed}) => {
+      assert.equal(result.status, 1, result.stderr);
+      assert.match(result.stderr, /R2 images.*(?:preflight|enabled latest version)/);
+      assert.doesNotMatch(result.stdout + result.stderr, /private-marker-do-not-log/);
+      const calls = (await readFile(join(root, 'calls.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
+      assert.equal(calls.length, 1);
+      assert.deepEqual(calls[0].slice(0, 3), ['secrets', 'versions', 'describe']);
+      await assert.rejects(readFile(observed), {code: 'ENOENT'});
+    }, environment);
+});
+
+test('R2 opt-in rejects an untrusted manifest before replacing any invalid R2 selector or credential', async () => {
+  for (const invalid of [{...config, ...DEV_PROPERTY_IMAGES, propertyImagesBucket: 'lakaspiac-images-prod'},
+    {...config, propertyImagesBucket: DEV_PROPERTY_IMAGES.propertyImagesBucket},
+    {...config, propertyImagesSecretAccessKey: 'private-marker-do-not-log'}])
+    await deploymentProbe(invalid, ['--r2-images'], async ({root, result}) => {
+      assert.notEqual(result.status, 0);
+      assert.doesNotMatch(result.stdout + result.stderr, /private-marker-do-not-log/);
+      await assert.rejects(readFile(join(root, 'calls.jsonl')), {code: 'ENOENT'});
+    });
+});
+
+test('R2 uses exact backend configuration and Secret Manager references only on the API, never the initializer', () => {
+  const enabled = {...config, ...DEV_PROPERTY_IMAGES};
+  const value = service({config: enabled});
+  const [api, proxy] = value.spec.template.spec.containers;
+  const env = Object.fromEntries(api.env.map(item => [item.name, item]));
+  for (const [name, expected] of Object.entries({Enabled: 'true', Endpoint: DEV_PROPERTY_IMAGES.propertyImagesEndpoint,
+    Bucket: DEV_PROPERTY_IMAGES.propertyImagesBucket, PublicBaseUrl: DEV_PROPERTY_IMAGES.propertyImagesPublicBaseUrl}))
+    assert.equal(env[`PropertyImages__${name}`].value, expected);
+  assert.deepEqual(env.PropertyImages__AccessKeyId.valueFrom, {secretKeyRef: {name: DEV_PROPERTY_IMAGES.propertyImagesAccessKeySecret, key: 'latest'}});
+  assert.deepEqual(env.PropertyImages__SecretAccessKey.valueFrom, {secretKeyRef: {name: DEV_PROPERTY_IMAGES.propertyImagesSecretKeySecret, key: 'latest'}});
+  assert.equal(env.PropertyImages__AccessKeyId.value, undefined);
+  assert.equal(env.PropertyImages__SecretAccessKey.value, undefined);
+  assert.equal(proxy.env, undefined);
+  const existingJob = {kind: 'Job', metadata: {...existingService.metadata, name: 'otthonra-initialize-dev'},
+    spec: {template: {spec: {template: {spec: {serviceAccountName: config.runtimeServiceAccount}}}}}};
+  const job = buildInitializerJob({...input, config: enabled, existingJob});
+  assert.equal(job.spec.template.spec.template.spec.containers[0].env.some(item => item.name.startsWith('PropertyImages__')), false);
+  const disabled = service().spec.template.spec.containers[0].env.filter(item => item.name.startsWith('PropertyImages__'));
+  assert.deepEqual(disabled, [{name: 'PropertyImages__Enabled', value: 'false'}]);
 });
 
 test('the API waits for the pinned proxy and uses its private loopback TCP endpoint with no integrated Unix mount', () => {

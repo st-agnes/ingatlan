@@ -9,12 +9,14 @@ cd "$repo_root"
 config_path='.local/gcp/dev-config.json'
 image_digest=''
 google_geocoding=false
+r2_images=false
 while (($#)); do
   case "$1" in
     --config) config_path="${2:?Missing config path}"; shift 2 ;;
     --image) image_digest="${2:?Missing image digest}"; shift 2 ;;
     --google-geocoding) google_geocoding=true; shift ;;
-    *) echo 'Usage: bash scripts/gcp/deploy-dev.sh [--config FILE] [--image REGISTRY_IMAGE@sha256:DIGEST] [--google-geocoding]' >&2; exit 2 ;;
+    --r2-images) r2_images=true; shift ;;
+    *) echo 'Usage: bash scripts/gcp/deploy-dev.sh [--config FILE] [--image REGISTRY_IMAGE@sha256:DIGEST] [--google-geocoding] [--r2-images]' >&2; exit 2 ;;
   esac
 done
 for tool in node gcloud timeout; do command -v "$tool" >/dev/null || { echo "$tool is required." >&2; exit 1; }; done
@@ -23,29 +25,46 @@ node -e 'if (Number(process.versions.node.split(".")[0]) < 22) { console.error("
 mkdir -p .local/gcp
 deployment_tmp="$(mktemp -d "$repo_root/.local/gcp/deployment.XXXXXX")"
 trap 'rm -rf "$deployment_tmp"' EXIT
-node --input-type=module - "$config_path" "$deployment_tmp/config.json" "$google_geocoding" <<'NODE'
+node --input-type=module - "$config_path" "$deployment_tmp/config.json" "$google_geocoding" "$r2_images" <<'NODE'
 import {writeFile} from 'node:fs/promises';
-import {readDevConfig, validateDevConfig} from './scripts/gcp/prepare-site.mjs';
+import {DEV_PROPERTY_IMAGES, readDevConfig, validateDevConfig} from './scripts/gcp/prepare-site.mjs';
 const original = await readDevConfig(process.argv[2]);
 // Only the resource name is added. The key is resolved by Cloud Run using the
 // runtime identity, without reading it here or rewriting the stored manifest.
-const config = validateDevConfig(process.argv[4] === 'true'
-  ? {...original, googleGeocodingSecret: 'otthonra-geocoding-dev'} : original);
+const config = validateDevConfig({...original,
+  ...(process.argv[4] === 'true' ? {googleGeocodingSecret: 'otthonra-geocoding-dev'} : {}),
+  ...(process.argv[5] === 'true' ? DEV_PROPERTY_IMAGES : {})});
 await writeFile(process.argv[3], JSON.stringify(config), {mode: 0o600});
 if (config.googleGeocodingSecret) console.log('Google Geocoding: a szerver az otthonra-geocoding-dev titkot fogja használni.');
+if (config.propertyImagesBucket) console.log('R2 property images: the server will use the existing DEV bucket and Secret Manager references.');
 NODE
 mapfile -t config_values < <(node --input-type=module - "$deployment_tmp/config.json" <<'NODE'
 import {readDevConfig} from './scripts/gcp/prepare-site.mjs';
 const config = await readDevConfig(process.argv[2]);
-for (const name of ['projectId','region','serviceName','registry','connectionName','siteId','runtimeServiceAccount','mysqlSecret','jwtSecret']) console.log(config[name]);
+for (const name of ['projectId','region','serviceName','registry','connectionName','siteId','runtimeServiceAccount','mysqlSecret','jwtSecret','propertyImagesAccessKeySecret','propertyImagesSecretKeySecret']) console.log(config[name] ?? '');
 NODE
 )
-[[ ${#config_values[@]} -eq 9 ]] || { echo 'Invalid development config.' >&2; exit 1; }
+[[ ${#config_values[@]} -eq 11 ]] || { echo 'Invalid development config.' >&2; exit 1; }
 project_id="${config_values[0]}"; region="${config_values[1]}"; service="${config_values[2]}"
 registry="${config_values[3]}"; connection="${config_values[4]}"; site_id="${config_values[5]}"
 runtime_account="${config_values[6]}"; mysql_secret="${config_values[7]}"; jwt_secret="${config_values[8]}"
+r2_access_secret="${config_values[9]}"; r2_secret_secret="${config_values[10]}"
 registry_host="${region}-docker.pkg.dev"
 image_base="$registry_host/$project_id/$registry/otthonra-api"
+
+# Check only metadata before building an image or mutating the database/API.
+# Cloud Run resolves the payload with the runtime identity at instance startup.
+for r2_secret in "$r2_access_secret" "$r2_secret_secret"; do
+  [[ -n "$r2_secret" ]] || continue
+  if ! gcloud secrets versions describe latest --secret "$r2_secret" --project "$project_id" --format='value(state)' > "$deployment_tmp/r2-secret-state" 2> "$deployment_tmp/r2-secret-error"; then
+    printf 'ERROR: R2 images preflight cannot inspect the latest version of %s. Check that the DEV secret exists and the deployment identity has secret metadata access. No database or application release was changed.\n' "$r2_secret" >&2
+    exit 1
+  fi
+  if [[ "$(cat "$deployment_tmp/r2-secret-state")" != 'ENABLED' ]]; then
+    printf 'ERROR: R2 images require an enabled latest version of %s. No database or application release was changed.\n' "$r2_secret" >&2
+    exit 1
+  fi
+done
 
 # The bootstrap-created marker prevents this script adopting a different service.
 gcloud run services describe "$service" --project "$project_id" --region "$region" --format=json > "$deployment_tmp/service.json"

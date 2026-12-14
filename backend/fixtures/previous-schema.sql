@@ -6,6 +6,10 @@
 -- mysql's stdin client can inherit a non-UTF-8 locale in CI. Decode Hungarian
 -- literals explicitly, otherwise the title predicate below silently matches no rows.
 SET NAMES utf8mb4;
+DROP TABLE IF EXISTS `PropertyPhotoAssets`;
+DROP TABLE IF EXISTS `__PropertyPhotoGarbage`;
+ALTER TABLE `Properties` DROP COLUMN `PhotoCapacity`;
+DELETE FROM `__OtthonraSchemaVersions` WHERE `Version`='20261214-r2-property-images';
 -- Remove the current mandatory-attribute checks before restoring the old optional schema.
 ALTER TABLE `Properties` DROP CHECK `CK_Properties_RequiredCondition`, DROP CHECK `CK_Properties_FloorMetadata`;
 -- Reproduce the initial release's genuinely unspecified seller metadata on one

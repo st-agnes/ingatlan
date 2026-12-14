@@ -28,6 +28,36 @@ const match = { id: ids.match, property, searchRequest: search, contact: { id: '
 const response = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, text: async () => body == null ? '' : JSON.stringify(body) });
 const adapter = () => new ApiModel({ baseUrl: 'https://api.example.hu', token: 'sample-token' });
 
+test('photo upload uses authenticated multipart bytes and the original idempotency key without a JSON content type',async()=>{
+ const key='1d581964-9b99-4c45-906a-578bc83917ee',file=new Blob(['test-photo-bytes'],{type:'image/jpeg'}),asset={id:key,url:'https://photos.example.test/gallery.webp',thumbnailUrl:'https://photos.example.test/thumb.webp',previewUrl:'https://photos.example.test/preview.jpg',width:100,height:50};let calls=0;
+ globalThis.fetch=async(url,options)=>{calls++;assert.equal(url,'https://api.example.hu/api/property-photos');assert.equal(options.method,'POST');assert.equal(options.headers.Authorization,'Bearer sample-token');assert.equal(options.headers['Content-Type'],undefined);assert.ok(options.body instanceof FormData);assert.equal(options.body.get('requestId'),key);assert.equal(await options.body.get('file').text(),'test-photo-bytes');return response(asset);};
+ assert.deepEqual(await adapter().uploadPropertyPhoto(file,{requestId:key}),asset);assert.equal(calls,1);
+});
+
+test('photo upload rejects oversized or invalid requests locally and never automatically replays an uncertain POST',async()=>{
+ let calls=0;globalThis.fetch=async()=>{calls++;return response({message:'Bizonytalan feltöltési válasz'},503);};
+ const api=adapter(),key='1d581964-9b99-4c45-906a-578bc83917ee';
+ await assert.rejects(api.uploadPropertyPhoto(new Blob([]),{requestId:key}),/15 MB/);
+ await assert.rejects(api.uploadPropertyPhoto(new Blob(['x']),{requestId:'bad'}),/azonosító/);
+ await assert.rejects(api.uploadPropertyPhoto(new Blob([new Uint8Array(15*1024*1024+1)]),{requestId:key}),/15 MB/);assert.equal(calls,0);
+ await assert.rejects(api.uploadPropertyPhoto(new Blob(['jpeg'],{type:'image/jpeg'}),{requestId:key}),error=>error.status===503);assert.equal(calls,1);
+});
+
+test('a busy image processor may reject a retryable upload without changing its file or receipt identity',async()=>{
+ const key='1d581964-9b99-4c45-906a-578bc83917ee',asset={url:'https://photos.example.test/gallery.webp',thumbnailUrl:'https://photos.example.test/thumb.webp',previewUrl:'https://photos.example.test/preview.jpg'};let calls=0;
+ globalThis.fetch=async(_url,options)=>{calls++;assert.equal(options.body.get('requestId'),key);assert.equal(await options.body.get('file').text(),'jpeg');return calls===1?response({message:'Feldolgozás folyamatban'},429):response(asset);};
+ assert.deepEqual(await adapter().uploadPropertyPhoto(new Blob(['jpeg'],{type:'image/jpeg'}),{requestId:key}),asset);assert.equal(calls,2);
+});
+
+test('property writes retain explicit photo capacity and reject galleries exceeding the selected allowance',async()=>{
+ const images=Array.from({length:21},(_,index)=>`https://photos.example.test/${index}.webp`),data={...exactAddress,title:'Sok fényképes ingatlan',locationId:'district:Budapest:13',type:'Lakás',price:72.9,area:64,rooms:3,images,photoCapacity:21};let sent;
+ globalThis.fetch=async(_url,options)=>{sent=JSON.parse(options.body);return response({...property,ownerId:ids.user,images,photoCapacity:21});};
+ const saved=await adapter().saveEntity('property',data,ids.property);assert.equal(sent.photoCapacity,21);assert.deepEqual(sent.images,images);assert.equal(saved.photoCapacity,21);assert.equal(saved.images.length,21);
+ await assert.rejects(adapter().saveEntity('property',{...data,photoCapacity:20},ids.property),/férőhely/);
+ await assert.rejects(adapter().saveEntity('property',{...data,photoCapacity:undefined},ids.property),/férőhely/);
+ const publicDetail=publicListingFromApi('property','property-'+'a'.repeat(64),{kind:'property',sourceKey:'property-'+'a'.repeat(64),title:property.title,listing:{...property,photoCapacity:200,images}});assert.equal(Object.hasOwn(publicDetail.listing,'photoCapacity'),false);assert.equal(publicDetail.listing.images.length,21);
+});
+
 test('matched-card metadata preserves server perspective and never invents a perfect historical score',async()=>{
  for(const metadata of [{score:100,isExact:true,compatible:true},{score:76,isExact:false,compatible:true},{score:null,isExact:false,compatible:false},{score:null,compatibilityScore:100,isExact:true},{}]){
   const calls=routes({'/api/matches':[ {...match,...metadata} ]}),row=(await adapter().matches())[0];

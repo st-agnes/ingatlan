@@ -17,6 +17,7 @@ const optionalCodeFiles = new Set(['vendor/leaflet/leaflet.js', 'vendor/leaflet/
 for (const name of ['campaign-pages.js','campaign-pages.css']) codeFiles.add(name);
 codeFiles.add('listing-entry.js');
 codeFiles.add('activity-presentation.js');
+for (const name of ['property-photo-editor.js', 'property-photo-editor.css', 'property-photo-drafts.js', 'property-photo-gallery.js', 'property-photo-gallery.css', 'property-photo-policy.js']) codeFiles.add(name);
 const mapCityFile = /^data\/map\/city-[a-f0-9]{20}\.json$/;
 const mapTownFile = /^data\/map\/town-[a-f0-9]{20}\.json$/;
 // Verified from the integrity-checked public npm 6.19.0 archive. Pin the bytes
@@ -33,7 +34,14 @@ const mapLibreRelease = Object.freeze({
     'LICENSE.txt': {bytes:5984,sha256:'ee5fc05a0677eaf69601d2c7db0d9ecd6cc27c3abc1d0733bc9ed34707cf8ef2'}
   }
 });
-const configFields = new Set(['projectId', 'projectNumber', 'region', 'serviceName', 'registry', 'sqlInstance', 'connectionName', 'databaseName', 'databaseUser', 'mysqlSecret', 'jwtSecret', 'googleGeocodingSecret', 'siteId', 'runtimeServiceAccount', 'deployServiceAccount', 'workloadIdentityProvider']);
+export const DEV_PROPERTY_IMAGES = Object.freeze({
+  propertyImagesEndpoint: 'https://f3475e98a89e095081f4ab3cad060b9d.eu.r2.cloudflarestorage.com',
+  propertyImagesBucket: 'lakaspiac-images-dev',
+  propertyImagesPublicBaseUrl: 'https://pub-064ae91f60244b25a3e4eced4a8e94ab.r2.dev',
+  propertyImagesAccessKeySecret: 'otthonra-r2-access-key-dev',
+  propertyImagesSecretKeySecret: 'otthonra-r2-secret-key-dev'
+});
+const configFields = new Set(['projectId', 'projectNumber', 'region', 'serviceName', 'registry', 'sqlInstance', 'connectionName', 'databaseName', 'databaseUser', 'mysqlSecret', 'jwtSecret', 'googleGeocodingSecret', 'siteId', 'runtimeServiceAccount', 'deployServiceAccount', 'workloadIdentityProvider', ...Object.keys(DEV_PROPERTY_IMAGES)]);
 
 /** Validate every resource selector before any cloud or filesystem mutation. */
 export function validateDevConfig(input) {
@@ -49,6 +57,12 @@ export function validateDevConfig(input) {
   }
   if (Object.hasOwn(config, 'googleGeocodingSecret') && config.googleGeocodingSecret !== 'otthonra-geocoding-dev') {
     throw new Error('The optional googleGeocodingSecret must name otthonra-geocoding-dev; API keys must stay in Secret Manager.');
+  }
+  if (Object.keys(DEV_PROPERTY_IMAGES).some(field => Object.hasOwn(config, field))) {
+    if (config.projectId !== 'ingatlan-513620'
+      || Object.entries(DEV_PROPERTY_IMAGES).some(([field, value]) => config[field] !== value)) {
+      throw new Error('Property images require all fixed DEV R2 selectors in ingatlan-513620; credentials must stay in Secret Manager.');
+    }
   }
   if (config.databaseName !== 'otthonra_dev' || config.databaseUser !== 'otthonra_dev') throw new Error('Only the test database and user may be deployed.');
   if (config.connectionName !== `${config.projectId}:${config.region}:${config.sqlInstance}`) throw new Error('Cloud SQL connectionName does not match the test instance.');

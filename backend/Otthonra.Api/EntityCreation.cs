@@ -17,7 +17,7 @@ public static class EntityCreation
     public static Task<EntityCreationAttempt> BeginAsync(AppDb db, Guid ownerId, PropertyInput input,
         CancellationToken cancellationToken = default)
         => BeginAsync(db, ownerId, input.CreationRequestId,
-            input.CreationRequestId.HasValue ? RequestHash(input) : null, cancellationToken);
+            input.CreationRequestId.HasValue ? RequestHash(input) : null, cancellationToken, lockOwner: true);
 
     public static Task<EntityCreationAttempt> BeginAsync(AppDb db, Guid ownerId, SearchInput input,
         CancellationToken cancellationToken = default)
@@ -25,14 +25,14 @@ public static class EntityCreation
             input.CreationRequestId.HasValue ? RequestHash(input) : null, cancellationToken);
 
     private static async Task<EntityCreationAttempt> BeginAsync(AppDb db, Guid ownerId, Guid? requestId,
-        string? requestHash, CancellationToken cancellationToken)
+        string? requestHash, CancellationToken cancellationToken, bool lockOwner = false)
     {
         ValidateRequestId(requestId);
         IDbContextTransaction? transaction = null;
         try
         {
             User? owner;
-            if (requestId.HasValue)
+            if (requestId.HasValue || lockOwner)
             {
                 transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
                 // Enumerate the locking query directly: composing it into a

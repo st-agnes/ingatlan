@@ -1,0 +1,185 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createPropertyPhotoDraftStore, PROPERTY_PHOTO_MAX_FILE_BYTES} from '../dist/property-photo-drafts.js';
+
+// Transactional IndexedDB double: requests finish asynchronously, transactions
+// serialize across independently opened connections, and aborted writes roll back.
+function indexedDatabase() {
+ const tables = new Map(), queue = []; let running = null, writeError = null;
+ const schedule = () => { if (!running && queue.length) { running = queue.shift(); running.start(); } };
+ const factory = {
+  failWrite(error = Object.assign(new Error('disk full'), {name: 'QuotaExceededError'})) { writeError = error; },
+  open() {
+   const request = {};
+   queueMicrotask(() => {
+    request.result = {
+     objectStoreNames: {contains: name => tables.has(name)},
+     createObjectStore(name) { tables.set(name, new Map()); },
+     close() {},
+     transaction(names, mode) {
+      let active = false, ended = false, count = 0, timer, copy;
+      const operations = [];
+      const release = () => { clearTimeout(timer); running = null; schedule(); };
+      const finish = () => {
+       clearTimeout(timer);
+       if (active && !ended && !count) timer = setTimeout(() => {
+        if (ended || count) return;
+        ended = true; if (mode === 'readwrite') for (const [name, rows] of copy) tables.set(name, rows);
+        tx.oncomplete?.(); release();
+       }, 0);
+      };
+      const operation = fn => {
+       const request = {}; count++; clearTimeout(timer);
+       const run = () => queueMicrotask(() => {
+        if (ended) return;
+        try { request.result = fn(); count--; request.onsuccess?.(); finish(); }
+        catch (error) { request.error = error; tx.error = error; request.onerror?.(); tx.onerror?.(); tx.abort(); }
+       });
+       if (active) run(); else operations.push(run);
+       return request;
+      };
+      const tx = {
+       error: null,
+       start() { active = true; copy = structuredClone(new Map(names.map(name => [name, tables.get(name)]))); operations.splice(0).forEach(run => run()); finish(); },
+       objectStore(name) {
+        return {
+         get: key => operation(() => structuredClone(copy.get(name).get(key))),
+         getAll: () => operation(() => structuredClone([...copy.get(name).values()])),
+         put: value => operation(() => { if (writeError) { const error = writeError; writeError = null; throw error; } copy.get(name).set(value.scopeId, structuredClone(value)); return value.scopeId; }),
+         delete: key => operation(() => copy.get(name).delete(key))
+        };
+       },
+       abort() { if (ended) return; ended = true; queueMicrotask(() => { tx.onabort?.(); release(); }); }
+      };
+      queue.push(tx); queueMicrotask(schedule); return tx;
+     }
+    };
+    request.onupgradeneeded?.(); request.onsuccess?.();
+   });
+   return request;
+  }
+ };
+ return factory;
+}
+const id = number => `00000000-0000-4000-8000-${String(number).padStart(12, '0')}`;
+const photo = (number, text = `original ${number}`) => ({id: id(number), file: new Blob([text], {type: 'image/jpeg'}), name: `photo-${number}.jpg`});
+const remote = number => ({id: id(number), file: null, url: `https://photos.example/${number}.jpg`});
+const setup = options => { const indexedDB = indexedDatabase(); return {indexedDB, store: createPropertyPhotoDraftStore({indexedDB, ...options})}; };
+const rejects = (promise, code) => assert.rejects(promise, error => error.code === code && !!error.message);
+
+test('ordered originals survive reload and anonymous authentication without localStorage or uploads', async () => {
+ const {indexedDB, store} = setup();
+ const saved = await store.save('draft-a', {photos: [photo(2), photo(1)], photoCapacity: 20, consentedCapacity: 20, revision: 0});
+ assert.equal(saved.revision, 1); await store.close();
+ const reopened = createPropertyPhotoDraftStore({indexedDB});
+ const loaded = await reopened.load('draft-a');
+ assert.deepEqual(loaded.photos.map(row => row.id), [id(2), id(1)]); assert.equal(await loaded.photos[0].file.text(), 'original 2');
+ const claimed = await reopened.load('draft-a', {ownerKey: 'owner-a'});
+ assert.equal(claimed.ownerKey, 'owner-a'); assert.equal(claimed.photoCapacity, 20); assert.equal(claimed.basePhotoCapacity, 10); assert.equal(claimed.consentedCapacity, 20); assert.equal(claimed.revision, 2);
+ assert.equal(await claimed.photos[1].file.text(), 'original 1');
+});
+
+test('upload results are reusable only for their exact owner and always retain originals', async () => {
+ const {store} = setup();
+ const staged = {...photo(1), url: 'https://photos.example/large', previewUrl: 'https://photos.example/preview', thumbnailUrl: 'https://photos.example/thumb', width: 1200, height: 800, uploadedOwnerKey: 'owner-a'};
+ await store.save('staged', {ownerKey: 'owner-a', photos: [staged]});
+ const same = await store.load('staged', {ownerKey: 'owner-a'});
+ assert.equal(same.photos[0].url, staged.url); assert.equal(same.photos[0].previewUrl, staged.previewUrl); assert.equal(await same.photos[0].file.text(), 'original 1');
+ await rejects(store.load('staged', {ownerKey: 'owner-b'}), 'PHOTO_DRAFT_OWNER_MISMATCH');
+ await rejects(store.load('staged'), 'PHOTO_DRAFT_OWNER_MISMATCH');
+ await rejects(store.save('staged', {ownerKey: 'owner-b', photos: [photo(2)]}), 'PHOTO_DRAFT_OWNER_MISMATCH');
+ assert.equal((await store.load('staged', {ownerKey: 'owner-a'})).photos[0].id, id(1));
+ await store.save('anonymous', {photos: [staged]});
+ const anonymous = await store.load('anonymous');
+ for (const field of ['url', 'thumbnailUrl', 'previewUrl', 'uploadedOwnerKey']) assert.equal(Object.hasOwn(anonymous.photos[0], field), false);
+ assert.equal(await anonymous.photos[0].file.text(), 'original 1');
+});
+
+test('the first authenticated tab claims an anonymous draft atomically', async () => {
+ const {indexedDB, store} = setup(); await store.save('claim', {photos: [photo(1)]});
+ const other = createPropertyPhotoDraftStore({indexedDB});
+ const settled = await Promise.allSettled([store.load('claim', {ownerKey: 'owner-a'}), other.load('claim', {ownerKey: 'owner-b'})]);
+ assert.equal(settled.filter(row => row.status === 'fulfilled').length, 1);
+ assert.equal(settled.find(row => row.status === 'rejected').reason.code, 'PHOTO_DRAFT_OWNER_MISMATCH');
+});
+
+test('optimistic revisions reject stale tab writes without resurrecting removed photos', async () => {
+ const {indexedDB, store} = setup(); await store.save('tabs', {photos: [photo(1), photo(2)]});
+ const other = createPropertyPhotoDraftStore({indexedDB});
+ const first = await store.load('tabs'), stale = await other.load('tabs');
+ const next = await store.save('tabs', {...first, photos: [first.photos[1]]});
+ assert.equal(next.revision, first.revision + 1);
+ await rejects(other.save('tabs', {...stale, photos: [stale.photos[1], stale.photos[0]]}), 'PHOTO_DRAFT_CONFLICT');
+ assert.deepEqual((await store.load('tabs')).photos.map(row => row.id), [id(2)]);
+});
+
+test('scope and global byte bounds fail visibly without evicting existing originals', async () => {
+ const {store} = setup({maxBytes: 16});
+ await store.save('first', {photos: [photo(1, '12345678')]});
+ await store.save('second', {photos: [photo(2, 'abcdefgh')]});
+ const explicitLimit = error => error.code === 'PHOTO_DRAFT_QUOTA' && /legfeljebb 16 bájt/.test(error.message) && /nem mentettük el/.test(error.message);
+ await assert.rejects(store.save('first', {photos: [photo(1, '123456789')]}), explicitLimit);
+ await assert.rejects(store.save('too-large', {photos: [photo(3, '12345678901234567')]}), explicitLimit);
+ assert.equal(await (await store.load('first')).photos[0].file.text(), '12345678');
+ assert.equal(await store.load('too-large'), null);
+ await store.clear('second');
+ await store.save('first', {photos: [photo(1, '1234567890123456')]});
+ assert.equal(await (await store.load('first')).photos[0].file.text(), '1234567890123456', 'Explicit cleanup releases the matching usage entry');
+});
+
+test('IndexedDB write quota errors roll back blob data and accounting together', async () => {
+ const {indexedDB, store} = setup({maxBytes: 30});
+ await store.save('quota', {photos: [photo(1, 'old original')]});
+ indexedDB.failWrite();
+ await assert.rejects(store.save('quota', {photos: [photo(2, 'replacement')]}), error => error.code === 'PHOTO_DRAFT_QUOTA' && /Nincs elég szabad tárhely/.test(error.message) && !/legfeljebb 30 bájt/.test(error.message));
+ assert.equal(await (await store.load('quota')).photos[0].file.text(), 'old original');
+ await store.save('another', {photos: [photo(3, 'still available')]});
+});
+
+test('explicit clear removes only its scoped originals and survives repeated cleanup', async () => {
+ const {store} = setup();
+ await store.save('kept', {photos: [photo(1)]}); await store.save('removed', {photos: [photo(2)]});
+ await store.clear('removed'); await store.clear('removed');
+ assert.equal(await store.load('removed'), null); assert.equal(await (await store.load('kept')).photos[0].file.text(), 'original 1');
+});
+
+test('save completion cleanup cannot erase a newer tab snapshot or another account draft', async () => {
+ const {store} = setup();
+ const first = await store.save('commit', {ownerKey: 'owner-a', photos: [photo(1)]});
+ const latest = await store.save('commit', {...first, photos: [photo(1), photo(2)]});
+ await rejects(store.clear('commit', {ownerKey: 'owner-a', revision: first.revision}), 'PHOTO_DRAFT_CONFLICT');
+ await rejects(store.clear('commit', {ownerKey: 'owner-b', revision: latest.revision}), 'PHOTO_DRAFT_OWNER_MISMATCH');
+ assert.equal((await store.load('commit', {ownerKey: 'owner-a'})).photos.length, 2);
+ await store.clear('commit', {ownerKey: 'owner-a', revision: latest.revision});
+ await store.clear('commit', {ownerKey: 'owner-a', revision: latest.revision});
+ assert.equal(await store.load('commit', {ownerKey: 'owner-a'}), null);
+});
+
+test('remote images consume no original byte allowance and unsafe temporary URLs are not persisted', async () => {
+ const {store} = setup({maxBytes: 1});
+ await store.save('remote', {ownerKey: 'owner-a', photos: [remote(1), remote(2)]});
+ assert.equal((await store.load('remote', {ownerKey: 'owner-a'})).photos.length, 2);
+ await rejects(store.save('unsafe', {photos: [{...remote(1), url: 'blob:temporary'}]}), 'PHOTO_DRAFT_INVALID');
+ await rejects(store.save('unsafe', {photos: [{...remote(1), url: 'javascript:alert(1)'}]}), 'PHOTO_DRAFT_INVALID');
+});
+
+test('validation rejects duplicate upload identities, unsupported blobs, excess photos and blanket consent', async () => {
+ const {store} = setup();
+ await rejects(store.save('duplicate', {photos: [photo(1), photo(1)]}), 'PHOTO_DRAFT_INVALID');
+ await rejects(store.save('invalid-id', {photos: [{...photo(1), id: 'plain-file-name'}]}), 'PHOTO_DRAFT_INVALID');
+ await rejects(store.save('mime', {photos: [{...photo(1), file: new Blob(['gif'], {type: 'image/gif'})}]}), 'PHOTO_DRAFT_FILE');
+ await rejects(store.save('oversize', {photos: [{...photo(1), file: new Blob([new Uint8Array(PROPERTY_PHOTO_MAX_FILE_BYTES + 1)], {type: 'image/jpeg'})}]}), 'PHOTO_DRAFT_FILE');
+ await rejects(store.save('count', {photos: Array.from({length: 201}, (_, index) => remote(index))}), 'PHOTO_DRAFT_LIMIT');
+ await rejects(store.save('capacity', {photos: [], photoCapacity: 11}), 'PHOTO_DRAFT_INVALID');
+ await rejects(store.save('consent', {photos: [], photoCapacity: 20, consentedCapacity: true}), 'PHOTO_DRAFT_INVALID');
+ await rejects(store.save('consent', {photos: [], photoCapacity: 20, consentedCapacity: 21}), 'PHOTO_DRAFT_INVALID');
+ await rejects(store.save('base', {photos: [], photoCapacity: 20, basePhotoCapacity: 21}), 'PHOTO_DRAFT_INVALID');
+ const paid = await store.save('paid', {photos: [], photoCapacity: 22, basePhotoCapacity: 20, consentedCapacity: 22});
+ assert.equal(paid.basePhotoCapacity, 20); assert.equal(paid.photoCapacity, 22); assert.equal(paid.consentedCapacity, 22);
+ const empty = await store.save('empty', {photos: []}); assert.deepEqual(empty.photos, []); assert.equal(empty.consentedCapacity, null);
+});
+
+test('unavailable browser storage fails explicitly instead of pretending files are saved', async () => {
+ const store = createPropertyPhotoDraftStore({indexedDB: null});
+ await rejects(store.save('unavailable', {photos: [photo(1)]}), 'PHOTO_DRAFT_STORAGE');
+});

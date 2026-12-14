@@ -6,6 +6,7 @@ import {spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {DEV_PROPERTY_IMAGES} from '../scripts/gcp/prepare-site.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const helper=join(root,'scripts/gcp/bootstrap-dev.py');
 const script=join(root,'scripts/gcp/bootstrap-dev.sh');
@@ -32,6 +33,33 @@ test('manifest reruns preserve only the explicit same-project test geocoding sec
   await json(path, {...original, ...change}); const before = await readFile(path, 'utf8');
   result = generate(); assert.notEqual(result.status, 0); assert.equal(await readFile(path, 'utf8'), before);
   assert.equal(result.stdout, ''); assert.ok(!result.stderr.includes('private-api-key'));
+ }
+}));
+
+test('manifest reruns preserve complete fixed DEV R2 selectors and never introduce them on a fresh bootstrap', async () => temporary(async dir => {
+ const path = join(dir, 'dev-config.json');
+ const generate = () => invoke('manifest', path, 'ingatlan-513620', '123456789012', 'europe-west1');
+ let result = generate(); assert.equal(result.status, 0, result.stderr);
+ const original = JSON.parse(await readFile(path, 'utf8'));
+ for (const field of Object.keys(DEV_PROPERTY_IMAGES)) assert.equal(Object.hasOwn(original, field), false);
+ const explicit = {...original, ...DEV_PROPERTY_IMAGES, googleGeocodingSecret: 'otthonra-geocoding-dev'};
+ await json(path, explicit);
+ result = generate(); assert.equal(result.status, 0, result.stderr); assert.equal(result.stdout, '');
+ assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), explicit);
+ assert.equal((await stat(path)).mode & 0o777, 0o600);
+ const invalid = [
+  {...explicit, projectId: 'another-project'}, {...explicit, projectNumber: '999999999999'}
+ ];
+ for (const field of Object.keys(DEV_PROPERTY_IMAGES)) {
+  const partial = {...explicit}; delete partial[field]; invalid.push(partial);
+  for (const value of ['', null, false, 'private-r2-marker-never-log', `${DEV_PROPERTY_IMAGES[field]}/`, DEV_PROPERTY_IMAGES[field].replace('-dev', '-prod')]) {
+   if (value !== DEV_PROPERTY_IMAGES[field]) invalid.push({...explicit, [field]: value});
+  }
+ }
+ for (const manifest of invalid) {
+  await json(path, manifest); const before = await readFile(path, 'utf8');
+  result = generate(); assert.notEqual(result.status, 0); assert.equal(await readFile(path, 'utf8'), before);
+  assert.equal(result.stdout, ''); assert.doesNotMatch(result.stderr, /private-r2-marker-never-log/);
  }
 }));
 

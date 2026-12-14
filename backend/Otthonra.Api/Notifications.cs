@@ -73,8 +73,12 @@ public static class RefundEndpoints
     public static WebApplication MapLikeRefunds(this WebApplication app)
     {
         if (app.Services.GetService<RefundSchedulerSettings>() is not null)
-            app.MapPost("/internal/refunds/run", async (LikeRefundService refunds, CancellationToken cancellationToken) =>
-                Results.Ok(new { processed = await refunds.RunAsync(cancellationToken: cancellationToken) }))
+            app.MapPost("/internal/refunds/run", async (LikeRefundService refunds, PropertyPhotoCleanup photos, CancellationToken cancellationToken) =>
+            {
+                var processed = await refunds.RunAsync(cancellationToken: cancellationToken);
+                await photos.RunAsync(cancellationToken);
+                return Results.Ok(new { processed });
+            })
                 .RequireAuthorization(SchedulerPolicy);
         return app;
     }

@@ -212,7 +212,8 @@ public static class DatabaseDeployment
                     AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@requiredPropertySchema)
                     AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@messageReadSchema)
                     AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@profileActivitySchema)
-                    AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@activityStatisticsSchema)) AS `ArtifactsCurrent`
+                    AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@activityStatisticsSchema)
+                    AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@propertyImagesSchema)) AS `ArtifactsCurrent`
             FROM `__OtthonraDeploymentInitializations` r
             LEFT JOIN `__OtthonraNeighborhoodDataset` n ON n.`Id`=1
             LEFT JOIN `__OtthonraNeighborhoodMembership` m ON m.`Id`=1
@@ -230,6 +231,7 @@ public static class DatabaseDeployment
         command.Parameters.AddWithValue("@messageReadSchema", SchemaUpgrade.MessageReadStateVersion);
         command.Parameters.AddWithValue("@profileActivitySchema", SchemaUpgrade.ProfileActivityVersion);
         command.Parameters.AddWithValue("@activityStatisticsSchema", SchemaUpgrade.ActivityStatisticsVersion);
+        command.Parameters.AddWithValue("@propertyImagesSchema", SchemaUpgrade.PropertyImagesVersion);
         await using var reader = await command.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct)) throw new InvalidOperationException("The requested database deployment has not completed initialization.");
         var receipt = new DatabaseInitializationReceipt(reader.GetString(0), reader.GetString(1), reader.GetString(2),

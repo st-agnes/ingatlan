@@ -39,10 +39,12 @@ public static class SchemaUpgrade
     public const string MessageReadStateVersion = "20261212-conversation-message-read-state";
     public const string ProfileActivityVersion = "20261212-profile-activity-and-match-views";
     public const string ActivityStatisticsVersion = "20261213-profile-activity-statistics";
+    public const string PropertyImagesVersion = "20261214-r2-property-images";
     public const string DisposableResetPendingVersion = "20261129-location-reseed-pending";
     private static readonly (string Table, string Column, string Definition)[] Additions =
     [
         ("Properties", "LocationId", "varchar(255) NOT NULL DEFAULT ''"),
+        ("Properties", "PhotoCapacity", "int NOT NULL DEFAULT 10"),
         ("Properties", "LotArea", "decimal(18,2) NULL"),
         ("Properties", "ConstructionAge", "varchar(255) NOT NULL DEFAULT ''"),
         ("Properties", "View", "varchar(255) NOT NULL DEFAULT ''"),
@@ -128,6 +130,38 @@ public static class SchemaUpgrade
                     cancellationToken, ("table", addition.Table), ("column", addition.Column))) > 0;
                 if (!exists)
                     await Execute(connection, $"ALTER TABLE `{addition.Table}` ADD COLUMN `{addition.Column}` {addition.Definition}", cancellationToken);
+            }
+            await Execute(connection, """
+                CREATE TABLE IF NOT EXISTS `PropertyPhotoAssets` (
+                    `Id` char(36) COLLATE ascii_general_ci NOT NULL PRIMARY KEY,
+                    `OwnerId` char(36) COLLATE ascii_general_ci NOT NULL,
+                    `RequestId` char(36) COLLATE ascii_general_ci NOT NULL,
+                    `PropertyId` char(36) COLLATE ascii_general_ci NULL,
+                    `Sha256` varchar(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                    `Url` varchar(700) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                    `Status` varchar(20) NOT NULL,
+                    `Width` int NOT NULL, `Height` int NOT NULL,
+                    `CreatedAt` datetime(6) NOT NULL, `ExpiresAt` datetime(6) NULL,
+                    `LeaseId` char(36) COLLATE ascii_general_ci NULL, `LeaseExpiresAt` datetime(6) NULL,
+                    UNIQUE KEY `IX_PropertyPhotoAssets_OwnerId_RequestId` (`OwnerId`,`RequestId`),
+                    UNIQUE KEY `IX_PropertyPhotoAssets_Url` (`Url`),
+                    KEY `IX_PropertyPhotoAssets_Status_ExpiresAt` (`Status`,`ExpiresAt`),
+                    KEY `IX_PropertyPhotoAssets_PropertyId_ExpiresAt` (`PropertyId`,`ExpiresAt`),
+                    CONSTRAINT `FK_PropertyPhotoAssets_Users_OwnerId` FOREIGN KEY (`OwnerId`) REFERENCES `Users` (`Id`) ON DELETE RESTRICT,
+                    CONSTRAINT `FK_PropertyPhotoAssets_Properties_PropertyId` FOREIGN KEY (`PropertyId`) REFERENCES `Properties` (`Id`) ON DELETE RESTRICT
+                ) CHARACTER SET=utf8mb4
+                """, cancellationToken);
+            await Execute(connection, "CREATE TABLE IF NOT EXISTS `__PropertyPhotoGarbage` (`AssetId` char(36) COLLATE ascii_general_ci NOT NULL PRIMARY KEY, `CreatedAt` datetime(6) NOT NULL, `Generation` bigint NOT NULL DEFAULT 0, KEY `IX_PropertyPhotoGarbage_CreatedAt_AssetId` (`CreatedAt`,`AssetId`))", cancellationToken);
+            await EnsureColumn(connection, "__PropertyPhotoGarbage", "Generation", "bigint NOT NULL DEFAULT 0", cancellationToken);
+            await EnsureIndex(connection, "__PropertyPhotoGarbage", "IX_PropertyPhotoGarbage_CreatedAt_AssetId", "CREATE INDEX `IX_PropertyPhotoGarbage_CreatedAt_AssetId` ON `__PropertyPhotoGarbage` (`CreatedAt`,`AssetId`)", cancellationToken);
+            await EnsureColumn(connection, "PropertyPhotoAssets", "LeaseId", "char(36) COLLATE ascii_general_ci NULL", cancellationToken);
+            await EnsureColumn(connection, "PropertyPhotoAssets", "LeaseExpiresAt", "datetime(6) NULL", cancellationToken);
+            if (Convert.ToInt32(await Scalar(connection, "SELECT COUNT(*) FROM `__OtthonraSchemaVersions` WHERE `Version`=@version", cancellationToken, ("version", PropertyImagesVersion))) == 0)
+            {
+                // The former editor allowed twelve photos. Existing owners keep
+                // those images and receive the twenty-slot tier without a debit.
+                await Execute(connection, "UPDATE `Properties` SET `PhotoCapacity`=20 WHERE `PhotoCapacity`=10 AND CASE WHEN JSON_VALID(`ImagesJson`) THEN JSON_LENGTH(`ImagesJson`) ELSE 0 END > 10", cancellationToken);
+                await Execute(connection, "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`,`AppliedAt`) VALUES (@version,UTC_TIMESTAMP(6))", cancellationToken, ("version", PropertyImagesVersion));
             }
             await UpgradeUserNames(connection, cancellationToken);
             // Must precede any EF backfill: the current model reads Position

@@ -45,6 +45,7 @@ if (args.Contains("--initialize-database", StringComparer.Ordinal))
 }
 
 var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddPropertyPhotos(builder.Configuration);
 var development = builder.Environment.IsDevelopment();
 var deployment = DeploymentSettings.From(builder.Configuration, builder.Environment.EnvironmentName);
 var connection = builder.Configuration.GetConnectionString("MySql") ?? (development ? "Server=localhost;Port=3306;Database=otthonra;User=otthonra;Password=local-only-change-me" : throw new InvalidOperationException("ConnectionStrings__MySql is required."));
@@ -88,6 +89,9 @@ builder.Services.AddRateLimiter(o =>
     o.AddPolicy("property-write", context => RateLimitPartition.GetFixedWindowLimiter(
         context.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = propertyWriteLimit, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    o.AddPolicy("photo-upload", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 240, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 });
 var app = builder.Build();
 app.Use(async (context, next) =>
@@ -184,6 +188,7 @@ auth.MapPost("/login", async (LoginInput input, AppDb db) =>
 });
 var api = app.MapGroup("/api").RequireAuthorization();
 api.MapNotifications();
+api.MapPropertyPhotos();
 api.MapSellerFeedback();
 if (deployment.IsTest && builder.Configuration.GetValue<bool>("Database:SeedTestFixtures")) api.MapFeedbackTestScenario();
 api.MapGet("/me", async (AppDb db, ClaimsPrincipal principal, LikeRefundService refunds, CancellationToken cancellationToken) =>
@@ -266,16 +271,30 @@ api.MapPost("/properties", async (PropertyInput input, AppDb db, ClaimsPrincipal
     Rules.Apply(p, input);
     await geocoding.UpdateAsync(p, cancellationToken);
     await AssignNeighborhoods(db, p, cancellationToken);
-    db.Properties.Add(p); await db.SaveChangesAsync(cancellationToken);
+    db.Properties.Add(p);
+    await PropertyPhotos.BindAsync(db, p, input, owner, app.Services.GetRequiredService<PropertyImageSettings>(), DateTime.UtcNow, cancellationToken);
+    await db.SaveChangesAsync(cancellationToken);
     await creation.CommitAsync(cancellationToken);
     return Results.Created($"/api/properties/{p.Id}", Dto.Property(p, true, owner.AccountType, ownerGivenName: owner.FirstName));
 }).RequireRateLimiting("property-write");
 api.MapPut("/properties/{id:guid}", async (Guid id, PropertyInput input, AppDb db, ClaimsPrincipal principal, PropertyGeocodingService geocoding, CancellationToken cancellationToken) =>
 {
-    var uid = principal.UserId(); var p = await db.Properties.SingleOrDefaultAsync(x => x.Id == id && x.OwnerId == uid && !x.Archived) ?? throw new ApiException(404, "Az ingatlan nem található.");
-    Rules.Apply(p, input);
-    await geocoding.UpdateAsync(p, cancellationToken);
-    await AssignNeighborhoods(db, p, cancellationToken);
+    var uid = principal.UserId();
+    var proposed = await db.Properties.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id && x.OwnerId == uid && !x.Archived, cancellationToken) ?? throw new ApiException(404, "Az ingatlan nem található.");
+    Rules.Apply(proposed, input);
+    await geocoding.UpdateAsync(proposed, cancellationToken);
+    await AssignNeighborhoods(db, proposed, cancellationToken);
+    await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
+    var owner = (await ActivityNotifications.LockUsersAsync(db, [uid], cancellationToken)).Single();
+    var p = (await db.Properties.FromSqlInterpolated($"SELECT * FROM `Properties` WHERE `Id` = {id} FOR UPDATE").ToListAsync(cancellationToken))
+        .SingleOrDefault(row => row.OwnerId == uid && !row.Archived) ?? throw new ApiException(404, "Az ingatlan nem található.");
+    var capacity = p.PhotoCapacity;
+    db.Entry(p).CurrentValues.SetValues(proposed);
+    p.NeighborhoodIdsJson = proposed.NeighborhoodIdsJson;
+    p.PhotoCapacity = capacity;
+    // Validate capacity again against the current locked row, not a stale editor snapshot.
+    if (Dto.Strings(p.ImagesJson).Length > PropertyPhotoCapacity.Resolve(capacity, input.PhotoCapacity)) throw new ApiException(400, "Nincs elegendő képférőhely.");
+    await PropertyPhotos.BindAsync(db, p, input, owner, app.Services.GetRequiredService<PropertyImageSettings>(), DateTime.UtcNow, cancellationToken);
     // Address, coordinates and memberships are one value, even when a concurrent
     // editor changed the row while this request was waiting on the provider.
     foreach (var field in new[] { nameof(Property.Street), nameof(Property.StreetId), nameof(Property.HouseNumber), nameof(Property.PostalCode),
@@ -283,7 +302,8 @@ api.MapPut("/properties/{id:guid}", async (Guid id, PropertyInput input, AppDb d
         nameof(Property.Position), nameof(Property.GeocodedAt), nameof(Property.GeocodingProvider),
         nameof(Property.GeocodingPlaceId), nameof(Property.GeocodingQuality), nameof(Property.GeocodingAddressKey) }) db.Entry(p).Property(field).IsModified = true;
     await ClearArchivedActive(db, uid, p.Id, p.Archived); await db.SaveChangesAsync(cancellationToken);
-    var owner = await CurrentUser(db, principal); return Results.Ok(Dto.Property(p, true, owner.AccountType, ownerGivenName: owner.FirstName));
+    await transaction.CommitAsync(cancellationToken);
+    return Results.Ok(Dto.Property(p, true, owner.AccountType, ownerGivenName: owner.FirstName));
 }).RequireRateLimiting("property-write");
 api.MapDelete("/properties/{id:guid}", async (Guid id, AppDb db, ClaimsPrincipal principal) =>
 {
