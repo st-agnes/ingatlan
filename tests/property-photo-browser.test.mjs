@@ -18,7 +18,16 @@ const photoUrl=(id,variant='gallery.webp')=>`${photoOrigin}/property-photos/${id
 const ownKey='property-'+'1'.repeat(64),publicKey='property-'+'a'.repeat(64);
 const propertyId='30000000-0000-4000-8000-000000000001';
 const city={id:'city:Debrecen',kind:'city',city:'Debrecen',label:'Debrecen'};
-const interact=(viewport,locator)=>viewport.touch?locator.tap():locator.click();
+// One physical touch stream per page. Mixing a detached secondary CDP drag
+// with Playwright's primary-session taps can suppress Chromium's later click synthesis.
+const touchSessions=new WeakMap();
+async function touchSession(page){let session=touchSessions.get(page);if(!session){session=await page.context().newCDPSession(page);touchSessions.set(page,session);}return session;}
+const point=(x,y)=>({x,y,id:1,radiusX:1,radiusY:1,force:1});
+async function touchTap(locator){
+ await locator.tap({trial:true});const box=await locator.boundingBox();assert.ok(box,'The touch target has an actionable bounding box');const cdp=await touchSession(locator.page());
+ await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point(box.x+box.width/2,box.y+box.height/2)]});await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+}
+const interact=(viewport,locator)=>viewport.touch?touchTap(locator):locator.click();
 const clone=value=>JSON.parse(JSON.stringify(value));
 const propertyData=()=>({title:'Fényképes családi ház',type:'Ház',locationId:city.id,locationIds:[city.id],locations:[city],city:city.city,street:'OTTHONRA TEST',houseNumber:'12',price:50000000,area:90,lotArea:450,rooms:3,wholeRooms:3,halfRooms:0,condition:'Jó',images:[],photoCapacity:10,photoSlots:[],expiredPhotoCount:0,availablePhotoSlots:10,description:'Saját fényképekkel feltöltött ingatlan.'});
 const draft=page=>page.evaluate(async()=> (await import('/onboarding.js')).loadDraft());
@@ -40,7 +49,7 @@ async function dragPhoto(page,viewport,fromIndex,toIndex){
  const from=await handle.boundingBox(),to=await items.nth(toIndex).boundingBox();assert.ok(from&&to,'Both drag endpoints are visible');
  const start={x:from.x+from.width/2,y:from.y+from.height/2},end={x:to.x+to.width/2,y:to.y+Math.min(to.height/2,30)};
  const hits=await page.evaluate(({start,end})=>({source:!!document.elementFromPoint(start.x,start.y)?.closest('[data-photo-drag]'),target:Number(document.elementFromPoint(end.x,end.y)?.closest('.property-photo-item')?.dataset.photoIndex)}),{start,end});assert.ok(hits.source,'The drag starts on the actual handle above fixed navigation');assert.equal(hits.target,toIndex,'The drag ends on the intended visible photo');
- if(viewport.touch){const cdp=await page.context().newCDPSession(page);await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{...start,id:1}]});for(let step=1;step<=12;step++)await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:start.x+(end.x-start.x)*step/12,y:start.y+(end.y-start.y)*step/12,id:1}]});await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await cdp.detach();}
+ if(viewport.touch){const cdp=await touchSession(page);await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point(start.x,start.y)]});for(let step=1;step<=12;step++)await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[point(start.x+(end.x-start.x)*step/12,start.y+(end.y-start.y)*step/12)]});await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});}
  else{await page.mouse.move(start.x,start.y);await page.mouse.down();await page.mouse.move(end.x,end.y,{steps:12});await page.mouse.up();}
 }
 async function fixture(browser,viewport,{authenticated=false,owned=false,expired=false,discoveryRole=null}={}){
@@ -118,7 +127,7 @@ async function fixture(browser,viewport,{authenticated=false,owned=false,expired
  });
  const page=await context.newPage();page.setDefaultTimeout(12000);page.on('pageerror',error=>server.errors.push(error.message));return{context,page,server};
 }
-async function inspect(t,viewport,name,run){try{await run();assert.deepEqual(t.server.unhandled,[]);assert.deepEqual(t.server.errors,[]);}catch(error){await mkdir(resolve('.local/browser-tests/screenshots'),{recursive:true});await t.page.screenshot({path:resolve('.local/browser-tests/screenshots',`property-photos-${name}-${viewport.name}.png`),fullPage:true}).catch(()=>{});throw error;}finally{t.server.uploadGate?.release();t.server.uploadGate=null;await t.context.close();}}
+async function inspect(t,viewport,name,run){try{await run();assert.deepEqual(t.server.unhandled,[]);assert.deepEqual(t.server.errors,[]);}catch(error){await mkdir(resolve('.local/browser-tests/screenshots'),{recursive:true});await t.page.screenshot({path:resolve('.local/browser-tests/screenshots',`property-photos-${name}-${viewport.name}.png`),fullPage:true}).catch(()=>{});throw error;}finally{t.server.uploadGate?.release();t.server.uploadGate=null;const touch=touchSessions.get(t.page);if(touch){touchSessions.delete(t.page);await touch.detach().catch(()=>{});}await t.context.close();}}
 async function openOwnedEditor(page,viewport){await page.goto(origin+'/#properties',{waitUntil:'domcontentloaded'});await interact(viewport,page.locator(`[data-action="edit"][data-id="${propertyId}"]`));await page.locator('#onboarding-page #entity-form[data-editing="true"]').waitFor();await interact(viewport,page.locator('#editor-step-button-5'));await page.locator('[data-photo-files]').waitFor();}
 async function save(page,viewport){await interact(viewport,page.locator('#editor-save-top'));}
 async function consentRequired(page){await page.waitForFunction(()=>[document.getElementById('editor-save-status'),document.querySelector('.property-photo-status')].some(element=>/jóvá/i.test(element?.textContent||'')));}
