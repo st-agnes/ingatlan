@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {safePropertyPhotoUrls,propertyPhotoVariants,propertyPhotoThumbnail,renderPropertyPhotoCollage,openPropertyPhotoGallery} from '../dist/property-photo-gallery.js';
-import {MAX_PROPERTY_PHOTOS} from '../dist/property-photo-policy.js';
+import {DEFAULT_PHOTO_CAPACITY,MAX_PAID_PROPERTY_PHOTOS,MAX_PROPERTY_PHOTOS} from '../dist/property-photo-policy.js';
 
 const managed=(index=1,variant='gallery.webp')=>`https://photos.example/property-photos/${String(index).padStart(32,'0')}/${variant}`;
 
@@ -34,11 +34,11 @@ test('collages retain the original photo order and bound DOM images to five',()=
  }
 });
 
-test('the shared maximum retains all 200 photos while rendering five tiles and the correct remaining count',()=>{
- assert.equal(MAX_PROPERTY_PHOTOS,200);
+test('the shared maximum retains ten free plus one hundred paid photos while rendering five tiles and the correct remaining count',()=>{
+ assert.equal(DEFAULT_PHOTO_CAPACITY,10);assert.equal(MAX_PAID_PROPERTY_PHOTOS,100);assert.equal(MAX_PROPERTY_PHOTOS,DEFAULT_PHOTO_CAPACITY+MAX_PAID_PROPERTY_PHOTOS);
  const images=Array.from({length:MAX_PROPERTY_PHOTOS+1},(_,index)=>managed(index)),safe=safePropertyPhotoUrls(images),html=renderPropertyPhotoCollage(images);
  assert.equal(safe.length,MAX_PROPERTY_PHOTOS);assert.equal(safe.at(-1),images[MAX_PROPERTY_PHOTOS-1]);assert.ok(!safe.includes(images[MAX_PROPERTY_PHOTOS]));
- assert.equal((html.match(/<img /g)||[]).length,5);assert.match(html,/>\+195<\/span>/);assert.match(html,/5\/200\. kép megnyitása, további 195 kép/);
+ assert.equal((html.match(/<img /g)||[]).length,5);assert.ok(html.includes('>+'+(MAX_PROPERTY_PHOTOS-5)+'</span>'));assert.ok(html.includes('5/'+MAX_PROPERTY_PHOTOS+'. kép megnyitása, további '+(MAX_PROPERTY_PHOTOS-5)+' kép'));
 });
 
 test('collage labels and contexts escape untrusted copy without HTML or event injection',()=>{
@@ -98,9 +98,9 @@ test('a gallery traps focus and replacing it closes only the old gallery',async(
  assert.equal(document.activeElement,opener);assert.equal(document.documentElement.style.overflow,'scroll');
 }));
 
-test('the highest-capacity gallery opens its last photo without preloading the other 199',async()=>withDocument(document=>{
+test('the highest-capacity gallery opens its last photo without preloading any of the other images',async()=>withDocument(document=>{
  const images=Array.from({length:MAX_PROPERTY_PHOTOS},(_,index)=>managed(index)),close=openPropertyPhotoGallery({images,index:MAX_PROPERTY_PHOTOS-1}),dialog=document.body.children.at(-1),canvas=dialog.querySelector('.property-photo-lightbox-canvas'),status=dialog.querySelector('.property-photo-lightbox-status');
- try{assert.equal(status.textContent,'200 / 200');assert.equal(canvas.children.length,1);assert.equal(canvas.children[0].src,images.at(-1));dialog.emit('keydown',{key:'ArrowRight'});assert.equal(status.textContent,'1 / 200');assert.equal(canvas.children.length,1);assert.equal(canvas.children[0].src,images[0]);}
+ try{assert.equal(status.textContent,`${MAX_PROPERTY_PHOTOS} / ${MAX_PROPERTY_PHOTOS}`);assert.equal(canvas.children.length,1);assert.equal(canvas.children[0].src,images.at(-1));dialog.emit('keydown',{key:'ArrowRight'});assert.equal(status.textContent,`1 / ${MAX_PROPERTY_PHOTOS}`);assert.equal(canvas.children.length,1);assert.equal(canvas.children[0].src,images[0]);}
  finally{close();}
 }));
 

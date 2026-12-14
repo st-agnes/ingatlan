@@ -150,6 +150,17 @@ function privateAddressFromApi(value) {
     geocodedAt: value.geocodedAt ?? null, provider: inputText(value.provider), quality: inputText(value.quality), geocodingStatus: inputText(value.geocodingStatus)
   };
 }
+function photoSlotFromApi(value) {
+  if(!value||typeof value!=='object'||Array.isArray(value)||typeof value.id!=='string'||!value.id.trim()||value.id.length>200||typeof value.expiresAt!=='string'||!Number.isFinite(Date.parse(value.expiresAt)))return null;
+  let url=null;if(typeof value.url==='string'&&value.url.length<=2000){try{if(new URL(value.url).protocol==='https:')url=value.url;}catch{}}
+  return {id:value.id,url,expiresAt:value.expiresAt,expired:value.expired===true,isFree:false};
+}
+function ownedPhotoFields(value) {
+  const photoSlots=rows(value?.photoSlots).slice(0,100).map(photoSlotFromApi).filter(Boolean);
+  return {photoSlots,photoCapacity:Number.isInteger(value.photoCapacity)&&value.photoCapacity>=10&&value.photoCapacity<=MAX_PROPERTY_PHOTOS?value.photoCapacity:10,
+    expiredPhotoCount:Number.isSafeInteger(value.expiredPhotoCount)&&value.expiredPhotoCount>=0?Math.min(100,value.expiredPhotoCount):photoSlots.filter(slot=>slot.expired&&slot.url).length,
+    availablePhotoSlots:Number.isSafeInteger(value.availablePhotoSlots)&&value.availablePhotoSlots>=0?Math.min(MAX_PROPERTY_PHOTOS,value.availablePhotoSlots):Math.max(0,10-rows(value.images).length)};
+}
 function propertyFromApi(value, own = false) {
   if (!value) return null;
   const location = entityLocations(value, 'property')[0] || null;
@@ -161,7 +172,7 @@ function propertyFromApi(value, own = false) {
     id: String(value.id), publicListingKey:originFromListing('property',value.publicListingKey)?.key??null, ownerId: String(value.ownerId ?? value.userId ?? ''), ownerAccountType:normalizeAccountType(value.ownerAccountType), ownerFirstName:publicUserFirstName({firstName:value.ownerFirstName}),
     title: value.title || '', locationId:location?.id ?? declaredId ?? '', location:clone(location), city: location?.city ?? value.city ?? '', district: location ? location.district || '' : value.district ?? '', neighborhood: value.neighborhood || '', address: own ? value.address || '' : publicAddress,hideStreet,hideHouseNumber,...(!own&&!hideStreet?{street:visibleStreet,...(!hideHouseNumber?{houseNumber:visibleNumber}:{})}:{}), description: value.description || '', createdAt: value.createdAt,
     neighborhoodIds: [...new Set((Array.isArray(value.neighborhoodIds) ? value.neighborhoodIds : []).filter(id => getLocation(id)?.kind === 'neighborhood'))],
-    ...(own ? {addressDetails:privateAddressFromApi(value.addressDetails),photoCapacity:Number.isInteger(value.photoCapacity)?value.photoCapacity:10} : {}),
+    ...(own ? {addressDetails:privateAddressFromApi(value.addressDetails),...ownedPhotoFields(value)} : {}),
     type: value.type || value.propertyType || 'Lakás',
     price: millions(value.priceHuf ?? value.price), area: numeric(value.area ?? value.areaSqm ?? value.sizeSqm), rooms: numeric(value.rooms ?? value.roomCount), wholeRooms:value.wholeRooms, halfRooms:value.halfRooms,
     lotArea: numeric(value.lotArea ?? value.lotAreaSqm ?? null), floor: numeric(value.floor), floorIsUpperRange:value.floorIsUpperRange, buildingFloors:numeric(value.buildingFloors), condition: value.condition || '', building: value.building || value.buildingMaterial || '',
@@ -220,7 +231,9 @@ function propertyToApi(value, updating = false, replayingCreation = false) {
   const floor = type === 'Ház' ? null : attributes.floor;
   const images = Array.isArray(value.images) ? value.images.map(inputText).filter(Boolean) : inputText(value.images).split('\n').map(inputText).filter(Boolean);
   if (images.length > MAX_PROPERTY_PHOTOS || images.some(image => { try { return new URL(image).protocol !== 'https:' || image.length > 2000; } catch { return true; } })) throw new Error(`Az API-hoz legfeljebb ${MAX_PROPERTY_PHOTOS} HTTPS-képhivatkozás adható meg.`);
-  if(images.length>normalizePhotoCapacity(value.photoCapacity))throw new Error('A kiválasztott képekhez több képférőhely szükséges.');
+  if(new Set(images).size!==images.length)throw new Error('Egy fénykép csak egyszer szerepelhet.');
+  const photoPurchaseCredits=value.photoPurchaseCredits==null?null:inputNumber(value.photoPurchaseCredits,'fényképek jóváhagyott kreditköltsége');
+  if(photoPurchaseCredits!=null&&(!Number.isInteger(photoPurchaseCredits)||photoPurchaseCredits<0||photoPurchaseCredits>100))throw new Error('A jóváhagyott fényképköltség 0 és 100 közötti egész kredit lehet.');
   const price = inputNumber(value.price, 'ár'), area = inputNumber(value.area, 'alapterület'), rooms = inputNumber(attributes.rooms, 'szobaszám');
   if (price <= 0 || area <= 0 || rooms <= 0 || rooms > 1000) throw new Error('Az ár, az alapterület és a szobaszám legyen pozitív szám.');
   const location = entityLocations(value, 'property', true)[0];
@@ -245,7 +258,7 @@ function propertyToApi(value, updating = false, replayingCreation = false) {
     solarPanels:attributes.solarPanels, parkingType:attributes.parkingType, parkingTypes:attributes.parkingTypes,
     ...(Object.hasOwn(value,'hideStreet')?{hideStreet:attributes.hideStreet}:{}),...(Object.hasOwn(value,'hideHouseNumber')?{hideHouseNumber:attributes.hideHouseNumber}:{}),
     ...(Object.hasOwn(value,'isAttic')?{isAttic:attributes.isAttic}:{}),...(Object.hasOwn(value,'energyRatingScheme')?{energyRatingScheme:attributes.energyRatingScheme}:{}),
-    balcony: attributes.balcony, elevator: type === 'Ház' ? false : inputBoolean(value.elevator), images, ...(value.photoCapacity!=null?{photoCapacity:normalizePhotoCapacity(value.photoCapacity)}:{}), archived: inputBoolean(value.archived)
+    balcony: attributes.balcony, elevator: type === 'Ház' ? false : inputBoolean(value.elevator), images, ...(value.photoCapacity!=null?{photoCapacity:normalizePhotoCapacity(value.photoCapacity)}:{}), ...(photoPurchaseCredits!=null?{photoPurchaseCredits}:{}), archived: inputBoolean(value.archived)
   };
 }
 function searchToApi(value) {
@@ -301,7 +314,7 @@ function candidateFromApi(item,activeKind) {
 }
 function requestedPageCursor(value){if(value==null)return null;if(typeof value!=='string'||!value.trim()||value.length>4096||/[\u0000-\u001f\u007f]/.test(value))throw new Error('Érvénytelen lapozási kurzor.');return value;}
 function pageSnapshotFromApi(value){return {...(Object.hasOwn(value||{},'nextCursor')?{nextCursor:typeof value.nextCursor==='string'&&value.nextCursor.trim()&&value.nextCursor.length<=4096&&!/[\u0000-\u001f\u007f]/.test(value.nextCursor)?value.nextCursor:null}:{}),...(typeof value?.snapshotAt==='string'&&Number.isFinite(Date.parse(value.snapshotAt))?{snapshotAt:value.snapshotAt}:{})};}
-const notificationPages = new Set(['incoming','messages','insights','credits']);
+const notificationPages = new Set(['incoming','messages','insights','credits','photos']);
 const notificationReference = value => typeof value==='string'&&value.trim()&&value.length<=200?value:null;
 function notificationTargetFromApi(value,kind='') {
   if(!value||typeof value!=='object'||Array.isArray(value))return ['like_refund','feedback_refund','credit_added'].includes(kind)?{page:'credits',entityKind:null,entityId:null,propertyId:null,searchRequestId:null,matchId:null}:null;
@@ -622,6 +635,14 @@ export class ApiModel {
       feedbackPrompt:feedbackPromptFromApi(result.feedbackPrompt) };
   }
   async activate(kind, id) { const result = await this.call('/me/active', 'PUT', { kind, id }); this.active = { kind, id }; return result; }
+  async renewPropertyPhotoSlot(id,slotId,{requestId,signal}={}) {
+    if(typeof id!=='string'||!id.trim()||id.length>200||typeof slotId!=='string'||!slotId.trim()||slotId.length>200)throw new Error('Érvénytelen ingatlan- vagy fényképazonosító.');
+    if(typeof requestId!=='string'||!/^([\da-f]{8}-([\da-f]{4}-){3}[\da-f]{12})$/i.test(requestId)||/^0{8}-(?:0{4}-){3}0{12}$/.test(requestId))throw new Error('Érvénytelen újravásárlási azonosító.');
+    const result=await this.call(`/properties/${encodeURIComponent(id)}/photo-slots/${encodeURIComponent(slotId)}/renew`,'POST',{requestId:requestId.toLowerCase()},{signal,cancelAcknowledgement:true});
+    const property=propertyFromApi(result?.property,true),slot=photoSlotFromApi(result?.slot);
+    if(!property||property.id!==id||!slot||slot.id!==slotId||!Number.isSafeInteger(result.credits)||result.credits<0||![0,1].includes(result.charged))throw new Error('Az újravásárlás válasza érvénytelen.');
+    return {property,credits:result.credits,charged:result.charged,slot};
+  }
   async uploadPropertyPhoto(file, {requestId,signal}={}) {
     if(typeof Blob==='undefined'||!(file instanceof Blob)||!file.size||file.size>MAX_PHOTO_UPLOAD_BYTES)throw new Error('Válassz legfeljebb 15 MB méretű képfájlt.');
     if(typeof requestId!=='string'||!/^([\da-f]{8}-([\da-f]{4}-){3}[\da-f]{12})$/i.test(requestId))throw new Error('Érvénytelen képfeltöltési azonosító.');

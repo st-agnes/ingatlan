@@ -169,8 +169,9 @@ test('validation rejects duplicate upload identities, unsupported blobs, excess 
  await rejects(store.save('invalid-id', {photos: [{...photo(1), id: 'plain-file-name'}]}), 'PHOTO_DRAFT_INVALID');
  await rejects(store.save('mime', {photos: [{...photo(1), file: new Blob(['gif'], {type: 'image/gif'})}]}), 'PHOTO_DRAFT_FILE');
  await rejects(store.save('oversize', {photos: [{...photo(1), file: new Blob([new Uint8Array(PROPERTY_PHOTO_MAX_FILE_BYTES + 1)], {type: 'image/jpeg'})}]}), 'PHOTO_DRAFT_FILE');
- await rejects(store.save('count', {photos: Array.from({length: 201}, (_, index) => remote(index))}), 'PHOTO_DRAFT_LIMIT');
- await rejects(store.save('capacity', {photos: [], photoCapacity: 11}), 'PHOTO_DRAFT_INVALID');
+ await rejects(store.save('count', {photos: Array.from({length: 111}, (_, index) => remote(index))}), 'PHOTO_DRAFT_LIMIT');
+ await rejects(store.save('capacity', {photos: [], photoCapacity: 111}), 'PHOTO_DRAFT_INVALID');
+ const one = await store.save('one-paid', {photos: [], photoCapacity: 11}); assert.equal(one.photoCapacity, 11);
  await rejects(store.save('consent', {photos: [], photoCapacity: 20, consentedCapacity: true}), 'PHOTO_DRAFT_INVALID');
  await rejects(store.save('consent', {photos: [], photoCapacity: 20, consentedCapacity: 21}), 'PHOTO_DRAFT_INVALID');
  await rejects(store.save('base', {photos: [], photoCapacity: 20, basePhotoCapacity: 21}), 'PHOTO_DRAFT_INVALID');
@@ -182,4 +183,11 @@ test('validation rejects duplicate upload identities, unsupported blobs, excess 
 test('unavailable browser storage fails explicitly instead of pretending files are saved', async () => {
  const store = createPropertyPhotoDraftStore({indexedDB: null});
  await rejects(store.save('unavailable', {photos: [photo(1)]}), 'PHOTO_DRAFT_STORAGE');
+});
+
+test('paid slot expiry and immutable renewal identity survive IndexedDB reload with their image', async () => {
+ const {indexedDB,store}=setup(),slot={id:id(70),url:'https://photos.example/70.jpg',expiresAt:'2026-07-14T12:00:00Z',expired:true,isFree:false};
+ await store.save('expired',{ownerKey:'owner-a',photos:[{...remote(70),slotId:slot.id,expiresAt:slot.expiresAt,expired:true,renewalRequestId:id(71)}],photoSlots:[slot]});await store.close();
+ const reloaded=await createPropertyPhotoDraftStore({indexedDB}).load('expired',{ownerKey:'owner-a'});
+ assert.equal(reloaded.photos[0].slotId,slot.id);assert.equal(reloaded.photos[0].renewalRequestId,id(71));assert.equal(reloaded.photos[0].expired,true);assert.equal(reloaded.photos[0].expiresAt,'2026-07-14T12:00:00.000Z');assert.deepEqual(reloaded.photoSlots,[{...slot,expiresAt:'2026-07-14T12:00:00.000Z'}]);
 });

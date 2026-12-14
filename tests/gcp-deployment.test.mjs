@@ -24,7 +24,7 @@ const required = ['index.html','app.js','attribute-card-art.js','contact-policy.
 required.push('location-map.js', 'location-map.css', 'data/map/index.json', 'data/map/hierarchy.json', 'data/map/labels.json', 'data/map/style.json', 'vendor/maplibre/maplibre-gl.mjs', 'vendor/maplibre/maplibre-gl-worker.mjs', 'vendor/maplibre/maplibre-gl.css', 'vendor/maplibre/LICENSE.txt', 'vendor/maplibre/provenance.json');
 required.push('campaign-pages.js','campaign-pages.css');
 required.push('listing-entry.js');
-required.push('activity-presentation.js');
+required.push('activity-presentation.js', 'credit-pricing.js');
 required.push('property-photo-editor.js', 'property-photo-editor.css', 'property-photo-drafts.js', 'property-photo-gallery.js', 'property-photo-gallery.css', 'property-photo-policy.js');
 const realIndex = await readFile(join(root,'dist/index.html'),'utf8');
 const vendorAssets = new Map(await Promise.all(required.filter(name => name.startsWith('vendor/maplibre/')).map(async name => [name, await readFile(join(root, 'dist', name))])));

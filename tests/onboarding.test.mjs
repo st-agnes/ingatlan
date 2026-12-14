@@ -89,7 +89,7 @@ test('expanded map selections preserve every supported location through save, re
   saveDraft(draft,storage);const restored=loadDraft(storage,{now:NOW});
   assert.equal(restored.data.locationIds.length,MAX_SEARCH_LOCATIONS);assert.equal(restored.editor.locations.length,MAX_SEARCH_LOCATIONS);
   assert.equal(sameDraftOrigin(restored,'search',originFromLocations([...entries].reverse())),true);
-  assert.equal(restored.data.conditions.length,50);assert.equal(restored.data.images.length,200);
+  assert.equal(restored.data.conditions.length,50);assert.equal(restored.data.images.length,110);
 });
 
 test('legacy five-topic drafts migrate only navigation and stay stable across tabs and repeated reloads',()=>{
@@ -532,4 +532,9 @@ test('blank public budgets fall back to the actual cap in automatic titles and p
  }
  assert.doesNotMatch(suggestEntityTitle('search',{...source,publicMaxPrice:0}),/80 M Ft/);
  assert.equal(sanitizeTeaserPrefill('search',{...source,publicMaxPrice:0}).maxPrice,0);
+});
+
+
+test('paid photo draft quantities preserve single-place purchases without rounding to a pack',()=>{
+ const memory=store();for(const photoCapacity of [10,11,12,110]){const draft=createDraft('property',{title:'Fényképes ingatlan',photoCapacity,photoPurchaseCredits:photoCapacity-10,images:Array.from({length:photoCapacity},(_,index)=>`https://photos.example.test/${index}.webp`)},{now:NOW});saveDraft(draft,memory);const saved=loadDraft(memory,{now:NOW});assert.equal(saved.data.photoCapacity,photoCapacity);assert.equal(saved.data.photoPurchaseCredits,photoCapacity-10);assert.equal(saved.data.images.length,photoCapacity);}
 });

@@ -15,12 +15,12 @@ function fixture(initial=null){
  return {store,options,uploads,changes,revoked,get record(){return record;},get clears(){return clears;}};
 }
 
-test('capacity pricing keeps the first ten free and prices persistent slots independently of image count',()=>{
+test('capacity pricing keeps ten free places and allows single paid places without a pack',()=>{
  assert.deepEqual(propertyPhotoCapacityPlan(0,10),{count:0,currentCapacity:10,photoCapacity:10,cost:0});
- assert.equal(propertyPhotoCapacityPlan(11,10).photoCapacity,20);assert.equal(propertyPhotoCapacityPlan(11,10).cost,10);
+ assert.equal(propertyPhotoCapacityPlan(11,10).photoCapacity,11);assert.equal(propertyPhotoCapacityPlan(11,10).cost,1);
  assert.equal(propertyPhotoCapacityPlan(21,10).cost,11);assert.equal(propertyPhotoCapacityPlan(21,20).cost,1);
  assert.equal(propertyPhotoCapacityPlan(1,25).photoCapacity,25);assert.equal(propertyPhotoCapacityPlan(1,25).cost,0);
- assert.throws(()=>propertyPhotoCapacityPlan(201,10));
+ assert.throws(()=>propertyPhotoCapacityPlan(111,10));
 });
 
 test('file validation rejects unsupported, empty and oversized files without attempting an upload',()=>{
@@ -39,7 +39,7 @@ test('selection, accessible reorder and removal persist originals and expose onl
  const f=fixture(),session=createPropertyPhotoSession({...f.options,images:['https://photos.test/existing']});await session.ready;
  await session.addFiles([file('first.jpg'),file('second.jpg')]);assert.equal(f.uploads.length,0);assert.equal(f.record.photos.length,3);assert.ok(f.record.photos[1].file instanceof Blob);
  const before=session.getPhotos(),second=before[2].id,secondUrl=before[2].src,firstUrl=before[1].src;await session.move(second,-1);assert.equal(f.record.photos[1].name,'second.jpg');assert.equal(session.getPhotos()[1].index,1);
- assert.deepEqual(session.getStoredImages(),['https://photos.test/existing']);assert.deepEqual(f.changes.at(-1),{images:['https://photos.test/existing'],photoCapacity:10});
+ assert.deepEqual(session.getStoredImages(),['https://photos.test/existing']);assert.deepEqual(f.changes.at(-1),{images:['https://photos.test/existing'],photoCapacity:10,photoPurchaseCredits:0});
  await session.remove(second);assert.equal(f.record.photos.length,2);assert.ok(f.revoked.includes(secondUrl));
  session.cleanup();assert.equal(f.clears,0);assert.ok(f.record.photos[1].file instanceof Blob);assert.ok(f.revoked.includes(firstUrl));
 });
@@ -52,17 +52,17 @@ test('flush waits for decoding and durable writes before leaving the anonymous f
 });
 
 test('anonymous capacity consent is durable, distinct from the unpaid baseline and reused after authentication',async()=>{
- const f=fixture(),session=createPropertyPhotoSession(f.options);await session.ready;await session.addFiles([file()]);await session.setPhotoCapacity(20);
+ const f=fixture(),session=createPropertyPhotoSession(f.options);await session.ready;await session.addFiles(Array.from({length:10},(_,i)=>file(`free-${i}.jpg`)));await session.addPaidFiles([file('paid-a.jpg'),file('paid-b.jpg')]);
  await assert.rejects(session.validateForSave(),reason=>reason.code==='PHOTO_CAPACITY_CONSENT_REQUIRED');assert.equal(f.record.basePhotoCapacity,10);assert.equal(f.record.consentedCapacity,null);
- await session.confirmCapacity(true);await session.flush();assert.equal(f.record.consentedCapacity,20);session.cleanup();
- const prepared=await prepareStoredPropertyPhotos('draft-a',{...f.options,photoCapacity:20,basePhotoCapacity:10,ownerKey:'owner-a'});
- assert.equal(prepared.photoCapacity,20);assert.equal(prepared.images.length,1);assert.equal(f.uploads.length,1);assert.equal(f.record.basePhotoCapacity,10);assert.equal(f.record.consentedCapacity,20);assert.ok(f.record.photos[0].file instanceof Blob);assert.equal(f.clears,0);
+ await session.confirmCapacity(true);await session.flush();assert.equal(f.record.consentedCapacity,12);session.cleanup();
+ const prepared=await prepareStoredPropertyPhotos('draft-a',{...f.options,photoCapacity:12,basePhotoCapacity:10,ownerKey:'owner-a'});
+ assert.equal(prepared.photoCapacity,12);assert.equal(prepared.images.length,12);assert.equal(f.uploads.length,12);assert.equal(f.record.basePhotoCapacity,10);assert.equal(f.record.consentedCapacity,12);assert.ok(f.record.photos[0].file instanceof Blob);assert.equal(f.clears,0);
 });
 
 test('an unpaid desired capacity cannot become paid merely by reloading its draft value',async()=>{
- const f=fixture(),first=createPropertyPhotoSession(f.options);await first.ready;await first.setPhotoCapacity(20);first.cleanup();
- const reloaded=createPropertyPhotoSession({...f.options,photoCapacity:20,basePhotoCapacity:10,ownerKey:'owner-a'});await reloaded.ready;
- assert.equal(reloaded.getPlan().cost,10);assert.equal(reloaded.getPlan().confirmed,false);await assert.rejects(reloaded.prepareForSave(),reason=>reason.code==='PHOTO_CAPACITY_CONSENT_REQUIRED');assert.equal(f.uploads.length,0);reloaded.cleanup();
+ const f=fixture(),first=createPropertyPhotoSession(f.options);await first.ready;await first.addFiles(Array.from({length:10},(_,i)=>file(`free-${i}.jpg`)));await first.addPaidFiles([file('paid.jpg')]);first.cleanup();
+ const reloaded=createPropertyPhotoSession({...f.options,photoCapacity:12,basePhotoCapacity:10,ownerKey:'owner-a'});await reloaded.ready;
+ assert.equal(reloaded.getPlan().cost,1);assert.equal(reloaded.getPlan().confirmed,false);await assert.rejects(reloaded.prepareForSave(),reason=>reason.code==='PHOTO_CAPACITY_CONSENT_REQUIRED');assert.equal(f.uploads.length,0);reloaded.cleanup();
 });
 
 test('uploads use per-file immutable request IDs, retain originals and resume successful stages after interruption',async()=>{
@@ -97,4 +97,91 @@ test('queued edits never change a prepared upload snapshot or let its receipt er
  const session=createPropertyPhotoSession({...f.options,ownerKey:'owner-a',upload:async(photo,options)=>{if(first){first=false;await pending.promise;}return original(photo,options);}});await session.ready;await session.addFiles([file('first.jpg'),file('second.jpg')]);const ids=f.record.photos.map(photo=>photo.id);
  const saving=session.prepareForSave();await new Promise(resolve=>setImmediate(resolve));const moving=session.move(ids[1],-1);pending.resolve();const prepared=await saving;await moving;
  assert.deepEqual(prepared.images,ids.map(id=>'https://photos.test/'+id));assert.deepEqual(f.record.photos.map(photo=>photo.id),[ids[1],ids[0]]);assert.ok(prepared.revision<f.record.revision);await assert.rejects(session.commit(),/revision conflict/);assert.equal(f.clears,0);assert.ok(f.record.photos.every(photo=>photo.file instanceof Blob));session.cleanup();
+});
+
+test('the existing-place picker rejects an oversized batch and paid selection charges only retained extra photos',async()=>{
+ const f=fixture(),session=createPropertyPhotoSession(f.options);await session.ready;
+ await assert.rejects(session.addFiles(Array.from({length:11},()=>file())),reason=>reason.code==='PHOTO_FREE_LIMIT');
+ assert.equal(session.getPhotos().length,0);assert.equal(f.record,null);
+ await session.addFiles(Array.from({length:10},(_,i)=>file(`free-${i}.jpg`)));assert.equal(session.getPlan().availableSlots,0);
+ await session.addPaidFiles([file('paid-first.jpg'),file('paid-second.jpg')]);assert.equal(session.getPlan().cost,2);assert.equal(session.getPhotoCapacity(),12);
+ await session.confirmCapacity(true);const paid=session.getPhotos().at(-1);await session.remove(paid.id);
+ assert.equal(session.getPlan().cost,1);assert.equal(session.getPhotoCapacity(),11);assert.equal(f.record.photoCapacity,11);assert.equal(f.record.consentedCapacity,null);
+ await session.remove(session.getPhotos().at(-1).id);assert.equal(session.getPlan().cost,0);assert.equal(session.getPhotoCapacity(),10);session.cleanup();
+});
+
+test('an active empty paid place is reusable, expired images keep their slot when dragged into the first position',async()=>{
+ const f=fixture(),past='2026-01-01T00:00:00Z',future='2027-01-01T00:00:00Z';
+ const slots=[{id:'00000000-0000-4000-8000-000000000001',url:'https://photos.test/expired',expiresAt:past,expired:true},{id:'00000000-0000-4000-8000-000000000002',url:null,expiresAt:future,expired:false}];
+ const session=createPropertyPhotoSession({...f.options,ownerKey:'owner-a',now:()=>Date.parse('2026-06-01T00:00:00Z'),photoSlots:slots,photoCapacity:11,basePhotoCapacity:11,images:[...Array.from({length:10},(_,i)=>`https://photos.test/free-${i}`),'https://photos.test/expired']});
+ await session.ready;assert.equal(session.getPlan().availableSlots,1);assert.equal(session.getPlan().cost,0);
+ const expiredImage=session.getPhotos().at(-1);assert.equal(expiredImage.expired,true);await session.moveTo(expiredImage.id,0);
+ assert.equal(session.getPhotos()[0].slotId,slots[0].id);assert.equal(session.getPhotos()[0].expired,true);assert.equal(session.getPhotos()[0].isPaid,true);
+ await session.addFiles([file('replacement.jpg')]);assert.equal(session.getPlan().cost,0);assert.equal(session.getPhotoCapacity(),11);assert.equal(session.getPlan().availableSlots,0);
+ await session.remove(session.getPhotos().at(-1).id);assert.equal(session.getPhotoCapacity(),11);assert.equal(session.getPlan().availableSlots,1);session.cleanup();
+});
+
+test('a removed existing paid image leaves its valid place reusable without paying again',async()=>{
+ const f=fixture(),slot={id:'00000000-0000-4000-8000-000000000001',url:'https://photos.test/paid',expiresAt:'2027-01-01T00:00:00Z'};
+ const session=createPropertyPhotoSession({...f.options,ownerKey:'owner-a',now:()=>Date.parse('2026-06-01T00:00:00Z'),photoSlots:[slot],images:[...Array.from({length:10},(_,i)=>`https://photos.test/free-${i}`),slot.url]});await session.ready;
+ await session.remove(session.getPhotos().at(-1).id);assert.equal(session.getPlan().availableSlots,1);assert.equal(session.getPhotoCapacity(),11);
+ await session.addFiles([file('replacement.jpg')]);assert.equal(session.getPlan().cost,0);assert.equal(session.getPhotoCapacity(),11);session.cleanup();
+});
+
+test('the hundred-paid-place cap includes retained expired images but allows replacing one removed expired image in the same save',async()=>{
+ const f=fixture(),slots=Array.from({length:100},(_,i)=>({id:`00000000-0000-4000-8000-${String(i).padStart(12,'0')}`,url:`https://photos.test/expired-${i}`,expiresAt:'2026-01-01T00:00:00Z',expired:true}));
+ const session=createPropertyPhotoSession({...f.options,photoSlots:slots,images:[...Array.from({length:10},(_,i)=>`https://photos.test/free-${i}`),...slots.map(slot=>slot.url)],now:()=>Date.parse('2026-06-01T00:00:00Z')});await session.ready;
+ await assert.rejects(session.addPaidFiles([file()]),reason=>reason.code==='PHOTO_LIMIT');assert.equal(session.getPhotos().length,110);
+ await session.remove(session.getPhotos().at(-1).id);assert.equal(session.getPlan().remainingPaid,1);await session.addPaidFiles([file('replacement.jpg')]);assert.equal(session.getPhotos().length,110);assert.equal(session.getPlan().cost,1);assert.equal(session.getPlan().paidCount,100);session.cleanup();
+});
+
+test('renewal keeps an immutable request identity across a lost response and reload, then refreshes expiry',async()=>{
+ const f=fixture(),slot={id:'00000000-0000-4000-8000-000000000001',url:'https://photos.test/expired',expiresAt:'2026-01-01T00:00:00Z',expired:true},requests=[];
+ const options={...f.options,ownerKey:'owner-a',photoSlots:[slot],now:()=>Date.parse('2026-06-01T00:00:00Z'),images:[slot.url]};
+ const first=createPropertyPhotoSession({...options,onRenew:async(_slot,request)=>{requests.push(request.requestId);throw new Error('lost renewal response');}});await first.ready;
+ await assert.rejects(first.renew(first.getPhotos()[0].id),/lost renewal response/);assert.ok(f.record.photos[0].renewalRequestId);first.cleanup();
+ const next=createPropertyPhotoSession({...options,onRenew:async(slotId,request)=>{requests.push(request.requestId);assert.equal(slotId,slot.id);return {property:{photoSlots:[{...slot,expired:false,expiresAt:'2026-12-01T00:00:00Z'}]},credits:10,charged:1};}});await next.ready;
+ await next.renew(next.getPhotos()[0].id);assert.equal(requests[0],requests[1]);assert.equal(next.getPhotos()[0].expired,false);assert.equal(next.getPhotoCapacity(),11);assert.equal(f.record.photos[0].renewalRequestId,undefined);next.cleanup();
+});
+
+test('progress counts resumed receipts and reports the held current file before upload completion',async()=>{
+ const f=fixture(),held=deferred(),updates=[],original=f.options.upload;
+ const session=createPropertyPhotoSession({...f.options,ownerKey:'owner-a',onProgress:update=>updates.push(update),upload:async(photo,options)=>{if(photo.name==='second.jpg')await held.promise;return original(photo,options);}});await session.ready;await session.addFiles([file('first.jpg'),file('second.jpg')]);
+ const saving=session.prepareForSave();await new Promise(resolve=>setImmediate(resolve));assert.equal(updates.at(-1).completed,1);assert.equal(updates.at(-1).current,2);assert.equal(updates.at(-1).percent,50);assert.equal(updates.at(-1).total,2);
+ held.resolve();await saving;assert.equal(updates.at(-1).phase,'saving');assert.equal(updates.at(-1).percent,100);assert.equal(updates.at(-1).completed,2);session.cleanup();
+});
+
+test('expiry while an editor is open does not silently buy a replacement place or revive the image',async()=>{
+ let clock=Date.parse('2026-06-01T11:59:59Z');const f=fixture(),slot={id:'00000000-0000-4000-8000-000000000001',url:'https://photos.test/paid',expiresAt:'2026-06-01T12:00:00Z',expired:false};
+ const session=createPropertyPhotoSession({...f.options,ownerKey:'owner-a',photoSlots:[slot],photoCapacity:11,basePhotoCapacity:11,now:()=>clock,images:[...Array.from({length:10},(_,i)=>`https://photos.test/free-${i}`),slot.url]});await session.ready;
+ assert.equal(session.getPhotoCapacity(),11);clock+=2000;const plan=session.getPlan();assert.equal(plan.currentCapacity,10);assert.equal(plan.photoCapacity,10);assert.equal(plan.cost,0);assert.equal(session.getPhotos().at(-1).expired,true);
+ const prepared=await session.prepareForSave();assert.equal(prepared.photoCapacity,10);assert.ok(prepared.images.includes(slot.url),'The owner retains expired-image history until explicit deletion or server purge.');assert.equal(f.uploads.length,0);session.cleanup();
+});
+
+test('a rejected renewal keeps retry identity but does not block saving unrelated property edits',async()=>{
+ const f=fixture(),slot={id:'00000000-0000-4000-8000-000000000001',url:'https://photos.test/expired',expiresAt:'2026-01-01T00:00:00Z',expired:true};
+ const session=createPropertyPhotoSession({...f.options,ownerKey:'owner-a',photoSlots:[slot],images:[slot.url],onRenew:async()=>{throw Object.assign(new Error('Nincs elegendő kredit'),{status:402});}});await session.ready;
+ await assert.rejects(session.renew(session.getPhotos()[0].id),reason=>reason.status===402);assert.ok(f.record.photos[0].renewalRequestId);
+ await session.validateForSave();const prepared=await session.prepareForSave();assert.equal(prepared.photoPurchaseCredits,0);assert.deepEqual(prepared.images,[slot.url]);session.cleanup();
+});
+
+test('a newly expired empty place invalidates a smaller credit approval even when the desired capacity is unchanged',async()=>{
+ let clock=Date.parse('2026-06-01T11:59:59Z');const f=fixture(),slot={id:'00000000-0000-4000-8000-000000000001',url:null,expiresAt:'2026-06-01T12:00:00Z',expired:false};
+ const session=createPropertyPhotoSession({...f.options,ownerKey:'owner-a',photoSlots:[slot],now:()=>clock,images:Array.from({length:10},(_,i)=>`https://photos.test/free-${i}`)});await session.ready;await session.addPaidFiles([file('replacement.jpg'),file('paid.jpg')]);await session.confirmCapacity(true);
+ assert.equal(session.getPlan().photoCapacity,12);assert.equal(session.getPlan().cost,1);assert.equal(f.record.consentedCredits,1);clock+=2000;
+ assert.equal(session.getPlan().photoCapacity,12);assert.equal(session.getPlan().cost,2);assert.equal(session.getPlan().confirmed,false);await assert.rejects(session.prepareForSave(),reason=>reason.code==='PHOTO_CAPACITY_CONSENT_REQUIRED');assert.equal(f.uploads.length,0);session.cleanup();
+});
+
+test('the upload receipt freezes the approved budget before network waits so expiry cannot authorize a larger debit',async()=>{
+ let clock=Date.parse('2026-06-01T11:59:59Z');const f=fixture(),held=deferred(),slot={id:'00000000-0000-4000-8000-000000000001',url:null,expiresAt:'2026-06-01T12:00:00Z',expired:false};
+ const session=createPropertyPhotoSession({...f.options,ownerKey:'owner-a',photoSlots:[slot],now:()=>clock,images:Array.from({length:10},(_,i)=>`https://photos.test/free-${i}`),upload:async(photo,request)=>{await held.promise;return f.options.upload(photo,request);}});await session.ready;await session.addFiles([file('replacement.jpg')]);assert.equal(session.getPlan().cost,0);
+ const saving=session.prepareForSave();await new Promise(resolve=>setImmediate(resolve));clock+=2000;held.resolve();const prepared=await saving;
+ assert.equal(prepared.photoPurchaseCredits,0);assert.equal(session.getPlan().cost,1);assert.equal(session.getPlan().confirmed,false);session.cleanup();
+});
+
+test('server-purged paid images disappear from a resumed owned draft instead of becoming free photos',async()=>{
+ const slot={id:'00000000-0000-4000-8000-000000000001',url:'https://photos.test/purged',expiresAt:'2026-01-01T00:00:00Z',expired:true},oldPhoto={id:'00000000-0000-4000-8000-000000000002',url:slot.url,file:null,name:'Lejárt kép',slotId:slot.id,expiresAt:slot.expiresAt,expired:true};
+ const f=fixture({ownerKey:'owner-a',revision:1,photoCapacity:10,basePhotoCapacity:10,photoSlots:[slot],photos:[oldPhoto]});
+ const session=createPropertyPhotoSession({...f.options,ownerKey:'owner-a',photoSlots:[],images:[]});await session.ready;
+ assert.equal(session.getPhotos().length,0);assert.equal(session.getPlan().cost,0);assert.deepEqual((await session.prepareForSave()).images,[]);session.cleanup();
 });

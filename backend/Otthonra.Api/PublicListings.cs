@@ -116,7 +116,7 @@ public static class PublicListings
             privateGarden = teaser.Type == "Lakás" ? property.PrivateGarden : null,
             heatingType = Text(PropertyAttributes.NormalizeHeating(property.HeatingType)), insulated = property.Insulated,
             energyRating = Text(property.EnergyRating), energyRatingScheme = property.EnergyRatingScheme == "2023" ? "2023" : "",
-            solarPanels = property.SolarPanels, parkingTypes = Parking(property), images = Images(property.ImagesJson), property.CreatedAt
+            solarPanels = property.SolarPanels, parkingTypes = Parking(property), images = PropertyPhotoTerms.VisibleImages(property), property.CreatedAt
         };
         return new("property", teaser.SourceKey, teaser.SourceKey, teaser.Title, teaser.OwnerFirstName, teaser.OwnerAccountType, listing, seed);
     }

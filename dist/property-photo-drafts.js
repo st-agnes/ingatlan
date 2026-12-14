@@ -1,7 +1,7 @@
 /** Local photo originals live in IndexedDB, never in the JSON onboarding draft. */
 export const PROPERTY_PHOTO_MAX_FILE_BYTES = 15 * 1024 * 1024;
 export const PROPERTY_PHOTO_MAX_DRAFT_BYTES = 256 * 1024 * 1024;
-export const PROPERTY_PHOTO_MAX_COUNT = 200;
+export const PROPERTY_PHOTO_MAX_COUNT = 110;
 const DATABASE = 'otthonra.property-photo-drafts.v1';
 const RECORDS = 'drafts', USAGE = 'usage';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -43,6 +43,12 @@ function normalizePhotos(photos, owner, maxPhotos) {
   bytes += file?.size || 0;
   const result = {id, file, name: String(photo.name || file?.name || 'Fénykép').replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 255), type: file?.type || String(photo.type || ''), size: file?.size || 0};
   for (const field of ['width', 'height']) if (Number.isSafeInteger(photo[field]) && photo[field] > 0) result[field] = photo[field];
+  // A purchased place follows its saved image when reordered; moving it into
+  // the first ten positions must never turn an expired image into a free one.
+  if (typeof photo.slotId === 'string' && UUID.test(photo.slotId)) result.slotId = photo.slotId.toLowerCase();
+  if (typeof photo.renewalRequestId === 'string' && UUID.test(photo.renewalRequestId)) result.renewalRequestId = photo.renewalRequestId.toLowerCase();
+  if (typeof photo.expiresAt === 'string' && Number.isFinite(Date.parse(photo.expiresAt))) result.expiresAt = new Date(photo.expiresAt).toISOString();
+  if (photo.expired === true) result.expired = true;
   // Originals stay useful after an interrupted authenticated upload, but its
   // account-scoped result must never be reused by an anonymous/other session.
   const stagedOwner = ownerKey(photo.uploadedOwnerKey);
@@ -55,8 +61,24 @@ function normalizePhotos(photos, owner, maxPhotos) {
  });
  return {photos: items, bytes};
 }
+function creditConsent(value) {
+ if (value === undefined || value === null) return null;
+ if (!Number.isInteger(value) || value < 0 || value > 100) throw failure('PHOTO_DRAFT_INVALID', 'A jóváhagyott kreditösszeg érvénytelen.');
+ return value;
+}
 function checkOwner(record, nextOwner) {
  if (record?.ownerKey && record.ownerKey !== nextOwner) throw failure('PHOTO_DRAFT_OWNER_MISMATCH', 'Ezek a fényképek másik fiók piszkozatához tartoznak. Jelentkezz be a korábban használt fiókkal.');
+}
+function normalizeSlots(value) {
+ if (value === undefined || value === null) return null;
+ if (!Array.isArray(value) || value.length > 100) throw failure('PHOTO_DRAFT_INVALID', 'A fizetett fényképhelyek adatai érvénytelenek.');
+ const ids = new Set();
+ return value.map(slot => {
+  if (!slot || typeof slot.id !== 'string' || !UUID.test(slot.id) || ids.has(slot.id.toLowerCase()) || !Number.isFinite(Date.parse(slot.expiresAt))) throw failure('PHOTO_DRAFT_INVALID', 'A fizetett fényképhelyek adatai érvénytelenek.');
+  const id = slot.id.toLowerCase(), url = slot.url == null ? null : safeUrl(slot.url); ids.add(id);
+  if (slot.url != null && !url) throw failure('PHOTO_DRAFT_INVALID', 'A fizetett fényképhelyek adatai érvénytelenek.');
+  return {id, url, expiresAt: new Date(slot.expiresAt).toISOString(), expired: slot.expired === true, isFree: false};
+ });
 }
 const requestResult = request => new Promise((resolve, reject) => { request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
 
@@ -88,7 +110,7 @@ export function createPropertyPhotoDraftStore({indexedDB = globalThis.indexedDB,
   });
  }
  function capacity(value) {
-  if (!Number.isInteger(value) || value !== 10 && (value < 20 || value > PROPERTY_PHOTO_MAX_COUNT)) throw failure('PHOTO_DRAFT_INVALID', 'A kiválasztott fényképkapacitás érvénytelen.');
+  if (!Number.isInteger(value) || value < 10 || value > PROPERTY_PHOTO_MAX_COUNT) throw failure('PHOTO_DRAFT_INVALID', 'A kiválasztott fényképkapacitás érvénytelen.');
   return value;
  }
  function consent(value, selectedCapacity) {
@@ -105,7 +127,7 @@ export function createPropertyPhotoDraftStore({indexedDB = globalThis.indexedDB,
     const normalized = normalizePhotos(current.photos, owner, maxPhotos);
     const desiredCapacity = capacity(current.photoCapacity), baseCapacity = capacity(current.basePhotoCapacity ?? 10);
     if (baseCapacity > desiredCapacity) throw failure('PHOTO_DRAFT_INVALID', 'A kiválasztott fényképkapacitás érvénytelen.');
-    const result = {...current, scopeId: key, ownerKey: owner, photos: normalized.photos, basePhotoCapacity: baseCapacity, consentedCapacity: consent(current.consentedCapacity, desiredCapacity)};
+    const result = {...current, scopeId: key, ownerKey: owner, photos: normalized.photos, photoSlots: normalizeSlots(current.photoSlots), basePhotoCapacity: baseCapacity, consentedCapacity: consent(current.consentedCapacity, desiredCapacity), consentedCredits: creditConsent(current.consentedCredits)};
     const claim = current.ownerKey !== owner, removeStaged = current.photos.some(photo => photo.file && URL_FIELDS.some(field => photo[field]) && (!owner || photo.uploadedOwnerKey !== owner));
     if (claim || removeStaged) {
      result.revision = (current.revision || 0) + 1; result.updatedAt = now();
@@ -114,7 +136,7 @@ export function createPropertyPhotoDraftStore({indexedDB = globalThis.indexedDB,
     return result;
    });
   },
-  async save(scopeId, {ownerKey: requestedOwner = null, photos, photoCapacity = 10, basePhotoCapacity = 10, consentedCapacity = null, revision} = {}) {
+  async save(scopeId, {ownerKey: requestedOwner = null, photos, photoSlots = null, photoCapacity = 10, basePhotoCapacity = 10, consentedCapacity = null, consentedCredits = null, revision} = {}) {
    const key = scopeKey(scopeId), owner = ownerKey(requestedOwner), normalized = normalizePhotos(photos, owner, maxPhotos), desiredCapacity = capacity(photoCapacity), baseCapacity = capacity(basePhotoCapacity), approvedCapacity = consent(consentedCapacity, desiredCapacity);
    if (baseCapacity > desiredCapacity) throw failure('PHOTO_DRAFT_INVALID', 'A kiválasztott fényképkapacitás érvénytelen.');
    if (normalized.bytes > maxBytes) throw byteLimitError();
@@ -125,7 +147,7 @@ export function createPropertyPhotoDraftStore({indexedDB = globalThis.indexedDB,
     const other = summaries.filter(row => row.scopeId !== key);
     if (other.length >= maxDrafts) throw storageFailure({name: 'QuotaExceededError'});
     if (other.reduce((sum, row) => sum + row.bytes, 0) + normalized.bytes > maxBytes) throw byteLimitError();
-    const result = {scopeId: key, ownerKey: owner, photos: normalized.photos, photoCapacity: desiredCapacity, basePhotoCapacity: baseCapacity, consentedCapacity: approvedCapacity, revision: (current?.revision || 0) + 1, updatedAt: now()};
+    const result = {scopeId: key, ownerKey: owner, photos: normalized.photos, photoSlots: normalizeSlots(photoSlots), photoCapacity: desiredCapacity, basePhotoCapacity: baseCapacity, consentedCapacity: approvedCapacity, consentedCredits: creditConsent(consentedCredits), revision: (current?.revision || 0) + 1, updatedAt: now()};
     records.put(result); usage.put({scopeId: key, bytes: normalized.bytes, updatedAt: result.updatedAt}); return result;
    });
   },

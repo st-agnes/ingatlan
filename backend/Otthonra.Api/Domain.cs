@@ -126,8 +126,8 @@ public static class Rules
         p.Description = ContactTextPolicy.ValidateDescription(i.Description);
         PropertyAttributes.Apply(p, i); p.Balcony = house ? null : i.Balcony; p.Elevator = !house && i.Elevator; p.Archived = i.Archived;
         var images = i.Images ?? [];
-        var photoCapacity = PropertyPhotoCapacity.Resolve(p.PhotoCapacity, i.PhotoCapacity);
-        if (images.Length > photoCapacity
+        var photoCapacity = PropertyPhotoCapacity.Maximum;
+        if (images.Length > photoCapacity || images.Distinct(StringComparer.Ordinal).Count() != images.Length
             || images.Any(x => !Uri.TryCreate(x, UriKind.Absolute, out var uri) || uri.Scheme != "https" || uri.UserInfo.Length > 0 || x.Length > 2000))
             throw new ApiException(400, $"Legfeljebb {photoCapacity} különböző HTTPS-kép adható meg.");
         p.ImagesJson = System.Text.Json.JsonSerializer.Serialize(images);

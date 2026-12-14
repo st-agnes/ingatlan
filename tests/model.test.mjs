@@ -1403,3 +1403,62 @@ test('search statistics use viewer people and owner perspective, exclude unseen 
  const m=createModel(memory,()=>at),before=memory.getItem(STORAGE_KEY),result=m.getSearchInsights('own-s1');assert.deepEqual(result,{searchRequestId:'own-s1',stats:{uniqueViewers:3,sellerLikes:2,buyerLikes:2,matchedViewers:1,matchRate:33.3}});assert.equal(memory.getItem(STORAGE_KEY),before);assert.doesNotMatch(JSON.stringify(result),/ownerId|viewerUserId|propertyId|email|phone|feedback/);
  assert.throws(()=>m.getSearchInsights('s1'),/nem található/);const controller=new AbortController();controller.abort();assert.throws(()=>m.getSearchInsights('own-s1',{signal:controller.signal}),error=>error.code==='API_READ_CANCELLED');
 });
+
+test('paid photo places cost one credit each, retain stable identity on reorder and expire after six calendar months',()=>{
+ const memory=store();let at='2027-08-31T12:15:16.000Z';const m=createModel(memory,()=>at),before=m.getState(),base=before.properties[0],images=Array.from({length:12},(_,i)=>`https://photos.example.test/linear-${i}.webp`);
+ const saved=m.saveEntity('property',{...base,title:'Tizenkét fényképes lakás',images,photoCapacity:12,photoPurchaseCredits:2});
+ assert.equal(saved.photoSlots.length,2);assert.equal(saved.photoCapacity,12);assert.equal(saved.availablePhotoSlots,0);assert.equal(saved.expiredPhotoCount,0);assert.equal(m.getState().credits,before.credits-2);
+ for(const slot of saved.photoSlots){assert.equal(slot.expiresAt,'2028-02-29T12:15:16.000Z');assert.equal(slot.expired,false);assert.equal(slot.isFree,false);}
+ const paid=saved.photoSlots[0],reordered=[paid.url,...images.filter(url=>url!==paid.url)],edited=m.saveEntity('property',{...saved,images:reordered},saved.id);
+ assert.equal(edited.images[0],paid.url);assert.equal(edited.photoSlots.find(slot=>slot.id===paid.id).url,paid.url);assert.equal(m.getState().credits,before.credits-2,'Moving a paid photo into the first ten does not buy or free another place');
+ const emptied=m.saveEntity('property',{...edited,images:reordered.filter(url=>url!==paid.url),photoCapacity:11},saved.id);
+ assert.equal(emptied.photoCapacity,12);assert.equal(emptied.availablePhotoSlots,1);assert.equal(emptied.photoSlots.find(slot=>slot.id===paid.id).url,null);
+ const replaced=m.saveEntity('property',{...emptied,images:[...emptied.images,'https://photos.example.test/replacement.webp']},saved.id);
+ assert.equal(replaced.photoSlots.find(slot=>slot.id===paid.id).expiresAt,paid.expiresAt);assert.equal(replaced.photoSlots.find(slot=>slot.id===paid.id).url,'https://photos.example.test/replacement.webp');assert.equal(m.getState().credits,before.credits-2);
+ at=paid.expiresAt;const expired=m.getState().properties.find(property=>property.id===saved.id);
+ assert.equal(expired.photoCapacity,10);assert.equal(expired.expiredPhotoCount,2);assert.equal(expired.images.length,12,'Owner keeps expired originals during the grace period');assert.equal(m.notifications().items.filter(item=>item.kind==='photo_expired').length,2);
+ m.getState();m.notifications();assert.equal(m.notifications().items.filter(item=>item.kind==='photo_expired').length,2,'Each paid term emits one durable expiry notification');
+ const notification=m.notifications().items.find(item=>item.kind==='photo_expired'),context=m.getNotificationContext(notification.id);assert.equal(context.available,true);assert.equal(context.target.page,'photos');assert.equal(context.target.propertyId,saved.id);
+});
+
+test('expired photo places are hidden in foreign recommendations and exact detail comparisons while owners retain them',()=>{
+ const memory=store();let at='2026-12-14T12:00:00.000Z';const seed=createModel(memory,()=>at);seed.activate('search','own-s1');const raw=JSON.parse(memory.getItem(STORAGE_KEY)),property=raw.properties.find(item=>item.id==='p1'),images=Array.from({length:11},(_,i)=>`https://photos.example.test/privacy-${i}.webp`);
+ property.images=images;property.photoSlots=[{id:'expired-foreign-slot',url:images[0],expiresAt:at}];memory.setItem(STORAGE_KEY,JSON.stringify(raw));
+ const m=createModel(memory,()=>at),card=m.feed().find(item=>item.id==='p1');assert.ok(card);assert.deepEqual(card.images,images.slice(1));assert.equal(Object.hasOwn(card,'photoSlots'),false);assert.equal(Object.hasOwn(card,'expiredPhotoCount'),false);
+ const detail=m.getListingContext('property',card.publicListingKey);assert.deepEqual(detail.item.images,images.slice(1));assert.equal(Object.hasOwn(detail.item,'photoSlots'),false);
+ const historical=m.decide(card,true).match;assert.ok(historical);assert.deepEqual(historical.property.images,images.slice(1),'Conversation and match cards cannot resurrect expired paid images');
+ const stored=JSON.parse(memory.getItem(STORAGE_KEY));assert.equal(stored.properties.find(item=>item.id==='p1').images.length,11,'Foreign views do not remove originals inside the grace period');
+});
+
+test('renewing an expired photo is owner-bound, charged once across tabs and grants a new six-month term',()=>{
+ const memory=store();let at='2027-01-31T12:00:00.000Z';const m=createModel(memory,()=>at),before=m.getState(),base=before.properties[0],images=Array.from({length:11},(_,i)=>`https://photos.example.test/renew-${i}.webp`),saved=m.saveEntity('property',{...base,title:'Újravásárolható fénykép',images,photoCapacity:11,photoPurchaseCredits:1}),slot=saved.photoSlots[0],requestId='d246c23d-324d-4c3f-a8f7-808e5f112eba';
+ assert.throws(()=>m.renewPropertyPhotoSlot(saved.id,slot.id,{requestId}),/nem vásárolható/);
+ at='2027-08-01T12:00:00.000Z';const freshTab=createModel(memory,()=>at),receipt=m.renewPropertyPhotoSlot(saved.id,slot.id,{requestId});
+ assert.equal(receipt.charged,1);assert.equal(receipt.credits,before.credits-2);assert.equal(receipt.slot.expiresAt,'2028-02-01T12:00:00.000Z');assert.equal(receipt.property.expiredPhotoCount,0);
+ const replay=freshTab.renewPropertyPhotoSlot(saved.id,slot.id,{requestId});assert.equal(replay.slot.expiresAt,receipt.slot.expiresAt);assert.equal(freshTab.getState().credits,before.credits-2);assert.equal(freshTab.getState().ledger.filter(row=>row.type==='photo_renewal').length,1);
+ assert.throws(()=>freshTab.renewPropertyPhotoSlot('p1',slot.id,{requestId:'eedf2693-0cc6-43d1-b6f8-b1e3ba80c546'}),/nem szerkeszthető/);
+ assert.throws(()=>freshTab.renewPropertyPhotoSlot(saved.id,'another-slot',{requestId}),/másik fénykép/);
+});
+
+test('expired empty paid places disappear immediately and occupied photos are permanently removed after fourteen days',()=>{
+ const memory=store();let at='2027-01-31T12:00:00.000Z';const m=createModel(memory,()=>at),base=m.getState().properties[0],images=Array.from({length:12},(_,i)=>`https://photos.example.test/purge-${i}.webp`),saved=m.saveEntity('property',{...base,title:'Lejáró fényképek',images,photoCapacity:12,photoPurchaseCredits:2}),first=saved.photoSlots[0],second=saved.photoSlots[1];
+ const edited=m.saveEntity('property',{...saved,images:images.filter(url=>url!==second.url)},saved.id);assert.equal(edited.photoSlots.length,2);assert.equal(edited.availablePhotoSlots,1);
+ at=first.expiresAt;const expired=m.getState().properties.find(property=>property.id===saved.id);assert.equal(expired.photoSlots.length,1);assert.equal(expired.photoSlots[0].id,first.id);assert.equal(expired.expiredPhotoCount,1);
+ at=new Date(Date.parse(first.expiresAt)+14*86400000).toISOString();const purged=m.getState().properties.find(property=>property.id===saved.id);assert.equal(purged.photoSlots.length,0);assert.equal(purged.photoCapacity,10);assert.equal(purged.expiredPhotoCount,0);assert.equal(purged.images.includes(first.url),false);
+ assert.throws(()=>m.renewPropertyPhotoSlot(saved.id,first.id,{requestId:'760c3845-90d9-43db-a7bb-1f54cdcbb1f4'}),/nem vásárolható/);
+});
+
+test('photo renewal and new paid selections roll back fully when credits are unavailable',()=>{
+ const memory=store();let at='2027-01-01T12:00:00.000Z';const seed=createModel(memory,()=>at),base=seed.getState().properties[0],images=Array.from({length:11},(_,i)=>`https://photos.example.test/empty-${i}.webp`),saved=seed.saveEntity('property',{...base,title:'Elfogyott kreditek',images,photoCapacity:11,photoPurchaseCredits:1}),raw=JSON.parse(memory.getItem(STORAGE_KEY));raw.credits=0;memory.setItem(STORAGE_KEY,JSON.stringify(raw));
+ at=saved.photoSlots[0].expiresAt;const m=createModel(memory,()=>at),before=m.getState(),snapshot=memory.getItem(STORAGE_KEY);
+ assert.throws(()=>m.renewPropertyPhotoSlot(saved.id,saved.photoSlots[0].id,{requestId:'5454357d-7f51-4c9f-bfee-d5d8a32294ca'}),error=>error.status===402);assert.equal(memory.getItem(STORAGE_KEY),snapshot);
+ assert.throws(()=>m.saveEntity('property',{...before.properties[0],title:'Új fizetett kép',images,photoCapacity:11,photoPurchaseCredits:1}),error=>error.status===402);assert.equal(m.getState().credits,0);assert.equal(memory.getItem(STORAGE_KEY),snapshot);
+});
+
+test('expiry during an edit cannot turn a previously free slot reuse into an unapproved debit',()=>{
+ const memory=store();let at='2027-01-01T10:00:00.000Z';const m=createModel(memory,()=>at),base=m.getState().properties[0],images=Array.from({length:11},(_,i)=>`https://photos.example.test/consent-${i}.webp`);
+ const paid=m.saveEntity('property',{...base,title:'Fénykép jóváhagyási próba',images,photoCapacity:11,photoPurchaseCredits:1}),slot=paid.photoSlots[0],empty=m.saveEntity('property',{...paid,images:images.slice(0,10)},paid.id),balance=m.getState().credits;
+ assert.equal(empty.availablePhotoSlots,1);at=slot.expiresAt;const before=m.getState(),snapshot=memory.getItem(STORAGE_KEY),replacement=[...images.slice(0,10),'https://photos.example.test/new-after-expiry.webp'];
+ assert.throws(()=>m.saveEntity('property',{...empty,images:replacement,photoCapacity:11,photoPurchaseCredits:0},paid.id),error=>error.status===409);assert.equal(memory.getItem(STORAGE_KEY),snapshot);assert.equal(m.getState().credits,balance);
+ const accepted=m.saveEntity('property',{...before.properties.find(property=>property.id===paid.id),images:replacement,photoCapacity:11,photoPurchaseCredits:1},paid.id);assert.equal(accepted.photoSlots.length,1);assert.equal(m.getState().credits,balance-1);
+});

@@ -23,28 +23,15 @@ public sealed class PropertyPhotoAsset
 }
 public static class PropertyPhotoCapacity
 {
-    public const int Base = 10, Maximum = 200;
+    public const int Base = PropertyPhotoTerms.Free, Maximum = PropertyPhotoTerms.Maximum;
     public static int Resolve(int current, int? requested)
     {
-        current = Math.Max(Base, current);
-        var target = requested ?? current;
-        if (target < current || target > Maximum) throw new ApiException(400, "A megvásárolt képférőhelyek nem csökkenthetők; legfeljebb 200 kép adható meg.");
-        return target > Base && target < 20 ? 20 : target;
+        if (requested is < Base or > Maximum || current < Base || current > Maximum)
+            throw new ApiException(400, "Legfeljebb 10 ingyenes és 100 fizetett képhely adható meg.");
+        return Math.Max(current, requested ?? current);
     }
-    public static int Apply(Property property, User owner, int? requested, AppDb db)
-    {
-        var target = Resolve(property.PhotoCapacity, requested);
-        var cost = target - Math.Max(Base, property.PhotoCapacity);
-        if (owner.Credits < cost) throw new ApiException(402, "Nincs elegendő kredited a képférőhelyek bővítéséhez.");
-        if (cost > 0)
-        {
-            owner.Credits -= cost;
-            db.CreditEntries.Add(new CreditEntry { UserId = owner.Id, Amount = -cost,
-                Description = $"Ingatlan képférőhelyeinek tartós bővítése: {property.PhotoCapacity} → {target}" });
-        }
-        property.PhotoCapacity = target;
-        return cost;
-    }
+    public static int Apply(Property property, User owner, int? requested, AppDb db) =>
+        PropertyPhotoTerms.Assign(property, owner, requested, db, DateTime.UtcNow, Math.Max(0, (requested ?? property.PhotoCapacity) - property.PhotoCapacity));
 }
 
 public static class PropertyPhotos
@@ -53,7 +40,7 @@ public static class PropertyPhotos
     private static readonly SemaphoreSlim UploadGate = new(1, 1);
     public static void Configure(ModelBuilder b)
     {
-        b.Entity<Property>().Property(p => p.PhotoCapacity).HasDefaultValue(PropertyPhotoCapacity.Base);
+        PropertyPhotoTerms.Configure(b);
         b.Entity<PropertyPhotoAsset>().ToTable("PropertyPhotoAssets");
         b.Entity<PropertyPhotoAsset>().HasIndex(a => new { a.OwnerId, a.RequestId }).IsUnique();
         b.Entity<PropertyPhotoAsset>().HasIndex(a => a.Url).IsUnique();
@@ -173,6 +160,7 @@ public static class PropertyPhotos
             }
             finally { UploadGate.Release(); }
         }).RequireRateLimiting("photo-upload").DisableAntiforgery();
+        PropertyPhotoTerms.Map(api);
         return api;
     }
     public static object Receipt(PropertyPhotoAsset asset) => new { asset.Id, url = asset.Url,
@@ -215,7 +203,7 @@ public static class PropertyPhotos
             }
             else if (asset.PropertyId == property.Id) { asset.PropertyId = null; asset.ExpiresAt = now + StagingLifetime; }
         }
-        PropertyPhotoCapacity.Apply(property, owner, input.PhotoCapacity, db);
+        PropertyPhotoTerms.Assign(property, owner, input.PhotoCapacity, db, now, input.PhotoPurchaseCredits);
     }
 }
 
@@ -225,9 +213,10 @@ public sealed class PropertyPhotoCleanup(IServiceScopeFactory scopes, R2PhotoSto
 {
     public async Task RunAsync(CancellationToken ct = default)
     {
+        await using var scope = scopes.CreateAsyncScope(); var db = scope.ServiceProvider.GetRequiredService<AppDb>();
+        await PropertyPhotoTerms.ProcessDueAsync(db, clock.GetUtcNow().UtcDateTime, cancellationToken: ct);
         if (!settings.Enabled) return;
         storage.EnsureConfigured();
-        await using var scope = scopes.CreateAsyncScope(); var db = scope.ServiceProvider.GetRequiredService<AppDb>();
         // The native queue survives a disposable TEST reset, unlike the owner-
         // constrained asset catalogue. Never fetch application data from it.
         // A reset may queue an object while the old instance is still completing
