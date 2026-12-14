@@ -36,9 +36,10 @@ function derivePhotoState(row){
 }
 function sixMonthsFromNow(){const date=new Date();date.setUTCMonth(date.getUTCMonth()+6);return date.toISOString();}
 async function dragPhoto(page,viewport,fromIndex,toIndex){
- const items=page.locator('.property-photo-item');await items.nth(fromIndex).scrollIntoViewIfNeeded();
- const from=await items.nth(fromIndex).locator('[data-photo-drag]').boundingBox(),to=await items.nth(toIndex).boundingBox();assert.ok(from&&to,'Both drag endpoints are visible');
+ const items=page.locator('.property-photo-item'),handle=items.nth(fromIndex).locator('[data-photo-drag]');await handle.evaluate(element=>element.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'}));await handle.evaluate(()=>new Promise(resolve=>requestAnimationFrame(resolve)));
+ const from=await handle.boundingBox(),to=await items.nth(toIndex).boundingBox();assert.ok(from&&to,'Both drag endpoints are visible');
  const start={x:from.x+from.width/2,y:from.y+from.height/2},end={x:to.x+to.width/2,y:to.y+Math.min(to.height/2,30)};
+ const hits=await page.evaluate(({start,end})=>({source:!!document.elementFromPoint(start.x,start.y)?.closest('[data-photo-drag]'),target:Number(document.elementFromPoint(end.x,end.y)?.closest('.property-photo-item')?.dataset.photoIndex)}),{start,end});assert.ok(hits.source,'The drag starts on the actual handle above fixed navigation');assert.equal(hits.target,toIndex,'The drag ends on the intended visible photo');
  if(viewport.touch){const cdp=await page.context().newCDPSession(page);await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{...start,id:1}]});for(let step=1;step<=12;step++)await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:start.x+(end.x-start.x)*step/12,y:start.y+(end.y-start.y)*step/12,id:1}]});await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await cdp.detach();}
  else{await page.mouse.move(start.x,start.y);await page.mouse.down();await page.mouse.move(end.x,end.y,{steps:12});await page.mouse.up();}
 }
@@ -97,7 +98,7 @@ async function fixture(browser,viewport,{authenticated=false,owned=false,expired
    const body=request.postDataJSON(),previous=update?server.rows.get(update[1]):null;assert.ok(!update||previous);assert.ok(body.images.every(image=>previous?.images.includes(image)||[...server.assets.values()].some(asset=>asset.url===image)),'Saving attaches only uploaded owned assets or existing owned images');
    const desired=body.photoCapacity??previous?.photoCapacity??Math.max(10,body.images.length);assert.ok(desired>=10&&desired<=110&&body.images.length<=110);
    const applyPhotos=(entity,old)=>{
-    const slots=clone(old?.photoSlots||[]),active=slots.filter(slot=>!slot.expired),cost=Math.max(0,desired-(10+active.length));assert.ok(server.credits>=cost);server.credits-=cost;if(cost)server.charges.push(cost);
+    const slots=clone(old?.photoSlots||[]),active=slots.filter(slot=>!slot.expired),cost=Math.max(0,desired-(10+active.length));assert.equal(body.photoPurchaseCredits,cost,'The save carries only the exact explicitly approved photo charge');assert.ok(server.credits>=cost);server.credits-=cost;if(cost)server.charges.push(cost);
     for(const slot of slots)if(slot.url&&!body.images.includes(slot.url))slot.url=null;
     for(let i=0;i<cost;i++)slots.push({id:paidId(++server.slotSequence),url:null,expiresAt:sixMonthsFromNow(),expired:false,isFree:false});
     const bound=new Set(slots.map(slot=>slot.url).filter(Boolean)),unbound=body.images.filter(image=>!bound.has(image));

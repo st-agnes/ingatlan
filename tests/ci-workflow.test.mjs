@@ -187,6 +187,7 @@ test('API unit and real database facts use complementary filters on the existing
  assert.deepEqual(facts.sort(),[
   'FreshCachingSha2AuthenticationOverLoopbackTcpRequiresPublicKeyRetrieval',
   'MySqlCanonicalPrimaryKeysKeepKomloAndKomloDistinct',
+  'RealMySqlExpiresRenewsAndPurgesPaidPhotosExactlyOnce',
   'RealMySqlSerializesCapacityChargesAndAssetOwnershipWhileR2UsesAnInMemoryTransport',
   'StaleEditorsRestoreTheirExplicitLocationListsWithoutResurrectingOtherEditorsLinks'
  ]);

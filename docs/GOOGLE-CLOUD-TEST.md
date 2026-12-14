@@ -227,6 +227,16 @@ Bekapcsolt R2 esetén a telepítő az adatbázis, az API és a Hosting módosít
 
 R2 nélküli telepítéshez vedd ki a `use_r2_images` jelölést, illetve Cloud Shellben hagyd el a kapcsolót. Ha a manifest nem tartalmaz kifejezett R2-beállítást, ilyenkor sem R2-titok, sem R2-konfiguráció nem szükséges, az ingatlanfotók feltöltése pedig kikapcsolva marad. Egy korábban kifejezetten megadott, ismert tesztkonfigurációt a jelölő kikapcsolása vagy a kapcsoló elhagyása nem töröl; az azonos projekt bootstrapjének ismétlése is megőrzi.
 
+### Képek, képhelyek és kreditek
+
+Egy ingatlanhoz 10 ingyenes képhely és legfeljebb 100 fizetett képhely tartozhat. Az üres, még érvényes helyekre a szaggatott feltöltőmezővel lehet képet választani; a külön fizetett feltöltő csak a ténylegesen hozzáadott többletképekhez kér új helyet. Egy új fizetett hely 1 kredit, hat naptári hónapra. Nincs tízképes csomag. Mentés előtt a kiválasztott fizetett kép törlése a még meg nem vásárolt helyet és annak díját is kiveszi.
+
+A megvásárolt helyen képet cserélni az eredeti lejáratig lehet újabb díj nélkül. A sorrend húzással módosítható; egy már elmentett fizetett kép előre húzása nem változtatja ingyenessé vagy hosszabbítja meg a helyét. Lejáratkor a nyilvános nézetek nem mutatják a képet, a tulajdonos értesítést kap, és a szerkesztőben szürkén még láthatja. Az újravásárlás 1 kreditért újabb hat hónapot ad. Az üres hely a lejáratkor, a nem megújított képet tartalmazó hely pedig 14 nap türelmi idő után szűnik meg; a tárolt képfájlok törlését a meglévő takarító végzi.
+
+A központi árforrás `dist/data/credit-pricing.json`: jelenleg **250 Ft/kredit**. A 20, 60 és 150 kredites csomag ára ebből számolva 5000, 15 000 és 37 500 Ft. Ármódosítás után futtasd a `node scripts/generate-credit-pricing.mjs` parancsot; a frontend ebből generált modult használ, a backend ugyanezt a JSON-t ágyazza be. A CI ellenőrzi az egyezést. A tesztkredit-feltöltés továbbra sem pénzes fizetés.
+
+A feltöltés számlálóval és százalékkal jelzi az előrehaladást. A fájlkorlát 15 MiB és 40 megapixel; a helyi képpiszkozat összes fájlja legfeljebb 256 MiB lehet. A kiválasztott fájlokat a böngésző a mentés visszaigazolásáig megtartja. A szerver a képhelydíjat a hirdetés mentésével együtt, tranzakcióban vonja le, legfeljebb az előre jóváhagyott kreditkeretig. A lejárat és az újravásárlás a már meglévő időzítést és munkafolyamatot használja, új Cloud-erőforrást nem igényel.
+
 ## Használat és ellenőrzés
 
 A telepítés az új Cloud Run API-t a Hosting módosítása előtt ellenőrzi. A Firebase közzétételének befejezése után a webes ellenőrzés legfeljebb 12 alkalommal, 5 másodperces várakozással kérdezi le újra az oldalt, a runtime-konfigurációt és az API állapotát. Minden kérés külön URL-paramétert kap, és tiltja a gyorsítótárazást. Átmenetileg még korábbi Hosting-útvonal válaszolhat; siker csak az aktuális beágyazott tesztadat-verzióval lehetséges. Tartós eltérésnél a napló kiírja a hibás útvonalat és feltételt, verzióeltérésnél a kapott és az elvárt verziót is. A 401/403 válasz azonnal megállítja az ellenőrzést. A „release complete” után kapott ellenőrzési hiba nem vonja vissza automatikusan a már közzétett kiadást.
