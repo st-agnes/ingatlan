@@ -72,11 +72,11 @@ public static class PublicSeo
         context.Response.Headers.CacheControl = "no-store";
         var detail = await PublicListings.FindAsync(kind, key, db, token);
         context.Response.Headers["X-Robots-Tag"] = detail is not null && settings.Indexable ? IncludedRobots : ExcludedRobots;
-        return Results.Content(detail is null ? MissingPage() : Page(detail, settings), "text/html; charset=utf-8", Encoding.UTF8,
+        return Results.Content(detail is null ? MissingPage() : Page(detail, settings, context.RequestServices.GetRequiredService<PropertyImageSettings>()), "text/html; charset=utf-8", Encoding.UTF8,
             detail is null ? StatusCodes.Status404NotFound : StatusCodes.Status200OK);
     }
 
-    public static string Page(PublicListingDetail detail, SeoSettings settings)
+    public static string Page(PublicListingDetail detail, SeoSettings settings, PropertyImageSettings? photos = null)
     {
         var property = detail.Kind == "property";
         var item = JsonSerializer.SerializeToElement(detail.Listing, WebJson);
@@ -94,7 +94,7 @@ public static class PublicSeo
             .Append(PropertyMeta("og:description", description)).Append(Meta("twitter:card", images.Length > 0 ? "summary_large_image" : "summary"))
             .Append(Meta("twitter:title", title)).Append(Meta("twitter:description", description));
         if (canonical is not null) head.Append("<link rel=\"canonical\" href=\"").Append(E(canonical)).Append("\">").Append(PropertyMeta("og:url", canonical));
-        if (images.FirstOrDefault() is { } image) head.Append(PropertyMeta("og:image", image)).Append(PropertyMeta("og:image:alt", detail.Title));
+        if (images.FirstOrDefault() is { } image) head.Append(PropertyMeta("og:image", PropertyPhotos.Variant(image, "preview.jpg", photos))).Append(PropertyMeta("og:image:alt", detail.Title));
         var schema = new Dictionary<string, object?> { ["@context"] = "https://schema.org", ["@type"] = "WebPage",
             ["name"] = detail.Title, ["description"] = description, ["inLanguage"] = "hu-HU" };
         if (canonical is not null) schema["url"] = canonical;
@@ -115,7 +115,7 @@ public static class PublicSeo
         {
             body.Append("<section class=\"public-listing-gallery\" aria-label=\"Az ingatlan képei\">");
             for (var index = 0; index < images.Length; index++) body.Append("<a href=\"").Append(E(images[index])).Append("\" target=\"_blank\" rel=\"noopener noreferrer\"><img src=\"")
-                .Append(E(images[index])).Append("\" alt=\"").Append(E(detail.Title)).Append(" – ").Append(index + 1).Append(". kép\" decoding=\"async\"").Append(index > 0 ? " loading=\"lazy\"" : "").Append("></a>");
+                .Append(E(PropertyPhotos.Variant(images[index], "thumb.webp", photos))).Append("\" alt=\"").Append(E(detail.Title)).Append(" – ").Append(index + 1).Append(". kép\" decoding=\"async\"").Append(index > 0 ? " loading=\"lazy\"" : "").Append("></a>");
             body.Append("</section>");
         }
         body.Append("<section class=\"public-listing-specification\"><h2>").Append(property ? "Az ingatlan adatai" : "A keresés feltételei").Append("</h2><dl class=\"public-listing-facts\">")

@@ -1,3 +1,4 @@
+import {normalizePhotoCapacity,photoCapacityCost} from './property-photo-policy.js';
 import {assertDescriptionContactFree} from './contact-policy.js';
 import {normalizeUserNames,userDisplayName,publicUserFirstName} from './user-names.js';
 import {normalizeHungarianPhone} from './phone-number.js';
@@ -102,6 +103,7 @@ const visibleEntity = (entity,users,specificity,viewerId) => {
   delete result.email; delete result.phone;
   for(const field of privatePropertyFields)if(field!=='addressDetails')delete result[field];
   if(entity.ownerId!==viewerId){
+    delete result.photoCapacity;
     for(const field of privatePropertyFields)delete result[field];
     if(Object.hasOwn(entity,'locationId')){const street=entity.hideStreet===false?String(entity.addressDetails?.street||''):'',number=entity.hideStreet===false&&entity.hideHouseNumber===false?String(entity.addressDetails?.houseNumber||''):'';if(entity.hideStreet===false)result.street=street;if(entity.hideStreet===false&&entity.hideHouseNumber===false)result.houseNumber=number;result.address=[street,number].filter(Boolean).join(' ');}
   }
@@ -1043,6 +1045,8 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
           entity.district=String(entity.district||'').trim();entity.neighborhood=String(entity.neighborhood||'');
           if(entity.type==='Ház'&&(!Number.isFinite(entity.lotArea)||entity.lotArea<=0||entity.lotArea>10000000))throw new Error('A telekméret pozitív szám legyen.');
           entity.images=Array.isArray(entity.images)?entity.images.filter(u=>typeof u==='string'&&/^(https?:\/\/|\/assets\/|data:image\/(png|jpe?g|webp|gif);base64,)/i.test(u)):[];
+          const previousCapacity=existing?.photoCapacity??Math.max(10,existing?.images?.length||0);entity.photoCapacity=normalizePhotoCapacity(data.photoCapacity,previousCapacity);if(entity.images.length>entity.photoCapacity)throw new Error('A kiválasztott képekhez több képférőhely szükséges.');
+          const photoCharge=photoCapacityCost(previousCapacity,entity.photoCapacity);if(photoCharge){if(s.credits<photoCharge)throw new Error('Nincs elegendő kredited a képférőhelyek bővítéséhez.');s.credits-=photoCharge;s.ledger.unshift({id:uid('ledger'),type:'photo_capacity',amount:-photoCharge,description:'Képférőhelyek bővítése',propertyId:entity.id,createdAt:now()});}
           if(entity.type==='Ház'){entity.floor=null;entity.balcony=null;entity.elevator=false;}
           else{entity.elevator=!!entity.elevator;}
           const street=String(data.street??data.addressDetails?.street??existing?.addressDetails?.street??'').trim();

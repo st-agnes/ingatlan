@@ -19,7 +19,7 @@ const browserTests = {
     'tests/wizard-dock-browser.test.mjs', 'tests/seller-form-browser.test.mjs',
     'tests/broker-browser.test.mjs', 'tests/interaction-browser.test.mjs',
     'tests/matching-browser.test.mjs', 'tests/seller-feedback-browser.test.mjs',
-    'tests/conversation-layout-browser.test.mjs'
+    'tests/conversation-layout-browser.test.mjs', 'tests/property-photo-browser.test.mjs'
   ],
   onboarding: [
     'tests/onboarding-browser.test.mjs', 'tests/public-listings-browser.test.mjs',
@@ -45,6 +45,7 @@ function assign(paths, jobs, groups = []) {
   }
 }
 assign([
+  'tests/property-photo-policy.test.mjs', 'tests/property-photo-editor.test.mjs', 'tests/property-photo-drafts.test.mjs', 'tests/property-photo-gallery.test.mjs',
   'tests/model.test.mjs', 'tests/feedback.test.mjs', 'tests/seller-feedback-model.test.mjs',
   'tests/matching.test.mjs', 'tests/public-profile.test.mjs', 'tests/smoke-privacy.test.mjs',
   'tests/frontend.test.mjs', 'tests/api.test.mjs', 'tests/seller-feedback-api.test.mjs',
@@ -92,6 +93,7 @@ assign(['backend/seed-smoke.mjs'], ['seed-importer']);
 // Test project C# sources are compiled only by build-and-test. Keep this exact:
 // a new project file, helper outside this inventory, or build config stays full.
 assign([
+  'PropertyPhotosTests', 'PropertyImageProcessorTests', 'R2PhotoStorageTests',
   'ActivityNotificationsTests', 'ApiResponseCompressionTests', 'AreaLocationTests',
   'BrokerAccountTests', 'CloudSqlProxyAuthenticationTests', 'ContactTextPolicyTests',
   'DatabaseDeploymentTests', 'DeploymentSettingsTests', 'EntityCreationTests',
@@ -131,6 +133,12 @@ export const SOURCE_OWNERS = Object.freeze({
   'dist/public-listings.js': ownership(['static-checks'], ['workspace', 'onboarding']),
   'dist/public-listings.css': ownership(['static-checks'], ['workspace', 'onboarding']),
   'dist/listing-entry.js': ownership(['static-checks'], ['workspace', 'onboarding']),
+  'dist/property-photo-editor.js': ownership(['static-checks'], ['workspace','onboarding']),
+  'dist/property-photo-editor.css': ownership(['static-checks'], ['workspace','onboarding']),
+  'dist/property-photo-drafts.js': ownership(['static-checks'], ['workspace','onboarding']),
+  'dist/property-photo-gallery.js': ownership(['static-checks'], ['workspace','onboarding']),
+  'dist/property-photo-gallery.css': ownership(['static-checks'], ['workspace','onboarding']),
+  'dist/property-photo-policy.js': ownership(['static-checks'], ['workspace','onboarding']),
   'dist/activity-presentation.js': ownership(['static-checks'], ['workspace']),
   'dist/matching-presentation.js': ownership(['static-checks'], ['workspace', 'onboarding']),
   'dist/interest.js': ownership(['static-checks'], ['workspace', 'onboarding']),
@@ -160,6 +168,7 @@ export const SOURCE_OWNERS = Object.freeze({
 // Explicit conservative ownership distinguishes reviewed full dependencies from
 // an accidentally omitted new UI/test file. Research tests remain full-only.
 export const FULL_VALIDATION_PATHS = Object.freeze([
+  'backend/Otthonra.Api/PropertyPhotos.cs', 'backend/Otthonra.Api/R2PhotoStorage.cs', 'backend/Otthonra.Api/PropertyImageProcessor.cs',
   // Shared persisted conversation read contract and deployment schema.
   'backend/Otthonra.Api/ConversationMessages.cs',
   'backend/Otthonra.Api/ProfileActivity.cs', 'backend/Otthonra.Api/MatchViews.cs',

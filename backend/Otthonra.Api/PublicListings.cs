@@ -73,13 +73,13 @@ public static class PublicListings
 
     public static string[] Images(string? json)
     {
-        if (string.IsNullOrWhiteSpace(json) || json.Length > 10000) return [];
+        if (string.IsNullOrWhiteSpace(json) || json.Length > 65536) return [];
         try
         {
             return Dto.Strings(json).Where(value => value is not null && value.Length <= 2000
                 && !value.Any(character => char.IsControl(character) || char.IsWhiteSpace(character))
                 && Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme == "https" && uri.UserInfo.Length == 0)
-                .Distinct(StringComparer.Ordinal).Take(12).ToArray();
+                .Distinct(StringComparer.Ordinal).Take(PropertyPhotoCapacity.Maximum).ToArray();
         }
         catch (JsonException) { return []; }
     }

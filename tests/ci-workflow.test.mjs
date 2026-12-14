@@ -25,7 +25,7 @@ const browserFiles=[
  'tests/browser.test.mjs','tests/street-search-browser.test.mjs','tests/attributes-browser.test.mjs',
  'tests/areas-browser.test.mjs','tests/neighborhood-search-browser.test.mjs','tests/neighborhood-map-browser.test.mjs',
  'tests/wizard-dock-browser.test.mjs','tests/seller-form-browser.test.mjs','tests/broker-browser.test.mjs',
- 'tests/interaction-browser.test.mjs','tests/matching-browser.test.mjs','tests/seller-feedback-browser.test.mjs','tests/conversation-layout-browser.test.mjs',
+ 'tests/interaction-browser.test.mjs','tests/matching-browser.test.mjs','tests/seller-feedback-browser.test.mjs','tests/conversation-layout-browser.test.mjs','tests/property-photo-browser.test.mjs',
  'tests/onboarding-browser.test.mjs','tests/landing-refund-browser.test.mjs','tests/tab-resume-browser.test.mjs',
  'tests/activity-notifications-browser.test.mjs','tests/public-listings-browser.test.mjs'
 ];
@@ -187,6 +187,7 @@ test('API unit and real database facts use complementary filters on the existing
  assert.deepEqual(facts.sort(),[
   'FreshCachingSha2AuthenticationOverLoopbackTcpRequiresPublicKeyRetrieval',
   'MySqlCanonicalPrimaryKeysKeepKomloAndKomloDistinct',
+  'RealMySqlSerializesCapacityChargesAndAssetOwnershipWhileR2UsesAnInMemoryTransport',
   'StaleEditorsRestoreTheirExplicitLocationListsWithoutResurrectingOtherEditorsLinks'
  ]);
 });
@@ -198,7 +199,8 @@ test('the actual TRX partition proof rejects lost, repeated, skipped or cross-la
  const database=[
   'Otthonra.Tests.LocationRelationshipConcurrencyTests.StaleEditorsRestoreTheirExplicitLocationListsWithoutResurrectingOtherEditorsLinks',
   'Otthonra.Tests.CloudSqlProxyAuthenticationTests.FreshCachingSha2AuthenticationOverLoopbackTcpRequiresPublicKeyRetrieval',
-  'Otthonra.Tests.MatchingGeographyTests.MySqlCanonicalPrimaryKeysKeepKomloAndKomloDistinct'
+  'Otthonra.Tests.MatchingGeographyTests.MySqlCanonicalPrimaryKeysKeepKomloAndKomloDistinct',
+  'Otthonra.Tests.PropertyPhotosTests.RealMySqlSerializesCapacityChargesAndAssetOwnershipWhileR2UsesAnInMemoryTransport'
  ];
  const unit=Array.from({length:5},(_,i)=>'Otthonra.Tests.MatchingGeographyTests.PureGeography'+i);
  unit.push('Otthonra.Tests.ExampleTests.ApiBehavior');
@@ -206,7 +208,7 @@ test('the actual TRX partition proof rejects lost, repeated, skipped or cross-la
  const execute=()=>execFileSync('python3',['-c',script],{cwd:directory,encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:5000});
  try{
   await writeFile(join(path,'api-unit-tests.trx'),xml(unit));await writeFile(join(path,'database-tests.trx'),xml(database));
-  assert.match(execute(),/API unit cases: 6; database facts: 3; no overlap or skipped cases/);
+  assert.match(execute(),/API unit cases: 6; database facts: 4; no overlap or skipped cases/);
   for(const rows of [database.slice(1),[...database,database[0]]]){
    await writeFile(join(path,'database-tests.trx'),xml(rows));assert.throws(execute);
   }

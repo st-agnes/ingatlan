@@ -286,6 +286,9 @@ public static class TestDataSeed
             var tables = DeletionOrder(db.Model);
             db.ChangeTracker.Clear();
             await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
+            // Staged/public R2 objects outlive SQL rows. Retain only opaque IDs
+            // in a native queue before the authorized TEST reset removes owners.
+            await Execute(db, connection, "INSERT INTO `__PropertyPhotoGarbage` (`AssetId`,`CreatedAt`) SELECT `Id`,UTC_TIMESTAMP(6) FROM `PropertyPhotoAssets` ON DUPLICATE KEY UPDATE `Generation`=`Generation`+1,`CreatedAt`=VALUES(`CreatedAt`)", cancellationToken);
             foreach (var table in tables)
                 await Execute(db, connection, "DELETE FROM `" + table.Replace("`", "``") + "`", cancellationToken);
             db.Users.AddRange(plan.Users);

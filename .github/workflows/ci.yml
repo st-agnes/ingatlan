@@ -125,6 +125,10 @@ jobs:
           node tests/public-profile.test.mjs
           node tests/smoke-privacy.test.mjs
           node tests/frontend.test.mjs
+          node tests/property-photo-policy.test.mjs
+          node tests/property-photo-editor.test.mjs
+          node tests/property-photo-drafts.test.mjs
+          node tests/property-photo-gallery.test.mjs
           node tests/api.test.mjs
           node tests/seller-feedback-api.test.mjs
           node tests/accounts.test.mjs
@@ -600,7 +604,8 @@ jobs:
           expected = {
               'Otthonra.Tests.LocationRelationshipConcurrencyTests.StaleEditorsRestoreTheirExplicitLocationListsWithoutResurrectingOtherEditorsLinks',
               'Otthonra.Tests.CloudSqlProxyAuthenticationTests.FreshCachingSha2AuthenticationOverLoopbackTcpRequiresPublicKeyRetrieval',
-              'Otthonra.Tests.MatchingGeographyTests.MySqlCanonicalPrimaryKeysKeepKomloAndKomloDistinct'
+              'Otthonra.Tests.MatchingGeographyTests.MySqlCanonicalPrimaryKeysKeepKomloAndKomloDistinct',
+              'Otthonra.Tests.PropertyPhotosTests.RealMySqlSerializesCapacityChargesAndAssetOwnershipWhileR2UsesAnInMemoryTransport'
           }
           assert len(database) == len(expected) and {name for name, _ in database} == expected, 'Every real MySQL fact must execute exactly once.'
           assert {name for name, _ in unit}.isdisjoint(expected), 'The API unit filter must exclude every database fact.'

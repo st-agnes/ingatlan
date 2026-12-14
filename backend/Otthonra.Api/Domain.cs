@@ -126,9 +126,12 @@ public static class Rules
         p.Description = ContactTextPolicy.ValidateDescription(i.Description);
         PropertyAttributes.Apply(p, i); p.Balcony = house ? null : i.Balcony; p.Elevator = !house && i.Elevator; p.Archived = i.Archived;
         var images = i.Images ?? [];
-        if (images.Length > 12 || images.Any(x => !Uri.TryCreate(x, UriKind.Absolute, out var uri) || uri.Scheme != "https" || x.Length > 2000)) throw new ApiException(400, "Legfeljebb 12 HTTPS-képhivatkozás adható meg.");
+        var photoCapacity = PropertyPhotoCapacity.Resolve(p.PhotoCapacity, i.PhotoCapacity);
+        if (images.Length > photoCapacity
+            || images.Any(x => !Uri.TryCreate(x, UriKind.Absolute, out var uri) || uri.Scheme != "https" || uri.UserInfo.Length > 0 || x.Length > 2000))
+            throw new ApiException(400, $"Legfeljebb {photoCapacity} különböző HTTPS-kép adható meg.");
         p.ImagesJson = System.Text.Json.JsonSerializer.Serialize(images);
-        if (p.ImagesJson.Length > 10000) throw new ApiException(400, "A képhivatkozások összesen legfeljebb 10 000 karakter hosszúak lehetnek.");
+        if (p.ImagesJson.Length > 65536) throw new ApiException(400, "A képhivatkozások összesen legfeljebb 64 KiB hosszúak lehetnek.");
     }
     public static void Apply(SearchRequest s, SearchInput i)
     {

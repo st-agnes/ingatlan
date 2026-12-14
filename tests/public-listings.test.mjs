@@ -86,8 +86,20 @@ test('complete property pages retain all images and known negative amenities wit
  for(const value of ['private-phone','private-email','private-hash','private-owner','Titkos út','99999','47.53','21.62'])assert.equal(markup.includes(value),false,value);
  assert.match(markup,/id="public-listing"/);assert.match(markup,/82\s?123\s?456/);assert.match(markup,/Magasföldszint/);assert.match(markup,/Fél szobák/);
  assert.match(markup,/Erkély<\/dt><dd>Nincs/);assert.match(markup,/Légkondi<\/dt><dd>Van/);assert.match(markup,/Szigetelés<\/dt><dd>Nincs/);
- assert.match(markup,/Világos otthon/);assert.doesNotMatch(markup,/<szöveg>/);assert.equal((markup.match(/https:\/\/example\.test\/one\.jpg/g)||[]).length,2);
+ assert.match(markup,/Világos otthon/);assert.doesNotMatch(markup,/<szöveg>/);assert.equal((markup.match(/https:\/\/example\.test\/one\.jpg/g)||[]).length,1);
  assert.match(markup,/https:\/\/example\.test\/two\.jpg/);assert.match(markup,/public-listing-gallery/);
+ assert.match(markup,/data-photo-gallery-context="public-listing"/);assert.equal((markup.match(/data-action="photo-gallery-open"/g)||[]).length,2);assert.doesNotMatch(markup,/href="https:\/\/example\.test\/(one|two)\.jpg"/);
+});
+test('public photo collages show five bounded tiles while teaser cards use the small managed variant',()=>{
+ const images=Array.from({length:10},(_,index)=>`https://photos.example/property-photos/${String(index).padStart(32,'0')}/gallery.webp`),detail={...property,listing:{...property.listing,images}};
+ const markup=publicListingMarkup(detail);assert.equal((markup.match(/data-action="photo-gallery-open"/g)||[]).length,5);assert.match(markup,/>\+5<\/span>/);assert.ok(!markup.includes(images[5]));
+ assert.ok(markup.includes(images[0]));assert.ok(markup.includes(images[1].replace('gallery.webp','thumb.webp')));
+ const teaser=publicPropertyCard({...detail.listing,sourceKey:key});assert.ok(teaser.includes(images[0].replace('gallery.webp','thumb.webp')));assert.ok(!teaser.includes(images[0]));
+});
+test('public detail sanitization retains the purchased 200-photo capacity without rendering an unbounded page',()=>{
+ const images=Array.from({length:200},(_,index)=>`https://photos.example/property-photos/${String(index).padStart(32,'0')}/gallery.webp`),detail={...property,listing:{...property.listing,images}};
+ assert.equal(safeListingImages(detail.listing).length,200);assert.equal(safeListingImages(detail.listing).at(-1),images.at(-1));
+ const markup=publicListingMarkup(detail);assert.equal((markup.match(/data-action="photo-gallery-open"/g)||[]).length,5);assert.match(markup,/>\+195<\/span>/);assert.ok(!markup.includes(images.at(-1)));
 });
 test('public detail visibility cannot accidentally echo a hidden house number through legacy address fields',()=>{
  const detail={...property,listing:{...property.listing,hideStreet:false,hideHouseNumber:true,address:'Titkos út 99999'}};

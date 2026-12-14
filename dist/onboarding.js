@@ -1,3 +1,4 @@
+import {MAX_PROPERTY_PHOTOS} from './property-photo-policy.js';
 import {getLocation, isPropertyLocation, registerLocations, MAX_SEARCH_LOCATIONS} from './locations.js';
 import {CONDITION_OPTIONS, BUILDING_OPTIONS, CONSTRUCTION_AGE_OPTIONS, VIEW_OPTIONS, HEATING_OPTIONS, CEILING_HEIGHT_OPTIONS, FLOOR_OPTIONS, normalizeCondition, normalizeBuilding, normalizeHeating} from './attributes.js';
 
@@ -76,7 +77,7 @@ export function sameDraftOrigin(draft,entityKind,origin) {
   return previous?.kind===candidate.kind && (candidate.kind==='blank'?previous.entityKind===candidate.entityKind:previous.key===candidate.key&&previous.mode===candidate.mode);
 }
 const textFields = {title:150, description:6000, type:40, city:120, district:20, locationId:200, address:500, neighborhood:180, street:180, houseNumber:32, postalCode:4, streetId:64, condition:80, building:80, constructionAge:80, view:80, ceilingHeight:80, heatingType:80, secondaryHeatingType:80, energyRating:20, energyRatingScheme:20, minEnergyRating:20, atticPreference:20, parkingType:200, moveIn:200, financing:300};
-const numericFields = ['price','area','rooms','wholeRooms','halfRooms','lotArea','floor','buildingFloors','minPrice','maxPrice','publicMaxPrice','minArea','maxArea','minRooms','maxRooms'];
+const numericFields = ['photoCapacity','price','area','rooms','wholeRooms','halfRooms','lotArea','floor','buildingFloors','minPrice','maxPrice','publicMaxPrice','minArea','maxArea','minRooms','maxRooms'];
 // sharedGarden is retained here only so old frozen creation payloads keep their receipt hash.
 const booleanFields = ['balcony','elevator','insulated','airConditioning','solarPanels','privateGarden','sharedGarden','floorIsUpperRange','excludeTopFloor','excludeGroundFloorAndBelow','hideStreet','hideHouseNumber','hideMaxPrice','isAttic'];
 const listFields = ['locationIds','districts','conditions','buildings','constructionAges','views','floors','heatingTypes','parkingTypes','images'];
@@ -93,8 +94,8 @@ export function sanitizeDraftData(value = {}, kind = 'search') {
   }
   for (const field of listFields) if (Object.hasOwn(value,field)) {
     const items=value[field];
-    if (Array.isArray(items)) result[field]=items.slice(0,field === 'images' ? 12 : field === 'locationIds' ? MAX_SEARCH_LOCATIONS : 50).filter(item=>typeof item === 'string' || field === 'floors' && typeof item === 'number' && Number.isFinite(item)).map(item=>typeof item === 'string' ? item.slice(0,field === 'images' ? 2000 : 200) : item);
-    else if (typeof items === 'string') result[field]=items.slice(0,field === 'images' ? 12 * 2001 : 1000);
+    if (Array.isArray(items)) result[field]=items.slice(0,field === 'images' ? MAX_PROPERTY_PHOTOS : field === 'locationIds' ? MAX_SEARCH_LOCATIONS : 50).filter(item=>typeof item === 'string' || field === 'floors' && typeof item === 'number' && Number.isFinite(item)).map(item=>typeof item === 'string' ? item.slice(0,field === 'images' ? 2000 : 200) : item);
+    else if (typeof items === 'string') result[field]=items.slice(0,field === 'images' ? MAX_PROPERTY_PHOTOS * 2001 : 1000);
   }
   if (Array.isArray(value.locations)) result.locations=safeLocations(value.locations);
   if (kind === 'property' && value.addressDetails && typeof value.addressDetails === 'object') {

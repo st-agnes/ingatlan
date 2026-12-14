@@ -1,3 +1,4 @@
+import {MAX_PROPERTY_PHOTOS,MAX_PHOTO_UPLOAD_BYTES,normalizePhotoCapacity} from './property-photo-policy.js';
 import {assertDescriptionContactFree,containsContactDetails} from './contact-policy.js';
 import {normalizeUserNames,userDisplayName,publicUserFirstName} from './user-names.js';
 import {normalizeHungarianPhone} from './phone-number.js';
@@ -67,7 +68,7 @@ function readCancelled() {
   return error;
 }
 function requireCurrentRead(signal) { if (signal?.aborted) throw readCancelled(); }
-async function request(baseUrl, token, path, method = 'GET', body, {signal,cancelAcknowledgement=false} = {}) {
+async function request(baseUrl, token, path, method = 'GET', body, {signal,cancelAcknowledgement=false,timeoutMs=20000} = {}) {
   // Ordinary writes survive navigation. A displayed-message acknowledgement
   // may be cancelled with its view; it is never automatically retried.
   const readSignal = method === 'GET' || cancelAcknowledgement ? signal : null;
@@ -83,14 +84,15 @@ async function request(baseUrl, token, path, method = 'GET', body, {signal,cance
     controller.signal.addEventListener('abort', abortListener, {once:true});
   });
   readSignal?.addEventListener('abort', cancelRead, {once:true});
-  const timeout = setTimeout(() => controller.abort(), 20000);
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
     requireCurrentRead(readSignal);
     const headers = { Accept: 'application/json' };
     if (token) headers.Authorization = `Bearer ${token}`;
-    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    const multipart = typeof FormData !== 'undefined' && body instanceof FormData;
+    if (body !== undefined && !multipart) headers['Content-Type'] = 'application/json';
     const transport = async () => {
-      const response = await fetch(`${baseUrl}/api${path}`, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: controller.signal });
+      const response = await fetch(`${baseUrl}/api${path}`, { method, headers, ...(body === undefined ? {} : { body: multipart ? body : JSON.stringify(body) }), signal: controller.signal });
       requireCurrentRead(readSignal);
       const raw = await response.text();
       requireCurrentRead(readSignal);
@@ -102,7 +104,7 @@ async function request(baseUrl, token, path, method = 'GET', body, {signal,cance
     return await Promise.race([transport(), aborted]);
   } catch (error) {
     if (readSignal?.aborted || error.code === 'API_READ_CANCELLED') throw readCancelled();
-    if (error.name === 'AbortError') throw new Error('Az API nem válaszolt 20 másodpercen belül. Próbáld újra.');
+    if (error.name === 'AbortError') throw new Error(`Az API nem válaszolt ${Math.round(timeoutMs/1000)} másodpercen belül. Próbáld újra.`);
     if (error instanceof TypeError) throw new Error('Az API nem érhető el. Ellenőrizd a címet, a szerver futását és a CORS-beállításokat.');
     throw error;
   } finally {
@@ -159,7 +161,7 @@ function propertyFromApi(value, own = false) {
     id: String(value.id), publicListingKey:originFromListing('property',value.publicListingKey)?.key??null, ownerId: String(value.ownerId ?? value.userId ?? ''), ownerAccountType:normalizeAccountType(value.ownerAccountType), ownerFirstName:publicUserFirstName({firstName:value.ownerFirstName}),
     title: value.title || '', locationId:location?.id ?? declaredId ?? '', location:clone(location), city: location?.city ?? value.city ?? '', district: location ? location.district || '' : value.district ?? '', neighborhood: value.neighborhood || '', address: own ? value.address || '' : publicAddress,hideStreet,hideHouseNumber,...(!own&&!hideStreet?{street:visibleStreet,...(!hideHouseNumber?{houseNumber:visibleNumber}:{})}:{}), description: value.description || '', createdAt: value.createdAt,
     neighborhoodIds: [...new Set((Array.isArray(value.neighborhoodIds) ? value.neighborhoodIds : []).filter(id => getLocation(id)?.kind === 'neighborhood'))],
-    ...(own ? {addressDetails:privateAddressFromApi(value.addressDetails)} : {}),
+    ...(own ? {addressDetails:privateAddressFromApi(value.addressDetails),photoCapacity:Number.isInteger(value.photoCapacity)?value.photoCapacity:10} : {}),
     type: value.type || value.propertyType || 'Lakás',
     price: millions(value.priceHuf ?? value.price), area: numeric(value.area ?? value.areaSqm ?? value.sizeSqm), rooms: numeric(value.rooms ?? value.roomCount), wholeRooms:value.wholeRooms, halfRooms:value.halfRooms,
     lotArea: numeric(value.lotArea ?? value.lotAreaSqm ?? null), floor: numeric(value.floor), floorIsUpperRange:value.floorIsUpperRange, buildingFloors:numeric(value.buildingFloors), condition: value.condition || '', building: value.building || value.buildingMaterial || '',
@@ -217,7 +219,8 @@ function propertyToApi(value, updating = false, replayingCreation = false) {
   const countsSupplied = [value.wholeRooms,value.halfRooms].some(count=>count != null && String(count).trim() !== '');
   const floor = type === 'Ház' ? null : attributes.floor;
   const images = Array.isArray(value.images) ? value.images.map(inputText).filter(Boolean) : inputText(value.images).split('\n').map(inputText).filter(Boolean);
-  if (images.length > 12 || images.some(image => { try { return new URL(image).protocol !== 'https:' || image.length > 2000; } catch { return true; } })) throw new Error('Az API-hoz legfeljebb 12 HTTPS-képhivatkozás adható meg.');
+  if (images.length > MAX_PROPERTY_PHOTOS || images.some(image => { try { return new URL(image).protocol !== 'https:' || image.length > 2000; } catch { return true; } })) throw new Error(`Az API-hoz legfeljebb ${MAX_PROPERTY_PHOTOS} HTTPS-képhivatkozás adható meg.`);
+  if(images.length>normalizePhotoCapacity(value.photoCapacity))throw new Error('A kiválasztott képekhez több képférőhely szükséges.');
   const price = inputNumber(value.price, 'ár'), area = inputNumber(value.area, 'alapterület'), rooms = inputNumber(attributes.rooms, 'szobaszám');
   if (price <= 0 || area <= 0 || rooms <= 0 || rooms > 1000) throw new Error('Az ár, az alapterület és a szobaszám legyen pozitív szám.');
   const location = entityLocations(value, 'property', true)[0];
@@ -242,7 +245,7 @@ function propertyToApi(value, updating = false, replayingCreation = false) {
     solarPanels:attributes.solarPanels, parkingType:attributes.parkingType, parkingTypes:attributes.parkingTypes,
     ...(Object.hasOwn(value,'hideStreet')?{hideStreet:attributes.hideStreet}:{}),...(Object.hasOwn(value,'hideHouseNumber')?{hideHouseNumber:attributes.hideHouseNumber}:{}),
     ...(Object.hasOwn(value,'isAttic')?{isAttic:attributes.isAttic}:{}),...(Object.hasOwn(value,'energyRatingScheme')?{energyRatingScheme:attributes.energyRatingScheme}:{}),
-    balcony: attributes.balcony, elevator: type === 'Ház' ? false : inputBoolean(value.elevator), images, archived: inputBoolean(value.archived)
+    balcony: attributes.balcony, elevator: type === 'Ház' ? false : inputBoolean(value.elevator), images, ...(value.photoCapacity!=null?{photoCapacity:normalizePhotoCapacity(value.photoCapacity)}:{}), archived: inputBoolean(value.archived)
   };
 }
 function searchToApi(value) {
@@ -619,6 +622,14 @@ export class ApiModel {
       feedbackPrompt:feedbackPromptFromApi(result.feedbackPrompt) };
   }
   async activate(kind, id) { const result = await this.call('/me/active', 'PUT', { kind, id }); this.active = { kind, id }; return result; }
+  async uploadPropertyPhoto(file, {requestId,signal}={}) {
+    if(typeof Blob==='undefined'||!(file instanceof Blob)||!file.size||file.size>MAX_PHOTO_UPLOAD_BYTES)throw new Error('Válassz legfeljebb 15 MB méretű képfájlt.');
+    if(typeof requestId!=='string'||!/^([\da-f]{8}-([\da-f]{4}-){3}[\da-f]{12})$/i.test(requestId))throw new Error('Érvénytelen képfeltöltési azonosító.');
+    const body=new FormData();body.append('file',file,file.name||'ingatlan.jpg');body.append('requestId',requestId);
+    const result=await this.call('/property-photos','POST',body,{signal,cancelAcknowledgement:true,timeoutMs:60000});
+    if(!result||!['url','thumbnailUrl','previewUrl'].every(key=>{try{return new URL(result[key]).protocol==='https:';}catch{return false;}}))throw new Error('A képfeltöltés válasza érvénytelen.');
+    return result;
+  }
   async saveEntity(kind, data, id, {creationRequestId}={}) {
     if (!['property','search'].includes(kind)) throw new Error('Érvénytelen profiltípus.');
     if (creationRequestId != null && (id || typeof creationRequestId !== 'string' || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(creationRequestId) || /^0{8}-(?:0{4}-){3}0{12}$/.test(creationRequestId))) throw new Error('Érvénytelen létrehozási azonosító.');
@@ -746,7 +757,7 @@ export function publicListingFromApi(kind,key,value,{pricesInHuf=true}={}) {
       floor:p.floor,floorIsUpperRange:p.floorIsUpperRange,buildingFloors:p.buildingFloors,isAttic:p.isAttic,condition:p.condition,building:p.building,constructionAge:p.constructionAge,view:p.view,ceilingHeight:p.ceilingHeight,
       heatingType:p.heatingType,insulated:p.insulated,energyRating:p.energyRating,energyRatingScheme:p.energyRatingScheme,airConditioning:p.airConditioning,solarPanels:p.solarPanels,parkingTypes:[...p.parkingTypes],parkingType:p.parkingType,
       balcony:p.balcony,elevator:source.elevator===true,privateGarden:p.privateGarden,hideStreet,hideHouseNumber,street,houseNumber,address:street?[street,houseNumber].filter(Boolean).join(' '):'',
-      images:(Array.isArray(source.images)?source.images:[]).slice(0,12).map(value=>!pricesInHuf&&typeof value==='string'&&/^\/assets\/[a-z0-9._/-]+$/i.test(value)?value:publicImage(value)).filter(Boolean)};
+      images:(Array.isArray(source.images)?source.images:[]).slice(0,MAX_PROPERTY_PHOTOS).map(value=>!pricesInHuf&&typeof value==='string'&&/^\/assets\/[a-z0-9._/-]+$/i.test(value)?value:publicImage(value)).filter(Boolean)};
   }else{
     const s=normalizeSearchAttributes(source);
     const locations=Array.isArray(source.locations)?source.locations.slice(0,MAX_SEARCH_LOCATIONS):[];

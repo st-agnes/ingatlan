@@ -122,6 +122,7 @@ public sealed class Property
     public bool? Balcony { get; set; } = false;
     public bool Elevator { get; set; }
     public string ImagesJson { get; set; } = "[]";
+    public int PhotoCapacity { get; set; } = 10;
     public bool Archived { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
@@ -280,6 +281,7 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
     public DbSet<Match> Matches => Set<Match>();
     public DbSet<Message> Messages => Set<Message>();
     public DbSet<CreditEntry> CreditEntries => Set<CreditEntry>();
+    public DbSet<PropertyPhotoAsset> PropertyPhotoAssets => Set<PropertyPhotoAsset>();
     public DbSet<UserNotification> UserNotifications => Set<UserNotification>();
     public DbSet<PropertyImpression> PropertyImpressions => Set<PropertyImpression>();
     public DbSet<SearchImpression> SearchImpressions => Set<SearchImpression>();
@@ -341,6 +343,7 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
         b.Entity<Match>().ToTable("Matches");
         b.Entity<Message>().ToTable("Messages");
         b.Entity<CreditEntry>().ToTable("CreditEntries");
+        PropertyPhotos.Configure(b);
         b.Entity<UserNotification>().ToTable("UserNotifications");
         b.Entity<SearchImpression>().ToTable("SearchImpressions");
         b.Entity<SearchImpression>().HasIndex(row => new { row.SearchRequestId, row.ViewerUserId }).IsUnique();
@@ -433,6 +436,7 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
         b.Entity<User>().Property(x => x.AccountType).HasMaxLength(20).HasDefaultValue(AccountTypes.Private);
         b.Entity<UserReport>().HasOne<User>().WithMany().HasForeignKey(x => x.ReporterId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<UserReport>().HasOne<User>().WithMany().HasForeignKey(x => x.ReportedUserId).OnDelete(DeleteBehavior.Restrict);
+        PropertyPhotos.ConfigureLengths(b);
         b.Entity<User>().ToTable(t => t.HasCheckConstraint("CK_User_Credits", "`Credits` >= 0"));
     }
 }
@@ -463,13 +467,18 @@ public static class Dto
         var rooms = Rules.RoomCounts(p);
         var location = LocationCatalog.ForProperty(p);
         var neighborhoods = PropertyNeighborhoods(p, location);
-        return new { p.Id, p.OwnerId, publicListingKey = p.PublicListingKey ?? PublicLanding.SourceKey("property", p.Id), ownerFirstName = ownerGivenName is null ? PublicProfile.FirstName(ownerName) : PublicProfile.GivenName(ownerGivenName), ownerAccountType = AccountTypes.PublicType(ownerAccountType), p.Title, p.City, p.District, neighborhood = string.Join(", ", neighborhoods.Select(area => area.Name)), Address = own && includeOwnedLocationDetails ? p.Address : PublicAddress(p), publicAddress = PublicAddress(p), street = p.HideStreet ? "" : p.Street, houseNumber = p.HideStreet || p.HideHouseNumber ? "" : p.HouseNumber, p.HideStreet, hideHouseNumber = p.HideStreet || p.HideHouseNumber,
+        var result = new { p.Id, p.OwnerId, publicListingKey = p.PublicListingKey ?? PublicLanding.SourceKey("property", p.Id), ownerFirstName = ownerGivenName is null ? PublicProfile.FirstName(ownerName) : PublicProfile.GivenName(ownerGivenName), ownerAccountType = AccountTypes.PublicType(ownerAccountType), p.Title, p.City, p.District, neighborhood = string.Join(", ", neighborhoods.Select(area => area.Name)), Address = own && includeOwnedLocationDetails ? p.Address : PublicAddress(p), publicAddress = PublicAddress(p), street = p.HideStreet ? "" : p.Street, houseNumber = p.HideStreet || p.HideHouseNumber ? "" : p.HouseNumber, p.HideStreet, hideHouseNumber = p.HideStreet || p.HideHouseNumber,
             addressDetails = own && includeOwnedLocationDetails ? new { street = p.Street, streetId = p.StreetId, houseNumber = p.HouseNumber, postalCode = p.PostalCode,
                 latitude = p.Latitude, longitude = p.Longitude, geocodedAt = p.GeocodedAt,
                 provider = p.GeocodingProvider, quality = p.GeocodingQuality,
                 geocodingStatus = p.Latitude.HasValue && p.Longitude.HasValue ? "located" : "missing" } : null,
             neighborhoodIds = neighborhoods.Select(area => area.Id).ToArray(), neighborhoods,
             p.Description, locationId = location?.Id ?? p.LocationId, location, p.Type, p.Price, p.Area, p.LotArea, p.Rooms, wholeRooms = rooms.WholeRooms, halfRooms = rooms.HalfRooms, p.Floor, p.FloorIsUpperRange, p.IsAttic, p.BuildingFloors, p.PrivateGarden, condition = PropertyAttributes.NormalizeCondition(p.Condition), building = PropertyAttributes.NormalizeBuilding(p.Building), p.ConstructionAge, p.View, p.CeilingHeight, heatingType = PropertyAttributes.NormalizeHeating(p.HeatingType), p.Insulated, p.EnergyRating, p.EnergyRatingScheme, p.AirConditioning, p.SolarPanels, p.ParkingType, parkingTypes = PropertyAttributes.Parking(p), p.Balcony, p.Elevator, Images = Strings(p.ImagesJson), p.Archived, p.CreatedAt };
+        if (!own || !includeOwnedLocationDetails) return result;
+        var owned = JsonSerializer.SerializeToElement(result, new JsonSerializerOptions(JsonSerializerDefaults.Web))
+            .EnumerateObject().ToDictionary(field => field.Name, field => (object?)field.Value.Clone(), StringComparer.Ordinal);
+        owned["photoCapacity"] = p.PhotoCapacity;
+        return owned;
     }
     public static object Search(SearchRequest s, string ownerAccountType = AccountTypes.Private, string? ownerName = null, bool own = false, string? ownerGivenName = null)
     {
@@ -545,7 +554,8 @@ public record PropertyInput(string Title, string City, string? District, string?
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool? HideStreet = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool? HideHouseNumber = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool? IsAttic = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] string? EnergyRatingScheme = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] string? EnergyRatingScheme = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PhotoCapacity = null);
 public record SearchInput(string Title, string City, string[]? Districts, string? Description, string Type, decimal? MinPrice, decimal? MaxPrice, decimal? MinArea, decimal? MaxArea, decimal? MinRooms, decimal? MaxRooms, bool Balcony, bool Elevator, string? MoveIn, string? Financing, bool Archived = false, string[]? LocationIds = null, string[]? Conditions = null, string[]? Buildings = null, string[]? ConstructionAges = null, string[]? Views = null, string? CeilingHeight = null, decimal[]? Floors = null, string[]? HeatingTypes = null, Guid? CreationRequestId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ExcludeTopFloor = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ExcludeGroundFloorAndBelow = false,

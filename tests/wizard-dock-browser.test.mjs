@@ -13,6 +13,7 @@ const origin=new URL(process.argv[2]||'http://127.0.0.1:3000').origin;
 const screenshots=resolve('.local/browser-tests/screenshots');
 const viewports=[{name:'desktop',width:1280,height:900,touch:false},{name:'tablet',width:800,height:1100,touch:true},{name:'mobile',width:390,height:844,touch:true}];
 const state=page=>page.evaluate(async()=>(await import('/model.js')).model.getState());
+const wizardPhoto={name:'wizard-backtracking.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGOQr7f/DwADewHd7G6LTwAAAABJRU5ErkJggg==','base64')};
 const labels={property:['Helyszín','Ingatlan típusa','Ár és méret','Ingatlanjellemzők','Felszereltség','Képek és leírás'],search:['Helyszín','Ingatlan típusa','Ár és méret','Ingatlanjellemzők','Kényelem és felszereltség','További elképzelések']};
 let visit=0;
 
@@ -132,7 +133,7 @@ async function createWizard(page,interact,kind,viewport){
  const generatedTitle=await page.locator('#f-title').inputValue();assert.match(generatedTitle,/Debrecen/);assert.match(generatedTitle,kind==='property'?/Ház/:/Lakás/);assert.ok(generatedTitle.length<=70);assert.equal(await page.locator('#f-title').evaluate(element=>element.required),false);await page.locator('#f-title').fill(title);
  const description=`Megőrzött leírás – ${viewport.name} – ${kind}`;
  await page.locator('#f-description').fill(description);
- if(kind==='property')await page.locator('#property-images').fill('https://images.unsplash.com/photo-1600585154340-be6161a56a0c');
+ if(kind==='property'){assert.equal(await page.locator('#property-images').isVisible(),false);await page.locator('[data-photo-files]').setInputFiles(wizardPhoto);await page.locator('.property-photo-item').waitFor();}
  else{assert.equal(await page.locator('#f-moveIn').inputValue(),'','A new optional moving preference starts unspecified');await assertMoveInChoices(page,interact);await setAttributeChoice(page,'moveIn','3 hónapon belül',interact);}
  await interact(page.locator('#editor-back-top'));await verifyProgress(page,kind,4);
  await editorStep(page,0,interact);await verifyProgress(page,kind,0);
@@ -145,11 +146,12 @@ async function createWizard(page,interact,kind,viewport){
  await editorStep(page,5,interact);await verifyProgress(page,kind,5);
  assert.equal(await page.locator('#f-description').inputValue(),description);assert.equal(await page.locator('#f-title').inputValue(),title,'Later parameter changes must retain a customized title');await page.locator('#f-title').fill(title+' módosítva');
  if(kind==='property'){
-  assert.equal(await page.locator('#property-images').inputValue(),'https://images.unsplash.com/photo-1600585154340-be6161a56a0c');assert.equal(await page.locator('#f-insulated').inputValue(),'false');assert.equal(await page.locator('#f-airConditioning').inputValue(),'true');assert.equal(await page.locator('input[name="parkingTypes"][value="Garázs"]').isChecked(),true);
+  assert.equal(await page.locator('.property-photo-item .property-photo-caption>span').innerText(),'wizard-backtracking.png','The selected local file survives topic backtracking');assert.equal(await page.locator('#f-insulated').inputValue(),'false');assert.equal(await page.locator('#f-airConditioning').inputValue(),'true');assert.equal(await page.locator('input[name="parkingTypes"][value="Garázs"]').isChecked(),true);
  }else{
   for(const field of ['minPrice','maxArea','maxRooms'])assert.equal(await page.locator(`#f-${field}`).inputValue(),'');assert.equal(await page.locator('input[name="conditions"][value="Új/felújított"]').isChecked(),true);assert.equal(await page.locator('#f-moveIn').inputValue(),'3 hónapon belül');
  }
  await assertDescriptionPrivacy(page,interact);
+ if(kind==='property'){await interact(page.locator('.property-photo-item [data-photo-remove]'));await page.locator('.property-photo-item').waitFor({state:'detached'});}
  const draft=await state(page);assert.equal(draft[kind==='property'?'properties':'searches'].length,before[kind==='property'?'properties':'searches'].length,'No topic change or backward edit may save the draft early');
  await editorSave(page,interact,{top:kind==='property'});
  await page.locator(`[data-action="discover-${kind}"]`).waitFor();await interact(page.locator('.modal [data-action="close"]').last());
