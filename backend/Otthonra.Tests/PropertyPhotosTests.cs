@@ -24,13 +24,35 @@ public sealed class PropertyPhotosTests
     {
         public List<string> Operations { get; } = [];
         public Func<CancellationToken, Task>? AfterDelete { get; set; }
+        public Action<CancellationToken>? BeforeDelete { get; set; }
         public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Operations.Add(request.Method + " " + request.RequestUri!.AbsolutePath);
+            if (request.Method == HttpMethod.Delete) BeforeDelete?.Invoke(cancellationToken);
             if (request.Method == HttpMethod.Delete && request.RequestUri.AbsolutePath.EndsWith("/preview.jpg", StringComparison.Ordinal) && AfterDelete is not null)
                 await AfterDelete(cancellationToken);
             return new HttpResponseMessage(HttpStatusCode.OK);
+        }
+    }
+
+    private sealed class ManualBudgetClock : TimeProvider
+    {
+        private readonly List<BudgetTimer> timers = [];
+        public TimeSpan? LastDueTime { get; private set; }
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            LastDueTime = dueTime;
+            var timer = new BudgetTimer(callback, state); timers.Add(timer); return timer;
+        }
+        public void Expire() { foreach (var timer in timers.ToArray()) timer.Fire(); }
+        private sealed class BudgetTimer(TimerCallback callback, object? state) : ITimer
+        {
+            private bool disposed;
+            public bool Change(TimeSpan dueTime, TimeSpan period) => !disposed;
+            public void Dispose() => disposed = true;
+            public ValueTask DisposeAsync() { Dispose(); return ValueTask.CompletedTask; }
+            public void Fire() { if (disposed) return; disposed = true; callback(state); }
         }
     }
 
@@ -161,6 +183,24 @@ public sealed class PropertyPhotosTests
                     NullLogger<PropertyPhotoCleanup>.Instance).RunAsync(ct);
             Assert.Equal(1L, await setup.Database.SqlQuery<long>($"SELECT `Generation` AS `Value` FROM `__PropertyPhotoGarbage` WHERE `AssetId`={orphan}").SingleAsync(ct));
             await setup.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM `__PropertyPhotoGarbage` WHERE `AssetId`={orphan}", ct);
+            // Expire the injected time provider's timer deterministically rather
+            // than adding any real 30-second delay to the suite.
+            var boundedOrphan = Guid.NewGuid(); await PropertyPhotos.QueueGarbageAsync(setup, boundedOrphan, DateTime.UtcNow.AddMinutes(-10), ct);
+            var budgetClock = new ManualBudgetClock(); transport.AfterDelete = null;
+            transport.BeforeDelete = token => { budgetClock.Expire(); token.ThrowIfCancellationRequested(); };
+            using (var services = new ServiceCollection().AddDbContext<AppDb>(options => options.UseMySql(connection, new MySqlServerVersion(new Version(8, 4, 0)))).BuildServiceProvider())
+                await new PropertyPhotoCleanup(services.GetRequiredService<IServiceScopeFactory>(), storage, settings, budgetClock,
+                    NullLogger<PropertyPhotoCleanup>.Instance).RunAsync(ct);
+            Assert.Equal(TimeSpan.FromSeconds(30), budgetClock.LastDueTime!.Value);
+            Assert.Equal(1L, await setup.Database.SqlQuery<long>($"SELECT COUNT(*) AS `Value` FROM `__PropertyPhotoGarbage` WHERE `AssetId`={boundedOrphan}").SingleAsync(ct));
+            // Caller cancellation still propagates; it is not mistaken for the
+            // internal housekeeping budget and never deletes its durable receipt.
+            using var caller = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            transport.BeforeDelete = token => { caller.Cancel(); token.ThrowIfCancellationRequested(); };
+            using (var services = new ServiceCollection().AddDbContext<AppDb>(options => options.UseMySql(connection, new MySqlServerVersion(new Version(8, 4, 0)))).BuildServiceProvider())
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new PropertyPhotoCleanup(services.GetRequiredService<IServiceScopeFactory>(), storage, settings, TimeProvider.System,
+                    NullLogger<PropertyPhotoCleanup>.Instance).RunAsync(caller.Token));
+            await setup.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM `__PropertyPhotoGarbage` WHERE `AssetId`={boundedOrphan}", ct);
         }
         finally
         {

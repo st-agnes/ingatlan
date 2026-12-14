@@ -122,6 +122,7 @@ public sealed class PropertyPhotoTermsTests
         var old = new PaidPhotoSlot(Guid.NewGuid(), all[11], now.AddDays(-15));
         PropertyPhotoTerms.Write(property, [expired, empty, old]);
         await using var setup = Context(connection); await setup.Database.EnsureCreatedAsync(ct);
+        var legacyScalarAdded = false;
         try
         {
             setup.AddRange(owner, stranger, property); await setup.SaveChangesAsync(ct);
@@ -174,15 +175,36 @@ public sealed class PropertyPhotoTermsTests
                 Assert.Equal(1, await verify.CreditEntries.CountAsync(c => c.UserId == owner.Id, ct));
                 Assert.True(Assert.Single(PropertyPhotoTerms.Read(await verify.Properties.SingleAsync(p => p.Id == property.Id, ct))).ExpiresAt <= now);
             }
+
+            // Reproduce the immediately preceding PR88 schema, not merely an
+            // initial-release schema without either representation.
+            var legacyProperty = Property(owner, Images(12)); setup.Properties.Add(legacyProperty); await setup.SaveChangesAsync(ct);
+            await setup.Database.ExecuteSqlRawAsync("ALTER TABLE `Properties` ADD COLUMN `PhotoCapacity` int NOT NULL DEFAULT 10", ct); legacyScalarAdded = true;
+            await setup.Database.ExecuteSqlInterpolatedAsync($"UPDATE `Properties` SET `PhotoCapacity`=12 WHERE `Id`={legacyProperty.Id}", ct);
+            string firstTerms;
+            await using (var migration = Context(connection))
+            {
+                await MatchingGeography.EnsureSchemaAsync(migration, ct);
+                await SchemaUpgrade.ApplyAsync(migration, ct);
+                legacyScalarAdded = false;
+                var saved = await migration.Properties.AsNoTracking().SingleAsync(p => p.Id == legacyProperty.Id, ct);
+                var rights = PropertyPhotoTerms.Read(saved); Assert.Equal(2, rights.Length); Assert.All(rights, slot => Assert.True(slot.ExpiresAt > now.AddMonths(6).AddMinutes(-1)));
+                Assert.Equal(12, Dto.Strings(saved.ImagesJson).Length); firstTerms = saved.PhotoSlotsJson;
+                Assert.Equal(0L, await migration.Database.SqlQuery<long>($"SELECT COUNT(*) AS `Value` FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND COLUMN_NAME='PhotoCapacity'").SingleAsync(ct));
+                await SchemaUpgrade.ApplyAsync(migration, ct);
+                Assert.Equal(firstTerms, (await migration.Properties.AsNoTracking().SingleAsync(p => p.Id == legacyProperty.Id, ct)).PhotoSlotsJson);
+                Assert.Equal(0, (await migration.Users.AsNoTracking().SingleAsync(u => u.Id == owner.Id, ct)).Credits);
+            }
         }
         finally
         {
             await using var cleanup = Context(connection);
+            if (legacyScalarAdded) await cleanup.Database.ExecuteSqlRawAsync("ALTER TABLE `Properties` DROP COLUMN `PhotoCapacity`", ct);
             await cleanup.Set<PhotoRenewalReceipt>().Where(r => r.OwnerId == owner.Id).ExecuteDeleteAsync(ct);
             await cleanup.UserNotifications.Where(n => n.UserId == owner.Id).ExecuteDeleteAsync(ct);
             await cleanup.CreditEntries.Where(e => e.UserId == owner.Id).ExecuteDeleteAsync(ct);
-            await cleanup.PropertyNeighborhoods.Where(n => n.PropertyId == property.Id).ExecuteDeleteAsync(ct);
-            await cleanup.Properties.Where(p => p.Id == property.Id).ExecuteDeleteAsync(ct);
+            await cleanup.PropertyNeighborhoods.Where(n => cleanup.Properties.Where(p => p.OwnerId == owner.Id).Select(p => p.Id).Contains(n.PropertyId)).ExecuteDeleteAsync(ct);
+            await cleanup.Properties.Where(p => p.OwnerId == owner.Id).ExecuteDeleteAsync(ct);
             await cleanup.Users.Where(u => u.Id == owner.Id || u.Id == stranger.Id).ExecuteDeleteAsync(ct);
         }
     }
