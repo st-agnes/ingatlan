@@ -1,6 +1,7 @@
 /** Browser coverage for owner labels, reporting reasons and active-profile incoming likes. */
 import {mockMapTiles} from './map-browser-network.mjs';
 import assert from 'node:assert/strict';
+import {CREDIT_PACKAGES,formatCreditPrice} from '../dist/credit-pricing.js';
 import {mkdir} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -219,7 +220,7 @@ async function verifyInsufficientCreditChoices(browser,viewport){
    if(surface==='public'){await interact(page.locator('#candidate .listing-title-link'));await page.locator('#public-listing').waitFor();}
    const action=surface==='discovery'?page.locator('.discovery-decision-dock [data-action="like"]'):surface==='incoming'?page.locator('.incoming-card[data-id="p1"] [data-action="incoming-like"]'):page.locator('[data-action="public-listing-decision"][data-liked="true"]');
    assert.equal(await action.isEnabled(),true);assert.equal(await action.evaluate(element=>getComputedStyle(element).opacity),'1');assert.doesNotMatch(await page.locator('#app').innerText(),/nincs elegendő kredited/);
-   const before=await current(page),beforeUrl=page.url();await interact(action);const dialog=page.locator('.modal.credits-needed-dialog');await dialog.waitFor();assert.deepEqual(await dialog.locator('[data-action="buy"]').evaluateAll(buttons=>buttons.map(button=>Number(button.dataset.amount))),[20,60,150]);assert.match(await dialog.innerText(),/egyenleged 0 kredit/);assert.match(await dialog.innerText(),/1 990 Ft/);assert.match(await dialog.innerText(),/4 990 Ft/);assert.match(await dialog.innerText(),/9 990 Ft/);await fit(dialog);await fit(dialog.locator('.packages'));
+   const before=await current(page),beforeUrl=page.url();await interact(action);const dialog=page.locator('.modal.credits-needed-dialog');await dialog.waitFor();assert.deepEqual(await dialog.locator('[data-action="buy"]').evaluateAll(buttons=>buttons.map(button=>Number(button.dataset.amount))),[20,60,150]);assert.match(await dialog.innerText(),/egyenleged 0 kredit/);const dialogPrices=(await dialog.innerText()).replace(/\s+/g,' ');for(const plan of CREDIT_PACKAGES)assert.ok(dialogPrices.includes(formatCreditPrice(plan.amount).replace(/\s+/g,' ')),'Each displayed package uses the central credit price');await fit(dialog);await fit(dialog.locator('.packages'));
    await closeModal(page,interact);assert.equal(page.url(),beforeUrl);const after=await current(page);assert.equal(after.credits,0);assert.deepEqual(after.decisions,before.decisions);assert.deepEqual(after.ledger,before.ledger);
   }
  }catch(error){await screenshot(page,`interaction-insufficient-credits-${viewport.name}-failure.png`);throw error;}finally{await context.close();}
