@@ -22,6 +22,7 @@ public static class PropertyPhotoTerms
 {
     public const string Version = "20261214-expiring-photo-slots";
     public const int Free = 10, PaidMaximum = 100, Maximum = Free + PaidMaximum;
+    public const int GlobalDueBatchSize = 100, OwnerDueBatchSize = 20;
     public static readonly TimeSpan Grace = TimeSpan.FromDays(14);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -120,6 +121,9 @@ public static class PropertyPhotoTerms
     }
     public static async Task<object> RenewAsync(AppDb db, Guid uid, Guid propertyId, Guid slotId, Guid requestId, DateTime now, CancellationToken ct)
     {
+        // Receipt rows use MySQL datetime(6); the JSON metadata and first response
+        // must use exactly the same boundary as subsequent database-backed replays.
+        now = NotificationVisits.Normalize(now);
         if (requestId == Guid.Empty) throw new ApiException(400, "Hiányzó újravásárlási azonosító.");
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
         var owner = (await ActivityNotifications.LockUsersAsync(db, [uid], ct)).Single();
@@ -155,7 +159,7 @@ public static class PropertyPhotoTerms
     {
         var query = db.Properties.AsNoTracking().Where(p => p.PhotoWorkAt <= now);
         if (ownerId.HasValue) query = query.Where(p => p.OwnerId == ownerId.Value);
-        var due = await query.OrderBy(p => p.PhotoWorkAt).ThenBy(p => p.Id).Take(20)
+        var due = await query.OrderBy(p => p.PhotoWorkAt).ThenBy(p => p.Id).Take(ownerId.HasValue ? OwnerDueBatchSize : GlobalDueBatchSize)
             .Select(p => new { p.Id, p.OwnerId }).ToListAsync(cancellationToken);
         var processed = 0;
         foreach (var candidate in due)

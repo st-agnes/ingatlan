@@ -23,6 +23,8 @@ public sealed class PropertyPhotoTermsTests
     {
         using var db = Context(); var owner = new User { Credits = 5 }; var property = Property(owner, Images(11));
         var now = new DateTime(2026, 8, 31, 12, 0, 0, DateTimeKind.Utc);
+        Assert.Equal(100, PropertyPhotoTerms.GlobalDueBatchSize);
+        Assert.Equal(20, PropertyPhotoTerms.OwnerDueBatchSize);
         Assert.Equal(1, PropertyPhotoTerms.Assign(property, owner, 11, db, now, 1));
         var slot = Assert.Single(PropertyPhotoTerms.Read(property));
         Assert.Equal(new DateTime(2027, 2, 28, 12, 0, 0, DateTimeKind.Utc), slot.ExpiresAt);
@@ -136,16 +138,22 @@ public sealed class PropertyPhotoTermsTests
             }
             await using (var foreign = Context(connection)) Assert.Equal(404, (await Assert.ThrowsAsync<ApiException>(() => PropertyPhotoTerms.RenewAsync(foreign, stranger.Id, property.Id, expired.Id, Guid.NewGuid(), now, ct))).Status);
             var request = Guid.NewGuid();
+            var renewalExpiries = new System.Collections.Concurrent.ConcurrentBag<string>();
             async Task Renew()
-            { await using var db = Context(connection); await PropertyPhotoTerms.RenewAsync(db, owner.Id, property.Id, expired.Id, request, now, ct); }
+            {
+                await using var db = Context(connection);
+                var receipt = await PropertyPhotoTerms.RenewAsync(db, owner.Id, property.Id, expired.Id, request, now.AddTicks(7), ct);
+                renewalExpiries.Add(JsonSerializer.SerializeToElement(receipt, Json).GetProperty("slot").GetProperty("expiresAt").GetString()!);
+            }
             await Task.WhenAll(Renew(), Renew(), Renew());
+            Assert.Single(renewalExpiries.Distinct());
             await using (var verify = Context(connection))
             {
                 Assert.Equal(1, (await verify.Users.SingleAsync(u => u.Id == owner.Id, ct)).Credits);
                 Assert.Equal(1, await verify.Set<PhotoRenewalReceipt>().CountAsync(r => r.OwnerId == owner.Id, ct));
                 Assert.Equal(-1, await verify.CreditEntries.Where(c => c.UserId == owner.Id).SumAsync(c => c.Amount, ct));
                 var saved = await verify.Properties.SingleAsync(p => p.Id == property.Id, ct); Assert.Equal(11, PropertyPhotoTerms.VisibleImages(saved, now).Length);
-                Assert.Equal(now.AddMonths(6).Ticks / 10, Assert.Single(PropertyPhotoTerms.Read(saved)).ExpiresAt.Ticks / 10);
+                Assert.Equal(NotificationVisits.Normalize(now.AddTicks(7)).AddMonths(6), Assert.Single(PropertyPhotoTerms.Read(saved)).ExpiresAt);
             }
             // A different request cannot extend an already live term, nor charge the owner twice.
             await using (var duplicate = Context(connection)) Assert.Equal(409, (await Assert.ThrowsAsync<ApiException>(() => PropertyPhotoTerms.RenewAsync(duplicate, owner.Id, property.Id, expired.Id, Guid.NewGuid(), now, ct))).Status);
