@@ -43,6 +43,12 @@ test('photo upload rejects oversized or invalid requests locally and never autom
  await assert.rejects(api.uploadPropertyPhoto(new Blob(['jpeg'],{type:'image/jpeg'}),{requestId:key}),error=>error.status===503);assert.equal(calls,1);
 });
 
+test('a busy image processor may reject a retryable upload without changing its file or receipt identity',async()=>{
+ const key='1d581964-9b99-4c45-906a-578bc83917ee',asset={url:'https://photos.example.test/gallery.webp',thumbnailUrl:'https://photos.example.test/thumb.webp',previewUrl:'https://photos.example.test/preview.jpg'};let calls=0;
+ globalThis.fetch=async(_url,options)=>{calls++;assert.equal(options.body.get('requestId'),key);assert.equal(await options.body.get('file').text(),'jpeg');return calls===1?response({message:'Feldolgozás folyamatban'},429):response(asset);};
+ assert.deepEqual(await adapter().uploadPropertyPhoto(new Blob(['jpeg'],{type:'image/jpeg'}),{requestId:key}),asset);assert.equal(calls,2);
+});
+
 test('property writes retain explicit photo capacity and reject galleries exceeding the selected allowance',async()=>{
  const images=Array.from({length:21},(_,index)=>`https://photos.example.test/${index}.webp`),data={...exactAddress,title:'Sok fényképes ingatlan',locationId:'district:Budapest:13',type:'Lakás',price:72.9,area:64,rooms:3,images,photoCapacity:21};let sent;
  globalThis.fetch=async(_url,options)=>{sent=JSON.parse(options.body);return response({...property,ownerId:ids.user,images,photoCapacity:21});};

@@ -98,7 +98,7 @@ async function request(baseUrl, token, path, method = 'GET', body, {signal,cance
       requireCurrentRead(readSignal);
       let payload = null;
       if (raw) { try { payload = JSON.parse(raw); } catch { if (response.ok) throw new Error('Az API érvénytelen JSON-választ küldött.'); } }
-      if (!response.ok) { const error = new Error(errorMessage(payload, response.status)); error.status = response.status; throw error; }
+      if (!response.ok) { const error = new Error(errorMessage(payload, response.status)); error.status = response.status;const retryAfter=Number(response.headers?.get?.('Retry-After'));if(response.status===429&&Number.isFinite(retryAfter)&&retryAfter>0)error.retryAfterMs=Math.min(5000,retryAfter*1000); throw error; }
       return payload;
     };
     return await Promise.race([transport(), aborted]);
@@ -626,7 +626,14 @@ export class ApiModel {
     if(typeof Blob==='undefined'||!(file instanceof Blob)||!file.size||file.size>MAX_PHOTO_UPLOAD_BYTES)throw new Error('Válassz legfeljebb 15 MB méretű képfájlt.');
     if(typeof requestId!=='string'||!/^([\da-f]{8}-([\da-f]{4}-){3}[\da-f]{12})$/i.test(requestId))throw new Error('Érvénytelen képfeltöltési azonosító.');
     const body=new FormData();body.append('file',file,file.name||'ingatlan.jpg');body.append('requestId',requestId);
-    const result=await this.call('/property-photos','POST',body,{signal,cancelAcknowledgement:true,timeoutMs:60000});
+    let result;
+    for(let attempt=0;;attempt++){
+      try{result=await this.call('/property-photos','POST',body,{signal,cancelAcknowledgement:true,timeoutMs:60000});break;}
+      catch(error){
+        if(error.status!==429||attempt>=3||signal?.aborted)throw error;
+        await new Promise((resolve,reject)=>{const cancel=()=>{clearTimeout(timer);signal?.removeEventListener('abort',cancel);reject(readCancelled());};const timer=setTimeout(()=>{signal?.removeEventListener('abort',cancel);resolve();},Math.min(5000,error.retryAfterMs??400*2**attempt));signal?.addEventListener('abort',cancel,{once:true});if(signal?.aborted)cancel();});
+      }
+    }
     if(!result||!['url','thumbnailUrl','previewUrl'].every(key=>{try{return new URL(result[key]).protocol==='https:';}catch{return false;}}))throw new Error('A képfeltöltés válasza érvénytelen.');
     return result;
   }

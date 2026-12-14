@@ -169,6 +169,45 @@ test('ordinary full and deploy-only runs do not opt into Google geocoding', asyn
   }
 });
 
+test('R2 images opt-in reaches application deployment in full and deploy-only runs without changing bootstrap arguments', async () => {
+  for (const deployOnly of [false, true]) {
+    await fixture('printf "%s\\n" "$@" > BOOTSTRAP_ARGS', 'for arg in "$@"; do printf "%s\\n" "$arg"; done > DEPLOY_ARGS\necho "Test application ready: https://otthonra-dev-123456789012.web.app/"', async ({root, run}) => {
+      const result = run(...(deployOnly ? ['--deploy-only'] : []), '--r2-images');
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(await readFile(join(root, 'DEPLOY_ARGS'), 'utf8'), '--r2-images\n');
+      assert.match(result.stdout, /KÉSZ:/);
+      if (deployOnly) await assert.rejects(stat(join(root, 'BOOTSTRAP_ARGS')), {code: 'ENOENT'});
+      else assert.equal(await readFile(join(root, 'BOOTSTRAP_ARGS'), 'utf8'), '--project\ningatlan-513620\n');
+    });
+  }
+});
+
+test('R2 and geocoding opt-ins preserve the exact explicit image independently of option order', async () => {
+  const image = 'europe-west1-docker.pkg.dev/ingatlan-513620/otthonra-dev/otthonra-api@sha256:' + 'c'.repeat(64);
+  for (const args of [
+    ['--r2-images', '--google-geocoding', '--deploy-only', '--image', image],
+    ['--deploy-only', '--image', image, '--google-geocoding', '--r2-images']
+  ]) {
+    await fixture('touch BOOTSTRAP_RAN; exit 92', 'for arg in "$@"; do printf "%s\\n" "$arg"; done > DEPLOY_ARGS\necho "Test application ready: https://otthonra-dev-123456789012.web.app/"', async ({root, run}) => {
+      const result = run(...args);
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual((await readFile(join(root, 'DEPLOY_ARGS'), 'utf8')).trim().split('\n'), ['--image', image, '--google-geocoding', '--r2-images']);
+      assert.match(result.stdout, /KÉSZ:/);
+      await assert.rejects(stat(join(root, 'BOOTSTRAP_RAN')), {code: 'ENOENT'});
+    });
+  }
+});
+
+test('omitting R2 opt-in keeps ordinary and geocoding-only deployments independent of R2', async () => {
+  for (const args of [[], ['--deploy-only'], ['--google-geocoding'], ['--deploy-only', '--google-geocoding']]) {
+    await fixture('echo bootstrap-done', 'for arg in "$@"; do printf "%s\\n" "$arg"; done > DEPLOY_ARGS\necho "Test application ready: https://otthonra-dev-123456789012.web.app/"', async ({root, run}) => {
+      const result = run(...args);
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(await readFile(join(root, 'DEPLOY_ARGS'), 'utf8'), args.includes('--google-geocoding') ? '--google-geocoding\n' : '');
+    });
+  }
+});
+
 test('unknown options stop before setup, deployment or log creation even beside Google geocoding opt-in', async () => {
   for (const args of [['--unknown-option'], ['--google-geocoding', '--unknown-option'], ['--deploy-only', '--unknown-option', '--google-geocoding']]) {
     await fixture('touch BOOTSTRAP_RAN', 'touch DEPLOY_RAN', async ({root, run}) => {

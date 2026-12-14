@@ -1,6 +1,6 @@
 /** Real File/IndexedDB/photo UI integration; HTTP fixtures leave R2 processing to backend tests. */
 import assert from 'node:assert/strict';
-import {mkdir} from 'node:fs/promises';
+import {mkdir,readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {mockMapTiles} from './map-browser-network.mjs';
@@ -8,6 +8,7 @@ import {mockMapTiles} from './map-browser-network.mjs';
 const modulePath=process.env.PLAYWRIGHT_MODULE;
 const playwrightUrl=modulePath?(modulePath.startsWith('file:')?modulePath:pathToFileURL(resolve(modulePath)).href):new URL('../.local/browser-tests/node_modules/playwright/index.mjs',import.meta.url).href;
 const {chromium}=await import(playwrightUrl);
+const publicShell=await readFile(new URL('../dist/index.html',import.meta.url),'utf8');
 const origin=new URL(process.argv[2]||'http://127.0.0.1:3000').origin;
 const viewports=[{name:'desktop',width:1280,height:900,touch:false},{name:'tablet',width:800,height:1100,touch:true},{name:'mobile',width:390,height:844,touch:true}];
 const pixel=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGOQr7f/DwADewHd7G6LTwAAAABJRU5ErkJggg==','base64');
@@ -32,6 +33,7 @@ async function fixture(browser,viewport,{authenticated=false,owned=false}={}){
  await context.route('https://fonts.googleapis.com/**',route=>route.abort());await context.route('https://fonts.gstatic.com/**',route=>route.abort());
  await context.route('https://get.geojs.io/**',route=>route.fulfill({status:200,contentType:'application/json',body:'{"country_code":"XX"}'}));
  await context.route(`${photoOrigin}/**`,route=>route.fulfill({status:200,contentType:'image/png',body:pixel}));
+ await context.route(`${origin}/ingatlan/**`,route=>route.fulfill({contentType:'text/html; charset=utf-8',body:publicShell}));
  await context.route(`${origin}/runtime-config.js`,route=>route.fulfill({status:200,contentType:'text/javascript',body:'globalThis.OTTHONRA_CONFIG=Object.freeze({mode:"api",environment:"test"});'}));
  const creations=new Map();
  await context.route(`${origin}/api/**`,async route=>{
