@@ -17,8 +17,9 @@ const readState=page=>page.evaluate(async()=> (await import('/model.js')).model.
 async function openPage(page,kind){
  await page.goto(`${origin}/?areas-visit=${++visit}#${kind==='search'?'searches':'properties'}`,{waitUntil:'domcontentloaded'});
 }
-async function newEntity(page,interact,kind){await openPage(page,kind);await interact(page.locator(`.page-heading [data-action="new"][data-kind="${kind}"]`));await page.waitForFunction(()=>document.activeElement?.closest('[data-editor-step]')?.dataset.editorStep==='0');}
-async function editEntity(page,interact,kind,id){await openPage(page,kind);await interact(page.locator(`[data-action="edit"][data-id="${id}"]`));await page.waitForFunction(()=>document.activeElement?.closest('[data-editor-step]')?.dataset.editorStep==='0');}
+async function assertEditorPage(page){await page.locator('#onboarding-page #entity-form').waitFor();assert.equal(await page.locator('.modal #entity-form').count(),0,'Owned profile forms use the standalone wizard');await page.waitForFunction(()=>document.activeElement?.closest('[data-editor-step]')?.dataset.editorStep==='0');}
+async function newEntity(page,interact,kind){await openPage(page,kind);await interact(page.locator(`.page-heading [data-action="new"][data-kind="${kind}"]`));await assertEditorPage(page);}
+async function editEntity(page,interact,kind,id){await openPage(page,kind);await interact(page.locator(`[data-action="edit"][data-id="${id}"]`));await assertEditorPage(page);}
 async function query(page,value){await (await editorField(page,'#location-input')).fill(value);await page.locator('#location-options').waitFor({state:'visible'});await page.waitForFunction(()=>{const list=document.getElementById('location-options');return list&&!list.hidden&&list.getAttribute('aria-busy')!=='true';});}
 async function choose(page,interact,id){await interact(page.locator(`#location-options [data-location-id="${id}"]`));assert.equal(await page.locator('#location-input').inputValue(),'');}
 async function save(page,interact,isNewSearch=false){
@@ -53,8 +54,8 @@ async function verify(browser,viewport){
   assert.match(selectedText,/Debrecen és környéke \(13 település\)/);
   assert.match(selectedText,/Budapest és környéke \(81 település\)/);
   assert.match(selectedText,/Solymár/);
-  const geometry=await page.locator('.modal').evaluate(element=>({width:element.clientWidth,scrollWidth:element.scrollWidth}));
-  assert.ok(geometry.scrollWidth<=geometry.width+1,'Region names and counts must fit the modal without horizontal scrolling');
+  const geometry=await page.locator('#onboarding-page').evaluate(element=>({width:element.clientWidth,scrollWidth:element.scrollWidth}));
+  assert.ok(geometry.scrollWidth<=geometry.width+1,'Region names and counts must fit the standalone form without horizontal scrolling');
   const title=`Városkörnyékek és település – ${viewport.name}`;
   await choosePropertyType(page,'Lakás',interact);await (await editorField(page,'#f-maxPrice')).fill('100');await (await editorField(page,'#f-minArea')).fill('40');await fillRoomBound(page,'minRooms','1',interact);await (await editorField(page,'#f-title')).fill(title);await save(page,interact,true);
   let search=(await readState(page)).searches.find(item=>item.title===title);assert.ok(search);

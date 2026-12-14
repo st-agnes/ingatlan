@@ -1,7 +1,7 @@
-/** Responsive anonymous UI integration. Deterministic HTTP fixtures isolate the browser;
+/** Responsive anonymous and authenticated wizard integration. Deterministic HTTP fixtures isolate the browser;
  * backend/onboarding-smoke.mjs proves creation semantics against actual MySQL. */
 import {mockMapTiles} from './map-browser-network.mjs';
-import {removeSelectedLocation,choosePropertyType,assertEditorNavigation,assertKeyboardNavigation,assertRoomSteppers,assertSearchBudgetFields,installEditorViewportMock,fillRoomBound,assertMoveInChoices,assertDescriptionPrivacy} from './editor-browser-helpers.mjs';
+import {removeSelectedLocation,choosePropertyType,fillRequiredSellerAttributes,assertEditorNavigation,assertKeyboardNavigation,assertRoomSteppers,assertSearchBudgetFields,installEditorViewportMock,fillRoomBound,assertMoveInChoices,assertDescriptionPrivacy} from './editor-browser-helpers.mjs';
 import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 import {resolve} from 'node:path';
@@ -197,6 +197,37 @@ async function verifyCrossTabAuth(browser,viewport){
  }catch(error){await screenshot(first,`onboarding-tabs-${viewport.name}-failure.png`);throw error;}finally{await context.close();}
 }
 
+async function verifySignedInCreation(browser,viewport){
+ for(const entry of ['public','workspace'])for(const kind of ['search','property']){
+  const {context,server}=await createFixture(browser,viewport),page=await context.newPage(),errors=[];page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));
+  try{
+   await page.goto(origin+'/#landing',{waitUntil:'domcontentloaded'});await page.locator('.landing-property-card').first().waitFor();
+   await page.evaluate(async()=>{const {connectApi}=await import('/api.js');await connectApi(location.origin,'onboarding-browser@example.test','BrowserOnboarding2026!');});
+   await page.reload({waitUntil:'domcontentloaded'});await page.locator('.landing-property-card').first().waitFor();assert.equal(server.authRequests.length,1);
+   if(entry==='public')await startSourceDraft(page,viewport,page.locator(`.landing-${kind==='search'?'property':'search'}-card [data-action="onboarding-start"]`).first());
+   else{
+    await page.goto(origin+'/#'+(kind==='search'?'searches':'properties'),{waitUntil:'domcontentloaded'});const create=page.locator(`.page-heading [data-action="new"][data-kind="${kind}"]`);await create.waitFor();await interact(viewport,create);
+   }
+   await progress(page,0);assert.equal(new URL(page.url()).hash,'#onboarding');assert.equal(await page.locator('#onboarding-page #entity-form').count(),1);assert.equal(await page.locator('.modal,#sidebar,#hosted-auth-form').count(),0,'Every signed-in creation entry uses the standalone wizard');
+   if(entry==='workspace')await pickLocation(page,viewport,'location','Debrecen',city.id);
+   if(kind==='property'){await page.locator('#f-street').fill('OTTHONRA TEST');await page.locator('#f-houseNumber').fill('12');}
+   await choosePropertyType(page,'Lakás',locator=>interact(viewport,locator));await progress(page,2);
+   if(kind==='search'){await page.locator('#f-maxPrice').fill('80');await page.locator('#f-minArea').fill('50');}
+   else{await page.locator('#f-price').fill('50');await page.locator('#f-area').fill('60');await page.locator('#f-wholeRooms').fill('2');await page.locator('#f-halfRooms').fill('1');await fillRequiredSellerAttributes(page,locator=>interact(viewport,locator));}
+   await gotoStep(page,viewport,5);const title=`Saját ${entry} ${kind} ${viewport.name}`;await page.locator('#f-title').fill(title);const prepared=await draft(page);assert.equal(prepared.phase,'editing');assert.equal(prepared.kind,kind);assert.equal(server.creates.length,0);
+   assert.equal(await page.locator('#editor-save').innerText(),'Létrehozás');assert.equal(await page.locator('#editor-save-top').innerText(),'Létrehozás');
+   const uncertain=entry==='public'&&kind==='search';if(uncertain)server.failSave=1;
+   await interact(viewport,page.locator('#editor-save-top'));
+   if(uncertain){
+    await page.locator('#onboarding-save-error').waitFor();const pending=await draft(page);assert.equal(pending.phase,'saving');assert.equal(pending.ownerId,server.user.id);assert.equal(pending.expectedEmail,server.user.email);assert.equal(server.rows.size,1);assert.equal(await page.locator('#hosted-auth-form').count(),0);await page.reload({waitUntil:'domcontentloaded'});await page.locator('#onboarding-save-error').waitFor();assert.equal((await draft(page)).creationRequestId,prepared.creationRequestId);await interact(viewport,page.locator('[data-action="onboarding-save-retry"]'));
+   }
+   const discover=page.locator(`[data-action="discover-${kind}"]`);await discover.waitFor();assert.equal(new URL(page.url()).hash,kind==='search'?'#searches':'#properties');assert.equal(await page.locator('#hosted-auth-form,#entity-form').count(),0);assert.equal(await rawDraft(page),null);assert.equal(server.authRequests.length,1,'Final creation must use the current authenticated session');assert.equal(server.rows.size,1);assert.equal(server.creates.length,uncertain?2:1);assert.ok(server.creates.every(request=>request.body.creationRequestId===prepared.creationRequestId),'Retries use the same lifetime creation receipt');assert.equal([...server.rows.values()][0].title,title);assert.equal(server.active,null);assert.deepEqual(server.activations,[],'The shared completion popup waits for the discovery choice');
+   await interact(viewport,discover);await page.waitForFunction(()=>location.hash==='#discover');assert.equal(server.activations.length,1);assert.equal(server.active.kind,kind);await page.reload({waitUntil:'domcontentloaded'});await page.locator('#workspace-active-profile').waitFor();assert.equal(server.creates.length,uncertain?2:1);assert.equal(await rawDraft(page),null,'A later workspace load cannot resurrect the consumed creation');assert.deepEqual(server.unhandled,[]);assert.deepEqual(errors,[]);
+  }catch(error){await screenshot(page,`onboarding-signed-in-${entry}-${kind}-${viewport.name}-failure.png`);throw error;}finally{await context.close();}
+ }
+ console.log(`Signed-in creation ${viewport.name}: both public and workspace entrypoints share the standalone wizard, direct creation, stable retry receipt and explicit discovery confirmation.`);
+}
+
 async function verifyListingEntryAuth(browser,viewport){
  for(const sourceKind of ['property','search']){
   const {context,server}=await createFixture(browser,viewport),page=await context.newPage();page.setDefaultTimeout(10000);let sibling;
@@ -294,5 +325,5 @@ async function verifyDraftOrigins(browser,viewport){
  }catch(error){await screenshot(page,`onboarding-origins-${viewport.name}-failure.png`);throw error;}finally{await context.close();}
 }
 const browser=await chromium.launch({headless:true});let failures=0;
-try{for(const viewport of viewports)for(const verify of [verifyWizardAuth,verifyTeaserSeeds,verifyCrossTabAuth,verifyDraftOrigins,verifyListingEntryAuth]){try{await verify(browser,viewport);}catch(error){failures++;console.error(`${verify.name} ${viewport.name}: ${error.stack||error}`);}}}finally{await browser.close();}
+try{for(const viewport of viewports)for(const verify of [verifyWizardAuth,verifyTeaserSeeds,verifyCrossTabAuth,verifyDraftOrigins,verifyListingEntryAuth,verifySignedInCreation]){try{await verify(browser,viewport);}catch(error){failures++;console.error(`${verify.name} ${viewport.name}: ${error.stack||error}`);}}}finally{await browser.close();}
 if(failures)process.exitCode=1;
