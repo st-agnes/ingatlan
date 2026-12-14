@@ -211,18 +211,32 @@ public static class PropertyPhotos
 public sealed class PropertyPhotoCleanup(IServiceScopeFactory scopes, R2PhotoStorage storage, PropertyImageSettings settings,
     TimeProvider clock, ILogger<PropertyPhotoCleanup> logger)
 {
+    public const int MaximumCleanupBatchSize = 100;
+    public static readonly TimeSpan RemoteWorkBudget = TimeSpan.FromSeconds(30);
     public async Task RunAsync(CancellationToken ct = default)
     {
         await using var scope = scopes.CreateAsyncScope(); var db = scope.ServiceProvider.GetRequiredService<AppDb>();
         await PropertyPhotoTerms.ProcessDueAsync(db, clock.GetUtcNow().UtcDateTime, cancellationToken: ct);
         if (!settings.Enabled) return;
         storage.EnsureConfigured();
+        using var timeout = new CancellationTokenSource(RemoteWorkBudget, clock);
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
+        try { await RemoveRemoteAsync(db, budget.Token); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && timeout.IsCancellationRequested)
+        {
+            // Durable deleting statuses and generation receipts survive a short
+            // invocation; a subsequent scheduler tick resumes idempotently.
+            logger.LogInformation("Property photo cleanup reached its time budget and will continue later.");
+        }
+    }
+    private async Task RemoveRemoteAsync(AppDb db, CancellationToken ct)
+    {
         // The native queue survives a disposable TEST reset, unlike the owner-
         // constrained asset catalogue. Never fetch application data from it.
         // A reset may queue an object while the old instance is still completing
         // its bounded upload. Wait beyond that upload lease before removing it.
         var garbageBefore = clock.GetUtcNow().UtcDateTime.AddMinutes(-5);
-        var garbage = await db.Database.SqlQuery<PropertyPhotoGarbage>($"SELECT `AssetId`,`Generation` FROM `__PropertyPhotoGarbage` WHERE `CreatedAt` <= {garbageBefore} ORDER BY `CreatedAt`,`AssetId` LIMIT 10").ToListAsync(ct);
+        var garbage = await db.Database.SqlQuery<PropertyPhotoGarbage>($"SELECT `AssetId`,`Generation` FROM `__PropertyPhotoGarbage` WHERE `CreatedAt` <= {garbageBefore} ORDER BY `CreatedAt`,`AssetId` LIMIT {MaximumCleanupBatchSize}").ToListAsync(ct);
         foreach (var item in garbage)
         {
             try
@@ -235,7 +249,7 @@ public sealed class PropertyPhotoCleanup(IServiceScopeFactory scopes, R2PhotoSto
         }
         var now = clock.GetUtcNow().UtcDateTime;
         var candidates = await db.PropertyPhotoAssets.AsNoTracking().Where(a => a.PropertyId == null && a.ExpiresAt <= now)
-            .OrderBy(a => a.ExpiresAt).ThenBy(a => a.Id).Select(a => new { a.Id, a.OwnerId }).Take(10).ToListAsync(ct);
+            .OrderBy(a => a.ExpiresAt).ThenBy(a => a.Id).Select(a => new { a.Id, a.OwnerId }).Take(MaximumCleanupBatchSize).ToListAsync(ct);
         foreach (var candidate in candidates)
         {
             try
