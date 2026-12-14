@@ -139,7 +139,6 @@ jobs:
       - name: Run the relevant browser suite
         env:
           WIZARD_SUITE: ${{ matrix.suite }}
-          PHOTO_GESTURE_PROBE: "1"
         run: |
           mkdir -p .local/browser-tests
           WEB_PORT=3000 node scripts/serve-web.mjs > .local/browser-tests/static-server.log 2>&1 &

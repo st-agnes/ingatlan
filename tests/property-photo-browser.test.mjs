@@ -28,7 +28,7 @@ const clone=value=>JSON.parse(JSON.stringify(value));
 const propertyData=()=>({title:'Fényképes családi ház',type:'Ház',locationId:city.id,locationIds:[city.id],locations:[city],city:city.city,street:'OTTHONRA TEST',houseNumber:'12',price:50000000,area:90,lotArea:450,rooms:3,wholeRooms:3,halfRooms:0,condition:'Jó',images:[],photoCapacity:10,photoSlots:[],expiredPhotoCount:0,availablePhotoSlots:10,description:'Saját fényképekkel feltöltött ingatlan.'});
 const draft=page=>page.evaluate(async()=> (await import('/onboarding.js')).loadDraft());
 const photoNames=page=>page.locator('.property-photo-item .property-photo-caption>span').allTextContents();
-async function photoCount(page,count,timeout=12000){await page.waitForFunction(count=>document.querySelectorAll('.property-photo-item').length===count,count,{timeout});}
+async function photoCount(page,count){await page.waitForFunction(count=>document.querySelectorAll('.property-photo-item').length===count,count);}
 
 function gate(){let release;const promise=new Promise(resolve=>{release=resolve;});return {promise,release,started:false};}
 async function eventually(check,message,timeout=5000){const end=Date.now()+timeout;while(Date.now()<end){if(await check())return;await new Promise(resolve=>setTimeout(resolve,10));}assert.ok(await check(),message);}
@@ -40,12 +40,14 @@ function derivePhotoState(row){
  row.availablePhotoSlots=Math.max(0,10-row.images.filter(url=>!paidUrls.has(url)).length)+active.filter(slot=>!slot.url).length;return row;
 }
 function sixMonthsFromNow(){const date=new Date();date.setUTCMonth(date.getUTCMonth()+6);return date.toISOString();}
-async function dragPhoto(page,viewport,fromIndex,toIndex,{paced=false}={}){
+async function dragPhoto(page,viewport,fromIndex,toIndex){
  const items=page.locator('.property-photo-item'),handle=items.nth(fromIndex).locator('[data-photo-drag]');await handle.evaluate(element=>element.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'}));await handle.evaluate(()=>new Promise(resolve=>requestAnimationFrame(resolve)));
  const from=await handle.boundingBox(),to=await items.nth(toIndex).boundingBox();assert.ok(from&&to,'Both drag endpoints are visible');
  const start={x:from.x+from.width/2,y:from.y+from.height/2},end={x:to.x+to.width/2,y:to.y+Math.min(to.height/2,30)};
  const hits=await page.evaluate(({start,end})=>({source:!!document.elementFromPoint(start.x,start.y)?.closest('[data-photo-drag]'),target:Number(document.elementFromPoint(end.x,end.y)?.closest('.property-photo-item')?.dataset.photoIndex)}),{start,end});assert.ok(hits.source,'The drag starts on the actual handle above fixed navigation');assert.equal(hits.target,toIndex,'The drag ends on the intended visible photo');
- if(viewport.touch){const cdp=await touchSession(page);await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point(start.x,start.y)]});for(let step=1;step<=12;step++){await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[point(start.x+(end.x-start.x)*step/12,start.y+(end.y-start.y)*step/12)]});if(paced)await page.evaluate(()=>new Promise(requestAnimationFrame));}if(paced)await page.evaluate(()=>new Promise(requestAnimationFrame));await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});}
+ // Frame-paced touch input models a real drag. An unpaced sub-frame swipe can
+ // leave Chromium's gesture recognizer suppressing the next native tap.
+ if(viewport.touch){const cdp=await touchSession(page);await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point(start.x,start.y)]});for(let step=1;step<=12;step++){await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[point(start.x+(end.x-start.x)*step/12,start.y+(end.y-start.y)*step/12)]});await page.evaluate(()=>new Promise(requestAnimationFrame));}await page.evaluate(()=>new Promise(requestAnimationFrame));await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});}
  else{await page.mouse.move(start.x,start.y);await page.mouse.down();await page.mouse.move(end.x,end.y,{steps:12});await page.mouse.up();}
 }
 async function fixture(browser,viewport,{authenticated=false,owned=false,expired=false,discoveryRole=null}={}){
@@ -137,41 +139,35 @@ async function verifyGallery(browser,viewport){
  });console.log(`Property photo gallery ${viewport.name}: bounded collage, +N, clicked index, keyboard/button navigation and focus return passed.`);
 }
 
-async function verifyOwnedCapacity(browser,viewport,{dragMode='raw',probe=false}={}){
+async function verifyOwnedCapacity(browser,viewport){
  const t=await fixture(browser,viewport,{authenticated:true,owned:true}),{page,server}=t;
- await inspect(t,viewport,probe?`gesture-${dragMode}`:'capacity',async()=>{
+ await inspect(t,viewport,'capacity',async()=>{
   await openOwnedEditor(page,viewport);assert.equal(await page.locator('#property-images').isVisible(),false,'URL entry is not exposed as the photo UI');
   const freeNames=Array.from({length:10},(_,i)=>`kep-${String(i+1).padStart(2,'0')}.png`);
   assert.match(await page.locator('[data-photo-select]').innerText(),/10\s*db kép feltöltése/);assert.match(await page.locator('.property-photo-editor').innerText(),/Ingyenes fényképek hozzáadása/);
   await page.locator('[data-photo-files]').setInputFiles([...freeNames,'tul-sok-ingyenes.png'].map(file));await page.locator('.property-photo-status[role="alert"]').waitFor();await photoCount(page,0);assert.equal(server.uploadRequests.length,0,'The free picker never silently turns an oversized selection into a paid purchase');
   await page.locator('[data-photo-files]').setInputFiles(freeNames.map(file));await photoCount(page,10);assert.deepEqual(await photoNames(page),freeNames);assert.equal(await page.locator('[data-photo-remove]').first().evaluate(element=>getComputedStyle(element).touchAction),'manipulation','Photo action buttons disable browser double-tap gesture interception');assert.equal(await page.locator('[data-photo-drag]').first().evaluate(element=>getComputedStyle(element).touchAction),'none','The reorder handle retains direct pointer/touch dragging');
-  if(dragMode!=='none'){await dragPhoto(page,viewport,2,1,{paced:dragMode==='paced'});await page.waitForFunction(()=>document.querySelectorAll('.property-photo-caption>span')[1]?.textContent==='kep-03.png');}
-  const freeOrder=dragMode==='none'?freeNames:['kep-01.png','kep-03.png','kep-02.png',...freeNames.slice(3)];assert.deepEqual(await photoNames(page),freeOrder);
+  await dragPhoto(page,viewport,2,1);await page.waitForFunction(()=>document.querySelectorAll('.property-photo-caption>span')[1]?.textContent==='kep-03.png');
+  const freeOrder=['kep-01.png','kep-03.png','kep-02.png',...freeNames.slice(3)];assert.deepEqual(await photoNames(page),freeOrder);
   await page.locator('[data-photo-paid-files]').setInputFiles([file('fizetett-11.png'),file('fizetett-12.png')]);await photoCount(page,12);
   assert.match(await page.locator('.property-photo-cost').innerText(),/2 kredit/);assert.match(await page.locator('.property-photo-cost').innerText(),/500\s*Ft/);
   for(const name of ['fizetett-11.png','fizetett-12.png']){const item=page.locator('.property-photo-item').filter({hasText:name});assert.match(await item.innerText(),/1 kredit/);assert.match(await item.innerText(),/250\s*Ft/);assert.equal(await item.locator('[data-photo-remove]').innerText(),'','Removal is a trash icon, not a wide text button');}
   await page.locator('[data-photo-paid-files]').setInputFiles(Array.from({length:101},(_,i)=>file(`limit-${i}.png`)));await page.locator('.property-photo-status[role="alert"]').waitFor();await photoCount(page,12);assert.equal(server.uploadRequests.length,0,'The paid picker enforces the hundred-paid-photo cap before uploads');
   await page.evaluate(()=>{
-   window.__photoGestureTrace=[];let firstButton=null;
-   const snapshot=(button,event)=>{
-    const touch=event.changedTouches?.[0],x=Number.isFinite(event.clientX)?event.clientX:touch?.clientX,y=Number.isFinite(event.clientY)?event.clientY:touch?.clientY,hit=Number.isFinite(x)&&Number.isFinite(y)?document.elementFromPoint(x,y):null,rect=button?.getBoundingClientRect(),scroll=[];
-    for(let node=button?.parentElement;node&&scroll.length<5;node=node.parentElement)if(node.scrollHeight>node.clientHeight+1)scroll.push({tag:node.tagName,id:node.id,top:node.scrollTop,height:node.clientHeight});
-    return {connected:!!button?.isConnected,targetConnected:!!event.target?.isConnected,sameButton:firstButton===button,currentButtonSame:!!button&&[...document.querySelectorAll('[data-photo-remove]')].some(item=>item===button),defaultPrevented:event.defaultPrevented,rawTarget:event.target?.localName,hit:hit?.outerHTML?.slice(0,200),hitSameButton:!!button&&hit?.closest?.('button')===button,rect:rect?{x:rect.x,y:rect.y,width:rect.width,height:rect.height}:null,scrollY,scroll,visual:visualViewport?{top:visualViewport.offsetTop,left:visualViewport.offsetLeft,scale:visualViewport.scale,height:visualViewport.height}:null};
-   };
-   for(const type of ['pointerdown','pointerup','pointermove','pointercancel','touchstart','touchend','touchmove','mousedown','mouseup','click','scroll','scrollend'])for(const capture of [true,false])document.addEventListener(type,event=>{
-    const target=event.target.closest?.('button,input,li'),button=event.target.closest?.('button');if(type==='pointerdown'&&capture)firstButton=button;
-    const record={type,phase:capture?'capture':'bubble',target:target?.outerHTML?.slice(0,320),x:event.clientX,y:event.clientY,pointer:event.pointerType,trusted:event.isTrusted,time:event.timeStamp,...snapshot(button,event),hash:location.hash};window.__photoGestureTrace.push(record);if(window.__photoGestureTrace.length>60)window.__photoGestureTrace.shift();
-    if(capture)requestAnimationFrame(()=>{record.afterDispatch=snapshot(button,event);});
-   },{capture});
+   window.__photoGestureTrace=[];
+   for(const type of ['pointerdown','pointerup','touchstart','touchend','mousedown','mouseup','click'])document.addEventListener(type,event=>{
+    const touch=event.changedTouches?.[0],x=event.clientX??touch?.clientX,y=event.clientY??touch?.clientY,button=event.target.closest?.('button'),hit=Number.isFinite(x)&&Number.isFinite(y)?document.elementFromPoint(x,y):null;
+    window.__photoGestureTrace.push({type,trusted:event.isTrusted,target:event.target.localName,button:button?.dataset.photoId,connected:!!button?.isConnected,hitSameButton:!!button&&hit?.closest?.('button')===button,x,y,scrollY,defaultPrevented:event.defaultPrevented});if(window.__photoGestureTrace.length>16)window.__photoGestureTrace.shift();
+   },{capture:true});
   });
-  await interact(viewport,page.locator('.property-photo-item').filter({hasText:'fizetett-12.png'}).locator('[data-photo-remove]'));try{await photoCount(page,11,probe?3000:12000);}catch(error){console.error('Photo removal event trace '+viewport.name+' '+dragMode+': '+JSON.stringify(await page.evaluate(()=>({events:window.__photoGestureTrace,status:document.querySelector('.property-photo-status')?.textContent,names:[...document.querySelectorAll('.property-photo-caption>span')].map(element=>element.textContent),focus:document.activeElement?.outerHTML?.slice(0,300)}))));throw error;}assert.match(await page.locator('.property-photo-cost').innerText(),/1 kredit/);assert.match(await page.locator('.property-photo-cost').innerText(),/250\s*Ft/);if(probe){console.log(`Touch gesture control ${viewport.name} ${dragMode}: first native trash tap succeeded.`);return;}
+  await interact(viewport,page.locator('.property-photo-item').filter({hasText:'fizetett-12.png'}).locator('[data-photo-remove]'));try{await photoCount(page,11);}catch(error){console.error('Photo removal event trace '+viewport.name+': '+JSON.stringify(await page.evaluate(()=>({events:window.__photoGestureTrace,status:document.querySelector('.property-photo-status')?.textContent,names:[...document.querySelectorAll('.property-photo-caption>span')].map(element=>element.textContent),focus:document.activeElement?.tagName}))));throw error;}assert.match(await page.locator('.property-photo-cost').innerText(),/1 kredit/);assert.match(await page.locator('.property-photo-cost').innerText(),/250\s*Ft/);
   await page.locator('[data-photo-paid-files]').setInputFiles(file('csere-12.png'));await photoCount(page,12);const ordered=[...freeOrder,'fizetett-11.png','csere-12.png'];assert.deepEqual(await photoNames(page),ordered);
   assert.equal(await page.locator('[data-photo-consent]').isChecked(),false);await save(page,viewport);await consentRequired(page);assert.equal(server.uploadRequests.length,0);assert.equal(server.updates.length,0);assert.equal(server.credits,50);
   await page.locator('[data-photo-consent]').check();const held=gate();server.uploadGate=held;await save(page,viewport);await eventually(()=>held.started,'The first real upload reaches the fixture');const progress=page.locator('[data-photo-progress]').first();await progress.waitFor({state:'visible'});assert.equal(await progress.getAttribute('role'),'progressbar');assert.match(await page.locator('.property-photo-editor').innerText(),/12/);assert.equal(server.updates.length,0,'A pending upload keeps the save progress visible and does not complete the property prematurely');server.uploadGate=null;held.release();
   await page.locator('#entity-form').waitFor({state:'detached'});assert.equal(server.updates.length,1);assert.equal(server.rows.get(propertyId).photoCapacity,12);assert.equal(server.rows.get(propertyId).photoSlots.length,2);assert.equal(server.credits,48);await page.waitForFunction(()=>document.getElementById('workspace-credit-amount')?.textContent==='48');assert.deepEqual(server.charges,[2]);assert.deepEqual(server.uploadRequests.map(item=>item.name),ordered);assert.equal(server.assets.size,12);const firstImages=ordered.map(name=>[...server.assets.values()].find(asset=>asset.name===name).url);assert.deepEqual(server.rows.get(propertyId).images,firstImages,'Main photo and remaining image order persist exactly');
   await openOwnedEditor(page,viewport);await photoCount(page,12);await interact(viewport,page.locator('.property-photo-item').last().locator('[data-photo-remove]'));await photoCount(page,11);assert.match(await page.locator('[data-photo-select]').innerText(),/1\s*db kép feltöltése/);await page.locator('[data-photo-files]').setInputFiles(file('uj-csere.png'));await photoCount(page,12);assert.equal(await page.locator('[data-photo-consent]').count(),0,'An existing active paid slot can be reused without paying for a second six-month period');
   await save(page,viewport);await page.locator('#entity-form').waitFor({state:'detached'});assert.equal(server.rows.get(propertyId).photoCapacity,12);assert.equal(server.rows.get(propertyId).photoSlots.length,2);assert.deepEqual(server.rows.get(propertyId).images,[...firstImages.slice(0,-1),[...server.assets.values()].find(asset=>asset.name==='uj-csere.png').url]);assert.equal(server.uploadRequests.length,13);assert.equal(server.credits,48);assert.deepEqual(server.charges,[2]);assert.equal(server.creates.length,0);
- });if(!probe)console.log(`Property photo capacity ${viewport.name}: separate free/paid limits, touch/pointer drag, exact per-image fees, unpaid removal, visible upload progress and active-slot reuse passed.`);
+ });console.log(`Property photo capacity ${viewport.name}: separate free/paid limits, touch/pointer drag, exact per-image fees, unpaid removal, visible upload progress and active-slot reuse passed.`);
 }
 
 async function verifyExpiredRenewal(browser,viewport){
@@ -207,9 +203,5 @@ async function verifyAnonymousRecovery(browser,viewport){
 }
 
 const browser=await chromium.launch({headless:true});let failures=0;
-try{
- if(process.env.PHOTO_GESTURE_PROBE==='1'){
-  for(const viewport of viewports.filter(value=>value.touch))for(const dragMode of ['none','raw','paced'])try{await verifyOwnedCapacity(browser,viewport,{dragMode,probe:true});}catch(error){failures++;console.error(`Touch gesture control ${viewport.name} ${dragMode}: ${error.stack||error}`);}
- }else for(const viewport of viewports)for(const verify of [verifyGallery,verifyOwnedCapacity,verifyExpiredRenewal,verifyAnonymousRecovery,verifyDiscoveryHeader])try{await verify(browser,viewport);}catch(error){failures++;console.error(`${verify.name} ${viewport.name}: ${error.stack||error}`);}
-}finally{await browser.close();}
+try{for(const viewport of viewports)for(const verify of [verifyGallery,verifyOwnedCapacity,verifyExpiredRenewal,verifyAnonymousRecovery,verifyDiscoveryHeader])try{await verify(browser,viewport);}catch(error){failures++;console.error(`${verify.name} ${viewport.name}: ${error.stack||error}`);}}finally{await browser.close();}
 if(failures)process.exitCode=1;

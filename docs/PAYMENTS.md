@@ -15,7 +15,7 @@ Fejlesztéskor a visszatérési cím lehet `http://localhost:8080/#credits`. Él
 
 ## Kliens és webhook
 
-A bejelentkezett kliens `POST /api/credits/checkout` kérést küld `{ "amount": 20 }`, `{ "amount": 60 }` vagy `{ "amount": 150 }` törzzsel. Az árak kizárólag a szerveren vannak meghatározva: 1 990 / 4 990 / 9 990 Ft. A válasz `{orderId,checkoutUrl}`; a kliens a Stripe által visszaadott biztonságos Checkout-oldalra navigál. Kártyaadatok az Otthonra szerveréhez nem jutnak el. A Stripe HUF kártyaterhelés két tizedes jegyű legkisebb egységét használjuk: az 1 990 Ft értéke a Stripe API-ban 199000. Ez eltér a HUF-kifizetések speciális kerekítési szabályától.
+A bejelentkezett kliens `POST /api/credits/checkout` kérést küld `{ "amount": 20 }`, `{ "amount": 60 }` vagy `{ "amount": 150 }` törzzsel. Az egységes ár 250 Ft/kredit, a csomagárak így 5000 / 15 000 / 37 500 Ft. A központi forrás a `dist/data/credit-pricing.json`: a backend ezt ágyazza be, a frontend ebből generált modult használ. Változtatás után a `node scripts/generate-credit-pricing.mjs` parancs frissíti a modult, a CI pedig ellenőrzi az egyezést. A Checkout a kliens által küldött ár helyett mindig a szerver számítását használja. A válasz `{orderId,checkoutUrl}`; a kliens a Stripe által visszaadott biztonságos Checkout-oldalra navigál. Kártyaadatok az Otthonra szerveréhez nem jutnak el. A Stripe HUF kártyaterhelés két tizedes jegyű legkisebb egységét használjuk: az 5000 Ft értéke a Stripe API-ban 500000. Ez eltér a HUF-kifizetések speciális kerekítési szabályától.
 
 A Stripe webhook célja:
 
