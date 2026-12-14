@@ -107,60 +107,6 @@ jobs:
           print(f'API unit cases: {len(unit)}; database facts: {len(database)}; no overlap or skipped cases.')
           PY
 
-  browser: 'true'
-      - name: Build the integration API
-        run: |
-          dotnet restore backend/Otthonra.Api/Otthonra.Api.csproj
-          dotnet build backend/Otthonra.Api/Otthonra.Api.csproj --no-restore
-      - name: Verify anonymous drafts and authenticated creation before the legacy suite
-        run: |
-          node scripts/dev.mjs --background
-          node backend/onboarding-smoke.mjs http://127.0.0.1:3000
-          python3 backend/onboarding-store.py "${{ job.services.mysql.id }}"
-          node scripts/dev.mjs --restart
-          node backend/onboarding-smoke.mjs http://127.0.0.1:3000 --verify
-          python3 backend/onboarding-store.py "${{ job.services.mysql.id }}"
-      - name: Verify account-wide activity notifications, feedback and legacy receipt upgrades
-        run: |
-          node backend/activity-notifications-smoke.mjs http://127.0.0.1:3000
-          python3 backend/activity-notifications-store.py "${{ job.services.mysql.id }}" --prepare-feedback
-          node backend/activity-notifications-smoke.mjs http://127.0.0.1:3000 --feedback
-          python3 backend/activity-notifications-store.py "${{ job.services.mysql.id }}"
-          node scripts/dev.mjs --stop
-          python3 backend/activity-notifications-store.py "${{ job.services.mysql.id }}" --prepare-upgrade
-          node scripts/dev.mjs --background
-          node backend/activity-notifications-smoke.mjs http://127.0.0.1:3000 --verify-upgrade
-          python3 backend/activity-notifications-store.py "${{ job.services.mysql.id }}"
-          node scripts/dev.mjs --restart
-          node backend/activity-notifications-smoke.mjs http://127.0.0.1:3000 --verify
-          python3 backend/activity-notifications-store.py "${{ job.services.mysql.id }}"
-      - name: Verify per-profile event summaries and explicit match views
-        run: node backend/profile-activity-smoke.mjs http://127.0.0.1:3000
-      - name: Test hosted login, persistence and test credits in Chromium
-        run: node tests/hosted-browser.test.mjs http://127.0.0.1:3000
-      - name: Test the repeatable hosted feedback scenario on desktop, tablet and mobile
-        run: |
-          node scripts/dev.mjs --stop
-          Database__SeedTestFixtures=true K_REVISION=ci-ui-fixtures node scripts/dev.mjs --background
-          node tests/feedback-scenario-browser.test.mjs http://127.0.0.1:3000
-      - name: Show onboarding startup logs on failure
-        if: failure()
-        run: tail -n 80 .local/dev.log 2>/dev/null || true
-      - name: Stop onboarding integration supervisor
-        if: always()
-        run: node scripts/dev.mjs --stop
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: onboarding-browser-failure
-          include-hidden-files: true
-          path: |
-            .local/browser-tests/screenshots/onboarding-*.png
-            .local/browser-tests/screenshots/hosted-*.png
-            .local/browser-tests/screenshots/feedback-scenario-*.png
-          if-no-files-found: ignore
-
-
   browser:
     if: contains(github.event.head_commit.message, '[browser]')
     name: R2 diagnostic (${{ matrix.suite }})
