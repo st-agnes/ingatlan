@@ -211,9 +211,9 @@ const isOnboarding=()=>routeLocation.hash==='#onboarding'||routeLocation.hash===
 function currentOwnedEditor(context=ownedEditorContext){return !!context&&context===ownedEditorContext&&context.model===model&&context.session===onboardingSessionKey()&&(!context.userId||!state?.user?.id||context.userId===state.user.id)&&routeLocation.hash===context.route;}
 function startOwnedEditor(kind,id,options={}){
  if(!['property','search'].includes(kind)||typeof id!=='string'||!/^[a-zA-Z0-9_-]{1,200}$/.test(id)||!model||!ensureWorkspaceSession())return;
- const route=`#editor/${kind}/${id}`,returnRoute=ownedEditorRoute()?ownedEditorContext?.returnRoute:routeLocation.hash;
+ const route=`#editor/${kind}/${id}`,returnRoute=ownedEditorRoute()?ownedEditorContext?.returnRoute:routeLocation.hash,publicReturn=ownedEditorRoute()?ownedEditorContext?.publicReturn:parsePublicListingRoute(location.pathname)?{url:location.pathname+(location.search||'')+(location.hash||''),state:history.state}:null;
  cleanupPublicEditor();closeModal(true);
- ownedEditorContext={kind,id,model,session:onboardingSessionKey(),userId:landingSessionState()?.user?.id||model.userId||null,route,returnRoute:returnRoute&&!isOnboarding()?returnRoute:'#'+(kind==='property'?'properties':'searches'),options};
+ ownedEditorContext={kind,id,model,session:onboardingSessionKey(),userId:landingSessionState()?.user?.id||model.userId||null,route,returnRoute:returnRoute&&!isOnboarding()?returnRoute:'#'+(kind==='property'?'properties':'searches'),publicReturn,options};
  routeLocation.hash=route;return ownedEditorPage();
 }
 async function ownedEditorPage(){
@@ -237,8 +237,8 @@ async function ownedEditorPage(){
  }catch(error){if(!currentOwnedEditor(context))return;if(error.status===401){await expireSession(error.message);return;}document.getElementById('app').innerHTML=`<main id="onboarding-page" class="onboarding-main"><section class="panel settings-panel"><h1>A profil most nem szerkeszthető.</h1><p role="alert">${esc(error.message||'Próbáld meg újra később.')}</p><button class="btn btn-outline" data-action="editor-cancel">Vissza</button></section></main>`;}finally{context.loading=false;}
 }
 function onboardingReturnRoute(){const entry=onboardingEntryContext,draft=readEditingOnboardingDraft();return entry&&entry.model===model&&entry.session===onboardingSessionKey()&&entry.draftId===draft?.id?entry.returnRoute:model&&draft?'#'+(draft.kind==='property'?'properties':'searches'):'#landing';}
-function setEditorDestination(destination){const key=String(destination).replace(/^#/,'').split('/')[0];if(Object.hasOwn(titles,key))page=key;routeLocation.hash=destination;}
-async function cancelOwnedEditor(){const context=ownedEditorContext,destination=context?.returnRoute||onboardingReturnRoute();cleanupPublicEditor();ownedEditorContext=null;closeModal(true);setEditorDestination(destination);await render();}
+function setEditorDestination(destination,publicReturn=null){if(publicReturn?.url?.startsWith('/')&&!publicReturn.url.startsWith('//')){history.pushState(publicReturn.state??null,'',publicReturn.url);routeLocation.normalize();return;}const key=String(destination).replace(/^#/,'').split('/')[0];if(Object.hasOwn(titles,key))page=key;routeLocation.hash=destination;}
+async function cancelOwnedEditor(){const context=ownedEditorContext,destination=context?.returnRoute||onboardingReturnRoute();cleanupPublicEditor();ownedEditorContext=null;closeModal(true);setEditorDestination(destination,context?.publicReturn);await render();}
 
 function cleanupPublicEditor(){onboardingCleanup?.();onboardingCleanup=null;landingPickerCleanup?.();landingPickerCleanup=null;recentSearchCleanup?.();recentSearchCleanup=null;}
 function readOnboardingDraft(){try{return loadDraft();}catch{return null;}}
@@ -3254,7 +3254,7 @@ function openEditor(kind,id,options={}){
    if(activeEdited)observeActiveProfile(state,model,onboardingSessionKey());if(criteriaEdited){resetRecommendations();recommendationScope=recommendationScopeFor(state);markDiscoveryStale();}
    const originForm=document.getElementById('entity-form')===form,returnEditor=originForm&&release.sameView();
    if(originForm&&(!standalone||returnEditor)){if(standalone){cleanupPublicEditor();ownedEditorContext=null;}else closeModal();}
-   if(returnEditor&&standalone){const destination=options.editorContext?.returnRoute||'#'+(property?'properties':'searches');setEditorDestination(destination);await render();toast('A módosításokat elmentettük.');return;}
+   if(returnEditor&&standalone){const destination=options.editorContext?.returnRoute||'#'+(property?'properties':'searches');setEditorDestination(destination,options.editorContext?.publicReturn);await render();toast('A módosításokat elmentettük.');return;}
    if(originForm&&typeof options.afterSave==='function'){await options.afterSave(saved);return;}
    if(!accepted||interrupted&&!release.sameView()){if(await render({preserve:true})===false)return;}
    else if(release.sameView()&&originForm){if(isPublicListing())await publicListingPage({refresh:true});else if(criteriaEdited&&page==='discover'&&tab==='recommended'){await refillRecommendations({force:true});await repaintCachedDiscovery({refill:false});}else paintWorkspaceWrite(scope,release);}
