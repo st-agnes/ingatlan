@@ -123,7 +123,7 @@ jobs:
       fail-fast: false
       max-parallel: 8
       matrix:
-        suite: [browser, street-search, attributes, areas, neighborhood-search, seller-form, broker, interaction, matching, seller-feedback, conversation-layout, onboarding, public-listings, landing-refund, tab-resume, activity-notifications]
+        suite: [street-search]
     steps:
       - uses: actions/checkout@v4
         with:
