@@ -418,7 +418,7 @@ async function removeChip(page, viewport, id, {landing = false} = {}) {
 }
 async function openEditor(page, viewport, kind = 'search') {
   await page.goto(`${origin}/#${kind === 'property' ? 'properties' : 'searches'}`, {waitUntil: 'domcontentloaded'});
-  await interact(viewport, page.locator(`.page-heading [data-action="new"][data-kind="${kind}"]`)); await page.locator('#entity-form').waitFor();
+  await interact(viewport, page.locator(`.page-heading [data-action="new"][data-kind="${kind}"]`)); await page.locator('#onboarding-page #entity-form').waitFor();
 }
 
 async function fixture(browser, viewport, {authenticated = false, realStyle = false, realCatalogue = false, coincidentLabels = false, sizeBands = false, sideAnchors = false} = {}) {
@@ -902,7 +902,7 @@ async function ownedWizard(browser, viewport) {
     await editorSave(page, locator => interact(viewport, locator)); await page.getByRole('heading', {name: 'Elkészült a keresésed.', exact: true}).waitFor();
     assert.deepEqual(server.writes[0].locationIds, [solymar.id, tocoskert.id]); assert.equal(server.writes[0].maxPrice, 90000000); assert.equal(server.writes.length, 1); assert.deepEqual(server.active, {kind: 'search', id: searchId});
     await interact(viewport, page.locator('.search-created-actions [data-action="close"]')); await openEditor(page, viewport, 'property');
-    assert.equal(await page.locator('#search-location-map,.location-map-canvas').count(), 0, 'Exact address forms do not mount the search-only map'); await interact(viewport, page.locator('.modal-close'));
+    assert.equal(await page.locator('#search-location-map,.location-map-canvas').count(), 0, 'Exact address forms do not mount the search-only map'); await interact(viewport, page.locator('#onboarding-page [data-action="editor-cancel"]').first());await page.locator('#entity-form').waitFor({state:'detached'});
     console.log(`Neighborhood map wizard ${viewport.name}: label toggles, retained other choices, canonical save, mounted backward steps, keyboard isolation and cleanup passed.`);
   });
 }

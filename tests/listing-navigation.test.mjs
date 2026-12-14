@@ -283,16 +283,20 @@ test('profile activation completed after navigation or a session change cannot r
  }
 });
 
-test('creating a relevant profile autoactivates only the saved profile and refreshes the same detail',async()=>{
- const h=harness();h.ctx.state.active={...context.active};h.setView();h.api.openListingNewProfile('property');assert.equal(h.calls.editors.length,0);
- h.api.openListingNewProfile('search');assert.equal(h.calls.editors.length,1);const [kind,id,options]=h.calls.editors[0];assert.equal(kind,'search');assert.equal(id,undefined);assert.equal(typeof options.afterSave,'function');assert.equal(h.calls.activations.length,0);
- h.ctx.model.getState=async()=>({user:{id:'viewer'},active:{kind:'search',id:'created-search'}});h.ctx.getListingContext=async()=>({...context,active:{...context.active,id:'created-search',title:'Új saját keresés'}});
- await options.afterSave({id:'created-search'});assert.equal(h.ctx.document.getElementById('active-profile-progress').hidden,false);assert.deepEqual(h.calls.activations,[{kind:'search',id:'created-search'}]);assert.equal(h.ctx.location.hash,route);assert.equal(h.api.view.context.active.id,'created-search');assert.equal(h.calls.decisions.length,0);assert.equal(h.calls.push.length,0);
+test('creating a relevant profile starts the shared standalone wizard without automatic activation',()=>{
+ for(const sourceKind of ['property','search']){
+  const expected=sourceKind==='property'?'search':'property',h=harness();h.ctx.state.active={...context.active};h.setView({detail:{...detail,kind:sourceKind}});const active=h.ctx.state.active;
+  h.api.openListingNewProfile(sourceKind);assert.equal(h.calls.onboarding?.length||0,0);assert.equal(h.calls.editors.length,0);
+  h.api.openListingNewProfile(expected);assert.equal(h.calls.onboarding.length,1);assert.deepEqual(h.calls.onboarding[0],[expected],'Creation uses the common blank wizard without a source-specific save callback');
+  assert.equal(h.calls.editors.length,0,'The listing must not open a separate modal editor');assert.equal(h.ctx.state.active,active);assert.equal(h.calls.activations.length,0,'Creation leaves activation to the ordinary explicit confirmation action');assert.equal(h.ctx.document.getElementById('active-profile-progress'),null);
+  assert.equal(h.calls.render.length,0);assert.equal(h.calls.decisions.length,0);assert.equal(h.calls.push.length,0);
+ }
 });
 
-test('new-profile completion from a stale detail never activates a profile in a different route or account',async()=>{
+test('a stale detail never starts a new-profile wizard or activates a profile in another route or account',()=>{
  for(const leave of ['route','session']){
-  const h=harness();h.setView();h.api.openListingNewProfile('search');const options=h.calls.editors[0][2];if(leave==='route')h.ctx.location.hash='#landing';else h.ctx.session='new-session';await options.afterSave({id:'created-search'});assert.equal(h.calls.activations.length,0);assert.equal(h.calls.render.length,0);
+  const h=harness();h.setView();if(leave==='route')h.ctx.location.hash='#landing';else h.ctx.session='new-session';const destination=h.ctx.location.hash;
+  h.api.openListingNewProfile('search');assert.equal(h.calls.onboarding?.length||0,0);assert.equal(h.calls.editors.length,0);assert.equal(h.calls.activations.length,0);assert.equal(h.calls.render.length,0);assert.equal(h.calls.decisions.length,0);assert.equal(h.calls.push.length,0);assert.equal(h.ctx.location.hash,destination);
  }
 });
 

@@ -24,8 +24,9 @@ async function contextFor(browser,viewport){
 }
 async function query(page,value){await (await editorField(page,'#location-input')).fill(value);await page.locator('#location-options').waitFor({state:'visible'});await page.waitForFunction(()=>{const list=document.getElementById('location-options');return list&&!list.hidden&&list.getAttribute('aria-busy')!=='true';});}
 async function choose(page,interact,id){await interact(page.locator(`#location-options [data-location-id="${id}"]`));assert.equal(await page.locator('#location-input').inputValue(),'');}
-async function openNew(page,interact,kind){await page.goto(`${origin}/#${kind==='property'?'properties':'searches'}`,{waitUntil:'domcontentloaded'});await interact(page.locator(`.page-heading [data-action="new"][data-kind="${kind}"]`));await page.waitForFunction(()=>document.activeElement?.closest('[data-editor-step]')?.dataset.editorStep==='0');}
-async function fits(page){const box=await page.locator('.modal').evaluate(element=>({width:element.clientWidth,scrollWidth:element.scrollWidth}));assert.ok(box.scrollWidth<=box.width+1,'Names and address controls must fit the modal');}
+async function openNew(page,interact,kind){await page.goto(`${origin}/#${kind==='property'?'properties':'searches'}`,{waitUntil:'domcontentloaded'});await interact(page.locator(`.page-heading [data-action="new"][data-kind="${kind}"]`));await page.locator('#onboarding-page #entity-form').waitFor();await page.locator('#editor-step-0').waitFor({state:'visible'});assert.equal(await page.locator('#entity-form').getAttribute('data-editor-current-step'),'0');}
+async function fits(page,selector='#onboarding-page'){const box=await page.locator(selector).evaluate(element=>({width:element.clientWidth,scrollWidth:element.scrollWidth}));assert.ok(box.scrollWidth<=box.width+1,'Names and address controls must fit their visible container');}
+async function closeEditor(page,interact){await interact(page.locator('#onboarding-page [data-action="editor-cancel"]').first());await page.locator('#entity-form').waitFor({state:'detached'});}
 async function closeModal(page,interact){await interact(page.locator('.modal-close'));await page.locator('.modal').waitFor({state:'detached'});}
 
 async function searchFlow(browser,viewport){
@@ -80,11 +81,11 @@ async function searchFlow(browser,viewport){
   assert.deepEqual(saved.locationIds,[quarters[0].id,'city:Solymár','district:Budapest:13']);
   assert.deepEqual(saved.heatingTypes,['Hőszivattyú']);
   await interact(page.locator(`[data-action="activate-one"][data-kind="search"][data-id="${saved.id}"]`));
-  await page.locator(`#workspace-active-profile[data-active-kind="search"][data-active-id="${saved.id}"]`).waitFor();await interact(page.locator('#workspace-profile-title[data-action="active-criteria-summary"]'));
+  await page.locator(`#workspace-active-profile[data-active-kind="search"][data-active-id="${saved.id}"]`).waitFor();await interact(page.locator('.filter-button'));
   await page.locator(`.criteria-summary[data-kind="search"][data-id="${saved.id}"]`).waitFor();
   assert.equal(await page.locator('[data-summary-field="locationIds"] .location-kind-badge').count(),1);
   const locationSummary=await page.locator('[data-summary-field="locationIds"]').innerText();for(const id of saved.locationIds)assert.ok(locationSummary.includes(getLocation(id).label),`The active search overview retains the selected place ${id}`);
-  await fits(page);assert.deepEqual(errors,[]);
+  await fits(page,'.criteria-summary');assert.deepEqual(errors,[]);
   console.log(`Neighborhood browser ${viewport.name}: multiple quarters + town, dismissal, persisted edit and summary passed.`);
  }catch(error){await mkdir(screenshots,{recursive:true});await page.screenshot({path:resolve(screenshots,`neighborhood-search-${viewport.name}-failure.png`),fullPage:true}).catch(()=>{});throw error;}
  finally{await context.close();}
@@ -140,18 +141,20 @@ async function addressFlow(browser,viewport){
   await choosePropertyType(page,'Lakás',interact);await (await editorField(page,'#f-price')).fill('85');await (await editorField(page,'#f-area')).fill('65');await (await editorField(page,'#f-wholeRooms')).fill('2');await (await editorField(page,'#f-halfRooms')).fill('1');
   await fillRequiredSellerAttributes(page,interact);await setAttributeChoice(page,'insulated','false',interact);
   await fits(page);await (await editorField(page,'#f-title')).fill(`Pontos című otthon – ${viewport.name}`);await editorSave(page,interact);
-  await page.locator('#entity-form[aria-busy="true"]').waitFor();assert.equal(await page.locator('#editor-save').isDisabled(),true);assert.match(await page.locator('#editor-save-status').innerText(),/cím ellenőrzése/);
+  await page.locator('#onboarding-save-panel').waitFor();assert.match(await page.locator('#onboarding-save-panel [role="status"]').innerText(),/Mentés folyamatban/);assert.equal(await page.locator('[data-action="discover-property"]').count(),0,'The shared save page cannot offer discovery before acknowledgement');
   assert.equal(properties.length,1,'A pending provider response must not announce a saved profile');
-  releaseFailure();await page.locator('#editor-save-status.is-error').waitFor();
-  assert.match(await page.locator('#editor-save-status').innerText(),/mentés nem sikerült.*címellenőrző/s);assert.equal(await page.locator('#editor-save').isEnabled(),true);
-  assert.equal(await page.locator('#f-street').inputValue(),'Pozsonyi út');assert.equal(await page.locator('#f-houseNumber').inputValue(),'12/A');assert.equal(properties.length,1);
-  await interact(page.locator('#editor-save'));await page.locator('#entity-form').waitFor({state:'detached'});
+  releaseFailure();await page.locator('#onboarding-save-error').waitFor();
+  assert.match(await page.locator('#onboarding-save-error').innerText(),/címellenőrző/);assert.equal(await page.locator('[data-action="onboarding-save-retry"]').isEnabled(),true);
+  const pendingDraft=await page.evaluate(async()=>(await import('/onboarding.js')).loadDraft());assert.equal(pendingDraft.phase,'saving');assert.equal(pendingDraft.completedData.street,'Pozsonyi út');assert.equal(pendingDraft.completedData.houseNumber,'12/A');assert.equal(properties.length,1);
+  await interact(page.locator('[data-action="onboarding-save-retry"]'));await page.getByRole('heading',{name:'Elkészült az ingatlanhirdetésed.',exact:true}).waitFor();assert.equal(await page.locator('#entity-form').count(),0);
   assert.equal(writes.length,2);assert.equal(writes[1].street,'Pozsonyi út');assert.equal(writes[1].houseNumber,'12/A');assert.equal(writes[1].postalCode??'','');assert.equal(writes[1].hideStreet,true);assert.equal(writes[1].hideHouseNumber,true);
+  assert.equal(writes[0].creationRequestId,pendingDraft.creationRequestId);assert.equal(writes[1].creationRequestId,pendingDraft.creationRequestId,'Provider retry retains the same creation receipt');assert.equal(await page.evaluate(()=>localStorage.getItem('otthonra.onboarding.v1')),null,'The acknowledged property creation clears its pending draft');
   for(const key of ['latitude','longitude','neighborhood','neighborhoodId'])assert.equal(Object.hasOwn(writes[1],key),false,`Client must not invent ${key}`);
   const saved=(await apiState(page)).properties.find(item=>item.id==='saved-private-property');assert.ok(saved);assert.equal(saved.insulated,false);
-  await interact(page.locator('[data-action="edit"][data-id="saved-private-property"]'));assert.equal(await page.locator('#f-street').inputValue(),'Pozsonyi út');assert.equal(await page.locator('#f-houseNumber').inputValue(),'12/A');assert.equal(await page.locator('#f-postalCode').getAttribute('type'),'hidden');assert.equal(saved.addressDetails.postalCode,'1137','The derived/legacy postcode remains in owner-only address metadata');assert.equal(await page.locator('#f-postalCode').inputValue(),'1137','The editor retains the derived code without exposing an extra form field');assert.match(await page.locator('.derived-neighborhood').innerText(),/Újlipótváros/);await closeModal(page,interact);
-  await interact(page.locator('[data-action="activate-one"][data-id="saved-private-property"]'));await page.locator('#workspace-active-profile[data-active-kind="property"][data-active-id="saved-private-property"]').waitFor();await interact(page.locator('#workspace-profile-title[data-action="active-criteria-summary"]'));await page.locator('.criteria-summary[data-kind="property"][data-id="saved-private-property"]').waitFor();
-  assert.match(await page.locator('[data-summary-field="address"]').innerText(),/1137.*Pozsonyi út 12\/A/);assert.match(await page.locator('[data-summary-field="neighborhood"]').innerText(),/Újlipótváros/);assert.doesNotMatch(await page.locator('.criteria-summary').innerText(),/47\.519|19\.052/);await fits(page);await closeModal(page,interact);
+  await interact(page.locator('.search-created-actions [data-action="close"]'));
+  await interact(page.locator('[data-action="edit"][data-id="saved-private-property"]'));assert.equal(await page.locator('#f-street').inputValue(),'Pozsonyi út');assert.equal(await page.locator('#f-houseNumber').inputValue(),'12/A');assert.equal(await page.locator('#f-postalCode').getAttribute('type'),'hidden');assert.equal(saved.addressDetails.postalCode,'1137','The derived/legacy postcode remains in owner-only address metadata');assert.equal(await page.locator('#f-postalCode').inputValue(),'1137','The editor retains the derived code without exposing an extra form field');assert.match(await page.locator('.derived-neighborhood').innerText(),/Újlipótváros/);await closeEditor(page,interact);
+  await interact(page.locator('[data-action="activate-one"][data-id="saved-private-property"]'));await page.locator('#workspace-active-profile[data-active-kind="property"][data-active-id="saved-private-property"]').waitFor();await interact(page.locator('.filter-button'));await page.locator('.criteria-summary[data-kind="property"][data-id="saved-private-property"]').waitFor();
+  assert.match(await page.locator('[data-summary-field="address"]').innerText(),/1137.*Pozsonyi út 12\/A/);assert.match(await page.locator('[data-summary-field="neighborhood"]').innerText(),/Újlipótváros/);assert.doesNotMatch(await page.locator('.criteria-summary').innerText(),/47\.519|19\.052/);await fits(page,'.criteria-summary');await closeModal(page,interact);
   await page.goto(`${origin}/#properties`,{waitUntil:'domcontentloaded'});await interact(page.locator('[data-action="edit"][data-id="legacy-property"]'));
   assert.equal(await page.locator('#f-street').inputValue(),'');assert.equal(await page.locator('#f-houseNumber').inputValue(),'');assert.match(await page.locator('#address-update-note').innerText(),/egészítsd ki/);await interact(page.locator('#editor-next'));assert.equal(await page.locator('#editor-step-0').isVisible(),true);
   assert.deepEqual(errors,[]);

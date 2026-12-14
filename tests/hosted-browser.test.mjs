@@ -159,8 +159,11 @@ async function verifyViewport(browser, viewport) {
     await navigate(page, interact, 'searches', viewport);
     await page.locator('.page-heading [data-action="new"][data-kind="search"]').waitFor();
     await interact(page.locator('.page-heading [data-action="new"][data-kind="search"]'));
-    await page.locator('#entity-form').waitFor();
-    await page.waitForFunction(() => document.activeElement?.closest('[data-editor-step]')?.dataset.editorStep === '0');
+    await page.locator('#onboarding-page #entity-form').waitFor();
+    assert.equal(new URL(page.url()).hash, '#onboarding');
+    assert.equal(await page.locator('.modal #entity-form,#sidebar').count(), 0, 'Authenticated creation uses the shared standalone wizard');
+    await page.locator('#editor-step-0').waitFor({state: 'visible'});
+    assert.equal(await page.locator('#entity-form').getAttribute('data-editor-current-step'), '0');
     await chooseLocation(page, interact, 'Debrecen', 'city:Debrecen');
     await chooseLocation(page, interact, 'Budapest V. kerület', 'district:Budapest:5');
     await choosePropertyType(page, 'Lakás', interact);
@@ -172,6 +175,8 @@ async function verifyViewport(browser, viewport) {
     await editorSave(page, interact);
     assert.equal((await save).status(), 201);
     await page.getByRole('heading', {name: 'Elkészült a keresésed.', exact: true}).waitFor();
+    assert.equal(new URL(page.url()).hash, '#searches');
+    assert.equal(await page.locator('#onboarding-page #entity-form').count(), 0, 'The saved wizard returns to the searches workspace before explicit activation');
     const savedState = await serverState(page), saved = savedState.searches.find(item => item.title === title);
     assert.ok(saved, 'The saved search must exist in MySQL before confirmation');
     assert.deepEqual(saved.locationIds, ['city:Debrecen', 'district:Budapest:5']);

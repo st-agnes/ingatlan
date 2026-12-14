@@ -48,7 +48,7 @@ async function verifyTypeSelection(page,interact,kind,viewport){
  assert.deepEqual(await cards.evaluateAll(elements=>elements.map(element=>element.dataset.propertyType)),types);
  assert.equal(await page.locator('#property-type-options [aria-pressed="true"]').count(),0,'A new form must wait for an explicit type choice');
  const geometry=await page.locator('#property-type-options').evaluate(element=>({width:element.clientWidth,scroll:element.scrollWidth}));assert.ok(geometry.scroll<=geometry.width+1,'The illustrated choices must fit the viewport');
- if(kind==='property'){await mkdir(screenshots,{recursive:true});await page.locator('.modal').evaluate(element=>element.scrollTo({top:0,behavior:'instant'}));await page.screenshot({path:resolve(screenshots,`form-refinements-${viewport.name}.png`)});}
+ if(kind==='property'){await mkdir(screenshots,{recursive:true});await page.locator('#onboarding-page').evaluate(()=>document.scrollingElement.scrollTo({top:0,behavior:'instant'}));await page.screenshot({path:resolve(screenshots,`form-refinements-${viewport.name}.png`)});}
  for(const type of types){
   const card=page.locator(`[data-property-type="${type}"]`);assert.ok((await card.innerText()).includes(type));await interact(card);
   await verifyProgress(page,kind,1);assert.equal(await page.locator('#f-type').inputValue(),type);assert.equal(await card.getAttribute('aria-pressed'),'true');assert.equal(await page.locator('#property-type-options [aria-pressed="true"]').count(),1);
@@ -82,7 +82,7 @@ async function createWizard(page,interact,kind,viewport){
  await page.goto(`${origin}/?wizard-dock=${++visit}#${kind==='property'?'properties':'searches'}`,{waitUntil:'domcontentloaded'});
  const before=await state(page),title=`Lépésenként ${kind} ${viewport.name}`;
  await interact(page.locator(`.page-heading [data-action="new"][data-kind="${kind}"]`));
- await page.locator('#entity-form').waitFor();await verifyProgress(page,kind,0);
+ await page.locator('#onboarding-page #entity-form').waitFor();assert.equal(new URL(page.url()).hash,'#onboarding');assert.equal(await page.locator('.modal,#sidebar').count(),0);await verifyProgress(page,kind,0);
  await mkdir(screenshots,{recursive:true});await page.locator('#editor-header').screenshot({path:resolve(screenshots,`form-header-${kind}-${viewport.name}.png`)});
  if(kind==='search')assert.equal(await page.locator('.modal-description').innerText(),'Először a feltételeidnek mindenben megfelelő ingatlanokat mutatjuk. Ha ezek elfogynak, az igényeidhez legközelebb állókat nézheted meg.');
  assert.equal(await page.locator('#location-input').getAttribute('type'),'search');assert.equal(await page.locator('#location-input').getAttribute('role'),'combobox');assert.equal(await page.locator('#location-input').getAttribute('autocomplete'),'off');assert.deepEqual(await page.locator('.entity-wizard input[type="search"]').evaluateAll(inputs=>inputs.map(input=>input.id)),kind==='property'?['location-input','f-street']:['location-input'],'Only location and seller street queries use search semantics');
@@ -97,7 +97,7 @@ async function createWizard(page,interact,kind,viewport){
  await interact(page.locator('#editor-next'));await verifyProgress(page,kind,1);
  await verifyTypeSelection(page,interact,kind,viewport);await verifyProgress(page,kind,2);
  await alignedBounds(page,kind,viewport);
- if(kind==='property'){await page.locator('.modal').evaluate(element=>element.scrollTo({top:0,behavior:'instant'}));await mkdir(screenshots,{recursive:true});await page.screenshot({path:resolve(screenshots,`form-refinements-pricing-${viewport.name}.png`)});}
+ if(kind==='property'){await page.locator('#onboarding-page').evaluate(()=>document.scrollingElement.scrollTo({top:0,behavior:'instant'}));await mkdir(screenshots,{recursive:true});await page.screenshot({path:resolve(screenshots,`form-refinements-pricing-${viewport.name}.png`)});}
  for(const field of kind==='property'?['price','area','wholeRooms','halfRooms']:['minPrice','maxPrice','minArea','maxArea','minRooms','maxRooms'])assert.equal(await page.locator(`#f-${field}`).inputValue(),'','Blank forms must wait for the user values');
  assert.equal(await page.locator('#editor-step-button-0').getAttribute('data-state'),'completed');
  if(kind==='property'){
@@ -118,7 +118,7 @@ async function createWizard(page,interact,kind,viewport){
   await page.locator('input[name="conditions"][value="Jó"]').check();await page.locator('input[name="conditions"][value="Új/felújított"]').check();await page.locator('input[name="buildings"][value="Tégla"]').check();
  }
  await optionalChoices(page,interact,kind);await assertEditorNavigation(page,{scroll:true,lastField:true});
- if(kind==='property'){await page.locator('.modal').evaluate(element=>element.scrollTo({top:0,behavior:'instant'}));await mkdir(screenshots,{recursive:true});await page.screenshot({path:resolve(screenshots,`form-refinements-attributes-${viewport.name}.png`)});}
+ if(kind==='property'){await page.locator('#onboarding-page').evaluate(()=>document.scrollingElement.scrollTo({top:0,behavior:'instant'}));await mkdir(screenshots,{recursive:true});await page.screenshot({path:resolve(screenshots,`form-refinements-attributes-${viewport.name}.png`)});}
  await interact(page.locator('#editor-next'));await verifyProgress(page,kind,4);
  if(kind==='property'){
   await setAttributeChoice(page,'heatingType','Hőszivattyú',interact);await setAttributeChoice(page,'insulated','false',interact);await setAttributeChoice(page,'airConditioning','true',interact);
@@ -127,7 +127,7 @@ async function createWizard(page,interact,kind,viewport){
  }else{
   await setHeatingRequirement(page,'Hőszivattyú',true,interact);await setAttributeChoice(page,'ceilingHeight','3 m feletti',interact);await (await editorField(page,'input[name="floors"][value="0"]',interact)).check();await page.locator('#f-elevator').check();await editorStep(page,4,interact);
  }
- await page.locator('.modal').evaluate(element=>element.scrollTo({top:0,behavior:'instant'}));await mkdir(screenshots,{recursive:true});await page.screenshot({path:resolve(screenshots,`form-refinements-comfort-${kind}-${viewport.name}.png`)});
+ await page.locator('#onboarding-page').evaluate(()=>document.scrollingElement.scrollTo({top:0,behavior:'instant'}));await mkdir(screenshots,{recursive:true});await page.screenshot({path:resolve(screenshots,`form-refinements-comfort-${kind}-${viewport.name}.png`)});
  await interact(page.locator('#editor-next'));await verifyProgress(page,kind,5);
  const generatedTitle=await page.locator('#f-title').inputValue();assert.match(generatedTitle,/Debrecen/);assert.match(generatedTitle,kind==='property'?/Ház/:/Lakás/);assert.ok(generatedTitle.length<=70);assert.equal(await page.locator('#f-title').evaluate(element=>element.required),false);await page.locator('#f-title').fill(title);
  const description=`Megőrzött leírás – ${viewport.name} – ${kind}`;
@@ -152,14 +152,14 @@ async function createWizard(page,interact,kind,viewport){
  await assertDescriptionPrivacy(page,interact);
  const draft=await state(page);assert.equal(draft[kind==='property'?'properties':'searches'].length,before[kind==='property'?'properties':'searches'].length,'No topic change or backward edit may save the draft early');
  await editorSave(page,interact,{top:kind==='property'});
- if(kind==='search'){await page.getByRole('heading',{name:'Elkészült a keresésed.',exact:true}).waitFor();await interact(page.locator('.search-created-actions [data-action="close"]'));}
+ await page.locator(`[data-action="discover-${kind}"]`).waitFor();await interact(page.locator('.modal [data-action="close"]').last());
  await page.locator('#entity-form').waitFor({state:'detached'});
  const after=await state(page),saved=after[kind==='property'?'properties':'searches'].find(item=>item.title===title+' módosítva');assert.ok(saved);assert.equal(after[kind==='property'?'properties':'searches'].length,before[kind==='property'?'properties':'searches'].length+1,'Only the final save creates one entity');assert.deepEqual(after.active,before.active);
  assert.equal(saved.description,description);
  if(kind==='property'){assert.equal(saved.area,87.5);assert.equal(saved.lotArea,520.5);assert.equal(saved.rooms,3.5);assert.equal(saved.insulated,false);assert.equal(saved.airConditioning,true);assert.equal(saved.heatingType,'Hőszivattyú');assert.deepEqual(saved.parkingTypes,['Udvari beálló','Garázs']);}
  else{assert.equal(saved.minArea,87.5);assert.equal(saved.maxPrice,105.5);for(const field of ['minPrice','maxArea','maxRooms'])assert.equal(saved[field],null);assert.deepEqual(saved.locationIds,['city:Debrecen','city:Hajdúszoboszló']);assert.equal(saved.moveIn,'3 hónapon belül');}
  await interact(page.locator(`[data-action="edit"][data-kind="${kind}"][data-id="${saved.id}"]`));await page.locator('#entity-form').waitFor();await verifyProgress(page,kind,0);
- assert.equal(await page.locator('#entity-form').getAttribute('data-editing'),'true');assert.equal(await page.locator('#f-title').inputValue(),saved.title);
+ assert.equal(new URL(page.url()).hash,`#editor/${kind}/${saved.id}`);assert.equal(await page.locator('.modal,#sidebar').count(),0);assert.equal(await page.locator('#entity-form').getAttribute('data-editing'),'true');assert.equal(await page.locator('#f-title').inputValue(),saved.title);
  for(let step=0;step<6;step++){
   await editorStep(page,step,interact);await verifyProgress(page,kind,step);
   assert.equal(await page.locator('#editor-save-top').isVisible(),true);assert.equal(await page.locator('#editor-next-top').isVisible(),false);
@@ -198,8 +198,8 @@ async function alignedBounds(page,kind,viewport){
 const coreState=value=>({active:value.active,credits:value.credits,properties:value.properties,searches:value.searches,decisions:value.decisions});
 async function summaryValue(page,key){const row=page.locator(`.criteria-summary-row[data-summary-field="${key}"]`);assert.equal(await row.count(),1,`Configured ${key} must appear once in the summary`);return row.locator('dd').innerText();}
 async function summaryIncludes(page,key,...values){const text=await summaryValue(page,key);for(const value of values){if(value instanceof RegExp)assert.match(text,value,`${key}: ${text}`);else assert.ok(text.includes(value),`${key} must contain ${value}; received ${text}`);}}
-async function openSummary(page,interact,kind,id,{header=false}={}){
- const trigger=page.locator(header?'#workspace-profile-title':'.filter-button');if(header){assert.equal(await trigger.evaluate(element=>element.tagName),'BUTTON');assert.equal(await trigger.getAttribute('href'),null);assert.equal(await trigger.getAttribute('aria-haspopup'),'dialog');}
+async function openSummary(page,interact,kind,id){
+ const trigger=page.locator('.filter-button');assert.equal(await trigger.getAttribute('data-action'),'active-criteria-summary');
  await interact(trigger);const summary=page.locator('.criteria-summary');await summary.waitFor();
  assert.equal(await summary.getAttribute('data-kind'),kind);assert.equal(await summary.getAttribute('data-id'),id);
  const detailLink=summary.locator('.criteria-summary-title a.own-profile-link');assert.match(await detailLink.getAttribute('href'),kind==='property'?/^\/ingatlan\/property-/:/^\/kereses\/search-/);assert.match(await detailLink.evaluate(element=>getComputedStyle(element).textDecorationLine),/underline/);
@@ -232,7 +232,7 @@ async function verifyCriteriaSummary(page,interact,kind,viewport){
   localStorage.setItem(STORAGE_KEY,JSON.stringify(raw));
  },kind);
  await page.reload({waitUntil:'domcontentloaded'});await page.locator('.filter-button').waitFor();
- const before=await state(page),id=kind==='property'?'own-p1':'own-s1',edit=await openSummary(page,interact,kind,id,{header:true});
+ const before=await state(page),id=kind==='property'?'own-p1':'own-s1',edit=await openSummary(page,interact,kind,id);
  await summaryIncludes(page,'type','Lakás');
  if(kind==='property'){
   await summaryIncludes(page,'locationId','Budapest','V.');await summaryIncludes(page,'neighborhood','Belváros');await summaryIncludes(page,'address','Teszt utca 12.','(elrejtve)');assert.equal(await page.locator('[data-summary-field=addressVisibility]').count(),0,'Visibility is annotated inline with the exact address');
@@ -250,7 +250,7 @@ async function verifyCriteriaSummary(page,interact,kind,viewport){
  assert.equal(await page.locator('#f-title').inputValue(),before[kind==='property'?'properties':'searches'].find(item=>item.id===id).title);
  assert.equal(await page.locator('#location-input').getAttribute('type'),'search');assert.deepEqual(await page.locator('.entity-wizard input[type="search"]').evaluateAll(inputs=>inputs.map(input=>input.id)),kind==='property'?['location-input','f-street']:['location-input']);
  await editorStep(page,2,interact);await alignedBounds(page,kind,viewport);
- if(kind==='property'){await page.locator('.modal').evaluate(element=>element.scrollTo({top:0,behavior:'instant'}));await mkdir(screenshots,{recursive:true});await page.screenshot({path:resolve(screenshots,`form-refinements-pricing-${viewport.name}.png`)});}
+ if(kind==='property'){await page.locator('#onboarding-page').evaluate(()=>document.scrollingElement.scrollTo({top:0,behavior:'instant'}));await mkdir(screenshots,{recursive:true});await page.screenshot({path:resolve(screenshots,`form-refinements-pricing-${viewport.name}.png`)});}
  await editorStep(page,5,interact);await page.locator('#f-description').fill(`Összesítőből szerkesztve ${kind} ${viewport.name}`);await editorSave(page,interact);await page.locator('#entity-form').waitFor({state:'detached'});
  const after=await state(page),saved=after[kind==='property'?'properties':'searches'].find(item=>item.id===id);assert.equal(saved.description,`Összesítőből szerkesztve ${kind} ${viewport.name}`);assert.deepEqual(after.active,before.active);assert.equal(after.credits,before.credits);
  if(kind==='property')assert.equal(Object.hasOwn(saved,'secondaryHeatingType'),false,'Retired supplementary heating is absent from saved profiles');

@@ -123,7 +123,7 @@ async function readResponsiveness(browser,viewport){
   assert.equal(await page.locator('#f-street').inputValue(),'Megőrzendő utca');assert.equal(await page.locator('#f-houseNumber').inputValue(),'12/A');
   await choosePropertyType(page,'Lakás',locator=>interact(viewport,locator));await page.waitForFunction(()=>document.getElementById('entity-form')?.getAttribute('data-editor-current-step')==='2',null,{timeout:1500});
   assert.equal(server.posts.filter(item=>['/properties','/searches'].includes(item.path)).length,0,'Readonly resume cannot submit an unfinished wizard');assert.equal(server.posts.filter(item=>item.path==='/me').length,1,'Foregrounding cannot resubmit the explicitly saved profile');
-  await interact(viewport,page.locator('.modal-close'));
+  await interact(viewport,page.locator('#onboarding-page [data-action="editor-cancel"]').first());await page.locator('#entity-form').waitFor({state:'detached'});await page.locator('#sidebar').waitFor();
   server.feedbackPrompt={id:'40000000-0000-4000-8000-000000000001',propertyId:id.candidate,sellerFirstName:'Péter',expiresAt:new Date(Date.now()+15*60000).toISOString()};
   await navigate(page,viewport,'discover');await page.locator('.feedback-survey').waitFor();
   await page.evaluate(()=>{globalThis.feedbackNode=document.querySelector('.feedback-survey');});await freezeResume(page,{advanceClock:true});
