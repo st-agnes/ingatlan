@@ -6,7 +6,7 @@ import {join, resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
-import {hostingConfig, prepareSite, validateDevConfig} from '../scripts/gcp/prepare-site.mjs';
+import {DEV_PROPERTY_IMAGES, hostingConfig, prepareSite, validateDevConfig} from '../scripts/gcp/prepare-site.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const config = Object.freeze({
@@ -25,6 +25,7 @@ required.push('location-map.js', 'location-map.css', 'data/map/index.json', 'dat
 required.push('campaign-pages.js','campaign-pages.css');
 required.push('listing-entry.js');
 required.push('activity-presentation.js');
+required.push('property-photo-editor.js', 'property-photo-editor.css', 'property-photo-drafts.js', 'property-photo-gallery.js', 'property-photo-gallery.css', 'property-photo-policy.js');
 const realIndex = await readFile(join(root,'dist/index.html'),'utf8');
 const vendorAssets = new Map(await Promise.all(required.filter(name => name.startsWith('vendor/maplibre/')).map(async name => [name, await readFile(join(root, 'dist', name))])));
 const mapLayer = JSON.stringify({type:'FeatureCollection', features:[]});
@@ -94,9 +95,26 @@ test('test deployment selectors cannot redirect a release to production or a dif
 });
 
 test('a public deployment manifest rejects accidental credential fields', () => {
-  for (const name of ['password','connectionString','jwtKey','token','GOOGLE_APPLICATION_CREDENTIALS']) {
+  for (const name of ['password','connectionString','jwtKey','token','GOOGLE_APPLICATION_CREDENTIALS','PropertyImages__AccessKeyId','PropertyImages__SecretAccessKey','propertyImagesAccessKeyId','propertyImagesSecretAccessKey']) {
     assert.throws(() => validateDevConfig({...config, [name]: 'must-not-be-published'}), /unexpected field/);
   }
+});
+
+test('R2 config accepts only the complete fixed EU DEV selectors, with credentials kept outside the manifest', () => {
+  assert.deepEqual(validateDevConfig({...config, ...DEV_PROPERTY_IMAGES}), {...config, ...DEV_PROPERTY_IMAGES});
+  for (const field of Object.keys(DEV_PROPERTY_IMAGES)) {
+    for (const invalid of ['', null, false, 1, {}, 'private-marker-do-not-log', `${DEV_PROPERTY_IMAGES[field]}/`, String(DEV_PROPERTY_IMAGES[field]).replace('dev', 'prod')]) {
+      if (invalid === DEV_PROPERTY_IMAGES[field]) continue;
+      assert.throws(() => validateDevConfig({...config, ...DEV_PROPERTY_IMAGES, [field]: invalid}), /DEV R2/);
+    }
+    const partial = {...config, ...DEV_PROPERTY_IMAGES}; delete partial[field];
+    assert.throws(() => validateDevConfig(partial), /DEV R2/);
+  }
+  const projectId = 'another-project-123';
+  assert.throws(() => validateDevConfig({...config, ...DEV_PROPERTY_IMAGES, projectId,
+    connectionName: `${projectId}:europe-west1:otthonra-mysql-dev`,
+    runtimeServiceAccount: `otthonra-runtime-dev@${projectId}.iam.gserviceaccount.com`,
+    deployServiceAccount: `otthonra-deploy-dev@${projectId}.iam.gserviceaccount.com`}), /DEV R2/);
 });
 
 test('one pinned rewrite covers API and dynamic SEO paths without concurrent updates of the same Run service', () => {

@@ -272,6 +272,19 @@ def main():
                 if previous.get("projectId") != project or str(previous.get("projectNumber")) != number:
                     raise ValueError("The optional geocoding secret belongs to another development project.")
                 value["googleGeocodingSecret"] = previous["googleGeocodingSecret"]
+            image_selectors = {
+                "propertyImagesEndpoint": "https://f3475e98a89e095081f4ab3cad060b9d.eu.r2.cloudflarestorage.com",
+                "propertyImagesBucket": "lakaspiac-images-dev",
+                "propertyImagesPublicBaseUrl": "https://pub-064ae91f60244b25a3e4eced4a8e94ab.r2.dev",
+                "propertyImagesAccessKeySecret": "otthonra-r2-access-key-dev",
+                "propertyImagesSecretKeySecret": "otthonra-r2-secret-key-dev",
+            }
+            if any(field in previous for field in image_selectors):
+                if project != "ingatlan-513620" or previous.get("projectId") != project or str(previous.get("projectNumber")) != number:
+                    raise ValueError("The optional R2 configuration belongs to another development project.")
+                if any(previous.get(field) != expected for field, expected in image_selectors.items()):
+                    raise ValueError("Property images require all fixed DEV R2 selectors; credentials must stay in Secret Manager.")
+                value.update(image_selectors)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps(value, indent=2) + "\n")
         target.chmod(0o600)
