@@ -3,10 +3,6 @@ import {DEFAULT_PHOTO_CAPACITY,MAX_PAID_PROPERTY_PHOTOS,MAX_PROPERTY_PHOTOS as P
 import {formatCreditPrice} from './credit-pricing.js';
 
 export const MAX_PROPERTY_PHOTOS=PHOTO_LIMIT;
-export const MAX_PROPERTY_PHOTO_BYTES=MAX_PHOTO_UPLOAD_BYTES;
-export const MAX_PROPERTY_PHOTO_PIXELS=40_000_000;
-const acceptedTypes=new Set(['image/jpeg','image/png','image/webp']);
-const error=(message,code)=>Object.assign(new Error(message),{code});
 const cancelled=()=>error('A fényképszerkesztő munkamenete megváltozott. Nyisd meg újra a hirdetést.','PHOTO_EDITOR_STALE');
 const owner=value=>typeof value==='string'&&value.trim()?value.trim():null;
 const safeUrl=value=>typeof value==='string'&&/^(https?:\/\/|\/(?!\/))/i.test(value)?value:null;
@@ -25,31 +21,155 @@ export function propertyPhotoCapacityPlan(count,currentCapacity=10,requestedCapa
  return {count,currentCapacity:current,photoCapacity:desired,cost:photoCapacityCost(current,desired)};
 }
 
+export const MAX_PROPERTY_PHOTO_BYTES=MAX_PHOTO_UPLOAD_BYTES;
+// Only the older Image fallback needs this decoding bound; originals are resized without a pixel limit.
+export const MAX_PROPERTY_PHOTO_PIXELS=40_000_000;
+export const MAX_PROPERTY_PHOTO_EDGE=1920;
+const propertyPhotoQuality=.85;
+const acceptedTypes=new Set(['image/jpeg','image/png','image/webp']);
+const error=(message,code)=>Object.assign(new Error(message),{code});
+const photoDecodeError=()=>error('A fájl nem olvasható fényképként. Válassz másik JPEG, PNG vagy WebP képet.','PHOTO_DECODE_FAILED');
+const photoResizeError=()=>error('A böngésző nem tudta átméretezni ezt a fényképet. Próbáld újabb böngészővel vagy válassz másik képet.','PHOTO_RESIZE_UNAVAILABLE');
+const photoDimensions=(width,height)=>Number.isInteger(width)&&Number.isInteger(height)&&width>0&&height>0;
+const photoText=(bytes,offset,length)=>String.fromCharCode(...bytes.subarray(offset,offset+length));
+
 export function validatePropertyPhotoFile(file){
- if(!file||typeof file.size!=='number'||typeof file.arrayBuffer!=='function'||!acceptedTypes.has(file.type))throw error('JPEG, PNG vagy WebP fényképet válassz.','PHOTO_TYPE_INVALID');
+ if(!file||!Number.isSafeInteger(file.size)||typeof file.arrayBuffer!=='function'||!acceptedTypes.has(file.type))throw error('JPEG, PNG vagy WebP fényképet válassz.','PHOTO_TYPE_INVALID');
  if(file.size<=0)throw error('Az üres fájl nem tölthető fel.','PHOTO_EMPTY');
- if(file.size>MAX_PROPERTY_PHOTO_BYTES)throw error('Egy fénykép legfeljebb 15 MiB méretű lehet.','PHOTO_TOO_LARGE');
  return true;
 }
 
-export async function inspectPropertyPhoto(file){
- validatePropertyPhotoFile(file);
- let width,height;
+// The first TIFF directory carries orientation. Large metadata payloads are never read in full.
+function photoExifOrientation(bytes){
+ let start=photoText(bytes,0,6)==='Exif\0\0'?6:0;
+ if(bytes.length<start+8)return null;
+ const order=photoText(bytes,start,2);if(order!=='II'&&order!=='MM')return null;
+ const little=order==='II',view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+ const u16=offset=>view.getUint16(offset,little),u32=offset=>view.getUint32(offset,little);
+ if(u16(start+2)!==42)return null;
+ const directory=start+u32(start+4);if(directory<start+8||directory+2>bytes.length)return null;
+ const count=u16(directory);if(directory+2+count*12>bytes.length)return null;
+ for(let index=0;index<count;index++){
+  const offset=directory+2+index*12;if(u16(offset)!==0x112)continue;
+  if(u16(offset+2)!==3||u32(offset+4)!==1)return null;
+  const orientation=u16(offset+8);return orientation>=1&&orientation<=8?orientation:null;
+ }
+ return 1;
+}
+
+async function propertyPhotoHeader(file){
+ if(typeof file.slice!=='function')throw photoDecodeError();
+ let readBytes=0,reads=0,orientation=1;
+ const read=async(offset,length)=>{
+  if(!Number.isSafeInteger(offset)||!Number.isSafeInteger(length)||offset<0||length<0||offset+length>file.size||length>65536||(readBytes+=length)>512*1024||++reads>16384)throw photoDecodeError();
+  const bytes=new Uint8Array(await file.slice(offset,offset+length).arrayBuffer());if(bytes.length!==length)throw photoDecodeError();return bytes;
+ };
+ const exif=async(offset,length)=>{
+  const value=photoExifOrientation(await read(offset,Math.min(length,65536)));
+  // An incomplete EXIF directory cannot safely determine the scaled decoding axis.
+  if(value===null)throw photoDecodeError();orientation=value;
+ };
+ const first=await read(0,Math.min(file.size,32));let width,height;
+ if(first[0]===0xff&&first[1]===0xd8){
+  let offset=2,complete=false;
+  for(let index=0;index<256;index++){
+   let marker=await read(offset,2);if(marker[0]!==0xff)throw photoDecodeError();offset++;
+   while(marker[1]===0xff){marker=await read(offset++,2);}
+   const type=marker[1];offset++;
+   if(type===0xda||type===0xd9){complete=true;break;}
+   if(type===0x01||type>=0xd0&&type<=0xd7)continue;
+   if(type===0x00||type===0xd8)throw photoDecodeError();
+   const lengthBytes=await read(offset,2),length=lengthBytes[0]*256+lengthBytes[1];if(length<2||offset+length>file.size)throw photoDecodeError();
+   if([0xc0,0xc1,0xc2,0xc3,0xc5,0xc6,0xc7,0xc9,0xca,0xcb,0xcd,0xce,0xcf].includes(type)){
+    if(length<8)throw photoDecodeError();const frame=await read(offset+2,5);height=frame[1]*256+frame[2];width=frame[3]*256+frame[4];
+   }else if(type===0xe1&&length>=8){const signature=await read(offset+2,6);if(photoText(signature,0,6)==='Exif\0\0')await exif(offset+2,length-2);}
+   offset+=length;
+  }
+  if(!complete)throw photoDecodeError();
+ }else if(first.length>=24&&photoText(first,0,8)==='\x89PNG\r\n\x1a\n'){
+  if(photoText(first,12,4)!=='IHDR')throw photoDecodeError();
+  const view=new DataView(first.buffer,first.byteOffset,first.byteLength);if(view.getUint32(8)!==13)throw photoDecodeError();width=view.getUint32(16);height=view.getUint32(20);
+  let offset=8,complete=false;
+  for(let index=0;index<8192;index++){
+   const chunk=await read(offset,8),length=new DataView(chunk.buffer).getUint32(0),type=photoText(chunk,4,4);if(offset+12+length>file.size)throw photoDecodeError();
+   if(type==='eXIf')await exif(offset+8,length);
+   offset+=12+length;if(type==='IEND'){complete=true;break;}
+  }
+  if(!complete)throw photoDecodeError();
+ }else if(first.length>=20&&photoText(first,0,4)==='RIFF'&&photoText(first,8,4)==='WEBP'){
+  const end=new DataView(first.buffer,first.byteOffset,first.byteLength).getUint32(4,true)+8;if(end>file.size)throw photoDecodeError();
+  let offset=12;
+  for(let index=0;offset<end&&index<8192;index++){
+   const chunk=await read(offset,8),length=new DataView(chunk.buffer).getUint32(4,true),type=photoText(chunk,0,4);if(offset+8+length+(length%2)>end)throw photoDecodeError();
+   if(type==='VP8X'){
+    if(length<10)throw photoDecodeError();const frame=await read(offset+8,10);width=1+frame[4]+frame[5]*256+frame[6]*65536;height=1+frame[7]+frame[8]*256+frame[9]*65536;
+   }else if(type==='VP8 '&&!width){
+    if(length<10)throw photoDecodeError();const frame=await read(offset+8,10);if(frame[3]!==0x9d||frame[4]!==1||frame[5]!==0x2a)throw photoDecodeError();width=(frame[6]+frame[7]*256)&0x3fff;height=(frame[8]+frame[9]*256)&0x3fff;
+   }else if(type==='VP8L'&&!width){
+    if(length<5)throw photoDecodeError();const frame=await read(offset+8,5);if(frame[0]!==0x2f)throw photoDecodeError();width=1+frame[1]+((frame[2]&0x3f)<<8);height=1+(frame[2]>>6)+(frame[3]<<2)+((frame[4]&0x0f)<<10);
+   }else if(type==='EXIF')await exif(offset+8,length);
+   offset+=8+length+(length%2);
+  }
+  if(offset!==end)throw photoDecodeError();
+ }else throw photoDecodeError();
+ if(!photoDimensions(width,height))throw photoDecodeError();
+ return orientation>=5&&orientation<=8?{width:height,height:width}:{width,height};
+}
+
+async function propertyPhotoImageFallback(file,header){
+ if(header.width*header.height>MAX_PROPERTY_PHOTO_PIXELS||typeof globalThis.Image!=='function'||typeof globalThis.URL?.createObjectURL!=='function')throw photoResizeError();
+ const image=new Image(),url=URL.createObjectURL(file);
  try{
-  if(typeof globalThis.createImageBitmap==='function'){
-   const bitmap=await globalThis.createImageBitmap(file);try{width=bitmap.width;height=bitmap.height;}finally{bitmap.close();}
-  }else if(typeof globalThis.Image==='function'){
-   const url=URL.createObjectURL(file);try{const image=new Image();image.src=url;await image.decode();width=image.naturalWidth;height=image.naturalHeight;}finally{URL.revokeObjectURL(url);}
-  }else throw error('A böngésző nem tudta ellenőrizni a fényképet.','PHOTO_DECODE_UNAVAILABLE');
- }catch(reason){if(reason?.code)throw reason;throw error('A fájl nem olvasható fényképként. Válassz másik JPEG, PNG vagy WebP képet.','PHOTO_DECODE_FAILED');}
- if(!Number.isInteger(width)||!Number.isInteger(height)||width<1||height<1||width*height>MAX_PROPERTY_PHOTO_PIXELS)throw error('A fénykép felbontása legfeljebb 40 megapixel lehet.','PHOTO_PIXELS_EXCEEDED');
- return {width,height};
+  if(typeof image.decode==='function'){image.src=url;await image.decode();}else await new Promise((resolve,reject)=>{image.onload=resolve;image.onerror=reject;image.src=url;});
+  return {image,width:image.naturalWidth,height:image.naturalHeight,release(){image.onload=null;image.onerror=null;image.src='';URL.revokeObjectURL(url);}};
+ }catch(reason){image.onload=null;image.onerror=null;image.src='';URL.revokeObjectURL(url);throw reason;}
+}
+
+async function propertyPhotoDecode(file,header){
+ if(typeof globalThis.createImageBitmap==='function'){
+  const options={imageOrientation:'from-image'};
+  if(Math.max(header.width,header.height)>MAX_PROPERTY_PHOTO_EDGE){options[header.width>=header.height?'resizeWidth':'resizeHeight']=MAX_PROPERTY_PHOTO_EDGE;options.resizeQuality='high';}
+  try{
+   const bitmap=await globalThis.createImageBitmap(file,options);
+   if(bitmap.width*bitmap.height>MAX_PROPERTY_PHOTO_PIXELS){bitmap.close();throw photoResizeError();}
+   return {image:bitmap,width:bitmap.width,height:bitmap.height,release(){bitmap.close();}};
+  }catch(reason){if(reason?.code)throw reason;if(header.width*header.height>MAX_PROPERTY_PHOTO_PIXELS)throw photoResizeError();}
+ }
+ return propertyPhotoImageFallback(file,header);
+}
+
+async function propertyPhotoEncode(decoded){
+ const scale=Math.min(1,MAX_PROPERTY_PHOTO_EDGE/Math.max(decoded.width,decoded.height)),width=Math.max(1,Math.round(decoded.width*scale)),height=Math.max(1,Math.round(decoded.height*scale));
+ let canvas;
+ try{
+  if(typeof globalThis.document?.createElement==='function')canvas=document.createElement('canvas');else if(typeof globalThis.OffscreenCanvas==='function')canvas=new OffscreenCanvas(width,height);else throw photoResizeError();
+  canvas.width=width;canvas.height=height;const context=canvas.getContext('2d');if(!context)throw photoResizeError();
+  context.imageSmoothingEnabled=true;context.imageSmoothingQuality='high';context.drawImage(decoded.image,0,0,width,height);
+  const encode=type=>typeof canvas.convertToBlob==='function'?canvas.convertToBlob({type,quality:propertyPhotoQuality}):new Promise((resolve,reject)=>{if(typeof canvas.toBlob!=='function'){reject(photoResizeError());return;}canvas.toBlob(resolve,type,propertyPhotoQuality);});
+  let file;try{file=await encode('image/webp');}catch{}
+  if(!file||file.type!=='image/webp'){
+   context.globalCompositeOperation='destination-over';context.fillStyle='#fff';context.fillRect(0,0,width,height);file=await encode('image/jpeg');
+  }
+  if(!file?.size||!['image/webp','image/jpeg'].includes(file.type)||file.size>MAX_PROPERTY_PHOTO_BYTES)throw photoResizeError();
+  return {width,height,file};
+ }finally{if(canvas){canvas.width=0;canvas.height=0;}}
+}
+
+export async function inspectPropertyPhoto(file){
+ validatePropertyPhotoFile(file);let decoded;
+ try{
+  const header=await propertyPhotoHeader(file);decoded=await propertyPhotoDecode(file,header);
+  if(!photoDimensions(decoded.width,decoded.height))throw photoDecodeError();
+  if(Math.max(header.width,header.height,decoded.width,decoded.height)<=MAX_PROPERTY_PHOTO_EDGE&&file.size<=MAX_PROPERTY_PHOTO_BYTES)return {width:decoded.width,height:decoded.height};
+  return await propertyPhotoEncode(decoded);
+ }catch(reason){if(reason?.code)throw reason;throw photoDecodeError();}
+ finally{decoded?.release();}
 }
 
 /** Originals and their immutable upload receipts stay local until the property acknowledges its save. */
 export function createPropertyPhotoSession({scopeId,images=[],photoCapacity=10,basePhotoCapacity=photoCapacity,photoSlots:initialSlots=null,ownerKey=null,upload,onRenew,onProgress=()=>{},onChange=()=>{},onError=()=>{},isCurrent=()=>true,signal,now=Date.now,store={load:loadPropertyPhotoDraft,save:savePropertyPhotoDraft,clear:clearPropertyPhotoDraft},inspect=inspectPropertyPhoto,objectUrls=globalThis.URL}={}){
  if(typeof scopeId!=='string'||!scopeId.trim())throw error('A fényképekhez hiányzik a piszkozat azonosítója.','PHOTO_SCOPE_REQUIRED');
- let currentOwner=owner(ownerKey),disposed=false,invalidated=false,preparing=false,renewing=false,selectionCount=0,selectionProgress=null,revision=0,preparedRevision=null,photos=[],consented=null,consentedCredits=null,chain=Promise.resolve(),pendingController=null,lastMutationError=null,paidCapacity=capacity(basePhotoCapacity),slots=normalizeSlots(initialSlots),progress=null;
+ let currentOwner=owner(ownerKey),disposed=false,invalidated=false,preparing=false,renewing=false,selectionCount=0,selectionProgress=null,selectionNotice=null,revision=0,preparedRevision=null,photos=[],consented=null,consentedCredits=null,chain=Promise.resolve(),pendingController=null,lastMutationError=null,paidCapacity=capacity(basePhotoCapacity),slots=normalizeSlots(initialSlots),progress=null;
  const authoritativeSlots=Array.isArray(initialSlots),viewUrls=new Map();let viewChanged=()=>{};
  const current=()=>!disposed&&!invalidated&&!signal?.aborted&&isCurrent();
  const assertCurrent=()=>{if(!current())throw cancelled();};
@@ -89,28 +209,31 @@ export function createPropertyPhotoSession({scopeId,images=[],photoCapacity=10,b
  })();
  ready.catch(report);
  const persist=async(next,approval=consented,approvedCredits=consentedCredits)=>{
-  assertCurrent();const nextPlan=plan(next),consentedCapacity=approval===nextPlan.photoCapacity&&approvedCredits===nextPlan.cost?approval:null,creditApproval=consentedCapacity===null?null:approvedCredits;
+  assertCurrent();const nextPlan=plan(next),authorized=Number.isInteger(approval)&&approval>=10&&Number.isSafeInteger(approvedCredits)&&approvedCredits>=nextPlan.cost,consentedCapacity=authorized?nextPlan.photoCapacity:null,creditApproval=authorized?nextPlan.cost:null;
   const saved=await store.save(scopeId,{ownerKey:currentOwner,photos:next,photoSlots:slots,photoCapacity:nextPlan.photoCapacity,basePhotoCapacity:nextPlan.currentCapacity,consentedCapacity,consentedCredits:creditApproval,revision});assertCurrent();
   revision=saved.revision;photos=saved.photos;consented=consentedCapacity;consentedCredits=creditApproval;publish();
  };
- const change=(fn,{barrier=true}={})=>{const action=chain.then(async()=>{await ready;assertCurrent();if(preparing||renewing)throw error('Várd meg a fényképek módosítását.','PHOTO_UPLOAD_BUSY');const result=await fn();if(barrier)lastMutationError=null;return result;});chain=action.catch(()=>{});return action.catch(reason=>{if(barrier)lastMutationError=reason;throw report(reason);});};
+ const change=(fn,{barrier=true,photoSelection=false}={})=>{const action=chain.then(async()=>{await ready;assertCurrent();if(preparing||renewing)throw error('Várd meg a fényképek módosítását.','PHOTO_UPLOAD_BUSY');const result=await fn();if(barrier)lastMutationError=null;return result;});chain=action.catch(()=>{});return action.catch(reason=>{if(photoSelection)reason.photoSelection=true;if(barrier)lastMutationError=reason;throw report(reason);});};
  const add=(files,{paid=false}={})=>{
   // FileList is live: snapshot it before a progress render replaces the picker.
   const selected=[...files];if(!selected.length)return Promise.resolve();
-  selectionCount++;if(selectionCount===1)selectionTo({phase:'queued',completed:0,total:selected.length,current:0,name:'',percent:0});
+  selectionCount++;if(selectionCount===1){selectionNotice=null;selectionTo({phase:'queued',completed:0,total:selected.length,current:0,name:'',percent:0});}
   const operation=change(async()=>{
-   const before=plan(),total=selected.length;
-   if(!paid&&total>before.availableSlots)throw error(`Most legfeljebb ${before.availableSlots} képet tölthetsz fel a meglévő szabad helyekre.`,'PHOTO_FREE_LIMIT');
+   const before=plan(),accepted=paid?selected:selected.slice(0,before.availableSlots),total=accepted.length,approvedBudget=before.cost+(paid?total:0);
+   if(total<selected.length){selectionNotice={message:total?`A kiválasztott ${selected.length} képből az első ${total} képet adjuk hozzá. A további ${selected.length-total} kép kimaradt.`:'Már nincs szabad képhely. További képet a fizetett feltöltéssel adhatsz hozzá.',accepted:total,skipped:selected.length-total};if(current())viewChanged();}
+   if(!total)return;
    if(photos.length+total>MAX_PROPERTY_PHOTOS)throw error(`Legfeljebb ${MAX_PROPERTY_PHOTOS} fényképet választhatsz.`,'PHOTO_LIMIT');
    const additions=[];
-   for(const [index,file] of selected.entries()){
+   for(const [index,file] of accepted.entries()){
     selectionTo({phase:'processing',completed:index,total,current:index+1,name:file.name||'Fénykép',percent:Math.round(index/total*100)});
-    validatePropertyPhotoFile(file);const dimensions=await inspect(file);assertCurrent();additions.push({id:uuid(),file,name:file.name||'Fénykép',type:file.type,size:file.size,...dimensions});
+    validatePropertyPhotoFile(file);const {file:optimizedFile,...dimensions}=await inspect(file);assertCurrent();const storedFile=optimizedFile||file;if(storedFile.size>MAX_PROPERTY_PHOTO_BYTES)throw error('A böngésző nem tudta megfelelő méretűre alakítani a fényképet. Válassz másik képet.','PHOTO_RESIZE_UNAVAILABLE');additions.push({id:uuid(),file:storedFile,name:file.name||'Fénykép',type:storedFile.type,size:storedFile.size,...dimensions});
     selectionTo({phase:'processing',completed:index+1,total,current:index+1,name:file.name||'Fénykép',percent:Math.round((index+1)/total*100)});
    }
    selectionTo({phase:'saving',completed:total,total,current:total,name:'',percent:100});
-   await persist([...photos,...additions]);
-  }).catch(reason=>{selectionTo({...selectionProgress,phase:'error'});throw reason;}).finally(()=>{
+   const next=[...photos,...additions],nextPlan=plan(next);
+   if(nextPlan.cost>approvedBudget)throw error('A képhelyek díja időközben megváltozott. Válaszd ki újra a fizetett képeket.','PHOTO_CAPACITY_CONSENT_REQUIRED');
+   if(paid)await persist(next,nextPlan.photoCapacity,nextPlan.cost);else await persist(next);
+  },{photoSelection:true}).catch(reason=>{selectionTo({...selectionProgress,phase:'error'});throw reason;}).finally(()=>{
    selectionCount--;if(!selectionCount&&selectionProgress?.phase!=='error')selectionProgress=null;if(current())viewChanged();
   });
   chain=operation.catch(()=>{});return operation;
@@ -120,14 +243,14 @@ export function createPropertyPhotoSession({scopeId,images=[],photoCapacity=10,b
   ready,getImages:()=>snapshot().images,getStoredImages:()=>photos.map(photo=>photo.url).filter(Boolean),serialize:()=>({images:photos.map(photo=>photo.url).filter(Boolean),photoCapacity:plan().photoCapacity,photoPurchaseCredits:plan().cost}),getPhotoCapacity:()=>plan().photoCapacity,getRevision:()=>revision,
   getPlan:()=>({...plan(),consented:plan().cost===0||consented===plan().photoCapacity&&consentedCredits===plan().cost,confirmed:plan().cost===0||consented===plan().photoCapacity&&consentedCredits===plan().cost}),
   getPhotos:()=>{let free=0;return photos.map((photo,index)=>{const isPaid=!!photo.slotId||free++>=10;return {id:photo.id,name:photo.name||'Fénykép',src:urlFor(photo),index,local:!!photo.file,uploaded:!!photo.file&&!!photo.url&&photo.uploadedOwnerKey===currentOwner,slotId:photo.slotId??null,expiresAt:photo.expiresAt??null,expired:!!photo.slotId&&expired(photo,now()),isPaid};});},
-  getProgress:()=>progress,getSelectionProgress:()=>selectionProgress?{...selectionProgress}:null,isSelecting:()=>selectionCount>0,isPreparing:()=>preparing||renewing||selectionCount>0,addFiles:files=>add(files),addPaidFiles:files=>add(files,{paid:true}),moveTo,
+  getProgress:()=>progress,getSelectionProgress:()=>selectionProgress?{...selectionProgress}:null,getSelectionNotice:()=>selectionNotice?{...selectionNotice}:null,isSelecting:()=>selectionCount>0,isPreparing:()=>preparing||renewing||selectionCount>0,addFiles:files=>add(files),addPaidFiles:files=>add(files,{paid:true}),moveTo,
   remove:id=>change(async()=>{if(photos.some(photo=>photo.id===id))await persist(photos.filter(photo=>photo.id!==id));}),
   move:(id,direction)=>{const from=photos.findIndex(photo=>photo.id===id);return [-1,1].includes(direction)?moveTo(id,from+direction):Promise.resolve();},
   // Retained for old saved drafts; there is no separate place-purchase control.
   setPhotoCapacity:()=>change(()=>persist(photos)),
   confirmCapacity:value=>change(()=>persist(photos,value===true?plan().photoCapacity:null,value===true?plan().cost:null)),
   async flush(){await chain;await ready;assertCurrent();if(lastMutationError)throw lastMutationError;},
-  async validateForSave(){await api.flush();const desired=plan();if(desired.cost>0&&(consented!==desired.photoCapacity||consentedCredits!==desired.cost))throw report(error(`A ${desired.cost} fizetett képhez szükséges ${desired.cost} kredit (${formatCreditPrice(desired.cost)}) felhasználását külön hagyd jóvá.`,'PHOTO_CAPACITY_CONSENT_REQUIRED'));return api.getPlan();},
+  async validateForSave(){await api.flush();const desired=plan();if(desired.cost>0&&(consented!==desired.photoCapacity||consentedCredits!==desired.cost))throw report(error(`A fizetett képekhez ${desired.cost} kredit (${formatCreditPrice(desired.cost)}) szükséges. Válaszd ki újra a fizetett képeket.`,'PHOTO_CAPACITY_CONSENT_REQUIRED'));return api.getPlan();},
   async setOwnerKey(value){const next=owner(value);if(currentOwner&&next!==currentOwner){invalidated=true;pendingController?.abort();throw cancelled();}return change(async()=>{if(next===currentOwner)return;currentOwner=next;await persist(photos);return snapshot();});},
   renew:id=>change(async()=>{
    const photo=photos.find(item=>item.id===id),slot=slots?.find(item=>item.id===photo?.slotId);
@@ -140,7 +263,7 @@ export function createPropertyPhotoSession({scopeId,images=[],photoCapacity=10,b
    }finally{renewing=false;pendingController=null;if(current())viewChanged();}
   },{barrier:false}),
   prepareForSave(){const operation=chain.then(async()=>{
-   await ready;assertCurrent();if(lastMutationError)throw lastMutationError;const desired=plan();if(desired.cost>0&&(consented!==desired.photoCapacity||consentedCredits!==desired.cost))throw report(error(`Hagyd jóvá a ${desired.cost} kredit (${formatCreditPrice(desired.cost)}) felhasználását a fizetett képekhez.`,'PHOTO_CAPACITY_CONSENT_REQUIRED'));
+   await ready;assertCurrent();if(lastMutationError)throw lastMutationError;const desired=plan();if(desired.cost>0&&(consented!==desired.photoCapacity||consentedCredits!==desired.cost))throw report(error(`A fizetett képekhez ${desired.cost} kredit (${formatCreditPrice(desired.cost)}) szükséges. Válaszd ki újra a fizetett képeket.`,'PHOTO_CAPACITY_CONSENT_REQUIRED'));
    if(photos.some(photo=>photo.file)&&(!currentOwner||typeof upload!=='function'))throw report(error('A fényképek feltöltéséhez jelentkezz be. A kiválasztott képeket megőriztük.','PHOTO_AUTH_REQUIRED'));
    preparing=true;pendingController=new AbortController();const abort=()=>pendingController?.abort();signal?.addEventListener('abort',abort,{once:true});const capturedOwner=currentOwner,total=photos.filter(photo=>photo.file).length;let completed=photos.filter(photo=>photo.file&&photo.url&&photo.uploadedOwnerKey===capturedOwner).length;
    progressTo({completed,total,current:Math.min(completed+1,total),percent:total?Math.round(completed/total*100):100,phase:'uploading'});
@@ -166,17 +289,17 @@ const grip='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-wi
 /** One shared picker is used during creation and later editing. */
 export async function attachPropertyPhotoEditor(container,options={}){
  if(!container?.ownerDocument)throw error('A fényképszerkesztő helye nem található.','PHOTO_CONTAINER_REQUIRED');
- const session=createPropertyPhotoSession(options),document=container.ownerDocument,view=document.defaultView||globalThis;let alive=true,message='',drag=null,renderedSignature='',selectionPicker='free';
+ const session=createPropertyPhotoSession({...options,onError:(text,reason)=>{if(!reason?.photoSelection)options.onError?.(text,reason);}}),document=container.ownerDocument,view=document.defaultView||globalThis;let alive=true,message='',messageIsSelection=false,drag=null,renderedSignature='',selectionPicker='free';
  const render=reason=>{
-  if(!alive||options.signal?.aborted||options.isCurrent&&options.isCurrent()===false){clearDrag({focus:false});return;}if(reason)message=reason.message||String(reason);
-  const focused=document.activeElement,focusId=container.contains(focused)?focused?.dataset?.photoId:null,focusRemove=focused?.hasAttribute?.('data-photo-remove'),focusConsent=focused?.hasAttribute?.('data-photo-consent');
-  const photos=session.getPhotos(),plan=session.getPlan(),busy=session.isPreparing(),progress=session.getProgress(),selection=session.getSelectionProgress(),free=plan.availableSlots;
+  if(!alive||options.signal?.aborted||options.isCurrent&&options.isCurrent()===false){clearDrag({focus:false});return;}if(reason){message=reason.message||String(reason);messageIsSelection=reason.photoSelection===true;}
+  const focused=document.activeElement,focusId=container.contains(focused)?focused?.dataset?.photoId:null,focusRemove=focused?.hasAttribute?.('data-photo-remove');
+  const photos=session.getPhotos(),plan=session.getPlan(),busy=session.isPreparing(),progress=session.getProgress(),selection=session.getSelectionProgress(),notice=session.getSelectionNotice(),free=plan.availableSlots,canPaid=plan.remainingPaid>0&&photos.length<MAX_PROPERTY_PHOTOS;
   const progressContent=progress?`<strong>${progress.phase==='saving'?'A képek feltöltve, mentjük a hirdetést…':progress.phase==='error'?'A feltöltés megszakadt. Az elkészült képeket megőriztük.':`${progress.current} / ${progress.total} kép feltöltése…`}</strong><span>${progress.completed} / ${progress.total} kép · ${progress.percent}%</span><progress max="100" value="${progress.percent}"></progress>`:'';
   const selectionTitle=selection?(selection.phase==='error'?message||'A képek előkészítése nem sikerült.':selection.phase==='saving'?'Mentjük a képeket a böngészőben…':selection.phase==='processing'?`${selection.current} / ${selection.total} kép előkészítése…`:'Fényképek előkészítése…'):'';
   const selectionText=selection?`${selection.completed} / ${selection.total} kép előkészítve · ${selection.percent}%`:'';
   const selectionContent=selection?`<strong>${esc(selectionTitle)}</strong><span>${esc(selectionText)}</span>${selection.name?`<small>${esc(selection.name)}</small>`:''}<progress max="100" value="${selection.percent}"></progress>`:'';
   const selectionMarkup=selection?`<div class="property-photo-selection-progress${selection.phase==='error'?' is-error':''}" data-photo-selection-progress role="progressbar" aria-label="Fényképek előkészítése" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${selection.percent}" aria-valuetext="${esc(selectionTitle+' '+selectionText)}">${selectionContent}</div>`:'';
-  const signature=JSON.stringify({photos:photos.map(photo=>[photo.id,photo.src,photo.uploaded,photo.expired,photo.expiresAt]),plan,busy,message,selection:!!selection,selectionPicker});
+  const signature=JSON.stringify({photos:photos.map(photo=>[photo.id,photo.src,photo.uploaded,photo.expired,photo.expiresAt]),plan,busy,message,messageIsSelection,notice,selection:!!selection,selectionPicker});
   const existingProgress=container.querySelector('[data-photo-progress]'),existingSelection=container.querySelector('[data-photo-selection-progress]');
   if(signature===renderedSignature&&(progress&&existingProgress||selection&&existingSelection)){
    if(progress&&existingProgress){existingProgress.innerHTML=progressContent;existingProgress.setAttribute('aria-valuenow',String(progress.percent));existingProgress.setAttribute('aria-valuetext',`${progress.completed} / ${progress.total} kép feltöltve`);}
@@ -187,15 +310,17 @@ export async function attachPropertyPhotoEditor(container,options={}){
   clearDrag({focus:false});
   renderedSignature=signature;container.classList.add('property-photo-editor');container.setAttribute('aria-busy',String(busy));
   const photoMarkup=photo=>`<li class="property-photo-item${photo.expired?' is-expired':''}" data-photo-id="${esc(photo.id)}" data-photo-index="${photo.index}"><img src="${esc(photo.src)}" alt="${photo.index===0?'Fő kép':`${photo.index+1}. fénykép`}" loading="lazy" draggable="false">${photo.expired?`<button type="button" class="property-photo-renew" data-photo-renew data-photo-id="${esc(photo.id)}"${busy?' disabled':''}>Újravásárlás</button>`:''}<div class="property-photo-caption"><div class="property-photo-number"><strong>${photo.index===0?'Fő kép':`${photo.index+1}. kép`}</strong>${photo.isPaid?`<span class="property-photo-unit-price">1 kredit (${esc(formatCreditPrice(1))})</span>`:''}</div><span>${esc(photo.name)}</span>${photo.expired?'<small class="property-photo-expired-label">Lejárt kép</small>':photo.expiresAt?`<small>Érvényes: ${esc(new Date(photo.expiresAt).toLocaleDateString('hu-HU'))}</small>`:photo.local?`<small>${photo.uploaded?'Feltöltve, mentésre vár':'Mentéskor töltjük fel'}</small>`:''}</div><div class="property-photo-actions"><button type="button" data-photo-drag data-photo-id="${esc(photo.id)}" aria-pressed="false" aria-label="${photo.index+1}. kép áthelyezése húzással; Alt és nyílbillentyűkkel is mozgatható"${busy?' disabled':''}>${grip}<span>Átrendezés</span></button><button type="button" data-photo-remove data-photo-id="${esc(photo.id)}" aria-label="${photo.index+1}. kép törlése" title="Kép törlése"${busy?' disabled':''}>${trash}</button></div></li>`;
-  container.innerHTML=`<div class="property-photo-heading"><strong>Az ingatlan fényképei</strong><span>${photos.length} kép</span></div><p class="property-photo-help">Az első kép lesz a fő kép. Húzd a képeket a kívánt helyre; telefonon az Átrendezés gombot fogd meg. Billentyűzettel az Alt és a nyilak rendeznek, húzás közben az Escape megszakít. JPEG, PNG vagy WebP, képenként legfeljebb 15 MiB és 40 megapixel.</p><h3 class="property-photo-section-title">Ingyenes fényképek hozzáadása</h3>${selectionPicker==='free'?selectionMarkup:''}<input data-photo-files class="property-photo-file-input" type="file" multiple accept="image/jpeg,image/png,image/webp" aria-label="Fényképek kiválasztása a szabad képhelyekre"${busy||!free?' disabled':''}><ol class="property-photo-list"><li class="property-photo-upload-slot"><button type="button" data-photo-select${busy||!free?' disabled':''}><span aria-hidden="true">＋</span><strong>${free} db kép feltöltése</strong></button></li>${photos.map(photoMarkup).join('')}</ol><section class="property-photo-paid"><h3 class="property-photo-section-title">Fizetett képek hozzáadása</h3><p>1 kép ára 1 kredit (${esc(formatCreditPrice(1))})/kép fél évre. Legfeljebb 100 fizetett képet adhatsz hozzá.</p><input data-photo-paid-files class="property-photo-file-input" type="file" multiple accept="image/jpeg,image/png,image/webp" aria-label="Fizetett képek kiválasztása"${busy||photos.length===MAX_PROPERTY_PHOTOS?' disabled':''}><button type="button" data-photo-paid-select${busy||photos.length===MAX_PROPERTY_PHOTOS?' disabled':''}>Fizetett képek kiválasztása</button>${selectionPicker==='paid'?selectionMarkup:''}${plan.cost>0?`<p class="property-photo-cost"><strong>${plan.cost} fizetett kép: ${plan.cost} kredit (${esc(formatCreditPrice(plan.cost))}) fél évre.</strong></p><label class="property-photo-consent"><input data-photo-consent type="checkbox"${plan.consented?' checked':''}${busy?' disabled':''}>Jóváhagyom a ${plan.cost} kredit (${esc(formatCreditPrice(plan.cost))}) felhasználását a hirdetés mentésekor.</label>`:''}</section>${progress?`<div class="property-photo-upload-progress" data-photo-progress role="progressbar" aria-label="Fényképek feltöltése" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress.percent}" aria-valuetext="${progress.completed} / ${progress.total} kép feltöltve">${progressContent}</div>`:''}<p class="property-photo-sort-status" data-photo-sort-status role="status" aria-live="polite" aria-atomic="true"></p><p class="property-photo-status${message?' is-error':''}" role="${message?'alert':'status'}">${esc(message)}</p>`;
-  if(focusId){const button=container.querySelector(`button[data-photo-id="${focusId}"]${focusRemove?'[data-photo-remove]':'[data-photo-drag]'}:not(:disabled)`);button?.focus({preventScroll:true});}else if(focusConsent)container.querySelector('[data-photo-consent]')?.focus({preventScroll:true});
+  const pickerLabel=free?`${free} db ingyenes kép feltöltése`:'Fizetett képek feltöltése';
+  const noticeMarkup=notice&&selection?.phase!=='error'?`<p class="property-photo-selection-warning" data-photo-selection-warning role="alert">${esc(notice.message)}</p>`:'';
+  const bottomMessage=messageIsSelection||selection?.phase==='error'?'':message;
+  container.innerHTML=`<div class="property-photo-heading"><strong>Az ingatlan fényképei</strong><span>${photos.length} kép</span></div><p class="property-photo-help">Az első kép lesz a fő kép. Húzd a képeket a kívánt helyre; telefonon az Átrendezés gombot fogd meg. Billentyűzettel az Alt és a nyilak rendeznek, húzás közben az Escape megszakít. JPEG, PNG vagy WebP képet válassz; a nagy képeket automatikusan webes méretre alakítjuk.</p><h3 class="property-photo-section-title">Fényképek hozzáadása</h3>${noticeMarkup}${selectionMarkup}<input data-photo-files class="property-photo-file-input" type="file" multiple accept="image/jpeg,image/png,image/webp" aria-label="Fényképek kiválasztása a szabad képhelyekre"${busy||!free?' disabled':''}><input data-photo-paid-files class="property-photo-file-input" type="file" multiple accept="image/jpeg,image/png,image/webp" aria-label="Fizetett képek kiválasztása"${busy||free>0||!canPaid?' disabled':''}>${plan.cost>0?`<p class="property-photo-cost"><strong>${plan.cost} fizetett kép: ${plan.cost} kredit (${esc(formatCreditPrice(plan.cost))}) fél évre.</strong></p>`:''}<ol class="property-photo-list"><li class="property-photo-upload-slot${free?'':' is-paid'}"><button type="button" ${free?'data-photo-select':'data-photo-paid-select'}${busy||!free&&!canPaid?' disabled':''}><span aria-hidden="true">＋</span><strong>${esc(pickerLabel)}</strong>${free?'':`<small class="property-photo-picker-price">1 kredit (${esc(formatCreditPrice(1))}) / kép fél évre</small>`}</button></li>${photos.map(photoMarkup).join('')}</ol>${progress?`<div class="property-photo-upload-progress" data-photo-progress role="progressbar" aria-label="Fényképek feltöltése" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress.percent}" aria-valuetext="${progress.completed} / ${progress.total} kép feltöltve">${progressContent}</div>`:''}<p class="property-photo-sort-status" data-photo-sort-status role="status" aria-live="polite" aria-atomic="true"></p><p class="property-photo-status${bottomMessage?' is-error':''}" role="${bottomMessage?'alert':'status'}">${esc(bottomMessage)}</p>`;
+  if(focusId){const button=container.querySelector(`button[data-photo-id="${focusId}"]${focusRemove?'[data-photo-remove]':'[data-photo-drag]'}:not(:disabled)`);button?.focus({preventScroll:true});}
  };
  session.onViewChange(render);
- const attempt=promise=>Promise.resolve(promise).catch(reason=>{if(alive){message=reason.message||'A fényképek módosítása nem sikerült.';render();}});
+ const attempt=promise=>Promise.resolve(promise).catch(reason=>{if(alive)render(reason);});
  const change=event=>{
   const input=event.target;
   if(input.matches('[data-photo-files],[data-photo-paid-files]')){const files=[...input.files];input.value='';if(!files.length)return;message='';selectionPicker=input.matches('[data-photo-paid-files]')?'paid':'free';attempt(selectionPicker==='paid'?session.addPaidFiles(files):session.addFiles(files));}
-  if(input.matches('[data-photo-consent]')){message='';attempt(session.confirmCapacity(input.checked));}
  };
  const click=event=>{const target=event.target.closest('button');if(!target||!container.contains(target))return;if(target.hasAttribute('data-photo-select'))container.querySelector('[data-photo-files]')?.click();if(target.hasAttribute('data-photo-paid-select'))container.querySelector('[data-photo-paid-files]')?.click();if(target.hasAttribute('data-photo-remove')){message='';attempt(session.remove(target.dataset.photoId));}if(target.hasAttribute('data-photo-renew')){message='';attempt(session.renew(target.dataset.photoId));}};
  const announce=text=>{const status=container.querySelector('[data-photo-sort-status]');if(status)status.textContent=text;};
