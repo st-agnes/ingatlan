@@ -972,3 +972,9 @@ body:has(.messages-chat-view) .content{padding-top:8px}.messages-toolbar.message
 .public-listing-match-score.match-score,.listing-profile-option-score.match-score{padding:7px 9px;border-radius:9px}
 /* Expired requests retain their compatibility color while remaining visibly inactive. */
 .connection-card.is-expired .incoming-match-score.match-score{opacity:.55}
+
+/* Long owned-profile titles remain readable inside the two contact choices. */
+.public-listing-better-profile-dialog .modal-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch}
+.public-listing-better-profile-dialog .modal-actions>.btn{min-width:0;white-space:normal;overflow-wrap:anywhere;flex-direction:column;text-align:center}
+.public-listing-better-profile-dialog .modal-actions>.btn>strong{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;max-width:100%;overflow:hidden}
+.public-listing-better-profile-dialog .better-profile-score{padding:5px 7px;border-radius:7px;white-space:nowrap;font-size:12px;line-height:1.4}
