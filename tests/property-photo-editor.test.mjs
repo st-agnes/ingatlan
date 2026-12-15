@@ -51,6 +51,36 @@ test('flush waits for decoding and durable writes before leaving the anonymous f
  await assert.rejects(session.prepareForSave(),reason=>reason.code==='PHOTO_AUTH_REQUIRED');session.cleanup();
 });
 
+test('local selection reports queued, per-file decode and durable-save progress before any upload',async()=>{
+ const f=fixture(),first=deferred(),second=deferred(),firstStarted=deferred(),secondStarted=deferred(),saving=deferred(),saveStarted=deferred(),networkProgress=[],seen=[],save=f.store.save;
+ f.store.save=async(...args)=>{saveStarted.resolve();await saving.promise;return save(...args);};
+ const session=createPropertyPhotoSession({...f.options,onProgress:update=>networkProgress.push(update),inspect:photo=>{seen.push(photo.name);if(seen.length===1){firstStarted.resolve();return first.promise;}secondStarted.resolve();return second.promise;}});await session.ready;
+ assert.equal(session.getSelectionProgress(),null);assert.equal(session.isSelecting(),false);
+ const selected=[file('first.jpg'),file('second.jpg')],adding=session.addFiles(selected);
+ assert.equal(session.isSelecting(),true,'Choosing files enters the busy state synchronously');assert.equal(session.isPreparing(),true);
+ assert.deepEqual(session.getSelectionProgress(),{phase:'queued',completed:0,total:2,current:0,name:'',percent:0});
+ // File input DOM can be replaced while decoding. Capture its batch at invocation.
+ selected.splice(0,selected.length,file('unrelated.jpg'));await firstStarted.promise;
+ assert.deepEqual(seen,['first.jpg']);assert.deepEqual(session.getSelectionProgress(),{phase:'processing',completed:0,total:2,current:1,name:'first.jpg',percent:0});
+ const snapshot=session.getSelectionProgress();first.resolve({width:20,height:10});
+ await secondStarted.promise;assert.deepEqual(seen,['first.jpg','second.jpg']);
+ assert.equal(snapshot.completed,0,'Previously observed progress remains a stable snapshot');
+ assert.deepEqual(session.getSelectionProgress(),{phase:'processing',completed:1,total:2,current:2,name:'second.jpg',percent:50});
+ second.resolve({width:20,height:10});await saveStarted.promise;
+ assert.deepEqual(session.getSelectionProgress(),{phase:'saving',completed:2,total:2,current:2,name:'',percent:100});
+ assert.equal(session.getPhotos().length,0,'A pending local save cannot publish unacknowledged files');assert.equal(f.record,null);assert.equal(session.isSelecting(),true);assert.equal(f.uploads.length,0);assert.deepEqual(networkProgress,[],'Local names and progress never enter the network-upload callback');
+ saving.resolve();await adding;await session.flush();assert.deepEqual(session.getPhotos().map(photo=>photo.name),['first.jpg','second.jpg']);assert.equal(session.getSelectionProgress(),null);assert.equal(session.isSelecting(),false);assert.equal(session.isPreparing(),false);assert.equal(f.uploads.length,0);session.cleanup();
+});
+
+test('a later decode failure preserves the entire acknowledged batch and selection can recover',async()=>{
+ const f=fixture(),networkProgress=[],session=createPropertyPhotoSession({...f.options,onProgress:value=>networkProgress.push(value),inspect:async photo=>{if(photo.name==='broken.jpg')throw new Error('Nem olvasható fénykép');return {width:20,height:10};}});await session.ready;
+ await session.addFiles([file('kept.jpg')]);const before=structuredClone(f.record),kept=session.getPhotos();
+ await assert.rejects(session.addFiles([file('valid.jpg'),file('broken.jpg')]),/Nem olvasható/);
+ assert.deepEqual(f.record,before);assert.deepEqual(session.getPhotos(),kept);assert.equal(session.isSelecting(),false);assert.equal(session.isPreparing(),false);
+ assert.deepEqual(session.getSelectionProgress(),{phase:'error',completed:1,total:2,current:2,name:'broken.jpg',percent:50});await assert.rejects(session.flush(),/Nem olvasható/);
+ await session.addFiles([file('recovered.jpg')]);await session.flush();assert.deepEqual(session.getPhotos().map(photo=>photo.name),['kept.jpg','recovered.jpg']);assert.equal(session.getSelectionProgress(),null);assert.deepEqual(networkProgress,[]);assert.equal(f.uploads.length,0);session.cleanup();
+});
+
 test('anonymous capacity consent is durable, distinct from the unpaid baseline and reused after authentication',async()=>{
  const f=fixture(),session=createPropertyPhotoSession(f.options);await session.ready;await session.addFiles(Array.from({length:10},(_,i)=>file(`free-${i}.jpg`)));await session.addPaidFiles([file('paid-a.jpg'),file('paid-b.jpg')]);
  await assert.rejects(session.validateForSave(),reason=>reason.code==='PHOTO_CAPACITY_CONSENT_REQUIRED');assert.equal(f.record.basePhotoCapacity,10);assert.equal(f.record.consentedCapacity,null);
@@ -89,7 +119,8 @@ test('setOwnerKey permits the first authenticated owner but invalidates a later 
 test('quota failures preserve the acknowledged order and block silent form completion',async()=>{
  const f=fixture(),session=createPropertyPhotoSession(f.options);await session.ready;await session.addFiles([file('kept.jpg')]);const original=f.store.save;
  f.store.save=async()=>{throw new Error('Nincs elég szabad tárhely');};await assert.rejects(session.addFiles([file('rejected.jpg')]),/tárhely/);assert.equal(session.getPhotos().length,1);assert.equal(f.record.photos.length,1);await assert.rejects(session.flush(),/tárhely/);
- f.store.save=original;await session.remove(session.getPhotos()[0].id);await session.flush();assert.equal(f.record.photos.length,0);session.cleanup();
+ assert.deepEqual(session.getSelectionProgress(),{phase:'error',completed:1,total:1,current:1,name:'',percent:100});assert.equal(session.isSelecting(),false);assert.equal(session.isPreparing(),false);
+ f.store.save=original;await session.addFiles([file('retry.jpg')]);await session.flush();assert.equal(session.getSelectionProgress(),null);assert.deepEqual(session.getPhotos().map(photo=>photo.name),['kept.jpg','retry.jpg']);await session.remove(session.getPhotos()[0].id);await session.remove(session.getPhotos()[0].id);await session.flush();assert.equal(f.record.photos.length,0);session.cleanup();
 });
 
 test('queued edits never change a prepared upload snapshot or let its receipt erase newer ordering',async()=>{
