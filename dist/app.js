@@ -1708,7 +1708,7 @@ function useDeferredExactRecommendations(){
  if(!recommendationDeferredExact)return false;
  const recommended=recommendationDeferredExact;recommendationDeferredExact=null;feed=[];adoptRecommendationPage(recommended);return true;
 }
-async function refillRecommendations({force=false}={}){
+async function refillRecommendations({force=false,continuation=false}={}){
  if(!workspaceCacheCurrent()||!state?.active?.id||page!=='discover'||tab!=='recommended'||isPublicListing()||isMapView()||isMapSearch())return false;
  if(recommendationRefill)return recommendationRefill.promise;
  if(!force&&(feed.length>10||(!recommendationBatchComplete&&(feed.length>0||recommendationPage?.stage!=='exact'))||feedbackPrompt||deferredFeedbackPrompt))return false;
@@ -1729,7 +1729,7 @@ async function refillRecommendations({force=false}={}){
    if(!current()||error.code==='API_READ_CANCELLED')return false;
    if(hosted&&error.status===401){await expireSession(error.message);return false;}
    workspaceLoading=false;workspaceError=feed.length?'':'Az ajánlatok betöltése nem sikerült. Próbáld újra.';discoveryReady=feed.length>0;updateWorkspaceStatus();return false;
-  }finally{if(recommendationRefill===request){recommendationRefill=null;if(consumedExactSnapshot&&currentDecisionScope(scope,{criteria:true,view:true}))void refillRecommendations();}}
+  }finally{if(recommendationRefill===request){recommendationRefill=null;if(!continuation&&consumedExactSnapshot&&currentDecisionScope(scope,{criteria:true,view:true}))void refillRecommendations({continuation:true});}}
  })();return request.promise;
 }
 function flushRecommendationPaint(){if(!recommendationNeedsPaint||!workspaceCacheCurrent()||page!=='discover'||tab!=='recommended'||isOnboarding()||isPublicListing()||isMapView()||isMapSearch()||document.querySelector('.modal')||notificationPopup||feedbackPrompt||deferredFeedbackPrompt)return false;recommendationNeedsPaint=false;drawWorkspace();return true;}
