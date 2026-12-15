@@ -19,7 +19,7 @@ public static class RecommendationSql
         bool LikedYou, decimal ValueForMoney, int Specificity, double DistanceSquared, double LocationDistanceKm);
 
     public sealed record Query(string Text, IReadOnlyDictionary<string, object?> Parameters);
-    public sealed record OwnedProfileSelection(int Offset = 0, int Limit = 50, string Query = "", bool Summary = false);
+    public sealed record OwnedProfileSelection(int Offset = 0, int Limit = 50, string Query = "", bool Summary = false, bool ForDecision = false);
     public sealed record RankedOwnedProfile(Guid Id, int Score, bool IsExact, bool Compatible, bool AlreadyConnected, double? LocationDistanceKm);
 
     public static Query Build(User user, Property? property = null, SearchRequest? search = null,
@@ -186,13 +186,24 @@ public static class RecommendationSql
             var foreignTable = buyer ? "SearchRequests" : "Properties";
             var ownKey = buyer ? "PropertyId" : "SearchRequestId";
             var foreignKey = buyer ? "SearchRequestId" : "PropertyId";
-            var profileFinal = ownedProfiles.Summary ? """
+            // The contact choice only offers still-actionable alternatives.
+            // Correlated indexed decision checks run before the top-two LIMIT;
+            // the active profile and ordinary browsing pickers stay unchanged.
+            var decisionAlternatives = ownedProfiles.ForDecision ? $"""
+                AND Compatible AND NOT AlreadyConnected AND NOT EXISTS (
+                    SELECT 1 FROM `Decisions` previous
+                    WHERE previous.`ActorUserId`=@userId AND previous.`ActorKind`='{(buyer ? "property" : "search")}'
+                        AND previous.`{ownKey}`=ranked_profiles.ProfileId AND previous.`{foreignKey}`=@activeId
+                )
+                """ : "";
+            var profileFinal = ownedProfiles.Summary ? $"""
                 , active_score AS (SELECT Score FROM ranked_profiles WHERE ProfileId=@currentActiveId),
                 alternatives AS (
                     SELECT ProfileId,Score,IsExact,Compatible,AlreadyConnected,LocationDistanceKm,RankingPosition
                     FROM ranked_profiles
                     WHERE ProfileId<>@currentActiveId AND (NOT AlreadyConnected OR NOT EXISTS(SELECT 1 FROM active_score))
                         AND Score>COALESCE((SELECT Score FROM active_score),-1)
+                        {decisionAlternatives}
                     ORDER BY RankingPosition LIMIT 2
                 )
                 SELECT ProfileId,Score,IsExact,Compatible,AlreadyConnected,LocationDistanceKm FROM (

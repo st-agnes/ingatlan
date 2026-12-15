@@ -1,4 +1,4 @@
-/** Real-browser discovery staging, consent and specialization in the shared demo model. */
+/** Real-browser automatic exact-first discovery and specialization in the shared demo model. */
 import {mockMapTiles} from './map-browser-network.mjs';
 import assert from 'node:assert/strict';
 import {editorField,editorSave} from './editor-browser-helpers.mjs';
@@ -12,6 +12,9 @@ const origin=new URL(process.argv[2]||'http://127.0.0.1:3000').origin;
 const screenshots=resolve('.local/browser-tests/screenshots');
 const viewports=[{name:'desktop',width:1280,height:900,touch:false},{name:'tablet',width:800,height:1100,touch:true},{name:'mobile',width:390,height:844,touch:true}];
 const readState=page=>page.evaluate(async()=> (await import('/model.js')).model.getState());
+function scorePalette(score){return score===100?{name:'green',accent:'rgb(69, 106, 81)',readable:'rgb(69, 106, 81)'}:score>=90?{name:'blue',accent:'rgb(36, 94, 178)',readable:'rgb(36, 94, 178)'}:score>=80?{name:'purple',accent:'rgb(117, 67, 167)',readable:'rgb(117, 67, 167)'}:score>=70?{name:'yellow',accent:'rgb(242, 201, 76)',readable:'rgb(128, 99, 0)'}:score>=50?{name:'orange',accent:'rgb(169, 76, 20)',readable:'rgb(169, 76, 20)'}:{name:'red',accent:'rgb(183, 53, 67)',readable:'rgb(183, 53, 67)'};}
+async function scoreColor(element,score,{heading=false}={}){const expected=scorePalette(score),actual=await element.evaluate(element=>({classes:element.className,background:getComputedStyle(element).backgroundColor,color:getComputedStyle(element).color}));assert.match(actual.classes,new RegExp('\\bmatch-score-'+expected.name+'\\b'),'Compatibility uses the globally defined score band');assert.equal(heading?actual.color:actual.background,heading?expected.readable:expected.accent,'The score band has the same color on each surface');}
+
 async function configure(page,kind){
  await page.goto(origin+'/#discover',{waitUntil:'domcontentloaded'});await page.locator('#workspace-active-profile').waitFor();
  await page.evaluate(async kind=>{
@@ -74,6 +77,7 @@ async function discoveryCardPresentation(page,interact,activeKind){
  assert.ok(geometry.scrollWidth<=geometry.width+1,'The recommendation remains within every viewport');assert.ok(geometry.owner.right<=geometry.hero.right+1&&geometry.hero.right-geometry.owner.right<=32,'The advertiser is aligned with the right edge of the hero');assert.ok(geometry.owner.top>=geometry.hero.top&&geometry.owner.bottom<=geometry.hero.bottom,'The advertiser stays inside the hero');assert.ok(geometry.score.right<=geometry.owner.left+1||geometry.score.bottom<=geometry.owner.top+1||geometry.owner.bottom<=geometry.score.top+1,'The owner and compatibility targets never overlap');assert.equal(geometry.score.fontSize,12,'Compatibility uses the compact shared notification-label typography');assert.ok(geometry.facts.fontSize>=14,'Basic facts use readable text');assert.ok(geometry.facts.bottom<=geometry.descriptionTop+1,'Facts precede the advertisement text');
  const before=await readState(page),criteria=await candidate.locator('.match-comparison').innerHTML(),percentage=Math.round(Number((await score.locator('span').innerText()).match(/[\d,]+/)?.[0].replace(',','.'))),requests=[],recordRequest=request=>{if(new URL(request.url()).pathname.startsWith('/api/'))requests.push(request.url());};
  page.on('request',recordRequest);await interact(score.locator('span').first());const comparison=page.locator('.modal.connection-score-dialog');await comparison.locator('.match-comparison').waitFor();page.off('request',recordRequest);
+ await scoreColor(score,percentage);await scoreColor(comparison.locator('#connection-score-title'),percentage,{heading:true});
  assert.equal(await comparison.locator('#connection-score-title').innerText(),search?`Az ingatlanod ${percentage}%-ban felel meg ennek a keresésnek`:`${percentage}% egyezés a keresési feltételeiddel`);assert.equal(await comparison.locator('.match-comparison').innerHTML(),criteria,'Discovery reuses the already loaded fulfilled and unfulfilled criteria');assert.equal(await comparison.locator('#connection-score-title a,.connection-score-summary').count(),0,'The shared criteria popup omits the advertisement title and duplicate score');assert.deepEqual(requests,[],'Opening loaded discovery criteria needs no API request');await interact(comparison.locator('[data-action="close"]').last());await comparison.waitFor({state:'detached'});assert.deepEqual(await readState(page),before,'Inspecting criteria never decides, charges or changes profiles');
  if(search){
   assert.equal(await hero.locator('h2 .listing-title-link').count(),1);assert.equal(await hero.locator('.avatar,.seller-status').count(),0,'The search title replaces the unexplained initial');assert.ok(geometry.price.top>=geometry.title.bottom-1&&geometry.price.bottom<=geometry.hero.bottom+1,'The budget sits below the hero title');assert.ok(geometry.score.fontSize>=12&&geometry.score.fontSize<16,'Search metrics stay readable while using less space than the previous 16px badges');assert.deepEqual(await hero.locator('.discovery-search-heading').evaluate(heading=>[getComputedStyle(heading.querySelector('h2')).textAlign,getComputedStyle(heading.querySelector('.price')).textAlign]),['center','center'],'The search title and budget are centered together');
@@ -119,12 +123,11 @@ async function verify(browser,viewport,kind){
    assert.match(await page.locator('#candidate').innerText(),/Szűk tesztkeresés/);assert.match(await page.locator('#candidate .specialization').innerText(),/[\d,]+%-ban fókuszált keresés/);assert.doesNotMatch(await page.locator('#candidate .specialization').innerText(),/\/100/);await sellerCaption(page);await interact(page.locator('#candidate [data-action="focus-info"]'));await page.getByRole('heading',{name:'Mit jelent a fókuszált keresés?',exact:true}).waitFor();assert.match(await page.locator('.modal').innerText(),/feltétel|helyszín|szűk/i);await interact(page.locator('.modal [data-action="close"]').last());await page.locator('.modal').waitFor({state:'detached'});
    await interact(page.locator('.card-actions [data-action="pass"]'));await page.getByRole('heading',{name:'Tág tesztkeresés',exact:true}).waitFor();assert.match(await page.locator('#candidate .score').innerText(),/100%/);
   }
-  await interact(page.locator('.card-actions [data-action="pass"]'));await page.getByRole('heading',{name:'Elfogytak a tökéletes egyezések.',exact:true}).waitFor();
-  assert.equal(await page.locator('#candidate').count(),0,'No partial card may appear before consent');
-  const before=await readState(page);assert.equal(await page.locator('[data-action="approximate-decline"]').count(),0);assert.equal(await page.locator('.approximate-offer button').count(),1);await page.waitForTimeout(120);assert.equal(await page.locator('#candidate').count(),0);assert.deepEqual(await readState(page),before,'Leaving partial matches closed does not consume or bill a candidate');
-  const geometry=await page.locator('.approximate-offer').evaluate(element=>({width:element.clientWidth,scrollWidth:element.scrollWidth}));assert.ok(geometry.scrollWidth<=geometry.width+1,'Consent controls must fit on screen');
-  await interact(page.locator('[data-action="approximate-accept"]'));await page.locator('#candidate').waitFor();const score=Number((await page.locator('#candidate .score').innerText()).match(/\d+/)?.[0]);assert.ok(score<100);assert.match(await page.locator('.matching-stage').innerText(),/Részleges egyezések/);
-  await page.getByRole('heading',{name:kind==='search'?'Részleges tesztotthon':'Részleges tesztkeresés',exact:true}).waitFor();
+  const beforePartial=await readState(page);
+  await interact(page.locator('.card-actions [data-action="pass"]'));await page.getByRole('heading',{name:kind==='search'?'Részleges tesztotthon':'Részleges tesztkeresés',exact:true}).waitFor();
+  assert.equal(await page.locator('.approximate-offer,[data-action="approximate-accept"],[data-action="approximate-decline"]').count(),0,'Partial discovery starts automatically after the last exact decision');
+  const afterPartial=await readState(page);assert.equal(afterPartial.decisions.length,beforePartial.decisions.length+1,'Automatic continuation records only the deliberate exact-card decision');assert.equal(afterPartial.credits,beforePartial.credits,'Loading the partial stage never charges a credit');
+  const score=Number((await page.locator('#candidate .score').innerText()).match(/\d+/)?.[0]);assert.ok(score>=20&&score<100);await scoreColor(page.locator('#candidate .score'),score);assert.match(await page.locator('.matching-stage').innerText(),/Részleges egyezések/);
   assert.ok(await page.locator('#candidate .criterion-different').count()>0);assert.equal(await page.locator('#candidate .match-different h4').innerText(),kind==='property'?'Nem teljesülő feltételek':'Az elképzeléseidtől eltérő paraméterek');assert.ok(await page.locator('#candidate .criterion-passed').count()>0);await compactCriteria(page,'#candidate .match-different ul');if(kind==='property')await sellerCaption(page);
   const explanation=await page.locator('#candidate .feature-tags').innerText(),priceExplanation=await page.locator('#candidate [data-criterion="price"]').innerText();
   assert.equal(await page.locator('#candidate .feature-tags [data-criterion="location"],#candidate .feature-tags [data-criterion="type"]').count(),0);
@@ -135,13 +138,12 @@ async function verify(browser,viewport,kind){
   assert.match(fulfilled,/Megfelelő alapterület/);assert.doesNotMatch(fulfilled,/50|85|60|m²|\d+\s*szoba/,'Fulfilled conditions use concise labels without numeric comparison details');
   assert.equal(await page.locator('[data-action="approximate-decline"]').count(),0);assert.ok(await page.locator('#candidate .owner-first-name').count()>0);
   const partialHref=await page.locator('#candidate .listing-title-link').getAttribute('href');
-  await page.reload({waitUntil:'domcontentloaded'});await page.getByRole('heading',{name:'Elfogytak a tökéletes egyezések.',exact:true}).waitFor();assert.equal(await page.locator('#candidate').count(),0,'Consent does not survive a new browser session view');
-  await interact(page.locator('[data-action="approximate-accept"]'));await page.locator('#candidate').waitFor();
+  await page.reload({waitUntil:'domcontentloaded'});await page.getByRole('heading',{name:kind==='search'?'Részleges tesztotthon':'Részleges tesztkeresés',exact:true}).waitFor();assert.equal(await page.locator('.approximate-offer,[data-action="approximate-accept"]').count(),0,'Reloading continues directly with the eligible partial stage');
   if(kind==='search'){
    await interact(page.locator('.filter-button'));await page.locator('.criteria-summary').waitFor();await interact(page.locator('.criteria-summary-actions [data-action="edit-criteria"]'));await page.locator('#entity-form').waitFor();await (await editorField(page,'#f-maxPrice',interact)).fill('81');await editorSave(page,interact);
-   await page.getByRole('heading',{name:'Elfogytak a tökéletes egyezések.',exact:true}).waitFor();assert.equal(await page.locator('#candidate').count(),0,'Editing criteria resets consent');
+   await page.getByRole('heading',{name:'Részleges tesztotthon',exact:true}).waitFor();assert.equal(await page.locator('.approximate-offer,[data-action="approximate-accept"]').count(),0,'Edited criteria refresh partial matches without another consent step');
    // Keep the real zero-score regression, but discovery now hides every
-   // below20 result instead of offering an empty partial-consent action.
+   // below20 result instead of displaying an irrelevant partial card.
    const zeroScore=await page.evaluate(async()=>{const {STORAGE_KEY}=await import('/model.js');const {evaluateMatch}=await import('/matching.js');const raw=JSON.parse(localStorage.getItem(STORAGE_KEY));const search=raw.searches.find(item=>item.id===raw.active.id),property=raw.properties.find(item=>item.id==='p2');Object.assign(search,{maxPrice:1,minArea:1000000,maxArea:null,minRooms:1000,maxRooms:null,floors:[],conditions:['Átlagos'],buildings:['Tégla']});Object.assign(property,{condition:'Jó',building:'Tégla',hideStreet:true,hideHouseNumber:true,street:'PRIVATE ZERO STREET',houseNumber:'PRIVATE ZERO HOUSE'});localStorage.setItem(STORAGE_KEY,JSON.stringify(raw));return evaluateMatch(property,search).score;});
    assert.equal(zeroScore,0,'The display regression must receive a real zero score from the matching algorithm');
    await page.reload({waitUntil:'domcontentloaded'});await page.getByRole('heading',{name:'Nincs több ajánlás egyelőre.',exact:true}).waitFor();assert.equal(await page.locator('#candidate').count(),0,'Real zero-percent results stay out of discovery');assert.equal(await page.locator('[data-action="approximate-accept"]').count(),0,'Below20 candidates must not trigger a phantom partial offer');
@@ -149,7 +151,7 @@ async function verify(browser,viewport,kind){
    // server. Re-enter through the supported SPA route to restore this demo's
    // edited local state without depending on an unrelated API process.
    await page.goto(origin+'/#listing/property/'+partialHref.split('/').at(-1),{waitUntil:'domcontentloaded'});await page.locator('.public-listing-match-score').waitFor();
-   assert.match(await page.locator('.public-listing-match-score').innerText(),/^0%/);
+   assert.match(await page.locator('.public-listing-match-score').innerText(),/^0%/);await scoreColor(page.locator('.public-listing-match-score'),0);
    const relevance=page.locator('.public-listing-relevance');assert.equal(await relevance.locator('.criterion-different[data-criterion="price"],.criterion-different[data-criterion="rooms"],.criterion-different[data-criterion="area"]').count(),3,'A real zero score still explains each known failed requirement');
    assert.equal(await relevance.locator('.criterion-passed[data-criterion="condition"],.criterion-passed[data-criterion="building"]').count(),2,'Zero-percent details retain fulfilled criteria too');
    assert.doesNotMatch(await page.locator('#public-listing').innerText(),/PRIVATE ZERO STREET|PRIVATE ZERO HOUSE/,'The comparison cannot expose hidden address input');
@@ -169,9 +171,9 @@ async function verify(browser,viewport,kind){
    await page.locator('.modal').waitFor({state:'detached'});
    await page.waitForFunction(async()=>{const {active}=(await import('/model.js')).model.getState();return active.kind==='search'&&active.id==='own-s1';});
    await page.locator('#candidate').getByRole('heading',{name:'Tökéletes tesztotthon',exact:true}).waitFor();assert.match(await page.locator('#candidate .score').innerText(),/100%/);
-   await interact(page.locator('.card-actions [data-action="pass"]'));await page.getByRole('heading',{name:'Elfogytak a tökéletes egyezések.',exact:true}).waitFor();assert.equal(await page.locator('#candidate').count(),0,'Switching roles resets consent');
+   await interact(page.locator('.card-actions [data-action="pass"]'));await page.getByRole('heading',{name:'Részleges tesztotthon',exact:true}).waitFor();assert.equal(await page.locator('.approximate-offer').count(),0,'The new role automatically continues after its own exact stage');
   }
-  assert.deepEqual(errors,[]);console.log(`Matching ${kind} ${viewport.name}: exact-first discovery, single explicit opt-in, concise fulfilled criteria and counterpart-only mismatch values, first names, partial percentages, scoped consent and specialization passed.`);
+  assert.deepEqual(errors,[]);console.log(`Matching ${kind} ${viewport.name}: automatic exact-first discovery, concise fulfilled criteria and counterpart-only mismatch values, first names, partial percentages, refreshed profile criteria and specialization passed.`);
  }catch(error){await mkdir(screenshots,{recursive:true});await page.screenshot({path:resolve(screenshots,`matching-${kind}-${viewport.name}-failure.png`),fullPage:true}).catch(()=>{});throw error;}
  finally{await context.close();}
 }
@@ -199,13 +201,12 @@ async function verifyPublicBudget(browser,viewport){
   assert.equal(await page.locator('.approximate-offer').count(),0);
   await interact(page.locator('.filter-button'));await page.locator('.criteria-summary').waitFor();assert.match(await page.locator('[data-summary-field="maxPrice"]').innerText(),/80/);assert.match(await page.locator('[data-summary-field="publicMaxPrice"]').innerText(),/70/,'The owner sees both independent budgets in their criteria summary');
   await interact(page.locator('.criteria-summary-actions [data-action="close"]'));await interact(page.locator('.card-actions [data-action="like"]'));await page.waitForFunction(async()=>(await import('/model.js')).model.getState().decisions.length===1);assert.equal((await readState(page)).decisions[0].liked,true,'An exact buyer-side like needs no approximate consent');
-  await configureBudget('property');await page.getByRole('heading',{name:'Elfogytak a tökéletes egyezések.',exact:true}).waitFor();assert.equal(await page.locator('#candidate').count(),0,'The seller cannot see the same 75-million property as exact against a public maximum of 70');
-  await interact(page.locator('[data-action="approximate-accept"]'));await page.locator('#candidate').waitFor();
-  const score=Number((await page.locator('#candidate .score').innerText()).match(/\d+/)?.[0]);assert.ok(score<100);assert.match(await page.locator('#candidate .price').innerText(),/70/);assert.doesNotMatch(await page.locator('#candidate').innerText(),/80\s*M\s*Ft|80\s*millió/,'The seller card cannot reveal the private budget');
+  await configureBudget('property');await page.locator('#candidate').waitFor();assert.match(await page.locator('.matching-stage').innerText(),/Részleges egyezések/,'The seller automatically sees a partial against the public maximum of 70');assert.equal(await page.locator('.approximate-offer').count(),0);
+  const score=Number((await page.locator('#candidate .score').innerText()).match(/\d+/)?.[0]);assert.ok(score<100);await scoreColor(page.locator('#candidate .score'),score);assert.match(await page.locator('#candidate .price').innerText(),/70/);assert.doesNotMatch(await page.locator('#candidate').innerText(),/80\s*M\s*Ft|80\s*millió/,'The seller card cannot reveal the private budget');
   assert.match(await page.locator('#candidate [data-criterion="price"]').innerText(),/70/);assert.doesNotMatch(JSON.stringify(await page.evaluate(async()=>(await import('/model.js')).model.feed({includeApproximate:true}))),/"maxPrice":80|"publicMaxPrice":80|"privateMaxPrice"/,'Even the seller feed object contains only the public cap');
   // This isolated budget fixture intentionally has no public catalogue row.
   // An unavailable detail must still navigate safely and let browser Back
-  // restore the consented partial card without billing or exposing its cap.
+  // restore the automatic partial card without billing or exposing its cap.
   const beforeDetails=await readState(page);
   await interact(page.locator('#candidate .listing-title-link'));await page.locator('.public-listing-error').waitFor();assert.match(new URL(page.url()).pathname,/^\/kereses\/search-[a-f0-9]{64}$/);assert.equal(await page.locator('.modal').count(),0);assert.doesNotMatch(await page.locator('.public-listing-error').innerText(),/80\s*M\s*Ft/);
   await page.goBack();await page.locator('#candidate').waitFor();assert.equal(new URL(page.url()).hash,'#discover');assert.match(await page.locator('.matching-stage').innerText(),/Részleges egyezések/);assert.match(await page.locator('#candidate .price').innerText(),/70/);
@@ -214,7 +215,7 @@ async function verifyPublicBudget(browser,viewport){
    const diagnostics=await page.evaluate(()=>({path:location.pathname,hash:location.hash,toast:{text:document.getElementById('toast')?.textContent,className:document.getElementById('toast')?.className},modalTitles:[...document.querySelectorAll('.modal h2')].map(element=>element.textContent),feedbackOpen:!!document.querySelector('.feedback-question,.feedback-prompt'),notificationPopupOpen:!!document.querySelector('.notification-popup-panel'),workspaceStatus:document.querySelector('.workspace-refresh-status')?.textContent,candidates:document.querySelectorAll('#candidate').length})).catch(()=>({pageUnavailable:true}));
    throw new Error('The exact interest confirmation did not appear: '+JSON.stringify({...diagnostics,pageErrors:errors}),{cause:error});
   });
-  assert.deepEqual(errors,[]);console.log(`Public budget ${viewport.name}: buyer-private exactness, seller-public partial consent, private owner summary, hidden foreign cap and ordinary billing passed.`);
+  assert.deepEqual(errors,[]);console.log(`Public budget ${viewport.name}: buyer-private exactness, seller-public automatic partial discovery, private owner summary, hidden foreign cap and ordinary billing passed.`);
  }catch(error){await mkdir(screenshots,{recursive:true});await page.screenshot({path:resolve(screenshots,`public-budget-${viewport.name}-failure.png`),fullPage:true}).catch(()=>{});throw error;}finally{await context.close();}
 }
 const browser=await chromium.launch({headless:true});

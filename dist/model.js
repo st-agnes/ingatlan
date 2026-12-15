@@ -626,7 +626,6 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
     return {...data,kind:kind==='search'?'property':'search',pair:{propertyId:property.id,searchId:search.id},score:evaluation.score,isExact:evaluation.isExact,reasons:evaluation.reasons,matchDetails:evaluation.matchDetails,searchSpecificity:specificity,valueForMoney:valueForMoney(property),likedYou:true,likedAt:decision.createdAt,incomingDecisionId:decision.id,incomingSeenAt:Number.isFinite(storedInstant(decision.recipientSeenAt))?decision.recipientSeenAt:null,...incomingExpiry(decision,now()),myDecision:mine?(mine.liked?'liked':'passed'):null,matchId:match&&getMatch(s,match)?match.id:null,compatible:evaluation.eligible};
   };
   const recommendationSnapshot = (s, options={}) => {
-    const includeApproximate=options?.includeApproximate===true;
     const active=own(s,s.active?.kind,s.active?.id);
     const empty={items:[],hasApproximate:false,requiresApproximateConsent:false,stage:'empty'};
     if(!active||active.archived)return empty;
@@ -655,7 +654,7 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
         searchSpecificity:activeSpecificity??searchSpecificity(preparedCandidate)};
       (evaluation.isExact?exact:approximate).push(item);
     }
-    const selected=exact.length?exact:includeApproximate?approximate:[];
+    const selected=exact.length?exact:approximate;
     selected.sort((a,b)=>(buyer?b.score-a.score||Number(b.likedYou)-Number(a.likedYou)
       :Number(b.likedYou)-Number(a.likedYou)||b.score-a.score)
       ||(buyer?b.valueForMoney-a.valueForMoney:b.searchSpecificity-a.searchSpecificity)
@@ -670,9 +669,9 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
       }
       const explained=evaluateDemoMatch(property,prepared||prepareSearch(search,{perspective:buyer?'buyer':'seller'}));
       return {...data,...ranking,reasons:explained.reasons,matchDetails:explained.matchDetails,kind:buyer?'property':'search',pair:{propertyId:property.id,searchId:search.id}};
-    }),hasApproximate:approximate.length>0,
-      requiresApproximateConsent:!exact.length&&approximate.length>0&&!includeApproximate,
-      stage:exact.length?'exact':includeApproximate&&approximate.length?'approximate':'empty'};
+    }),hasApproximate:!exact.length&&approximate.length>0,
+      requiresApproximateConsent:false,
+      stage:exact.length?'exact':approximate.length?'approximate':'empty'};
   };
   const listingProfileOption=(entity,kind,candidate,connections)=>{
     const property=kind==='property'?entity:candidate,search=kind==='search'?entity:candidate;
@@ -808,7 +807,7 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
       });
       return {...empty,items,total:filtered.length,unfilteredTotal:owned.length,hasMore:page.offset+items.length<filtered.length};
     },
-    getListingEntry(kind,key) {
+    getListingEntry(kind,key,options={}) {
       processRefunds();
       const opposite=kind==='property'?'search':'property',candidate=(kind==='property'?state.properties:state.searches).find(entity=>!entity.archived&&demoSourceKey(kind,entity.id)===key);
       if(!candidate)throw new Error('A hirdetés már nem érhető el.');
@@ -818,7 +817,13 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
       if(connection.connected)return {...empty,total:owned.length,connection};
       if(!ownersCanInteract(state,kind==='property'?candidate:{ownerId:state.userId},kind==='search'?candidate:{ownerId:state.userId}))return {...empty,unavailableReason:'agent_pair_forbidden'};
       const connections=connectionIndex(state),rows=owned.map(entity=>listingProfileOption(entity,opposite,candidate,connections)).sort((a,b)=>b.score-a.score||String(a.profile.title).localeCompare(String(b.profile.title),'hu')||String(a.profile.id).localeCompare(String(b.profile.id)));
-      const active=rows.find(row=>row.isActive)||null,alternatives=rows.filter(row=>!row.isActive&&(!active||!row.alreadyConnected&&row.score>active.score)).slice(0,2);
+      const active=rows.find(row=>row.isActive)||null;
+      const alternatives=rows.filter(row=>{
+        if(row.isActive||active&&(row.alreadyConnected||row.score<=active.score))return false;
+        if(options.forDecision!==true)return true;
+        const propertyId=opposite==='property'?row.profile.id:candidate.id,searchId=opposite==='search'?row.profile.id:candidate.id;
+        return row.compatible&&!row.alreadyConnected&&!connections.judged[opposite].has(connectedPairKey({propertyId,searchId}));
+      }).slice(0,2);
       return {...empty,active,alternatives,total:rows.length};
     },
     incomingLikes(options={}) {
@@ -876,8 +881,8 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
         if(!evaluation.eligible)throw new Error('Ez az ajánlás már nem érhető el az aktív profilodhoz.');
         if(s.decisions.some(d=>d.propertyId===pair.propertyId&&d.searchId===pair.searchId&&d.actorKind===s.active.kind))throw new Error('Erről az ajánlásról már döntöttél.');
         if(connectedPair(connectionIndex(s),property,search))throw new Error('Ezzel a hirdetővel ehhez a profilhoz már kapcsolatban vagytok.');
-        if(!evaluation.isExact&&!directListing&&(options?.allowApproximate!==true||recommendationSnapshot(s).items.length))
-          throw new Error('Előbb nézd végig a tökéletes egyezéseket, majd engedélyezd a részleges találatokat.');
+        if(!evaluation.isExact&&!directListing&&recommendationSnapshot(s).stage==='exact')
+          throw new Error('Előbb nézd végig a tökéletes egyezéseket.');
         const charged=liked?likeCost(s.users.find(user=>user.id===s.userId)?.accountType,s.active.kind):0;
         if(s.credits<charged)throw new Error(`Nincs elegendő kredited. A kedveléshez ${charged} kredit szükséges.`);
         s.credits-=charged;

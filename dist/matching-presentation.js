@@ -3,6 +3,13 @@
 const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const statusIcon=matches=>`<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${matches?'<path d="m5 12 4 4L19 6"/>':'<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7h.01"/>'}</svg>`;
 
+/** One palette for compatibility percentages; focus/specificity is a separate metric. */
+export function matchScoreClass(value){
+ if(value===null||value===undefined||value===''||!Number.isFinite(Number(value)))return '';
+ const score=Math.max(0,Math.min(100,Number(value)));
+ return 'match-score match-score-'+(score===100?'green':score>=90?'blue':score>=80?'purple':score>=70?'yellow':score>=50?'orange':'red');
+}
+
 export function matchScoreTitle(value,ownKind='search'){
  const score=value!==null&&value!==undefined&&value!==''&&Number.isFinite(Number(value))?Math.max(0,Math.min(100,Math.round(Number(value)))):null;
  if(ownKind==='property')return score===null?'Az ingatlanod egyezése ezzel a kereséssel':`Az ingatlanod ${score}%-ban felel meg ennek a keresésnek`;

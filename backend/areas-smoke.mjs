@@ -63,7 +63,18 @@ if(process.argv[3]==='--verify') {
   await verify(fixture);
   await call('/searches/'+search.id,{token:buyer,method:'PUT',body:{...mixed,maxPrice:10000000}});
   feed=await call('/feed',{token:buyer});
-  assert.ok(feed.items.every(item=>!fixture.included.includes(item.propertyId)),'Other search filters still apply to every area member');
+  assert.equal(feed.requiresApproximateConsent,false);
+  assert.ok(feed.items.every(item=>!item.isExact||!fixture.included.includes(item.propertyId)),
+    'The reduced price ceiling cannot leave a created area member as a perfect match');
+  // Other smoke cases share this disposable database and may still supply
+  // exact homes below10M. Inspect our five pairs directly without consuming
+  // those unrelated exact cards or altering the restart-preservation fixture.
+  for(const property of [central,district23,nearby,provincial,exact]){
+    const context=await call('/listings/property/'+property.publicListingKey+'/context',{token:buyer});
+    assert.equal(context.isExact,false);
+    assert.equal(context.compatibilityScore,33,'Twice the price ceiling incurs the same graded price loss for every selected area member');
+    assert.equal(context.item.matchDetails.find(detail=>detail.key==='price').matches,false);
+  }
   await call('/searches/'+search.id,{token:buyer,method:'PUT',body:mixed});
   const suggestions=await call('/locations?q=Debrecen&kind=search');
   assert.equal(suggestions.items[0].id,'city:Debrecen');assert.equal(suggestions.items[1].id,'area:Debrecen');

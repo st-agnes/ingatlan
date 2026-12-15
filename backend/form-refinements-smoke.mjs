@@ -23,7 +23,7 @@ export async function checkFormRefinements({call, buyer, seller, baseProperty}) 
     await call('/me/active',{token:buyer,method:'PUT',body:{kind:'search',id:search.id}});
     return {search,feed:await call('/feed',{token:buyer})};
   };
-  const ids=feed=>feed.items.map(item=>item.propertyId).sort();
+  const ids=feed=>feed.items.filter(item=>item.isExact).map(item=>item.propertyId).sort();
   const raisedSearch=await searchAndFeed({floors:[0.5]});
   assert.deepEqual(ids(raisedSearch.feed),[raised.id]);
   const upperSearch=await searchAndFeed({floors:[9]});
@@ -32,9 +32,12 @@ export async function checkFormRefinements({call, buyer, seller, baseProperty}) 
   assert.deepEqual(legacySearch.search.floors,[8]);
   assert.deepEqual(ids(legacySearch.feed),[upper.id,exact.id].sort());
   const upperWithoutTop=await searchAndFeed({floors:[9],excludeTopFloor:true});
-  assert.equal(upperWithoutTop.feed.items.length,0,'Neither a known top floor nor an unknown 9+ floor can be a perfect not-top-floor match');
+  assert.deepEqual(ids(upperWithoutTop.feed),[],'Neither a known top floor nor an unknown 9+ floor can be a perfect not-top-floor match');
+  assert.equal(upperWithoutTop.feed.stage,'approximate');assert.equal(upperWithoutTop.feed.requiresApproximateConsent,false);
+  for(const property of [upper,exact]){const card=upperWithoutTop.feed.items.find(item=>item.propertyId===property.id);assert.ok(card,'An eligible not-top-floor deviation continues automatically');assert.equal(card.matchDetails.find(detail=>detail.key==='excludeTopFloor').matches,false);assert.ok(card.compatibilityScore>=20&&card.compatibilityScore<100);}
   const raisedWithoutTop=await searchAndFeed({floors:[0.5],excludeTopFloor:true});
-  assert.equal(raisedWithoutTop.feed.items.length,0,'A raised ground floor is the top in a ground-only building');
+  assert.deepEqual(ids(raisedWithoutTop.feed),[],'A raised ground floor is the top in a ground-only building');
+  assert.equal(raisedWithoutTop.feed.stage,'approximate');const raisedPartial=raisedWithoutTop.feed.items.find(item=>item.propertyId===raised.id);assert.ok(raisedPartial);assert.equal(raisedPartial.matchDetails.find(detail=>detail.key==='excludeTopFloor').matches,false);
   const aboveGround=await searchAndFeed({excludeGroundFloorAndBelow:true});
   assert.ok(ids(aboveGround.feed).includes(raised.id),'Raised ground is above ground for the exclusion');
   assert.ok(!ids(aboveGround.feed).includes(ground.id));
@@ -52,7 +55,7 @@ export async function checkFormRefinements({call, buyer, seller, baseProperty}) 
   const alternative={type:alternativeType,minPrice:alternativePrice,maxPrice:alternativePrice};
   const alternativePropertyIds=new Set([eighth.id,third.id,attic.id]);
   const alternativeItems=feed=>feed.items.filter(item=>alternativePropertyIds.has(item.propertyId));
-  const alternativeIds=feed=>alternativeItems(feed).map(item=>item.propertyId).sort();
+  const alternativeIds=feed=>alternativeItems(feed).filter(item=>item.isExact).map(item=>item.propertyId).sort();
   const eighthSearch=await searchAndFeed({...alternative,floors:[8]});
   assert.deepEqual(alternativeIds(eighthSearch.feed),[eighth.id],'Only the eighth-floor cohort property satisfies the upper search bucket');
   const legacyEighthSearch=await searchAndFeed({...alternative,floors:[11]});
@@ -68,10 +71,11 @@ export async function checkFormRefinements({call, buyer, seller, baseProperty}) 
   await call('/me/active',{token:seller,method:'PUT',body:{kind:'property',id:attic.id}});
   const sellerAlternatives=await call('/feed',{token:seller});
   assert.ok(sellerAlternatives.items.some(item=>item.searchRequestId===atticOrFloor.search.id&&item.compatibilityScore===100),'The same OR choice works in the seller query');
-  // Approximate consent does not skip unseen exact matches. Pass only this
-  // search's two known exact candidates before requesting its partial stage.
+  // Automatic partial continuation still waits for unseen exact matches. Pass
+  // this search's two known exact candidates before its partial stage.
   for(const property of [third,attic])await call('/decisions',{token:buyer,method:'POST',body:{propertyId:property.id,searchRequestId:atticOrFloor.search.id,liked:false}});
-  const partial=await call('/feed?includeApproximate=true',{token:buyer});
+  const partial=await call('/feed',{token:buyer});
+  assert.equal(partial.requiresApproximateConsent,false);
   assert.equal(partial.stage,'approximate','Partial floor scoring is checked only after the known exact matches have been handled');
   const eighthCard=alternativeItems(partial).find(item=>item.propertyId===eighth.id);assert.ok(eighthCard,'The isolated eighth-floor candidate must be selected for the partial page');
   assert.equal(eighthCard.compatibilityScore,61,'The OR alternatives share one floor penalty');
@@ -80,6 +84,8 @@ export async function checkFormRefinements({call, buyer, seller, baseProperty}) 
   assert.deepEqual(alternativeIds(notTop.feed),[third.id],'The top-floor exclusion still applies to an attic alternative');
   const withLift=await searchAndFeed({...alternative,floors:[3],atticPreference:'only',elevator:true});
   assert.deepEqual(alternativeIds(withLift.feed),[],'The elevator requirement still applies to both alternatives');
+  assert.equal(withLift.feed.stage,'approximate');assert.equal(withLift.feed.requiresApproximateConsent,false);
+  for(const property of [third,attic]){const card=alternativeItems(withLift.feed).find(item=>item.propertyId===property.id);assert.ok(card,'A missing lift remains a visible partial match');assert.equal(card.matchDetails.find(detail=>detail.key==='elevator').matches,false);assert.ok(card.compatibilityScore<100);}
 
   const forbidden=[
     'Telefonon elérsz: +36 20 123 4567.',

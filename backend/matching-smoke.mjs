@@ -1,5 +1,5 @@
 import {withTestAddress} from './smoke-address.mjs';
-/** New ranking and approximate-match consent through the real disposable API/MySQL. */
+/** Exact-first ranking with automatic partial continuation through the real disposable API/MySQL. */
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {assertNoContactData} from './smoke-privacy.mjs';
@@ -61,6 +61,7 @@ const search = (name, changes={}, owner=buyer) => api('/searches', {
 const activate = (owner, kind, id) => api('/me/active', {token:owner.token, method:'PUT', body:{kind,id}});
 const feed = async (owner, approximate=false) => {
   const page=await api('/feed'+(approximate ? '?includeApproximate=true' : ''), {token:owner.token});
+  assert.equal(page.requiresApproximateConsent,false,'Discovery never requires an explicit partial-results opt-in');
   assert.ok(page.items.every(item=>item.compatibilityScore>=20),'MySQL must enforce the relevance floor before returning discovery cards');
   for(const item of page.items){
     // Exact-location pairs exercise independent browser/.NET/MySQL score
@@ -72,9 +73,9 @@ const feed = async (owner, approximate=false) => {
   }
   return page;
 };
-const decide = (owner, home, request, liked, allowApproximate=false, status=200) => api('/decisions', {
+const decide = (owner, home, request, liked, allowApproximate, status=200) => api('/decisions', {
   token:owner.token, method:'POST', status,
-  body:{propertyId:home.id, searchRequestId:request.id, liked, allowApproximate}
+  body:{propertyId:home.id, searchRequestId:request.id, liked, ...(allowApproximate===undefined?{}:{allowApproximate})}
 });
 const score = item => item.compatibilityScore;
 const propertyId = item => item.propertyId;
@@ -105,8 +106,8 @@ assert.equal((await decide(seller,liked,primary,true)).charged,2);
 // A low-scoring partial like must not outrank a better unliked partial for a buyer.
 await activate(seller,'property',far.id);
 const farGate = await feed(seller);
-assert.equal(farGate.items.length,0);assert.equal(farGate.requiresApproximateConsent,true);
-assert.equal((await decide(seller,far,primary,true,true)).charged,2);
+assert.equal(farGate.stage,'approximate');assert.deepEqual(farGate.items.map(searchId),[primary.id]);assert.equal(farGate.requiresApproximateConsent,false);
+assert.equal((await decide(seller,far,primary,true)).charged,2);
 
 const exact = await feed(buyer);
 assert.equal(exact.stage,'exact');assert.equal(exact.items.length,50);
@@ -124,7 +125,7 @@ for(const item of exact.items){
 const notLiked = exact.items.filter(item=>!item.likedYou);
 for(let index=1;index<notLiked.length;index++) assert.ok(notLiked[index-1].valueForMoney>=notLiked[index].valueForMoney);
 assert.deepEqual((await feed(buyer,true)).items.map(propertyId),exact.items.map(propertyId),
-  'Opting in cannot skip unseen exact matches');
+  'The legacy option cannot skip unseen exact matches');
 const beforeForbidden = (await api('/me',{token:buyer.token})).credits;
 await decide(buyer,close,primary,true,true,400);
 await decide(buyer,wrongTown,primary,true,true,400);
@@ -136,10 +137,10 @@ assert.equal(remaining.stage,'exact');assert.equal(remaining.items.length,5);
 assert.ok(remaining.items.every(item=>item.isExact&&score(item)===100&&exactIds.has(propertyId(item))));
 for(const item of remaining.items) await decide(buyer,{id:item.propertyId},primary,false);
 
-const consent = await feed(buyer);
-assert.equal(consent.items.length,0);assert.equal(consent.hasApproximate,true);
-assert.equal(consent.requiresApproximateConsent,true);
-const approximate = await feed(buyer,true);
+const approximate = await feed(buyer);
+assert.equal(approximate.hasApproximate,true);
+assert.deepEqual((await feed(buyer,true)).items.map(propertyId),approximate.items.map(propertyId),
+  'Automatic partial ranking and the legacy opt-in must return the same buyer page');
 assert.equal(approximate.stage,'approximate');assert.equal(approximate.requiresApproximateConsent,false);
 assert.equal(approximate.items.length,4);
 assert.deepEqual(new Set(approximate.items.map(propertyId)),nearIds);
@@ -175,14 +176,14 @@ assert.ok(score(closeItem)>score(farItem),'Greater bound deviations must lose mo
 assert.equal(farItem.likedYou,true);
 assert.ok(approximate.items.indexOf(closeItem)<approximate.items.indexOf(farItem),
   'Buyer percentage takes precedence over a lower-scoring existing like');
-assert.equal((await decide(buyer,wrongTown,primary,false,true)).charged,0,
+assert.equal((await decide(buyer,wrongTown,primary,false)).charged,0,
   'The server must permit a nearby-location partial decision after exact matches are exhausted');
 await decide(buyer,wrongType,primary,true,true,400);
-await decide(buyer,close,primary,true,false,400);
-assert.equal((await decide(buyer,close,primary,true,true)).charged,0);
+assert.equal((await decide(buyer,close,primary,true)).charged,0,'A discovery partial decision needs no opt-in flag');
+assert.equal((await decide(buyer,close,primary,true,false)).charged,0,'The obsolete false flag does not forbid a valid replay');
 assert.equal((await decide(buyer,close,primary,true,true)).charged,0);
 
-// A new exact listing resets earlier approximate consent before a connection
+// A new exact listing restores exact priority after the partial phase before a connection
 // exists. Once connected, this search must exclude this seller's other homes.
 const rankingHome = await property('Seller specialization ranking property', {
   price:80_000_000,area:80,rooms:4,condition:'Jó',building:'Tégla',
@@ -192,16 +193,14 @@ const rankingHome = await property('Seller specialization ranking property', {
 const newlyExact = await feed(buyer,true);
 assert.equal(newlyExact.stage,'exact');
 assert.deepEqual(newlyExact.items.map(propertyId),[rankingHome.id],
-  'A new exact listing must restore the exact stage after earlier approximate consent');
+  'A new exact listing must restore the exact stage after automatic partial continuation');
 await decide(buyer,far,primary,true,true,400);
 
 // Near matches still use the ordinary two-sided matching and exactly-once billing.
 await activate(seller,'property',close.id);
-assert.equal((await feed(seller)).requiresApproximateConsent,true);
+const sellerReplyPage=await feed(seller);assert.equal(sellerReplyPage.stage,'approximate');assert.equal(sellerReplyPage.requiresApproximateConsent,false);
 const beforeSeller = (await api('/me',{token:seller.token})).credits;
-await decide(seller,close,primary,true,false,400);
-assert.equal((await api('/me',{token:seller.token})).credits,beforeSeller);
-const replies = await Promise.all([decide(seller,close,primary,true,true),decide(seller,close,primary,true,true)]);
+const replies = await Promise.all([decide(seller,close,primary,true),decide(seller,close,primary,true,false)]);
 assert.equal(replies.reduce((sum,item)=>sum+item.charged,0),2);
 assert.ok(replies.every(item=>item.matchId&&item.matchId===replies[0].matchId));
 assert.equal((await api('/me',{token:seller.token})).credits,beforeSeller-2);
@@ -231,8 +230,8 @@ const partialSearch = await search('Already interested partial seller ranking se
   maxPrice:79_000_000,minArea:80,minRooms:4
 },secondBuyer);
 await activate(secondBuyer,'search',partialSearch.id);
-assert.equal((await feed(secondBuyer)).requiresApproximateConsent,true);
-assert.equal((await decide(secondBuyer,rankingHome,partialSearch,true,true)).charged,0);
+const interestedPartial=await feed(secondBuyer);assert.equal(interestedPartial.stage,'approximate');assert.equal(interestedPartial.requiresApproximateConsent,false);
+assert.equal((await decide(secondBuyer,rankingHome,partialSearch,true)).charged,0);
 await activate(buyer,'search',rankingSearch.id);
 assert.equal((await decide(buyer,rankingHome,rankingSearch,true)).charged,0);
 await activate(seller,'property',rankingHome.id);
@@ -246,11 +245,12 @@ assert.ok(ranked.items[1].searchSpecificity>ranked.items[2].searchSpecificity);
 assert.ok(ranked.items.every(item=>Number.isInteger(item.searchSpecificity)&&item.searchSpecificity>=0&&item.searchSpecificity<=100));
 await decide(seller,rankingHome,partialSearch,true,true,400);
 for(const item of ranked.items) await decide(seller,rankingHome,{id:item.searchRequestId},false);
-assert.equal((await feed(seller)).requiresApproximateConsent,true);
-const sellerNear = await feed(seller,true);
+const sellerNear = await feed(seller);
+assert.equal(sellerNear.stage,'approximate');assert.equal(sellerNear.requiresApproximateConsent,false);
+assert.deepEqual((await feed(seller,true)).items.map(searchId),sellerNear.items.map(searchId),'The legacy option preserves automatic seller ordering');
 assert.equal(sellerNear.items.length,1);assert.equal(searchId(sellerNear.items[0]),partialSearch.id);
 assert.equal(sellerNear.items[0].likedYou,true);assert.ok(score(sellerNear.items[0])<100);
-const sellerNearLike = await decide(seller,rankingHome,partialSearch,true,true);
+const sellerNearLike = await decide(seller,rankingHome,partialSearch,true);
 assert.equal(sellerNearLike.charged,2);assert.ok(sellerNearLike.matchId);
 assert.equal((await decide(seller,rankingHome,partialSearch,true,true)).charged,0);
 assert.equal((await feed(seller,true)).items.length,0);
@@ -268,8 +268,7 @@ const mappingBody = {...searchBase,type:'Telek',title:'Location-index holiday se
   city:mappingTown,locationIds:[`city:${mappingTown}`]};
 const mappingSearch = await search(mappingBody.title,mappingBody,secondBuyer);
 await activate(seller,'property',mappingHome.id);
-assert.equal((await feed(seller)).requiresApproximateConsent,true);
-const initialMapping=await feed(seller,true);
+const initialMapping=await feed(seller);assert.equal(initialMapping.stage,'approximate');assert.equal(initialMapping.requiresApproximateConsent,false);
 assert.equal(initialMapping.items.length,1);assert.equal(searchId(initialMapping.items[0]),mappingSearch.id);
 assert.equal(initialMapping.items[0].isExact,false,'A search outside the property location is partial, not an exact reverse-index result');
 assert.ok(score(initialMapping.items[0])>=20&&score(initialMapping.items[0])<100,
@@ -329,9 +328,9 @@ const freeTextOutside=await property('Visible free-text street outside the selec
 });
 assert.equal(freeTextOutside.addressDetails.streetId,null);
 const freeTextGate=await feed(buyer);
-assert.equal(freeTextGate.items.length,0);assert.equal(freeTextGate.hasApproximate,true);
-assert.equal(freeTextGate.requiresApproximateConsent,true);
-const freeTextPage=await feed(buyer,true);
+assert.equal(freeTextGate.items.length,1);assert.equal(freeTextGate.hasApproximate,true);
+assert.equal(freeTextGate.requiresApproximateConsent,false);
+const freeTextPage=await feed(buyer,true);assert.deepEqual(freeTextPage.items.map(propertyId),freeTextGate.items.map(propertyId));
 assert.equal(freeTextPage.items.length,1);const freeTextCard=freeTextPage.items[0];
 assert.equal(propertyId(freeTextCard),freeTextOutside.id);assert.equal(freeTextCard.isExact,false);
 assert.ok(score(freeTextCard)>0&&score(freeTextCard)<100);
@@ -364,7 +363,7 @@ const attributeSearch=await search('Complete SQL distance parity search',{
 });
 await activate(buyer,'search',attributeSearch.id);
 const attributeGate=await feed(buyer);
-assert.equal(attributeGate.requiresApproximateConsent,true);
+assert.equal(attributeGate.requiresApproximateConsent,false);assert.equal(attributeGate.stage,'approximate');
 const attributePage=await feed(buyer,true);
 assert.equal(attributePage.stage,'approximate');
 const attributeCard=attributePage.items.find(item=>propertyId(item)===attributeHome.id);
@@ -394,7 +393,7 @@ assert.equal((await api('/matches?activeOnly=true',{token:seller.token})).some(r
 assert.ok((await api('/matches',{token:seller.token})).some(row=>row.id===matched.id));
 
 // Discovery's rounded relevance floor belongs in SQL, including availability.
-// Keep20, remove19/zero, and do not offer consent after the last20+ pair ends.
+// Keep20, remove19/zero, and finish the partial phase after the last20+ pair ends.
 const thresholdBody={type:'Garázs',maxPrice:null,minArea:null,maxArea:50,minRooms:null};
 const thresholdSearch=await search('Rounded discovery relevance floor',thresholdBody);
 await activate(buyer,'search',thresholdSearch.id);
@@ -408,19 +407,19 @@ const threshold20=await property('Rounded twenty relevance property',{type:'Gar�
 const threshold19=await property('Rounded nineteen relevance property',{type:'Garázs',area:260});
 const thresholdZero=await property('Rounded zero relevance property',{type:'Garázs',area:10000});
 const thresholdGate=await feed(buyer);
-assert.equal(thresholdGate.requiresApproximateConsent,true);
-const thresholdPage=await feed(buyer,true);
+assert.equal(thresholdGate.requiresApproximateConsent,false);assert.equal(thresholdGate.stage,'approximate');
+const thresholdPage=await feed(buyer,true);assert.deepEqual(thresholdPage.items.map(propertyId),thresholdGate.items.map(propertyId));
 assert.deepEqual(thresholdPage.items.map(item=>[propertyId(item),score(item)]),[[threshold20.id,20]]);
-await decide(buyer,threshold20,thresholdSearch,false,true);
+await decide(buyer,threshold20,thresholdSearch,false);
 for(const optedIn of [false,true]){
   const empty=await feed(buyer,optedIn);assert.deepEqual(empty.items,[]);assert.equal(empty.hasApproximate,false);assert.equal(empty.requiresApproximateConsent,false);
 }
 const sellerThreshold19=await search('Seller nineteen relevance search',{...thresholdBody,maxArea:48},secondBuyer);
 const sellerThresholdZero=await search('Seller zero relevance search',{...thresholdBody,maxArea:1},secondBuyer);
 await activate(seller,'property',threshold20.id);
-const sellerThresholdPage=await feed(seller,true);
+const sellerThresholdPage=await feed(seller);
 assert.equal(score(sellerThresholdPage.items.find(item=>searchId(item)===thresholdSearch.id)),20);
 assert.equal(sellerThresholdPage.items.some(item=>[sellerThreshold19.id,sellerThresholdZero.id].includes(searchId(item))),false);
 assert.ok(sellerThresholdPage.items.every(item=>score(item)>=20));
 
-console.log(`Matching API smoke passed: exact 100% and >50-candidate exhaustion, relevance20 floor and availability, active-profile match scope with account-wide conversations, value/specialization ordering, nearby location partials and hard type filters, explicit partial consent, graded distances, privacy, mutual matches, exactly-once billing and indexed location edits/overlaps. ${feedTimes.length} real feed reads; maximum observed ${Math.round(Math.max(...feedTimes))} ms.`);
+console.log(`Matching API smoke passed: exact 100% and >50-candidate exhaustion, relevance20 floor and availability, active-profile match scope with account-wide conversations, value/specialization ordering, nearby location partials and hard type filters, automatic exact-first partial continuation, graded distances, privacy, mutual matches, exactly-once billing and indexed location edits/overlaps. ${feedTimes.length} real feed reads; maximum observed ${Math.round(Math.max(...feedTimes))} ms.`);
