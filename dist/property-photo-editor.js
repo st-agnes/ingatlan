@@ -151,33 +151,117 @@ const grip='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-wi
 /** One shared picker is used during creation and later editing. */
 export async function attachPropertyPhotoEditor(container,options={}){
  if(!container?.ownerDocument)throw error('A fényképszerkesztő helye nem található.','PHOTO_CONTAINER_REQUIRED');
- const session=createPropertyPhotoSession(options),document=container.ownerDocument;let alive=true,message='',drag=null,renderedSignature='';
+ const session=createPropertyPhotoSession(options),document=container.ownerDocument,view=document.defaultView||globalThis;let alive=true,message='',drag=null,renderedSignature='';
  const render=reason=>{
-  if(!alive||options.isCurrent&&options.isCurrent()===false)return;if(reason)message=reason.message||String(reason);
+  if(!alive||options.signal?.aborted||options.isCurrent&&options.isCurrent()===false){clearDrag({focus:false});return;}if(reason)message=reason.message||String(reason);
   const focused=document.activeElement,focusId=container.contains(focused)?focused?.dataset?.photoId:null,focusRemove=focused?.hasAttribute?.('data-photo-remove'),focusConsent=focused?.hasAttribute?.('data-photo-consent');
   const photos=session.getPhotos(),plan=session.getPlan(),busy=session.isPreparing(),progress=session.getProgress(),free=plan.availableSlots;
   const progressContent=progress?`<strong>${progress.phase==='saving'?'A képek feltöltve, mentjük a hirdetést…':progress.phase==='error'?'A feltöltés megszakadt. Az elkészült képeket megőriztük.':`${progress.current} / ${progress.total} kép feltöltése…`}</strong><span>${progress.completed} / ${progress.total} kép · ${progress.percent}%</span><progress max="100" value="${progress.percent}"></progress>`:'';
   const signature=JSON.stringify({photos:photos.map(photo=>[photo.id,photo.src,photo.uploaded,photo.expired,photo.expiresAt]),plan,busy,message});
   const existingProgress=container.querySelector('[data-photo-progress]');
   if(signature===renderedSignature&&progress&&existingProgress){existingProgress.innerHTML=progressContent;existingProgress.setAttribute('aria-valuenow',String(progress.percent));existingProgress.setAttribute('aria-valuetext',`${progress.completed} / ${progress.total} kép feltöltve`);return;}
+  // An asynchronous draft write or upload must retire the preview before replacing its DOM.
+  clearDrag({focus:false});
   renderedSignature=signature;container.classList.add('property-photo-editor');
-  const photoMarkup=photo=>`<li class="property-photo-item${photo.expired?' is-expired':''}" data-photo-id="${esc(photo.id)}" data-photo-index="${photo.index}"><img src="${esc(photo.src)}" alt="${photo.index===0?'Fő kép':`${photo.index+1}. fénykép`}" loading="lazy">${photo.expired?`<button type="button" class="property-photo-renew" data-photo-renew data-photo-id="${esc(photo.id)}"${busy?' disabled':''}>Újravásárlás</button>`:''}<div class="property-photo-caption"><div class="property-photo-number"><strong>${photo.index===0?'Fő kép':`${photo.index+1}. kép`}</strong>${photo.isPaid?`<span class="property-photo-unit-price">1 kredit (${esc(formatCreditPrice(1))})</span>`:''}</div><span>${esc(photo.name)}</span>${photo.expired?'<small class="property-photo-expired-label">Lejárt kép</small>':photo.expiresAt?`<small>Érvényes: ${esc(new Date(photo.expiresAt).toLocaleDateString('hu-HU'))}</small>`:photo.local?`<small>${photo.uploaded?'Feltöltve, mentésre vár':'Mentéskor töltjük fel'}</small>`:''}</div><div class="property-photo-actions"><button type="button" data-photo-drag data-photo-id="${esc(photo.id)}" aria-label="${photo.index+1}. kép áthelyezése húzással; Alt és nyílbillentyűkkel is mozgatható"${busy?' disabled':''}>${grip}<span>Átrendezés</span></button><button type="button" data-photo-remove data-photo-id="${esc(photo.id)}" aria-label="${photo.index+1}. kép törlése" title="Kép törlése"${busy?' disabled':''}>${trash}</button></div></li>`;
-  container.innerHTML=`<div class="property-photo-heading"><strong>Az ingatlan fényképei</strong><span>${photos.length} kép</span></div><p class="property-photo-help">Az első kép lesz a fő kép. Húzd a képeket a kívánt sorrendbe. JPEG, PNG vagy WebP, képenként legfeljebb 15 MiB és 40 megapixel.</p><h3 class="property-photo-section-title">Ingyenes fényképek hozzáadása</h3><input data-photo-files class="property-photo-file-input" type="file" multiple accept="image/jpeg,image/png,image/webp" aria-label="Fényképek kiválasztása a szabad képhelyekre"${busy||!free?' disabled':''}><ol class="property-photo-list"><li class="property-photo-upload-slot"><button type="button" data-photo-select${busy||!free?' disabled':''}><span aria-hidden="true">＋</span><strong>${free} db kép feltöltése</strong></button></li>${photos.map(photoMarkup).join('')}</ol><section class="property-photo-paid"><h3 class="property-photo-section-title">Fizetett képek hozzáadása</h3><p>1 kép ára 1 kredit (${esc(formatCreditPrice(1))})/kép fél évre. Legfeljebb 100 fizetett képet adhatsz hozzá.</p><input data-photo-paid-files class="property-photo-file-input" type="file" multiple accept="image/jpeg,image/png,image/webp" aria-label="Fizetett képek kiválasztása"${busy||photos.length===MAX_PROPERTY_PHOTOS?' disabled':''}><button type="button" data-photo-paid-select${busy||photos.length===MAX_PROPERTY_PHOTOS?' disabled':''}>Fizetett képek kiválasztása</button>${plan.cost>0?`<p class="property-photo-cost"><strong>${plan.cost} fizetett kép: ${plan.cost} kredit (${esc(formatCreditPrice(plan.cost))}) fél évre.</strong></p><label class="property-photo-consent"><input data-photo-consent type="checkbox"${plan.consented?' checked':''}${busy?' disabled':''}>Jóváhagyom a ${plan.cost} kredit (${esc(formatCreditPrice(plan.cost))}) felhasználását a hirdetés mentésekor.</label>`:''}</section>${progress?`<div class="property-photo-upload-progress" data-photo-progress role="progressbar" aria-label="Fényképek feltöltése" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress.percent}" aria-valuetext="${progress.completed} / ${progress.total} kép feltöltve">${progressContent}</div>`:''}<p class="property-photo-status${message?' is-error':''}" role="${message?'alert':'status'}">${esc(message)}</p>`;
+  const photoMarkup=photo=>`<li class="property-photo-item${photo.expired?' is-expired':''}" data-photo-id="${esc(photo.id)}" data-photo-index="${photo.index}"><img src="${esc(photo.src)}" alt="${photo.index===0?'Fő kép':`${photo.index+1}. fénykép`}" loading="lazy" draggable="false">${photo.expired?`<button type="button" class="property-photo-renew" data-photo-renew data-photo-id="${esc(photo.id)}"${busy?' disabled':''}>Újravásárlás</button>`:''}<div class="property-photo-caption"><div class="property-photo-number"><strong>${photo.index===0?'Fő kép':`${photo.index+1}. kép`}</strong>${photo.isPaid?`<span class="property-photo-unit-price">1 kredit (${esc(formatCreditPrice(1))})</span>`:''}</div><span>${esc(photo.name)}</span>${photo.expired?'<small class="property-photo-expired-label">Lejárt kép</small>':photo.expiresAt?`<small>Érvényes: ${esc(new Date(photo.expiresAt).toLocaleDateString('hu-HU'))}</small>`:photo.local?`<small>${photo.uploaded?'Feltöltve, mentésre vár':'Mentéskor töltjük fel'}</small>`:''}</div><div class="property-photo-actions"><button type="button" data-photo-drag data-photo-id="${esc(photo.id)}" aria-label="${photo.index+1}. kép áthelyezése húzással; Alt és nyílbillentyűkkel is mozgatható"${busy?' disabled':''}>${grip}<span>Átrendezés</span></button><button type="button" data-photo-remove data-photo-id="${esc(photo.id)}" aria-label="${photo.index+1}. kép törlése" title="Kép törlése"${busy?' disabled':''}>${trash}</button></div></li>`;
+  container.innerHTML=`<div class="property-photo-heading"><strong>Az ingatlan fényképei</strong><span>${photos.length} kép</span></div><p class="property-photo-help">Az első kép lesz a fő kép. Húzd a képeket a kívánt helyre; telefonon az Átrendezés gombot fogd meg. Billentyűzettel az Alt és a nyilak rendeznek, húzás közben az Escape megszakít. JPEG, PNG vagy WebP, képenként legfeljebb 15 MiB és 40 megapixel.</p><h3 class="property-photo-section-title">Ingyenes fényképek hozzáadása</h3><input data-photo-files class="property-photo-file-input" type="file" multiple accept="image/jpeg,image/png,image/webp" aria-label="Fényképek kiválasztása a szabad képhelyekre"${busy||!free?' disabled':''}><ol class="property-photo-list"><li class="property-photo-upload-slot"><button type="button" data-photo-select${busy||!free?' disabled':''}><span aria-hidden="true">＋</span><strong>${free} db kép feltöltése</strong></button></li>${photos.map(photoMarkup).join('')}</ol><section class="property-photo-paid"><h3 class="property-photo-section-title">Fizetett képek hozzáadása</h3><p>1 kép ára 1 kredit (${esc(formatCreditPrice(1))})/kép fél évre. Legfeljebb 100 fizetett képet adhatsz hozzá.</p><input data-photo-paid-files class="property-photo-file-input" type="file" multiple accept="image/jpeg,image/png,image/webp" aria-label="Fizetett képek kiválasztása"${busy||photos.length===MAX_PROPERTY_PHOTOS?' disabled':''}><button type="button" data-photo-paid-select${busy||photos.length===MAX_PROPERTY_PHOTOS?' disabled':''}>Fizetett képek kiválasztása</button>${plan.cost>0?`<p class="property-photo-cost"><strong>${plan.cost} fizetett kép: ${plan.cost} kredit (${esc(formatCreditPrice(plan.cost))}) fél évre.</strong></p><label class="property-photo-consent"><input data-photo-consent type="checkbox"${plan.consented?' checked':''}${busy?' disabled':''}>Jóváhagyom a ${plan.cost} kredit (${esc(formatCreditPrice(plan.cost))}) felhasználását a hirdetés mentésekor.</label>`:''}</section>${progress?`<div class="property-photo-upload-progress" data-photo-progress role="progressbar" aria-label="Fényképek feltöltése" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress.percent}" aria-valuetext="${progress.completed} / ${progress.total} kép feltöltve">${progressContent}</div>`:''}<p class="property-photo-sort-status" data-photo-sort-status role="status" aria-live="polite" aria-atomic="true"></p><p class="property-photo-status${message?' is-error':''}" role="${message?'alert':'status'}">${esc(message)}</p>`;
   if(focusId){const button=container.querySelector(`button[data-photo-id="${focusId}"]${focusRemove?'[data-photo-remove]':'[data-photo-drag]'}:not(:disabled)`);button?.focus({preventScroll:true});}else if(focusConsent)container.querySelector('[data-photo-consent]')?.focus({preventScroll:true});
  };
  session.onViewChange(render);
  const attempt=promise=>Promise.resolve(promise).catch(reason=>{if(alive){message=reason.message||'A fényképek módosítása nem sikerült.';render();}});
  const change=event=>{if(event.target.matches('[data-photo-files]')){message='';attempt(session.addFiles(event.target.files));}if(event.target.matches('[data-photo-paid-files]')){message='';attempt(session.addPaidFiles(event.target.files));}if(event.target.matches('[data-photo-consent]')){message='';attempt(session.confirmCapacity(event.target.checked));}};
  const click=event=>{const target=event.target.closest('button');if(!target||!container.contains(target))return;if(target.hasAttribute('data-photo-select'))container.querySelector('[data-photo-files]')?.click();if(target.hasAttribute('data-photo-paid-select'))container.querySelector('[data-photo-paid-files]')?.click();if(target.hasAttribute('data-photo-remove')){message='';attempt(session.remove(target.dataset.photoId));}if(target.hasAttribute('data-photo-renew')){message='';attempt(session.renew(target.dataset.photoId));}};
- const keydown=event=>{const target=event.target.closest('[data-photo-drag]');if(!target||!event.altKey||!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key))return;event.preventDefault();message='';attempt(session.move(target.dataset.photoId,['ArrowLeft','ArrowUp'].includes(event.key)?-1:1));};
- const targetIndex=(x,y)=>{const node=document.elementFromPoint(x,y)?.closest('.property-photo-item');return node&&container.contains(node)?Number(node.dataset.photoIndex):null;};
- const clearDrag=()=>{if(drag?.node){drag.node.classList.remove('is-dragging');try{drag.handle.releasePointerCapture?.(drag.pointerId);}catch{}}container.querySelectorAll('.is-drop-target').forEach(node=>node.classList.remove('is-drop-target'));drag=null;};
- const pointerdown=event=>{const handle=event.target.closest('[data-photo-drag]');if(!handle||session.isPreparing()||event.button!==0)return;const node=handle.closest('.property-photo-item');drag={id:handle.dataset.photoId,node,handle,pointerId:event.pointerId,x:event.clientX,y:event.clientY,to:Number(node.dataset.photoIndex),moved:false};try{handle.setPointerCapture?.(event.pointerId);}catch{}};
- const pointermove=event=>{if(!drag||drag.pointerId!==event.pointerId)return;if(Math.hypot(event.clientX-drag.x,event.clientY-drag.y)<6&&!drag.moved)return;event.preventDefault();drag.moved=true;drag.node.classList.add('is-dragging');const index=targetIndex(event.clientX,event.clientY);if(index!==null)drag.to=index;container.querySelectorAll('.is-drop-target').forEach(node=>node.classList.remove('is-drop-target'));container.querySelector(`.property-photo-item[data-photo-index="${drag.to}"]`)?.classList.add('is-drop-target');};
- const pointerup=event=>{if(!drag||drag.pointerId!==event.pointerId)return;const finished=drag;clearDrag();if(finished.moved){message='';attempt(session.moveTo(finished.id,finished.to));}};
- const pointercancel=()=>clearDrag();
- const events={change,click,keydown,pointerdown,pointermove,pointerup,pointercancel};for(const [name,handler]of Object.entries(events))container.addEventListener(name,handler);
- const cleanup=session.cleanup;session.cleanup=session.dispose=()=>{alive=false;clearDrag();for(const [name,handler]of Object.entries(events))container.removeEventListener(name,handler);cleanup();};
+ const announce=text=>{const status=container.querySelector('[data-photo-sort-status]');if(status)status.textContent=text;};
+ const dragIsCurrent=()=>alive&&container.isConnected&&!options.signal?.aborted&&(!options.isCurrent||options.isCurrent()!==false)&&!session.isPreparing();
+ const clearDrag=({restore=true,focus=true}={})=>{
+  if(!drag)return;const finished=drag;drag=null;
+  view.cancelAnimationFrame?.(finished.frame);for(const animation of finished.animations.values())animation.cancel();
+  if(finished.placeholder){
+   finished.placeholder.replaceWith(finished.node);
+   if(restore)for(const child of finished.order)finished.list.append(child);
+   finished.node.classList.remove('is-dragging');finished.overlay.remove();container.classList.remove('is-photo-sorting');
+   if(finished.temporaryTabIndex)container.removeAttribute('tabindex');
+  }
+  try{container.releasePointerCapture?.(finished.pointerId);}catch{}
+  if(focus&&finished.moved&&alive&&container.isConnected&&document.hasFocus?.()!==false)finished.handle.focus({preventScroll:true});
+ };
+ // Layout coordinates ignore the FLIP transform, so animated neighbours cannot
+ // make the insertion point oscillate underneath a stationary pointer.
+ const slotRect=(list,node)=>{const rect=list.getBoundingClientRect();return {left:rect.left+node.offsetLeft,top:rect.top+node.offsetTop,width:node.offsetWidth,height:node.offsetHeight};};
+ const preview=()=>{
+  if(!drag?.moved)return;const current=drag,slots=[...current.list.children].filter(node=>node===current.placeholder||node.classList.contains('property-photo-item'));
+  let destination=current.to,distanceY=Infinity,distanceX=Infinity;
+  slots.forEach((node,index)=>{const rect=slotRect(current.list,node),dy=Math.max(rect.top-current.y,0,current.y-rect.top-rect.height),dx=Math.abs(current.x-rect.left-rect.width/2);if(dy<distanceY||dy===distanceY&&dx<distanceX){distanceY=dy;distanceX=dx;destination=index;}});
+  if(destination===current.to)return;
+  const siblings=slots.filter(node=>node!==current.placeholder),before=new Map(siblings.map(node=>[node,node.getBoundingClientRect()]));
+  current.list.insertBefore(current.placeholder,siblings[destination]||null);current.to=destination;
+  current.placeholder.querySelector('.property-photo-placeholder-label').textContent=`${destination+1}. helyre kerül`;
+  announce(`${current.name}: ${destination+1}. hely. Elengedéssel helyezheted át, az Escape megszakítja.`);
+  for(const node of siblings){
+   current.animations.get(node)?.cancel();current.animations.delete(node);
+   const from=before.get(node),to=node.getBoundingClientRect(),x=from.left-to.left,y=from.top-to.top;
+   if((x||y)&&!view.matchMedia?.('(prefers-reduced-motion: reduce)').matches&&typeof node.animate==='function'){
+    const animation=node.animate([{transform:`translate(${x}px, ${y}px)`},{transform:'translate(0, 0)'}],{duration:190,easing:'cubic-bezier(.2,.8,.2,1)'});current.animations.set(node,animation);
+    animation.finished.then(()=>{if(current.animations.get(node)===animation)current.animations.delete(node);},()=>{});
+   }
+  }
+ };
+ const scrollParents=list=>{
+  const parents=[];for(let node=list.parentElement;node&&node!==document.scrollingElement;node=node.parentElement)if(node.scrollHeight>node.clientHeight&&/(auto|scroll)/.test(view.getComputedStyle(node).overflowY))parents.push(node);
+  if(document.scrollingElement)parents.push(document.scrollingElement);return parents;
+ };
+ const autoScroll=(current,elapsed)=>{
+  for(const node of current.scrollParents){
+   const root=node===document.scrollingElement,rect=root?{top:0,bottom:view.innerHeight}:node.getBoundingClientRect(),top=Math.max(0,rect.top),bottom=Math.min(view.innerHeight,rect.bottom),edge=Math.min(64,(bottom-top)/3);
+   if(edge<=0)continue;const up=Math.max(0,Math.min(1,(top+edge-current.y)/edge)),down=Math.max(0,Math.min(1,(current.y-bottom+edge)/edge)),amount=(down-up)*18*elapsed/16.67;
+   if(amount&&((amount<0&&node.scrollTop>0)||(amount>0&&node.scrollTop<node.scrollHeight-node.clientHeight))){node.scrollTop+=amount;break;}
+  }
+ };
+ const tick=time=>{
+  if(!drag?.moved)return;if(!dragIsCurrent()){clearDrag({focus:false});return;}
+  const elapsed=drag.lastFrame?Math.min(32,time-drag.lastFrame):16.67;drag.lastFrame=time;autoScroll(drag,elapsed);preview();drag.frame=view.requestAnimationFrame(tick);
+ };
+ const lift=()=>{
+  const current=drag,rect=current.node.getBoundingClientRect(),computed=view.getComputedStyle(current.node),placeholder=document.createElement('li'),overlay=document.createElement('div');
+  current.order=[...current.list.children];current.offsetX=current.startX-rect.left;current.offsetY=current.startY-rect.top;current.moved=true;current.placeholder=placeholder;current.overlay=overlay;
+  placeholder.className='property-photo-placeholder';placeholder.setAttribute('aria-hidden','true');placeholder.style.height=`${rect.height}px`;placeholder.innerHTML=`<span class="property-photo-placeholder-label">${current.to+1}. helyre kerül</span>`;
+  overlay.className='property-photo-editor property-photo-drag-overlay';overlay.setAttribute('aria-hidden','true');overlay.setAttribute('inert','');Object.assign(overlay.style,{width:`${rect.width}px`,height:`${rect.height}px`,fontFamily:computed.fontFamily,fontSize:computed.fontSize,lineHeight:computed.lineHeight});
+  // Focus stays in the editor while the real card lives in an aria-hidden overlay.
+  if(current.node.contains(document.activeElement)){current.temporaryTabIndex=!container.hasAttribute('tabindex');if(current.temporaryTabIndex)container.setAttribute('tabindex','-1');container.focus({preventScroll:true});}
+  current.node.replaceWith(placeholder);overlay.append(current.node);document.body.append(overlay);current.node.classList.add('is-dragging');container.classList.add('is-photo-sorting');
+  current.scrollParents=scrollParents(current.list);announce(`${current.name} felemelve. ${current.to+1}. hely. Elengedéssel helyezheted át, az Escape megszakítja.`);current.frame=view.requestAnimationFrame(tick);
+ };
+ const positionOverlay=()=>{drag.overlay.style.transform=`translate3d(${drag.x-drag.offsetX}px, ${drag.y-drag.offsetY}px, 0)`;};
+ const keydown=event=>{
+  if(drag&&event.key==='Escape'){event.preventDefault();event.stopPropagation();clearDrag();announce('Az átrendezést megszakítottad.');return;}
+  if(drag)return;const target=event.target.closest?.('[data-photo-drag]');if(!target||!container.contains(target)||session.isPreparing()||!event.altKey||!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key))return;
+  event.preventDefault();message='';attempt(session.move(target.dataset.photoId,['ArrowLeft','ArrowUp'].includes(event.key)?-1:1));
+ };
+ const pointerdown=event=>{
+  if(drag||!dragIsCurrent()||event.isPrimary===false||event.button!==0)return;
+  const node=event.target.closest?.('.property-photo-item'),handle=node?.querySelector('[data-photo-drag]'),fromHandle=event.target.closest?.('[data-photo-drag]');
+  if(!node||!container.contains(node)||!handle||handle.disabled||event.pointerType==='touch'&&!fromHandle||!fromHandle&&event.target.closest('button,a,input,select,textarea,label'))return;
+  drag={id:node.dataset.photoId,name:node.querySelector('.property-photo-caption>span').textContent,node,handle,list:node.parentElement,pointerId:event.pointerId,startX:event.clientX,startY:event.clientY,x:event.clientX,y:event.clientY,to:[...node.parentElement.children].filter(child=>child.classList.contains('property-photo-item')).indexOf(node),moved:false,animations:new Map()};
+  // Capture on the stationary editor: reparenting the card cannot lose capture.
+  try{container.setPointerCapture?.(event.pointerId);}catch{}
+ };
+ const pointermove=event=>{
+  if(!drag||drag.pointerId!==event.pointerId)return;if(!dragIsCurrent()){clearDrag({focus:false});return;}
+  drag.x=event.clientX;drag.y=event.clientY;if(!drag.moved&&Math.hypot(drag.x-drag.startX,drag.y-drag.startY)<6)return;
+  event.preventDefault();if(!drag.moved)lift();positionOverlay();preview();
+ };
+ const pointerup=event=>{
+  if(!drag||drag.pointerId!==event.pointerId)return;const finished=drag,commit=finished.moved&&dragIsCurrent();
+  if(finished.moved)event.preventDefault();
+  clearDrag({restore:!commit});if(commit){message='';announce(`${finished.name}: ${finished.to+1}. helyre áthelyezve.`);attempt(session.moveTo(finished.id,finished.to));}
+ };
+ const pointercancel=event=>{if(drag&&(!event||event.pointerId===undefined||event.pointerId===drag.pointerId)){clearDrag({focus:dragIsCurrent()});announce('Az átrendezés megszakadt.');}};
+ const visibilitychange=()=>{if(document.hidden)pointercancel();};
+ const dragstart=event=>{if(event.target.closest?.('.property-photo-item'))event.preventDefault();};
+ const events={change,click,pointerdown,dragstart};for(const [name,handler]of Object.entries(events))container.addEventListener(name,handler);
+ const documentEvents={pointermove,pointerup,pointercancel,keydown,visibilitychange};for(const [name,handler]of Object.entries(documentEvents))document.addEventListener(name,handler,{capture:true,passive:false});
+ container.addEventListener('lostpointercapture',pointercancel);view.addEventListener?.('blur',pointercancel);options.signal?.addEventListener('abort',pointercancel,{once:true});
+ const cleanup=session.cleanup;session.cleanup=session.dispose=()=>{alive=false;clearDrag({focus:false});for(const [name,handler]of Object.entries(events))container.removeEventListener(name,handler);for(const [name,handler]of Object.entries(documentEvents))document.removeEventListener(name,handler,true);container.removeEventListener('lostpointercapture',pointercancel);view.removeEventListener?.('blur',pointercancel);options.signal?.removeEventListener('abort',pointercancel);cleanup();};
  try{await session.ready;if(!alive)throw cancelled();render();return session;}catch(reason){message=reason.message;if(alive){container.classList.add('property-photo-editor');container.innerHTML=`<p class="property-photo-status is-error" role="alert">${esc(message)}</p>`;}session.cleanup();throw reason;}
 }
 
