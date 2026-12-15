@@ -254,3 +254,107 @@ test('server-purged paid images disappear from a resumed owned draft instead of 
  const session=createPropertyPhotoSession({...f.options,ownerKey:'owner-a',photoSlots:[],images:[]});await session.ready;
  assert.equal(session.getPhotos().length,0);assert.equal(session.getPlan().cost,0);assert.deepEqual((await session.prepareForSave()).images,[]);session.cleanup();
 });
+
+// Independent format fixtures exercise metadata, orientation and resource bounds.
+{
+const join=(...arrays)=>Uint8Array.from(arrays.flatMap(bytes=>Array.from(bytes)));
+const text=value=>Uint8Array.from(value,char=>char.charCodeAt(0));
+const u32=(value,little=false)=>{const bytes=new Uint8Array(4);new DataView(bytes.buffer).setUint32(0,value,little);return bytes;};
+const exif=orientation=>{const bytes=new Uint8Array(26),view=new DataView(bytes.buffer);bytes.set(text('II'));view.setUint16(2,42,true);view.setUint32(4,8,true);view.setUint16(8,1,true);view.setUint16(10,0x112,true);view.setUint16(12,3,true);view.setUint32(14,1,true);view.setUint16(18,orientation,true);return bytes;};
+const blob=(bytes,type,name='original.jpg')=>Object.assign(new Blob([bytes],{type}),{name});
+const pngChunk=(type,data=new Uint8Array())=>join(u32(data.length),text(type),data,new Uint8Array(4));
+function png(width,height,{orientation,extraChunks=[]}={}){
+ const header=join(u32(width),u32(height),[8,2,0,0,0]);
+ return blob(join(text('\x89PNG\r\n\x1a\n'),pngChunk('IHDR',header),orientation?pngChunk('eXIf',exif(orientation)):[],...extraChunks,pngChunk('IEND')),'image/png','original.png');
+}
+const jpegSegment=(marker,data)=>join([0xff,marker,(data.length+2)>>8,(data.length+2)&255],data);
+function jpeg(width,height,{orientation,extraSegments=[]}={}){
+ const frame=join([8,height>>8,height&255,width>>8,width&255,3],[1,0x11,0,2,0x11,1,3,0x11,1]);
+ return blob(join([0xff,0xd8],orientation?jpegSegment(0xe1,join(text('Exif\0\0'),exif(orientation))):[],...extraSegments,jpegSegment(0xc0,frame),[0xff,0xda,0,2,0xff,0xd9]),'image/jpeg');
+}
+const webpChunk=(type,data)=>join(text(type),u32(data.length,true),data,data.length%2?[0]:[]);
+function webp(width,height,{kind='VP8X',orientation}={}){
+ let frame;
+ if(kind==='VP8X')frame=join([0,0,0,0],u32(width-1,true).slice(0,3),u32(height-1,true).slice(0,3));
+ if(kind==='VP8 ')frame=join([0,0,0,0x9d,1,0x2a,width&255,width>>8,height&255,height>>8]);
+ if(kind==='VP8L')frame=join([0x2f,(width-1)&255,((width-1)>>8)|(((height-1)&3)<<6),((height-1)>>2)&255,(height-1)>>10]);
+ const body=join(text('WEBP'),webpChunk(kind,frame),orientation?webpChunk('EXIF',exif(orientation)):[]);
+ return blob(join(text('RIFF'),u32(body.length,true),body),'image/webp','original.webp');
+}
+
+async function globals(values,action){
+ const descriptors=new Map(Object.keys(values).map(key=>[key,Object.getOwnPropertyDescriptor(globalThis,key)]));
+ try{for(const [key,value]of Object.entries(values))Object.defineProperty(globalThis,key,{configurable:true,writable:true,value});return await action();}
+ finally{for(const [key,descriptor]of descriptors)if(descriptor)Object.defineProperty(globalThis,key,descriptor);else delete globalThis[key];}
+}
+
+function codec(width,height,{types=['image/webp'],fail=false,ignoreResize=false}={}){
+ let closed=0;const options=[],canvases=[],encodes=[],fills=[];
+ class Canvas{
+  constructor(){canvases.push(this);}
+  getContext(){return {drawImage(){},fillRect(...args){fills.push(args);}};}
+  async convertToBlob(settings){encodes.push(settings);if(fail)throw Error('encode failed');return new Blob(['optimized'],{type:types[Math.min(encodes.length-1,types.length-1)]});}
+ }
+ return {options,canvases,encodes,fills,get closed(){return closed;},values:{document:undefined,OffscreenCanvas:Canvas,createImageBitmap:async(_file,value)=>{options.push(value);let w=width,h=height;if(!ignoreResize){const scale=value.resizeWidth?value.resizeWidth/w:value.resizeHeight?value.resizeHeight/h:1;w=Math.max(1,Math.round(w*scale));h=Math.max(1,Math.round(h*scale));}return {width:w,height:h,close(){closed++;}};}}};
+}
+
+
+
+test('48MP JPEG is decoded with only the longest resize axis and encoded before returning',async()=>{
+ const f=codec(8000,6000);await globals(f.values,async()=>{
+  const result=await inspectPropertyPhoto(jpeg(8000,6000));assert.equal(result.width,1920);assert.equal(result.height,1440);assert.equal(result.file.type,'image/webp');
+  assert.deepEqual(f.options,[{imageOrientation:'from-image',resizeWidth:1920,resizeQuality:'high'}]);assert.deepEqual(f.encodes,[{type:'image/webp',quality:.85}]);
+ });assert.equal(f.closed,1);assert.equal(f.canvases[0].width,0);assert.equal(f.canvases[0].height,0);
+});
+
+for(const [format,make]of [['JPEG',jpeg],['PNG',png],['WebP',webp]])test(`${format} EXIF6 rotation chooses portrait axis without stretching a panorama`,async()=>{
+ const f=codec(1000,10800);await globals(f.values,async()=>{
+  const result=await inspectPropertyPhoto(make(10800,1000,{orientation:6}));assert.deepEqual([result.width,result.height],[178,1920]);
+  assert.equal(f.options[0].resizeHeight,1920);assert.equal(f.options[0].resizeWidth,undefined);
+ });assert.equal(f.closed,1);
+});
+
+for(const kind of ['VP8X','VP8 ','VP8L'])test(`WebP ${kind.trim()} dimensions preserve an already-small original`,async()=>{
+ const f=codec(200,100);await globals(f.values,async()=>{assert.deepEqual(await inspectPropertyPhoto(webp(200,100,{kind})),{width:200,height:100});});assert.equal(f.encodes.length,0);assert.equal(f.closed,1);
+});
+
+test('minimal26byte VP8L header remains readable',async()=>{
+ const f=codec(1,1);await globals(f.values,async()=>{const file=webp(1,1,{kind:'VP8L'});assert.equal(file.size,26);assert.deepEqual(await inspectPropertyPhoto(file),{width:1,height:1});});
+});
+
+test('large metadata payloads are skipped and the whole original is never arrayBuffer-read',async()=>{
+ const payload=new Uint8Array(65500),raw=jpeg(8000,6000,{extraSegments:Array.from({length:100},()=>jpegSegment(0xe2,payload))});let readBytes=0;
+ const file={type:raw.type,size:raw.size,arrayBuffer(){throw Error('whole-file read');},slice(start,end){readBytes+=end-start;return raw.slice(start,end);}};
+ const f=codec(8000,6000);await globals(f.values,async()=>{assert.equal((await inspectPropertyPhoto(file)).file.type,'image/webp');});assert.ok(readBytes<2048);assert.ok(raw.size>6*1024*1024);
+});
+
+test('large PNG with more than256 IDAT chunks is still processed',async()=>{
+ const file=png(8001,5000,{extraChunks:Array.from({length:600},()=>pngChunk('IDAT',new Uint8Array(32768)))}),f=codec(8001,5000);assert.ok(file.size>MAX_PROPERTY_PHOTO_BYTES);
+ await globals(f.values,async()=>{const result=await inspectPropertyPhoto(file);assert.equal(result.file.type,'image/webp');assert.equal(result.width,1920);assert.ok(result.file.size<file.size);});assert.equal(f.closed,1);
+});
+
+test('unsupported WebP encoder falls back to JPEG and flattens transparency',async()=>{
+ const f=codec(4000,3000,{types:['image/png','image/jpeg']});await globals(f.values,async()=>{assert.equal((await inspectPropertyPhoto(png(4000,3000))).file.type,'image/jpeg');});
+ assert.deepEqual(f.encodes.map(value=>value.type),['image/webp','image/jpeg']);assert.deepEqual(f.fills,[[0,0,1920,1440]]);assert.equal(f.closed,1);assert.equal(f.canvases[0].width,0);
+});
+
+
+
+test('unknown or corrupt headers never trigger a full-size decode',async()=>{
+ let calls=0;await globals({createImageBitmap:async()=>{calls++;}},async()=>{await assert.rejects(inspectPropertyPhoto(blob(text('corrupt'),'image/jpeg')),reason=>reason.code==='PHOTO_DECODE_FAILED');});assert.equal(calls,0);
+});
+
+test('a browser ignoring resize on48MP input releases it and reports unsupported processing',async()=>{
+ const f=codec(8000,6000,{ignoreResize:true});await globals(f.values,async()=>{await assert.rejects(inspectPropertyPhoto(jpeg(8000,6000)),reason=>reason.code==='PHOTO_RESIZE_UNAVAILABLE');});assert.equal(f.closed,1);assert.equal(f.canvases.length,0);
+});
+
+test('a browser without scaled bitmap decoding never falls back to full-size48MP Image',async()=>{
+ let calls=0;await globals({createImageBitmap:undefined,Image:class{constructor(){calls++;}}},async()=>{await assert.rejects(inspectPropertyPhoto(jpeg(8000,6000)),reason=>reason.code==='PHOTO_RESIZE_UNAVAILABLE');});assert.equal(calls,0);
+});
+
+test('legacy Image load listener is installed before src and its URL is released',async()=>{
+ const f=codec(3000,2000),revoked=[];class Image{naturalWidth=3000;naturalHeight=2000;set src(value){if(value)this.onload();}}
+ await globals({...f.values,createImageBitmap:undefined,Image,URL:{createObjectURL:()=>'blob:legacy',revokeObjectURL:url=>revoked.push(url)}},async()=>{assert.equal((await inspectPropertyPhoto(png(3000,2000))).file.type,'image/webp');});assert.deepEqual(revoked,['blob:legacy']);assert.equal(f.canvases[0].width,0);
+});
+
+}
