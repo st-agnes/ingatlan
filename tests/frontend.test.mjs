@@ -1904,7 +1904,7 @@ async function bufferedDiscoveryFixture({size=80,hasApproximate=false}={}){
  const rows=(active=local.getState().active)=>Array.from({length:size},(_,index)=>({...seed,id:`${phase}-${active.id}-${index}`,title:`${phase} ajánlat ${index}`,likedYou:false,pair:{propertyId:`${phase}-${active.id}-${index}`,searchId:active.id}})).filter(item=>!decided.has(JSON.stringify(item.pair)));
  const t=await setup({hosted:true,authenticated:true,hash:'#discover',regionStorage:{'otthonra.api':'buffer-session'},apiOverrides:{
   getState:()=>{calls.state++;return local.getState();},activate:(kind,id)=>local.activate(kind,id),pendingFeedback:()=>{calls.pending++;return null;},
-  recommendations:options=>{calls.feed++;const active={...local.getState().active},snapshot={active,items:rows(active).slice(0,50),stage:'exact',hasApproximate};if(held){const hold=held;held=null;hold.started=true;return hold.promise.then(()=>snapshot);}return snapshot;},
+  recommendations:options=>{calls.feed++;const active={...local.getState().active},exact=rows(active).slice(0,50),partial=hasApproximate?[{...seed,id:`partial-${active.id}`,title:'Automatikus részleges ajánlat',score:75,isExact:false,likedYou:false,pair:{propertyId:`partial-${active.id}`,searchId:active.id}}].filter(item=>!decided.has(JSON.stringify(item.pair))):[],snapshot={active,items:exact.length?exact:partial,stage:exact.length?'exact':partial.length?'approximate':'empty',hasApproximate};if(held){const hold=held;held=null;hold.started=true;return hold.promise.then(()=>snapshot);}return snapshot;},
   decide:async(item,liked)=>{calls.writes++;if(failed)throw Object.assign(new Error('Átmeneti mentési hiba'),{status:503});decided.add(JSON.stringify(item.pair));return{match:null,matchId:null,recorded:true,matchCreated:false,charged:0,credits:91,feedbackPrompt:null};}
  }});
  return{...t,local,calls,decided,rows,hold(){let release;const value={started:false,promise:new Promise(resolve=>{release=resolve;}),release:()=>release()};held=value;return value;},setPhase(value){phase=value;},setFailed(value){failed=value;}};
@@ -1942,12 +1942,22 @@ test('a new mutual connection removes sibling recommendations and a late refill 
  });
 });
 
-test('buffered discovery knows the end of a short batch, offers partial consent locally and leaves a rejected write on its current card',async()=>{
+test('buffered discovery automatically continues after a short exact batch and leaves a rejected write on its current card',async()=>{
  const t=await bufferedDiscoveryFixture({size:3,hasApproximate:true}),initial={...t.calls},first=t.ui.getRecommendations()[0].id;
  t.setFailed(true);await t.click({action:'pass'});assert.equal(t.ui.getRecommendations()[0].id,first);assert.equal(t.document.getElementById('toast').textContent,'Átmeneti mentési hiba');assert.deepEqual(t.calls,{...initial,writes:1},'A failed mutation neither consumes nor triggers reads');
  t.setFailed(false);for(let index=0;index<3;index++)await t.click({action:'pass'});
- assert.equal(t.ui.getRecommendations().length,0);assert.equal(t.calls.feed,initial.feed);assert.equal(t.calls.state,initial.state);assert.equal(t.calls.pending,initial.pending);assert.match(t.document.getElementById('app').innerHTML,/Elfogytak a tökéletes egyezések/);
- await t.click({action:'approximate-accept'});assert.equal(t.calls.feed,initial.feed+1,'Explicit partial consent fetches only the feed');assert.equal(t.calls.state,initial.state);assert.equal(t.calls.pending,initial.pending);
+ await settle();assert.equal(t.ui.getRecommendations().length,1);assert.equal(t.ui.getRecommendations()[0].title,'Automatikus részleges ajánlat');assert.equal(t.calls.feed,initial.feed+1,'Exact exhaustion fetches one partial batch without another user action');assert.equal(t.calls.state,initial.state);assert.equal(t.calls.pending,initial.pending);assert.doesNotMatch(t.document.getElementById('app').innerHTML,/Elfogytak a tökéletes egyezések|data-action="approximate-accept"/);
+ await t.click({action:'pass'});await settle();assert.equal(t.ui.getRecommendations().length,0);assert.equal(t.calls.feed,initial.feed+1,'A short exhausted partial batch does not trigger a repeat request');assert.match(t.document.getElementById('app').innerHTML,/Nincs több ajánlás egyelőre/);
+});
+
+test('a late exact refill whose snapshot was consumed continues once into partial discovery',async()=>{
+ const t=await bufferedDiscoveryFixture({size:50,hasApproximate:true}),initial={...t.calls};
+ for(let index=0;index<39;index++)await t.click({action:'pass'});
+ const hold=t.hold();for(let index=39;index<50;index++)await t.click({action:'pass'});
+ assert.equal(hold.started,true);assert.equal(t.ui.getRecommendations().length,0);assert.equal(t.document.getElementById('candidate'),null);assert.equal(t.calls.feed,initial.feed+1,'Draining the cached tail shares its held exact refill');
+ hold.release();await settle();
+ assert.equal(t.ui.getRecommendations().length,1);assert.equal(t.ui.getRecommendations()[0].title,'Automatikus részleges ajánlat');assert.equal(t.ui.getRecommendationPage().stage,'approximate');assert.equal(t.calls.feed,initial.feed+2,'A consumed nonempty exact snapshot triggers exactly one automatic partial read');assert.equal(t.calls.state,initial.state);assert.equal(t.calls.pending,initial.pending);assert.equal(t.calls.writes,50,'A phase transition never records an extra decision');assert.doesNotMatch(t.document.getElementById('app').innerHTML,/approximate-accept|Elfogytak a tökéletes egyezések/);
+ await t.click({action:'pass'});await settle();assert.equal(t.ui.getRecommendations().length,0);assert.equal(t.calls.feed,initial.feed+2,'Exhausting the final short partial batch does not poll again');
 });
 
 test('buffered discovery resumes an emptied queue after a late refill without replacing an unrelated modal',async()=>{
@@ -1957,11 +1967,11 @@ test('buffered discovery resumes an emptied queue after a late refill without re
  await t.click({action:'close'});await settle();assert.ok(t.document.getElementById('candidate'));assert.match(t.document.getElementById('app').innerHTML,/fresh ajánlat 50/);assert.equal(t.calls.state,initial.state);assert.equal(t.calls.pending,initial.pending);assert.equal(t.calls.feed,initial.feed+1,'Closing the overlay paints cached results without another read');
 });
 
-test('buffered discovery defers newly arrived exact cards until a safe decision boundary and revokes partial consent',async()=>{
+test('buffered discovery defers newly arrived exact cards until a safe decision boundary in automatic partial discovery',async()=>{
  const local=createModel({getItem:()=>null,setItem:()=>{}}),seed=local.feed()[0],active={...local.getState().active},calls={state:0,pending:0,feed:0,writes:0};let enabled=false;
  const partial=Array.from({length:60},(_,index)=>({...seed,id:'partial-buffer-'+index,title:'Részleges ajánlat '+index,isExact:false,score:80,likedYou:false,pair:{propertyId:'partial-buffer-'+index,searchId:active.id}})),decided=new Set(),exact={...seed,id:'new-perfect-buffer',title:'Új tökéletes ajánlat',isExact:true,likedYou:false,pair:{propertyId:'new-perfect-buffer',searchId:active.id}};
- const t=await setup({hosted:true,authenticated:true,hash:'#discover',apiOverrides:{getState:()=>{calls.state++;return local.getState();},pendingFeedback:()=>{calls.pending++;return null;},recommendations:({includeApproximate=false}={})=>{calls.feed++;if(enabled)return {active,items:decided.has(exact.id)?[]:[exact],stage:'exact',hasApproximate:true};return includeApproximate?{active,items:partial.filter(item=>!decided.has(item.id)).slice(0,50),stage:'approximate',hasApproximate:true}:{active,items:[],stage:'empty',requiresApproximateConsent:true,hasApproximate:true};},decide:async(item)=>{calls.writes++;decided.add(item.id);return {recorded:true,matchCreated:false,credits:24,charged:0,match:null,feedbackPrompt:null};}}});
- await t.click({action:'approximate-accept'});const baseline={...calls};for(let index=0;index<39;index++)await t.click({action:'pass'});enabled=true;await t.click({action:'pass'});await settle();
+ const t=await setup({hosted:true,authenticated:true,hash:'#discover',apiOverrides:{getState:()=>{calls.state++;return local.getState();},pendingFeedback:()=>{calls.pending++;return null;},recommendations:()=>{calls.feed++;if(enabled)return {active,items:decided.has(exact.id)?[]:[exact],stage:'exact',hasApproximate:true};return {active,items:partial.filter(item=>!decided.has(item.id)).slice(0,50),stage:'approximate',hasApproximate:true};},decide:async(item)=>{calls.writes++;decided.add(item.id);return {recorded:true,matchCreated:false,credits:24,charged:0,match:null,feedbackPrompt:null};}}});
+ const baseline={...calls};for(let index=0;index<39;index++)await t.click({action:'pass'});enabled=true;await t.click({action:'pass'});await settle();
  assert.equal(calls.feed,baseline.feed+1);assert.equal(t.ui.getRecommendations()[0].id,'partial-buffer-40','A background phase change never replaces the card under the user');
  await t.click({action:'like'});assert.equal(calls.writes,40,'The next click reveals exact cards instead of posting a decision for a changed target');assert.equal(t.ui.getRecommendations()[0].id,exact.id);assert.doesNotMatch(t.document.getElementById('app').innerHTML,/Részleges egyezések:/);assert.equal(calls.state,baseline.state);assert.equal(calls.pending,baseline.pending);
 });
@@ -2064,42 +2074,41 @@ test('an external active-profile change retires the old composer and reissues th
  const composer=t.document.getElementById('chat-form');assert.ok(composer);t.model.userId=baseline.user.id;t.model.active={...baseline.active};changed=true;const refreshing=t.ui.render({preserve:true});await settle();assert.equal(afterChange,2,'Only the rare active-profile race needs a replacement match query');assert.equal(composer.dataset.retired,'true','The old send target is retired while the new profile read is still loading');assert.equal(requests.at(-1).messageMode,'latest');assert.equal(requests.at(-1).matchId,undefined);resolveNew();await refreshing;assert.equal(t.ctx.location.hash,'#messages');assert.match(t.document.getElementById('app').innerHTML,/Az új aktív ingatlan üzenete/);assert.equal(t.ui.getMatches().length,1);assert.equal(t.ui.getMatches()[0].id,newMatch.id);assert.equal(t.document.getElementById('chat-form'),null);
 });
 
-test('partial recommendations remain hidden without clicking the single consent action',async()=>{
+test('partial recommendations appear automatically without consuming or billing an undecided candidate',async()=>{
  const t=await setup({initialRaw:partialOnlyFixture()}),before=t.model.getState();
- const eligiblePartial=t.model.feed({includeApproximate:true});assert.equal(eligiblePartial.length,2);assert.ok(eligiblePartial.every(item=>item.score>=20&&item.score<100&&!item.isExact),'The consent fixture contains eligible partial matches above the discovery relevance floor');
- assert.equal(t.document.getElementById('candidate'),null);assert.match(t.document.getElementById('app').innerHTML,/Elfogytak a tökéletes egyezések/);
- assert.doesNotMatch(t.document.getElementById('app').innerHTML,/approximate-decline|Csak tökéletes egyezések|Nem, csak/);
- assert.equal((t.document.getElementById('app').innerHTML.match(/data-action="approximate-accept"/g)||[]).length,1);
+ const eligiblePartial=t.model.feed();assert.equal(eligiblePartial.length,2);assert.ok(eligiblePartial.every(item=>item.score>=20&&item.score<100&&!item.isExact),'The fixture contains eligible partial matches above the discovery relevance floor');
+ assert.ok(t.document.getElementById('candidate'));assert.match(t.document.getElementById('app').innerHTML,/Részleges egyezések/);
+ assert.doesNotMatch(t.document.getElementById('app').innerHTML,/approximate-accept|approximate-decline|Elfogytak a tökéletes egyezések|Csak tökéletes egyezések/);
  await t.ui.render();assert.deepEqual(t.model.getState(),before);assert.equal(t.document.getElementById('modal-root').innerHTML,'');
- await t.click({action:'approximate-accept'});assert.ok(t.document.getElementById('candidate'));assert.match(t.document.getElementById('app').innerHTML,/Részleges egyezések/);
- const candidate=t.model.feed({includeApproximate:true})[0];await t.click({action:'pass'});
+ const candidate=t.model.feed()[0];await t.click({action:'pass'});
  assert.ok(t.model.getState().decisions.some(item=>item.propertyId===candidate.id&&item.actorKind==='search'&&item.liked===false));
 });
 
-test('partial consent resets when the active profile or its criteria change',async()=>{
- const t=await setup({initialRaw:partialOnlyFixture()});await t.click({action:'approximate-accept'});assert.ok(t.document.getElementById('candidate'));
+test('automatic partial discovery refreshes when the active profile or its criteria change',async()=>{
+ const t=await setup({initialRaw:partialOnlyFixture()});assert.ok(t.document.getElementById('candidate'));
  await t.click({action:'activate-one',kind:'search',id:'own-s2'});
- await t.click({action:'activate-one',kind:'search',id:'own-s1'});assert.equal(t.document.getElementById('candidate'),null);assert.match(t.document.getElementById('app').innerHTML,/Elfogytak a tökéletes egyezések/);
- await t.click({action:'approximate-accept'});const search=t.model.getState().searches.find(item=>item.id==='own-s1');t.model.saveEntity('search',{...search,maxPrice:41},search.id);await t.ui.render();
- const changedPartial=t.model.feed({includeApproximate:true});assert.equal(changedPartial.length,2);assert.ok(changedPartial.every(item=>item.score>=20&&item.score<100&&!item.isExact),'Editing the criteria preserves eligible partial matches, so the next prompt verifies consent invalidation');
- assert.equal(t.document.getElementById('candidate'),null);assert.match(t.document.getElementById('app').innerHTML,/Elfogytak a tökéletes egyezések/);
+ await t.click({action:'activate-one',kind:'search',id:'own-s1'});assert.ok(t.document.getElementById('candidate'));assert.match(t.document.getElementById('app').innerHTML,/Részleges egyezések/);
+ const search=t.model.getState().searches.find(item=>item.id==='own-s1');t.model.saveEntity('search',{...search,maxPrice:41},search.id);await t.ui.render();
+ const changedPartial=t.model.feed();assert.equal(changedPartial.length,2);assert.ok(changedPartial.every(item=>item.score>=20&&item.score<100&&!item.isExact),'Editing preserves eligible partial matches with fresh scores');
+ assert.ok(t.document.getElementById('candidate'));assert.match(t.document.getElementById('app').innerHTML,/Részleges egyezések/);assert.doesNotMatch(t.document.getElementById('app').innerHTML,/approximate-accept|Elfogytak a tökéletes egyezések/);
 });
 
 test('zero-percent partial cards stay zero and describe deviations without positive hardcoded tags',async()=>{
  const seed=createModel({getItem:()=>null,setItem:()=>{}}).feed()[0];
- const t=await setup({hosted:true,authenticated:true,apiOverrides:{recommendations:({includeApproximate=false}={})=>includeApproximate?{items:[{...seed,score:0,isExact:false,reasons:['Az ár meghaladja a keretet'],matchDetails:[]}],stage:'approximate'}:{items:[],stage:'empty',requiresApproximateConsent:true,hasApproximate:true}}});
- await t.click({action:'approximate-accept'});const html=t.document.getElementById('app').innerHTML;
+ const t=await setup({hosted:true,authenticated:true,apiOverrides:{recommendations:()=>({items:[{...seed,score:0,isExact:false,reasons:['Az ár meghaladja a keretet'],matchDetails:[]}],stage:'approximate'})}});
+ const html=t.document.getElementById('app').innerHTML;
  assert.match(html,/0% egyezés/);assert.doesNotMatch(html,/97% egyezés|Árkereten belül|Kedvenc környékeden/);assert.match(html,/Az ár meghaladja a keretet/);
 });
 
-test('a late partial response cannot transfer consent or recommendations to another active profile',async()=>{
- const local=createModel({getItem:()=>JSON.stringify(partialOnlyFixture()),setItem:()=>{}}),seed=local.feed({includeApproximate:true})[0];let release;
+test('a late automatic partial response cannot transfer recommendations to another active profile',async()=>{
+ const local=createModel({getItem:()=>JSON.stringify(partialOnlyFixture()),setItem:()=>{}}),seed=local.feed()[0];let release,held=false;
  const pending=new Promise(resolve=>{release=resolve;});
- const t=await setup({hosted:true,authenticated:true,apiOverrides:{getState:()=>local.getState(),activate:(kind,id)=>local.activate(kind,id),recommendations:({includeApproximate=false}={})=>{
-  const active={...local.getState().active};return includeApproximate?pending.then(()=>({active,items:[{...seed,score:15,isExact:false}],stage:'approximate'})):{active,items:[],stage:'empty',requiresApproximateConsent:true,hasApproximate:true};
+ const t=await setup({hosted:true,authenticated:true,apiOverrides:{getState:()=>local.getState(),activate:(kind,id)=>local.activate(kind,id),recommendations:()=>{
+  const active={...local.getState().active};if(active.id==='own-s2')return {active,items:[],stage:'empty'};
+  const snapshot={active,items:[{...seed,score:75,isExact:false}],stage:'approximate'};return held?pending.then(()=>snapshot):snapshot;
  }}});
- const accepting=t.click({action:'approximate-accept'});await settle();local.activate('search','own-s2');await t.ui.render();release();await accepting;
- assert.equal(t.ui.getModelState().active.id,'own-s2');assert.equal(t.document.getElementById('candidate'),null);assert.match(t.document.getElementById('app').innerHTML,/Elfogytak a tökéletes egyezések/);
+ held=true;t.ui.markDiscoveryStale();const loading=t.ui.render();await settle();local.activate('search','own-s2');await t.ui.render();release();await loading;
+ assert.equal(t.ui.getModelState().active.id,'own-s2');assert.equal(t.document.getElementById('candidate'),null);assert.match(t.document.getElementById('app').innerHTML,/Nincs több ajánlás egyelőre/);assert.doesNotMatch(t.document.getElementById('app').innerHTML,/approximate-accept/);
 });
 
 test('search specialization appears on seller recommendation cards and own searches',async()=>{
@@ -2119,8 +2128,7 @@ test('discovery shows concise fulfilled conditions and only the other party valu
  for(const kind of ['property','search']){
   const own=local.getState();own.active={kind:kind==='property'?'search':'property',id:kind==='property'?'own-s1':'own-p1'};
   const card={...seed,kind,score:77,isExact:false,ownerFirstName:'Anna <teszt>',matchDetails};
-  const t=await setup({hosted:true,authenticated:true,apiOverrides:{getState:()=>own,recommendations:({includeApproximate=false}={})=>includeApproximate?{items:[card],stage:'approximate'}:{items:[],stage:'empty',requiresApproximateConsent:true}}});
-  await t.click({action:'approximate-accept'});
+  const t=await setup({hosted:true,authenticated:true,apiOverrides:{getState:()=>own,recommendations:()=>({items:[card],stage:'approximate'})}});
   const html=t.ui.matchingTags(card);
   assert.match(html,kind==='search'?/Nem teljesülő feltételek/:/Az elképzeléseidtől eltérő paraméterek/);assert.match(html,/Teljesülő feltételek/);
   assert.match(html,/Árban megfelelő/);assert.match(html,/Megfelelő alapterület/);
@@ -2402,12 +2410,12 @@ test('wizard editing and cancellation preserve the saved entity and clean up loc
  assert.equal(t.document.listenerCount('pointerdown'),pointers);assert.equal(t.document.listenerCount('focusin'),focus);
 });
 
-test('discovery dock follows the active candidate and disappears for empty feeds, partial consent and pending feedback',async()=>{
+test('discovery dock follows exact and automatic partial candidates and disappears for empty feeds and pending feedback',async()=>{
  const t=await setup();let html=t.document.getElementById('app').innerHTML;assert.match(html,/discovery-decision-dock/);assert.match(html,/class="card-actions"/);
  await t.click({action:'activate-one',kind:'property',id:'own-p1'});html=t.document.getElementById('app').innerHTML;assert.match(html,/discovery-decision-dock/);assert.match(html,/Vegyük fel a kapcsolatot!<\/span><small>2 kredit/);
  await t.click({page:'properties'});assert.doesNotMatch(t.document.getElementById('app').innerHTML,/discovery-decision-dock/);
  const empty=await setup({hosted:true,authenticated:true,apiOverrides:{recommendations:()=>({items:[],stage:'empty'})}});assert.doesNotMatch(empty.document.getElementById('app').innerHTML,/discovery-decision-dock/);
- const partial=await setup({hosted:true,authenticated:true,apiOverrides:{recommendations:()=>({items:[],stage:'empty',requiresApproximateConsent:true})}});assert.doesNotMatch(partial.document.getElementById('app').innerHTML,/discovery-decision-dock/);
+ const partialSeed={...createModel({getItem:()=>null,setItem:()=>{}}).feed()[0],score:75,isExact:false};const partial=await setup({hosted:true,authenticated:true,apiOverrides:{recommendations:()=>({items:[partialSeed],stage:'approximate'})}});assert.match(partial.document.getElementById('app').innerHTML,/discovery-decision-dock/);assert.doesNotMatch(partial.document.getElementById('app').innerHTML,/approximate-accept/);
  const pending=await setup({hosted:true,authenticated:true,apiOverrides:{pendingFeedback:()=>({feedbackPrompt:{id:'pending',title:'Segíts egy visszajelzéssel',options:feedbackHelpers.FEEDBACK_OPTIONS}})}});assert.doesNotMatch(pending.document.getElementById('app').innerHTML,/discovery-decision-dock/);
 });
 

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {listingHref,parsePublicListingRoute,createPublicRouteLocation,createListingNavigationState,listingNavigationReturn,publicListingLoading,publicAuthorMarkup,publicSearchCard,publicPropertyCard,publicListingMarkup,publicListingError,visibleListingAddress,safeListingImages,listingContextMarkup,listingProfileOptionsMarkup,listingDecisionMarkup,listingScopedConnection,listingOtherConnectionMarkup} from '../dist/public-listings.js';
 import {interestIconMarkup,decisionDockMarkup,mutualContactMarkup,connectionQuickActionsMarkup,INTEREST_SENT_MESSAGE} from '../dist/interest.js';
-import {matchComparisonMarkup} from '../dist/matching-presentation.js';
+import {matchComparisonMarkup,matchScoreClass} from '../dist/matching-presentation.js';
 import {evaluateMatch} from '../dist/matching.js';
 import {MAX_PROPERTY_PHOTOS} from '../dist/property-photo-policy.js';
 
@@ -422,4 +422,21 @@ test('current-profile summaries link to the already supplied owned public key',(
  const key='search-'+ 'a'.repeat(64),context={active:{kind:'search',id:'owned-search',title:'Saját keresésem',publicListingKey:key},item:{matchDetails:[]},compatibilityScore:100};
  const markup=listingContextMarkup(context,{kind:'property'});assert.match(markup,new RegExp('href="/kereses/'+key+'" data-action="own-profile" data-kind="search" data-id="owned-search"'));
  assert.doesNotMatch(listingContextMarkup({...context,active:{...context.active,publicListingKey:'javascript:alert(1)'}},{kind:'property'}),/href="javascript:/);
+});
+
+test('match score colors use the requested continuous ranges without coloring missing values',()=>{
+ for(const [value,color] of [[100,'green'],[101,'green'],[99.99,'blue'],[90,'blue'],[89.99,'purple'],[80,'purple'],[79.99,'yellow'],[70,'yellow'],[69.99,'orange'],[50,'orange'],[49.99,'red'],[0,'red'],[-1,'red'],['90','blue']])assert.equal(matchScoreClass(value),'match-score match-score-'+color);
+ for(const value of [null,undefined,'',NaN,Infinity,'not-a-score','<script>'])assert.equal(matchScoreClass(value),'');
+});
+
+test('detail relevance and all own-profile choices share the compatibility palette in both perspectives',()=>{
+ for(const [score,color] of [[100,'green'],[90,'blue'],[80,'purple'],[70,'yellow'],[50,'orange'],[0,'red']]){
+  const context={...activeContext,compatibilityScore:score};
+  const buyer=listingContextMarkup(context,{kind:'property'}),seller=listingContextMarkup({...context,active:{kind:'property',id:'owned-property',title:'Kertes otthonom',price:70}},{kind:'search'});
+  for(const markup of [buyer,seller])assert.ok(markup.includes('class="public-listing-match-score match-score match-score-'+color+'"'));
+  for(const kind of ['property','search']){
+   const markup=listingProfileOptionsMarkup({kind,items:[{profile:{kind,id:'owned',title:'Saját profil'},score}]});
+   assert.ok(markup.includes('class="listing-profile-option-score match-score match-score-'+color+'"'));
+  }
+ }
 });

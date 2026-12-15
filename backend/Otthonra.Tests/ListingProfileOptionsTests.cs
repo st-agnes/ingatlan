@@ -167,6 +167,27 @@ public class ListingProfileOptionsTests
         Assert.Equal(Guid.Empty.ToString("D"), RecommendationSql.Build(user, property, ownedProfiles: new(Summary: true)).Parameters["currentActiveId"]);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DecisionSummarySkipsJudgedAndIneligibleAlternativesBeforeTopTwo(bool viewingProperty)
+    {
+        var user = new User { ActiveKind = viewingProperty ? "search" : "property", ActiveEntityId = Guid.NewGuid() };
+        var property = viewingProperty ? new Property { OwnerId = Guid.NewGuid(), LocationId = "city:Debrecen", City = "Debrecen" } : null;
+        var search = viewingProperty ? null : new SearchRequest { OwnerId = Guid.NewGuid(), LocationIdsJson = "[\"city:Debrecen\"]" };
+        var ordinary = RecommendationSql.Build(user, property, search, ownedProfiles: new(Summary: true));
+        var decision = RecommendationSql.Build(user, property, search, ownedProfiles: new(Summary: true, ForDecision: true));
+        Assert.DoesNotContain("previous.`ActorUserId`", ordinary.Text);
+        var filter = decision.Text.IndexOf("AND Compatible AND NOT AlreadyConnected AND NOT EXISTS", StringComparison.Ordinal);
+        Assert.True(filter > 0);
+        Assert.True(filter < decision.Text.IndexOf("ORDER BY RankingPosition LIMIT 2", StringComparison.Ordinal));
+        Assert.Contains($"previous.`ActorKind`='{user.ActiveKind}'", decision.Text);
+        Assert.Contains(viewingProperty ? "previous.`SearchRequestId`=ranked_profiles.ProfileId" : "previous.`PropertyId`=ranked_profiles.ProfileId", decision.Text);
+        Assert.Contains(viewingProperty ? "previous.`PropertyId`=@activeId" : "previous.`SearchRequestId`=@activeId", decision.Text);
+        Assert.Contains("previous.`ActorUserId`=@userId", decision.Text);
+        Assert.Contains("FROM ranked_profiles WHERE ProfileId=@currentActiveId", decision.Text);
+    }
+
     [Fact]
     public void OwnedMiniCardsCarryOnlyTheirSafePublicNavigationAndCompactFacts()
     {

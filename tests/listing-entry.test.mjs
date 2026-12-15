@@ -50,7 +50,15 @@ test('entry score explanations reuse the same perspective-sensitive fulfilled an
  const details=[{key:'area',label:'Alapterület',expected:'Legalább 60 m²',actual:'50 m²',matches:false},{key:'rooms',label:'Szobaszám',expected:'2 szoba',actual:'2 szoba',matches:true}];
  const seller=listingEntryComparisonMarkup({...row('own'),matchDetails:details},'search'),buyer=listingEntryComparisonMarkup({...row('own'),matchDetails:details},'property');
  assert.match(seller,/Nem teljesülő feltételek/);assert.match(seller,/Legalább 60 m²/);assert.match(buyer,/Az elképzeléseidtől eltérő paraméterek/);assert.match(buyer,/50 m²/);
- assert.match(seller,/<h2 id="listing-entry-comparison-title">Az ingatlanod 70%-ban felel meg ennek a keresésnek<\/h2>/);assert.match(buyer,/<h2 id="listing-entry-comparison-title">70% egyezés a keresési feltételeiddel<\/h2>/);
+ assert.match(seller,/<h2 id="listing-entry-comparison-title" class="match-score match-score-yellow">Az ingatlanod 70%-ban felel meg ennek a keresésnek<\/h2>/);assert.match(buyer,/<h2 id="listing-entry-comparison-title" class="match-score match-score-yellow">70% egyezés a keresési feltételeiddel<\/h2>/);
  for(const markup of [seller,buyer])assert.doesNotMatch(markup,/Világos otthont keresek|<a\b|listing-entry-comparison-score/,'Criteria explanations omit the advertisement title and duplicate score');
  assert.match(seller,/Megfelelő szobaszám/);assert.doesNotMatch(seller,/data-action="listing-entry-select"/);
+});
+
+test('entry cards and their comparison headings carry the same compatibility color at every threshold',()=>{
+ for(const [score,color] of [[100,'green'],[99,'blue'],[90,'blue'],[89,'purple'],[80,'purple'],[79,'yellow'],[70,'yellow'],[69,'orange'],[50,'orange'],[49,'red'],[0,'red']]){
+  const card=listingEntryCardMarkup(row('own-profile',score)),comparison=listingEntryComparisonMarkup(row('own-profile',score),'property');
+  assert.ok(card.includes('class="listing-entry-score match-score match-score-'+color+'"'));
+  assert.ok(comparison.includes('id="listing-entry-comparison-title" class="match-score match-score-'+color+'"'));
+ }
 });

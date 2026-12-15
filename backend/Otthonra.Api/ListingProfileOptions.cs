@@ -122,7 +122,7 @@ public static class ListingProfileOptions
                 page.Offset + items.Length < total, UnfilteredTotal: unfilteredTotal));
         }).RequireAuthorization();
         endpoints.MapGet("/api/listings/{kind}/{key}/entry", async Task<IResult>
-            (string kind, string key, AppDb db, ClaimsPrincipal principal, HttpContext context, CancellationToken cancellationToken) =>
+            (string kind, string key, bool? forDecision, AppDb db, ClaimsPrincipal principal, HttpContext context, CancellationToken cancellationToken) =>
         {
             context.Response.Headers.CacheControl = "no-store";
             if (!PublicListings.ValidKey(kind, key)) return Results.NotFound();
@@ -156,7 +156,7 @@ public static class ListingProfileOptions
             var total = kind == "property" ? await OwnedSearches(db, user.Id).CountAsync(cancellationToken)
                 : await OwnedProperties(db, user.Id).CountAsync(cancellationToken);
             RecommendationSql.RankedOwnedProfile[] ranked = total == 0 ? [] : await RecommendationSql.SelectOwnedProfilesAsync(db, user, property, search,
-                new(Summary: true), cancellationToken);
+                new(Summary: true, ForDecision: forDecision == true), cancellationToken);
             var options = await RankedOptionsAsync(db, user, property, search, ranked, cancellationToken);
             await snapshot.CommitAsync(cancellationToken);
             return Results.Ok(new ListingEntrySummary(opposite, options.SingleOrDefault(row => row.IsActive),

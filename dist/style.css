@@ -952,3 +952,23 @@ body:has(.messages-chat-view) .content{padding-top:8px}.messages-toolbar.message
 .photo-upload-progress-panel{position:fixed;z-index:1400;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);width:min(440px,calc(100vw - 32px));padding:20px 24px;border:1px solid #d5dacd;border-radius:14px;background:#fff;box-shadow:0 12px 45px #17251635;color:#293d2d;pointer-events:none}
 .photo-upload-progress-panel strong{display:block;font-size:19px;font-weight:800;line-height:1.35}.photo-upload-progress-panel p{margin:8px 0 12px;font-size:14px;line-height:1.5}.photo-upload-progress-panel progress{display:block;width:100%;height:13px;accent-color:#668249}
 .entity-card-image .expired-property-photos{position:absolute;z-index:2;right:10px;top:10px;border:0;border-radius:7px;background:#bb3037;color:#fff;padding:7px 10px;font-size:12px;font-weight:750;cursor:pointer}.entity-card-image:has(.expired-property-photos)>.score{right:auto;left:10px}
+
+/* Compatibility has one shared palette; specificity and activity counts keep their own colors. */
+.match-score.match-score-green{--match-score-accent:#456a51;--match-score-readable:#456a51;--match-score-on:#fff}
+.match-score.match-score-blue{--match-score-accent:#245eb2;--match-score-readable:#245eb2;--match-score-on:#fff}
+.match-score.match-score-purple{--match-score-accent:#7543a7;--match-score-readable:#7543a7;--match-score-on:#fff}
+.match-score.match-score-yellow{--match-score-accent:#f2c94c;--match-score-readable:#806300;--match-score-on:#4d3c00}
+.match-score.match-score-orange{--match-score-accent:#a94c14;--match-score-readable:#a94c14;--match-score-on:#fff}
+.match-score.match-score-red{--match-score-accent:#b73543;--match-score-readable:#b73543;--match-score-on:#fff}
+.match-score[class*="match-score-"]{color:var(--match-score-readable)}
+#candidate .discovery-metrics>.score.match-score,
+.connection-card .incoming-match-score.match-score,
+.public-listing-match-score.match-score,
+.listing-profile-option-score.match-score,
+.listing-entry-score.match-score,
+.better-profile-score.match-score{background:var(--match-score-accent);color:var(--match-score-on);border-color:var(--match-score-accent)}
+#candidate .discovery-metrics>.score.match-score:hover,
+.listing-entry-score.match-score:hover{background:var(--match-score-accent)}
+.public-listing-match-score.match-score,.listing-profile-option-score.match-score{padding:7px 9px;border-radius:9px}
+/* Expired requests retain their compatibility color while remaining visibly inactive. */
+.connection-card.is-expired .incoming-match-score.match-score{opacity:.55}

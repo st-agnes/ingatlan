@@ -1576,3 +1576,15 @@ test('photo purchase authorization preserves zero versus historical absence and 
  await adapter().saveEntity('property',{...data,photoPurchaseCredits:'100'},ids.property);assert.equal(last.photoPurchaseCredits,100);
  for(const photoPurchaseCredits of [-1,0.5,101,'bad',true])await assert.rejects(adapter().saveEntity('property',{...data,photoPurchaseCredits},ids.property),/kredit|fénykép/);assert.equal(calls,3);
 });
+
+
+test('detail decision preflight requests one read-only owner-scoped actionable profile summary',async()=>{
+ const key='property-'+'e'.repeat(64),calls=[];
+ globalThis.fetch=async(url,options)=>{calls.push({url,...options});return response({kind:'search',active:null,alternatives:[],total:2});};
+ const api=adapter();
+ await api.getListingEntry('property',key,{forDecision:true});
+ assert.equal(calls.length,1);assert.equal(calls[0].method,'GET');assert.equal(calls[0].headers.Authorization,'Bearer sample-token');
+ assert.equal(calls[0].url,`https://api.example.hu/api/listings/property/${key}/entry?forDecision=true`);
+ await api.getListingEntry('property',key,{forDecision:'false'});
+ assert.equal(calls[1].url,`https://api.example.hu/api/listings/property/${key}/entry`,'Only an explicit boolean changes the existing browsing summary');
+});

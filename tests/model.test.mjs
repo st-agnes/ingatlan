@@ -83,7 +83,7 @@ test('own listing context takes precedence over missing, same-kind and opposite 
   assert.deepEqual(m.getState(),before,'Inspecting an owned listing cannot activate a profile, bill or make a decision');
  }
 });
-test('a direct detail decision permits partials while discovery keeps exact-first consent and address privacy',()=>{
+test('a direct detail decision permits partials while discovery keeps exact-first ordering and address privacy',()=>{
  const storage=store(),m=createModel(storage),initial=m.feed()[0];m.activate('search',m.getState().active.id);const raw=JSON.parse(storage.getItem(STORAGE_KEY));
  const property=raw.properties.find(item=>item.id===initial.id);property.price=500;property.hideStreet=true;property.hideHouseNumber=true;
  storage.setItem(STORAGE_KEY,JSON.stringify(raw));const current=createModel(storage),partial=current.getListingContext('property',initial.publicListingKey);
@@ -235,7 +235,7 @@ test('new attributes constrain actual demo feeds, using OR within lists and reje
  const base=m.getState().searches.find(item=>item.id==='own-s1');
  m.saveEntity('search',{...base,conditions:['Új/felújított'],buildings:['Tégla','Panel'],floors:[3]},base.id);
  assert.ok(m.feed().length);assert.ok(m.feed().every(item=>item.condition==='Új/felújított'&&item.floor===3));
- m.saveEntity('search',{...base,views:['Panorámás']},base.id);assert.equal(m.feed().length,0);
+ m.saveEntity('search',{...base,views:['Panorámás']},base.id);assert.equal(m.recommendations().stage,'approximate');assert.ok(m.feed().length);assert.ok(m.feed().every(item=>!item.isExact&&item.matchDetails.some(detail=>detail.key==='view'&&!detail.matches)));
  m.saveEntity('search',{...base,views:[],conditions:[],buildings:[],floors:[]},base.id);assert.equal(m.feed().length,all.length);
 });
 
@@ -806,7 +806,7 @@ function rankedFixture({seller=false, manyExact=0}={}) {
  return {m:createModel(storage,clock),storage,property,search};
 }
 
-test('demo discovery prepares nearby areas once and enforces partial consent and ordinary billing in both roles',async()=>{
+test('demo discovery prepares nearby areas once and automatically continues partials with ordinary billing in both roles',async()=>{
  for(const seller of [false,true]){
   const fixture=rankedFixture({seller}),raw=JSON.parse(fixture.storage.getItem(STORAGE_KEY));
   if(seller){
@@ -829,42 +829,42 @@ test('demo discovery prepares nearby areas once and enforces partial consent and
   assert.deepEqual(model.feed({includeApproximate:true}),[],'Missing geometry cannot silently invent nearby matches');
   assert.equal(await model.prepareRecommendations(),true);
   assert.equal(calls.length,1);assert.equal(await model.prepareRecommendations(),true);assert.equal(calls.length,1);
-  assert.equal(model.recommendations().requiresApproximateConsent,true);assert.deepEqual(model.feed(),[]);
+  assert.equal(model.recommendations().requiresApproximateConsent,false);assert.equal(model.recommendations().stage,'approximate');
   const card=model.feed({includeApproximate:true})[0];
   assert.ok(card);assert.equal(card.isExact,false);assert.equal(card.score,74,'The closest of all selected areas determines the location loss');
   assert.equal(card.matchDetails.find(detail=>detail.key==='location').matches,false);
   const before=model.getState().credits;
-  assert.throws(()=>model.decide(card,false),/engedélyezd/);
-  const decision=model.decide(card,true,{allowApproximate:true});
+  assert.equal(model.getState().decisions.length,0,'Reading automatic partials does not write decisions');
+  const decision=model.decide(card,true);
   assert.equal(decision.charged,seller?2:0);assert.equal(model.getState().credits,before-(seller?2:0));
   assert.deepEqual(model.feed({includeApproximate:true}),[]);
  }
 });
 
-test('exact buyer recommendations are all 100 percent and exhaust before consent-only partial recommendations',()=>{
+test('exact buyer recommendations are all 100 percent and exhaust before automatic partial recommendations',()=>{
  const {m,storage}=rankedFixture();
  const exact=m.recommendations({includeApproximate:true});
  assert.deepEqual(exact.items.map(item=>item.id),['exact-liked','exact-value']);
- assert.equal(exact.stage,'exact');assert.equal(exact.hasApproximate,true);assert.equal(exact.requiresApproximateConsent,false);
+ assert.equal(exact.stage,'exact');assert.equal(exact.hasApproximate,false);assert.equal(exact.requiresApproximateConsent,false);
  assert.ok(exact.items.every(item=>item.isExact&&item.score===100&&item.address===''));
  const nearPair={pair:{propertyId:'near-small',searchId:'own-query'}},before=storage.getItem(STORAGE_KEY);
  assert.throws(()=>m.decide(nearPair,true,{allowApproximate:true}),/tökéletes egyezéseket/);
  assert.equal(storage.getItem(STORAGE_KEY),before,'An early partial decision must not change credits or decisions');
  for(const item of exact.items)m.decide(item,false);
  const pending=m.recommendations();
- assert.deepEqual(pending.items,[]);assert.equal(pending.stage,'empty');assert.equal(pending.requiresApproximateConsent,true);
- assert.deepEqual(m.feed(),[]);assert.equal(m.getState().credits,25);
+ assert.deepEqual(pending.items.map(item=>item.id),['near-small','near-large']);assert.equal(pending.stage,'approximate');assert.equal(pending.requiresApproximateConsent,false);
+ assert.deepEqual(m.feed(),pending.items);assert.equal(m.getState().credits,25);
  const partial=m.recommendations({includeApproximate:true});
  assert.equal(partial.stage,'approximate');assert.equal(partial.requiresApproximateConsent,false);
  assert.deepEqual(partial.items.map(item=>item.id),['near-small','near-large'],'Buyer percentage precedes the liked-you tie breaker');
  assert.ok(partial.items.every(item=>!item.isExact&&item.score<100));
- assert.throws(()=>m.decide(partial.items[0],false),/engedélyezd/);
- m.decide(partial.items[0],false,{allowApproximate:true});
- const result=m.decide(m.feed({includeApproximate:true})[0],true,{allowApproximate:true});
+ assert.deepEqual(partial,pending,'The former opt-in flag does not change automatic continuation');
+ m.decide(partial.items[0],false);
+ const result=m.decide(m.feed()[0],true);
  assert.equal(result.charged,0);assert.ok(result.match);assert.ok(result.match.partner.phone);
 });
 
-test('discovery relevance floor retains rounded20 and excludes19 and zero in both roles without phantom consent',()=>{
+test('discovery relevance floor retains rounded20 and excludes19 and zero in both roles without a phantom partial stage',()=>{
  for(const seller of [false,true]){
   const {storage,property,search}=rankedFixture({seller}),raw=JSON.parse(storage.getItem(STORAGE_KEY));
   const criteria={maxPrice:null,minArea:null,maxArea:50,minRooms:null};
@@ -880,10 +880,10 @@ test('discovery relevance floor retains rounded20 and excludes19 and zero in bot
   }
   storage.setItem(STORAGE_KEY,JSON.stringify(raw));
   const model=createModel(storage,()=> '2026-11-10T12:00:00.000Z');
-  assert.equal(model.recommendations().requiresApproximateConsent,true);
+  assert.equal(model.recommendations().requiresApproximateConsent,false);
   const partial=model.recommendations({includeApproximate:true});
   assert.deepEqual(partial.items.map(item=>[item.id,item.score]),[['threshold20',20]],'An incoming interest must not rescue a discovery result below20');
-  model.decide(partial.items[0],false,{allowApproximate:true});
+  model.decide(partial.items[0],false);
   for(const options of [{},{includeApproximate:true}]){
    const empty=model.recommendations(options);assert.deepEqual(empty.items,[]);assert.equal(empty.hasApproximate,false);assert.equal(empty.requiresApproximateConsent,false);assert.equal(empty.stage,'empty');
   }
@@ -907,12 +907,12 @@ test('seller recommendations prioritize incoming likes and then exact search spe
  assert.deepEqual(page.items.map(item=>item.id),['liked-broad','specific','broad']);
  assert.ok(page.items.every(item=>item.score===100));assert.ok(page.items[1].searchSpecificity>page.items[2].searchSpecificity);
  for(const item of page.items)m.decide(item,false);
- assert.equal(m.recommendations().requiresApproximateConsent,true);
- const partial=m.feed({includeApproximate:true});
+ assert.equal(m.recommendations().requiresApproximateConsent,false);
+ const partial=m.feed();
  assert.deepEqual(partial.map(item=>item.id),['liked-near','closer-near']);
  assert.ok(partial[0].score<partial[1].score,'Seller incoming likes precede percentage across partial matches');
- assert.throws(()=>m.decide(partial[0],true),/engedélyezd/);
- const result=m.decide(partial[0],true,{allowApproximate:true});assert.equal(result.charged,2);assert.ok(result.match);
+ assert.deepEqual(m.feed({includeApproximate:true}),partial);
+ const result=m.decide(partial[0],true);assert.equal(result.charged,2);assert.ok(result.match);
 });
 
 test('hard location and type exclusions cannot be bypassed by approximate consent on either discovery side',()=>{
@@ -926,15 +926,15 @@ test('hard location and type exclusions cannot be bypassed by approximate consen
  }
 });
 
-test('all exact pages remain ahead of partial matches and no opt-in survives a normal reload implicitly',()=>{
+test('all exact pages remain ahead of automatic partial matches across a normal reload',()=>{
  const {m,storage}=rankedFixture({manyExact:51});
  assert.equal(m.feed({includeApproximate:true}).length,50);
  for(let count=0;count<50;count++)m.decide(m.feed()[0],false);
  assert.equal(m.feed({includeApproximate:true}).length,1);assert.equal(m.feed()[0].score,100);
  m.decide(m.feed()[0],false);
- assert.equal(m.recommendations().requiresApproximateConsent,true);assert.equal(m.feed({includeApproximate:true})[0].id,'near-small');
+ assert.equal(m.recommendations().requiresApproximateConsent,false);assert.equal(m.feed()[0].id,'near-small');
  const reloaded=createModel(storage,()=> '2026-11-10T12:00:00.000Z');
- assert.deepEqual(reloaded.feed(),[]);assert.equal(reloaded.recommendations().requiresApproximateConsent,true);
+ assert.deepEqual(reloaded.feed(),m.feed());assert.equal(reloaded.recommendations().requiresApproximateConsent,false);assert.equal(reloaded.recommendations().stage,'approximate');
 });
 
 test('search specialization is derived for own entities and cannot be forged or persisted by form payloads',()=>{
@@ -1003,7 +1003,7 @@ test('new building and garden fields persist across demo reload and clear only w
  assert.deepEqual([houseSearch.excludeTopFloor,houseSearch.excludeGroundFloorAndBelow,houseSearch.airConditioning,houseSearch.privateGarden,houseSearch.sharedGarden],[false,false,true,false,undefined]);
 });
 
-test('new demo floor and amenity requirements govern exact feeds and retain the existing partial-consent gate',()=>{
+test('new demo floor and amenity requirements govern exact feeds and retain exact-first automatic partial discovery',()=>{
  const storage=store(),m=createModel(storage);
  const q=m.saveEntity('search',{title:'Emeleti lakás kell',locationIds:['district:Budapest:13'],type:'Lakás',excludeTopFloor:true,excludeGroundFloorAndBelow:true,airConditioning:true,privateGarden:true});m.activate('search',q.id);
  let raw=JSON.parse(storage.getItem(STORAGE_KEY));
@@ -1011,9 +1011,8 @@ test('new demo floor and amenity requirements govern exact feeds and retain the 
  storage.setItem(STORAGE_KEY,JSON.stringify(raw));let model=createModel(storage);
  assert.ok(model.feed().some(p=>p.id==='p1'));
  raw=JSON.parse(storage.getItem(STORAGE_KEY));raw.properties.find(p=>p.id==='p1').buildingFloors=2;storage.setItem(STORAGE_KEY,JSON.stringify(raw));model=createModel(storage);
- assert.equal(model.feed().some(p=>p.id==='p1'),false);
- const partial=model.feed({includeApproximate:true}).find(p=>p.id==='p1');assert.ok(partial);assert.equal(partial.isExact,false);assert.ok(partial.score<100);
- const before=model.getState();assert.throws(()=>model.decide(partial,true));assert.deepEqual(model.getState(),before);
+ const partial=model.feed().find(p=>p.id==='p1');assert.ok(partial);assert.equal(partial.isExact,false);assert.ok(partial.score<100);
+ const before=model.getState();assert.deepEqual(model.feed({includeApproximate:true}),model.feed());assert.deepEqual(model.getState(),before,'Automatic partial reads retain decision and credit state');
  model.saveEntity('search',{...q,excludeTopFloor:false,excludeGroundFloorAndBelow:false,airConditioning:false,privateGarden:false},q.id);
  assert.ok(model.feed().some(p=>p.id==='p1'));
 });
@@ -1061,10 +1060,10 @@ test('demo buyer and seller discovery use different caps without leaking the tru
  raw.searches=[search('protected-query',{ownerId:'u1',maxPrice:123.456,publicMaxPrice:70})];
  raw.decisions=[];raw.matches=[];raw.notifications=[];raw.active={kind:'property',id:'own-home'};
  storage.setItem(STORAGE_KEY,JSON.stringify(raw));let seller=createModel(storage,clock);
- assert.equal(seller.recommendations().requiresApproximateConsent,true);
+ assert.equal(seller.recommendations().requiresApproximateConsent,false);
  const offer=seller.feed({includeApproximate:true})[0];assert.equal(offer.maxPrice,70);assert.ok(offer.score<100);assert.equal('publicMaxPrice' in offer,false);
  assert.equal(offer.matchDetails.find(x=>x.key==='price').expected,'legfeljebb 70 M Ft');
- const snapshot=storage.getItem(STORAGE_KEY);assert.throws(()=>seller.decide({pair:offer.pair},true),/részleges/);assert.equal(storage.getItem(STORAGE_KEY),snapshot);
+ const snapshot=storage.getItem(STORAGE_KEY);assert.equal(seller.recommendations().stage,'approximate');assert.equal(storage.getItem(STORAGE_KEY),snapshot,'Reading automatic partials does not write a decision or spend credit');
  raw=JSON.parse(snapshot);raw.userId='u1';raw.active={kind:'search',id:'protected-query'};storage.setItem(STORAGE_KEY,JSON.stringify(raw));
  const buyer=createModel(storage,clock),wanted=buyer.getState().searches[0];assert.equal(wanted.maxPrice,123.456);assert.equal(wanted.publicMaxPrice,70);
  const home=buyer.feed()[0];assert.equal(home.score,100);buyer.decide(home,true);
@@ -1072,7 +1071,7 @@ test('demo buyer and seller discovery use different caps without leaking the tru
  const incoming=seller.incomingLikes().items[0];assert.equal(incoming.maxPrice,70);assert.ok(incoming.score<100);assert.equal('publicMaxPrice' in incoming,false);
  const notification=seller.notifications().items.find(n=>n.kind==='incoming_like');assert.ok(notification);
  const context=seller.getNotificationContext(notification.id);assert.equal(context.item.maxPrice,70);assert.ok(context.item.score<100);
- const result=seller.decide(incoming,true,{allowApproximate:true});assert.ok(result.match);assert.equal(result.match.search.maxPrice,70);assert.equal('publicMaxPrice' in result.match.search,false);
+ const result=seller.decide(incoming,true);assert.ok(result.match);assert.equal(result.match.search.maxPrice,70);assert.equal('publicMaxPrice' in result.match.search,false);
  assert.equal(seller.matches()[0].search.maxPrice,70);assert.equal(seller.getState().decisions[0].search.maxPrice,70);
  for(const value of [seller.incomingLikes(),seller.getState(),seller.matches(),context])assert.equal(JSON.stringify(value).includes('123.456'),false);
  raw=JSON.parse(storage.getItem(STORAGE_KEY));raw.userId='u1';raw.active={kind:'search',id:'protected-query'};storage.setItem(STORAGE_KEY,JSON.stringify(raw));
@@ -1310,13 +1309,13 @@ test('archiving a connected owned profile preserves its exclusions, contact acce
  }
 });
 
-test('blocked exact candidates are removed before the 50-card limit and partial-match consent phase',()=>{
+test('blocked exact candidates are removed before the 50-card limit and automatic partial phase',()=>{
  const t=connectedProfileFixture(),raw=JSON.parse(t.memory.getItem(STORAGE_KEY)),base=raw.properties.find(row=>row.id==='other-p2');
  raw.properties=raw.properties.filter(row=>row.ownerId==='me'||row.id==='other-p1');
  for(let index=0;index<75;index++)raw.properties.push({...base,id:'blocked-exact-'+index});
  raw.properties.push({...base,id:'allowed-partial',ownerId:'u3',price:110});
  raw.active={kind:'search',id:'mine-s1'};t.memory.setItem(STORAGE_KEY,JSON.stringify(raw));const m=createModel(t.memory,t.clock),snapshot=m.recommendations();
- assert.deepEqual(snapshot.items,[]);assert.equal(snapshot.hasApproximate,true);assert.equal(snapshot.requiresApproximateConsent,true);assert.equal(snapshot.stage,'empty');
+ assert.deepEqual(snapshot.items.map(row=>row.id),['allowed-partial']);assert.equal(snapshot.hasApproximate,true);assert.equal(snapshot.requiresApproximateConsent,false);assert.equal(snapshot.stage,'approximate');
  const partial=m.recommendations({includeApproximate:true});assert.deepEqual(partial.items.map(row=>row.id),['allowed-partial']);assert.equal(partial.stage,'approximate');assert.ok(partial.items[0].score<100);
 });
 
@@ -1332,6 +1331,18 @@ test('listing entry ranks every owned profile before pagination and suggests onl
   assert.deepEqual(first.items.slice(0,2).map(row=>row.profile.id),['globally-best-1','globally-best-2']);assert.equal(first.total,77);assert.equal(second.items.length,27);assert.equal(new Set([...first.items,...second.items].map(row=>row.profile.id)).size,77);
   const filtered=m.getListingProfiles(targetKind,key,{rank:true,q:'legjobb'});assert.equal(filtered.total,2);assert.equal(filtered.unfilteredTotal,77);assert.deepEqual(filtered.items.map(row=>row.profile.id),['globally-best-1','globally-best-2']);
   assert.equal(t.memory.getItem(STORAGE_KEY),before,'Ranking and reading criteria neither activate profiles nor save any entity');
+ }
+});
+test('decision preflight skips already judged and incompatible better profiles before selecting alternatives in both roles',()=>{
+ for(const [kind,targetKind,targetId,activeId]of [['search','property','other-p2','mine-s1'],['property','search','other-s2','mine-p1']]){
+  const t=connectedProfileFixture(),raw=JSON.parse(t.memory.getItem(STORAGE_KEY)),list=kind==='search'?'searches':'properties',base=raw[list].find(row=>row.id===activeId),foreign=raw[list].filter(row=>row.ownerId!==raw.userId);
+  const profile=(id,title,good=false,change={})=>({...base,id,title,...(kind==='search'?{maxPrice:good?100:10,minPrice:null}:{price:good?70:200}),...change});
+  raw[list]=[...foreign,profile(activeId,'Aktív profil'),profile('a-already-liked','A már érdeklődő',true),profile('b-already-passed','B már elutasító',true),profile('c-available','C most választható',true),profile('wrong-type','Eltérő típus',true,{type:'Telek'})];
+  raw.matches=[];raw.notifications=[];raw.active={kind,id:activeId};raw.decisions=['a-already-liked','b-already-passed'].map((id,index)=>({id:'decision-'+id,actorKind:kind,actorId:id,propertyId:kind==='property'?id:targetId,searchId:kind==='search'?id:targetId,liked:index===0,createdAt:t.clock()}));t.memory.setItem(STORAGE_KEY,JSON.stringify(raw));
+  const m=createModel(t.memory,t.clock),key=t.cards.get(targetId).publicListingKey,before=t.memory.getItem(STORAGE_KEY);
+  const ordinary=m.getListingEntry(targetKind,key);assert.deepEqual(ordinary.alternatives.map(row=>row.profile.id),['a-already-liked','b-already-passed'],'Normal entry retains its existing view choices');
+  const decision=m.getListingEntry(targetKind,key,{forDecision:true});assert.equal(decision.active.profile.id,activeId);assert.deepEqual(decision.alternatives.map(row=>row.profile.id),['c-available']);assert.ok(decision.alternatives[0].score>decision.active.score);
+  assert.equal(t.memory.getItem(STORAGE_KEY),before,'Decision suggestions neither activate profiles nor spend credit');
  }
 });
 test('listing entry uses only viewed-source connections globally and retains a no-active inverse fallback',()=>{

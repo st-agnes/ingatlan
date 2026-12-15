@@ -66,7 +66,7 @@ export async function checkPublicListingRefinements(call,baseProperty){
  await checkOwnListingContext(call,ownSearchContext,buyer,null);
  await call('/me/active',{token:buyer,method:'PUT',body:{kind:'search',id:search.id}});
  await checkOwnListingContext(call,ownSearchContext,buyer,'search');
- const has=async()=> (await call('/feed',{token:buyer})).items.some(item=>item.propertyId===property.id);
+ const has=async()=> (await call('/feed',{token:buyer})).items.some(item=>item.propertyId===property.id&&item.isExact);
  assert.equal(await has(),false,'Unknown attic and unmarked legacy energy cannot satisfy explicit criteria');
  const modern={...base,isAttic:true,energyRating:'A+',energyRatingScheme:'2023',balcony:false,airConditioning:false,privateGarden:false,insulated:false,solarPanels:false,hideStreet:false,hideHouseNumber:false};
  property=await call('/properties/'+property.id,{token:seller,method:'PUT',body:modern});
@@ -315,7 +315,7 @@ async function checkListingBudgetContexts(call,budget){
  await call('/searches/'+streetSearch.id,{token:buyer,method:'PUT',body:{title:streetSearch.title,city:streetSearch.city,locationIds:[streets[0].id,'city:Debrecen'],type:'Lakás',balcony:false,elevator:false}});
  assert.deepEqual((await call(mapPath)).locationIds,['city:Debrecen']);
  await call('/searches/'+streetSearch.id,{token:buyer,method:'DELETE',status:204});
- console.log('Shared listing context checks passed: validated direct partial decisions despite remaining exact discoveries, unchanged feed consent, active-pair enforcement, idempotent charges, asymmetric private budgets, prior pass/like/match states, and coordinate-free map descriptors.');
+ console.log('Shared listing context checks passed: validated direct partial decisions despite remaining exact discoveries, automatic exact-first discovery, active-pair enforcement, idempotent charges, asymmetric private budgets, prior pass/like/match states, and coordinate-free map descriptors.');
 }
 
 async function checkListingProfileOptions(call,budget,baseProperty){
@@ -341,7 +341,7 @@ async function checkListingProfileOptions(call,budget,baseProperty){
   for(let index=0;index<51;index++)created.push(await call('/searches',{token:buyer,method:'POST',status:201,body:{
    title:(index===48||index===49?'ZZZ Globálisan legjobb ':'Profilválasztó próba ')+String(index).padStart(2,'0'),city:index===0?'Debrecen':wanted.city,
    locationIds:index===0?['city:Debrecen']:wanted.locationIds,type:index===1?'Ház':wanted.type,
-   maxPrice:index===48?250_000_000:index===49?240_000_000:90_000_000,publicMaxPrice:70_000_000,balcony:false,elevator:false}}));
+   maxPrice:index===48?250_000_000:index===49?240_000_000:index===46?190_000_000:index===47?180_000_000:90_000_000,publicMaxPrice:70_000_000,balcony:false,elevator:false}}));
   const archived=created.at(-1);await call('/searches/'+archived.id,{token:buyer,method:'DELETE',status:204});archived.archived=true;
   const before=await snapshot(buyer),owned=(await call('/me/entities',{token:buyer})).searchRequests.filter(row=>!row.archived);
   const first=await call(buyerPath,{token:buyer});assert.equal(first.kind,'search');assert.equal(first.offset,0);assert.equal(first.limit,50);
@@ -426,6 +426,22 @@ async function checkListingProfileOptions(call,budget,baseProperty){
    'Source-search ranking also executes original-polygon proximity for outside-town owned properties');
   assert.ok(!JSON.stringify(sellerEntry).includes('90000000'));assert.ok(!JSON.stringify(sellerEntry).includes('80000000'));
   assert.deepEqual(await snapshot(seller),sellerEntryBefore,'Source-search entry and comparison reads cannot activate or mutate either participant');
+  // A contact decision must rank the remaining actionable choices before
+  // LIMIT2, rather than take two judged winners and then filter them away.
+  for(const candidate of [created[48],created[49]]){
+   await call('/me/active',{token:buyer,method:'PUT',body:{kind:'search',id:candidate.id}});
+   const passed=await call('/decisions',{token:buyer,method:'POST',body:{propertyId:entryProperty.id,searchRequestId:candidate.id,liked:false,listingKey:entryKey}});
+   assert.equal(passed.recorded,true);assert.equal(passed.charged,0);
+  }
+  await call('/me/active',{token:buyer,method:'PUT',body:{kind:'search',id:created[2].id}});
+  const decisionSnapshot=async()=>({...await snapshot(buyer),credits:(await call('/me',{token:buyer})).credits});
+  const decisionBefore=await decisionSnapshot(),ordinaryAfterPass=await call(entryPath,{token:buyer});
+  assert.deepEqual(ordinaryAfterPass.alternatives.map(row=>row.profile.id).sort(),bestIds,'Ordinary source entry remains a browsing choice even after an earlier decision');
+  const actionable=await call(entryPath+'?forDecision=true',{token:buyer});privateFree(actionable);
+  assert.equal(actionable.connection,null);assert.equal(actionable.active.profile.id,created[2].id);assert.equal(actionable.active.score,entry.active.score);
+  assert.deepEqual(actionable.alternatives.map(row=>row.profile.id),[created[46].id,created[47].id],'Previously passed top candidates are excluded in SQL before selecting the next two better profiles');
+  assert.ok(actionable.alternatives.every(row=>row.compatible&&!row.alreadyConnected&&!row.isActive&&row.score>actionable.active.score));
+  assert.deepEqual(await decisionSnapshot(),decisionBefore,'Contact-preflight reads cannot activate, decide, debit credits or write the ledger');
   await call('/me/active',{token:buyer,method:'PUT',body:{kind:'search',id:created[1].id}});
   const alternate=await call('/listings/property/'+propertyKey+'/context',{token:buyer});assert.equal(alternate.active.id,created[1].id);assert.equal(alternate.compatible,false);
   const selected=await call(buyerPath,{token:buyer});assert.equal(selected.items[0].profile.id,created[1].id);assert.equal(selected.items[0].isActive,true);assert.equal(selected.items[0].score,0);
@@ -436,7 +452,7 @@ async function checkListingProfileOptions(call,budget,baseProperty){
   for(const row of created)if(!row.archived)await call('/searches/'+row.id,{token:buyer,method:'DELETE',status:204});
   if(entryProperty)await call('/properties/'+entryProperty.id,{token:seller,method:'DELETE',status:204});
  }
- console.log('Listing profile picker API checks passed: owned opposite kinds, paginated 50+ choices, exact/partial/public-budget scores, read-only state, activation refresh and coordinate/contact privacy.');
+ console.log('Listing profile picker API checks passed: owned opposite kinds, paginated 50+ choices, actionable alternatives before LIMIT2, exact/partial/public-budget scores, read-only state, activation refresh and coordinate/contact privacy.');
 }
 
 export async function verifyPublicListingRefinements(fixture,call){

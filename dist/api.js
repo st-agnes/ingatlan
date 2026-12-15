@@ -507,9 +507,9 @@ export class ApiModel {
     requireCurrentRead(signal);
     return listingConnectionFromApi(kind,key,value);
   }
-  async getListingEntry(kind,key,{signal}={}) {
+  async getListingEntry(kind,key,{signal,forDecision=false}={}) {
     if(!originFromListing(kind,key))throw new Error('A hirdetés nem érhető el.');
-    const value=await this.call(`/listings/${kind}/${key}/entry`,'GET',undefined,{signal});
+    const value=await this.call(`/listings/${kind}/${key}/entry${forDecision===true?'?forDecision=true':''}`,'GET',undefined,{signal});
     requireCurrentRead(signal);return listingEntryFromApi(kind,key,value);
   }
   async getListingProfiles(kind,key,{offset=0,limit=50,q='',rank=false,signal}={}) {

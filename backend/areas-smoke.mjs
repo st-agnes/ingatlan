@@ -63,7 +63,14 @@ if(process.argv[3]==='--verify') {
   await verify(fixture);
   await call('/searches/'+search.id,{token:buyer,method:'PUT',body:{...mixed,maxPrice:10000000}});
   feed=await call('/feed',{token:buyer});
-  assert.ok(feed.items.every(item=>!fixture.included.includes(item.propertyId)),'Other search filters still apply to every area member');
+  assert.equal(feed.stage,'approximate','Over-budget area members continue automatically after exact matches are exhausted');
+  assert.equal(feed.requiresApproximateConsent,false);
+  assert.ok(feed.items.every(item=>!item.isExact),'The reduced price ceiling cannot leave an area member as a perfect match');
+  for(const id of fixture.included){
+    const item=feed.items.find(item=>item.propertyId===id);assert.ok(item,'An over-budget area member remains available as a partial match');
+    assert.equal(item.compatibilityScore,33,'Twice the price ceiling incurs the same graded price loss for every selected area member');
+    assert.equal(item.matchDetails.find(detail=>detail.key==='price').matches,false);
+  }
   await call('/searches/'+search.id,{token:buyer,method:'PUT',body:mixed});
   const suggestions=await call('/locations?q=Debrecen&kind=search');
   assert.equal(suggestions.items[0].id,'city:Debrecen');assert.equal(suggestions.items[1].id,'area:Debrecen');

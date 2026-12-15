@@ -466,7 +466,6 @@ api.MapPost("/decisions", async (DecisionInput input, AppDb db, ClaimsPrincipal 
     if (!evaluation.Eligible) throw new ApiException(400, "Az ingatlan helyszíne vagy típusa nem felel meg az aktív keresésnek.");
     if (!evaluation.IsExact && !directListing)
     {
-        if (!input.AllowApproximate) throw new ApiException(400, "Előbb engedélyezd az alacsonyabb egyezésű találatokat.");
         if (await RecommendationFeed.HasExactUnseenAsync(db, user, cancellationToken))
             throw new ApiException(400, "Előbb nézd végig a teljes egyezésű találatokat.");
     }
