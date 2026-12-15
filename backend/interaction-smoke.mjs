@@ -124,7 +124,9 @@ if(mode==='--verify'){
    'The incoming partial card must retain satisfied conditions beside the actual requested price');
  }
  assert.equal(incomingB.items.find(row=>row.propertyId===extra.id).myDecision,null);
- await decision(tokens.b2,extra,pagingSearch,true,400);
+ // Partial replies no longer need consent. A source key for a different
+ // listing must still be rejected without consuming any pending request.
+ await api('/decisions',{token:tokens.b2,method:'POST',body:{propertyId:extra.id,searchRequestId:pagingSearch.id,liked:true,listingKey:entities.a1.p.publicListingKey},status:400});
  await api('/searches/'+pagingSearch.id,{token:tokens.b2,method:'PUT',body:search});await api('/properties/'+extra.id,{token:tokens.b1,method:'DELETE',status:204});assert.equal((await api('/incoming-likes',{token:tokens.b2})).total,2);await pendingBadge(tokens.b2,2);
  const secondSearch=await api('/searches',{token:tokens.a1,method:'POST',body:{...search,title:'Másik aktív keresés'},status:201});await active(tokens.a1,'search',secondSearch.id);assert.equal((await api('/incoming-likes',{token:tokens.a1})).total,0);await active(tokens.a1,'search',entities.a1.s.id);assert.equal((await api('/incoming-likes',{token:tokens.a1})).total,0);
  await pendingBadge(tokens.a1,0);
