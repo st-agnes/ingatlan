@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createPropertyPhotoSession,propertyPhotoCapacityPlan,validatePropertyPhotoFile,inspectPropertyPhoto,prepareStoredPropertyPhotos,MAX_PROPERTY_PHOTO_BYTES} from '../dist/property-photo-editor.js';
 
 const file=(name='otthon.jpg',type='image/jpeg')=>Object.assign(new Blob(['photo'],{type}),{name});
+const png=(width,height)=>{const bytes=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGOQr7f/DwADewHd7G6LTwAAAABJRU5ErkJggg==','base64');bytes.writeUInt32BE(width,16);bytes.writeUInt32BE(height,20);return Object.assign(new Blob([bytes],{type:'image/png'}),{name:'original.png'});};
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
 function fixture(initial=null){
  let record=initial,clears=0,urlSequence=0;const uploads=[],changes=[],revoked=[];
@@ -23,16 +24,28 @@ test('capacity pricing keeps ten free places and allows single paid places witho
  assert.throws(()=>propertyPhotoCapacityPlan(111,10));
 });
 
-test('file validation rejects unsupported, empty and oversized files without attempting an upload',()=>{
+test('file validation rejects unsupported and empty files while allowing large originals for resizing',()=>{
  assert.equal(validatePropertyPhotoFile(file()),true);assert.equal(validatePropertyPhotoFile(file('photo.webp','image/webp')),true);
  assert.throws(()=>validatePropertyPhotoFile(file('photo.gif','image/gif')),reason=>reason.code==='PHOTO_TYPE_INVALID');
  assert.throws(()=>validatePropertyPhotoFile(new Blob([],{type:'image/png'})),reason=>reason.code==='PHOTO_EMPTY');
- assert.throws(()=>validatePropertyPhotoFile({type:'image/jpeg',size:MAX_PROPERTY_PHOTO_BYTES+1,arrayBuffer(){}}),reason=>reason.code==='PHOTO_TOO_LARGE');
+ assert.equal(validatePropertyPhotoFile({type:'image/jpeg',size:MAX_PROPERTY_PHOTO_BYTES+1,arrayBuffer(){}}),true);
+ assert.throws(()=>validatePropertyPhotoFile({type:'image/jpeg',size:1.5,arrayBuffer(){}}),reason=>reason.code==='PHOTO_TYPE_INVALID');
 });
 
-test('decoded dimensions allow exactly forty megapixels and always release the decoded bitmap',async()=>{
- const original=globalThis.createImageBitmap;let width=8000,closed=0;globalThis.createImageBitmap=async()=>({width,height:5000,close(){closed++;}});
- try{assert.deepEqual(await inspectPropertyPhoto(file()),{width:8000,height:5000});width++;await assert.rejects(inspectPropertyPhoto(file()),reason=>reason.code==='PHOTO_PIXELS_EXCEEDED');assert.equal(closed,2);}finally{if(original)globalThis.createImageBitmap=original;else delete globalThis.createImageBitmap;}
+test('small decoded originals stay unchanged and oversized images use bounded native decoding before WebP encoding',async()=>{
+ const originalBitmap=globalThis.createImageBitmap,originalCanvas=globalThis.OffscreenCanvas,decodes=[],draws=[],encodes=[],canvases=[];let closed=0;
+ globalThis.createImageBitmap=async(source,options)=>{decodes.push({source,options});return {width:options.resizeWidth??200,height:options.resizeWidth?1200:100,close(){closed++;}};};
+ globalThis.OffscreenCanvas=class{constructor(width,height){this.width=width;this.height=height;canvases.push(this);}getContext(){return {drawImage:(...args)=>draws.push(args)};}async convertToBlob(options){encodes.push(options);return new Blob(['optimized WebP'],{type:options.type});}};
+ try{
+  const small=png(200,100);assert.deepEqual(await inspectPropertyPhoto(small),{width:200,height:100});assert.deepEqual(decodes[0].options,{imageOrientation:'from-image'});assert.equal(canvases.length,0,'A small valid original needs no extra encoding');
+  const original=png(8001,5000),prepared=await inspectPropertyPhoto(original);assert.deepEqual(decodes[1].options,{imageOrientation:'from-image',resizeWidth:1920,resizeQuality:'high'});assert.equal(decodes[1].source,original);assert.equal(prepared.width,1920);assert.equal(prepared.height,1200);assert.equal(prepared.file.type,'image/webp');assert.ok(prepared.file.size<=MAX_PROPERTY_PHOTO_BYTES);assert.notEqual(prepared.file,original);assert.deepEqual(encodes,[{type:'image/webp',quality:.85}]);assert.deepEqual(draws[0].slice(1),[0,0,1920,1200]);assert.equal(closed,2);assert.equal(canvases[0].width,0);assert.equal(canvases[0].height,0,'The encoding canvas releases its backing pixels');
+ }finally{if(originalBitmap)globalThis.createImageBitmap=originalBitmap;else delete globalThis.createImageBitmap;if(originalCanvas)globalThis.OffscreenCanvas=originalCanvas;else delete globalThis.OffscreenCanvas;}
+});
+
+test('a failed resized encoding closes its bitmap and clears the canvas before rejecting',async()=>{
+ const originalBitmap=globalThis.createImageBitmap,originalCanvas=globalThis.OffscreenCanvas;let closed=0,canvas;
+ globalThis.createImageBitmap=async()=>({width:1920,height:1080,close(){closed++;}});globalThis.OffscreenCanvas=class{constructor(){canvas=this;}getContext(){return {drawImage(){},fillRect(){}};}async convertToBlob(){throw new Error('Encoder unavailable');}};
+ try{await assert.rejects(inspectPropertyPhoto(png(8001,5000)),reason=>reason.code==='PHOTO_DECODE_FAILED'||reason.code==='PHOTO_RESIZE_UNAVAILABLE');assert.equal(closed,1);assert.equal(canvas.width,0);assert.equal(canvas.height,0);}finally{if(originalBitmap)globalThis.createImageBitmap=originalBitmap;else delete globalThis.createImageBitmap;if(originalCanvas)globalThis.OffscreenCanvas=originalCanvas;else delete globalThis.OffscreenCanvas;}
 });
 
 test('selection, accessible reorder and removal persist originals and expose only server URLs to JSON callers',async()=>{
@@ -42,6 +55,12 @@ test('selection, accessible reorder and removal persist originals and expose onl
  assert.deepEqual(session.getStoredImages(),['https://photos.test/existing']);assert.deepEqual(f.changes.at(-1),{images:['https://photos.test/existing'],photoCapacity:10,photoPurchaseCredits:0});
  await session.remove(second);assert.equal(f.record.photos.length,2);assert.ok(f.revoked.includes(secondUrl));
  session.cleanup();assert.equal(f.clears,0);assert.ok(f.record.photos[1].file instanceof Blob);assert.ok(f.revoked.includes(firstUrl));
+});
+
+test('resized bytes replace the original before durable storage and use the same immutable upload receipt',async()=>{
+ const f=fixture(),original=file('large-original.png','image/png'),optimized=new Blob(['optimized WebP bytes'],{type:'image/webp'}),session=createPropertyPhotoSession({...f.options,ownerKey:'owner-a',inspect:async()=>({width:1920,height:1200,file:optimized})});await session.ready;await session.addFiles([original]);
+ const saved=f.record.photos[0];assert.equal(await saved.file.text(),'optimized WebP bytes');assert.equal(saved.file.type,'image/webp');assert.equal(saved.type,'image/webp');assert.equal(saved.size,optimized.size);assert.deepEqual([saved.width,saved.height],[1920,1200]);assert.equal(saved.name,original.name);assert.equal(f.uploads.length,0);
+ await session.prepareForSave();assert.equal(f.uploads.length,1);assert.equal(f.uploads[0].requestId,saved.id);assert.equal(f.uploads[0].photo.name,original.name);assert.equal(f.uploads[0].photo.type,'image/webp');assert.equal(await f.uploads[0].photo.text(),'optimized WebP bytes');assert.equal(await f.record.photos[0].file.text(),'optimized WebP bytes');session.cleanup();
 });
 
 test('flush waits for decoding and durable writes before leaving the anonymous form',async()=>{
@@ -81,18 +100,20 @@ test('a later decode failure preserves the entire acknowledged batch and selecti
  await session.addFiles([file('recovered.jpg')]);await session.flush();assert.deepEqual(session.getPhotos().map(photo=>photo.name),['kept.jpg','recovered.jpg']);assert.equal(session.getSelectionProgress(),null);assert.deepEqual(networkProgress,[]);assert.equal(f.uploads.length,0);session.cleanup();
 });
 
-test('anonymous capacity consent is durable, distinct from the unpaid baseline and reused after authentication',async()=>{
+test('paid selection approval is durable, distinct from the unpaid baseline and reused after authentication',async()=>{
  const f=fixture(),session=createPropertyPhotoSession(f.options);await session.ready;await session.addFiles(Array.from({length:10},(_,i)=>file(`free-${i}.jpg`)));await session.addPaidFiles([file('paid-a.jpg'),file('paid-b.jpg')]);
- await assert.rejects(session.validateForSave(),reason=>reason.code==='PHOTO_CAPACITY_CONSENT_REQUIRED');assert.equal(f.record.basePhotoCapacity,10);assert.equal(f.record.consentedCapacity,null);
- await session.confirmCapacity(true);await session.flush();assert.equal(f.record.consentedCapacity,12);session.cleanup();
+ assert.equal((await session.validateForSave()).confirmed,true);assert.equal(f.record.basePhotoCapacity,10);assert.equal(f.record.consentedCapacity,12);assert.equal(f.record.consentedCredits,2);
+ await session.flush();session.cleanup();
  const prepared=await prepareStoredPropertyPhotos('draft-a',{...f.options,photoCapacity:12,basePhotoCapacity:10,ownerKey:'owner-a'});
  assert.equal(prepared.photoCapacity,12);assert.equal(prepared.images.length,12);assert.equal(f.uploads.length,12);assert.equal(f.record.basePhotoCapacity,10);assert.equal(f.record.consentedCapacity,12);assert.ok(f.record.photos[0].file instanceof Blob);assert.equal(f.clears,0);
 });
 
 test('an unpaid desired capacity cannot become paid merely by reloading its draft value',async()=>{
  const f=fixture(),first=createPropertyPhotoSession(f.options);await first.ready;await first.addFiles(Array.from({length:10},(_,i)=>file(`free-${i}.jpg`)));await first.addPaidFiles([file('paid.jpg')]);first.cleanup();
+ // A legacy or explicitly revoked approval still needs a fresh paid selection.
+ f.record.consentedCapacity=null;f.record.consentedCredits=null;
  const reloaded=createPropertyPhotoSession({...f.options,photoCapacity:12,basePhotoCapacity:10,ownerKey:'owner-a'});await reloaded.ready;
- assert.equal(reloaded.getPlan().cost,1);assert.equal(reloaded.getPlan().confirmed,false);await assert.rejects(reloaded.prepareForSave(),reason=>reason.code==='PHOTO_CAPACITY_CONSENT_REQUIRED');assert.equal(f.uploads.length,0);reloaded.cleanup();
+ assert.equal(reloaded.getPlan().cost,1);assert.equal(reloaded.getPlan().confirmed,false);await assert.rejects(reloaded.prepareForSave(),reason=>reason.code==='PHOTO_CAPACITY_CONSENT_REQUIRED');assert.equal(f.uploads.length,0);await reloaded.confirmCapacity(true);assert.equal((await reloaded.validateForSave()).confirmed,true,'The legacy explicit approval API remains usable');reloaded.cleanup();
 });
 
 test('uploads use per-file immutable request IDs, retain originals and resume successful stages after interruption',async()=>{
@@ -130,15 +151,32 @@ test('queued edits never change a prepared upload snapshot or let its receipt er
  assert.deepEqual(prepared.images,ids.map(id=>'https://photos.test/'+id));assert.deepEqual(f.record.photos.map(photo=>photo.id),[ids[1],ids[0]]);assert.ok(prepared.revision<f.record.revision);await assert.rejects(session.commit(),/revision conflict/);assert.equal(f.clears,0);assert.ok(f.record.photos.every(photo=>photo.file instanceof Blob));session.cleanup();
 });
 
-test('the existing-place picker rejects an oversized batch and paid selection charges only retained extra photos',async()=>{
+test('the free picker keeps the first available files and paid selection approves only retained extra photos',async()=>{
  const f=fixture(),session=createPropertyPhotoSession(f.options);await session.ready;
- await assert.rejects(session.addFiles(Array.from({length:11},()=>file())),reason=>reason.code==='PHOTO_FREE_LIMIT');
- assert.equal(session.getPhotos().length,0);assert.equal(f.record,null);
- await session.addFiles(Array.from({length:10},(_,i)=>file(`free-${i}.jpg`)));assert.equal(session.getPlan().availableSlots,0);
- await session.addPaidFiles([file('paid-first.jpg'),file('paid-second.jpg')]);assert.equal(session.getPlan().cost,2);assert.equal(session.getPhotoCapacity(),12);
- await session.confirmCapacity(true);const paid=session.getPhotos().at(-1);await session.remove(paid.id);
- assert.equal(session.getPlan().cost,1);assert.equal(session.getPhotoCapacity(),11);assert.equal(f.record.photoCapacity,11);assert.equal(f.record.consentedCapacity,null);
+ const chosen=Array.from({length:12},(_,i)=>file(`free-${i}.jpg`));assert.equal(session.getSelectionNotice(),null);await session.addFiles(chosen);await session.flush();
+ assert.deepEqual(session.getPhotos().map(photo=>photo.name),chosen.slice(0,10).map(photo=>photo.name));assert.equal(session.getPlan().availableSlots,0);assert.equal(session.getPlan().cost,0);assert.equal(f.record.photos.length,10);assert.equal(f.uploads.length,0);
+ const notice=session.getSelectionNotice();assert.equal(notice.accepted,10);assert.equal(notice.skipped,2);assert.match(notice.message,/10/);assert.equal(session.getSelectionProgress(),null);assert.deepEqual(session.getSelectionNotice(),notice,'The warning survives successful local persistence without blocking save');assert.equal((await session.validateForSave()).confirmed,true);
+ await session.addPaidFiles([file('paid-first.jpg'),file('paid-second.jpg')]);assert.equal(session.getSelectionNotice(),null);assert.equal(session.getPlan().cost,2);assert.equal(session.getPhotoCapacity(),12);assert.equal(session.getPlan().confirmed,true);assert.equal(f.record.consentedCredits,2);
+ const paid=session.getPhotos().at(-1);await session.remove(paid.id);
+ assert.equal(session.getPlan().cost,1);assert.equal(session.getPhotoCapacity(),11);assert.equal(f.record.photoCapacity,11);assert.equal(f.record.consentedCapacity,11);assert.equal(f.record.consentedCredits,1);assert.equal((await session.validateForSave()).confirmed,true,'Removing a pending paid image retains approval for the smaller actual charge');
  await session.remove(session.getPhotos().at(-1).id);assert.equal(session.getPlan().cost,0);assert.equal(session.getPhotoCapacity(),10);session.cleanup();
+});
+
+test('free overflow uses only the remaining places and never decodes skipped files',async()=>{
+ const f=fixture(),seen=[],session=createPropertyPhotoSession({...f.options,images:Array.from({length:8},(_,i)=>`https://photos.test/free-${i}`),inspect:async photo=>{seen.push(photo.name);if(photo.name==='skipped.jpg')throw new Error('Skipped files must never be decoded');return {width:20,height:10};}});await session.ready;
+ await session.addFiles([file('first.jpg'),file('second.jpg'),file('skipped.jpg')]);await session.flush();assert.deepEqual(seen,['first.jpg','second.jpg']);assert.deepEqual(session.getPhotos().slice(-2).map(photo=>photo.name),seen);assert.equal(session.getPlan().cost,0);assert.equal(session.getSelectionNotice().accepted,2);assert.equal(session.getSelectionNotice().skipped,1);assert.equal(f.record.consentedCredits,null);session.cleanup();
+});
+
+test('a free selection cannot authorize a paid charge when its existing slot expires during decoding',async()=>{
+ let clock=Date.parse('2026-06-01T11:59:59Z');const f=fixture(),pending=deferred(),started=deferred(),slot={id:'00000000-0000-4000-8000-000000000001',url:null,expiresAt:'2026-06-01T12:00:00Z'};
+ const session=createPropertyPhotoSession({...f.options,ownerKey:'owner-a',photoSlots:[slot],now:()=>clock,images:Array.from({length:10},(_,i)=>`https://photos.test/free-${i}`),inspect:()=>{started.resolve();return pending.promise;}});await session.ready;
+ const adding=session.addFiles([file('replacement.jpg')]);await started.promise;clock+=2000;pending.resolve({width:20,height:10});await assert.rejects(adding,reason=>reason.code==='PHOTO_CAPACITY_CONSENT_REQUIRED');assert.equal(session.getPhotos().length,10);assert.equal(f.record,null);assert.equal(session.getPlan().cost,0);assert.equal(f.uploads.length,0);session.cleanup();
+});
+
+test('paid selection cannot approve more than its previous charge plus the files selected',async()=>{
+ let clock=Date.parse('2026-06-01T11:59:59Z');const f=fixture(),pending=deferred(),started=deferred(),slot={id:'00000000-0000-4000-8000-000000000001',url:null,expiresAt:'2026-06-01T12:00:00Z'};
+ const session=createPropertyPhotoSession({...f.options,ownerKey:'owner-a',photoSlots:[slot],now:()=>clock,images:Array.from({length:11},(_,i)=>`https://photos.test/existing-${i}`),inspect:()=>{started.resolve();return pending.promise;}});await session.ready;assert.equal(session.getPlan().cost,0);
+ const adding=session.addPaidFiles([file('new-paid.jpg')]);await started.promise;clock+=2000;pending.resolve({width:20,height:10});await assert.rejects(adding,reason=>reason.code==='PHOTO_CAPACITY_CONSENT_REQUIRED');assert.equal(session.getPhotos().length,11);assert.equal(f.record,null);assert.equal(session.getPlan().cost,1);assert.equal(session.getPlan().confirmed,false);assert.equal(f.uploads.length,0);session.cleanup();
 });
 
 test('an active empty paid place is reusable, expired images keep their slot when dragged into the first position',async()=>{
@@ -198,7 +236,7 @@ test('a rejected renewal keeps retry identity but does not block saving unrelate
 
 test('a newly expired empty place invalidates a smaller credit approval even when the desired capacity is unchanged',async()=>{
  let clock=Date.parse('2026-06-01T11:59:59Z');const f=fixture(),slot={id:'00000000-0000-4000-8000-000000000001',url:null,expiresAt:'2026-06-01T12:00:00Z',expired:false};
- const session=createPropertyPhotoSession({...f.options,ownerKey:'owner-a',photoSlots:[slot],now:()=>clock,images:Array.from({length:10},(_,i)=>`https://photos.test/free-${i}`)});await session.ready;await session.addPaidFiles([file('replacement.jpg'),file('paid.jpg')]);await session.confirmCapacity(true);
+ const session=createPropertyPhotoSession({...f.options,ownerKey:'owner-a',photoSlots:[slot],now:()=>clock,images:Array.from({length:10},(_,i)=>`https://photos.test/free-${i}`)});await session.ready;await session.addPaidFiles([file('replacement.jpg'),file('paid.jpg')]);
  assert.equal(session.getPlan().photoCapacity,12);assert.equal(session.getPlan().cost,1);assert.equal(f.record.consentedCredits,1);clock+=2000;
  assert.equal(session.getPlan().photoCapacity,12);assert.equal(session.getPlan().cost,2);assert.equal(session.getPlan().confirmed,false);await assert.rejects(session.prepareForSave(),reason=>reason.code==='PHOTO_CAPACITY_CONSENT_REQUIRED');assert.equal(f.uploads.length,0);session.cleanup();
 });

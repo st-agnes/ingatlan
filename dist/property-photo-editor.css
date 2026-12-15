@@ -3,3 +3,5 @@
 @media(prefers-reduced-motion:reduce){.property-photo-item,.property-photo-drag-overlay{transition:none}}
 
 .property-photo-selection-progress>small{grid-column:1/-1;min-width:0;overflow-wrap:anywhere;line-height:1.5}.property-photo-selection-progress.is-error{border-color:#e4c4bf;background:#fff5f4;color:#a73535}
+
+.property-photo-upload-slot.is-paid{border-color:#cf8585;background:#fff7f5}.property-photo-upload-slot.is-paid>button{color:#ae3030}.property-photo-picker-price{font-size:12px;line-height:1.5;font-weight:700;text-align:center}.property-photo-selection-warning{border:1px solid #e4c4bf;border-radius:10px;background:#fff5f4;color:#a73535;padding:12px;font-size:13px;line-height:1.5;margin:12px 0}
