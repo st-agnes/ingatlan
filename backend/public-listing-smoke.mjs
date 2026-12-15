@@ -293,8 +293,11 @@ async function checkListingBudgetContexts(call,budget){
  const buyerPartial=await call('/searches',{token:buyer,method:'POST',body:{title:'Közvetlen részleges elutasítás',city:ownSearch.city,locationIds:ownSearch.locationIds,type:ownSearch.type,maxPrice:60_000_000,balcony:false,elevator:false},status:201});
  await call('/me/active',{token:buyer,method:'PUT',body:{kind:'search',id:buyerPartial.id}});
  const buyerPartialContext=await call(propertyPath,{token:buyer});assert.equal(buyerPartialContext.isExact,false);assert.equal(buyerPartialContext.canDecide,true);
- await call('/decisions',{token:buyer,method:'POST',body:{propertyId,searchRequestId:buyerPartial.id,liked:false},status:400});
- const rejected=await call('/decisions',{token:buyer,method:'POST',body:{propertyId,searchRequestId:buyerPartial.id,liked:false,listingKey:source('property',propertyId)}});assert.equal(rejected.charged,0);
+ // With no unseen exact pair, discovery now permits this partial decision
+ // without a consent flag or direct-listing exception. The verified detail
+ // key still replays the same immutable receipt without another charge.
+ const automaticPass=await call('/decisions',{token:buyer,method:'POST',body:{propertyId,searchRequestId:buyerPartial.id,liked:false}});assert.equal(automaticPass.recorded,true);assert.equal(automaticPass.charged,0);
+ const detailPassReplay=await call('/decisions',{token:buyer,method:'POST',body:{propertyId,searchRequestId:buyerPartial.id,liked:false,listingKey:source('property',propertyId)}});assert.equal(detailPassReplay.recorded,false);assert.equal(detailPassReplay.charged,0);
  const passed=await call(propertyPath,{token:buyer});assert.equal(passed.myDecision,'passed');assert.equal(passed.canDecide,false);
  await call('/me/active',{token:buyer,method:'PUT',body:{kind:'search',id:searchId}});
  for(const row of [partial,buyerPartial])await call('/searches/'+row.id,{token:buyer,method:'DELETE',status:204});
