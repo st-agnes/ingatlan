@@ -11,7 +11,7 @@ public class FlatAmenitiesTests
         "Világos otthon", "Debrecen", null, null, null, "Otthon a városban.",
         "Lakás", 75_000_000m, 65m, 2.5m, 2, "Jó", null, false, false, [],
         LocationId: "city:Debrecen", WholeRooms: 2, HalfRooms: 1,
-        Street: "Fiktív teszt utca", HouseNumber: "12", BuildingFloors: 5);
+        Street: "Böszörményi út", HouseNumber: "12", BuildingFloors: 5);
     private static SearchInput SearchInput() => new(
         "Városi otthont keresek", "Debrecen", [], "Világos otthont keresek.",
         "Lakás", null, 90_000_000m, 50m, null, 2m, null, false, false, "Rugalmas", "",

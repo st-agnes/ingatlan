@@ -1,4 +1,5 @@
 using Otthonra.Api;
+using Xunit;
 
 namespace Otthonra.Tests;
 

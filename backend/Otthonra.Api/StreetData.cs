@@ -111,7 +111,7 @@ public static class StreetData
             // Lock each current address before inferring its association. Raw
             // ADO snapshots also tolerate old NULL values in legacy text fields.
             await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
-            var rows = new List<(string Id, Property Property, string? PreviousStreetId)>(100);
+            var rows = new List<(string Id, Property Property, string? PreviousStreetId, string PreviousHouseNumber)>(100);
             await using (var command = connection.CreateCommand())
             {
                 command.Transaction = transaction; command.CommandTimeout = 30;
@@ -132,7 +132,7 @@ public static class StreetData
                     if ((property.Street.Length == 0 || property.HouseNumber.Length == 0) && ReadText(8).Length > 0)
                         RecoverLegacyAddress(property, ReadText(8));
                     rows.Add((id, property,
-                        reader.IsDBNull(5) ? null : reader.GetString(5)));
+                        reader.IsDBNull(5) ? null : reader.GetString(5), ReadText(7)));
                 }
             }
             foreach (var row in rows)
@@ -148,7 +148,7 @@ public static class StreetData
                 try { house = PropertyGeocodingAddress.NormalizeHouseNumber(row.Property.HouseNumber); }
                 catch (ApiException) { return false; }
                 if (selected is null) return false;
-                if (selected.Id == row.PreviousStreetId && house == row.Property.HouseNumber && !legacyText) continue;
+                if (selected.Id == row.PreviousStreetId && house == row.PreviousHouseNumber && !legacyText) continue;
                 // Position and provider receipts stay attached to their property;
                 // this migration never calls a billable geocoder.
                 await ExecuteAsync(connection, transaction, "UPDATE `Properties` SET `StreetId`=@street,`HouseNumber`=@house,`Address`=@address WHERE `Id`=@id", cancellationToken,

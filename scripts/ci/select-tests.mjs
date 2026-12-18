@@ -161,7 +161,7 @@ export const SOURCE_OWNERS = Object.freeze({
     'dist/attributes.js', 'dist/contact-policy.js', 'dist/energy-rating.js',
     'dist/feedback.js', 'dist/locations-data.js', 'dist/locations.js',
     'dist/matching.js', 'dist/model.js', 'dist/neighborhood-demo-points.js',
-    'dist/neighborhoods-data.js', 'dist/onboarding.js', 'dist/phone-number.js', 'dist/property-address.js',
+    'dist/neighborhoods-data.js', 'dist/onboarding.js', 'dist/phone-number.js', 'dist/property-address.js', 'dist/demo-property-addresses.js',
     'dist/public-profile.js', 'dist/regions-data.js', 'dist/street-demo-data.js',
     'dist/user-names.js'
   ].map(path => [path, ownership(['static-checks'], BROWSER_GROUP_IDS)]))
@@ -172,6 +172,7 @@ export const SOURCE_OWNERS = Object.freeze({
 export const FULL_VALIDATION_PATHS = Object.freeze([
   'dist/data/credit-pricing.json', 'scripts/generate-credit-pricing.mjs',
   'backend/Otthonra.Api/PropertyAddressValidation.cs',
+  'backend/Otthonra.Api/Data/test-property-addresses.json',
   'backend/Otthonra.Api/CreditPricing.cs', 'backend/Otthonra.Api/PropertyPhotoTerms.cs',
   'backend/Otthonra.Api/PropertyPhotos.cs', 'backend/Otthonra.Api/R2PhotoStorage.cs', 'backend/Otthonra.Api/PropertyImageProcessor.cs',
   // Shared persisted conversation read contract and deployment schema.

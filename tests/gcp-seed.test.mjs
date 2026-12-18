@@ -130,14 +130,14 @@ test('fresh test installation receives ready accounts, properties, searches and 
   }
 });
 
-test('the optional API importer retains the two explicit fictional postal street fixtures', async () => {
+test('the optional API importer retains canonical streets and source house numbers for every property', async () => {
   const mock=server(),catalog=createDemoCatalog(),sourceCases=catalog.fixtures.filter(item=>item.kind==='property'&&item.input.streetId);
-  assert.equal(sourceCases.length,2);
+  assert.equal(sourceCases.length,catalog.fixtures.filter(item=>item.kind==='property').length);
   await runSeed({config,fetchImpl:mock.fetchImpl,state:initialState()});
   for(const fixture of sourceCases){
     const request=mock.calls.find(call=>call.path==='/api/properties'&&call.body?.title===fixture.input.title);
     assert.equal(request.body.street,fixture.input.street);assert.equal(request.body.streetId,fixture.input.streetId);
-    assert.equal(request.body.houseNumber,'99999');assert.equal(request.body.postalCode,fixture.input.postalCode);
+    assert.equal(request.body.houseNumber,fixture.input.houseNumber);assert.notEqual(request.body.houseNumber,'99999');assert.equal(request.body.postalCode,fixture.input.postalCode);
   }
 });
 

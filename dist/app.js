@@ -1594,16 +1594,18 @@ function observeAdditionalListingImpressions(){
   if(currentListingConnectionView(view)&&!view.contextError&&context?.available!==false&&context?.item&&context.compatible&&sameActive(context.active,active)){const listing=document.getElementById('public-listing');add(listing?.querySelector('.public-listing-heading')||listing,pair?.propertyId,pair?.searchId);}
  }else {
   const scope=modal?root:document,notification=currentNotificationIncoming()?.item;
-  for(const element of scope.querySelectorAll('[data-incoming-decision-id]')){const item=[...incoming,notification].find(item=>item?.incomingDecisionId===element.dataset.incomingDecisionId);if(item&&!item.archived&&item.compatible!==false)add(element,item.pair?.propertyId,item.pair?.searchId);}
-  for(const element of scope.querySelectorAll('[data-seen-match-id]')){const match=activeProfileMatches().find(item=>item.id===element.dataset.seenMatchId);if(match&&!matchCounterpart(match).entity?.archived)add(element,match.property?.id,match.search?.id);}
+  const incomingById=new Map([...incoming,notification].filter(item=>item?.incomingDecisionId).map(item=>[item.incomingDecisionId,item])),matchesById=new Map(activeProfileMatches().map(item=>[item.id,item]));
+  for(const element of scope.querySelectorAll('[data-incoming-decision-id]')){const item=incomingById.get(element.dataset.incomingDecisionId);if(item&&!item.archived&&item.compatible!==false)add(element,item.pair?.propertyId,item.pair?.searchId);}
+  for(const element of scope.querySelectorAll('[data-seen-match-id]')){const match=matchesById.get(element.dataset.seenMatchId);if(match&&!matchCounterpart(match).entity?.archived)add(element,match.property?.id,match.search?.id);}
  }
  if(!targets.length)return;
+ const targetsByElement=new Map(targets.map(target=>[target.element,target]));
  const current=()=>generation===additionalImpressionVersion&&model===owner&&onboardingSessionKey()===session&&state?.user?.id===userId&&sameActive(state.active,active)&&routeLocation.hash===route&&document.querySelector('.modal')===modal&&!notificationPopup&&!document.hidden;
  const observer=new IntersectionObserver(entries=>{
   if(!current()){observer.disconnect();return;}
   for(const entry of entries){
    if(!entry.isIntersecting||entry.intersectionRatio<.25)continue;
-   const target=targets.find(item=>item.element===entry.target||(targets.length===1&&!entry.target));if(!target||!document.contains(target.element)||target.element.offsetParent===null||recordedImpressions.has(target.key))continue;
+   const target=targetsByElement.get(entry.target)||(!entry.target&&targets.length===1?targets[0]:null);if(!target||!document.contains(target.element)||target.element.offsetParent===null||recordedImpressions.has(target.key))continue;
    recordedImpressions.add(target.key);while(recordedImpressions.size>1000)recordedImpressions.delete(recordedImpressions.values().next().value);
    observer.unobserve?.(target.element);
    Promise.resolve().then(()=>{if(!current()){recordedImpressions.delete(target.key);return;}return owner.recordImpression(target.propertyId,target.searchId);}).catch(error=>{recordedImpressions.delete(target.key);if(error.status===401&&hosted&&current())expireSession(error.message).catch(()=>{});});
@@ -3351,7 +3353,7 @@ function openEditor(kind,id,options={}){
   const controller=new AbortController();addressCheckController?.abort();addressCheckController=controller;
   const status=document.getElementById('property-address-status');status.hidden=false;status.classList.remove('is-error');status.setAttribute('role','status');status.textContent='Ellenőrizzük a címet…';form.setAttribute('aria-busy','true');
   try{
-   const check=inline?validatePublicPropertyAddress:editorScope.model?.validatePropertyAddress?.bind(editorScope.model);
+   const check=editorScope.model?.validatePropertyAddress?.bind(editorScope.model)||validatePublicPropertyAddress;
    if(!check)throw new Error('A cím ellenőrzése most nem érhető el. Próbáld újra.');
    const result=await check(currentAddressInput(),{signal:controller.signal});
    if(controller.signal.aborted||!editorCurrent()||currentAddressKey()!==key)return false;

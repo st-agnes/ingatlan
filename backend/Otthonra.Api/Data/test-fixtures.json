@@ -1,5 +1,5 @@
 {
-  "version": "20261213-test-fixtures-v17",
+  "version": "20261217-test-fixtures-v18",
   "password": "OtthonraDemo2026!",
   "users": [
     {
@@ -240,9 +240,10 @@
         "price": 79900000,
         "area": 68,
         "rooms": 3,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "1",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 5
       }
     },
@@ -275,9 +276,10 @@
         "price": 92000000,
         "area": 74,
         "rooms": 3,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "2",
-        "postalCode": null,
+        "street": "Keleti Károly utca",
+        "streetId": "street:2937bd8012e525f2ca74a079",
+        "houseNumber": "15",
+        "postalCode": "1024",
         "buildingFloors": 4
       }
     },
@@ -310,9 +312,10 @@
         "price": 64900000,
         "area": 62,
         "rooms": 3,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "3",
-        "postalCode": null,
+        "street": "Bem tér",
+        "streetId": "street:608560358068701501bce268",
+        "houseNumber": "19",
+        "postalCode": "4026",
         "buildingFloors": 3
       }
     },
@@ -345,9 +348,10 @@
         "price": 139900000,
         "area": 135,
         "rooms": 5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "4",
-        "postalCode": null,
+        "street": "Mátyás Király utca",
+        "streetId": "street:35c7aeed71818a0ed125075a",
+        "houseNumber": "32",
+        "postalCode": "2083",
         "buildingFloors": null,
         "isAttic": null
       }
@@ -381,9 +385,10 @@
         "price": 119900000,
         "area": 120,
         "rooms": 4,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "5",
-        "postalCode": null,
+        "street": "Szabadság utca",
+        "streetId": "street:1484ded628f0f2a066b52510",
+        "houseNumber": "21",
+        "postalCode": "2085",
         "buildingFloors": null,
         "isAttic": null
       }
@@ -417,9 +422,10 @@
         "price": 69900000,
         "area": 52,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "6",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 5
       }
     },
@@ -580,9 +586,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "7",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 1
       }
     },
@@ -631,9 +638,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "8",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 5
       }
     },
@@ -681,9 +689,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "9",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 4
       }
     },
@@ -732,9 +741,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "10",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 6
       }
     },
@@ -782,9 +792,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "11",
-        "postalCode": null,
+        "street": "Keleti Károly utca",
+        "streetId": "street:2937bd8012e525f2ca74a079",
+        "houseNumber": "15",
+        "postalCode": "1024",
         "buildingFloors": 1
       }
     },
@@ -833,9 +844,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "12",
-        "postalCode": null,
+        "street": "Keleti Károly utca",
+        "streetId": "street:2937bd8012e525f2ca74a079",
+        "houseNumber": "15",
+        "postalCode": "1024",
         "buildingFloors": 3
       }
     },
@@ -883,9 +895,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "13",
-        "postalCode": null,
+        "street": "Keleti Károly utca",
+        "streetId": "street:2937bd8012e525f2ca74a079",
+        "houseNumber": "15",
+        "postalCode": "1024",
         "buildingFloors": 5
       }
     },
@@ -934,9 +947,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "14",
-        "postalCode": null,
+        "street": "Keleti Károly utca",
+        "streetId": "street:2937bd8012e525f2ca74a079",
+        "houseNumber": "15",
+        "postalCode": "1024",
         "buildingFloors": 7
       }
     },
@@ -984,9 +998,10 @@
         "wholeRooms": 3,
         "halfRooms": 0,
         "rooms": 3,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "15",
-        "postalCode": null,
+        "street": "Bem tér",
+        "streetId": "street:608560358068701501bce268",
+        "houseNumber": "19",
+        "postalCode": "4026",
         "buildingFloors": 1
       }
     },
@@ -1035,9 +1050,10 @@
         "wholeRooms": 3,
         "halfRooms": 0,
         "rooms": 3,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "16",
-        "postalCode": null,
+        "street": "Szűcs utca",
+        "streetId": "street:17744215e3f4e129471a0375",
+        "houseNumber": "102",
+        "postalCode": "4251",
         "buildingFloors": 4
       }
     },
@@ -1085,9 +1101,10 @@
         "wholeRooms": 4,
         "halfRooms": 0,
         "rooms": 4,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "17",
-        "postalCode": null,
+        "street": "Templom tér",
+        "streetId": "street:f71250b1a2ee51965755f6f6",
+        "houseNumber": "26",
+        "postalCode": "2083",
         "buildingFloors": null
       }
     },
@@ -1136,9 +1153,10 @@
         "wholeRooms": 5,
         "halfRooms": 0,
         "rooms": 5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "18",
-        "postalCode": null,
+        "street": "Fő tér",
+        "streetId": "street:d2e275c19b1ae6dca57eda9b",
+        "houseNumber": "1",
+        "postalCode": "2085",
         "buildingFloors": null
       }
     },
@@ -1537,9 +1555,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "19",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 1
       }
     },
@@ -1588,9 +1607,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "20",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 5
       }
     },
@@ -1638,9 +1658,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "21",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 4
       }
     },
@@ -1689,9 +1710,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "22",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 6
       }
     },
@@ -1739,9 +1761,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "23",
-        "postalCode": null,
+        "street": "Keleti Károly utca",
+        "streetId": "street:2937bd8012e525f2ca74a079",
+        "houseNumber": "15",
+        "postalCode": "1024",
         "buildingFloors": 1
       }
     },
@@ -1790,9 +1813,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "24",
-        "postalCode": null,
+        "street": "Keleti Károly utca",
+        "streetId": "street:2937bd8012e525f2ca74a079",
+        "houseNumber": "15",
+        "postalCode": "1024",
         "buildingFloors": 3
       }
     },
@@ -1840,9 +1864,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "25",
-        "postalCode": null,
+        "street": "Keleti Károly utca",
+        "streetId": "street:2937bd8012e525f2ca74a079",
+        "houseNumber": "15",
+        "postalCode": "1024",
         "buildingFloors": 5
       }
     },
@@ -1891,9 +1916,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "26",
-        "postalCode": null,
+        "street": "Keleti Károly utca",
+        "streetId": "street:2937bd8012e525f2ca74a079",
+        "houseNumber": "15",
+        "postalCode": "1024",
         "buildingFloors": 7
       }
     },
@@ -1941,9 +1967,10 @@
         "wholeRooms": 3,
         "halfRooms": 0,
         "rooms": 3,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "27",
-        "postalCode": null,
+        "street": "Bem tér",
+        "streetId": "street:608560358068701501bce268",
+        "houseNumber": "19",
+        "postalCode": "4026",
         "buildingFloors": 1
       }
     },
@@ -1992,9 +2019,10 @@
         "wholeRooms": 3,
         "halfRooms": 0,
         "rooms": 3,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "28",
-        "postalCode": null,
+        "street": "Szűcs utca",
+        "streetId": "street:17744215e3f4e129471a0375",
+        "houseNumber": "102",
+        "postalCode": "4251",
         "buildingFloors": 4
       }
     },
@@ -2042,9 +2070,10 @@
         "wholeRooms": 4,
         "halfRooms": 0,
         "rooms": 4,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "29",
-        "postalCode": null,
+        "street": "Templom tér",
+        "streetId": "street:f71250b1a2ee51965755f6f6",
+        "houseNumber": "26",
+        "postalCode": "2083",
         "buildingFloors": null
       }
     },
@@ -2093,9 +2122,10 @@
         "wholeRooms": 5,
         "halfRooms": 0,
         "rooms": 5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "30",
-        "postalCode": null,
+        "street": "Fő tér",
+        "streetId": "street:d2e275c19b1ae6dca57eda9b",
+        "houseNumber": "1",
+        "postalCode": "2085",
         "buildingFloors": null
       }
     },
@@ -2494,9 +2524,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "31",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 1
       }
     },
@@ -2545,9 +2576,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "32",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 5
       }
     },
@@ -2595,9 +2627,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "33",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 4
       }
     },
@@ -2646,9 +2679,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "34",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 6
       }
     },
@@ -2696,9 +2730,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "35",
-        "postalCode": null,
+        "street": "Keleti Károly utca",
+        "streetId": "street:2937bd8012e525f2ca74a079",
+        "houseNumber": "15",
+        "postalCode": "1024",
         "buildingFloors": 1
       }
     },
@@ -2747,9 +2782,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "36",
-        "postalCode": null,
+        "street": "Keleti Károly utca",
+        "streetId": "street:2937bd8012e525f2ca74a079",
+        "houseNumber": "15",
+        "postalCode": "1024",
         "buildingFloors": 3
       }
     },
@@ -2797,9 +2833,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "37",
-        "postalCode": null,
+        "street": "Keleti Károly utca",
+        "streetId": "street:2937bd8012e525f2ca74a079",
+        "houseNumber": "15",
+        "postalCode": "1024",
         "buildingFloors": 5
       }
     },
@@ -2848,9 +2885,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "38",
-        "postalCode": null,
+        "street": "Keleti Károly utca",
+        "streetId": "street:2937bd8012e525f2ca74a079",
+        "houseNumber": "15",
+        "postalCode": "1024",
         "buildingFloors": 7
       }
     },
@@ -2898,9 +2936,10 @@
         "wholeRooms": 3,
         "halfRooms": 0,
         "rooms": 3,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "39",
-        "postalCode": null,
+        "street": "Bem tér",
+        "streetId": "street:608560358068701501bce268",
+        "houseNumber": "19",
+        "postalCode": "4026",
         "buildingFloors": 1
       }
     },
@@ -2949,9 +2988,10 @@
         "wholeRooms": 3,
         "halfRooms": 0,
         "rooms": 3,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "40",
-        "postalCode": null,
+        "street": "Szűcs utca",
+        "streetId": "street:17744215e3f4e129471a0375",
+        "houseNumber": "102",
+        "postalCode": "4251",
         "buildingFloors": 4
       }
     },
@@ -2999,9 +3039,10 @@
         "wholeRooms": 4,
         "halfRooms": 0,
         "rooms": 4,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "41",
-        "postalCode": null,
+        "street": "Templom tér",
+        "streetId": "street:f71250b1a2ee51965755f6f6",
+        "houseNumber": "26",
+        "postalCode": "2083",
         "buildingFloors": null
       }
     },
@@ -3050,9 +3091,10 @@
         "wholeRooms": 5,
         "halfRooms": 0,
         "rooms": 5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "42",
-        "postalCode": null,
+        "street": "Fő tér",
+        "streetId": "street:d2e275c19b1ae6dca57eda9b",
+        "houseNumber": "1",
+        "postalCode": "2085",
         "buildingFloors": null
       }
     },
@@ -3451,9 +3493,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "43",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 1
       }
     },
@@ -3502,9 +3545,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "44",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 5
       }
     },
@@ -3552,9 +3596,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "45",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 4
       }
     },
@@ -3603,9 +3648,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "46",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 6
       }
     },
@@ -3653,9 +3699,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "47",
-        "postalCode": null,
+        "street": "Keleti Károly utca",
+        "streetId": "street:2937bd8012e525f2ca74a079",
+        "houseNumber": "15",
+        "postalCode": "1024",
         "buildingFloors": 1
       }
     },
@@ -3704,9 +3751,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "48",
-        "postalCode": null,
+        "street": "Keleti Károly utca",
+        "streetId": "street:2937bd8012e525f2ca74a079",
+        "houseNumber": "15",
+        "postalCode": "1024",
         "buildingFloors": 3
       }
     },
@@ -3754,9 +3802,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "49",
-        "postalCode": null,
+        "street": "Keleti Károly utca",
+        "streetId": "street:2937bd8012e525f2ca74a079",
+        "houseNumber": "15",
+        "postalCode": "1024",
         "buildingFloors": 5
       }
     },
@@ -3805,9 +3854,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "50",
-        "postalCode": null,
+        "street": "Keleti Károly utca",
+        "streetId": "street:2937bd8012e525f2ca74a079",
+        "houseNumber": "15",
+        "postalCode": "1024",
         "buildingFloors": 7
       }
     },
@@ -3818,7 +3868,7 @@
       "input": {
         "neighborhood": "Vénkert",
         "address": "",
-        "description": "Kitalált tesztadat, nem valódi ingatlanhirdetés. Szintetikus tesztkoordináta a Vénkert keresési területén; nem Google által ellenőrzött valódi cím. A postai közterület valódi, a 99999 házszám kitalált.",
+        "description": "Kitalált tesztadat, nem valódi ingatlanhirdetés. Szintetikus teszthirdetés valós, nyilvános épületcím és térképi forráspont alapján Vénkertben; nem Google által ellenőrzött valódi ingatlanhirdetés.",
         "type": "Lakás",
         "floor": 1,
         "condition": "Felújítandó",
@@ -3856,10 +3906,10 @@
         "halfRooms": 0,
         "rooms": 3,
         "street": "Böszörményi út",
-        "houseNumber": "99999",
+        "streetId": "street:aae22ff8e2d0fa698c0291dc",
+        "houseNumber": "1",
         "postalCode": "4027",
-        "buildingFloors": 1,
-        "streetId": "street:aae22ff8e2d0fa698c0291dc"
+        "buildingFloors": 1
       }
     },
     {
@@ -3907,9 +3957,10 @@
         "wholeRooms": 3,
         "halfRooms": 0,
         "rooms": 3,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "52",
-        "postalCode": null,
+        "street": "Szűcs utca",
+        "streetId": "street:17744215e3f4e129471a0375",
+        "houseNumber": "102",
+        "postalCode": "4251",
         "buildingFloors": 4
       }
     },
@@ -3957,9 +4008,10 @@
         "wholeRooms": 4,
         "halfRooms": 0,
         "rooms": 4,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "53",
-        "postalCode": null,
+        "street": "Templom tér",
+        "streetId": "street:f71250b1a2ee51965755f6f6",
+        "houseNumber": "26",
+        "postalCode": "2083",
         "buildingFloors": null
       }
     },
@@ -4008,9 +4060,10 @@
         "wholeRooms": 5,
         "halfRooms": 0,
         "rooms": 5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "54",
-        "postalCode": null,
+        "street": "Fő tér",
+        "streetId": "street:d2e275c19b1ae6dca57eda9b",
+        "houseNumber": "1",
+        "postalCode": "2085",
         "buildingFloors": null
       }
     },
@@ -4409,9 +4462,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "55",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 1
       }
     },
@@ -4460,9 +4514,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "56",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 5
       }
     },
@@ -4510,9 +4565,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "57",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 4
       }
     },
@@ -4561,9 +4617,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "58",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 6
       }
     },
@@ -4611,9 +4668,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "59",
-        "postalCode": null,
+        "street": "Keleti Károly utca",
+        "streetId": "street:2937bd8012e525f2ca74a079",
+        "houseNumber": "15",
+        "postalCode": "1024",
         "buildingFloors": 1
       }
     },
@@ -4662,9 +4720,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "60",
-        "postalCode": null,
+        "street": "Keleti Károly utca",
+        "streetId": "street:2937bd8012e525f2ca74a079",
+        "houseNumber": "15",
+        "postalCode": "1024",
         "buildingFloors": 3
       }
     },
@@ -4712,9 +4771,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "61",
-        "postalCode": null,
+        "street": "Keleti Károly utca",
+        "streetId": "street:2937bd8012e525f2ca74a079",
+        "houseNumber": "15",
+        "postalCode": "1024",
         "buildingFloors": 5
       }
     },
@@ -4763,9 +4823,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "62",
-        "postalCode": null,
+        "street": "Keleti Károly utca",
+        "streetId": "street:2937bd8012e525f2ca74a079",
+        "houseNumber": "15",
+        "postalCode": "1024",
         "buildingFloors": 7
       }
     },
@@ -4776,7 +4837,7 @@
       "input": {
         "neighborhood": "Sestakert",
         "address": "",
-        "description": "Kitalált tesztadat, nem valódi ingatlanhirdetés. Szintetikus tesztkoordináta a Sestakert keresési területén; nem Google által ellenőrzött valódi cím. A postai közterület valódi, a 99999 házszám kitalált.",
+        "description": "Kitalált tesztadat, nem valódi ingatlanhirdetés. Szintetikus teszthirdetés valós, nyilvános épületcím és térképi forráspont alapján Sestakertben; nem Google által ellenőrzött valódi ingatlanhirdetés.",
         "type": "Lakás",
         "floor": 1,
         "condition": "Jó",
@@ -4814,10 +4875,10 @@
         "halfRooms": 0,
         "rooms": 3,
         "street": "Egyetem sugárút",
-        "houseNumber": "99999",
+        "streetId": "street:6cd1dbc01d7aec3be234b7ba",
+        "houseNumber": "32",
         "postalCode": "4032",
-        "buildingFloors": 1,
-        "streetId": "street:6cd1dbc01d7aec3be234b7ba"
+        "buildingFloors": 1
       }
     },
     {
@@ -4865,9 +4926,10 @@
         "wholeRooms": 3,
         "halfRooms": 0,
         "rooms": 3,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "64",
-        "postalCode": null,
+        "street": "Szűcs utca",
+        "streetId": "street:17744215e3f4e129471a0375",
+        "houseNumber": "102",
+        "postalCode": "4251",
         "buildingFloors": 4
       }
     },
@@ -4915,9 +4977,10 @@
         "wholeRooms": 4,
         "halfRooms": 0,
         "rooms": 4,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "65",
-        "postalCode": null,
+        "street": "Templom tér",
+        "streetId": "street:f71250b1a2ee51965755f6f6",
+        "houseNumber": "26",
+        "postalCode": "2083",
         "buildingFloors": null
       }
     },
@@ -4966,9 +5029,10 @@
         "wholeRooms": 5,
         "halfRooms": 0,
         "rooms": 5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "66",
-        "postalCode": null,
+        "street": "Fő tér",
+        "streetId": "street:d2e275c19b1ae6dca57eda9b",
+        "houseNumber": "1",
+        "postalCode": "2085",
         "buildingFloors": null
       }
     },
@@ -5367,9 +5431,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "67",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 1
       }
     },
@@ -5418,9 +5483,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "68",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 5
       }
     },
@@ -5468,9 +5534,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "69",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 4
       }
     },
@@ -5519,9 +5586,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "70",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 6
       }
     },
@@ -5569,9 +5637,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "71",
-        "postalCode": null,
+        "street": "Keleti Károly utca",
+        "streetId": "street:2937bd8012e525f2ca74a079",
+        "houseNumber": "15",
+        "postalCode": "1024",
         "buildingFloors": 1
       }
     },
@@ -5620,9 +5689,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "72",
-        "postalCode": null,
+        "street": "Keleti Károly utca",
+        "streetId": "street:2937bd8012e525f2ca74a079",
+        "houseNumber": "15",
+        "postalCode": "1024",
         "buildingFloors": 3
       }
     },
@@ -5670,9 +5740,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "73",
-        "postalCode": null,
+        "street": "Keleti Károly utca",
+        "streetId": "street:2937bd8012e525f2ca74a079",
+        "houseNumber": "15",
+        "postalCode": "1024",
         "buildingFloors": 5
       }
     },
@@ -5721,9 +5792,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "74",
-        "postalCode": null,
+        "street": "Keleti Károly utca",
+        "streetId": "street:2937bd8012e525f2ca74a079",
+        "houseNumber": "15",
+        "postalCode": "1024",
         "buildingFloors": 7
       }
     },
@@ -5771,9 +5843,10 @@
         "wholeRooms": 3,
         "halfRooms": 0,
         "rooms": 3,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "75",
-        "postalCode": null,
+        "street": "Bem tér",
+        "streetId": "street:608560358068701501bce268",
+        "houseNumber": "19",
+        "postalCode": "4026",
         "buildingFloors": 1
       }
     },
@@ -5822,9 +5895,10 @@
         "wholeRooms": 3,
         "halfRooms": 0,
         "rooms": 3,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "76",
-        "postalCode": null,
+        "street": "Szűcs utca",
+        "streetId": "street:17744215e3f4e129471a0375",
+        "houseNumber": "102",
+        "postalCode": "4251",
         "buildingFloors": 4
       }
     },
@@ -5872,9 +5946,10 @@
         "wholeRooms": 4,
         "halfRooms": 0,
         "rooms": 4,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "77",
-        "postalCode": null,
+        "street": "Templom tér",
+        "streetId": "street:f71250b1a2ee51965755f6f6",
+        "houseNumber": "26",
+        "postalCode": "2083",
         "buildingFloors": null
       }
     },
@@ -5923,9 +5998,10 @@
         "wholeRooms": 5,
         "halfRooms": 0,
         "rooms": 5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "78",
-        "postalCode": null,
+        "street": "Fő tér",
+        "streetId": "street:d2e275c19b1ae6dca57eda9b",
+        "houseNumber": "1",
+        "postalCode": "2085",
         "buildingFloors": null
       }
     },
@@ -6324,9 +6400,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "79",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 1
       }
     },
@@ -6375,9 +6452,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "80",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 5
       }
     },
@@ -6425,9 +6503,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "81",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 4
       }
     },
@@ -6476,9 +6555,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "82",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 6
       }
     },
@@ -6526,9 +6606,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "83",
-        "postalCode": null,
+        "street": "Keleti Károly utca",
+        "streetId": "street:2937bd8012e525f2ca74a079",
+        "houseNumber": "15",
+        "postalCode": "1024",
         "buildingFloors": 1
       }
     },
@@ -6577,9 +6658,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "84",
-        "postalCode": null,
+        "street": "Keleti Károly utca",
+        "streetId": "street:2937bd8012e525f2ca74a079",
+        "houseNumber": "15",
+        "postalCode": "1024",
         "buildingFloors": 3
       }
     },
@@ -6627,9 +6709,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "85",
-        "postalCode": null,
+        "street": "Keleti Károly utca",
+        "streetId": "street:2937bd8012e525f2ca74a079",
+        "houseNumber": "15",
+        "postalCode": "1024",
         "buildingFloors": 5
       }
     },
@@ -6678,9 +6761,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "86",
-        "postalCode": null,
+        "street": "Keleti Károly utca",
+        "streetId": "street:2937bd8012e525f2ca74a079",
+        "houseNumber": "15",
+        "postalCode": "1024",
         "buildingFloors": 7
       }
     },
@@ -6728,9 +6812,10 @@
         "wholeRooms": 3,
         "halfRooms": 0,
         "rooms": 3,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "87",
-        "postalCode": null,
+        "street": "Bem tér",
+        "streetId": "street:608560358068701501bce268",
+        "houseNumber": "19",
+        "postalCode": "4026",
         "buildingFloors": 1
       }
     },
@@ -6779,9 +6864,10 @@
         "wholeRooms": 3,
         "halfRooms": 0,
         "rooms": 3,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "88",
-        "postalCode": null,
+        "street": "Szűcs utca",
+        "streetId": "street:17744215e3f4e129471a0375",
+        "houseNumber": "102",
+        "postalCode": "4251",
         "buildingFloors": 4
       }
     },
@@ -6829,9 +6915,10 @@
         "wholeRooms": 4,
         "halfRooms": 0,
         "rooms": 4,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "89",
-        "postalCode": null,
+        "street": "Templom tér",
+        "streetId": "street:f71250b1a2ee51965755f6f6",
+        "houseNumber": "26",
+        "postalCode": "2083",
         "buildingFloors": null
       }
     },
@@ -6880,9 +6967,10 @@
         "wholeRooms": 5,
         "halfRooms": 0,
         "rooms": 5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "90",
-        "postalCode": null,
+        "street": "Fő tér",
+        "streetId": "street:d2e275c19b1ae6dca57eda9b",
+        "houseNumber": "1",
+        "postalCode": "2085",
         "buildingFloors": null
       }
     },
@@ -7281,9 +7369,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "91",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 1
       }
     },
@@ -7332,9 +7421,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "92",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 5
       }
     },
@@ -7382,9 +7472,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "93",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 4
       }
     },
@@ -7433,9 +7524,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "94",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 6
       }
     },
@@ -7483,9 +7575,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "95",
-        "postalCode": null,
+        "street": "Keleti Károly utca",
+        "streetId": "street:2937bd8012e525f2ca74a079",
+        "houseNumber": "15",
+        "postalCode": "1024",
         "buildingFloors": 1
       }
     },
@@ -7534,9 +7627,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "96",
-        "postalCode": null,
+        "street": "Keleti Károly utca",
+        "streetId": "street:2937bd8012e525f2ca74a079",
+        "houseNumber": "15",
+        "postalCode": "1024",
         "buildingFloors": 3
       }
     },
@@ -7584,9 +7678,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "97",
-        "postalCode": null,
+        "street": "Keleti Károly utca",
+        "streetId": "street:2937bd8012e525f2ca74a079",
+        "houseNumber": "15",
+        "postalCode": "1024",
         "buildingFloors": 5
       }
     },
@@ -7635,9 +7730,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "98",
-        "postalCode": null,
+        "street": "Keleti Károly utca",
+        "streetId": "street:2937bd8012e525f2ca74a079",
+        "houseNumber": "15",
+        "postalCode": "1024",
         "buildingFloors": 7
       }
     },
@@ -7685,9 +7781,10 @@
         "wholeRooms": 3,
         "halfRooms": 0,
         "rooms": 3,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "99",
-        "postalCode": null,
+        "street": "Bem tér",
+        "streetId": "street:608560358068701501bce268",
+        "houseNumber": "19",
+        "postalCode": "4026",
         "buildingFloors": 1
       }
     },
@@ -7736,9 +7833,10 @@
         "wholeRooms": 3,
         "halfRooms": 0,
         "rooms": 3,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "100",
-        "postalCode": null,
+        "street": "Szűcs utca",
+        "streetId": "street:17744215e3f4e129471a0375",
+        "houseNumber": "102",
+        "postalCode": "4251",
         "buildingFloors": 4
       }
     },
@@ -7786,9 +7884,10 @@
         "wholeRooms": 4,
         "halfRooms": 0,
         "rooms": 4,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "101",
-        "postalCode": null,
+        "street": "Templom tér",
+        "streetId": "street:f71250b1a2ee51965755f6f6",
+        "houseNumber": "26",
+        "postalCode": "2083",
         "buildingFloors": null
       }
     },
@@ -7837,9 +7936,10 @@
         "wholeRooms": 5,
         "halfRooms": 0,
         "rooms": 5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "102",
-        "postalCode": null,
+        "street": "Fő tér",
+        "streetId": "street:d2e275c19b1ae6dca57eda9b",
+        "houseNumber": "1",
+        "postalCode": "2085",
         "buildingFloors": null
       }
     },
@@ -8238,9 +8338,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "103",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 1
       }
     },
@@ -8289,9 +8390,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "104",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 5
       }
     },
@@ -8339,9 +8441,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "105",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 4
       }
     },
@@ -8390,9 +8493,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "106",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 6
       }
     },
@@ -8440,9 +8544,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "107",
-        "postalCode": null,
+        "street": "Keleti Károly utca",
+        "streetId": "street:2937bd8012e525f2ca74a079",
+        "houseNumber": "15",
+        "postalCode": "1024",
         "buildingFloors": 1
       }
     },
@@ -8491,9 +8596,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "108",
-        "postalCode": null,
+        "street": "Keleti Károly utca",
+        "streetId": "street:2937bd8012e525f2ca74a079",
+        "houseNumber": "15",
+        "postalCode": "1024",
         "buildingFloors": 3
       }
     },
@@ -8541,9 +8647,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "109",
-        "postalCode": null,
+        "street": "Keleti Károly utca",
+        "streetId": "street:2937bd8012e525f2ca74a079",
+        "houseNumber": "15",
+        "postalCode": "1024",
         "buildingFloors": 5
       }
     },
@@ -8592,9 +8699,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "110",
-        "postalCode": null,
+        "street": "Keleti Károly utca",
+        "streetId": "street:2937bd8012e525f2ca74a079",
+        "houseNumber": "15",
+        "postalCode": "1024",
         "buildingFloors": 7
       }
     },
@@ -8642,9 +8750,10 @@
         "wholeRooms": 3,
         "halfRooms": 0,
         "rooms": 3,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "111",
-        "postalCode": null,
+        "street": "Bem tér",
+        "streetId": "street:608560358068701501bce268",
+        "houseNumber": "19",
+        "postalCode": "4026",
         "buildingFloors": 1
       }
     },
@@ -8693,9 +8802,10 @@
         "wholeRooms": 3,
         "halfRooms": 0,
         "rooms": 3,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "112",
-        "postalCode": null,
+        "street": "Szűcs utca",
+        "streetId": "street:17744215e3f4e129471a0375",
+        "houseNumber": "102",
+        "postalCode": "4251",
         "buildingFloors": 4
       }
     },
@@ -8743,9 +8853,10 @@
         "wholeRooms": 4,
         "halfRooms": 0,
         "rooms": 4,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "113",
-        "postalCode": null,
+        "street": "Templom tér",
+        "streetId": "street:f71250b1a2ee51965755f6f6",
+        "houseNumber": "26",
+        "postalCode": "2083",
         "buildingFloors": null
       }
     },
@@ -8794,9 +8905,10 @@
         "wholeRooms": 5,
         "halfRooms": 0,
         "rooms": 5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "114",
-        "postalCode": null,
+        "street": "Fő tér",
+        "streetId": "street:d2e275c19b1ae6dca57eda9b",
+        "houseNumber": "1",
+        "postalCode": "2085",
         "buildingFloors": null
       }
     },
@@ -9195,9 +9307,10 @@
         "rooms": 1,
         "wholeRooms": 1,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "115",
-        "postalCode": null,
+        "street": "Dagály utca",
+        "streetId": "street:cf62dabb2e5cee50364f8bf8",
+        "houseNumber": "9",
+        "postalCode": "1138",
         "buildingFloors": 0
       }
     },
@@ -9277,9 +9390,10 @@
         "rooms": 1.5,
         "wholeRooms": 1,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "116",
-        "postalCode": null,
+        "street": "Közraktár utca",
+        "streetId": "street:e9aaf50771e9e15f0e7e0f07",
+        "houseNumber": "4-6",
+        "postalCode": "1093",
         "buildingFloors": 4
       }
     },
@@ -9361,9 +9475,10 @@
         "rooms": 2.5,
         "wholeRooms": 2,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "117",
-        "postalCode": null,
+        "street": "Etele út",
+        "streetId": "street:7da1ab00bc7093cf7b5172fd",
+        "houseNumber": "55",
+        "postalCode": "1119",
         "buildingFloors": 2
       }
     },
@@ -9441,9 +9556,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "118",
-        "postalCode": null,
+        "street": "Lehel utca",
+        "streetId": "street:c680cf66e4ba6029f86d9af2",
+        "houseNumber": "31",
+        "postalCode": "1134",
         "buildingFloors": 5
       }
     },
@@ -9525,9 +9641,10 @@
         "rooms": 4,
         "wholeRooms": 4,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "119",
-        "postalCode": null,
+        "street": "Közraktár utca",
+        "streetId": "street:e9aaf50771e9e15f0e7e0f07",
+        "houseNumber": "4-6",
+        "postalCode": "1093",
         "buildingFloors": 4
       }
     },
@@ -9640,9 +9757,10 @@
         "rooms": 5.5,
         "wholeRooms": 5,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "120",
-        "postalCode": null,
+        "street": "Szüret utca",
+        "streetId": "street:112954ad10d20bb88821e8dc",
+        "houseNumber": "2-18",
+        "postalCode": "1118",
         "buildingFloors": 6
       }
     },
@@ -9755,9 +9873,10 @@
         "rooms": 1.5,
         "wholeRooms": 1,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "121",
-        "postalCode": null,
+        "street": "Mosoly utca",
+        "streetId": "street:a10ee87a1008f6ea940913de",
+        "houseNumber": "40/A",
+        "postalCode": "1131",
         "buildingFloors": null
       }
     },
@@ -9837,9 +9956,10 @@
         "rooms": 2.5,
         "wholeRooms": 2,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "122",
-        "postalCode": null,
+        "street": "Közraktár utca",
+        "streetId": "street:e9aaf50771e9e15f0e7e0f07",
+        "houseNumber": "4-6",
+        "postalCode": "1093",
         "buildingFloors": null
       }
     },
@@ -9921,9 +10041,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "123",
-        "postalCode": null,
+        "street": "Albertfalva utca",
+        "streetId": "street:5b538890fa77e133b1b15ab2",
+        "houseNumber": "9-13",
+        "postalCode": "1116",
         "buildingFloors": null
       }
     },
@@ -10001,9 +10122,10 @@
         "rooms": 4.5,
         "wholeRooms": 4,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "124",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": null
       }
     },
@@ -10085,9 +10207,10 @@
         "rooms": 6,
         "wholeRooms": 6,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "125",
-        "postalCode": null,
+        "street": "Közraktár utca",
+        "streetId": "street:e9aaf50771e9e15f0e7e0f07",
+        "houseNumber": "4-6",
+        "postalCode": "1093",
         "buildingFloors": null
       }
     },
@@ -10200,9 +10323,10 @@
         "rooms": 7.5,
         "wholeRooms": 7,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "126",
-        "postalCode": null,
+        "street": "Karinthy Frigyes út",
+        "streetId": "street:114989f89ed36d1436d7831f",
+        "houseNumber": "11",
+        "postalCode": "1117",
         "buildingFloors": null
       }
     },
@@ -10315,9 +10439,10 @@
         "rooms": 1,
         "wholeRooms": 1,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "127",
-        "postalCode": null,
+        "street": "Posta utca",
+        "streetId": "street:930e67b5ef2822a844233150",
+        "houseNumber": "1",
+        "postalCode": "6044",
         "buildingFloors": 0
       }
     },
@@ -10395,9 +10520,10 @@
         "rooms": 1.5,
         "wholeRooms": 1,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "128",
-        "postalCode": null,
+        "street": "Oltványi Imre utca",
+        "streetId": "street:0acbbe49b1d376637ac43f52",
+        "houseNumber": "14",
+        "postalCode": "6500",
         "buildingFloors": 4
       }
     },
@@ -10477,9 +10603,10 @@
         "rooms": 2.5,
         "wholeRooms": 2,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "129",
-        "postalCode": null,
+        "street": "Szent János tér",
+        "streetId": "street:a1c589dd834194fc9687edc3",
+        "houseNumber": "9",
+        "postalCode": "6100",
         "buildingFloors": 2
       }
     },
@@ -10555,9 +10682,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "130",
-        "postalCode": null,
+        "street": "Posta utca",
+        "streetId": "street:930e67b5ef2822a844233150",
+        "houseNumber": "1",
+        "postalCode": "6044",
         "buildingFloors": 5
       }
     },
@@ -10637,9 +10765,10 @@
         "rooms": 4,
         "wholeRooms": 4,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "131",
-        "postalCode": null,
+        "street": "Oltványi Imre utca",
+        "streetId": "street:0acbbe49b1d376637ac43f52",
+        "houseNumber": "14",
+        "postalCode": "6500",
         "buildingFloors": 4
       }
     },
@@ -10748,9 +10877,10 @@
         "rooms": 5.5,
         "wholeRooms": 5,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "132",
-        "postalCode": null,
+        "street": "Kossuth Lajos utca",
+        "streetId": "street:f63383d0c1b77fbabccb1cc6",
+        "houseNumber": "1",
+        "postalCode": "6100",
         "buildingFloors": 6
       }
     },
@@ -10859,9 +10989,10 @@
         "rooms": 1.5,
         "wholeRooms": 1,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "133",
-        "postalCode": null,
+        "street": "Posta utca",
+        "streetId": "street:930e67b5ef2822a844233150",
+        "houseNumber": "1",
+        "postalCode": "6044",
         "buildingFloors": null
       }
     },
@@ -10939,9 +11070,10 @@
         "rooms": 2.5,
         "wholeRooms": 2,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "134",
-        "postalCode": null,
+        "street": "Oltványi Imre utca",
+        "streetId": "street:0acbbe49b1d376637ac43f52",
+        "houseNumber": "14",
+        "postalCode": "6500",
         "buildingFloors": null
       }
     },
@@ -11021,9 +11153,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "135",
-        "postalCode": null,
+        "street": "Szent János tér",
+        "streetId": "street:a1c589dd834194fc9687edc3",
+        "houseNumber": "9",
+        "postalCode": "6100",
         "buildingFloors": null
       }
     },
@@ -11099,9 +11232,10 @@
         "rooms": 4.5,
         "wholeRooms": 4,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "136",
-        "postalCode": null,
+        "street": "Posta utca",
+        "streetId": "street:930e67b5ef2822a844233150",
+        "houseNumber": "1",
+        "postalCode": "6044",
         "buildingFloors": null
       }
     },
@@ -11181,9 +11315,10 @@
         "rooms": 6,
         "wholeRooms": 6,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "137",
-        "postalCode": null,
+        "street": "Oltványi Imre utca",
+        "streetId": "street:0acbbe49b1d376637ac43f52",
+        "houseNumber": "14",
+        "postalCode": "6500",
         "buildingFloors": null
       }
     },
@@ -11292,9 +11427,10 @@
         "rooms": 7.5,
         "wholeRooms": 7,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "138",
-        "postalCode": null,
+        "street": "Kossuth Lajos utca",
+        "streetId": "street:f63383d0c1b77fbabccb1cc6",
+        "houseNumber": "1",
+        "postalCode": "6100",
         "buildingFloors": null
       }
     },
@@ -11403,9 +11539,10 @@
         "rooms": 1,
         "wholeRooms": 1,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "139",
-        "postalCode": null,
+        "street": "Honvéd tér",
+        "streetId": "street:d04f03e756a62e940372b9e3",
+        "houseNumber": "1",
+        "postalCode": "7632",
         "buildingFloors": 0
       }
     },
@@ -11483,9 +11620,10 @@
         "rooms": 1.5,
         "wholeRooms": 1,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "140",
-        "postalCode": null,
+        "street": "Alkotmány utca",
+        "streetId": "street:2dcc66675acdb4e7e17d5901",
+        "houseNumber": "2/B",
+        "postalCode": "7300",
         "buildingFloors": 4
       }
     },
@@ -11565,9 +11703,10 @@
         "rooms": 2.5,
         "wholeRooms": 2,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "141",
-        "postalCode": null,
+        "street": "Széchenyi tér",
+        "streetId": "street:032db9a95236b9403d91cf3b",
+        "houseNumber": "1",
+        "postalCode": "7700",
         "buildingFloors": 2
       }
     },
@@ -11643,9 +11782,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "142",
-        "postalCode": null,
+        "street": "Universitas utca",
+        "streetId": "street:82f9ada03da75a69851358f8",
+        "houseNumber": "2/A",
+        "postalCode": "7622",
         "buildingFloors": 5
       }
     },
@@ -11725,9 +11865,10 @@
         "rooms": 4,
         "wholeRooms": 4,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "143",
-        "postalCode": null,
+        "street": "Alkotmány utca",
+        "streetId": "street:2dcc66675acdb4e7e17d5901",
+        "houseNumber": "2/B",
+        "postalCode": "7300",
         "buildingFloors": 4
       }
     },
@@ -11836,9 +11977,10 @@
         "rooms": 5.5,
         "wholeRooms": 5,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "144",
-        "postalCode": null,
+        "street": "Széchenyi tér",
+        "streetId": "street:032db9a95236b9403d91cf3b",
+        "houseNumber": "1",
+        "postalCode": "7700",
         "buildingFloors": 6
       }
     },
@@ -11947,9 +12089,10 @@
         "rooms": 1.5,
         "wholeRooms": 1,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "145",
-        "postalCode": null,
+        "street": "Honvéd tér",
+        "streetId": "street:d04f03e756a62e940372b9e3",
+        "houseNumber": "1",
+        "postalCode": "7632",
         "buildingFloors": null
       }
     },
@@ -12027,9 +12170,10 @@
         "rooms": 2.5,
         "wholeRooms": 2,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "146",
-        "postalCode": null,
+        "street": "Alkotmány utca",
+        "streetId": "street:2dcc66675acdb4e7e17d5901",
+        "houseNumber": "2/B",
+        "postalCode": "7300",
         "buildingFloors": null
       }
     },
@@ -12109,9 +12253,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "147",
-        "postalCode": null,
+        "street": "Széchenyi tér",
+        "streetId": "street:032db9a95236b9403d91cf3b",
+        "houseNumber": "1",
+        "postalCode": "7700",
         "buildingFloors": null
       }
     },
@@ -12187,9 +12332,10 @@
         "rooms": 4.5,
         "wholeRooms": 4,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "148",
-        "postalCode": null,
+        "street": "Universitas utca",
+        "streetId": "street:82f9ada03da75a69851358f8",
+        "houseNumber": "2/A",
+        "postalCode": "7622",
         "buildingFloors": null
       }
     },
@@ -12269,9 +12415,10 @@
         "rooms": 6,
         "wholeRooms": 6,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "149",
-        "postalCode": null,
+        "street": "Alkotmány utca",
+        "streetId": "street:2dcc66675acdb4e7e17d5901",
+        "houseNumber": "2/B",
+        "postalCode": "7300",
         "buildingFloors": null
       }
     },
@@ -12380,9 +12527,10 @@
         "rooms": 7.5,
         "wholeRooms": 7,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "150",
-        "postalCode": null,
+        "street": "Széchenyi tér",
+        "streetId": "street:032db9a95236b9403d91cf3b",
+        "houseNumber": "1",
+        "postalCode": "7700",
         "buildingFloors": null
       }
     },
@@ -12491,9 +12639,10 @@
         "rooms": 1,
         "wholeRooms": 1,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "151",
-        "postalCode": null,
+        "street": "Pásztor utca",
+        "streetId": "street:4a53e6fea0989c0874656c12",
+        "houseNumber": "17",
+        "postalCode": "5600",
         "buildingFloors": 0
       }
     },
@@ -12571,9 +12720,10 @@
         "rooms": 1.5,
         "wholeRooms": 1,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "152",
-        "postalCode": null,
+        "street": "Árpád utca",
+        "streetId": "street:1fee234125049f0f88e95f2a",
+        "houseNumber": "4",
+        "postalCode": "5700",
         "buildingFloors": 4
       }
     },
@@ -12653,9 +12803,10 @@
         "rooms": 2.5,
         "wholeRooms": 2,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "153",
-        "postalCode": null,
+        "street": "Előd utca",
+        "streetId": "street:9024ca1cace274969e39ff49",
+        "houseNumber": "15",
+        "postalCode": "5900",
         "buildingFloors": 2
       }
     },
@@ -12731,9 +12882,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "154",
-        "postalCode": null,
+        "street": "Pásztor utca",
+        "streetId": "street:4a53e6fea0989c0874656c12",
+        "houseNumber": "17",
+        "postalCode": "5600",
         "buildingFloors": 5
       }
     },
@@ -12813,9 +12965,10 @@
         "rooms": 4,
         "wholeRooms": 4,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "155",
-        "postalCode": null,
+        "street": "Árpád utca",
+        "streetId": "street:1fee234125049f0f88e95f2a",
+        "houseNumber": "4",
+        "postalCode": "5700",
         "buildingFloors": 4
       }
     },
@@ -12924,9 +13077,10 @@
         "rooms": 5.5,
         "wholeRooms": 5,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "156",
-        "postalCode": null,
+        "street": "Előd utca",
+        "streetId": "street:9024ca1cace274969e39ff49",
+        "houseNumber": "15",
+        "postalCode": "5900",
         "buildingFloors": 6
       }
     },
@@ -13035,9 +13189,10 @@
         "rooms": 1.5,
         "wholeRooms": 1,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "157",
-        "postalCode": null,
+        "street": "Pásztor utca",
+        "streetId": "street:4a53e6fea0989c0874656c12",
+        "houseNumber": "17",
+        "postalCode": "5600",
         "buildingFloors": null
       }
     },
@@ -13115,9 +13270,10 @@
         "rooms": 2.5,
         "wholeRooms": 2,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "158",
-        "postalCode": null,
+        "street": "Árpád utca",
+        "streetId": "street:1fee234125049f0f88e95f2a",
+        "houseNumber": "4",
+        "postalCode": "5700",
         "buildingFloors": null
       }
     },
@@ -13197,9 +13353,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "159",
-        "postalCode": null,
+        "street": "Előd utca",
+        "streetId": "street:9024ca1cace274969e39ff49",
+        "houseNumber": "15",
+        "postalCode": "5900",
         "buildingFloors": null
       }
     },
@@ -13275,9 +13432,10 @@
         "rooms": 4.5,
         "wholeRooms": 4,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "160",
-        "postalCode": null,
+        "street": "Pásztor utca",
+        "streetId": "street:4a53e6fea0989c0874656c12",
+        "houseNumber": "17",
+        "postalCode": "5600",
         "buildingFloors": null
       }
     },
@@ -13357,9 +13515,10 @@
         "rooms": 6,
         "wholeRooms": 6,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "161",
-        "postalCode": null,
+        "street": "Árpád utca",
+        "streetId": "street:1fee234125049f0f88e95f2a",
+        "houseNumber": "4",
+        "postalCode": "5700",
         "buildingFloors": null
       }
     },
@@ -13468,9 +13627,10 @@
         "rooms": 7.5,
         "wholeRooms": 7,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "162",
-        "postalCode": null,
+        "street": "Előd utca",
+        "streetId": "street:9024ca1cace274969e39ff49",
+        "houseNumber": "15",
+        "postalCode": "5900",
         "buildingFloors": null
       }
     },
@@ -13579,9 +13739,10 @@
         "rooms": 1,
         "wholeRooms": 1,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "163",
-        "postalCode": null,
+        "street": "Mindszent tér",
+        "streetId": "street:2f54700aa4625b778300790c",
+        "houseNumber": "2",
+        "postalCode": "3530",
         "buildingFloors": 0
       }
     },
@@ -13659,9 +13820,10 @@
         "rooms": 1.5,
         "wholeRooms": 1,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "164",
-        "postalCode": null,
+        "street": "Lini István tér",
+        "streetId": "street:18be468ec7dd42516a110b62",
+        "houseNumber": "1-2",
+        "postalCode": "3700",
         "buildingFloors": 4
       }
     },
@@ -13741,9 +13903,10 @@
         "rooms": 2.5,
         "wholeRooms": 2,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "165",
-        "postalCode": null,
+        "street": "Bethlen Gábor út",
+        "streetId": "street:67366419647c0e5acb59080d",
+        "houseNumber": "7",
+        "postalCode": "3580",
         "buildingFloors": 2
       }
     },
@@ -13819,9 +13982,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "166",
-        "postalCode": null,
+        "street": "Mindszent tér",
+        "streetId": "street:2f54700aa4625b778300790c",
+        "houseNumber": "2",
+        "postalCode": "3530",
         "buildingFloors": 5
       }
     },
@@ -13901,9 +14065,10 @@
         "rooms": 4,
         "wholeRooms": 4,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "167",
-        "postalCode": null,
+        "street": "Lini István tér",
+        "streetId": "street:18be468ec7dd42516a110b62",
+        "houseNumber": "1-2",
+        "postalCode": "3700",
         "buildingFloors": 4
       }
     },
@@ -14012,9 +14177,10 @@
         "rooms": 5.5,
         "wholeRooms": 5,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "168",
-        "postalCode": null,
+        "street": "Bethlen Gábor út",
+        "streetId": "street:67366419647c0e5acb59080d",
+        "houseNumber": "7",
+        "postalCode": "3580",
         "buildingFloors": 6
       }
     },
@@ -14123,9 +14289,10 @@
         "rooms": 1.5,
         "wholeRooms": 1,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "169",
-        "postalCode": null,
+        "street": "Mindszent tér",
+        "streetId": "street:2f54700aa4625b778300790c",
+        "houseNumber": "2",
+        "postalCode": "3530",
         "buildingFloors": null
       }
     },
@@ -14203,9 +14370,10 @@
         "rooms": 2.5,
         "wholeRooms": 2,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "170",
-        "postalCode": null,
+        "street": "Lini István tér",
+        "streetId": "street:18be468ec7dd42516a110b62",
+        "houseNumber": "1-2",
+        "postalCode": "3700",
         "buildingFloors": null
       }
     },
@@ -14285,9 +14453,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "171",
-        "postalCode": null,
+        "street": "Bethlen Gábor út",
+        "streetId": "street:67366419647c0e5acb59080d",
+        "houseNumber": "7",
+        "postalCode": "3580",
         "buildingFloors": null
       }
     },
@@ -14363,9 +14532,10 @@
         "rooms": 4.5,
         "wholeRooms": 4,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "172",
-        "postalCode": null,
+        "street": "Mindszent tér",
+        "streetId": "street:2f54700aa4625b778300790c",
+        "houseNumber": "2",
+        "postalCode": "3530",
         "buildingFloors": null
       }
     },
@@ -14445,9 +14615,10 @@
         "rooms": 6,
         "wholeRooms": 6,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "173",
-        "postalCode": null,
+        "street": "Lini István tér",
+        "streetId": "street:18be468ec7dd42516a110b62",
+        "houseNumber": "1-2",
+        "postalCode": "3700",
         "buildingFloors": null
       }
     },
@@ -14556,9 +14727,10 @@
         "rooms": 7.5,
         "wholeRooms": 7,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "174",
-        "postalCode": null,
+        "street": "Bethlen Gábor út",
+        "streetId": "street:67366419647c0e5acb59080d",
+        "houseNumber": "7",
+        "postalCode": "3580",
         "buildingFloors": null
       }
     },
@@ -14667,9 +14839,10 @@
         "rooms": 1,
         "wholeRooms": 1,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "175",
-        "postalCode": null,
+        "street": "Negyvennyolcas utca",
+        "streetId": "street:10b9fefac65c669464c126de",
+        "houseNumber": "12",
+        "postalCode": "6791",
         "buildingFloors": 0
       }
     },
@@ -14747,9 +14920,10 @@
         "rooms": 1.5,
         "wholeRooms": 1,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "176",
-        "postalCode": null,
+        "street": "Nádor utca",
+        "streetId": "street:3242e2048c17b1f241cc5c2f",
+        "houseNumber": "35",
+        "postalCode": "6800",
         "buildingFloors": 4
       }
     },
@@ -14829,9 +15003,10 @@
         "rooms": 2.5,
         "wholeRooms": 2,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "177",
-        "postalCode": null,
+        "street": "Szent István tér",
+        "streetId": "street:2a637257c87866ff7737b7ae",
+        "houseNumber": "22/B",
+        "postalCode": "6900",
         "buildingFloors": 2
       }
     },
@@ -14907,9 +15082,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "178",
-        "postalCode": null,
+        "street": "Negyvennyolcas utca",
+        "streetId": "street:10b9fefac65c669464c126de",
+        "houseNumber": "12",
+        "postalCode": "6791",
         "buildingFloors": 5
       }
     },
@@ -14989,9 +15165,10 @@
         "rooms": 4,
         "wholeRooms": 4,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "179",
-        "postalCode": null,
+        "street": "Nádor utca",
+        "streetId": "street:3242e2048c17b1f241cc5c2f",
+        "houseNumber": "35",
+        "postalCode": "6800",
         "buildingFloors": 4
       }
     },
@@ -15100,9 +15277,10 @@
         "rooms": 5.5,
         "wholeRooms": 5,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "180",
-        "postalCode": null,
+        "street": "Szent István tér",
+        "streetId": "street:2a637257c87866ff7737b7ae",
+        "houseNumber": "22/B",
+        "postalCode": "6900",
         "buildingFloors": 6
       }
     },
@@ -15211,9 +15389,10 @@
         "rooms": 1.5,
         "wholeRooms": 1,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "181",
-        "postalCode": null,
+        "street": "Negyvennyolcas utca",
+        "streetId": "street:10b9fefac65c669464c126de",
+        "houseNumber": "12",
+        "postalCode": "6791",
         "buildingFloors": null
       }
     },
@@ -15291,9 +15470,10 @@
         "rooms": 2.5,
         "wholeRooms": 2,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "182",
-        "postalCode": null,
+        "street": "Nádor utca",
+        "streetId": "street:3242e2048c17b1f241cc5c2f",
+        "houseNumber": "35",
+        "postalCode": "6800",
         "buildingFloors": null
       }
     },
@@ -15373,9 +15553,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "183",
-        "postalCode": null,
+        "street": "Szent István tér",
+        "streetId": "street:2a637257c87866ff7737b7ae",
+        "houseNumber": "22/B",
+        "postalCode": "6900",
         "buildingFloors": null
       }
     },
@@ -15451,9 +15632,10 @@
         "rooms": 4.5,
         "wholeRooms": 4,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "184",
-        "postalCode": null,
+        "street": "Negyvennyolcas utca",
+        "streetId": "street:10b9fefac65c669464c126de",
+        "houseNumber": "12",
+        "postalCode": "6791",
         "buildingFloors": null
       }
     },
@@ -15533,9 +15715,10 @@
         "rooms": 6,
         "wholeRooms": 6,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "185",
-        "postalCode": null,
+        "street": "Nádor utca",
+        "streetId": "street:3242e2048c17b1f241cc5c2f",
+        "houseNumber": "35",
+        "postalCode": "6800",
         "buildingFloors": null
       }
     },
@@ -15644,9 +15827,10 @@
         "rooms": 7.5,
         "wholeRooms": 7,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "186",
-        "postalCode": null,
+        "street": "Szent István tér",
+        "streetId": "street:2a637257c87866ff7737b7ae",
+        "houseNumber": "22/B",
+        "postalCode": "6900",
         "buildingFloors": null
       }
     },
@@ -15755,9 +15939,10 @@
         "rooms": 1,
         "wholeRooms": 1,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "187",
-        "postalCode": null,
+        "street": "Zsolt utca",
+        "streetId": "street:05a5ee13b3d5ed9a6f67e46b",
+        "houseNumber": "34",
+        "postalCode": "8000",
         "buildingFloors": 0
       }
     },
@@ -15835,9 +16020,10 @@
         "rooms": 1.5,
         "wholeRooms": 1,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "188",
-        "postalCode": null,
+        "street": "Dózsa György út",
+        "streetId": "street:8b8e71b119763c5831eba8d1",
+        "houseNumber": "3",
+        "postalCode": "2400",
         "buildingFloors": 4
       }
     },
@@ -15917,9 +16103,10 @@
         "rooms": 2.5,
         "wholeRooms": 2,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "189",
-        "postalCode": null,
+        "street": "Szent István tér",
+        "streetId": "street:7411b64345d5170b17c2d034",
+        "houseNumber": "6",
+        "postalCode": "8060",
         "buildingFloors": 2
       }
     },
@@ -15995,9 +16182,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "190",
-        "postalCode": null,
+        "street": "Zsolt utca",
+        "streetId": "street:05a5ee13b3d5ed9a6f67e46b",
+        "houseNumber": "34",
+        "postalCode": "8000",
         "buildingFloors": 5
       }
     },
@@ -16077,9 +16265,10 @@
         "rooms": 4,
         "wholeRooms": 4,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "191",
-        "postalCode": null,
+        "street": "Dózsa György út",
+        "streetId": "street:8b8e71b119763c5831eba8d1",
+        "houseNumber": "3",
+        "postalCode": "2400",
         "buildingFloors": 4
       }
     },
@@ -16188,9 +16377,10 @@
         "rooms": 5.5,
         "wholeRooms": 5,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "192",
-        "postalCode": null,
+        "street": "Szent István tér",
+        "streetId": "street:7411b64345d5170b17c2d034",
+        "houseNumber": "6",
+        "postalCode": "8060",
         "buildingFloors": 6
       }
     },
@@ -16299,9 +16489,10 @@
         "rooms": 1.5,
         "wholeRooms": 1,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "193",
-        "postalCode": null,
+        "street": "Zsolt utca",
+        "streetId": "street:05a5ee13b3d5ed9a6f67e46b",
+        "houseNumber": "34",
+        "postalCode": "8000",
         "buildingFloors": null
       }
     },
@@ -16379,9 +16570,10 @@
         "rooms": 2.5,
         "wholeRooms": 2,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "194",
-        "postalCode": null,
+        "street": "Dózsa György út",
+        "streetId": "street:8b8e71b119763c5831eba8d1",
+        "houseNumber": "3",
+        "postalCode": "2400",
         "buildingFloors": null
       }
     },
@@ -16461,9 +16653,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "195",
-        "postalCode": null,
+        "street": "Szent István tér",
+        "streetId": "street:7411b64345d5170b17c2d034",
+        "houseNumber": "6",
+        "postalCode": "8060",
         "buildingFloors": null
       }
     },
@@ -16539,9 +16732,10 @@
         "rooms": 4.5,
         "wholeRooms": 4,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "196",
-        "postalCode": null,
+        "street": "Zsolt utca",
+        "streetId": "street:05a5ee13b3d5ed9a6f67e46b",
+        "houseNumber": "34",
+        "postalCode": "8000",
         "buildingFloors": null
       }
     },
@@ -16621,9 +16815,10 @@
         "rooms": 6,
         "wholeRooms": 6,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "197",
-        "postalCode": null,
+        "street": "Dózsa György út",
+        "streetId": "street:8b8e71b119763c5831eba8d1",
+        "houseNumber": "3",
+        "postalCode": "2400",
         "buildingFloors": null
       }
     },
@@ -16732,9 +16927,10 @@
         "rooms": 7.5,
         "wholeRooms": 7,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "198",
-        "postalCode": null,
+        "street": "Szent István tér",
+        "streetId": "street:7411b64345d5170b17c2d034",
+        "houseNumber": "6",
+        "postalCode": "8060",
         "buildingFloors": null
       }
     },
@@ -16843,9 +17039,10 @@
         "rooms": 1,
         "wholeRooms": 1,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "199",
-        "postalCode": null,
+        "street": "Városház tér",
+        "streetId": "street:47bd05ba9409c80a8e6b71ad",
+        "houseNumber": "1",
+        "postalCode": "9021",
         "buildingFloors": 0
       }
     },
@@ -16923,9 +17120,10 @@
         "rooms": 1.5,
         "wholeRooms": 1,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "200",
-        "postalCode": null,
+        "street": "Széchenyi tér",
+        "streetId": "street:1ba3121fe6c90de01f3b5728",
+        "houseNumber": "8-10",
+        "postalCode": "9400",
         "buildingFloors": 4
       }
     },
@@ -17005,9 +17203,10 @@
         "rooms": 2.5,
         "wholeRooms": 2,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "201",
-        "postalCode": null,
+        "street": "Fő utca",
+        "streetId": "street:86b346708f9da01b5727c8ab",
+        "houseNumber": "11",
+        "postalCode": "9200",
         "buildingFloors": 2
       }
     },
@@ -17083,9 +17282,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "202",
-        "postalCode": null,
+        "street": "Városház tér",
+        "streetId": "street:47bd05ba9409c80a8e6b71ad",
+        "houseNumber": "1",
+        "postalCode": "9021",
         "buildingFloors": 5
       }
     },
@@ -17165,9 +17365,10 @@
         "rooms": 4,
         "wholeRooms": 4,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "203",
-        "postalCode": null,
+        "street": "Széchenyi tér",
+        "streetId": "street:1ba3121fe6c90de01f3b5728",
+        "houseNumber": "8-10",
+        "postalCode": "9400",
         "buildingFloors": 4
       }
     },
@@ -17276,9 +17477,10 @@
         "rooms": 5.5,
         "wholeRooms": 5,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "204",
-        "postalCode": null,
+        "street": "Fő utca",
+        "streetId": "street:86b346708f9da01b5727c8ab",
+        "houseNumber": "11",
+        "postalCode": "9200",
         "buildingFloors": 6
       }
     },
@@ -17387,9 +17589,10 @@
         "rooms": 1.5,
         "wholeRooms": 1,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "205",
-        "postalCode": null,
+        "street": "Városház tér",
+        "streetId": "street:47bd05ba9409c80a8e6b71ad",
+        "houseNumber": "1",
+        "postalCode": "9021",
         "buildingFloors": null
       }
     },
@@ -17467,9 +17670,10 @@
         "rooms": 2.5,
         "wholeRooms": 2,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "206",
-        "postalCode": null,
+        "street": "Széchenyi tér",
+        "streetId": "street:1ba3121fe6c90de01f3b5728",
+        "houseNumber": "8-10",
+        "postalCode": "9400",
         "buildingFloors": null
       }
     },
@@ -17549,9 +17753,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "207",
-        "postalCode": null,
+        "street": "Fő utca",
+        "streetId": "street:86b346708f9da01b5727c8ab",
+        "houseNumber": "11",
+        "postalCode": "9200",
         "buildingFloors": null
       }
     },
@@ -17627,9 +17832,10 @@
         "rooms": 4.5,
         "wholeRooms": 4,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "208",
-        "postalCode": null,
+        "street": "Városház tér",
+        "streetId": "street:47bd05ba9409c80a8e6b71ad",
+        "houseNumber": "1",
+        "postalCode": "9021",
         "buildingFloors": null
       }
     },
@@ -17709,9 +17915,10 @@
         "rooms": 6,
         "wholeRooms": 6,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "209",
-        "postalCode": null,
+        "street": "Széchenyi tér",
+        "streetId": "street:1ba3121fe6c90de01f3b5728",
+        "houseNumber": "8-10",
+        "postalCode": "9400",
         "buildingFloors": null
       }
     },
@@ -17820,9 +18027,10 @@
         "rooms": 7.5,
         "wholeRooms": 7,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "210",
-        "postalCode": null,
+        "street": "Fő utca",
+        "streetId": "street:86b346708f9da01b5727c8ab",
+        "houseNumber": "11",
+        "postalCode": "9200",
         "buildingFloors": null
       }
     },
@@ -17931,9 +18139,10 @@
         "rooms": 1,
         "wholeRooms": 1,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "211",
-        "postalCode": null,
+        "street": "Bem tér",
+        "streetId": "street:608560358068701501bce268",
+        "houseNumber": "19",
+        "postalCode": "4026",
         "buildingFloors": 0
       }
     },
@@ -18011,9 +18220,10 @@
         "rooms": 1.5,
         "wholeRooms": 1,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "212",
-        "postalCode": null,
+        "street": "Hőforrás utca",
+        "streetId": "street:617cf3bf2c2c94b459d57e3d",
+        "houseNumber": "143",
+        "postalCode": "4200",
         "buildingFloors": 4
       }
     },
@@ -18093,9 +18303,10 @@
         "rooms": 2.5,
         "wholeRooms": 2,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "213",
-        "postalCode": null,
+        "street": "Szabadság tér",
+        "streetId": "street:59e91812bc6b9310e53e4d49",
+        "houseNumber": "7",
+        "postalCode": "4251",
         "buildingFloors": 2
       }
     },
@@ -18171,9 +18382,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "214",
-        "postalCode": null,
+        "street": "Gyergyó utca",
+        "streetId": "street:9bd17228020e7cd61faed290",
+        "houseNumber": "10",
+        "postalCode": "4026",
         "buildingFloors": 5
       }
     },
@@ -18254,9 +18466,10 @@
         "rooms": 4,
         "wholeRooms": 4,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "215",
-        "postalCode": null,
+        "street": "Hőforrás utca",
+        "streetId": "street:617cf3bf2c2c94b459d57e3d",
+        "houseNumber": "143",
+        "postalCode": "4200",
         "buildingFloors": 4
       }
     },
@@ -18365,9 +18578,10 @@
         "rooms": 5.5,
         "wholeRooms": 5,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "216",
-        "postalCode": null,
+        "street": "Szabadság tér",
+        "streetId": "street:59e91812bc6b9310e53e4d49",
+        "houseNumber": "7",
+        "postalCode": "4251",
         "buildingFloors": 6
       }
     },
@@ -18476,9 +18690,10 @@
         "rooms": 1.5,
         "wholeRooms": 1,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "217",
-        "postalCode": null,
+        "street": "Víztorony utca",
+        "streetId": "street:623808059aa4b634c7e22d8e",
+        "houseNumber": "13",
+        "postalCode": "4029",
         "buildingFloors": null
       }
     },
@@ -18556,9 +18771,10 @@
         "rooms": 2.5,
         "wholeRooms": 2,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "218",
-        "postalCode": null,
+        "street": "Hőforrás utca",
+        "streetId": "street:617cf3bf2c2c94b459d57e3d",
+        "houseNumber": "143",
+        "postalCode": "4200",
         "buildingFloors": null
       }
     },
@@ -18638,9 +18854,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "219",
-        "postalCode": null,
+        "street": "Szabadság tér",
+        "streetId": "street:59e91812bc6b9310e53e4d49",
+        "houseNumber": "7",
+        "postalCode": "4251",
         "buildingFloors": null
       }
     },
@@ -18716,9 +18933,10 @@
         "rooms": 4.5,
         "wholeRooms": 4,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "220",
-        "postalCode": null,
+        "street": "Kálvin tér",
+        "streetId": "street:fde9a8ae221eca56098f2887",
+        "houseNumber": "11",
+        "postalCode": "4026",
         "buildingFloors": null
       }
     },
@@ -18798,9 +19016,10 @@
         "rooms": 6,
         "wholeRooms": 6,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "221",
-        "postalCode": null,
+        "street": "Hőforrás utca",
+        "streetId": "street:617cf3bf2c2c94b459d57e3d",
+        "houseNumber": "143",
+        "postalCode": "4200",
         "buildingFloors": null
       }
     },
@@ -18909,9 +19128,10 @@
         "rooms": 7.5,
         "wholeRooms": 7,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "222",
-        "postalCode": null,
+        "street": "Szabadság tér",
+        "streetId": "street:59e91812bc6b9310e53e4d49",
+        "houseNumber": "7",
+        "postalCode": "4251",
         "buildingFloors": null
       }
     },
@@ -19020,9 +19240,10 @@
         "rooms": 1,
         "wholeRooms": 1,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "223",
-        "postalCode": null,
+        "street": "II. Rákóczi Ferenc utca",
+        "streetId": "street:4212a3fee1db09f84b2ed8b1",
+        "houseNumber": "100",
+        "postalCode": "3301",
         "buildingFloors": 0
       }
     },
@@ -19100,9 +19321,10 @@
         "rooms": 1.5,
         "wholeRooms": 1,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "224",
-        "postalCode": null,
+        "street": "Petőfi Sándor utca",
+        "streetId": "street:4ec809834dd072141ea9b3fc",
+        "houseNumber": "2",
+        "postalCode": "3200",
         "buildingFloors": 4
       }
     },
@@ -19182,9 +19404,10 @@
         "rooms": 2.5,
         "wholeRooms": 2,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "225",
-        "postalCode": null,
+        "street": "Kossuth tér",
+        "streetId": "street:cf68479145b8edbc0ddc600e",
+        "houseNumber": "3",
+        "postalCode": "3000",
         "buildingFloors": 2
       }
     },
@@ -19260,9 +19483,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "226",
-        "postalCode": null,
+        "street": "II. Rákóczi Ferenc utca",
+        "streetId": "street:4212a3fee1db09f84b2ed8b1",
+        "houseNumber": "100",
+        "postalCode": "3301",
         "buildingFloors": 5
       }
     },
@@ -19342,9 +19566,10 @@
         "rooms": 4,
         "wholeRooms": 4,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "227",
-        "postalCode": null,
+        "street": "Petőfi Sándor utca",
+        "streetId": "street:4ec809834dd072141ea9b3fc",
+        "houseNumber": "2",
+        "postalCode": "3200",
         "buildingFloors": 4
       }
     },
@@ -19453,9 +19678,10 @@
         "rooms": 5.5,
         "wholeRooms": 5,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "228",
-        "postalCode": null,
+        "street": "Kossuth tér",
+        "streetId": "street:cf68479145b8edbc0ddc600e",
+        "houseNumber": "3",
+        "postalCode": "3000",
         "buildingFloors": 6
       }
     },
@@ -19564,9 +19790,10 @@
         "rooms": 1.5,
         "wholeRooms": 1,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "229",
-        "postalCode": null,
+        "street": "II. Rákóczi Ferenc utca",
+        "streetId": "street:4212a3fee1db09f84b2ed8b1",
+        "houseNumber": "100",
+        "postalCode": "3301",
         "buildingFloors": null
       }
     },
@@ -19644,9 +19871,10 @@
         "rooms": 2.5,
         "wholeRooms": 2,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "230",
-        "postalCode": null,
+        "street": "Petőfi Sándor utca",
+        "streetId": "street:4ec809834dd072141ea9b3fc",
+        "houseNumber": "2",
+        "postalCode": "3200",
         "buildingFloors": null
       }
     },
@@ -19726,9 +19954,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "231",
-        "postalCode": null,
+        "street": "Kossuth tér",
+        "streetId": "street:cf68479145b8edbc0ddc600e",
+        "houseNumber": "3",
+        "postalCode": "3000",
         "buildingFloors": null
       }
     },
@@ -19804,9 +20033,10 @@
         "rooms": 4.5,
         "wholeRooms": 4,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "232",
-        "postalCode": null,
+        "street": "II. Rákóczi Ferenc utca",
+        "streetId": "street:4212a3fee1db09f84b2ed8b1",
+        "houseNumber": "100",
+        "postalCode": "3301",
         "buildingFloors": null
       }
     },
@@ -19886,9 +20116,10 @@
         "rooms": 6,
         "wholeRooms": 6,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "233",
-        "postalCode": null,
+        "street": "Petőfi Sándor utca",
+        "streetId": "street:4ec809834dd072141ea9b3fc",
+        "houseNumber": "2",
+        "postalCode": "3200",
         "buildingFloors": null
       }
     },
@@ -19997,9 +20228,10 @@
         "rooms": 7.5,
         "wholeRooms": 7,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "234",
-        "postalCode": null,
+        "street": "Kossuth tér",
+        "streetId": "street:cf68479145b8edbc0ddc600e",
+        "houseNumber": "3",
+        "postalCode": "3000",
         "buildingFloors": null
       }
     },
@@ -20108,9 +20340,10 @@
         "rooms": 1,
         "wholeRooms": 1,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "235",
-        "postalCode": null,
+        "street": "Krúdy Gyula utca",
+        "streetId": "street:be93206d09d6ad0422b4c03b",
+        "houseNumber": "102",
+        "postalCode": "5008",
         "buildingFloors": 0
       }
     },
@@ -20188,9 +20421,10 @@
         "rooms": 1.5,
         "wholeRooms": 1,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "236",
-        "postalCode": null,
+        "street": "Lehel Vezér tér",
+        "streetId": "street:1859bd3acb61e81767bb59d3",
+        "houseNumber": "5",
+        "postalCode": "5100",
         "buildingFloors": 4
       }
     },
@@ -20270,9 +20504,10 @@
         "rooms": 2.5,
         "wholeRooms": 2,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "237",
-        "postalCode": null,
+        "street": "Kisújszállási út",
+        "streetId": "street:19a68c04049bb48980d9dbd5",
+        "houseNumber": "112",
+        "postalCode": "5300",
         "buildingFloors": 2
       }
     },
@@ -20348,9 +20583,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "238",
-        "postalCode": null,
+        "street": "Krúdy Gyula utca",
+        "streetId": "street:be93206d09d6ad0422b4c03b",
+        "houseNumber": "102",
+        "postalCode": "5008",
         "buildingFloors": 5
       }
     },
@@ -20430,9 +20666,10 @@
         "rooms": 4,
         "wholeRooms": 4,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "239",
-        "postalCode": null,
+        "street": "Lehel Vezér tér",
+        "streetId": "street:1859bd3acb61e81767bb59d3",
+        "houseNumber": "5",
+        "postalCode": "5100",
         "buildingFloors": 4
       }
     },
@@ -20541,9 +20778,10 @@
         "rooms": 5.5,
         "wholeRooms": 5,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "240",
-        "postalCode": null,
+        "street": "Kisújszállási út",
+        "streetId": "street:19a68c04049bb48980d9dbd5",
+        "houseNumber": "112",
+        "postalCode": "5300",
         "buildingFloors": 6
       }
     },
@@ -20652,9 +20890,10 @@
         "rooms": 1.5,
         "wholeRooms": 1,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "241",
-        "postalCode": null,
+        "street": "Krúdy Gyula utca",
+        "streetId": "street:be93206d09d6ad0422b4c03b",
+        "houseNumber": "102",
+        "postalCode": "5008",
         "buildingFloors": null
       }
     },
@@ -20732,9 +20971,10 @@
         "rooms": 2.5,
         "wholeRooms": 2,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "242",
-        "postalCode": null,
+        "street": "Lehel Vezér tér",
+        "streetId": "street:1859bd3acb61e81767bb59d3",
+        "houseNumber": "5",
+        "postalCode": "5100",
         "buildingFloors": null
       }
     },
@@ -20814,9 +21054,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "243",
-        "postalCode": null,
+        "street": "Kisújszállási út",
+        "streetId": "street:19a68c04049bb48980d9dbd5",
+        "houseNumber": "112",
+        "postalCode": "5300",
         "buildingFloors": null
       }
     },
@@ -20892,9 +21133,10 @@
         "rooms": 4.5,
         "wholeRooms": 4,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "244",
-        "postalCode": null,
+        "street": "Krúdy Gyula utca",
+        "streetId": "street:be93206d09d6ad0422b4c03b",
+        "houseNumber": "102",
+        "postalCode": "5008",
         "buildingFloors": null
       }
     },
@@ -20974,9 +21216,10 @@
         "rooms": 6,
         "wholeRooms": 6,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "245",
-        "postalCode": null,
+        "street": "Lehel Vezér tér",
+        "streetId": "street:1859bd3acb61e81767bb59d3",
+        "houseNumber": "5",
+        "postalCode": "5100",
         "buildingFloors": null
       }
     },
@@ -21085,9 +21328,10 @@
         "rooms": 7.5,
         "wholeRooms": 7,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "246",
-        "postalCode": null,
+        "street": "Kisújszállási út",
+        "streetId": "street:19a68c04049bb48980d9dbd5",
+        "houseNumber": "112",
+        "postalCode": "5300",
         "buildingFloors": null
       }
     },
@@ -21196,9 +21440,10 @@
         "rooms": 1,
         "wholeRooms": 1,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "247",
-        "postalCode": null,
+        "street": "Kossuth Lajos utca",
+        "streetId": "street:260b1b58d811f7b1af96380e",
+        "houseNumber": "2",
+        "postalCode": "2800",
         "buildingFloors": 0
       }
     },
@@ -21276,9 +21521,10 @@
         "rooms": 1.5,
         "wholeRooms": 1,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "248",
-        "postalCode": null,
+        "street": "Bánomi út",
+        "streetId": "street:35442fb3b4621c56222de9de",
+        "houseNumber": "8",
+        "postalCode": "2500",
         "buildingFloors": 4
       }
     },
@@ -21358,9 +21604,10 @@
         "rooms": 2.5,
         "wholeRooms": 2,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "249",
-        "postalCode": null,
+        "street": "Váralja utca",
+        "streetId": "street:3fd051f3814ac47e16d28501",
+        "houseNumber": "4",
+        "postalCode": "2890",
         "buildingFloors": 2
       }
     },
@@ -21436,9 +21683,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "250",
-        "postalCode": null,
+        "street": "Kossuth Lajos utca",
+        "streetId": "street:260b1b58d811f7b1af96380e",
+        "houseNumber": "2",
+        "postalCode": "2800",
         "buildingFloors": 5
       }
     },
@@ -21518,9 +21766,10 @@
         "rooms": 4,
         "wholeRooms": 4,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "251",
-        "postalCode": null,
+        "street": "Bánomi út",
+        "streetId": "street:35442fb3b4621c56222de9de",
+        "houseNumber": "8",
+        "postalCode": "2500",
         "buildingFloors": 4
       }
     },
@@ -21629,9 +21878,10 @@
         "rooms": 5.5,
         "wholeRooms": 5,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "252",
-        "postalCode": null,
+        "street": "Váralja utca",
+        "streetId": "street:3fd051f3814ac47e16d28501",
+        "houseNumber": "4",
+        "postalCode": "2890",
         "buildingFloors": 6
       }
     },
@@ -21740,9 +21990,10 @@
         "rooms": 1.5,
         "wholeRooms": 1,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "253",
-        "postalCode": null,
+        "street": "Kossuth Lajos utca",
+        "streetId": "street:260b1b58d811f7b1af96380e",
+        "houseNumber": "2",
+        "postalCode": "2800",
         "buildingFloors": null
       }
     },
@@ -21820,9 +22071,10 @@
         "rooms": 2.5,
         "wholeRooms": 2,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "254",
-        "postalCode": null,
+        "street": "Bánomi út",
+        "streetId": "street:35442fb3b4621c56222de9de",
+        "houseNumber": "8",
+        "postalCode": "2500",
         "buildingFloors": null
       }
     },
@@ -21902,9 +22154,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "255",
-        "postalCode": null,
+        "street": "Váralja utca",
+        "streetId": "street:3fd051f3814ac47e16d28501",
+        "houseNumber": "4",
+        "postalCode": "2890",
         "buildingFloors": null
       }
     },
@@ -21980,9 +22233,10 @@
         "rooms": 4.5,
         "wholeRooms": 4,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "256",
-        "postalCode": null,
+        "street": "Kossuth Lajos utca",
+        "streetId": "street:260b1b58d811f7b1af96380e",
+        "houseNumber": "2",
+        "postalCode": "2800",
         "buildingFloors": null
       }
     },
@@ -22062,9 +22316,10 @@
         "rooms": 6,
         "wholeRooms": 6,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "257",
-        "postalCode": null,
+        "street": "Bánomi út",
+        "streetId": "street:35442fb3b4621c56222de9de",
+        "houseNumber": "8",
+        "postalCode": "2500",
         "buildingFloors": null
       }
     },
@@ -22173,9 +22428,10 @@
         "rooms": 7.5,
         "wholeRooms": 7,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "258",
-        "postalCode": null,
+        "street": "Váralja utca",
+        "streetId": "street:3fd051f3814ac47e16d28501",
+        "houseNumber": "4",
+        "postalCode": "2890",
         "buildingFloors": null
       }
     },
@@ -22284,9 +22540,10 @@
         "rooms": 1,
         "wholeRooms": 1,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "259",
-        "postalCode": null,
+        "street": "Kassai sor",
+        "streetId": "street:5b62b5043a899f2d73e89349",
+        "houseNumber": "2",
+        "postalCode": "3100",
         "buildingFloors": 0
       }
     },
@@ -22364,9 +22621,10 @@
         "rooms": 1.5,
         "wholeRooms": 1,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "260",
-        "postalCode": null,
+        "street": "Áchim András utca",
+        "streetId": "street:039c55edc05da87d9e6b1e51",
+        "houseNumber": "10",
+        "postalCode": "2660",
         "buildingFloors": 4
       }
     },
@@ -22446,9 +22704,10 @@
         "rooms": 2.5,
         "wholeRooms": 2,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "261",
-        "postalCode": null,
+        "street": "Kölcsey utca",
+        "streetId": "street:48cd99fa8e50e0f922d503c3",
+        "houseNumber": "35",
+        "postalCode": "3060",
         "buildingFloors": 2
       }
     },
@@ -22524,9 +22783,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "262",
-        "postalCode": null,
+        "street": "Kassai sor",
+        "streetId": "street:5b62b5043a899f2d73e89349",
+        "houseNumber": "2",
+        "postalCode": "3100",
         "buildingFloors": 5
       }
     },
@@ -22606,9 +22866,10 @@
         "rooms": 4,
         "wholeRooms": 4,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "263",
-        "postalCode": null,
+        "street": "Áchim András utca",
+        "streetId": "street:039c55edc05da87d9e6b1e51",
+        "houseNumber": "10",
+        "postalCode": "2660",
         "buildingFloors": 4
       }
     },
@@ -22717,9 +22978,10 @@
         "rooms": 5.5,
         "wholeRooms": 5,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "264",
-        "postalCode": null,
+        "street": "Kölcsey utca",
+        "streetId": "street:48cd99fa8e50e0f922d503c3",
+        "houseNumber": "35",
+        "postalCode": "3060",
         "buildingFloors": 6
       }
     },
@@ -22828,9 +23090,10 @@
         "rooms": 1.5,
         "wholeRooms": 1,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "265",
-        "postalCode": null,
+        "street": "Kassai sor",
+        "streetId": "street:5b62b5043a899f2d73e89349",
+        "houseNumber": "2",
+        "postalCode": "3100",
         "buildingFloors": null
       }
     },
@@ -22908,9 +23171,10 @@
         "rooms": 2.5,
         "wholeRooms": 2,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "266",
-        "postalCode": null,
+        "street": "Áchim András utca",
+        "streetId": "street:039c55edc05da87d9e6b1e51",
+        "houseNumber": "10",
+        "postalCode": "2660",
         "buildingFloors": null
       }
     },
@@ -22990,9 +23254,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "267",
-        "postalCode": null,
+        "street": "Kölcsey utca",
+        "streetId": "street:48cd99fa8e50e0f922d503c3",
+        "houseNumber": "35",
+        "postalCode": "3060",
         "buildingFloors": null
       }
     },
@@ -23068,9 +23333,10 @@
         "rooms": 4.5,
         "wholeRooms": 4,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "268",
-        "postalCode": null,
+        "street": "Kassai sor",
+        "streetId": "street:5b62b5043a899f2d73e89349",
+        "houseNumber": "2",
+        "postalCode": "3100",
         "buildingFloors": null
       }
     },
@@ -23150,9 +23416,10 @@
         "rooms": 6,
         "wholeRooms": 6,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "269",
-        "postalCode": null,
+        "street": "Áchim András utca",
+        "streetId": "street:039c55edc05da87d9e6b1e51",
+        "houseNumber": "10",
+        "postalCode": "2660",
         "buildingFloors": null
       }
     },
@@ -23261,9 +23528,10 @@
         "rooms": 7.5,
         "wholeRooms": 7,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "270",
-        "postalCode": null,
+        "street": "Kölcsey utca",
+        "streetId": "street:48cd99fa8e50e0f922d503c3",
+        "houseNumber": "35",
+        "postalCode": "3060",
         "buildingFloors": null
       }
     },
@@ -23372,9 +23640,10 @@
         "rooms": 1,
         "wholeRooms": 1,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "271",
-        "postalCode": null,
+        "street": "Hivatalnok utca",
+        "streetId": "street:b4e83672ebd74fb39f9584f6",
+        "houseNumber": "14",
+        "postalCode": "2030",
         "buildingFloors": 0
       }
     },
@@ -23452,9 +23721,10 @@
         "rooms": 1.5,
         "wholeRooms": 1,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "272",
-        "postalCode": null,
+        "street": "Templom tér",
+        "streetId": "street:f71250b1a2ee51965755f6f6",
+        "houseNumber": "26",
+        "postalCode": "2083",
         "buildingFloors": 4
       }
     },
@@ -23534,9 +23804,10 @@
         "rooms": 2.5,
         "wholeRooms": 2,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "273",
-        "postalCode": null,
+        "street": "Fő tér",
+        "streetId": "street:d2e275c19b1ae6dca57eda9b",
+        "houseNumber": "1",
+        "postalCode": "2085",
         "buildingFloors": 2
       }
     },
@@ -23612,9 +23883,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "274",
-        "postalCode": null,
+        "street": "Alsó utca",
+        "streetId": "street:2d0196f4e7f8d9b850ecc030",
+        "houseNumber": "27",
+        "postalCode": "2030",
         "buildingFloors": 5
       }
     },
@@ -23694,9 +23966,10 @@
         "rooms": 4,
         "wholeRooms": 4,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "275",
-        "postalCode": null,
+        "street": "Templom tér",
+        "streetId": "street:f71250b1a2ee51965755f6f6",
+        "houseNumber": "26",
+        "postalCode": "2083",
         "buildingFloors": 4
       }
     },
@@ -23805,9 +24078,10 @@
         "rooms": 5.5,
         "wholeRooms": 5,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "276",
-        "postalCode": null,
+        "street": "Fő tér",
+        "streetId": "street:d2e275c19b1ae6dca57eda9b",
+        "houseNumber": "1",
+        "postalCode": "2085",
         "buildingFloors": 6
       }
     },
@@ -23916,9 +24190,10 @@
         "rooms": 1.5,
         "wholeRooms": 1,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "277",
-        "postalCode": null,
+        "street": "Hivatalnok utca",
+        "streetId": "street:b4e83672ebd74fb39f9584f6",
+        "houseNumber": "14",
+        "postalCode": "2030",
         "buildingFloors": null
       }
     },
@@ -23996,9 +24271,10 @@
         "rooms": 2.5,
         "wholeRooms": 2,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "278",
-        "postalCode": null,
+        "street": "Templom tér",
+        "streetId": "street:f71250b1a2ee51965755f6f6",
+        "houseNumber": "26",
+        "postalCode": "2083",
         "buildingFloors": null
       }
     },
@@ -24078,9 +24354,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "279",
-        "postalCode": null,
+        "street": "Fő tér",
+        "streetId": "street:d2e275c19b1ae6dca57eda9b",
+        "houseNumber": "1",
+        "postalCode": "2085",
         "buildingFloors": null
       }
     },
@@ -24156,9 +24433,10 @@
         "rooms": 4.5,
         "wholeRooms": 4,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "280",
-        "postalCode": null,
+        "street": "Alsó utca",
+        "streetId": "street:2d0196f4e7f8d9b850ecc030",
+        "houseNumber": "27",
+        "postalCode": "2030",
         "buildingFloors": null
       }
     },
@@ -24238,9 +24516,10 @@
         "rooms": 6,
         "wholeRooms": 6,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "281",
-        "postalCode": null,
+        "street": "Templom tér",
+        "streetId": "street:f71250b1a2ee51965755f6f6",
+        "houseNumber": "26",
+        "postalCode": "2083",
         "buildingFloors": null
       }
     },
@@ -24349,9 +24628,10 @@
         "rooms": 7.5,
         "wholeRooms": 7,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "282",
-        "postalCode": null,
+        "street": "Fő tér",
+        "streetId": "street:d2e275c19b1ae6dca57eda9b",
+        "houseNumber": "1",
+        "postalCode": "2085",
         "buildingFloors": null
       }
     },
@@ -24460,9 +24740,10 @@
         "rooms": 1,
         "wholeRooms": 1,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "283",
-        "postalCode": null,
+        "street": "Csokonai Vitéz Mihály utca",
+        "streetId": "street:09f4172d98e2eb751d4f300f",
+        "houseNumber": "4",
+        "postalCode": "7400",
         "buildingFloors": 0
       }
     },
@@ -24540,9 +24821,10 @@
         "rooms": 1.5,
         "wholeRooms": 1,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "284",
-        "postalCode": null,
+        "street": "Bakony utca",
+        "streetId": "street:8d5ea473521c63d8daec151d",
+        "houseNumber": "2",
+        "postalCode": "8600",
         "buildingFloors": 4
       }
     },
@@ -24622,9 +24904,10 @@
         "rooms": 2.5,
         "wholeRooms": 2,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "285",
-        "postalCode": null,
+        "street": "Hősök tere",
+        "streetId": "street:1017fee00c7d128062655902",
+        "houseNumber": "3",
+        "postalCode": "8700",
         "buildingFloors": 2
       }
     },
@@ -24700,9 +24983,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "286",
-        "postalCode": null,
+        "street": "Csokonai Vitéz Mihály utca",
+        "streetId": "street:09f4172d98e2eb751d4f300f",
+        "houseNumber": "4",
+        "postalCode": "7400",
         "buildingFloors": 5
       }
     },
@@ -24782,9 +25066,10 @@
         "rooms": 4,
         "wholeRooms": 4,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "287",
-        "postalCode": null,
+        "street": "Bakony utca",
+        "streetId": "street:8d5ea473521c63d8daec151d",
+        "houseNumber": "2",
+        "postalCode": "8600",
         "buildingFloors": 4
       }
     },
@@ -24893,9 +25178,10 @@
         "rooms": 5.5,
         "wholeRooms": 5,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "288",
-        "postalCode": null,
+        "street": "Hősök tere",
+        "streetId": "street:1017fee00c7d128062655902",
+        "houseNumber": "3",
+        "postalCode": "8700",
         "buildingFloors": 6
       }
     },
@@ -25004,9 +25290,10 @@
         "rooms": 1.5,
         "wholeRooms": 1,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "289",
-        "postalCode": null,
+        "street": "Csokonai Vitéz Mihály utca",
+        "streetId": "street:09f4172d98e2eb751d4f300f",
+        "houseNumber": "4",
+        "postalCode": "7400",
         "buildingFloors": null
       }
     },
@@ -25084,9 +25371,10 @@
         "rooms": 2.5,
         "wholeRooms": 2,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "290",
-        "postalCode": null,
+        "street": "Bakony utca",
+        "streetId": "street:8d5ea473521c63d8daec151d",
+        "houseNumber": "2",
+        "postalCode": "8600",
         "buildingFloors": null
       }
     },
@@ -25166,9 +25454,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "291",
-        "postalCode": null,
+        "street": "Hősök tere",
+        "streetId": "street:1017fee00c7d128062655902",
+        "houseNumber": "3",
+        "postalCode": "8700",
         "buildingFloors": null
       }
     },
@@ -25244,9 +25533,10 @@
         "rooms": 4.5,
         "wholeRooms": 4,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "292",
-        "postalCode": null,
+        "street": "Csokonai Vitéz Mihály utca",
+        "streetId": "street:09f4172d98e2eb751d4f300f",
+        "houseNumber": "4",
+        "postalCode": "7400",
         "buildingFloors": null
       }
     },
@@ -25326,9 +25616,10 @@
         "rooms": 6,
         "wholeRooms": 6,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "293",
-        "postalCode": null,
+        "street": "Bakony utca",
+        "streetId": "street:8d5ea473521c63d8daec151d",
+        "houseNumber": "2",
+        "postalCode": "8600",
         "buildingFloors": null
       }
     },
@@ -25437,9 +25728,10 @@
         "rooms": 7.5,
         "wholeRooms": 7,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "294",
-        "postalCode": null,
+        "street": "Hősök tere",
+        "streetId": "street:1017fee00c7d128062655902",
+        "houseNumber": "3",
+        "postalCode": "8700",
         "buildingFloors": null
       }
     },
@@ -25548,9 +25840,10 @@
         "rooms": 1,
         "wholeRooms": 1,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "295",
-        "postalCode": null,
+        "street": "Szabadság tér",
+        "streetId": "street:852af9a9d166c09f37e26899",
+        "houseNumber": "2",
+        "postalCode": "4400",
         "buildingFloors": 0
       }
     },
@@ -25628,9 +25921,10 @@
         "rooms": 1.5,
         "wholeRooms": 1,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "296",
-        "postalCode": null,
+        "street": "Móricz Zsigmond utca",
+        "streetId": "street:a66c5e0c0f868ef79798b2ee",
+        "houseNumber": "96-98",
+        "postalCode": "4700",
         "buildingFloors": 4
       }
     },
@@ -25710,9 +26004,10 @@
         "rooms": 2.5,
         "wholeRooms": 2,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "297",
-        "postalCode": null,
+        "street": "Szent László utca",
+        "streetId": "street:fcf8b44994ef7324d1e59739",
+        "houseNumber": "7-11",
+        "postalCode": "4600",
         "buildingFloors": 2
       }
     },
@@ -25788,9 +26083,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "298",
-        "postalCode": null,
+        "street": "Szabadság tér",
+        "streetId": "street:852af9a9d166c09f37e26899",
+        "houseNumber": "2",
+        "postalCode": "4400",
         "buildingFloors": 5
       }
     },
@@ -25870,9 +26166,10 @@
         "rooms": 4,
         "wholeRooms": 4,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "299",
-        "postalCode": null,
+        "street": "Móricz Zsigmond utca",
+        "streetId": "street:a66c5e0c0f868ef79798b2ee",
+        "houseNumber": "96-98",
+        "postalCode": "4700",
         "buildingFloors": 4
       }
     },
@@ -25981,9 +26278,10 @@
         "rooms": 5.5,
         "wholeRooms": 5,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "300",
-        "postalCode": null,
+        "street": "Szent László utca",
+        "streetId": "street:fcf8b44994ef7324d1e59739",
+        "houseNumber": "7-11",
+        "postalCode": "4600",
         "buildingFloors": 6
       }
     },
@@ -26092,9 +26390,10 @@
         "rooms": 1.5,
         "wholeRooms": 1,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "301",
-        "postalCode": null,
+        "street": "Szabadság tér",
+        "streetId": "street:852af9a9d166c09f37e26899",
+        "houseNumber": "2",
+        "postalCode": "4400",
         "buildingFloors": null
       }
     },
@@ -26172,9 +26471,10 @@
         "rooms": 2.5,
         "wholeRooms": 2,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "302",
-        "postalCode": null,
+        "street": "Móricz Zsigmond utca",
+        "streetId": "street:a66c5e0c0f868ef79798b2ee",
+        "houseNumber": "96-98",
+        "postalCode": "4700",
         "buildingFloors": null
       }
     },
@@ -26254,9 +26554,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "303",
-        "postalCode": null,
+        "street": "Szent László utca",
+        "streetId": "street:fcf8b44994ef7324d1e59739",
+        "houseNumber": "7-11",
+        "postalCode": "4600",
         "buildingFloors": null
       }
     },
@@ -26332,9 +26633,10 @@
         "rooms": 4.5,
         "wholeRooms": 4,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "304",
-        "postalCode": null,
+        "street": "Szabadság tér",
+        "streetId": "street:852af9a9d166c09f37e26899",
+        "houseNumber": "2",
+        "postalCode": "4400",
         "buildingFloors": null
       }
     },
@@ -26414,9 +26716,10 @@
         "rooms": 6,
         "wholeRooms": 6,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "305",
-        "postalCode": null,
+        "street": "Móricz Zsigmond utca",
+        "streetId": "street:a66c5e0c0f868ef79798b2ee",
+        "houseNumber": "96-98",
+        "postalCode": "4700",
         "buildingFloors": null
       }
     },
@@ -26525,9 +26828,10 @@
         "rooms": 7.5,
         "wholeRooms": 7,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "306",
-        "postalCode": null,
+        "street": "Szent László utca",
+        "streetId": "street:fcf8b44994ef7324d1e59739",
+        "houseNumber": "7-11",
+        "postalCode": "4600",
         "buildingFloors": null
       }
     },
@@ -26636,9 +26940,10 @@
         "rooms": 1,
         "wholeRooms": 1,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "307",
-        "postalCode": null,
+        "street": "Hunyadi utca",
+        "streetId": "street:bfb1e7afa81b5c137b3307ea",
+        "houseNumber": "9",
+        "postalCode": "7100",
         "buildingFloors": 0
       }
     },
@@ -26716,9 +27021,10 @@
         "rooms": 1.5,
         "wholeRooms": 1,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "308",
-        "postalCode": null,
+        "street": "Kölcsey utca",
+        "streetId": "street:0eecd4cc27bdaf2fe49f49b0",
+        "houseNumber": "1-3",
+        "postalCode": "7200",
         "buildingFloors": 4
       }
     },
@@ -26798,9 +27104,10 @@
         "rooms": 2.5,
         "wholeRooms": 2,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "309",
-        "postalCode": null,
+        "street": "Dózsa György út",
+        "streetId": "street:5766fd1b9e4ba4371368203d",
+        "houseNumber": "55-61",
+        "postalCode": "7030",
         "buildingFloors": 2
       }
     },
@@ -26876,9 +27183,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "310",
-        "postalCode": null,
+        "street": "Béla Király tér",
+        "streetId": "street:5327982cfd4b38fd94e96b22",
+        "houseNumber": "8",
+        "postalCode": "7100",
         "buildingFloors": 5
       }
     },
@@ -26958,9 +27266,10 @@
         "rooms": 4,
         "wholeRooms": 4,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "311",
-        "postalCode": null,
+        "street": "Kölcsey utca",
+        "streetId": "street:0eecd4cc27bdaf2fe49f49b0",
+        "houseNumber": "1-3",
+        "postalCode": "7200",
         "buildingFloors": 4
       }
     },
@@ -27069,9 +27378,10 @@
         "rooms": 5.5,
         "wholeRooms": 5,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "312",
-        "postalCode": null,
+        "street": "Dózsa György út",
+        "streetId": "street:5766fd1b9e4ba4371368203d",
+        "houseNumber": "55-61",
+        "postalCode": "7030",
         "buildingFloors": 6
       }
     },
@@ -27180,9 +27490,10 @@
         "rooms": 1.5,
         "wholeRooms": 1,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "313",
-        "postalCode": null,
+        "street": "Hunyadi utca",
+        "streetId": "street:bfb1e7afa81b5c137b3307ea",
+        "houseNumber": "9",
+        "postalCode": "7100",
         "buildingFloors": null
       }
     },
@@ -27260,9 +27571,10 @@
         "rooms": 2.5,
         "wholeRooms": 2,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "314",
-        "postalCode": null,
+        "street": "Kölcsey utca",
+        "streetId": "street:0eecd4cc27bdaf2fe49f49b0",
+        "houseNumber": "1-3",
+        "postalCode": "7200",
         "buildingFloors": null
       }
     },
@@ -27342,9 +27654,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "315",
-        "postalCode": null,
+        "street": "Dózsa György út",
+        "streetId": "street:5766fd1b9e4ba4371368203d",
+        "houseNumber": "55-61",
+        "postalCode": "7030",
         "buildingFloors": null
       }
     },
@@ -27420,9 +27733,10 @@
         "rooms": 4.5,
         "wholeRooms": 4,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "316",
-        "postalCode": null,
+        "street": "Béla Király tér",
+        "streetId": "street:5327982cfd4b38fd94e96b22",
+        "houseNumber": "8",
+        "postalCode": "7100",
         "buildingFloors": null
       }
     },
@@ -27502,9 +27816,10 @@
         "rooms": 6,
         "wholeRooms": 6,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "317",
-        "postalCode": null,
+        "street": "Kölcsey utca",
+        "streetId": "street:0eecd4cc27bdaf2fe49f49b0",
+        "houseNumber": "1-3",
+        "postalCode": "7200",
         "buildingFloors": null
       }
     },
@@ -27613,9 +27928,10 @@
         "rooms": 7.5,
         "wholeRooms": 7,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "318",
-        "postalCode": null,
+        "street": "Dózsa György út",
+        "streetId": "street:5766fd1b9e4ba4371368203d",
+        "houseNumber": "55-61",
+        "postalCode": "7030",
         "buildingFloors": null
       }
     },
@@ -27724,9 +28040,10 @@
         "rooms": 1,
         "wholeRooms": 1,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "319",
-        "postalCode": null,
+        "street": "Szent Imre Herceg útja",
+        "streetId": "street:4d658d97707e69f7a759fee9",
+        "houseNumber": "84/B",
+        "postalCode": "9700",
         "buildingFloors": 0
       }
     },
@@ -27804,9 +28121,10 @@
         "rooms": 1.5,
         "wholeRooms": 1,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "320",
-        "postalCode": null,
+        "street": "Hunyadi János utca",
+        "streetId": "street:2034e3ac301fa12849024b38",
+        "houseNumber": "10",
+        "postalCode": "9730",
         "buildingFloors": 4
       }
     },
@@ -27886,9 +28204,10 @@
         "rooms": 2.5,
         "wholeRooms": 2,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "321",
-        "postalCode": null,
+        "street": "Móricz Zsigmond utca",
+        "streetId": "street:668001bc755dfca5dd0a0c2c",
+        "houseNumber": "2",
+        "postalCode": "9600",
         "buildingFloors": 2
       }
     },
@@ -27964,9 +28283,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "322",
-        "postalCode": null,
+        "street": "Szent Imre Herceg útja",
+        "streetId": "street:4d658d97707e69f7a759fee9",
+        "houseNumber": "84/B",
+        "postalCode": "9700",
         "buildingFloors": 5
       }
     },
@@ -28046,9 +28366,10 @@
         "rooms": 4,
         "wholeRooms": 4,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "323",
-        "postalCode": null,
+        "street": "Hunyadi János utca",
+        "streetId": "street:2034e3ac301fa12849024b38",
+        "houseNumber": "10",
+        "postalCode": "9730",
         "buildingFloors": 4
       }
     },
@@ -28157,9 +28478,10 @@
         "rooms": 5.5,
         "wholeRooms": 5,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "324",
-        "postalCode": null,
+        "street": "Móricz Zsigmond utca",
+        "streetId": "street:668001bc755dfca5dd0a0c2c",
+        "houseNumber": "2",
+        "postalCode": "9600",
         "buildingFloors": 6
       }
     },
@@ -28268,9 +28590,10 @@
         "rooms": 1.5,
         "wholeRooms": 1,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "325",
-        "postalCode": null,
+        "street": "Szent Imre Herceg útja",
+        "streetId": "street:4d658d97707e69f7a759fee9",
+        "houseNumber": "84/B",
+        "postalCode": "9700",
         "buildingFloors": null
       }
     },
@@ -28348,9 +28671,10 @@
         "rooms": 2.5,
         "wholeRooms": 2,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "326",
-        "postalCode": null,
+        "street": "Hunyadi János utca",
+        "streetId": "street:2034e3ac301fa12849024b38",
+        "houseNumber": "10",
+        "postalCode": "9730",
         "buildingFloors": null
       }
     },
@@ -28430,9 +28754,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "327",
-        "postalCode": null,
+        "street": "Móricz Zsigmond utca",
+        "streetId": "street:668001bc755dfca5dd0a0c2c",
+        "houseNumber": "2",
+        "postalCode": "9600",
         "buildingFloors": null
       }
     },
@@ -28508,9 +28833,10 @@
         "rooms": 4.5,
         "wholeRooms": 4,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "328",
-        "postalCode": null,
+        "street": "Szent Imre Herceg útja",
+        "streetId": "street:4d658d97707e69f7a759fee9",
+        "houseNumber": "84/B",
+        "postalCode": "9700",
         "buildingFloors": null
       }
     },
@@ -28590,9 +28916,10 @@
         "rooms": 6,
         "wholeRooms": 6,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "329",
-        "postalCode": null,
+        "street": "Hunyadi János utca",
+        "streetId": "street:2034e3ac301fa12849024b38",
+        "houseNumber": "10",
+        "postalCode": "9730",
         "buildingFloors": null
       }
     },
@@ -28701,9 +29028,10 @@
         "rooms": 7.5,
         "wholeRooms": 7,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "330",
-        "postalCode": null,
+        "street": "Móricz Zsigmond utca",
+        "streetId": "street:668001bc755dfca5dd0a0c2c",
+        "houseNumber": "2",
+        "postalCode": "9600",
         "buildingFloors": null
       }
     },
@@ -28812,9 +29140,10 @@
         "rooms": 1,
         "wholeRooms": 1,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "331",
-        "postalCode": null,
+        "street": "Komakút tér",
+        "streetId": "street:0db615ef9713d8ae96f164f7",
+        "houseNumber": "3",
+        "postalCode": "8200",
         "buildingFloors": 0
       }
     },
@@ -28892,9 +29221,10 @@
         "rooms": 1.5,
         "wholeRooms": 1,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "332",
-        "postalCode": null,
+        "street": "Komáromi utca",
+        "streetId": "street:0388d1f666ee32baaacda8bb",
+        "houseNumber": "12",
+        "postalCode": "8500",
         "buildingFloors": 4
       }
     },
@@ -28974,9 +29304,10 @@
         "rooms": 2.5,
         "wholeRooms": 2,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "333",
-        "postalCode": null,
+        "street": "Szabadság tér",
+        "streetId": "street:627f44072971319df2c84712",
+        "houseNumber": "13",
+        "postalCode": "8400",
         "buildingFloors": 2
       }
     },
@@ -29052,9 +29383,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "334",
-        "postalCode": null,
+        "street": "Komakút tér",
+        "streetId": "street:0db615ef9713d8ae96f164f7",
+        "houseNumber": "3",
+        "postalCode": "8200",
         "buildingFloors": 5
       }
     },
@@ -29134,9 +29466,10 @@
         "rooms": 4,
         "wholeRooms": 4,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "335",
-        "postalCode": null,
+        "street": "Komáromi utca",
+        "streetId": "street:0388d1f666ee32baaacda8bb",
+        "houseNumber": "12",
+        "postalCode": "8500",
         "buildingFloors": 4
       }
     },
@@ -29245,9 +29578,10 @@
         "rooms": 5.5,
         "wholeRooms": 5,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "336",
-        "postalCode": null,
+        "street": "Szabadság tér",
+        "streetId": "street:627f44072971319df2c84712",
+        "houseNumber": "13",
+        "postalCode": "8400",
         "buildingFloors": 6
       }
     },
@@ -29356,9 +29690,10 @@
         "rooms": 1.5,
         "wholeRooms": 1,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "337",
-        "postalCode": null,
+        "street": "Komakút tér",
+        "streetId": "street:0db615ef9713d8ae96f164f7",
+        "houseNumber": "3",
+        "postalCode": "8200",
         "buildingFloors": null
       }
     },
@@ -29436,9 +29771,10 @@
         "rooms": 2.5,
         "wholeRooms": 2,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "338",
-        "postalCode": null,
+        "street": "Komáromi utca",
+        "streetId": "street:0388d1f666ee32baaacda8bb",
+        "houseNumber": "12",
+        "postalCode": "8500",
         "buildingFloors": null
       }
     },
@@ -29518,9 +29854,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "339",
-        "postalCode": null,
+        "street": "Szabadság tér",
+        "streetId": "street:627f44072971319df2c84712",
+        "houseNumber": "13",
+        "postalCode": "8400",
         "buildingFloors": null
       }
     },
@@ -29596,9 +29933,10 @@
         "rooms": 4.5,
         "wholeRooms": 4,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "340",
-        "postalCode": null,
+        "street": "Komakút tér",
+        "streetId": "street:0db615ef9713d8ae96f164f7",
+        "houseNumber": "3",
+        "postalCode": "8200",
         "buildingFloors": null
       }
     },
@@ -29678,9 +30016,10 @@
         "rooms": 6,
         "wholeRooms": 6,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "341",
-        "postalCode": null,
+        "street": "Komáromi utca",
+        "streetId": "street:0388d1f666ee32baaacda8bb",
+        "houseNumber": "12",
+        "postalCode": "8500",
         "buildingFloors": null
       }
     },
@@ -29789,9 +30128,10 @@
         "rooms": 7.5,
         "wholeRooms": 7,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "342",
-        "postalCode": null,
+        "street": "Szabadság tér",
+        "streetId": "street:627f44072971319df2c84712",
+        "houseNumber": "13",
+        "postalCode": "8400",
         "buildingFloors": null
       }
     },
@@ -29900,9 +30240,10 @@
         "rooms": 1,
         "wholeRooms": 1,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "343",
-        "postalCode": null,
+        "street": "Landorhegyi út",
+        "streetId": "street:4a3cd2240e27c96889ca05ed",
+        "houseNumber": "21",
+        "postalCode": "8900",
         "buildingFloors": 0
       }
     },
@@ -29980,9 +30321,10 @@
         "rooms": 1.5,
         "wholeRooms": 1,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "344",
-        "postalCode": null,
+        "street": "Hunyadi utca",
+        "streetId": "street:2191a05083076a5e914dfcfb",
+        "houseNumber": "18",
+        "postalCode": "8800",
         "buildingFloors": 4
       }
     },
@@ -30062,9 +30404,10 @@
         "rooms": 2.5,
         "wholeRooms": 2,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "345",
-        "postalCode": null,
+        "street": "Zeppelin tér",
+        "streetId": "street:9489ccba664a91e5f95f5e74",
+        "houseNumber": "3",
+        "postalCode": "8360",
         "buildingFloors": 2
       }
     },
@@ -30140,9 +30483,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "346",
-        "postalCode": null,
+        "street": "Landorhegyi út",
+        "streetId": "street:4a3cd2240e27c96889ca05ed",
+        "houseNumber": "21",
+        "postalCode": "8900",
         "buildingFloors": 5
       }
     },
@@ -30222,9 +30566,10 @@
         "rooms": 4,
         "wholeRooms": 4,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "347",
-        "postalCode": null,
+        "street": "Hunyadi utca",
+        "streetId": "street:2191a05083076a5e914dfcfb",
+        "houseNumber": "18",
+        "postalCode": "8800",
         "buildingFloors": 4
       }
     },
@@ -30333,9 +30678,10 @@
         "rooms": 5.5,
         "wholeRooms": 5,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "348",
-        "postalCode": null,
+        "street": "Zeppelin tér",
+        "streetId": "street:9489ccba664a91e5f95f5e74",
+        "houseNumber": "3",
+        "postalCode": "8360",
         "buildingFloors": 6
       }
     },
@@ -30444,9 +30790,10 @@
         "rooms": 1.5,
         "wholeRooms": 1,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "349",
-        "postalCode": null,
+        "street": "Landorhegyi út",
+        "streetId": "street:4a3cd2240e27c96889ca05ed",
+        "houseNumber": "21",
+        "postalCode": "8900",
         "buildingFloors": null
       }
     },
@@ -30524,9 +30871,10 @@
         "rooms": 2.5,
         "wholeRooms": 2,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "350",
-        "postalCode": null,
+        "street": "Hunyadi utca",
+        "streetId": "street:2191a05083076a5e914dfcfb",
+        "houseNumber": "18",
+        "postalCode": "8800",
         "buildingFloors": null
       }
     },
@@ -30606,9 +30954,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "351",
-        "postalCode": null,
+        "street": "Zeppelin tér",
+        "streetId": "street:9489ccba664a91e5f95f5e74",
+        "houseNumber": "3",
+        "postalCode": "8360",
         "buildingFloors": null
       }
     },
@@ -30684,9 +31033,10 @@
         "rooms": 4.5,
         "wholeRooms": 4,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "352",
-        "postalCode": null,
+        "street": "Landorhegyi út",
+        "streetId": "street:4a3cd2240e27c96889ca05ed",
+        "houseNumber": "21",
+        "postalCode": "8900",
         "buildingFloors": null
       }
     },
@@ -30766,9 +31116,10 @@
         "rooms": 6,
         "wholeRooms": 6,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "353",
-        "postalCode": null,
+        "street": "Hunyadi utca",
+        "streetId": "street:2191a05083076a5e914dfcfb",
+        "houseNumber": "18",
+        "postalCode": "8800",
         "buildingFloors": null
       }
     },
@@ -30877,9 +31228,10 @@
         "rooms": 7.5,
         "wholeRooms": 7,
         "halfRooms": 1,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "354",
-        "postalCode": null,
+        "street": "Zeppelin tér",
+        "streetId": "street:9489ccba664a91e5f95f5e74",
+        "houseNumber": "3",
+        "postalCode": "8360",
         "buildingFloors": null
       }
     },
@@ -30975,9 +31327,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "355",
-        "postalCode": null,
+        "street": "Búzavirág utca",
+        "streetId": "street:404c93ae667befc3ae74c172",
+        "houseNumber": "12",
+        "postalCode": "5241",
         "buildingFloors": null
       }
     },
@@ -31038,9 +31391,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "356",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 5
       }
     },
@@ -31107,9 +31461,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "357",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 3
       }
     },
@@ -31172,9 +31527,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "358",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 4
       }
     },
@@ -31237,9 +31593,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "359",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 5
       }
     },
@@ -31302,9 +31659,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "360",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 3
       }
     },
@@ -31367,9 +31725,10 @@
         "rooms": 3,
         "wholeRooms": 3,
         "halfRooms": 0,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "361",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 4
       }
     },
@@ -31446,9 +31805,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "362",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 5
       }
     },
@@ -31529,9 +31889,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "363",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 3
       }
     },
@@ -31579,9 +31940,10 @@
         "wholeRooms": 4,
         "halfRooms": 0,
         "rooms": 4,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "364",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 5
       }
     },
@@ -31661,9 +32023,10 @@
         "wholeRooms": 4,
         "halfRooms": 0,
         "rooms": 4,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "365",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 6
       }
     },
@@ -31712,9 +32075,10 @@
         "wholeRooms": 2,
         "halfRooms": 1,
         "rooms": 2.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "366",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 5
       }
     },
@@ -31797,9 +32161,10 @@
         "wholeRooms": 2,
         "halfRooms": 1,
         "rooms": 2.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "367",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 6
       }
     },
@@ -31847,9 +32212,10 @@
         "wholeRooms": 3,
         "halfRooms": 0,
         "rooms": 3,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "368",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 5
       }
     },
@@ -31931,9 +32297,10 @@
         "wholeRooms": 3,
         "halfRooms": 0,
         "rooms": 3,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "369",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 5
       }
     },
@@ -31982,9 +32349,10 @@
         "wholeRooms": 4,
         "halfRooms": 1,
         "rooms": 4.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "370",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 8
       }
     },
@@ -32068,9 +32436,10 @@
         "wholeRooms": 4,
         "halfRooms": 1,
         "rooms": 4.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "371",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 9
       }
     },
@@ -32118,9 +32487,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "372",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 8
       }
     },
@@ -32202,9 +32572,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "373",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 9
       }
     },
@@ -32253,9 +32624,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "374",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 4
       }
     },
@@ -32336,9 +32708,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "375",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 2
       }
     },
@@ -32386,9 +32759,10 @@
         "wholeRooms": 4,
         "halfRooms": 0,
         "rooms": 4,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "376",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 2
       }
     },
@@ -32470,9 +32844,10 @@
         "wholeRooms": 4,
         "halfRooms": 0,
         "rooms": 4,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "377",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 2
       }
     },
@@ -32521,9 +32896,10 @@
         "wholeRooms": 2,
         "halfRooms": 1,
         "rooms": 2.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "378",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 4
       }
     },
@@ -32606,9 +32982,10 @@
         "wholeRooms": 2,
         "halfRooms": 1,
         "rooms": 2.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "379",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 5
       }
     },
@@ -32656,9 +33033,10 @@
         "wholeRooms": 3,
         "halfRooms": 0,
         "rooms": 3,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "380",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 7
       }
     },
@@ -32741,9 +33119,10 @@
         "wholeRooms": 3,
         "halfRooms": 0,
         "rooms": 3,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "381",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 5
       }
     },
@@ -32792,9 +33171,10 @@
         "wholeRooms": 4,
         "halfRooms": 1,
         "rooms": 4.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "382",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 7
       }
     },
@@ -32875,9 +33255,10 @@
         "wholeRooms": 4,
         "halfRooms": 1,
         "rooms": 4.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "383",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 8
       }
     },
@@ -32925,9 +33306,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "384",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 6
       }
     },
@@ -33011,9 +33393,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "385",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 6
       }
     },
@@ -33062,9 +33445,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "386",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 10
       }
     },
@@ -33145,9 +33529,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "387",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 8
       }
     },
@@ -33195,9 +33580,10 @@
         "wholeRooms": 4,
         "halfRooms": 0,
         "rooms": 4,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "388",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 3
       }
     },
@@ -33277,9 +33663,10 @@
         "wholeRooms": 4,
         "halfRooms": 0,
         "rooms": 4,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "389",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 4
       }
     },
@@ -33328,9 +33715,10 @@
         "wholeRooms": 2,
         "halfRooms": 1,
         "rooms": 2.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "390",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 3
       }
     },
@@ -33416,9 +33804,10 @@
         "wholeRooms": 2,
         "halfRooms": 1,
         "rooms": 2.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "391",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 4
       }
     },
@@ -33466,9 +33855,10 @@
         "wholeRooms": 3,
         "halfRooms": 0,
         "rooms": 3,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "392",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 3
       }
     },
@@ -33550,9 +33940,10 @@
         "wholeRooms": 3,
         "halfRooms": 0,
         "rooms": 3,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "393",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 3
       }
     },
@@ -33601,9 +33992,10 @@
         "wholeRooms": 4,
         "halfRooms": 1,
         "rooms": 4.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "394",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 6
       }
     },
@@ -33684,9 +34076,10 @@
         "wholeRooms": 4,
         "halfRooms": 1,
         "rooms": 4.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "395",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 7
       }
     },
@@ -33734,9 +34127,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "396",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 6
       }
     },
@@ -33818,9 +34212,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "397",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 7
       }
     },
@@ -33869,9 +34264,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "398",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 9
       }
     },
@@ -33952,9 +34348,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "399",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 7
       }
     },
@@ -34002,9 +34399,10 @@
         "wholeRooms": 4,
         "halfRooms": 0,
         "rooms": 4,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "400",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 7
       }
     },
@@ -34089,9 +34487,10 @@
         "wholeRooms": 4,
         "halfRooms": 0,
         "rooms": 4,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "401",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 7
       }
     },
@@ -34140,9 +34539,10 @@
         "wholeRooms": 2,
         "halfRooms": 1,
         "rooms": 2.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "402",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 2
       }
     },
@@ -34225,9 +34625,10 @@
         "wholeRooms": 2,
         "halfRooms": 1,
         "rooms": 2.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "403",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 3
       }
     },
@@ -34275,9 +34676,10 @@
         "wholeRooms": 3,
         "halfRooms": 0,
         "rooms": 3,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "404",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 5
       }
     },
@@ -34357,9 +34759,10 @@
         "wholeRooms": 3,
         "halfRooms": 0,
         "rooms": 3,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "405",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 3
       }
     },
@@ -34408,9 +34811,10 @@
         "wholeRooms": 4,
         "halfRooms": 1,
         "rooms": 4.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "406",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 5
       }
     },
@@ -34491,9 +34895,10 @@
         "wholeRooms": 4,
         "halfRooms": 1,
         "rooms": 4.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "407",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 6
       }
     },
@@ -34541,9 +34946,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "408",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 4
       }
     },
@@ -34627,9 +35033,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "409",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 4
       }
     },
@@ -34678,9 +35085,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "410",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 8
       }
     },
@@ -34764,9 +35172,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "411",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 6
       }
     },
@@ -34814,9 +35223,10 @@
         "wholeRooms": 4,
         "halfRooms": 0,
         "rooms": 4,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "412",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 8
       }
     },
@@ -34896,9 +35306,10 @@
         "wholeRooms": 4,
         "halfRooms": 0,
         "rooms": 4,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "413",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 9
       }
     },
@@ -34947,9 +35358,10 @@
         "wholeRooms": 2,
         "halfRooms": 1,
         "rooms": 2.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "414",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 8
       }
     },
@@ -35032,9 +35444,10 @@
         "wholeRooms": 2,
         "halfRooms": 1,
         "rooms": 2.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "415",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 9
       }
     },
@@ -35082,9 +35495,10 @@
         "wholeRooms": 3,
         "halfRooms": 0,
         "rooms": 3,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "416",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 1
       }
     },
@@ -35166,9 +35580,10 @@
         "wholeRooms": 3,
         "halfRooms": 0,
         "rooms": 3,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "417",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 1
       }
     },
@@ -35217,9 +35632,10 @@
         "wholeRooms": 4,
         "halfRooms": 1,
         "rooms": 4.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "418",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 4
       }
     },
@@ -35300,9 +35716,10 @@
         "wholeRooms": 4,
         "halfRooms": 1,
         "rooms": 4.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "419",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 5
       }
     },
@@ -35350,9 +35767,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "420",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 4
       }
     },
@@ -35437,9 +35855,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "421",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 5
       }
     },
@@ -35488,9 +35907,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "422",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 7
       }
     },
@@ -35571,9 +35991,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "423",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 5
       }
     },
@@ -35621,9 +36042,10 @@
         "wholeRooms": 4,
         "halfRooms": 0,
         "rooms": 4,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "424",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 5
       }
     },
@@ -35705,9 +36127,10 @@
         "wholeRooms": 4,
         "halfRooms": 0,
         "rooms": 4,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "425",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 5
       }
     },
@@ -35756,9 +36179,10 @@
         "wholeRooms": 2,
         "halfRooms": 1,
         "rooms": 2.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "426",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 7
       }
     },
@@ -35841,9 +36265,10 @@
         "wholeRooms": 2,
         "halfRooms": 1,
         "rooms": 2.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "427",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 8
       }
     },
@@ -35891,9 +36316,10 @@
         "wholeRooms": 3,
         "halfRooms": 0,
         "rooms": 3,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "428",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 10
       }
     },
@@ -35973,9 +36399,10 @@
         "wholeRooms": 3,
         "halfRooms": 0,
         "rooms": 3,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "429",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 8
       }
     },
@@ -36024,9 +36451,10 @@
         "wholeRooms": 4,
         "halfRooms": 1,
         "rooms": 4.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "430",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 3
       }
     },
@@ -36110,9 +36538,10 @@
         "wholeRooms": 4,
         "halfRooms": 1,
         "rooms": 4.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "431",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 4
       }
     },
@@ -36160,9 +36589,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "432",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 2
       }
     },
@@ -36246,9 +36676,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "433",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 2
       }
     },
@@ -36297,9 +36728,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "434",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 6
       }
     },
@@ -36380,9 +36812,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "435",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 4
       }
     },
@@ -36430,9 +36863,10 @@
         "wholeRooms": 4,
         "halfRooms": 0,
         "rooms": 4,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "436",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 6
       }
     },
@@ -36512,9 +36946,10 @@
         "wholeRooms": 4,
         "halfRooms": 0,
         "rooms": 4,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "437",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 7
       }
     },
@@ -36563,9 +36998,10 @@
         "wholeRooms": 2,
         "halfRooms": 1,
         "rooms": 2.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "438",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 6
       }
     },
@@ -36648,9 +37084,10 @@
         "wholeRooms": 2,
         "halfRooms": 1,
         "rooms": 2.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "439",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 7
       }
     },
@@ -36698,9 +37135,10 @@
         "wholeRooms": 3,
         "halfRooms": 0,
         "rooms": 3,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "440",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 6
       }
     },
@@ -36785,9 +37223,10 @@
         "wholeRooms": 3,
         "halfRooms": 0,
         "rooms": 3,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "441",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 6
       }
     },
@@ -36836,9 +37275,10 @@
         "wholeRooms": 4,
         "halfRooms": 1,
         "rooms": 4.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "442",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 9
       }
     },
@@ -36919,9 +37359,10 @@
         "wholeRooms": 4,
         "halfRooms": 1,
         "rooms": 4.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "443",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 10
       }
     },
@@ -36969,9 +37410,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "444",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 2
       }
     },
@@ -37053,9 +37495,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "445",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 3
       }
     },
@@ -37104,9 +37547,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "446",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 5
       }
     },
@@ -37187,9 +37631,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "447",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 3
       }
     },
@@ -37237,9 +37682,10 @@
         "wholeRooms": 4,
         "halfRooms": 0,
         "rooms": 4,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "448",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 3
       }
     },
@@ -37321,9 +37767,10 @@
         "wholeRooms": 4,
         "halfRooms": 0,
         "rooms": 4,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "449",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 3
       }
     },
@@ -37372,9 +37819,10 @@
         "wholeRooms": 2,
         "halfRooms": 1,
         "rooms": 2.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "450",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 5
       }
     },
@@ -37460,9 +37908,10 @@
         "wholeRooms": 2,
         "halfRooms": 1,
         "rooms": 2.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "451",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 6
       }
     },
@@ -37510,9 +37959,10 @@
         "wholeRooms": 3,
         "halfRooms": 0,
         "rooms": 3,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "452",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 8
       }
     },
@@ -37592,9 +38042,10 @@
         "wholeRooms": 3,
         "halfRooms": 0,
         "rooms": 3,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "453",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 6
       }
     },
@@ -37643,9 +38094,10 @@
         "wholeRooms": 4,
         "halfRooms": 1,
         "rooms": 4.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "454",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 8
       }
     },
@@ -37726,9 +38178,10 @@
         "wholeRooms": 4,
         "halfRooms": 1,
         "rooms": 4.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "455",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 9
       }
     },
@@ -37776,9 +38229,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "456",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 7
       }
     },
@@ -37862,9 +38316,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "457",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 7
       }
     },
@@ -37913,9 +38368,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "458",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 4
       }
     },
@@ -37996,9 +38452,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "459",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 2
       }
     },
@@ -38046,9 +38503,10 @@
         "wholeRooms": 4,
         "halfRooms": 0,
         "rooms": 4,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "460",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 4
       }
     },
@@ -38131,9 +38589,10 @@
         "wholeRooms": 4,
         "halfRooms": 0,
         "rooms": 4,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "461",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 5
       }
     },
@@ -38182,9 +38641,10 @@
         "wholeRooms": 2,
         "halfRooms": 1,
         "rooms": 2.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "462",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 4
       }
     },
@@ -38267,9 +38727,10 @@
         "wholeRooms": 2,
         "halfRooms": 1,
         "rooms": 2.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "463",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 5
       }
     },
@@ -38317,9 +38778,10 @@
         "wholeRooms": 3,
         "halfRooms": 0,
         "rooms": 3,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "464",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 4
       }
     },
@@ -38401,9 +38863,10 @@
         "wholeRooms": 3,
         "halfRooms": 0,
         "rooms": 3,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "465",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 4
       }
     },
@@ -38452,9 +38915,10 @@
         "wholeRooms": 4,
         "halfRooms": 1,
         "rooms": 4.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "466",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 7
       }
     },
@@ -38535,9 +38999,10 @@
         "wholeRooms": 4,
         "halfRooms": 1,
         "rooms": 4.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "467",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 8
       }
     },
@@ -38585,9 +39050,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "468",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 7
       }
     },
@@ -38669,9 +39135,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "469",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 8
       }
     },
@@ -38720,9 +39187,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "470",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 10
       }
     },
@@ -38806,9 +39274,10 @@
         "wholeRooms": 3,
         "halfRooms": 1,
         "rooms": 3.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "471",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 8
       }
     },
@@ -38856,9 +39325,10 @@
         "wholeRooms": 4,
         "halfRooms": 0,
         "rooms": 4,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "472",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 1
       }
     },
@@ -38940,9 +39410,10 @@
         "wholeRooms": 4,
         "halfRooms": 0,
         "rooms": 4,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "473",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 1
       }
     },
@@ -38991,9 +39462,10 @@
         "wholeRooms": 2,
         "halfRooms": 1,
         "rooms": 2.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "474",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 3
       }
     },
@@ -39076,9 +39548,10 @@
         "wholeRooms": 2,
         "halfRooms": 1,
         "rooms": 2.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "475",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 4
       }
     },
@@ -39126,9 +39599,10 @@
         "wholeRooms": 3,
         "halfRooms": 0,
         "rooms": 3,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "476",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 6
       }
     },
@@ -39208,9 +39682,10 @@
         "wholeRooms": 3,
         "halfRooms": 0,
         "rooms": 3,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "477",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 4
       }
     },
@@ -39259,9 +39734,10 @@
         "wholeRooms": 4,
         "halfRooms": 1,
         "rooms": 4.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "478",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 6
       }
     },
@@ -39342,9 +39818,10 @@
         "wholeRooms": 4,
         "halfRooms": 1,
         "rooms": 4.5,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "479",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 7
       }
     },
@@ -39392,9 +39869,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "480",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 5
       }
     },
@@ -39481,9 +39959,10 @@
         "wholeRooms": 2,
         "halfRooms": 0,
         "rooms": 2,
-        "street": "OTTHONRA TEST",
-        "houseNumber": "481",
-        "postalCode": null,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
         "buildingFloors": 5
       }
     }

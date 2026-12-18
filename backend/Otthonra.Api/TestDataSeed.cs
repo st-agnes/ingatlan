@@ -170,39 +170,47 @@ public static class TestDataSeed
             throw new InvalidOperationException("Invalid stable fixture key.");
     }
 
+    private static readonly Lazy<TestFixtureAddress[]> AddressSources = new(() =>
+    {
+        using var stream = typeof(TestDataSeed).Assembly.GetManifestResourceStream("Otthonra.Api.TestAddresses.json")
+            ?? throw new InvalidOperationException("The public fixture-address sources are missing.");
+        var source = JsonSerializer.Deserialize<TestFixtureAddresses>(stream, Json)
+            ?? throw new InvalidOperationException("The public fixture-address sources are empty.");
+        if (source.SchemaVersion != 1 || source.Addresses.Length == 0) throw new InvalidOperationException("The public fixture-address sources are empty or unsupported.");
+        foreach (var address in source.Addresses)
+        {
+            var street = StreetCatalog.Get(address.StreetId);
+            if (street is null || street.City != address.City || street.StreetName != address.Street
+                || !street.PostalCodes.Contains(address.PostalCode, StringComparer.Ordinal)
+                || PropertyGeocodingAddress.NormalizeHouseNumber(address.HouseNumber) != address.HouseNumber
+                || !PropertyGeocodingAddress.ValidCoordinates(address.Latitude, address.Longitude)
+                || !Uri.TryCreate(address.SourceUrl, UriKind.Absolute, out var url)
+                || url.Scheme != "https" || url.Host != "www.openstreetmap.org")
+                throw new InvalidOperationException("An archived public fixture address is invalid.");
+        }
+        return source.Addresses;
+    });
+
+    public static IReadOnlyList<TestFixtureAddress> PublicAddressSources => AddressSources.Value;
+
     /// <summary>
-    /// Fixture-only coordinates. These deliberately fictional addresses have
-    /// never been sent to Google and must never be described as validated homes.
+    /// A fictional listing uses an archived publicly mapped actual address and
+    /// mapped point. This seed-only source is explicit; it is never represented
+    /// as a Google-verified real residential listing or used by ordinary writes.
     /// </summary>
     public static void AssignSyntheticCoordinates(Property property, string? fixtureKey = null, string? neighborhoodHint = null)
     {
-        // Only these named fixtures may pair a source street with the visibly
-        // fictional 99999 house number. Normal property saves still geocode.
-        var postalFixture = fixtureKey is not null && property.City == "Debrecen" && property.HouseNumber == "99999"
-            && ((Regex.IsMatch(fixtureKey, @"\Areka(?:--[a-z0-9][a-z0-9-]{0,31})?-debrecen-1\z")
-                    && property.StreetId == "street:aae22ff8e2d0fa698c0291dc" && property.Street == "Böszörményi út" && property.PostalCode == "4027")
-                || (Regex.IsMatch(fixtureKey, @"\Abence(?:--[a-z0-9][a-z0-9-]{0,31})?-debrecen-1\z")
-                    && property.StreetId == "street:6cd1dbc01d7aec3be234b7ba" && property.Street == "Egyetem sugárút" && property.PostalCode == "4032"));
-        if (property.Street != "OTTHONRA TEST" && !postalFixture)
-            throw new InvalidOperationException("Synthetic fixture coordinates require the reserved street or an explicit fictional postal fixture.");
-        var areas = NeighborhoodCatalog.All.Where(area => area.City == property.City).ToArray();
-        var districtFixtureName = property.LocationId switch {
-            "district:Budapest:2" => "Rózsadomb", "district:Budapest:9" => "Belső-Ferencváros",
-            "district:Budapest:11" => "Lágymányos", "district:Budapest:13" => "Újlipótváros", _ => null
-        };
-        // The fictional catalog may choose its synthetic point by a name hint.
-        // Only native coordinate classification creates saved memberships.
-        var area = areas.FirstOrDefault(candidate => candidate.Name == neighborhoodHint?.Trim())
-            ?? areas.FirstOrDefault(candidate => candidate.Name == districtFixtureName) ?? areas.FirstOrDefault();
-        var point = area is null ? NeighborhoodCatalog.TestPointForCity(property.City) : NeighborhoodCatalog.RepresentativePoint(area.Id);
-        if (point is null)
-            throw new InvalidOperationException("A fictional fixture requires a synthetic point in its own municipality.");
-        property.Latitude = point.Latitude;
-        property.Longitude = point.Longitude;
+        var address = AddressSources.Value.FirstOrDefault(source => source.LocationId == property.LocationId
+            && source.StreetId == property.StreetId && source.HouseNumber == property.HouseNumber
+            && source.PostalCode == property.PostalCode);
+        if (address is null)
+            throw new InvalidOperationException("Synthetic fixture coordinates require an archived public fixture address.");
+        property.Latitude = address.Latitude;
+        property.Longitude = address.Longitude;
         property.GeocodedAt = DateTime.UtcNow;
         property.GeocodingProvider = "synthetic-test-fixture";
         property.GeocodingQuality = "SYNTHETIC";
-        property.GeocodingPlaceId = "synthetic:" + (area?.Id ?? "city:" + property.City);
+        property.GeocodingPlaceId = "synthetic:osm:" + address.SourceType + ":" + address.SourceId;
         property.GeocodingAddressKey = PropertyGeocodingService.AddressKey(property);
         property.NeighborhoodIdsJson = "[]";
     }
@@ -362,3 +370,8 @@ public sealed record TestDataPlan(string Version, User[] Users, Property[] Prope
     public PropertyImpression[] PropertyImpressions { get; init; } = [];
     public SearchImpression[] SearchImpressions { get; init; } = [];
 }
+
+public sealed record TestFixtureAddresses(int SchemaVersion, TestFixtureAddress[] Addresses);
+public sealed record TestFixtureAddress(string LocationId, string City, string? District, string StreetId,
+    string Street, string HouseNumber, string PostalCode, double Latitude, double Longitude,
+    string SourceUrl, string SourceType, long SourceId);

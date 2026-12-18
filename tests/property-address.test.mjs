@@ -23,3 +23,12 @@ test('demo early validation requires one actual scoped catalogue street and retu
   for(const invalid of [{...address,street:'Nemlétező példa utca'},{...address,locationId:'city:Szeged'},{...address,streetId:'street:'+'0'.repeat(24)}])
     assert.throws(()=>validateCataloguePropertyAddress(invalid,streetDemoData),/katalógus/);
 });
+
+test('an explicit trusted street identity disambiguates equal Budapest street names before narrowing its district',()=>{
+ const streets=[{id:'street:21838f4ab0faca27ab21b936',kind:'street',city:'Budapest',district:'II.',streetName:'Nádor utca',postalCodes:['1029']},
+   {id:'street:355740bed13e780fde94a78c',kind:'street',city:'Budapest',district:'V.',streetName:'Nádor utca',postalCodes:['1051']}];
+ const input={locationId:'city:Budapest',street:'Nádor utca',houseNumber:'12',streetId:streets[1].id};
+ assert.equal(validateCataloguePropertyAddress(input,streets).locationId,'district:Budapest:5');
+ assert.throws(()=>validateCataloguePropertyAddress({...input,streetId:null},streets),/katalógus/);
+ assert.throws(()=>validateCataloguePropertyAddress({...input,streetId:streets[0].id,postalCode:'1051'},streets),/katalógus/);
+});
