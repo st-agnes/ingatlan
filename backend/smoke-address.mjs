@@ -7,7 +7,7 @@ const byId = new Map(streets.map(street => [street.id, street]));
 const defaults = new Map();
 export function testStreetAddress(input = {}) {
   const city = input.city || 'Debrecen';
-  const district = input.locationId?.startsWith('district:Budapest:')
+  const district = city !== 'Budapest' ? '' : input.locationId?.startsWith('district:Budapest:')
     ? ['I.','II.','III.','IV.','V.','VI.','VII.','VIII.','IX.','X.','XI.','XII.','XIII.','XIV.','XV.','XVI.','XVII.','XVIII.','XIX.','XX.','XXI.','XXII.','XXIII.'][Number(input.locationId.split(':').at(-1)) - 1]
     : input.district || '';
   const key = city + ':' + district;
