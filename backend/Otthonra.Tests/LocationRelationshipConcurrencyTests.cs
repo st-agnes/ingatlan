@@ -29,6 +29,7 @@ public sealed class LocationRelationshipConcurrencyTests
             LocationIdsJson = JsonSerializer.Serialize(originalPlaces) };
         var property = new Property { OwnerId = owner.Id, Title = "Eredeti ingatlan", City = "Debrecen",
             LocationId = "city:Debrecen", Latitude = 47.53, Longitude = 21.62,
+            StreetId = "street:aae22ff8e2d0fa698c0291dc", HouseNumber = "1",
             Price = 60_000_000m, Area = 60m, Rooms = 3m, Condition = "Jó", Floor = 2m, BuildingFloors = 5,
             NeighborhoodIdsJson = JsonSerializer.Serialize(originalNeighborhoods) };
 
@@ -40,6 +41,21 @@ public sealed class LocationRelationshipConcurrencyTests
         {
             setup.Users.Add(owner); setup.SearchRequests.Add(search); setup.Properties.Add(property);
             await setup.SaveChangesAsync(ct);
+
+            // Validate the actual MySQL constraints without bypassing the API
+            // through an invented noncanonical stored street/name pair.
+            var nullStreet = await Assert.ThrowsAsync<MySqlException>(() => setup.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE `Properties` SET `StreetId`=NULL WHERE `Id`={property.Id}", ct));
+            Assert.Equal(1048, nullStreet.Number);
+            var emptyStreet = await Assert.ThrowsAsync<MySqlException>(() => setup.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE `Properties` SET `StreetId`='' WHERE `Id`={property.Id}", ct));
+            Assert.Equal(3819, emptyStreet.Number);
+            var invalidStreet = await Assert.ThrowsAsync<MySqlException>(() => setup.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE `Properties` SET `StreetId`='not-a-catalogue-id' WHERE `Id`={property.Id}", ct));
+            Assert.Equal(3819, invalidStreet.Number);
+            var emptyHouse = await Assert.ThrowsAsync<MySqlException>(() => setup.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE `Properties` SET `HouseNumber`='' WHERE `Id`={property.Id}", ct));
+            Assert.Equal(3819, emptyHouse.Number);
 
             await using (var editorA = Context())
             await using (var editorB = Context())

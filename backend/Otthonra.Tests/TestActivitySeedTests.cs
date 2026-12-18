@@ -19,6 +19,51 @@ public class TestActivitySeedTests
     }
 
     [Fact]
+    public void PreparedDecisionsAndMatchesHaveRealisticDistinctViewerHistory()
+    {
+        var properties = Plan.Properties.ToDictionary(item => item.Id);
+        var searches = Plan.Searches.ToDictionary(item => item.Id);
+        var propertyViews = Plan.PropertyImpressions.ToDictionary(item => (item.PropertyId, item.ViewerUserId));
+        var searchViews = Plan.SearchImpressions.ToDictionary(item => (item.SearchRequestId, item.ViewerUserId));
+        Assert.Equal(Plan.Decisions.Where(item => item.ActorKind == "search")
+            .Select(item => (item.PropertyId, item.ActorUserId)).Distinct().Count(), propertyViews.Count);
+        Assert.Equal(Plan.Decisions.Where(item => item.ActorKind == "property")
+            .Select(item => (item.SearchRequestId, item.ActorUserId)).Distinct().Count(), searchViews.Count);
+        foreach (var decision in Plan.Decisions)
+        {
+            if (decision.ActorKind == "search")
+            {
+                var view = propertyViews[(decision.PropertyId, decision.ActorUserId)];
+                Assert.Equal(decision.ActorUserId, searches[view.SearchRequestId].OwnerId);
+                Assert.True(view.CreatedAt < decision.CreatedAt);
+            }
+            else
+            {
+                var view = searchViews[(decision.SearchRequestId, decision.ActorUserId)];
+                Assert.Equal(decision.ActorUserId, properties[view.PropertyId].OwnerId);
+                Assert.True(view.CreatedAt < decision.CreatedAt);
+            }
+        }
+        foreach (var match in Plan.Matches)
+        {
+            Assert.True(propertyViews[(match.PropertyId, searches[match.SearchRequestId].OwnerId)].CreatedAt < match.CreatedAt);
+            Assert.True(searchViews[(match.SearchRequestId, properties[match.PropertyId].OwnerId)].CreatedAt < match.CreatedAt);
+        }
+        foreach (var email in new[] { "aktivitas-kereso@otthonra.local", "aktivitas-elado@otthonra.local" })
+        {
+            var user = Plan.Users.Single(item => item.Email == email);
+            var viewers = user.ActiveKind == "search"
+                ? Plan.SearchImpressions.Where(item => item.SearchRequestId == user.ActiveEntityId).Select(item => item.ViewerUserId).ToArray()
+                : Plan.PropertyImpressions.Where(item => item.PropertyId == user.ActiveEntityId).Select(item => item.ViewerUserId).ToArray();
+            var matched = user.ActiveKind == "search"
+                ? Plan.Matches.Where(item => item.SearchRequestId == user.ActiveEntityId).Select(item => properties[item.PropertyId].OwnerId)
+                : Plan.Matches.Where(item => item.PropertyId == user.ActiveEntityId).Select(item => searches[item.SearchRequestId].OwnerId);
+            Assert.NotEmpty(viewers);
+            Assert.InRange(SearchStatistics.MatchRate(viewers.Length, viewers.Intersect(matched).Count()), .1m, 100m);
+        }
+    }
+
+    [Fact]
     public void ActivityChargesFollowActorRolesAndBalancesEqualTheLedger()
     {
         Assert.Equal(268, Plan.Decisions.Length);

@@ -53,8 +53,8 @@ function requireCurrentAuthAttempt({storage,attempt,initialConfig}) {
     error.code='AUTH_ATTEMPT_SUPERSEDED';throw error;
   }
 }
-function errorMessage(payload, status) {
-  if (status === 401) return 'A munkameneted lejárt, vagy hibásak a bejelentkezési adatok. Jelentkezz be újra.';
+function errorMessage(payload, status, path) {
+  if (status === 401) return path === '/auth/login' ? 'Hibás e-mail-cím vagy jelszó.' : 'A munkameneted lejárt. Jelentkezz be újra.';
   if (status === 403) return 'Ehhez a művelethez nincs jogosultságod.';
   if (payload?.errors && typeof payload.errors === 'object') {
     const messages = Object.values(payload.errors).flat().filter(v => typeof v === 'string');
@@ -98,7 +98,7 @@ async function request(baseUrl, token, path, method = 'GET', body, {signal,cance
       requireCurrentRead(readSignal);
       let payload = null;
       if (raw) { try { payload = JSON.parse(raw); } catch { if (response.ok) throw new Error('Az API érvénytelen JSON-választ küldött.'); } }
-      if (!response.ok) { const error = new Error(errorMessage(payload, response.status)); error.status = response.status;const retryAfter=Number(response.headers?.get?.('Retry-After'));if(response.status===429&&Number.isFinite(retryAfter)&&retryAfter>0)error.retryAfterMs=Math.min(5000,retryAfter*1000); throw error; }
+      if (!response.ok) { const error = new Error(errorMessage(payload, response.status, path)); error.status = response.status;const retryAfter=Number(response.headers?.get?.('Retry-After'));if(response.status===429&&Number.isFinite(retryAfter)&&retryAfter>0)error.retryAfterMs=Math.min(5000,retryAfter*1000); throw error; }
       return payload;
     };
     return await Promise.race([transport(), aborted]);
@@ -449,6 +449,23 @@ export class ApiModel {
     return registerLocations(rows(result))
       .filter(street => streetBelongsToLocation(street,location)).slice(0,count);
   }
+  async validatePropertyAddress(input,{signal}={}) {
+    requireCurrentRead(signal);
+    const location=getLocation(input?.locationId);
+    if(!isPropertyLocation(location))throw new Error('Válassz érvényes települést vagy budapesti kerületet.');
+    const payload={locationId:location.id,city:location.city,district:location.district||'',
+      street:String(input.street||'').trim(),streetId:input.streetId||null,houseNumber:String(input.houseNumber||''),postalCode:String(input.postalCode||'').trim()};
+    const result=await this.call('/property-address/validate','POST',payload,{signal,cancelAcknowledgement:true});
+    requireCurrentRead(signal);
+    const resolved=getLocation(result?.locationId);
+    if(!isPropertyLocation(resolved)||resolved.city!==location.city||location.district&&resolved.district!==location.district
+      ||!isStreetId(result.streetId)||typeof result.street!=='string'||!result.street.trim()||result.street.length>180
+      ||typeof result.houseNumber!=='string'||!result.houseNumber.trim()||result.houseNumber.length>32
+      ||typeof result.postalCode!=='string'||result.postalCode!==''&&!/^[1-9][0-9]{3}$/.test(result.postalCode))
+      throw new Error('A címellenőrzés érvénytelen választ adott. Próbáld újra.');
+    return {locationId:resolved.id,city:resolved.city,district:resolved.district||'',street:result.street,
+      streetId:result.streetId,houseNumber:result.houseNumber,postalCode:result.postalCode};
+  }
   async getProfileSummary({signal}={}) {
     const profile=await this.call('/me','GET',undefined,{signal});requireCurrentRead(signal);
     // The calling view accepts this snapshot under its captured account and
@@ -762,6 +779,11 @@ export async function findPublicStreets(query,locationId,limit=12,{signal}={}) {
   if (!hostedMode()) return demoModel.findStreets(query,locationId,limit);
   return new ApiModel({baseUrl:hostedApiBase(),token:null}).findStreets(query,locationId,limit,{signal});
 }
+export async function validatePublicPropertyAddress(input,{signal}={}) {
+  requireCurrentRead(signal);
+  if(!hostedMode())return demoModel.validatePropertyAddress(input,{signal});
+  return new ApiModel({baseUrl:hostedApiBase(),token:null}).validatePropertyAddress(input,{signal});
+}
 
 const regionById = id => regions.find(region=>region.id===id)||null;
 const nullableNumber = value => value==null||value===''?null:(Number.isFinite(Number(value))?Number(value):null);
@@ -955,8 +977,10 @@ export async function connectApi(baseUrl, email, password, registerData) {
   try { result = await request(base, null, registerData ? '/auth/register' : '/auth/login', 'POST', { ...registration, email: String(email).trim(), password: String(password) }); }
   catch (error) {
     requireCurrentAuthAttempt(attempt);
-    // A known registration conflict cannot have created or authenticated this
-    // account. Never attach this proof to failures in the later account lookup.
+    // Only definitive rejection by the authentication endpoint proves that an
+    // unowned draft may release its tentative email. A later account lookup or
+    // an uncertain transport/server failure cannot provide that proof.
+    if (registerData ? [400,409].includes(error.status) : [400,401].includes(error.status)) error.authenticationRejected=true;
     if (registerData && error.status===409) error.registrationRejected=true;
     throw error;
   }

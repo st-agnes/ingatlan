@@ -66,3 +66,16 @@ DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
 THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Public TEST address examples
+----------------------------
+The bounded source book backend/Otthonra.Api/Data/test-property-addresses.json
+(and its generated browser-demo subset) derives public address tags and points
+from OpenStreetMap contributors via the archived Geofabrik Hungary extract.
+© OpenStreetMap contributors, ODbL 1.0:
+https://www.openstreetmap.org/copyright
+Each source object URL, version and timestamp, together with the extract SHA-256
+and source date, is retained in the source book. Test advertisements are fictional;
+no real property offer or affiliation with an address's occupants is implied.
+These points are not Google Geocoding results. Postal street identity uses the
+separately attributed Magyar Posta catalogue.

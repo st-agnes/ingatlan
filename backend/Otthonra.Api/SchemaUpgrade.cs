@@ -40,6 +40,7 @@ public static class SchemaUpgrade
     public const string ProfileActivityVersion = "20261212-profile-activity-and-match-views";
     public const string ActivityStatisticsVersion = "20261213-profile-activity-statistics";
     public const string PropertyImagesVersion = "20261214-r2-property-images";
+    public const string RequiredStreetVersion = "20261217-required-catalogue-street";
     public const string DisposableResetPendingVersion = "20261129-location-reseed-pending";
     private static readonly (string Table, string Column, string Definition)[] Additions =
     [
@@ -75,7 +76,6 @@ public static class SchemaUpgrade
         ("CreditEntries", "RefundedFeedbackPackageId", "char(36) COLLATE ascii_general_ci NULL"),
         ("Users", "FeedbackPassCounter", "int NOT NULL DEFAULT 0"),
         ("Users", "NotificationLastVisitAt", "datetime(6) NULL"),
-        ("Properties", "Street", "varchar(180) NOT NULL DEFAULT ''"),
         ("Properties", "HouseNumber", "varchar(32) NOT NULL DEFAULT ''"),
         ("Properties", "PostalCode", "varchar(4) NOT NULL DEFAULT ''"),
         ("Properties", "GeocodedAt", "datetime(6) NULL"),
@@ -406,6 +406,7 @@ public static class SchemaUpgrade
                 await Execute(connection, "ALTER TABLE `Properties` DROP COLUMN `Neighborhood`", cancellationToken);
             await Execute(connection, "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`, `AppliedAt`) VALUES (@version, UTC_TIMESTAMP(6))",
                 cancellationToken, ("version", DerivedNeighborhoodNamesVersion));
+            await StreetData.EnsureRequiredSchemaAsync(db, connection, discardUnlocatedProperties, cancellationToken);
         }
         finally
         {
@@ -578,6 +579,40 @@ public static class SchemaUpgrade
             "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=@table AND COLUMN_NAME=@column",
             cancellationToken, ("table", table), ("column", column))) != 0;
 
+    // Called only after an explicit TEST-only incompatibility decision. The
+    // marker and deletion commit together so a retry must recreate the fixtures.
+    internal static async Task DiscardDisposableApplicationDataAsync(AppDb db, DbConnection connection, CancellationToken cancellationToken)
+    {
+        db.ChangeTracker.Clear();
+        await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
+        // Remote objects outlive SQL rows; retain their opaque cleanup IDs.
+        await using (var garbage = connection.CreateCommand())
+        {
+            garbage.Transaction = transaction;
+            garbage.CommandText = "INSERT INTO `__PropertyPhotoGarbage` (`AssetId`,`CreatedAt`) SELECT `Id`,UTC_TIMESTAMP(6) FROM `PropertyPhotoAssets` ON DUPLICATE KEY UPDATE `Generation`=`Generation`+1,`CreatedAt`=VALUES(`CreatedAt`)";
+            await garbage.ExecuteNonQueryAsync(cancellationToken);
+        }
+        foreach (var table in TestDataSeed.DeletionOrder(db.Model))
+        {
+            await using var exists = connection.CreateCommand(); exists.Transaction = transaction;
+            exists.CommandText = "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=@table";
+            var parameter = exists.CreateParameter(); parameter.ParameterName = "@table"; parameter.Value = table; exists.Parameters.Add(parameter);
+            if (Convert.ToInt32(await exists.ExecuteScalarAsync(cancellationToken)) == 0) continue;
+            await using var deletion = connection.CreateCommand(); deletion.Transaction = transaction; deletion.CommandTimeout = 120;
+            deletion.CommandText = "DELETE FROM `" + table.Replace("`", "``") + "`";
+            await deletion.ExecuteNonQueryAsync(cancellationToken);
+        }
+        await using (var marker = connection.CreateCommand())
+        {
+            marker.Transaction = transaction;
+            marker.CommandText = "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`,`AppliedAt`) VALUES (@version,UTC_TIMESTAMP(6))";
+            var parameter = marker.CreateParameter(); parameter.ParameterName = "@version";
+            parameter.Value = DisposableResetPendingVersion; marker.Parameters.Add(parameter);
+            await marker.ExecuteNonQueryAsync(cancellationToken);
+        }
+        await transaction.CommitAsync(cancellationToken);
+    }
+
     private static async Task UpgradePropertyPositions(AppDb db, DbConnection connection, bool discardUnlocatedProperties, CancellationToken cancellationToken)
     {
         // Nullable only during conversion; the completed schema never keeps a
@@ -604,33 +639,7 @@ public static class SchemaUpgrade
         {
             if (!discardUnlocatedProperties)
                 throw new InvalidOperationException("Property position migration requires verified coordinates for every existing property. Repair the unlocated records before retrying; no application data was discarded.");
-            // Only the explicitly disposable TEST initializer can reach this
-            // branch. Foreign keys remain enabled, deletion follows the model's
-            // dependency order and native catalogues/seed history are retained.
-            db.ChangeTracker.Clear();
-            await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
-            foreach (var table in TestDataSeed.DeletionOrder(db.Model))
-            {
-                await using var exists = connection.CreateCommand(); exists.Transaction = transaction;
-                exists.CommandText = "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=@table";
-                var parameter = exists.CreateParameter(); parameter.ParameterName = "@table"; parameter.Value = table; exists.Parameters.Add(parameter);
-                if (Convert.ToInt32(await exists.ExecuteScalarAsync(cancellationToken)) == 0) continue;
-                await using var deletion = connection.CreateCommand(); deletion.Transaction = transaction; deletion.CommandTimeout = 120;
-                deletion.CommandText = "DELETE FROM `" + table.Replace("`", "``") + "`";
-                await deletion.ExecuteNonQueryAsync(cancellationToken);
-            }
-            // A durable handoff to the fixture initializer prevents an already
-            // recorded revision from leaving this intentionally emptied TEST
-            // database unseeded after a retry or interrupted migration.
-            await using (var marker = connection.CreateCommand())
-            {
-                marker.Transaction = transaction;
-                marker.CommandText = "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`,`AppliedAt`) VALUES (@version,UTC_TIMESTAMP(6))";
-                var parameter = marker.CreateParameter(); parameter.ParameterName = "@version";
-                parameter.Value = DisposableResetPendingVersion; marker.Parameters.Add(parameter);
-                await marker.ExecuteNonQueryAsync(cancellationToken);
-            }
-            await transaction.CommitAsync(cancellationToken);
+            await DiscardDisposableApplicationDataAsync(db, connection, cancellationToken);
         }
         var nullable = Convert.ToString(await Scalar(connection,
             "SELECT IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND COLUMN_NAME='Position'", cancellationToken));

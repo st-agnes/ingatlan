@@ -3,8 +3,9 @@ import {assertDescriptionContactFree} from './contact-policy.js';
 import {normalizeUserNames,userDisplayName,publicUserFirstName} from './user-names.js';
 import {normalizeHungarianPhone} from './phone-number.js';
 import { MAX_SEARCH_LOCATIONS, getLocation, resolveLegacyLocations, isPropertyLocation, registerLocations, searchLocations, searchStreets, resolveStreetLocation, isStreetId } from './locations.js';
-import {neighborhoodDemoPoints} from './neighborhood-demo-points.js';
+import {demoPropertyAddresses} from './demo-property-addresses.js';
 import {streetDemoData} from './street-demo-data.js';
+import {validateCataloguePropertyAddress} from './property-address.js';
 import {normalizePropertyAttributes, normalizeSearchAttributes} from './attributes.js';
 import {normalizeAccountType,likeCost,canInteract,normalizeReportReason,normalizeListingProfilePagination,normalizeIncomingPagination} from './accounts.js';
 import {prepareSearch,evaluateMatch,exactLocationMatch,valueForMoney,searchSpecificity,publicMaxPrice} from './matching.js';
@@ -36,7 +37,14 @@ const createdOrder=(a,b)=>String(a.createdAt)===String(b.createdAt)?(String(a.id
 const locationError = () => new Error('Válassz érvényes települést vagy budapesti kerületet a találati listából.');
 const stablePayload = value => JSON.stringify(value,(_,item)=>item && typeof item==='object' && !Array.isArray(item)?Object.fromEntries(Object.keys(item).sort().map(key=>[key,item[key]])):item);
 // This tiny source-backed subset makes the fictional seed usable without downloading the nationwide catalogue.
-const demoStreets=registerLocations(streetDemoData);
+const demoAddressStreets=new Map();
+for(const address of demoPropertyAddresses){
+ if(streetDemoData.some(street=>street.id===address.streetId))continue;
+ const street=demoAddressStreets.get(address.streetId)||{id:address.streetId,city:address.city,district:address.district,
+  streetName:address.streetName,label:`${address.city}${address.district?' '+address.district+' kerület':''}, ${address.streetName}`,kind:'street',postalCodes:[]};
+ if(!street.postalCodes.includes(address.postalCode))street.postalCodes.push(address.postalCode);demoAddressStreets.set(address.streetId,street);
+}
+const demoStreets=registerLocations([...streetDemoData,...demoAddressStreets.values()]);
 function withLocations(entity, kind, strict = false) {
   let locations,invalidPropertyId,invalidSearchIds;
   if (kind === 'property' && ((Object.hasOwn(entity, 'locationId') && (strict || entity.locationId != null)) || entity.location?.id)) {
@@ -146,16 +154,18 @@ function seed(now) {
   const pointName=value=>String(value).normalize('NFD').replace(/\p{M}/gu,'').toLocaleLowerCase('hu').replace(/[\s-]/g,'');
   let demoAddressNumber=0;
   const property = (id,ownerId,title,district,neighborhood,price,area,rooms,image,extras={}) => {
-    // These fictional seed identities explicitly use verified synthetic points; this is never an address lookup.
-    const point=neighborhoodDemoPoints.find(value=>value.synthetic&&value.city==='Budapest'&&pointName(value.name)===pointName(neighborhood));
-    if(!point)throw new Error('A fiktív demóingatlan városrészi tesztpontja hiányzik.');
-    const districtNumber=Number(resolveLegacyLocations({city:'Budapest',district})[0].id.split(':').at(-1));
-    const preferredStreet={'Szentimreváros':'Bartók Béla út','Lágymányos':'Karinthy Frigyes út','Albertfalva':'Budafoki út',
-      'Újlipótváros':'Pozsonyi út','Vizafogó':'Váci út','Marina-part':'Váci út','Országút':'Margit körút','Pasarét':'Pasaréti út','Rózsadomb':'Fény utca'}[neighborhood];
-    const street=demoStreets.find(value=>value.city==='Budapest'&&value.district===district&&value.streetName===preferredStreet);
-    const addressDetails={street:street?.streetName??'Fiktív demó utca',streetId:street?.id??null,houseNumber:`99999/${++demoAddressNumber}`,postalCode:street?.postalCodes[0]??String(1001+districtNumber*10),
-      latitude:point.latitude,longitude:point.longitude,geocodedAt:null,provider:'synthetic-demo',quality:'synthetic',geocodingStatus:'demo-synthetic'};
-    return {id,ownerId,title,city:'Budapest',district,neighborhood,type:'Lakás',price,area,rooms,floor:3,buildingFloors:5,condition:'Új/felújított',building:'Tégla',balcony:true,balconyArea:6,elevator:true,description:'Világos, átgondolt elrendezésű otthon, kellemes környezetben. A nappalit nagy ablakok teszik igazán napfényessé. Kiváló közlekedés, kedvenc kávézók és zöldterületek néhány perc sétára.',images:[photos[image],photos[(image+1)%photos.length],photos[(image+2)%photos.length]],archived:false,createdAt:time,...extras,addressDetails,neighborhoodIds:[...point.membershipIds]};
+    // Address and position come from the same public source record; only the advertisement is fictional.
+    const districtAddresses=demoPropertyAddresses.filter(address=>address.district===district);
+    const preferred=districtAddresses.filter(address=>address.neighborhoodNames.some(name=>pointName(name)===pointName(neighborhood)));
+    const available=preferred.length?preferred:districtAddresses;
+    const point=available[demoAddressNumber++%available.length];
+    if(!point)throw new Error('A demóingatlan nyilvános forrásból származó címe hiányzik.');
+    const street=demoStreets.find(value=>value.id===point.streetId);
+    if(!street)throw new Error('A demóingatlan katalógusbeli utcája hiányzik.');
+    const actualNeighborhood=preferred.length?neighborhood:point.neighborhoodNames[0]||'';
+    const addressDetails={street:street.streetName,streetId:street.id,houseNumber:point.houseNumber,postalCode:point.postalCode,
+      latitude:point.latitude,longitude:point.longitude,geocodedAt:null,provider:'public-osm-demo-address',quality:'source-address-point',geocodingStatus:'demo-source-address',sourceUrl:point.sourceUrl};
+    return {id,ownerId,title,city:'Budapest',district,neighborhood,type:'Lakás',price,area,rooms,floor:3,buildingFloors:5,condition:'Új/felújított',building:'Tégla',balcony:true,balconyArea:6,elevator:true,description:'Világos, átgondolt elrendezésű otthon, kellemes környezetben. A nappalit nagy ablakok teszik igazán napfényessé. Kiváló közlekedés, kedvenc kávézók és zöldterületek néhány perc sétára.',images:[photos[image],photos[(image+1)%photos.length],photos[(image+2)%photos.length]],archived:false,createdAt:time,...extras,neighborhood:actualNeighborhood,addressDetails,neighborhoodIds:[...point.neighborhoodIds]};
   };
   const properties = [
     property('own-p1','me','Napfényes lakás a Bartók-negyedben','XI.','Szentimreváros',67.9,58,2,3),
@@ -719,6 +729,14 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
       if(!isPropertyLocation(getLocation(locationId))||!String(query??'').trim())return [];
       const selected=searchStreets(query,locationId,limit,await findStreetCatalog());
       return registerLocations(selected);
+    },
+    async validatePropertyAddress(input,{signal}={}) {
+      if(signal?.aborted)throw Object.assign(new Error('Az elavult címellenőrzést megszakítottuk.'),{code:'API_READ_CANCELLED'});
+      const streets=await findStreetCatalog();
+      if(signal?.aborted)throw Object.assign(new Error('Az elavult címellenőrzést megszakítottuk.'),{code:'API_READ_CANCELLED'});
+      const address=validateCataloguePropertyAddress(input,streets);
+      registerLocations(streets.filter(street=>street.id===address.streetId));
+      return address;
     },
     getState() {
       processRefunds();

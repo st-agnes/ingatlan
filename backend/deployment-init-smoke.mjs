@@ -1,3 +1,4 @@
+import {testStreetAddress} from './smoke-address.mjs';
 /** Actual process/MySQL checks for deploy-once initialization; disposable GitHub CI only. */
 import assert from 'node:assert/strict';
 import {spawn, execFileSync} from 'node:child_process';
@@ -286,7 +287,7 @@ try{
   assert.equal(query('SELECT DatasetVersion FROM __OtthonraStreetAssociation WHERE Id=1'),'d'.repeat(64),'Serving must not repair stale import metadata.');
  }finally{query(`UPDATE __OtthonraStreetAssociation SET DatasetVersion='${associationVersion}' WHERE Id=1`);}
  const associationPolicy=query('SELECT PolicyVersion FROM __OtthonraStreetAssociation WHERE Id=1');
- assert.equal(associationPolicy,'20261129-validated-street-associations-v1');
+ assert.equal(associationPolicy,'20261217-required-catalogue-streets-v2');
  try{
   query("UPDATE __OtthonraStreetAssociation SET PolicyVersion='' WHERE Id=1");
   await rejectsServing(readOnly);
@@ -327,7 +328,7 @@ try{
  // scalar-label schema. The subsequent Production upgrade must retain it and
  // every existing point/relationship, without a TEST fixture reset hiding loss.
  const receiptInput={condition:'Jó',floor:1,buildingFloors:3,hideStreet:true,hideHouseNumber:true,title:'Városrész séma teszt · kitalált cím',city:'Debrecen',district:'',locationId:'city:Debrecen',
-  type:'Lakás',price:50000000,area:65,rooms:3,street:'OTTHONRA TEST',houseNumber:'1',postalCode:null,
+  type:'Lakás',price:50000000,area:65,rooms:3,...testStreetAddress({city:'Debrecen'}),
   balcony:false,elevator:false,images:[],creationRequestId:randomUUID()};
  let receiptProperty,receiptToken;
  await serve(c,async({origin})=>{
@@ -462,6 +463,11 @@ DELIMITER ;
  const originalMatches=query('SELECT Id,PropertyId,SearchRequestId,CreatedAt FROM Matches ORDER BY Id');assert.ok(originalMatches);
  const originalDecisions=query('SELECT Id,PropertyId,SearchRequestId,ActorKind,ActorUserId,Liked,Charged,CreatedAt,RefundedAt FROM Decisions ORDER BY Id');assert.ok(originalDecisions);
  activityStatisticsStorage();
+ // This disposable scenario deliberately reconstructs the pre-impressions
+ // schema. Modern fixtures now have real, coherent view history (verified by
+ // the fresh fixture/API checks); remove only those rows before dropping their
+ // table here. Ordinary initialization must never erase or invent view history.
+ query('DELETE FROM SearchImpressions');
  assert.equal(query('SELECT COUNT(*) FROM SearchImpressions'),'0','The legacy reconstruction starts before any search impression was recorded.');
  // A fresh EF schema may use the new BuyerSeenAt composite index for
  // the SearchRequest foreign key. Retain the older supporting index while

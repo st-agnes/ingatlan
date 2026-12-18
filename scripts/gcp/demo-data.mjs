@@ -1,5 +1,18 @@
 /** Public, fictional fixtures for the explicitly identified Google Cloud test site. */
 import {normalizeCondition} from '../../dist/attributes.js';
+import {readFileSync} from 'node:fs';
+
+// Publicly mapped addresses supply real text and independently mapped source
+// points. The listings remain explicitly fictional, not homes offered for sale.
+export const DEMO_PUBLIC_ADDRESSES=Object.freeze(JSON.parse(readFileSync(new URL('../../backend/Otthonra.Api/Data/test-property-addresses.json',import.meta.url),'utf8')).addresses);
+const fixtureAddress=(input,scenario,index=0)=>{
+ const candidates=DEMO_PUBLIC_ADDRESSES.filter(address=>address.locationId===input.locationId&&(scenario?address.scenario===scenario:!address.scenario));
+ const preferred=candidates.filter(address=>address.neighborhoodNames?.includes(input.neighborhood));
+ const choices=preferred.length?preferred:candidates;
+ const address=choices[index%choices.length];
+ if(!address)throw new Error(`Missing public fixture address for ${input.locationId}.`);
+ return {street:address.street,streetId:address.streetId,houseNumber:address.houseNumber,postalCode:address.postalCode};
+};
 export const DEMO_PASSWORD = 'OtthonraDemo2026!';
 
 const LEGACY_USERS = [
@@ -515,13 +528,14 @@ export function createDemoCatalog(batch = DEFAULT_BATCH) {
     }
     if(pending()!==target)throw new Error('Insufficient independent pending activity profiles.');
   }
-  // These fictional street/house identifiers never represent a real address.
-  // Startup assigns explicitly synthetic catalogue points, then asks MySQL for
-  // polygon membership; it never invokes Google to manufacture fixture data.
+  // Every listing uses a sourced real publicly mapped address, never a fake
+  // street or invented house number. The seed retains explicit SYNTHETIC
+  // provenance because the listing itself is fictional; no Google calls occur.
   let houseNumber = 0;
   for (const fixture of fixtures.filter(item => item.kind === 'property')) {
     const input=fixture.input;
-    Object.assign(input, {street:'OTTHONRA TEST', houseNumber:String(++houseNumber), postalCode:null});
+    houseNumber++;
+    Object.assign(input, fixtureAddress(input,undefined,houseNumber));
     input.condition=normalizeCondition(input.condition,{strict:true});
     if(!input.condition)throw new Error(`Missing condition in fictional property ${fixture.key}.`);
     if(['Lakás','Üzlethelyiség'].includes(input.type)){
@@ -548,14 +562,12 @@ export function createDemoCatalog(batch = DEFAULT_BATCH) {
   });
   const venkert = fixture(`reka${keySuffix}-debrecen-1`);
   const sestakert = fixture(`bence${keySuffix}-debrecen-1`);
-  Object.assign(venkert.input, {neighborhood:'Vénkert', hideStreet:false, hideHouseNumber:true, street:DEMO_STREET_SCENARIO.firstName,
-    streetId:DEMO_STREET_SCENARIO.firstId, houseNumber:'99999', postalCode:'4027',
+  Object.assign(venkert.input, {neighborhood:'Vénkert', hideStreet:false, hideHouseNumber:true, ...fixtureAddress(venkert.input,'Vénkert'),
     title:'Teszt · Vénkerti lakás · szintetikus címpont' + titleSuffix,
-    description:fictional + 'Szintetikus tesztkoordináta a Vénkert keresési területén; nem Google által ellenőrzött valódi cím. A postai közterület valódi, a 99999 házszám kitalált.'});
-  Object.assign(sestakert.input, {neighborhood:'Sestakert', hideStreet:false, hideHouseNumber:true, street:DEMO_STREET_SCENARIO.secondName,
-    streetId:DEMO_STREET_SCENARIO.secondId, houseNumber:'99999', postalCode:'4032',
+    description:fictional + 'Szintetikus teszthirdetés valós, nyilvános épületcím és térképi forráspont alapján Vénkertben; nem Google által ellenőrzött valódi ingatlanhirdetés.'});
+  Object.assign(sestakert.input, {neighborhood:'Sestakert', hideStreet:false, hideHouseNumber:true, ...fixtureAddress(sestakert.input,'Sestakert'),
     title:'Teszt · Sestakerti lakás · szintetikus címpont' + titleSuffix,
-    description:fictional + 'Szintetikus tesztkoordináta a Sestakert keresési területén; nem Google által ellenőrzött valódi cím. A postai közterület valódi, a 99999 házszám kitalált.'});
+    description:fictional + 'Szintetikus teszthirdetés valós, nyilvános épületcím és térképi forráspont alapján Sestakertben; nem Google által ellenőrzött valódi ingatlanhirdetés.'});
   Object.assign(fixture(`julia${keySuffix}-debrecen-search-1`).input, {
     title:'Teszt · Vénkert vagy Sestakert' + titleSuffix,
     locationIds:[DEMO_NEIGHBORHOOD_SCENARIO.venkertId, DEMO_NEIGHBORHOOD_SCENARIO.sestakertId],

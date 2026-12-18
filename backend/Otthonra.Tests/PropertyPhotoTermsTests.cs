@@ -14,7 +14,7 @@ public sealed class PropertyPhotoTermsTests
         new(new DbContextOptionsBuilder<AppDb>().UseMySql(connection, new MySqlServerVersion(new Version(8, 4, 0))).Options);
     private static string[] Images(int count) => Enumerable.Range(0, count).Select(i => $"https://photos.example.test/{i}.webp").ToArray();
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-    private static Property Property(User owner, string[]? images = null) => new() { OwnerId = owner.Id, Title = "Világos otthonom", City = "Debrecen", LocationId = "city:Debrecen",
+    private static Property Property(User owner, string[]? images = null) => new() { OwnerId = owner.Id, Title = "Világos otthonom", City = "Debrecen", LocationId = "city:Debrecen", StreetId = "street:aae22ff8e2d0fa698c0291dc", HouseNumber = "1",
         Latitude = 47.53, Longitude = 21.62, Price = 60_000_000, Area = 60, Rooms = 3, Floor = 2, BuildingFloors = 5, Condition = "Jó", Building = "Tégla", HeatingType = "Gázkazán",
         ImagesJson = JsonSerializer.Serialize(images ?? []) };
 

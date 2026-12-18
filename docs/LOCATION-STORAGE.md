@@ -17,7 +17,7 @@ A címhez szükséges település-/kerületnevek és a meglévő indexelt megjel
 
 A postai XML feldolgozása külön offline adat-előkészítés. A településnevek feloldása a saját 3155 településes katalógusra már itt megtörténik; feloldatlan névnél az előállítás megáll. A build a rögzített katalógusból kész keresőindexet ágyaz az API-ba. A deploy nem tölti le és nem másolja MySQL-be az utcákat.
 
-Mentéskor az API ellenőrzi a település, kerület, utcanév és kiválasztott utcaazonosító összhangját. Telepítéskor az előző adatokon egyszer, verziózottan ugyanez az ellenőrzés fut. Ezután az ajánló SQL közvetlenül a `Properties.StreetId` értékével szűr, a `Properties.HideStreet` figyelembevételével. A feliratok a memóriabeli katalógusból származnak.
+Mentéskor az API ellenőrzi a település, kerület, utcanév és kiválasztott utcaazonosító összhangját. A `Properties.StreetId` kötelező `NOT NULL` mező; a közterület nevét külön `Properties.Street` oszlop már nem tárolja. Az API a nevet az azonosítóhoz tartozó memóriabeli katalógusbejegyzésből olvassa. Telepítéskor a korábbi adatokon egyszer, verziózottan ugyanez az ellenőrzés fut, és az egyértelműen feloldható régi utcanevek helyére katalógusazonosító kerül. Ezután az ajánló SQL közvetlenül a `Properties.StreetId` értékével szűr, a `Properties.HideStreet` figyelembevételével. Nincs új SQL-join vagy keresésenkénti konzisztencia-ellenőrzés.
 
 ## Térbeli keresés
 

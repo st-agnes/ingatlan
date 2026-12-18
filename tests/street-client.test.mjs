@@ -5,6 +5,7 @@ import {createModel,STORAGE_KEY} from '../dist/model.js';
 import {locations,getLocation,registerLocations,searchLocations,searchStreets,resolveStreetLocation,matchesLocations,isPropertyLocation,MAX_SEARCH_LOCATIONS} from '../dist/locations.js';
 import {evaluateMatch,prepareSearch,searchSpecificity} from '../dist/matching.js';
 import {streetDemoData} from '../dist/street-demo-data.js';
+import {demoPropertyAddresses} from '../dist/demo-property-addresses.js';
 
 const street=(digit,extras={})=>({id:'street:'+digit.repeat(24),label:'Budapest XI. kerület, Tesztelő utca',city:'Budapest',district:'XI.',kind:'street',streetName:'Tesztelő utca',postalCodes:['1111'],...extras});
 const originalFetch=globalThis.fetch;
@@ -221,18 +222,19 @@ test('unchanged owned demo associations survive a reload before the public catal
   assert.equal(evaluateMatch({...property,price:60,streetId:id},{ownerId:'buyer',locationIds:[id],city:'Budapest'}).eligible,false);
 });
 
-test('fictional demo seeds bind real catalogue streets while retaining synthetic addresses and stable IDs',()=>{
+test('fictional demo seeds bind source-backed complete postal addresses and stable IDs',()=>{
   const values=storage(),model=createModel(values);model.buyDemoCredits(1);
   const raw=JSON.parse(values.getItem(STORAGE_KEY));
   const supported=raw.properties.filter(home=>['II.','XI.','XIII.'].includes(home.district));
   assert.ok(supported.length>=10);assert.ok(raw.properties.some(home=>home.id==='own-p1'));
   for(const home of supported){
-    const source=streetDemoData.find(street=>street.id===home.addressDetails.streetId);
+    const source=getLocation(home.addressDetails.streetId);
     assert.ok(source);assert.equal(source.district,home.district);assert.equal(source.streetName,home.addressDetails.street);
     assert.equal(home.streetId,source.id);assert.ok(source.postalCodes.includes(home.addressDetails.postalCode));
-    assert.match(home.addressDetails.houseNumber,/^99999\//);assert.equal(home.addressDetails.provider,'synthetic-demo');
+    const address=demoPropertyAddresses.find(row=>row.streetId===source.id&&row.houseNumber===home.addressDetails.houseNumber);
+    assert.ok(address);assert.equal(home.addressDetails.latitude,address.latitude);assert.equal(home.addressDetails.longitude,address.longitude);assert.equal(home.addressDetails.provider,'public-osm-demo-address');
   }
-  const choice=streetDemoData.find(street=>street.streetName==='Pozsonyi út');
+  const choice=getLocation(raw.properties.find(home=>home.id==='p1').addressDetails.streetId);
   for(const home of supported)home.hideStreet=false;values.setItem(STORAGE_KEY,JSON.stringify(raw));
   const visibleModel=createModel(values);
   const search=visibleModel.saveEntity('search',{title:'Pozsonyi úton keresünk',locationIds:[choice.id],type:'Lakás'});

@@ -1,3 +1,4 @@
+import {propertyAddressResponse} from './postal-address-browser-fixtures.mjs';
 /** Foreground responsiveness under suspended/slow HTTP, using Chromium's real freeze/active lifecycle.
  * HTTP gates avoid twenty-second sleeps and isolate UI responsiveness from external services.
  */
@@ -45,6 +46,7 @@ async function fixture(browser,viewport,{guest=false}={}){
   let response;
   if(path==='/public/landing')return json({regions:[],region:null,scope:'national',searches:[],properties:[]});
   if(path==='/locations')return json({items:/Debrecen/i.test(url.searchParams.get('q')||'')?[city]:[]});
+  if(path==='/property-address/validate'&&method==='POST'){const value=propertyAddressResponse(request.postDataJSON());return json(value.body,value.status);}
   if(path==='/streets')return json({items:[]});
   if(path==='/me'&&method==='PUT'){const body=request.postDataJSON(),{firstName,lastName,email,phone}=body;server.profiles[b?'b':'a']={firstName,lastName,name:[lastName,firstName].filter(Boolean).join(' '),email,phone};return json({id:userId,...server.profiles[b?'b':'a'],accountType:'private'});}
   if(path==='/me'&&method==='GET')response={id:userId,...profile,accountType:'private',credits:100,unreadNotificationCount:0};
@@ -114,13 +116,13 @@ async function readResponsiveness(browser,viewport){
   await navigate(page,viewport,'properties');await page.locator('.page-heading [data-action="new"]').waitFor({timeout:1500});
   await interact(viewport,page.locator('.page-heading [data-action="new"]'));await page.locator('#entity-form').waitFor({timeout:1500});
   await page.locator('#location-input').fill('Debrecen');await interact(viewport,page.locator('[data-location-id="city:Debrecen"]'));
-  await page.locator('#f-street').fill('Megőrzendő utca');await page.locator('#f-houseNumber').fill('12/A');
+  await page.locator('#f-street').fill('Böszörményi út');await page.locator('#f-houseNumber').fill('12/A');
   await page.evaluate(()=>{globalThis.editorNode=document.getElementById('entity-form');});
   await freezeResume(page);server.readGate.release();server.readGate=null;
   await page.locator('#workspace-refresh-status').waitFor({state:'hidden',timeout:5000});
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   assert.equal(await page.evaluate(()=>globalThis.editorNode===document.getElementById('entity-form')),true);
-  assert.equal(await page.locator('#f-street').inputValue(),'Megőrzendő utca');assert.equal(await page.locator('#f-houseNumber').inputValue(),'12/A');
+  assert.equal(await page.locator('#f-street').inputValue(),'Böszörményi út');assert.equal(await page.locator('#f-houseNumber').inputValue(),'12/A');
   await choosePropertyType(page,'Lakás',locator=>interact(viewport,locator));await page.waitForFunction(()=>document.getElementById('entity-form')?.getAttribute('data-editor-current-step')==='2',null,{timeout:1500});
   assert.equal(server.posts.filter(item=>['/properties','/searches'].includes(item.path)).length,0,'Readonly resume cannot submit an unfinished wizard');assert.equal(server.posts.filter(item=>item.path==='/me').length,1,'Foregrounding cannot resubmit the explicitly saved profile');
   await interact(viewport,page.locator('#onboarding-page [data-action="editor-cancel"]').first());await page.locator('#entity-form').waitFor({state:'detached'});await page.locator('#sidebar').waitFor();
@@ -143,13 +145,13 @@ async function mutationOwnership(browser,viewport){
   assert.equal(server.posts.filter(item=>item.path==='/decisions').length,1,'A suspended write keeps its duplicate guard after foregrounding');
   server.readGate=gate();
   await navigate(page,viewport,'properties');await page.locator('.page-heading [data-action="new"]').waitFor({timeout:1500});await interact(viewport,page.locator('.page-heading [data-action="new"]'));await page.locator('#entity-form').waitFor({timeout:1500});
-  await page.locator('#location-input').fill('Debrecen');await interact(viewport,page.locator('[data-location-id="city:Debrecen"]'));await page.locator('#f-street').fill('Teszt utca');await page.locator('#f-houseNumber').fill('9');
+  await page.locator('#location-input').fill('Debrecen');await interact(viewport,page.locator('[data-location-id="city:Debrecen"]'));await page.locator('#f-street').fill('Böszörményi út');await page.locator('#f-houseNumber').fill('9');
   await choosePropertyType(page,'Lakás',locator=>interact(viewport,locator));await page.waitForFunction(()=>document.getElementById('entity-form')?.getAttribute('data-editor-current-step')==='2',null,{timeout:1500});
   await interact(viewport,page.locator('#editor-step-button-0'));await page.waitForFunction(()=>document.getElementById('entity-form')?.getAttribute('data-editor-current-step')==='0',null,{timeout:1500});
   await page.evaluate(()=>{globalThis.pendingWriteEditor=document.getElementById('entity-form');});
   const acknowledged=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/decisions');server.decisionGate.release();server.decisionGate=null;await acknowledged;
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
-  assert.equal(await page.evaluate(()=>globalThis.pendingWriteEditor===document.getElementById('entity-form')),true,'A late decision acknowledgement must not close a newer local editor');assert.equal(await page.locator('#f-street').inputValue(),'Teszt utca');assert.equal(await page.locator('#f-houseNumber').inputValue(),'9');
+  assert.equal(await page.evaluate(()=>globalThis.pendingWriteEditor===document.getElementById('entity-form')),true,'A late decision acknowledgement must not close a newer local editor');assert.equal(await page.locator('#f-street').inputValue(),'Böszörményi út');assert.equal(await page.locator('#f-houseNumber').inputValue(),'9');
   await choosePropertyType(page,'Lakás',locator=>interact(viewport,locator));await page.waitForFunction(()=>document.getElementById('entity-form')?.getAttribute('data-editor-current-step')==='2',null,{timeout:1500});
   assert.equal(server.posts.filter(item=>item.path==='/decisions').length,1,'Neither return events nor post-ack readonly refresh may replay the decision');
   console.log(`Tab resume writes ${viewport.name}: pending write stays single, local Next/Back stay usable before acknowledgement, a newer editor survives its response, and no automatic replay passed.`);

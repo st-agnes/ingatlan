@@ -30,6 +30,9 @@ async function fresh(page,kind='search',long=false){
 }
 
 async function verifyProgress(page,kind,index){
+ // Address validation may still be pending after the pointer action returns.
+ // Observe the completed topic transition rather than assuming it is synchronous.
+ await page.locator(`#editor-step-${index}`).waitFor({state:'visible'});
  const buttons=page.locator('.editor-progress [data-action="editor-step"]');assert.equal(await buttons.count(),6);
  for(let step=0;step<6;step++)assert.equal(await buttons.nth(step).getAttribute('aria-label'),labels[kind][step],`Step ${step+1} must retain its complete accessible topic name`);
  assert.equal(await page.locator(`#editor-step-button-${index}`).getAttribute('aria-current'),'step');
@@ -93,7 +96,7 @@ async function createWizard(page,interact,kind,viewport){
  assert.equal(await page.locator('#f-title').isVisible(),false);assert.equal(await page.locator('#f-type').inputValue(),'');assert.equal(await page.locator('#f-type').getAttribute('type'),'hidden');assert.equal(await page.locator('select#f-type').count(),0);
  await page.locator('#location-input').fill('Debrecen');await interact(page.locator('[data-location-id="city:Debrecen"]'));
  if(kind==='search'){await page.locator('#location-input').fill('Hajdúszoboszló');await interact(page.locator('[data-location-id="city:Hajdúszoboszló"]'));}
- if(kind==='property'){await page.locator('#f-street').fill('Teszt utca');await page.locator('#f-houseNumber').fill('12/A');}
+ if(kind==='property'){await page.locator('#f-street').fill('Böszörményi út');await page.locator('#f-houseNumber').fill('12/A');}
  await page.evaluate(()=>{globalThis.wizardOriginalTitle=document.getElementById('f-title');});
  await interact(page.locator('#editor-next'));await verifyProgress(page,kind,1);
  await verifyTypeSelection(page,interact,kind,viewport);await verifyProgress(page,kind,2);
@@ -222,7 +225,7 @@ async function verifyCriteriaSummary(page,interact,kind,viewport){
  await page.evaluate(async kind=>{
   const {STORAGE_KEY}=await import('/model.js'),raw=JSON.parse(localStorage.getItem(STORAGE_KEY));
   if(kind==='property')Object.assign(raw.properties.find(item=>item.id==='own-p1'),{
-   type:'Lakás',title:'Összesített tesztotthon',locationId:'district:Budapest:5',city:'Budapest',district:'V.',neighborhood:'Belváros',address:'Teszt utca 12.',addressDetails:{street:'Teszt utca',houseNumber:'12.',postalCode:''},hideStreet:true,hideHouseNumber:true,
+   type:'Lakás',title:'Összesített tesztotthon',locationId:'district:Budapest:5',city:'Budapest',district:'V.',neighborhood:'Belváros',address:'Nádor utca 12',addressDetails:{street:'Nádor utca',streetId:'street:355740bed13e780fde94a78c',houseNumber:'12',postalCode:'1051'},hideStreet:true,hideHouseNumber:true,
    price:95.5,area:72.5,lotArea:null,rooms:3.5,wholeRooms:3,halfRooms:1,floor:0,condition:'Jó',building:'Tégla',constructionAge:'10–30 év közötti',view:'Panorámás',ceilingHeight:'3 m feletti',
    heatingType:'Hőszivattyú',secondaryHeatingType:'Klíma',insulated:false,energyRating:'BB',airConditioning:true,solarPanels:false,parkingTypes:['Udvari beálló','Garázs'],parkingType:'Udvari beálló, Garázs',balcony:false,elevator:true,
    description:'Eladói összesítő <b>szöveg</b>',images:['https://images.unsplash.com/photo-1600585154340-be6161a56a0c','https://images.unsplash.com/photo-1600585154340-be6161a56a0c?view=2']
@@ -237,7 +240,7 @@ async function verifyCriteriaSummary(page,interact,kind,viewport){
  const before=await state(page),id=kind==='property'?'own-p1':'own-s1',edit=await openSummary(page,interact,kind,id);
  await summaryIncludes(page,'type','Lakás');
  if(kind==='property'){
-  await summaryIncludes(page,'locationId','Budapest','V.');await summaryIncludes(page,'neighborhood','Belváros');await summaryIncludes(page,'address','Teszt utca 12.','(elrejtve)');assert.equal(await page.locator('[data-summary-field=addressVisibility]').count(),0,'Visibility is annotated inline with the exact address');
+  await summaryIncludes(page,'locationId','Budapest','V.');await summaryIncludes(page,'neighborhood','Belváros');await summaryIncludes(page,'address','Nádor utca 12','(elrejtve)');assert.equal(await page.locator('[data-summary-field=addressVisibility]').count(),0,'Visibility is annotated inline with the exact address');
   await summaryIncludes(page,'price',/95[,.]5/,'M Ft');await summaryIncludes(page,'area',/72[,.]5/,'m²');await summaryIncludes(page,'rooms','3','1','fél');await summaryIncludes(page,'floor','Földszint');
   for(const [key,value]of Object.entries({condition:'Jó',building:'Tégla',constructionAge:'10–30 év közötti',view:'Panorámás',ceilingHeight:'3 m feletti',heatingType:'Hőszivattyú',insulated:'Nincs',energyRating:'BB',airConditioning:'Van',solarPanels:'Nincs',balcony:'Nincs',elevator:'Van'}))await summaryIncludes(page,key,value);
   assert.equal(await page.locator('[data-summary-field=secondaryHeatingType]').count(),0,'Retired supplementary heating is not displayed as an active criterion');await summaryIncludes(page,'parkingTypes','Udvari beálló','Garázs');assert.equal(await page.locator('.criteria-summary-row[data-summary-field="images"] a').count(),2);
@@ -256,7 +259,7 @@ async function verifyCriteriaSummary(page,interact,kind,viewport){
  await editorStep(page,5,interact);await page.locator('#f-description').fill(`Összesítőből szerkesztve ${kind} ${viewport.name}`);await editorSave(page,interact);await page.locator('#entity-form').waitFor({state:'detached'});
  const after=await state(page),saved=after[kind==='property'?'properties':'searches'].find(item=>item.id===id);assert.equal(saved.description,`Összesítőből szerkesztve ${kind} ${viewport.name}`);assert.deepEqual(after.active,before.active);assert.equal(after.credits,before.credits);
  if(kind==='property')assert.equal(Object.hasOwn(saved,'secondaryHeatingType'),false,'Retired supplementary heating is absent from saved profiles');
- assert.equal(kind==='property'?saved.address:saved.financing,kind==='property'?'Teszt utca 12.':'Teszt saját forrás és hitel','Uneditable legacy values shown in the overview must survive unrelated edits');
+ assert.equal(kind==='property'?saved.address:saved.financing,kind==='property'?'Nádor utca 12':'Teszt saját forrás és hitel','Uneditable legacy values shown in the overview must survive unrelated edits');
  if(kind==='search'){
   const staleEdit=await openSummary(page,interact,kind,id);
   await page.evaluate(async()=>{(await import('/model.js')).model.activate('search','own-s2');});

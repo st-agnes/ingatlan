@@ -3,7 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {DEFAULT_BATCH, createDemoCatalog, DEMO_USERS, DEMO_FIXTURES, DEMO_PASSWORD, FEEDBACK_TEST_SCENARIO, DEMO_NEIGHBORHOOD_SCENARIO, DEMO_STREET_SCENARIO, DEMO_PUBLIC_BUDGET_SCENARIO, DEMO_ACTIVITY_SCENARIOS} from '../scripts/gcp/demo-data.mjs';
+import {gunzipSync} from 'node:zlib';
+import {DEFAULT_BATCH, createDemoCatalog, DEMO_USERS, DEMO_FIXTURES, DEMO_PASSWORD, FEEDBACK_TEST_SCENARIO, DEMO_NEIGHBORHOOD_SCENARIO, DEMO_STREET_SCENARIO, DEMO_PUBLIC_BUDGET_SCENARIO, DEMO_ACTIVITY_SCENARIOS, DEMO_PUBLIC_ADDRESSES} from '../scripts/gcp/demo-data.mjs';
 import {getLocation, isPropertyLocation, locations} from '../dist/locations.js';
 import {CONDITION_OPTIONS, normalizePropertyAttributes, normalizeSearchAttributes} from '../dist/attributes.js';
 import {isCompatible} from '../dist/model.js';
@@ -14,6 +15,7 @@ import {evaluateMatch} from '../dist/matching.js';
 const isActivityUser=user=>user.key.startsWith('activity');
 const isScenarioUser=user=>user.key.startsWith('feedbackseller')||user.key.startsWith('feedbackbuyer');
 const oldUsers = ['anna','peter','eszter'];
+const postalStreets=new Map(JSON.parse(gunzipSync(readFileSync(new URL('../dist/data/streets.json.gz',import.meta.url)))).slice(1).map(street=>[street.id,street]));
 const oldFixtures = [
   'peter-pozsonyi','peter-rozsadomb','peter-debrecen','anna-solymar-house',
   'eszter-pilisvorosvar-house','eszter-ujlipotvaros','anna-budapest','anna-debrecen','peter-house','eszter-buda'
@@ -91,7 +93,7 @@ test('original accounts, active selections and original criteria survive explici
  const legacyUsers=catalog.users.filter(user=>oldUsers.includes(user.key)).map(user=>{assert.equal(user.accountType,'private');return {key:user.key,name:[user.lastName,user.firstName].filter(Boolean).join(' '),email:user.email,phone:user.phone,active:user.active};});
  assert.equal(hash(legacyUsers),'6e6e71428372a5f3fca6303b5ad32e6b1308e79b4e439b73c917e12190cf52a8');
  const legacyFixtures=catalog.fixtures.filter(fixture=>oldFixtures.includes(fixture.key)).map(fixture=>{
-  const {street,houseNumber,postalCode,hideStreet,hideHouseNumber,buildingFloors,isAttic,...input}=fixture.input;
+  const {street,streetId,houseNumber,postalCode,hideStreet,hideHouseNumber,buildingFloors,isAttic,...input}=fixture.input;
   if(fixture.kind==='property'){
    assert.ok(CONDITION_OPTIONS.includes(input.condition));
    input.condition=fixture.key==='peter-pozsonyi'?'Felújított':'Jó állapotú'; // Only the canonical condition spelling intentionally changed.
@@ -171,8 +173,17 @@ test('all fixture locations, categories, room compositions and house requirement
     const first=fixture.key===DEMO_STREET_SCENARIO.firstProperty;
     assert.equal(input.streetId,first?DEMO_STREET_SCENARIO.firstId:DEMO_STREET_SCENARIO.secondId);
     assert.equal(input.street,first?DEMO_STREET_SCENARIO.firstName:DEMO_STREET_SCENARIO.secondName);
-    assert.equal(input.houseNumber,'99999');assert.equal(input.postalCode,first?'4027':'4032');
-   }else{assert.equal(input.street,'OTTHONRA TEST');assert.match(input.houseNumber,/^[1-9][0-9]*$/);assert.equal(input.postalCode,null);assert.equal(input.streetId??null,null);}
+   }
+   const street=postalStreets.get(input.streetId);
+   assert.ok(street,fixture.key+' requires a real catalogue street');
+   assert.equal(input.street,street.streetName);assert.equal(input.city,street.city);
+   assert.ok(street.postalCodes.includes(input.postalCode));
+   assert.match(input.houseNumber,/^[1-9][0-9]*(?:[/-][0-9A-Z]+)?$/);assert.notEqual(input.houseNumber,'99999');
+   const source=DEMO_PUBLIC_ADDRESSES.find(address=>address.locationId===input.locationId&&address.streetId===input.streetId&&address.houseNumber===input.houseNumber&&address.postalCode===input.postalCode);
+   assert.ok(source,fixture.key+' requires an actual archived address, not just an invented house number on a valid street');
+   assert.match(source.sourceUrl,/^https:\/\/www\.openstreetmap\.org\/(?:node|way)\/[1-9][0-9]*$/);
+   assert.ok(source.latitude>=45.7&&source.latitude<=48.6&&source.longitude>=16&&source.longitude<=23);
+   assert.doesNotMatch(input.street,/OTTHONRA TEST|Fiktív/i);
    assert.equal(Object.hasOwn(input,'latitude'),false);assert.equal(Object.hasOwn(input,'longitude'),false);
    assert.equal(Object.hasOwn(input,'neighborhoodIds'),false,'Fixture membership must come from MySQL polygon checks');
    assert.ok(isPropertyLocation(getLocation(input.locationId)),fixture.key);
@@ -203,7 +214,7 @@ test('the same deployed catalog exposes two quarters and a mixed town search wit
  const venkert=find(scenario.venkertProperty),sestakert=find(scenario.sestakertProperty);
  assert.equal(venkert.input.city,'Debrecen');assert.equal(sestakert.input.city,'Debrecen');
  assert.equal(venkert.input.neighborhood,'Vénkert');assert.equal(sestakert.input.neighborhood,'Sestakert');
- assert.equal(venkert.input.houseNumber,'99999');assert.equal(sestakert.input.houseNumber,'99999');
+ assert.notEqual(venkert.input.houseNumber,'99999');assert.notEqual(sestakert.input.houseNumber,'99999');
  assert.match(venkert.input.description,/Szintetikus.*nem Google/);assert.match(sestakert.input.description,/Szintetikus.*nem Google/);
  assert.deepEqual(find(scenario.quarterSearch).input.locationIds,[scenario.venkertId,scenario.sestakertId]);
  assert.deepEqual(find(scenario.mixedSearch).input.locationIds,[scenario.venkertId,'city:Hajdúsámson']);
@@ -218,7 +229,7 @@ test('the shipped catalog includes two exact street choices and a mixed street-t
  assert.deepEqual(find(scenario.streetSearch).input.locationIds,[scenario.firstId,scenario.secondId]);
  assert.deepEqual(find(scenario.mixedSearch).input.locationIds,[scenario.firstId,'city:Hajdúsámson']);
  for(const item of [first,second]){
-  assert.equal(item.input.houseNumber,'99999');assert.match(item.input.description,/házszám kitalált/);
+  assert.notEqual(item.input.houseNumber,'99999');assert.match(item.input.description,/nem Google/);
   assert.ok(isCompatible(property(item),search(find(scenario.streetSearch))));
  }
  assert.ok(isCompatible(property(first),search(find(scenario.mixedSearch))));

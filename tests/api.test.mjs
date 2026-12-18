@@ -1,7 +1,7 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {locations,MAX_SEARCH_LOCATIONS} from '../dist/locations.js';
-import { ApiModel, API_CONFIG_KEY, connectApi, getModel, disconnectApi, hostedMode, deploymentEnvironment, fetchLanding, fetchPublicListing, publicListingFromApi, detectLandingRegion, getListingMap, listingContextFromApi,listingProfilesFromApi,listingConnectionFromApi,listingEntryFromApi,findPublicLocations,findPublicStreets } from '../dist/api.js';
+import { ApiModel, API_CONFIG_KEY, connectApi, getModel, disconnectApi, hostedMode, deploymentEnvironment, fetchLanding, fetchPublicListing, publicListingFromApi, detectLandingRegion, getListingMap, listingContextFromApi,listingProfilesFromApi,listingConnectionFromApi,listingEntryFromApi,findPublicLocations,findPublicStreets,validatePublicPropertyAddress } from '../dist/api.js';
 
 const creditsTarget={page:'credits',entityKind:null,entityId:null,propertyId:null,searchRequestId:null,matchId:null};
 // Valid seller facts shared by unrelated write-flow fixtures; required-field tests override these explicitly.
@@ -201,6 +201,29 @@ test('a stale rejected registration cannot release another tab’s newer authent
   await connectApi('https://api.example.hu','anna@example.hu','password123');rejectOld();
   await assert.rejects(old,error=>error.code==='AUTH_ATTEMPT_SUPERSEDED'&&!error.registrationRejected);
   assert.equal(JSON.parse(globalThis.localStorage.getItem(API_CONFIG_KEY)).token,'new-session');
+});
+
+test('only definitive auth endpoint failures allow correcting a tentative draft email',async()=>{
+ const registration={firstName:'Anna',phone:'+36301234567'};
+ for(const [register,status,rejected] of [[true,400,true],[true,409,true],[true,401,false],[true,429,false],[true,503,false],[false,400,true],[false,401,true],[false,409,false],[false,503,false]]){
+  globalThis.localStorage=storage();const endpoint=register?'/api/auth/register':'/api/auth/login';
+  routes({[endpoint]:()=>response({message:'Elutasított hitelesítés'},status)});
+  await assert.rejects(connectApi('https://api.example.hu','anna@example.hu','password123',register?registration:undefined),error=>error.status===status&&!!error.authenticationRejected===rejected,`${endpoint}: ${status}`);
+  assert.equal(globalThis.localStorage.getItem(API_CONFIG_KEY),null);
+ }
+ for(const status of [400,401,409]){
+  globalThis.localStorage=storage();routes(accountRoutes({'/api/auth/register':{accessToken:'registered-token'},'/api/me':()=>response({message:'Account verification failed'},status)}));
+  await assert.rejects(connectApi('https://api.example.hu','anna@example.hu','password123',registration),error=>error.status===status&&!error.authenticationRejected,'A post-authentication lookup failure never releases the draft owner binding');
+ }
+ globalThis.localStorage=storage();globalThis.fetch=async()=>{throw new TypeError('Network interrupted');};
+ await assert.rejects(connectApi('https://api.example.hu','anna@example.hu','password123',registration),error=>!error.authenticationRejected);
+});
+
+test('invalid login credentials and an expired authenticated session have distinct messages',async()=>{
+ globalThis.localStorage=storage();routes({'/api/auth/login':()=>response({message:'Unauthorized'},401)});
+ await assert.rejects(connectApi('https://api.example.hu','anna@example.hu','incorrect'),error=>error.status===401&&error.message==='Hibás e-mail-cím vagy jelszó.'&&!/lejárt/.test(error.message));
+ routes(accountRoutes({'/api/me':()=>response({message:'Unauthorized'},401)}));
+ await assert.rejects(adapter().getState(),error=>error.status===401&&/munkameneted lejárt/.test(error.message)&&!/hibás/i.test(error.message));
 });
 
 test('workspace snapshots omit credit history explicitly while balances, ownership and incoming counts remain fresh',async()=>{
@@ -1587,4 +1610,19 @@ test('detail decision preflight requests one read-only owner-scoped actionable p
  assert.equal(calls[0].url,`https://api.example.hu/api/listings/property/${key}/entry?forDecision=true`);
  await api.getListingEntry('property',key,{forDecision:'false'});
  assert.equal(calls[1].url,`https://api.example.hu/api/listings/property/${key}/entry`,'Only an explicit boolean changes the existing browsing summary');
+});
+
+test('early property address validation posts only scoped address data and returns a canonical coordinate-free result',async()=>{
+ const input={locationId:'city:Debrecen',street:'Böszörményi út',houseNumber:'1.c.',postalCode:'4027',latitude:47.5,ownerId:'untrusted'};
+ const canonical={locationId:'city:Debrecen',city:'Debrecen',district:'',street:'Böszörményi út',streetId:'street:aae22ff8e2d0fa698c0291dc',houseNumber:'1/C',postalCode:'4027'};
+ const calls=routes({'/api/property-address/validate':{...canonical,latitude:47.5,geocodingPlaceId:'PRIVATE'}});
+ assert.deepEqual(await adapter().validatePropertyAddress(input),canonical);assert.equal(calls.length,1);assert.equal(calls[0].method,'POST');assert.equal(calls[0].headers.Authorization,'Bearer sample-token');
+ const body=JSON.parse(calls[0].body);assert.equal(body.streetId,null);assert.equal(body.city,'Debrecen');assert.equal(body.houseNumber,'1.c.');assert.equal(Object.hasOwn(body,'ownerId'),false);assert.equal(Object.hasOwn(body,'latitude'),false);
+ globalThis.OTTHONRA_CONFIG={mode:'api',environment:'test'};globalThis.location={origin:'https://dev.otthonra.hu'};
+ await validatePublicPropertyAddress(input);assert.equal(calls.length,2);assert.equal(calls[1].headers.Authorization,undefined,'An anonymous address check needs no registration or API credential');
+});
+test('early address validation is cancellable and rejects malformed or cross-city response data',async()=>{
+ const input={locationId:'city:Debrecen',street:'Böszörményi út',houseNumber:'1/C',postalCode:'4027'},valid={...input,city:'Debrecen',district:'',streetId:'street:aae22ff8e2d0fa698c0291dc'};
+ for(const invalid of [{...valid,locationId:'city:Szeged'},{...valid,streetId:'forged'},{...valid,street:''},{...valid,houseNumber:''},{...valid,postalCode:'invalid'}]){globalThis.fetch=async()=>response(invalid);await assert.rejects(adapter().validatePropertyAddress(input),/érvénytelen/);}
+ let finish,calls=0;globalThis.fetch=async()=>{calls++;return await new Promise(resolve=>{finish=resolve;});};const controller=new AbortController(),pending=adapter().validatePropertyAddress(input,{signal:controller.signal});controller.abort();await assert.rejects(pending,error=>error.code==='API_READ_CANCELLED');finish(response(valid));assert.equal(calls,1);
 });

@@ -13,6 +13,8 @@ public static class TestActivitySeed
         if (scenarios is { Length: > 1000 }) throw new InvalidOperationException("Too many activity fixture scenarios.");
         var decisions = new List<Decision>(); var matches = new List<Match>();
         var messages = new List<Message>(); var notifications = new List<UserNotification>();
+        var propertyViews = new Dictionary<(Guid Property, Guid Viewer), PropertyImpression>();
+        var searchViews = new Dictionary<(Guid Search, Guid Viewer), SearchImpression>();
         var keys = new HashSet<string>(StringComparer.Ordinal);
         var pairs = new HashSet<(Guid, Guid)>();
         foreach (var scenario in scenarios ?? [])
@@ -49,6 +51,28 @@ public static class TestActivitySeed
             foreach (var kind in scenario.Actors)
             {
                 var actor = kind == "property" ? seller : buyer;
+                // Every prepared decision represents a listing the actor actually
+                // saw. Seed that history too, using the same per-person identity
+                // as production impressions, rather than fabricating a rate.
+                var viewedAt = at.AddMilliseconds(-1);
+                if (kind == "search")
+                {
+                    var key = (property.Id, buyer.Id);
+                    if (!propertyViews.TryGetValue(key, out var previous) || viewedAt < previous.CreatedAt)
+                        propertyViews[key] = new PropertyImpression {
+                            Id = TestDataSeed.StableId($"activity-property-view:{property.Id:D}:{buyer.Id:D}"),
+                            PropertyId = property.Id, ViewerUserId = buyer.Id, SearchRequestId = search.Id, CreatedAt = viewedAt
+                        };
+                }
+                else
+                {
+                    var key = (search.Id, seller.Id);
+                    if (!searchViews.TryGetValue(key, out var previous) || viewedAt < previous.CreatedAt)
+                        searchViews[key] = new SearchImpression {
+                            Id = TestDataSeed.StableId($"activity-search-view:{search.Id:D}:{seller.Id:D}"),
+                            SearchRequestId = search.Id, ViewerUserId = seller.Id, PropertyId = property.Id, CreatedAt = viewedAt
+                        };
+                }
                 var cost = AccountTypes.LikeCost(actor.AccountType, kind);
                 if (actor.Credits < cost) throw new InvalidOperationException("Insufficient activity fixture credits.");
                 var decision = new Decision {
@@ -89,7 +113,9 @@ public static class TestActivitySeed
                 messages.Add(message); Add(ActivityNotifications.MessageReceived(message, match, property, search), read);
             }
         }
-        return new(decisions.ToArray(), matches.ToArray(), messages.ToArray(), notifications.ToArray());
+        return new(decisions.ToArray(), matches.ToArray(), messages.ToArray(), notifications.ToArray()) {
+            PropertyImpressions = propertyViews.Values.ToArray(), SearchImpressions = searchViews.Values.ToArray()
+        };
 
         void Add(UserNotification item, bool read = false)
         {
@@ -103,4 +129,8 @@ public static class TestActivitySeed
 public sealed record TestActivityScenario(string Key, string Property, string Search, string[] Actors,
     string? PropertyMessage = null, string? SearchMessage = null, bool ReadIncoming = false, bool AllowApproximate = false,
     bool PropertyMessageRead = false, bool SearchMessageRead = false, int? MinutesAgo = null);
-public sealed record TestActivityPlan(Decision[] Decisions, Match[] Matches, Message[] Messages, UserNotification[] Notifications);
+public sealed record TestActivityPlan(Decision[] Decisions, Match[] Matches, Message[] Messages, UserNotification[] Notifications)
+{
+    public PropertyImpression[] PropertyImpressions { get; init; } = [];
+    public SearchImpression[] SearchImpressions { get; init; } = [];
+}

@@ -16,7 +16,7 @@ public class TestDataSeedTests
     [Fact]
     public void EmbeddedCatalogBuildsTheEntireReadyDatasetWithRolesCreditsAndStableIds()
     {
-        Assert.Equal("20261213-test-fixtures-v17", TestDataSeed.CatalogVersion);
+        Assert.Equal("20261217-test-fixtures-v18", TestDataSeed.CatalogVersion);
         Assert.Equal(17, Plan.Users.Length);
         Assert.All(TestDataSeed.LoadCatalog().Users, definition => {
             Assert.False(string.IsNullOrWhiteSpace(definition.FirstName));
@@ -106,8 +106,13 @@ public class TestDataSeedTests
     public void EveryFixtureUsesAnExplicitlySyntheticOwnerScopedPointWithoutCallingGoogle()
     {
         Assert.All(Plan.Properties, property => {
-            if (property.StreetId is null) Assert.Equal("OTTHONRA TEST", property.Street);
-            else Assert.Equal("99999", property.HouseNumber);
+            var street = Assert.IsType<PostalStreet>(StreetCatalog.Get(property.StreetId));
+            Assert.Equal(street.StreetName, property.Street); Assert.Equal(street.City, property.City);
+            Assert.Contains(property.PostalCode, street.PostalCodes);
+            var source = TestDataSeed.PublicAddressSources.First(item => item.LocationId == property.LocationId
+                && item.StreetId == property.StreetId && item.HouseNumber == property.HouseNumber);
+            Assert.Equal(source.Latitude, property.Latitude); Assert.Equal(source.Longitude, property.Longitude);
+            Assert.NotEqual("99999", property.HouseNumber);
             Assert.False(string.IsNullOrWhiteSpace(property.HouseNumber));
             Assert.True(PropertyGeocodingAddress.ValidCoordinates(property.Latitude, property.Longitude));
             Assert.Equal("synthetic-test-fixture", property.GeocodingProvider);
@@ -119,59 +124,36 @@ public class TestDataSeedTests
         });
         var venkert = Plan.Properties.Single(property => property.Id == TestDataSeed.StableId("property:reka-debrecen-1"));
         var sestakert = Plan.Properties.Single(property => property.Id == TestDataSeed.StableId("property:bence-debrecen-1"));
-        var venkertPoint = NeighborhoodCatalog.RepresentativePoint("neighborhood:e8c749e1fc0a306c717ad312")!;
-        var sestakertPoint = NeighborhoodCatalog.RepresentativePoint("neighborhood:f22df415c7b5ea79925e8886")!;
-        Assert.Equal(venkertPoint.Latitude, venkert.Latitude); Assert.Equal(venkertPoint.Longitude, venkert.Longitude);
-        Assert.Equal(sestakertPoint.Latitude, sestakert.Latitude); Assert.Equal(sestakertPoint.Longitude, sestakert.Longitude);
         Assert.NotEqual((venkert.Latitude, venkert.Longitude), (sestakert.Latitude, sestakert.Longitude));
         Assert.Equal("street:aae22ff8e2d0fa698c0291dc", venkert.StreetId);
         Assert.Equal("street:6cd1dbc01d7aec3be234b7ba", sestakert.StreetId);
-        Assert.Equal(2, Plan.Properties.Count(property => property.StreetId is not null));
-        foreach (var property in Plan.Properties.Where(property => property.City is "Abádszalók" or "Hajdúszoboszló"))
-        {
-            var ownMunicipality = NeighborhoodCatalog.TestPointForCity(property.City)!;
-            Assert.Equal(ownMunicipality.Latitude, property.Latitude);
-            Assert.Equal(ownMunicipality.Longitude, property.Longitude);
-            Assert.Equal("synthetic:city:" + property.City, property.GeocodingPlaceId);
-        }
+        Assert.All(Plan.Properties, property => Assert.False(string.IsNullOrEmpty(property.StreetId)));
     }
 
     [Fact]
-    public void NamedRegionalFixtureNeighborhoodsUseTheirIntendedSyntheticPoints()
+    public void NamedRegionalFixturesUseArchivedPublicAddressPointsRatherThanInventedHouseNumbers()
     {
-        foreach (var (city, name, id, count) in new[] {
-            ("Debrecen", "Nagyerdő", "neighborhood:30c36d292fe81bc8165c0e41", 8),
-            ("Hajdúsámson", "Sámsonkert", "neighborhood:28e667be3700f728415d51f3", 9)
-        })
+        var catalog = TestDataSeed.LoadCatalog();
+        foreach (var fixture in catalog.Fixtures.Where(fixture => fixture.Kind == "property"))
         {
-            var fixtureIds = TestDataSeed.LoadCatalog().Fixtures.Where(fixture => fixture.Kind == "property"
-                    && fixture.Input.GetProperty("city").GetString() == city
-                    && fixture.Input.GetProperty("neighborhood").GetString() == name)
-                .Select(fixture => TestDataSeed.StableId("property:" + fixture.Key)).ToHashSet();
-            Assert.Equal(count, fixtureIds.Count);
-            var properties = Plan.Properties.Where(property => fixtureIds.Contains(property.Id)).ToArray();
-            Assert.Equal(count, properties.Length);
-            var expected = NeighborhoodCatalog.RepresentativePoint(id)!;
-            Assert.All(properties, property => {
-                Assert.Equal(expected.Latitude, property.Latitude);
-                Assert.Equal(expected.Longitude, property.Longitude);
-                Assert.Equal("synthetic:" + id, property.GeocodingPlaceId);
-            });
+            var property = Plan.Properties.Single(item => item.Id == TestDataSeed.StableId("property:" + fixture.Key));
+            var source = TestDataSeed.PublicAddressSources.First(item => item.LocationId == property.LocationId
+                && item.StreetId == property.StreetId && item.HouseNumber == property.HouseNumber);
+            Assert.Equal(source.Latitude, property.Latitude); Assert.Equal(source.Longitude, property.Longitude);
+            Assert.Equal("synthetic:osm:" + source.SourceType + ":" + source.SourceId, property.GeocodingPlaceId);
         }
         var reported = Plan.Properties.Single(property => property.Id == TestDataSeed.StableId("property:kata-kozvetito-debrecen-1"));
-        Assert.Equal("synthetic:neighborhood:30c36d292fe81bc8165c0e41", reported.GeocodingPlaceId);
         Assert.Equal("property-a53dabb8cc775b778113b421a8e88e5291cf7b5fc5249cae384e25e3cf5a87bb", PublicLanding.SourceKey("property", reported.Id));
     }
 
     [Fact]
-    public void SyntheticNeighborhoodHintChoosesOnlyThePointBeforeNativeClassification()
+    public void SyntheticNeighborhoodHintsCannotMoveAnArchivedAddressToAnotherPoint()
     {
-        const string nagyerdo = "neighborhood:30c36d292fe81bc8165c0e41";
-        var property = new Property { Id = Guid.NewGuid(), OwnerId = Guid.NewGuid(), City = "Debrecen", LocationId = "city:Debrecen", Street = "OTTHONRA TEST", HouseNumber = "1" };
+        var source = TestDataSeed.PublicAddressSources.First(address => address.City == "Debrecen");
+        var property = new Property { Id = Guid.NewGuid(), OwnerId = Guid.NewGuid(), City = source.City, LocationId = source.LocationId,
+            StreetId = source.StreetId, HouseNumber = source.HouseNumber, PostalCode = source.PostalCode };
         TestDataSeed.AssignSyntheticCoordinates(property, neighborhoodHint: "Nagyerdő");
-        var expected = NeighborhoodCatalog.RepresentativePoint(nagyerdo)!;
-        Assert.Equal(expected.Latitude, property.Latitude);
-        Assert.Equal(expected.Longitude, property.Longitude);
+        Assert.Equal(source.Latitude, property.Latitude); Assert.Equal(source.Longitude, property.Longitude);
         Assert.Empty(Dto.Strings(property.NeighborhoodIdsJson));
         var listing = JsonSerializer.SerializeToElement(Dto.Property(property), new JsonSerializerOptions(JsonSerializerDefaults.Web));
         Assert.Equal("", listing.GetProperty("neighborhood").GetString());
@@ -179,18 +161,18 @@ public class TestDataSeedTests
     }
 
     [Fact]
-    public void RealStreetNamesOnlyReceiveSyntheticPointsInTheTwoExplicitFictionalFixtures()
+    public void OnlyArchivedPublicAddressesCanReceiveFixturePoints()
     {
-        var property = new Property { OwnerId = Guid.NewGuid(), City = "Debrecen", LocationId = "city:Debrecen", Street = "Böszörményi út",
-            StreetId = "street:aae22ff8e2d0fa698c0291dc", HouseNumber = "99999", PostalCode = "4027" };
+        var source = TestDataSeed.PublicAddressSources.First(address => address.City == "Debrecen");
+        var property = new Property { OwnerId = Guid.NewGuid(), City = source.City, LocationId = source.LocationId,
+            StreetId = source.StreetId, HouseNumber = "99999", PostalCode = source.PostalCode };
         Assert.Throws<InvalidOperationException>(() => TestDataSeed.AssignSyntheticCoordinates(property));
-        Assert.Throws<InvalidOperationException>(() => TestDataSeed.AssignSyntheticCoordinates(property, "unrelated"));
-        TestDataSeed.AssignSyntheticCoordinates(property, "reka-debrecen-1");
+        Assert.Throws<InvalidOperationException>(() => TestDataSeed.AssignSyntheticCoordinates(property, "reka-debrecen-1"));
+        property.HouseNumber = source.HouseNumber;
+        TestDataSeed.AssignSyntheticCoordinates(property);
         Assert.Equal("SYNTHETIC", property.GeocodingQuality);
-        property.HouseNumber = "12";
-        Assert.Throws<InvalidOperationException>(() => TestDataSeed.AssignSyntheticCoordinates(property, "reka-debrecen-1"));
-        property.HouseNumber = "99999"; property.StreetId = "street:6cd1dbc01d7aec3be234b7ba";
-        Assert.Throws<InvalidOperationException>(() => TestDataSeed.AssignSyntheticCoordinates(property, "reka-debrecen-1"));
+        property.StreetId = "street:000000000000000000000000";
+        Assert.Throws<InvalidOperationException>(() => TestDataSeed.AssignSyntheticCoordinates(property));
     }
 
     [Fact]
@@ -306,7 +288,7 @@ public class TestDataSeedTests
     [Fact]
     public void DeploymentHistoryKeysDistinguishRevisionsAndLocalCatalogVersions()
     {
-        Assert.Equal("local:20261213-test-fixtures-v17", TestDataSeed.RevisionKey(null, TestDataSeed.CatalogVersion));
+        Assert.Equal("local:20261217-test-fixtures-v18", TestDataSeed.RevisionKey(null, TestDataSeed.CatalogVersion));
         Assert.Equal("ci-fixtures-a", TestDataSeed.RevisionKey("ci-fixtures-a", TestDataSeed.CatalogVersion));
         Assert.NotEqual(TestDataSeed.RevisionKey("ci-fixtures-a", TestDataSeed.CatalogVersion), TestDataSeed.RevisionKey("ci-fixtures-b", TestDataSeed.CatalogVersion));
         Assert.NotEqual(TestDataSeed.RevisionKey(null, "catalog-v1"), TestDataSeed.RevisionKey(null, "catalog-v2"));

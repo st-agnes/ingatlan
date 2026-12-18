@@ -29,10 +29,10 @@ async function configure(page,kind){
   // legitimately outrank the multi-criterion layout fixture below.
   const distantPoint=neighborhoodDemoPoints.find(point=>point.synthetic&&point.city==='Debrecen'&&point.name==='Sestakert');
   if(!distantPoint)throw new Error('A távoli böngészős tesztpont hiányzik.');
-  const distantAddress={...baseProperty.addressDetails,street:'Fiktív debreceni tesztutca',streetId:null,houseNumber:'99999',postalCode:'4027',latitude:distantPoint.latitude,longitude:distantPoint.longitude};
+  const distantAddress={...baseProperty.addressDetails,street:'Böszörményi út',streetId:'street:aae22ff8e2d0fa698c0291dc',houseNumber:'12',postalCode:'4027',latitude:distantPoint.latitude,longitude:distantPoint.longitude};
   // Keep catalogue identities so Details opens a genuine public demo page;
   // the ranking-specific parameters below remain private to this browser test.
-  raw.properties=raw.properties.filter(item=>item.ownerId==='me');raw.properties.push(property('p1','Tökéletes tesztotthon',70),property('p2','Részleges tesztotthon',88,{rooms:1,wholeRooms:1,halfRooms:0,floor:3}),property('p3','Másik város',5,{locationId:'city:Debrecen',city:'Debrecen',district:'',neighborhood:'Sestakert',neighborhoodIds:[...distantPoint.membershipIds],streetId:null,addressDetails:distantAddress}));
+  raw.properties=raw.properties.filter(item=>item.ownerId==='me');raw.properties.push(property('p1','Tökéletes tesztotthon',70),property('p2','Részleges tesztotthon',88,{rooms:1,wholeRooms:1,halfRooms:0,floor:3}),property('p3','Másik város',5,{locationId:'city:Debrecen',city:'Debrecen',district:'',neighborhood:'Sestakert',neighborhoodIds:[...distantPoint.membershipIds],streetId:distantAddress.streetId,addressDetails:distantAddress}));
   const criteria={locationIds:['district:Budapest:13'],city:'Budapest',districts:['XIII.'],type:'Lakás',minPrice:null,maxPrice:80,minArea:50,maxArea:85,minRooms:2,maxRooms:4,conditions:[],buildings:[],constructionAges:[],views:[],floors:[1],heatingTypes:[],ceilingHeight:'',balcony:false,elevator:false};
   for(const id of ['own-s1','own-s2'])Object.assign(raw.searches.find(item=>item.id===id),criteria,{title:id==='own-s1'?'Aktív tesztkeresés hosszú címmel: világos, erkélyes otthont keresünk a családunknak a XI. és XIII. kerületben':'Másik tesztkeresés'});
   Object.assign(raw.properties.find(item=>item.id==='own-p1'),property('own-p1','Saját tesztotthon hosszú címmel: napfényes, erkélyes lakás jó közlekedéssel, zöld környezetben a családnak',80),{ownerId:'me'});

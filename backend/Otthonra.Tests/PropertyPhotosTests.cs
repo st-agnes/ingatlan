@@ -124,7 +124,7 @@ public sealed class PropertyPhotosTests
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(2)); var ct = deadline.Token;
         var owner = new User { Credits = 100, Email = "photos-" + Guid.NewGuid().ToString("N") + "@example.test", Name = "Teszt Anna" };
         var foreign = new User { Email = "photos-" + Guid.NewGuid().ToString("N") + "@example.test", Name = "Teszt Péter" };
-        var property = new Property { OwnerId = owner.Id, Title = "Képes ingatlan", City = "Debrecen", LocationId = "city:Debrecen",
+        var property = new Property { OwnerId = owner.Id, Title = "Képes ingatlan", City = "Debrecen", LocationId = "city:Debrecen", StreetId = "street:aae22ff8e2d0fa698c0291dc", HouseNumber = "1",
             Latitude = 47.53, Longitude = 21.62, Price = 60_000_000, Area = 60, Rooms = 3, Floor = 2, BuildingFloors = 5, Condition = "Jó", Building = "Tégla", HeatingType = "Gázkazán" };
         using var transport = new Transport(); var settings = Settings(); var storage = new R2PhotoStorage(transport, settings, TimeProvider.System);
         var asset = new PropertyPhotoAsset { OwnerId = owner.Id, RequestId = Guid.NewGuid(), Sha256 = new string('a', 64), Status = "ready", Width = 100, Height = 50,

@@ -107,15 +107,19 @@ public static class Rules
         if (i.Street is not null || i.HouseNumber is not null || i.PostalCode is not null)
         {
             p.Street = Required(i.Street, "közterület neve és típusa", 180);
-            p.HouseNumber = Required(i.HouseNumber, "házszám", 32);
+            p.HouseNumber = PropertyGeocodingAddress.NormalizeHouseNumber(Required(i.HouseNumber, "házszám", 32));
             p.PostalCode = Optional(i.PostalCode, 4);
-            if (p.Street.Any(char.IsControl) || !Regex.IsMatch(p.HouseNumber, @"^\d[\p{L}\d./ -]{0,31}$")
+            if (p.Street.Any(char.IsControl)
                 || p.PostalCode.Length > 0 && !Regex.IsMatch(p.PostalCode, @"^[0-9]{4}$"))
                 throw new ApiException(400, "Ellenőrizd a közterületet, a házszámot és a négyjegyű irányítószámot.");
         }
-        p.Address = p.Street.Length > 0 && p.HouseNumber.Length > 0 ? p.Street + " " + p.HouseNumber : Optional(i.Address, 255);
         var street = p.Street.Length == 0 && i.StreetId is null ? null : StreetCatalog.ResolveProperty(p, i.StreetId);
-        p.StreetId = street?.Id;
+        if (p.Street.Length > 0 || i.StreetId is not null)
+        {
+            if (street is null) throw new ApiException(400, "A közterület nem található egyértelműen a kiválasztott település utcakatalógusában. Válassz a felajánlott közterületek közül.");
+            p.AcceptStreet(street);
+        }
+        p.Address = p.Street.Length > 0 && p.HouseNumber.Length > 0 ? p.Street + " " + p.HouseNumber : Optional(i.Address, 255);
         // A selected Budapest street can make a city-only choice more precise.
         // Resolve the ward before geocoding so the provider verifies that ward.
         if (street?.District is { } ward && p.City == "Budapest" && p.District.Length == 0)

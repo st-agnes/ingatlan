@@ -2,6 +2,7 @@ import test, {afterEach} from 'node:test';
 import assert from 'node:assert/strict';
 import {neighborhoods} from '../dist/neighborhoods-data.js';
 import {neighborhoodDemoPoints} from '../dist/neighborhood-demo-points.js';
+import {demoPropertyAddresses} from '../dist/demo-property-addresses.js';
 import {locations, getLocation, MAX_SEARCH_LOCATIONS} from '../dist/locations.js';
 import {evaluateMatch, prepareSearch, searchSpecificity} from '../dist/matching.js';
 import {createModel, STORAGE_KEY, demoLanding} from '../dist/model.js';
@@ -71,25 +72,25 @@ test('demo saves require an exact address and never trust supplied coordinates o
   }
 });
 
-test('every fictional demo seed uses its explicit synthetic point and all known overlapping memberships',()=>{
+test('every fictional demo seed uses its source-backed address point and all known overlapping memberships',()=>{
   const store=storage(),model=createModel(store);
   model.buyDemoCredits(1);
   const raw=JSON.parse(store.getItem(STORAGE_KEY));
-  const addresses=new Set();
   for(const property of raw.properties){
     const detail=property.addressDetails;
-    assert.ok(detail.streetId?getLocation(detail.streetId)?.streetName===detail.street:detail.street.includes('Fiktív'));
-    assert.match(detail.houseNumber,/^99999\//);
+    assert.equal(getLocation(detail.streetId)?.streetName,detail.street);
+    const source=demoPropertyAddresses.find(row=>row.streetId===detail.streetId&&row.houseNumber===detail.houseNumber);
+    assert.ok(source,'Every demo address must have an archived factual source');
+    assert.notEqual(detail.houseNumber,'99999');
     assert.match(detail.postalCode,/^\d{4}$/);
-    assert.equal(detail.provider,'synthetic-demo');
-    assert.equal(detail.geocodingStatus,'demo-synthetic');
-    const point=neighborhoodDemoPoints.find(value=>value.latitude===detail.latitude&&value.longitude===detail.longitude);
-    assert.ok(point?.synthetic);
-    assert.deepEqual(property.neighborhoodIds,point.membershipIds);
+    assert.equal(detail.provider,'public-osm-demo-address');
+    assert.equal(detail.geocodingStatus,'demo-source-address');
+    assert.equal(detail.latitude,source.latitude);assert.equal(detail.longitude,source.longitude);
+    assert.equal(detail.sourceUrl,source.sourceUrl);
+    assert.deepEqual(property.neighborhoodIds,source.neighborhoodIds);
     assert.ok(property.neighborhoodIds.every(id=>getLocation(id)?.kind==='neighborhood'));
-    addresses.add([property.city,detail.street,detail.houseNumber].join('|'));
   }
-  assert.equal(addresses.size,raw.properties.length);
+  assert.equal(new Set(raw.properties.map(property=>property.id)).size,raw.properties.length,'Profiles retain distinct identities even when two flats share an address');
   const own=model.getState().properties[0];
   const unchanged=model.saveEntity('property',{title:'Új név azonos címen'},own.id);
   assert.deepEqual(unchanged.addressDetails,own.addressDetails);

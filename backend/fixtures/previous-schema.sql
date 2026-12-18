@@ -82,8 +82,9 @@ ALTER TABLE `Properties` DROP INDEX `IX_Properties_OwnerId_CreationRequestId`,
   DROP COLUMN `CreationRequestId`, DROP COLUMN `CreationRequestHash`, DROP COLUMN `CreationRequestHashVersion`;
 ALTER TABLE `SearchRequests` DROP INDEX `IX_SearchRequests_OwnerId_CreationRequestId`,
   DROP COLUMN `CreationRequestId`, DROP COLUMN `CreationRequestHash`;
+ALTER TABLE `Properties` DROP CHECK `CK_Properties_RequiredStreet`;
 ALTER TABLE `Properties`
-  DROP COLUMN `Street`, DROP COLUMN `StreetId`, DROP COLUMN `HouseNumber`, DROP COLUMN `PostalCode`,
+  DROP COLUMN `StreetId`, DROP COLUMN `HouseNumber`, DROP COLUMN `PostalCode`,
   DROP COLUMN `GeocodedAt`,
   DROP COLUMN `GeocodingProvider`, DROP COLUMN `GeocodingPlaceId`,
   DROP COLUMN `GeocodingQuality`, DROP COLUMN `GeocodingAddressKey`,
@@ -111,3 +112,5 @@ DELETE FROM `__OtthonraSchemaVersions`
   WHERE `Version` IN ('20261102-locations-and-lot-area', '20261105-property-attributes', '20261106-seller-form-details', '20261107-account-types-and-reports', '20261107-interactions-and-report-reasons', '20261108-public-landing-and-like-refunds', '20261110-ranked-recommendation-indexes', '20261110-seller-feedback-and-insights', '20261111-continuous-seller-feedback', '20261116-neighborhood-address-search', '20261118-postal-street-search', '20261118-idempotent-entity-creation', '20261119-account-activity-notifications', '20261123-floor-and-garden-amenities', '20261124-raised-and-upper-floor-range', '20261124-public-listings-and-energy', '20261124-search-public-budget', '20261126-binary-canonical-location-keys', '20261129-single-source-location-storage', '20261130-derived-neighborhood-names', '20261204-required-property-attributes', '20261212-conversation-message-read-state', '20261212-profile-activity-and-match-views');
 
 DELETE FROM `__OtthonraSchemaVersions` WHERE `Version`='20261214-expiring-photo-slots';
+
+DELETE FROM `__OtthonraSchemaVersions` WHERE `Version`='20261217-required-catalogue-street';

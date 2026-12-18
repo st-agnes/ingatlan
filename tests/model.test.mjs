@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createModel,isCompatible,STORAGE_KEY,demoLanding,demoPublicListing} from '../dist/model.js';
 import {locations, getLocation} from '../dist/locations.js';
+import {demoPropertyAddresses} from '../dist/demo-property-addresses.js';
 // Valid seller facts shared by unrelated write-flow fixtures; required-field tests override these explicitly.
 const exactAddress={condition:'Jó',floor:1,buildingFloors:12,street:'Fiktív teszt utca',houseNumber:'12',postalCode:'1234'};
 const store=()=>{const values=new Map();return{getItem:k=>values.get(k)||null,setItem:(k,v)=>values.set(k,v)}};
@@ -1472,4 +1473,16 @@ test('expiry during an edit cannot turn a previously free slot reuse into an una
  assert.equal(empty.availablePhotoSlots,1);at=slot.expiresAt;const before=m.getState(),snapshot=memory.getItem(STORAGE_KEY),replacement=[...images.slice(0,10),'https://photos.example.test/new-after-expiry.webp'];
  assert.throws(()=>m.saveEntity('property',{...empty,images:replacement,photoCapacity:11,photoPurchaseCredits:0},paid.id),error=>error.status===409);assert.equal(memory.getItem(STORAGE_KEY),snapshot);assert.equal(m.getState().credits,balance);
  const accepted=m.saveEntity('property',{...before.properties.find(property=>property.id===paid.id),images:replacement,photoCapacity:11,photoPurchaseCredits:1},paid.id);assert.equal(accepted.photoSlots.length,1);assert.equal(m.getState().credits,balance-1);
+});
+
+test('built-in demo properties use source-backed complete addresses and the matching source point and memberships',()=>{
+ const storage=store(),model=createModel(storage);model.buyDemoCredits(1);const raw=JSON.parse(storage.getItem(STORAGE_KEY));
+ assert.ok(raw.properties.length>=12);
+ for(const property of raw.properties){
+  const address=property.addressDetails,source=demoPropertyAddresses.find(row=>row.locationId===property.locationId&&row.streetId===address.streetId&&row.houseNumber===address.houseNumber&&row.latitude===address.latitude&&row.longitude===address.longitude);
+  assert.ok(source,property.id+' must use one actual address/point pair, not independently invented parts');
+  assert.equal(getLocation(address.streetId)?.streetName,address.street);assert.equal(address.postalCode,source.postalCode);
+  assert.deepEqual(property.neighborhoodIds,source.neighborhoodIds);
+  assert.doesNotMatch(address.street+' '+address.houseNumber,/99999|fiktív|OTTHONRA TEST/i);
+ }
 });

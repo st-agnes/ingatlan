@@ -308,9 +308,8 @@ const moreSatisfied=(await feed(buyer,true)).items.find(item=>propertyId(item)==
 assert.ok(moreSatisfied);assert.equal(score(moreSatisfied),45,
   'Satisfied price, rooms, condition and wall constraints cannot dilute an80% size shortage');
 
-// A visible legitimate free-text street has no postal StreetId. Its NULL
-// street comparison must not turn the otherwise-false location expression into
-// SQL NULL and suppress proximity availability or the eventual partial card.
+// A visible canonical street outside the chosen town must remain available as
+// a geographic partial; the street identity is mandatory on every saved property.
 const freeTextSearch=await search('Free-text street proximity availability',{
   type:'Ház',maxPrice:1_000_000_000,minArea:1,minRooms:1
 });
@@ -326,7 +325,7 @@ const freeTextOutside=await property('Visible free-text street outside the selec
   type:'Ház',lotArea:500,area:300,city:'Poroszló',locationId:'city:Poroszló',
   street:'OTTHONRA TEST',streetId:null,hideStreet:false,hideHouseNumber:true
 });
-assert.equal(freeTextOutside.addressDetails.streetId,null);
+assert.match(freeTextOutside.addressDetails.streetId,/^street:[a-f0-9]{24}$/);
 const freeTextGate=await feed(buyer);
 assert.equal(freeTextGate.items.length,1);assert.equal(freeTextGate.hasApproximate,true);
 assert.equal(freeTextGate.requiresApproximateConsent,false);
@@ -335,7 +334,7 @@ assert.equal(freeTextPage.items.length,1);const freeTextCard=freeTextPage.items[
 assert.equal(propertyId(freeTextCard),freeTextOutside.id);assert.equal(freeTextCard.isExact,false);
 assert.ok(score(freeTextCard)>0&&score(freeTextCard)<100);
 assert.equal(freeTextCard.matchDetails.find(detail=>detail.key==='location').matches,false);
-assert.equal(freeTextCard.property.street,'OTTHONRA TEST');assert.equal(freeTextCard.property.houseNumber,'');
+assert.equal(freeTextCard.property.street,freeTextOutside.addressDetails.street);assert.equal(freeTextCard.property.houseNumber,'');
 assert.equal(freeTextCard.property.addressDetails,null);
 const distinctTownChoices=await search('Distinct accented canonical town identities',{
   type:'Telek',locationIds:['city:Komló','city:Kömlő'],maxPrice:1_000_000_000,minArea:1,minRooms:null
