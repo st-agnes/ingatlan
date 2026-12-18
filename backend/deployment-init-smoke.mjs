@@ -463,6 +463,11 @@ DELIMITER ;
  const originalMatches=query('SELECT Id,PropertyId,SearchRequestId,CreatedAt FROM Matches ORDER BY Id');assert.ok(originalMatches);
  const originalDecisions=query('SELECT Id,PropertyId,SearchRequestId,ActorKind,ActorUserId,Liked,Charged,CreatedAt,RefundedAt FROM Decisions ORDER BY Id');assert.ok(originalDecisions);
  activityStatisticsStorage();
+ // This disposable scenario deliberately reconstructs the pre-impressions
+ // schema. Modern fixtures now have real, coherent view history (verified by
+ // the fresh fixture/API checks); remove only those rows before dropping their
+ // table here. Ordinary initialization must never erase or invent view history.
+ query('DELETE FROM SearchImpressions');
  assert.equal(query('SELECT COUNT(*) FROM SearchImpressions'),'0','The legacy reconstruction starts before any search impression was recorded.');
  // A fresh EF schema may use the new BuyerSeenAt composite index for
  // the SearchRequest foreign key. Retain the older supporting index while
