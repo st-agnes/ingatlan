@@ -42,7 +42,7 @@ const nearby=entity(await own('bence'),'bence-debrecen-2');
 assert.ok(first&&second&&nearby);
 for(const [property,id,name] of [[first,scenario.firstId,scenario.firstName],[second,scenario.secondId,scenario.secondName]]){
  assert.equal(property.addressDetails.streetId,id);assert.equal(property.addressDetails.street,name);
- assert.equal(property.addressDetails.houseNumber,'99999');assert.equal(property.addressDetails.provider,'synthetic-test-fixture');
+ assert.equal(property.addressDetails.houseNumber,catalog(id===scenario.firstId?scenario.firstProperty:scenario.secondProperty).input.houseNumber);assert.equal(property.addressDetails.provider,'synthetic-test-fixture');
  assert.equal(property.addressDetails.quality,'SYNTHETIC');assert.ok(Number.isFinite(property.addressDetails.latitude));
  assert.equal(Object.hasOwn(property,'streetId'),false,'The street identity belongs inside the private address DTO.');
  const scoped=await api('/streets?q='+encodeURIComponent(name)+'&locationId=city%3ADebrecen&limit=25');
@@ -133,13 +133,11 @@ await select('julia','search',houses.id);assert.equal((await api('/feed?includeA
 const impossible=await create({title:'CI · Utcához kötött árkorlát',locationIds:[scenario.firstId],maxPrice:1});
 await select('julia','search',impossible.id);assert.equal(has(await api('/feed',{token:tokens.julia}),first),false,'Other exact criteria still apply.');
 
-// The deliberately unknown reserved test street remains valid geocoded free
-// input. Changing away from a source street must remove its old association.
-const free=await api('/properties/'+first.id,{token:tokens.reka,method:'PUT',body:{...input,street:'OTTHONRA TEST',streetId:null,houseNumber:'1',postalCode:null}});
-assert.equal(free.addressDetails.streetId??null,null);assert.equal(free.addressDetails.street,'OTTHONRA TEST');
-await select('julia','search',streets.id);assert.equal(has(await api('/feed?includeApproximate=true',{token:tokens.julia}),first),false);
-const town=await create({title:'CI · Szabad közterület városi keresése',locationIds:['city:Debrecen']});
-await select('julia','search',town.id);assert.ok(has(await api('/feed',{token:tokens.julia}),first),'A free street address remains eligible for ordinary city matching.');
+// A street outside the pinned catalogue is rejected before geocoding or persistence.
+await api('/properties/'+first.id,{token:tokens.reka,method:'PUT',body:{...input,street:'OTTHONRA TEST',streetId:null,houseNumber:'1',postalCode:null},status:400});
+const unchanged=entity(await own('reka'),scenario.firstProperty);
+assert.equal(unchanged.addressDetails.streetId,scenario.firstId);
+assert.equal(unchanged.addressDetails.houseNumber,input.houseNumber);
 const landing=await api('/public/landing?region=HU321');
 for(const property of landing.properties){assert.equal(Object.hasOwn(property,'streetId'),false);assert.equal(Object.hasOwn(property,'addressDetails'),false);}
-console.log('Street MySQL/API passed: real scoped autocomplete, canonical/inferred owner identity, private address fields, street and mixed OR matching for both roles, hard decisions/type gates, forged identity rejection and free-address cleanup. Reset the disposable fixture revision next.');
+console.log('Street MySQL/API passed: real scoped autocomplete, canonical/inferred owner identity, private address fields, street and mixed OR matching for both roles, hard decisions/type gates, forged identity and unknown-street rejection. Reset the disposable fixture revision next.');

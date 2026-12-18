@@ -1,3 +1,4 @@
+import {propertyAddressResponse} from './postal-address-browser-fixtures.mjs';
 /** Real File/IndexedDB/photo UI integration; HTTP fixtures leave R2 processing to backend tests. */
 import assert from 'node:assert/strict';
 import {mkdir,readFile} from 'node:fs/promises';
@@ -45,7 +46,7 @@ async function touchSession(page){let session=touchSessions.get(page);if(!sessio
 const point=(x,y)=>({x,y,id:1,radiusX:1,radiusY:1,force:1});
 const interact=(viewport,locator)=>viewport.touch?locator.tap():locator.click();
 const clone=value=>JSON.parse(JSON.stringify(value));
-const propertyData=()=>({title:'Fényképes családi ház',type:'Ház',locationId:city.id,locationIds:[city.id],locations:[city],city:city.city,street:'OTTHONRA TEST',houseNumber:'12',price:50000000,area:90,lotArea:450,rooms:3,wholeRooms:3,halfRooms:0,condition:'Jó',images:[],photoCapacity:10,photoSlots:[],expiredPhotoCount:0,availablePhotoSlots:10,description:'Saját fényképekkel feltöltött ingatlan.'});
+const propertyData=()=>({title:'Fényképes családi ház',type:'Ház',locationId:city.id,locationIds:[city.id],locations:[city],city:city.city,street:'Böszörményi út',streetId:'street:aae22ff8e2d0fa698c0291dc',houseNumber:'12',price:50000000,area:90,lotArea:450,rooms:3,wholeRooms:3,halfRooms:0,condition:'Jó',images:[],photoCapacity:10,photoSlots:[],expiredPhotoCount:0,availablePhotoSlots:10,description:'Saját fényképekkel feltöltött ingatlan.'});
 const draft=page=>page.evaluate(async()=> (await import('/onboarding.js')).loadDraft());
 const photoNames=page=>page.locator('.property-photo-item .property-photo-caption>span').allTextContents();
 async function photoCount(page,count){await page.waitForFunction(count=>document.querySelectorAll('.property-photo-item').length===count,count);}
@@ -159,7 +160,7 @@ async function dragPhoto(page,viewport,fromIndex,toIndex,{ownerKey,finish='drop'
 async function fixture(browser,viewport,{authenticated=false,owned=false,expired=false,discoveryRole=null}={}){
  const context=await browser.newContext({viewport:{width:viewport.width,height:viewport.height},hasTouch:viewport.touch,reducedMotion:'reduce'});await mockMapTiles(context);await installLocalPhotoGates(context);
  const server={user:{id:'10000000-0000-4000-8000-000000000001',email:'property-photos@example.test',firstName:'Anna',lastName:'Teszt',name:'Teszt Anna',accountType:'private',phone:'+36305550148'},credits:50,rows:new Map(),assets:new Map(),uploadRequests:[],creates:[],updates:[],charges:[],auth:[],active:null,failUpload:0,failProperty:0,uploadGate:null,renewals:[],renewalReceipts:new Map(),slotSequence:0,searches:[],feedItems:[],notifications:[],notificationVisited:false,notificationOpens:0,activations:[],unhandled:[],errors:[]};
- if(owned){server.rows.set(propertyId,{...propertyData(),id:propertyId,ownerId:server.user.id,publicListingKey:ownKey,archived:false,addressDetails:{street:'OTTHONRA TEST',houseNumber:'12',postalCode:'4024'}});server.active={kind:'property',id:propertyId};}
+ if(owned){server.rows.set(propertyId,{...propertyData(),id:propertyId,ownerId:server.user.id,publicListingKey:ownKey,archived:false,addressDetails:{street:'Böszörményi út',streetId:'street:aae22ff8e2d0fa698c0291dc',houseNumber:'12',postalCode:'4027'}});server.active={kind:'property',id:propertyId};}
  if(expired){const row=server.rows.get(propertyId);assert.ok(row);row.images=Array.from({length:11},(_,i)=>photoUrl(String(i+101).padStart(32,'0')));row.photoSlots=[{id:paidId(++server.slotSequence),url:row.images[10],expiresAt:new Date(Date.now()-86400000).toISOString(),expired:true,isFree:false}];derivePhotoState(row);server.notifications=[{id:'70000000-0000-4000-8000-000000000001',kind:'photo_expired',text:'Lejártak az ingatlanod fizetett képei.',target:{page:'photos',entityKind:'property',entityId:propertyId,propertyId,searchRequestId:null,matchId:null},createdAt:new Date().toISOString(),readAt:null,amount:0}];}
  if(discoveryRole){
   const search={id:'20000000-0000-4000-8000-000000000001',publicListingKey:'search-'+'b'.repeat(64),ownerId:discoveryRole==='search'?server.user.id:'10000000-0000-4000-8000-000000000002',title:'Kényelmes otthont keresek Debrecenben',type:'Ház',locationIds:[city.id],locations:[city],city:city.city,maxPrice:90000000,minArea:40,minRooms:1,description:'Világos, kényelmes otthont keresek.',ownerFirstName:'Péter',ownerAccountType:'private',searchSpecificity:65,archived:false};
@@ -185,6 +186,7 @@ async function fixture(browser,viewport,{authenticated=false,owned=false,expired
   if(path==='/test/feedback-scenario')return json({available:false});
   if(path==='/feed')return json({active:server.active,items:server.feedItems,stage:server.feedItems.length?'exact':'empty',hasApproximate:false});
   if(path==='/impressions'&&method==='POST')return json({recorded:true});
+  if(path==='/property-address/validate'&&method==='POST'){const value=propertyAddressResponse(request.postDataJSON());return json(value.body,value.status);}
   if(path==='/locations')return json({items:[city]});if(path==='/streets')return json({items:[]});
   if(path==='/me/active'&&method==='PUT'){server.active=request.postDataJSON();server.activations.push(clone(server.active));return json(server.active);}
   if(path==='/notifications')return json({items:clone(server.notifications),total:server.notifications.length,unreadCount:server.notifications.filter(value=>!value.readAt).length,newCount:server.notificationVisited?0:server.notifications.length,visitThrough:new Date().toISOString(),visitedAt:server.notificationVisited?new Date().toISOString():null,offset:0,limit:50,hasMore:false});

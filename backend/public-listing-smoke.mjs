@@ -28,6 +28,7 @@ export async function checkPublicListingRefinements(call,baseProperty){
   energyRating:'A++',energyRatingScheme:'',street:'OTTHONRA TEST',houseNumber:'82',postalCode:null,
   heatingType:'Gázkazán',images:['https://images.example.test/first.jpg','https://images.example.test/second.jpg']};
  let property=await call('/properties',{token:seller,method:'POST',body:base,status:201});
+ const canonicalStreet=property.addressDetails.street;
  assert.equal(property.floor,10);assert.equal(property.buildingFloors,15);
  assert.equal(property.hideStreet,true);assert.equal(property.hideHouseNumber,true);
  for(const key of ['balcony','airConditioning','privateGarden','insulated','solarPanels','isAttic'])assert.equal(property[key],null,key+' must preserve the unspecified state');
@@ -78,15 +79,15 @@ export async function checkPublicListingRefinements(call,baseProperty){
  assert.equal(listingContext.item.property.addressDetails,null,'The detail context never needs even an owned geocoding payload');
  const ordinary=(await call('/feed',{token:buyer})).items.find(row=>row.propertyId===property.id);
  for(const key of ['compatibilityScore','isExact','matchDetails'])assert.deepEqual(listingContext.item[key],ordinary[key],'Public detail and discovery must use the same '+key);
- map=await call(propertyMap);assert.deepEqual(map.locationIds,[]);assert.match(map.externalUrl,/^https:\/\/www\.google\.com\/maps\/search\/\?api=1&query=/);assert.match(decodeURIComponent(map.externalUrl),/OTTHONRA TEST 82/);
+ map=await call(propertyMap);assert.deepEqual(map.locationIds,[]);assert.match(map.externalUrl,/^https:\/\/www\.google\.com\/maps\/search\/\?api=1&query=/);assert.ok(decodeURIComponent(map.externalUrl).includes(canonicalStreet+' 82'));
  noPrivate(map,[property.id]);
  const stored=(await call('/me/entities',{token:seller})).properties.find(row=>row.id===property.id);
  for(const key of ['hideStreet','hideHouseNumber','balcony','airConditioning','privateGarden','insulated','solarPanels'])assert.equal(stored[key],false,key+' false must survive actual EF/MySQL persistence');
  assert.equal(stored.isAttic,true);assert.equal(stored.energyRatingScheme,'2023');
- detail=await call(publicPath);assert.equal(detail.listing.street,'OTTHONRA TEST');assert.equal(detail.listing.houseNumber,'82');assert.equal(detail.listing.address,'OTTHONRA TEST 82');noPrivate(detail,[property.id]);
+ detail=await call(publicPath);assert.equal(detail.listing.street,canonicalStreet);assert.equal(detail.listing.houseNumber,'82');assert.equal(detail.listing.address,canonicalStreet+' 82');noPrivate(detail,[property.id]);
  property=await call('/properties/'+property.id,{token:seller,method:'PUT',body:{...modern,hideHouseNumber:true}});
- map=await call(propertyMap);assert.equal(map.externalUrl,null);assert.ok(map.locationIds.length===1);assert.ok(!JSON.stringify(map).includes('OTTHONRA TEST'));
- detail=await call(publicPath);assert.equal(detail.listing.street,'OTTHONRA TEST');assert.equal(detail.listing.houseNumber,'');assert.equal(detail.listing.address,'OTTHONRA TEST');
+ map=await call(propertyMap);assert.equal(map.externalUrl,null);assert.ok(map.locationIds.length===1);assert.ok(!JSON.stringify(map).includes(canonicalStreet));
+ detail=await call(publicPath);assert.equal(detail.listing.street,canonicalStreet);assert.equal(detail.listing.houseNumber,'');assert.equal(detail.listing.address,canonicalStreet);
  search=await call('/searches/'+search.id,{token:buyer,method:'PUT',body:{...criteria,atticPreference:'exclude'}});
  assert.equal(await has(),false,'Known attic homes must not satisfy the exclusion');
  const nonAttic={...modern,isAttic:false,hideStreet:true,hideHouseNumber:false};

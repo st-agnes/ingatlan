@@ -8,7 +8,7 @@ import {matchComparisonMarkup,matchScoreTitle,matchScoreClass} from './matching-
 import {FEEDBACK_OPTIONS,FEEDBACK_PACKAGE_SIZES} from './feedback.js';
 import {ACCOUNT_TYPE_OPTIONS, REPORT_REASON_OPTIONS, getReportReasons, normalizeAccountType, likeCost} from './accounts.js';
 import { searchLocations, getLocation, resolveLegacyLocations, MAX_SEARCH_LOCATIONS, toggleMapLocation } from './locations.js';
-import { getModel, connectApi, disconnectApi, hostedMode, deploymentEnvironment, fetchLanding, fetchPublicListing, getListingContext, getListingProfiles, getListingEntry, getListingMap, detectLandingRegion, findPublicLocations, findPublicStreets, API_CONFIG_KEY } from './api.js';
+import { getModel, connectApi, disconnectApi, hostedMode, deploymentEnvironment, fetchLanding, fetchPublicListing, getListingContext, getListingProfiles, getListingEntry, getListingMap, detectLandingRegion, findPublicLocations, findPublicStreets, validatePublicPropertyAddress, API_CONFIG_KEY } from './api.js';
 import { DRAFT_STORAGE_KEY, createDraft, updateDraft, loadDraft, saveDraft, clearDraft, prepareDraftForAuth, releaseDraftAuthEmail, bindDraft, prepareDraftSave, prefillFromTeaser, suggestEntityTitle, originFromListing, originFromSearchCopy, prefillFromSearchClone, originFromLocations, originBlank, sameDraftOrigin, isEmptySearchDraft } from './onboarding.js';
 import { CONDITION_OPTIONS, BUILDING_OPTIONS, CONSTRUCTION_AGE_OPTIONS, VIEW_OPTIONS, CEILING_HEIGHT_OPTIONS, FLOOR_OPTIONS, HEATING_OPTIONS, PARKING_OPTIONS, normalizeCondition, normalizeBuilding, normalizePropertyRooms, roomLabel } from './attributes.js';
 import { attributeCardIllustration, buildingHelp } from './attribute-card-art.js';
@@ -1443,19 +1443,24 @@ async function resumeOnboardingSession(event){
  try{const current=getModel();if(!current)return;model=current;if(onboardingSaveError&&event?.type!=='storage')return;await completeOnboardingDraft();}catch(error){authMessage=error.message||'A munkamenet nem tölthető be.';}
 }
 
+const authDraftBaselines=new WeakMap();
 function authPage(){cancelLandingReadIfAway();
  cleanupPublicEditor();
  let draft=entryDraftAuthPaused()?null:readOnboardingDraft();const registering=authMode==='register';
  document.title=`${registering?'Regisztráció':'Bejelentkezés'} · lakáspiac.com`;
  document.getElementById('app').innerHTML=`<main class="auth-main"><a class="brand" href="#landing" data-action="landing">lakáspiac.com</a><button class="auth-back" data-action="landing">← Vissza a kezdőoldalra</button><div class="notice" style="margin:24px 0">${icon('shield')}<strong>${esc(environmentLabel())}</strong>${hostedTest?' · Kipróbálásra szánt környezet.':''}</div><form class="panel settings-panel" id="hosted-auth-form">${onboardingAuthNotice(draft)}<h1 style="font-size:25px;margin-bottom:12px">${registering?'Hozd létre a fiókodat.':'Jelentkezz be a lakáspiac.com-ra.'}</h1>${registering?'':'<p class="detail-copy">Folytasd ott, ahol abbahagytad: a mentett kereséseid és ingatlanjaid várnak.</p>'}${registering?nameFields({}, {registration:true}):''}${registering?privateField('email','E-mail-cím',draft?.expectedEmail||'','email','required autocomplete="username" placeholder="pl. pelda@example.com"'):field('email','E-mail-cím',draft?.expectedEmail||'','email','required autocomplete="username" placeholder="pl. pelda@example.com"')}${field('password','Jelszó','','password','required minlength="6" maxlength="128" placeholder="Legalább 6 karakter" autocomplete="'+(registering?'new-password':'current-password')+'"')}${registering?phoneField('phone','',{inlinePrivacy:true})+registrationPrivacyNotice()+accountTypeSelect():''}<p id="auth-error" class="auth-error" role="alert" tabindex="-1">${esc(authMessage||initError||'')}</p><button class="btn btn-dark btn-full" type="submit">${registering?'Fiók létrehozása':'Bejelentkezés'}</button><button class="btn btn-outline btn-full" style="margin-top:12px" type="button" data-action="auth-mode" data-mode="${registering?'login':'register'}">${registering?'Már van fiókom':'Új fiókot hozok létre'}</button></form>${registering?'<p class="auth-required-legend"><span class="required-marker" aria-hidden="true">*</span>: kötelezően kitöltendő mező</p>':''}</main>`;
  decorateRequiredFields(document.getElementById('hosted-auth-form'));bindPhoneValidation(document.getElementById('f-phone'));
- document.getElementById('hosted-auth-form').addEventListener('submit',async e=>{
+ const authForm=document.getElementById('hosted-auth-form');authDraftBaselines.set(authForm,draft);
+ authForm.addEventListener('submit',async e=>{
   e.preventDefault();if(busy)return;
   const form=e.currentTarget,data=Object.fromEntries(new FormData(form)),button=form.querySelector?.('button[type="submit"]'),errorBox=document.getElementById('auth-error');
+  draft=authDraftBaselines.get(form);
   const submission={form,draftId:draft?.id,entryId:loadListingEntryIntent()?.id};let authDraft=null;authSubmission=submission;
   if(button)button.disabled=true;if(errorBox)errorBox.textContent='';busy=true;
   try{
    if(registering&&!String(data.phone||'').trim())throw new Error('Add meg a telefonszámodat.');
+   // Validate every local registration field before binding the draft email.
+   const registration=registering?{...normalizeUserNames(data,{strict:true}),phone:normalizeHungarianPhone(data.phone),accountType:normalizeAccountType(data.accountType||'private',{strict:true})}:undefined;
    if(draft&&['awaiting-auth','saving'].includes(draft.phase)){
     const latest=readOnboardingDraft();
     if(!latest||JSON.stringify(latest)!==JSON.stringify(draft))throw new Error('A piszkozat időközben másik lapon megváltozott. Nyisd meg újra a regisztrációt.');
@@ -1463,21 +1468,28 @@ function authPage(){cancelLandingReadIfAway();
     if(expected&&expected!==String(data.email).trim().toLowerCase())throw new Error('A piszkozat mentéséhez az eredetileg megadott e-mail-címmel jelentkezz be.');
     // Keep this form's baseline in sync with its own local write. A subsequent
     // retry must still reject a real sibling-tab change, not our own timestamp.
-    draft=saveDraft(prepareDraftForAuth(draft,data.email));authDraft=draft;
+    draft=saveDraft(prepareDraftForAuth(draft,data.email));authDraft=draft;authDraftBaselines.set(form,draft);
    }
-   const connected=await connectApi(location.origin,data.email,data.password,registering?{...normalizeUserNames(data,{strict:true}),phone:normalizeHungarianPhone(data.phone),accountType:data.accountType||'private'}:undefined);
+   const connected=await connectApi(location.origin,data.email,data.password,registration);
    if(authSubmission!==submission||document.getElementById('hosted-auth-form')!==form||!['#login','#register'].includes(routeLocation.hash))return;
    model=connected;authMessage='';initError=null;if(submission.entryId&&await resumeListingEntryAfterAuth(submission.entryId))return;if(await completeOnboardingDraft())return;
    page='discover';tab='recommended';imageIndex=0;routeLocation.hash='discover';await render();
   }catch(error){
-   if(authSubmission===submission&&error.code!=='AUTH_ATTEMPT_SUPERSEDED'&&document.getElementById('hosted-auth-form')===form){
-    if(registering&&error.registrationRejected===true&&authDraft?.phase==='awaiting-auth'&&!authDraft.ownerId){
+   // A definite auth rejection releases only this exact unowned snapshot, even
+   // if navigation replaced its form while the request was pending. Never
+   // release another tab's edit, a verified owner or an uncertain save receipt.
+   if(authSubmission===submission&&error.code!=='AUTH_ATTEMPT_SUPERSEDED'){
+    if((error.authenticationRejected===true||registering&&error.registrationRejected===true)&&authDraft?.phase==='awaiting-auth'&&!authDraft.ownerId){
      const latest=readOnboardingDraft();
      if(latest&&JSON.stringify(latest)===JSON.stringify(authDraft)){
-      try{draft=saveDraft(releaseDraftAuthEmail(latest,data.email));}catch(storageError){error=storageError;}
+      try{
+       draft=saveDraft(releaseDraftAuthEmail(latest,data.email));authDraftBaselines.set(form,draft);
+       const mounted=document.getElementById('hosted-auth-form');
+       if(mounted&&JSON.stringify(authDraftBaselines.get(mounted))===JSON.stringify(authDraft))authDraftBaselines.set(mounted,draft);
+      }catch(storageError){error=storageError;}
      }
     }
-    if(errorBox){errorBox.textContent=error.message||'A bejelentkezés nem sikerült.';errorBox.focus?.({preventScroll:true});errorBox.scrollIntoView?.({block:'nearest'});}
+    if(document.getElementById('hosted-auth-form')===form&&errorBox){errorBox.textContent=error.message||'A bejelentkezés nem sikerült.';errorBox.focus?.({preventScroll:true});errorBox.scrollIntoView?.({block:'nearest'});}
    }
   }finally{if(authSubmission===submission){authSubmission=null;busy=false;}if(button)button.disabled=false;}
  });
@@ -1503,7 +1515,8 @@ function readProfileInsights(owner,profile,options={}){
 }
 function insightStatsMarkup(stats,kind){
  const property=kind==='property',stat=(label,value,unit,copy)=>`<article class="panel insight-stat"><p>${label}</p><strong>${num(value)}<small>${unit}</small></strong>${copy?`<span>${copy}</span>`:''}</article>`;
- return `<div class="insight-stats">${stat('Látták',stats.uniqueViewers||0,' ember',property?'Egy kereső egyszer számít.':'Egy eladó egyszer számít.')}${stat('Kedvelték',(property?stats.buyerLikes:stats.sellerLikes)||0,property?' kereső':' eladó',property?'Az ingatlan iránt érdeklődők.':'Ezek az eladók érdeklődtek a keresésed iránt.')}${stat(property?'Kedvelt keresések':'Kedvelt ingatlanok',(property?stats.sellerLikes:stats.buyerLikes)||0,property?' keresés':' ingatlan',property?'Ennyi kereséshez ajánlottad.':'Ennyi ingatlannál jelezted az érdeklődésedet.')}${stat('Párosítási arány',stats.matchRate||0,'%',`${num(stats.matchedViewers||0)} megtekintővel kölcsönös az érdeklődés.`)}</div>`;
+ const matchRate=Number(stats.uniqueViewers)>0?stat('Párosítási arány',stats.matchRate||0,'%',`${num(stats.matchedViewers||0)} megtekintővel kölcsönös az érdeklődés.`):'<article class="panel insight-stat"><p>Párosítási arány</p><strong>–</strong><span>Még nincs mért megtekintés.</span></article>';
+ return `<div class="insight-stats">${stat('Látták',stats.uniqueViewers||0,' ember',property?'Egy kereső egyszer számít.':'Egy eladó egyszer számít.')}${stat('Kedvelték',(property?stats.buyerLikes:stats.sellerLikes)||0,property?' kereső':' eladó',property?'Az ingatlan iránt érdeklődők.':'Ezek az eladók érdeklődtek a keresésed iránt.')}${stat(property?'Kedvelt keresések':'Kedvelt ingatlanok',(property?stats.sellerLikes:stats.buyerLikes)||0,property?' keresés':' ingatlan',property?'Ennyi kereséshez ajánlottad.':'Ennyi ingatlannál jelezted az érdeklődésedet.')}${matchRate}</div>`;
 }
 function propertyInsightsPage(){
  const profile=activeInsightsProfile(),property=profile?.entity;
@@ -1564,6 +1577,39 @@ function observeCandidateImpression(){
  const record=()=>{if(!discoveryReady||deferredFeedbackPrompt||feedbackPrompt||!current()||state?.user?.id!==userId||page!=='discover'||tab!=='recommended'||feed[0]?.id!==candidate.id||recordedImpressions.has(key))return;recordedImpressions.add(key);Promise.resolve().then(()=>{if(!current()){recordedImpressions.delete(key);return;}return currentModel.recordImpression(propertyId,searchId);}).catch(error=>{recordedImpressions.delete(key);if(error.status===401&&hosted&&current())expireSession(error.message).catch(()=>{});});};
  if(typeof globalThis.IntersectionObserver==='function'){const observer=new IntersectionObserver(entries=>{if(version!==renderVersion){observer.disconnect();return;}if(entries.some(entry=>entry.isIntersecting&&entry.intersectionRatio>=.25)){observer.disconnect();record();}},{threshold:.25});impressionObserver=observer;observer.observe(card.querySelector?.(kind==='property'?'.property-image':'.discovery-search-cover')||card);}
  else record();
+}
+
+// A fetched page is not a view. Observe only its actually painted foreign
+// listings, just as discovery does, and reuse the per-person deduplication.
+let additionalImpressionVersion=0;
+function observeAdditionalListingImpressions(){
+ if(!isPublicListing()&&page==='discover'&&tab==='recommended')return;
+ impressionObserver?.disconnect();impressionObserver=null;const generation=++additionalImpressionVersion;
+ if(typeof globalThis.IntersectionObserver!=='function'||typeof model?.recordImpression!=='function'||!state?.user?.id||!state.active?.id||feedbackPrompt||document.hidden||notificationPopup)return;
+ const owner=model,session=onboardingSessionKey(),userId=state.user.id,active={...state.active},route=routeLocation.hash,modal=document.querySelector('.modal'),root=modal||document.getElementById('app'),targets=[];
+ if(!root)return;
+ const add=(element,propertyId,searchId)=>{if(element&&propertyId&&searchId&&(active.kind==='property'?propertyId:searchId)===active.id)targets.push({element,propertyId,searchId,key:`${userId}:${active.kind==='property'?'search':'property'}:${active.kind==='property'?searchId:propertyId}`});};
+ if(!modal&&isPublicListing()){
+  const view=publicListingView,context=view?.context,pair=context?.item?.pair;
+  if(currentListingConnectionView(view)&&!view.contextError&&context?.available!==false&&context?.item&&context.compatible&&sameActive(context.active,active)){const listing=document.getElementById('public-listing');add(listing?.querySelector('.public-listing-heading')||listing,pair?.propertyId,pair?.searchId);}
+ }else {
+  const scope=modal?root:document,notification=currentNotificationIncoming()?.item;
+  for(const element of scope.querySelectorAll('[data-incoming-decision-id]')){const item=[...incoming,notification].find(item=>item?.incomingDecisionId===element.dataset.incomingDecisionId);if(item&&!item.archived&&item.compatible!==false)add(element,item.pair?.propertyId,item.pair?.searchId);}
+  for(const element of scope.querySelectorAll('[data-seen-match-id]')){const match=activeProfileMatches().find(item=>item.id===element.dataset.seenMatchId);if(match&&!matchCounterpart(match).entity?.archived)add(element,match.property?.id,match.search?.id);}
+ }
+ if(!targets.length)return;
+ const current=()=>generation===additionalImpressionVersion&&model===owner&&onboardingSessionKey()===session&&state?.user?.id===userId&&sameActive(state.active,active)&&routeLocation.hash===route&&document.querySelector('.modal')===modal&&!notificationPopup&&!document.hidden;
+ const observer=new IntersectionObserver(entries=>{
+  if(!current()){observer.disconnect();return;}
+  for(const entry of entries){
+   if(!entry.isIntersecting||entry.intersectionRatio<.25)continue;
+   const target=targets.find(item=>item.element===entry.target||(targets.length===1&&!entry.target));if(!target||!document.contains(target.element)||target.element.offsetParent===null||recordedImpressions.has(target.key))continue;
+   recordedImpressions.add(target.key);while(recordedImpressions.size>1000)recordedImpressions.delete(recordedImpressions.values().next().value);
+   observer.unobserve?.(target.element);
+   Promise.resolve().then(()=>{if(!current()){recordedImpressions.delete(target.key);return;}return owner.recordImpression(target.propertyId,target.searchId);}).catch(error=>{recordedImpressions.delete(target.key);if(error.status===401&&hosted&&current())expireSession(error.message).catch(()=>{});});
+  }
+ },{threshold:.25});
+ impressionObserver=observer;for(const target of targets)if(!recordedImpressions.has(target.key))observer.observe(target.element);
 }
 
 function sameActive(a,b){return (!a?.id&&!b?.id)||(a?.kind===b?.kind&&a?.id===b?.id);}
@@ -2294,7 +2340,7 @@ function applyMatchSeenReceipt(items,snapshot){
  updateActiveProfileNav();
 }
 function markRenderedMatchesSeen(){
- cancelMatchSeen();markRenderedIncomingSeen();
+ cancelMatchSeen();markRenderedIncomingSeen();observeAdditionalListingImpressions();
  if(!state?.user?.id||typeof model?.markMatchesSeen!=='function'||typeof globalThis.requestAnimationFrame!=='function'||document.visibilityState==='hidden'||document.hidden||notificationPopup)return;
  const modal=document.querySelector('.modal'),root=modal||document.getElementById('app'),scope=JSON.stringify([onboardingSessionKey(),state.user.id,state.active?.kind,state.active?.id,routeLocation.hash,!!modal]);
  if(scope!==matchSeenAttemptScope){matchSeenAttemptScope=scope;matchSeenAttemptedIds.clear();}
@@ -3143,7 +3189,7 @@ function openEditor(kind,id,options={}){
  const locationInput=`<div class="location-input-wrap" ${property?'id="property-location-query"':''}><input id="location-input" type="search" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="location-options" aria-describedby="${property?'location-help ':''}location-error" aria-required="true" autocomplete="off" placeholder="${property?'Pl. Debrecen vagy Budapest V. kerület':'Pl. Csapó utca vagy Debrecen'}"><div id="location-options" class="location-suggestions" role="listbox" aria-label="${property?'Települések és budapesti kerületek':'Települések, kerületek, utcák, városrészek és városkörnyékek'}" hidden></div></div>`;
  const locationChips='<div id="location-chips" class="location-chips" aria-label="Kiválasztott helyszínek"></div>';
  const locationFields=`<div id="location-picker" class="field location-picker${property?'':' location-search-layout'}">${property?'':'<div class="location-search-controls">'}<label for="location-input">${property?'Település vagy budapesti kerület':'Hol keresel otthont?'}${requiredMarker('location-input',true)}</label>${property?locationChips+locationInput:locationInput+locationChips}${property?'<small id="location-help">Válaszd ki az ingatlan pontos települését vagy budapesti kerületét.</small>':''}<small id="location-error" class="location-error" role="alert"></small>${property?'':'</div><div id="search-location-map" class="search-location-map" aria-label="Keresési helyszínek térképe"><p role="status">A térkép betöltése…</p></div>'}</div>`;
- const addressFields=property?`<div id="property-address-fields" ${selected.length?'':'hidden'}>${id&&(!address.street||!address.houseNumber)?'<p id="address-update-note" class="address-update-note">A mentéshez egészítsd ki a pontos címet utcával és házszámmal.</p>':''}<div class="property-address-grid"><div id="street-picker" class="field location-picker street-picker"><div class="address-label-row"><label for="f-street">Utca, közterület neve${requiredMarker('f-street',true)}</label><label class="address-visibility-choice" for="f-hideStreet"><input id="f-hideStreet" name="hideStreet" type="checkbox" ${item.hideStreet===true?'checked':''}>Elrejtés</label></div><div id="property-street-selected" class="property-street-selected" hidden></div><div id="property-street-query" class="location-input-wrap"><input id="f-street" name="street" type="search" value="${esc(address.street)}" required maxlength="180" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="street-options"><div id="street-options" class="location-suggestions" role="listbox" aria-label="Utcák a kiválasztott településen vagy kerületben" hidden></div></div></div><div class="field property-address-row"><div class="address-label-row"><label for="f-houseNumber">Házszám${requiredMarker('f-houseNumber',true)}</label><label id="house-number-visibility" class="address-visibility-choice" for="f-hideHouseNumber" ${item.hideStreet===true?'hidden':''}><input id="f-hideHouseNumber" name="hideHouseNumber" type="checkbox" ${item.hideStreet===true||item.hideHouseNumber===true?'checked':''}>Elrejtés</label></div><input id="f-houseNumber" name="houseNumber" type="text" value="${esc(address.houseNumber)}" required maxlength="32" autocomplete="address-line2" placeholder="Pl. 12/A"></div></div><input id="f-postalCode" name="postalCode" type="hidden" value="${esc(address.postalCode)}">${id&&item.addressDetails?.geocodedAt&&item.neighborhood?`<div class="derived-neighborhood">Városrész: <strong>${esc(item.neighborhood)}</strong></div>`:''}</div>`:'';
+ const addressFields=property?`<div id="property-address-fields" ${selected.length?'':'hidden'}>${id&&(!address.street||!address.houseNumber)?'<p id="address-update-note" class="address-update-note">A mentéshez egészítsd ki a pontos címet utcával és házszámmal.</p>':''}<div class="property-address-grid"><div id="street-picker" class="field location-picker street-picker"><div class="address-label-row"><label for="f-street">Utca, közterület neve${requiredMarker('f-street',true)}</label><label class="address-visibility-choice" for="f-hideStreet"><input id="f-hideStreet" name="hideStreet" type="checkbox" ${item.hideStreet===true?'checked':''}>Elrejtés</label></div><div id="property-street-selected" class="property-street-selected" hidden></div><div id="property-street-query" class="location-input-wrap"><input id="f-street" name="street" type="search" value="${esc(address.street)}" required maxlength="180" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="street-options"><div id="street-options" class="location-suggestions" role="listbox" aria-label="Utcák a kiválasztott településen vagy kerületben" hidden></div></div></div><div class="field property-address-row"><div class="address-label-row"><label for="f-houseNumber">Házszám${requiredMarker('f-houseNumber',true)}</label><label id="house-number-visibility" class="address-visibility-choice" for="f-hideHouseNumber" ${item.hideStreet===true?'hidden':''}><input id="f-hideHouseNumber" name="hideHouseNumber" type="checkbox" ${item.hideStreet===true||item.hideHouseNumber===true?'checked':''}>Elrejtés</label></div><input id="f-houseNumber" name="houseNumber" type="text" value="${esc(address.houseNumber)}" required maxlength="32" autocomplete="address-line2" placeholder="Pl. 12/A"></div></div><input id="f-postalCode" name="postalCode" type="hidden" value="${esc(address.postalCode)}"><p id="property-address-status" class="editor-save-status" role="status" aria-live="polite" hidden></p>${id&&item.addressDetails?.geocodedAt&&item.neighborhood?`<div class="derived-neighborhood">Városrész: <strong>${esc(item.neighborhood)}</strong></div>`:''}</div>`:'';
  const basics=`${locationFields}${addressFields}`;
  const typeChoice=`<input id="f-type" name="type" type="hidden" value="${esc(item.type||'')}"><div id="property-type-options" class="property-type-options" role="group" aria-label="Ingatlan típusa" aria-required="true" aria-describedby="property-type-error">${propertyTypes.map((type,index)=>`<button type="button" id="property-type-${index}" class="property-type-card" data-property-type="${esc(type)}" aria-pressed="${item.type===type}"><span class="property-type-illustration">${propertyTypeIllustration(type)}</span><span class="property-type-caption">${esc(type)}</span><span class="property-type-selected" aria-hidden="true">${icon('check')}</span></button>`).join('')}</div><p id="property-type-error" class="property-type-error" role="alert" hidden></p>`;
  const titleField=field('title',property?'Hirdetés címe':'Keresés címe (ez fog megjelenni az ingatlan-tulajdonosoknak)',item.title,'text','minlength="3" maxlength="150"');
@@ -3163,6 +3209,7 @@ function openEditor(kind,id,options={}){
   document.getElementById('f-postalCode').value=unchanged?address.postalCode:'';
  });
  const photoProgress=createPhotoUploadProgress(()=>!photoEditorDisposed&&editorCurrent());editorScope.photoProgress=photoProgress;
+ let invalidateAddressCheck=()=>{},addressCheckController=null;
  let photoEditor,photoEditorDisposed=false,photoEditorReady=Promise.resolve(null),locationAutocomplete,streetAutocomplete,locationMap,attributeUi,navUi,persistEditor=()=>{},acceptEditorDraft=()=>{},editingPropertyLocation=property&&(!selected.length||!!draft?.editor?.query),editingPropertyStreet=property&&!address.street.trim();
  const clearError=()=>{error.textContent='';input.setCustomValidity('');};
  const closeOptions=()=>{const open=!!(locationAutocomplete?.isOpen()||streetAutocomplete?.isOpen());locationAutocomplete?.close();streetAutocomplete?.close();attributeUi?.close();return open;};
@@ -3179,7 +3226,7 @@ function openEditor(kind,id,options={}){
   else selection.draw(selected);
   locationMap?.setSelection(selected.map(location=>location.id),focusId?{focusId}:{});drawStreet();
  };
- const invalidateStreet=()=>{selectedStreet=null;streetAutocomplete?.close();};
+ const invalidateStreet=()=>{invalidateAddressCheck();selectedStreet=null;streetAutocomplete?.close();};
  const chooseEditorLocation=(location,{fromMap=false,ancestorIds=[]}={})=>{
   if(!property&&fromMap){
    const ids=toggleMapLocation(selected.map(chosen=>chosen.id),location.id,{ancestorIds});
@@ -3195,9 +3242,9 @@ function openEditor(kind,id,options={}){
   chooseEditorLocation(location);
  }});
  if(!property)locationMap=mountSearchLocationMap(document.getElementById('search-location-map'),{selectedIds:selected.map(location=>location.id),onSelect:(id,options)=>{const location=getLocation(id);return ['city','district','neighborhood'].includes(location?.kind)?chooseEditorLocation(location,{fromMap:true,ancestorIds:options?.ancestorIds}):false;}});
- if(property)streetAutocomplete=editorAutocomplete({input:streetInput,list:streetList,container:streetPicker,prefix:'street',asynchronous:inline||typeof model?.findStreets==='function',lookup:(query,options)=>selected[0]?(inline?findPublicStreets(query,selected[0].id,12,options):typeof model?.findStreets==='function'?model.findStreets(query,selected[0].id,12,options):[]):[],filter:street=>street.kind==='street'&&!!street.streetName&&!!selected[0]&&street.city===selected[0].city&&(!selected[0].district||street.district===selected[0].district),onInput:()=>{selectedStreet=null;editingPropertyStreet=true;document.getElementById('f-postalCode').value='';},closeAll:closeOptions,emptyMessage:'Nincs utcajavaslat. A teljes utcanevet szabadon is megadhatod.',onChoose:street=>{
+ if(property)streetAutocomplete=editorAutocomplete({input:streetInput,list:streetList,container:streetPicker,prefix:'street',asynchronous:inline||typeof model?.findStreets==='function',lookup:(query,options)=>selected[0]?(inline?findPublicStreets(query,selected[0].id,12,options):typeof model?.findStreets==='function'?model.findStreets(query,selected[0].id,12,options):[]):[],filter:street=>street.kind==='street'&&!!street.streetName&&!!selected[0]&&street.city===selected[0].city&&(!selected[0].district||street.district===selected[0].district),onInput:()=>{invalidateAddressCheck();selectedStreet=null;editingPropertyStreet=true;document.getElementById('f-postalCode').value='';},closeAll:closeOptions,emptyMessage:'Nincs ilyen közterület a kiválasztott település katalógusában. Ellenőrizd az utcanevet.',onChoose:street=>{
   if(selected[0].id==='city:Budapest'&&street.district){const district=Array.from({length:23},(_value,index)=>getLocation(`district:Budapest:${index+1}`)).find(location=>location?.district===street.district);if(district){selected=[district];drawChips();}}
-  selectedStreet={id:street.id,streetName:street.streetName,locationId:selected[0].id};streetInput.value=street.streetName;
+  invalidateAddressCheck();selectedStreet={id:street.id,streetName:street.streetName,locationId:selected[0].id};streetInput.value=street.streetName;
   const postal=document.getElementById('f-postalCode'),codes=[...new Set((street.postalCodes||[]).filter(code=>/^[0-9]{4}$/.test(String(code))).map(String))];postal.value=codes.length===1?codes[0]:'';
   streetInput.setCustomValidity('');const note=document.getElementById('address-update-note');if(note)note.hidden=!!document.getElementById('f-houseNumber').value.trim();closeOptions();editingPropertyStreet=false;drawStreet();persistEditor();document.getElementById('property-street-edit')?.focus();
  }});
@@ -3209,7 +3256,7 @@ function openEditor(kind,id,options={}){
   cleanupPublicEditor();clearPrivateWorkspace();try{model=getModel();}catch{model=null;}document.getElementById('app').innerHTML='';void render();
  };
  window.addEventListener?.('storage',retireEditorSession);
- const cleanupEditor=()=>{photoEditorDisposed=true;photoProgress.clear();photoEditor?.cleanup();window.removeEventListener?.('storage',retireEditorSession);navUi?.destroy();attributeUi?.destroy();selection.destroy();locationMap?.destroy();locationAutocomplete.dispose();streetAutocomplete?.dispose();document.removeEventListener('pointerdown',dismissOutside,true);document.removeEventListener('focusin',dismissOutside);};
+ const cleanupEditor=()=>{addressCheckController?.abort();photoEditorDisposed=true;photoProgress.clear();photoEditor?.cleanup();window.removeEventListener?.('storage',retireEditorSession);navUi?.destroy();attributeUi?.destroy();selection.destroy();locationMap?.destroy();locationAutocomplete.dispose();streetAutocomplete?.dispose();document.removeEventListener('pointerdown',dismissOutside,true);document.removeEventListener('focusin',dismissOutside);};
  if(standalone)onboardingCleanup=cleanupEditor;else modalCleanup=cleanupEditor;
  drawChips();
  streetPicker?.addEventListener('click',event=>{if(!event.target.closest('#property-street-edit'))return;editingPropertyStreet=true;drawStreet();streetInput.focus();});
@@ -3254,7 +3301,7 @@ function openEditor(kind,id,options={}){
  form.addEventListener('change',event=>{if(event.target!==titleInput)syncTitle();});
  persistEditor=()=>{syncTitle();};
  const stepControls=property?[['location-input','f-street','f-houseNumber','f-postalCode'],[],['f-price','f-area','f-lotArea','f-wholeRooms','f-halfRooms'],['f-condition','f-floorOther','f-buildingFloorsOther','f-floor','f-buildingFloors','f-constructionAge','f-view','f-building','f-ceilingHeight'],['f-heatingType','f-insulated','f-energyRating-slider','f-airConditioning','f-solarPanels','f-privateGarden'],['f-title','property-images','f-description']]:[['location-input'],[],['f-minPrice','f-maxPrice','f-publicMaxPrice','f-minArea','f-maxArea','f-minRooms','f-maxRooms'],['f-ceilingHeight'],[],['f-title','f-moveIn','f-description']];
- if(property)for(const name of ['street','houseNumber','postalCode']){const control=document.getElementById(`f-${name}`);control.addEventListener('input',()=>{control.setCustomValidity('');const note=document.getElementById('address-update-note');if(note)note.hidden=!!(document.getElementById('f-street').value.trim()&&document.getElementById('f-houseNumber').value.trim());});}
+ if(property)for(const name of ['street','houseNumber','postalCode']){const control=document.getElementById(`f-${name}`);control.addEventListener('input',()=>{invalidateAddressCheck();control.setCustomValidity('');const note=document.getElementById('address-update-note');if(note)note.hidden=!!(document.getElementById('f-street').value.trim()&&document.getElementById('f-houseNumber').value.trim());});}
  const showStep=(index,focus=true)=>{
   currentStep=Math.max(0,Math.min(names.length-1,index));syncTitle({fallback:currentStep===names.length-1});closeOptions();form.setAttribute('data-editor-current-step',String(currentStep));
   names.forEach((name,i)=>{document.getElementById(`editor-step-${i}`).hidden=i!==currentStep;const button=document.getElementById(`editor-step-button-${i}`),status=i===currentStep?'current':completedSteps.has(i)?'completed':'upcoming';button.dataset.state=status;button.dataset.editorState=status;if(i===currentStep)button.setAttribute('aria-current','step');else button.removeAttribute('aria-current');});
@@ -3294,9 +3341,31 @@ function openEditor(kind,id,options={}){
   if(index===0&&(!selected.length||input.value.trim())){completedSteps.delete(index);showStep(index,false);input.focus();input.reportValidity?.();return false;}
   completedSteps.add(index);return true;
  };
- const goToStep=index=>{if(form.getAttribute('aria-busy')==='true'||!inline&&!ensureWorkspaceSession())return;if(index>currentStep)for(let step=0;step<index;step++)if(!validateStep(step))return;showStep(index);};
- names.forEach((name,index)=>document.getElementById(`editor-step-button-${index}`).addEventListener('click',e=>{e.preventDefault();goToStep(index);}));
- for(const suffix of ['', '-top']){document.getElementById('editor-back'+suffix).addEventListener('click',e=>{e.preventDefault();goToStep(currentStep-1);});document.getElementById('editor-next'+suffix).addEventListener('click',e=>{e.preventDefault();goToStep(currentStep+1);});}
+ let validatedAddressKey='';
+ const currentAddressInput=()=>({locationId:selected[0]?.id||'',city:selected[0]?.city||'',district:selected[0]?.district||'',street:streetInput?.value.trim()||'',streetId:selectedStreet?.locationId===selected[0]?.id&&selectedStreet?.streetName===streetInput?.value.trim()?selectedStreet.id:null,houseNumber:document.getElementById('f-houseNumber')?.value||'',postalCode:document.getElementById('f-postalCode')?.value||''});
+ const currentAddressKey=()=>JSON.stringify(currentAddressInput());
+ invalidateAddressCheck=()=>{validatedAddressKey='';addressCheckController?.abort();completedSteps.delete(0);const status=document.getElementById('property-address-status');if(status)status.hidden=true;};
+ const validateAddressStep=async()=>{
+  if(!property)return true;
+  const key=currentAddressKey();if(key===validatedAddressKey)return true;
+  const controller=new AbortController();addressCheckController?.abort();addressCheckController=controller;
+  const status=document.getElementById('property-address-status');status.hidden=false;status.classList.remove('is-error');status.setAttribute('role','status');status.textContent='Ellenőrizzük a címet…';form.setAttribute('aria-busy','true');
+  try{
+   const check=inline?validatePublicPropertyAddress:editorScope.model?.validatePropertyAddress?.bind(editorScope.model);
+   if(!check)throw new Error('A cím ellenőrzése most nem érhető el. Próbáld újra.');
+   const result=await check(currentAddressInput(),{signal:controller.signal});
+   if(controller.signal.aborted||!editorCurrent()||currentAddressKey()!==key)return false;
+   const location=getLocation(result.locationId);if(!location)throw new Error('A cím ellenőrzése nem sikerült. Próbáld újra.');
+   selected=[location];streetInput.value=result.street;document.getElementById('f-houseNumber').value=result.houseNumber;document.getElementById('f-postalCode').value=result.postalCode||'';
+   selectedStreet={id:result.streetId,streetName:result.street,locationId:location.id};editingPropertyStreet=false;editingPropertyLocation=false;validatedAddressKey=currentAddressKey();drawChips();status.hidden=true;return true;
+  }catch(error){
+   if(controller.signal.aborted||!editorCurrent()||currentAddressKey()!==key||error?.code==='API_READ_CANCELLED')return false;
+   completedSteps.delete(0);showStep(0,false);editingPropertyStreet=true;drawStreet();status.hidden=false;status.classList.add('is-error');status.setAttribute('role','alert');status.textContent=error.message||'A cím ellenőrzése nem sikerült. Próbáld újra.';streetInput.focus();status.scrollIntoView?.({block:'nearest'});return false;
+  }finally{if(addressCheckController===controller){addressCheckController=null;form.removeAttribute('aria-busy');persistEditor();}}
+ };
+ const goToStep=async index=>{if(form.getAttribute('aria-busy')==='true'||!inline&&!ensureWorkspaceSession())return;if(index>currentStep)for(let step=0;step<index;step++){if(!validateStep(step))return;if(step===0&&property&&currentAddressKey()!==validatedAddressKey&&!await validateAddressStep())return;}if(editorCurrent())showStep(index);};
+ names.forEach((name,index)=>document.getElementById(`editor-step-button-${index}`).addEventListener('click',e=>{e.preventDefault();return goToStep(index);}));
+ for(const suffix of ['', '-top']){document.getElementById('editor-back'+suffix).addEventListener('click',e=>{e.preventDefault();return goToStep(currentStep-1);});document.getElementById('editor-next'+suffix).addEventListener('click',e=>{e.preventDefault();return goToStep(currentStep+1);});}
  propertyTypes.forEach((type,index)=>document.getElementById(`property-type-${index}`).addEventListener('click',event=>{event.preventDefault();if(currentStep!==1||form.getAttribute('aria-busy')==='true'||!inline&&!ensureWorkspaceSession())return;typeInput.value=type;updateType();}));
  if(inline){
   input.value=draft.editor?.query||'';
@@ -3337,7 +3406,8 @@ function openEditor(kind,id,options={}){
   syncRoomReadouts();validateNumbers();syncTitle();persistEditor();
  });
  showStep(draft?.step??options.step??0,false);
- form.addEventListener('submit',async e=>{e.preventDefault();if(currentStep<names.length-1&&!editing){goToStep(currentStep+1);return;}if(form.getAttribute('aria-busy')==='true'||onboardingSaving||!editorCurrent()||!inline&&busy)return;syncTitle({fallback:true});for(let step=0;step<names.length;step++)if(!validateStep(step))return;
+ form.addEventListener('submit',async e=>{e.preventDefault();if(currentStep<names.length-1&&!editing)return goToStep(currentStep+1);if(form.getAttribute('aria-busy')==='true'||onboardingSaving||!editorCurrent()||!inline&&busy)return;syncTitle({fallback:true});for(let step=0;step<names.length;step++)if(!validateStep(step))return;
+  if(property&&!await validateAddressStep())return;
   if(property){try{await photoEditorReady;await photoEditor?.flush?.();await photoEditor?.validateForSave?.();if(!editorCurrent())return;}catch(error){if(error?.photoSelection)return;const status=document.getElementById('editor-save-status');if(editorCurrent()){status.hidden=false;status.classList.add('is-error');status.setAttribute('role','alert');status.textContent=error.message;}return;}}
   const formData=new FormData(form),data=Object.fromEntries(formData);data.balcony=property?nullableFormBoolean(data.balcony):formData.has('balcony');data.elevator=formData.has('elevator');if(property){data.isAttic=!['Lakás','Üzlethelyiség'].includes(data.type)?null:(document.getElementById('f-isAttic').dataset.touched!=='true'&&item.isAttic==null?null:document.getElementById('f-isAttic').checked);data.hideStreet=document.getElementById('f-hideStreet').checked;data.hideHouseNumber=data.hideStreet||document.getElementById('f-hideHouseNumber').checked;data.address=item.address??'';for(const name of ['street','houseNumber','postalCode'])data[name]=String(data[name]??'').trim();data.streetId=selectedStreet&&selectedStreet.locationId===selected[0].id&&selectedStreet.streetName===data.street?selectedStreet.id:null;data.locationId=selected[0].id;data.city=selected[0].city;data.district=selected[0].district||'';data.lotArea=data.type==='Ház'&&data.lotArea!==''&&data.lotArea!=null?Number(data.lotArea):null;data.floor=['Lakás','Üzlethelyiség'].includes(data.type)&&hasAttribute(data.floor)?Number(data.floor):null;data.floorIsUpperRange=['Lakás','Üzlethelyiség'].includes(data.type)&&floorRangeInput.value==='true';data.buildingFloors=['Lakás','Üzlethelyiség'].includes(data.type)&&hasAttribute(data.buildingFloors)?Number(data.buildingFloors):null;if(data.type==='Ház'){data.balcony=false;data.elevator=false;}data.parkingTypes=[...formData].filter(([name])=>name==='parkingTypes').map(([,value])=>value);data.wholeRooms=Number(data.wholeRooms);data.halfRooms=Number(data.halfRooms);data.rooms=data.wholeRooms+data.halfRooms/2;for(const name of ['insulated','airConditioning','solarPanels','privateGarden'])data[name]=nullableFormBoolean(data[name]);data.images=String(data.images||'').split('\n').map(x=>x.trim()).filter(Boolean);data.photoCapacity=photoEditor?.getPhotoCapacity()??item.photoCapacity??10;}else{data.hideMaxPrice=document.getElementById('f-hideMaxPrice').checked;if(!data.hideMaxPrice)data.publicMaxPrice=null;for(const name of ['excludeTopFloor','excludeGroundFloorAndBelow','airConditioning','privateGarden'])data[name]=formData.has(name);data.financing=item.financing??'';data.locationIds=selected.map(x=>x.id);data.city=selected[0].city;data.districts=selected.filter(x=>x.district).map(x=>x.district);for(const key of ['minPrice','publicMaxPrice','minRooms','maxArea','maxRooms'])data[key]=data[key]===''||data[key]==null?null:Number(data[key]);for(const key of ['conditions','buildings','constructionAges','views','heatingTypes','floors'])data[key]=[...formData].filter(([name])=>name===key).map(([,value])=>key==='floors'?Number(value):value);data.ceilingHeight=data.ceilingHeight||'';if(data.type==='Ház'){data.atticPreference='';data.floors=[];data.balcony=false;data.elevator=false;data.excludeTopFloor=false;data.excludeGroundFloorAndBelow=false;}if(data.type!=='Lakás'){data.privateGarden=false;}}if(inline){persistEditor();const latest=readOnboardingDraft();if(!latest||latest.id!==draft.id||latest.phase!=='editing'||JSON.stringify(latest)!==onboardingRenderedDraft)return;const completed=updateDraft(latest,{data,step:names.length-1,editor:{query:'',completedSteps:names.map((_name,index)=>index),locations:selected}});onboardingSaveError='';if(model){acceptEditorDraft(saveOnboardingEditorDraft(completed));return completeOnboardingDraft({editorScope:{...editorScope,form,current:editorCurrent,photoEditor}});}saveDraft(prepareDraftForAuth(completed));cleanupPublicEditor();authMode='register';routeLocation.hash='register';authPage();return;}return run(async release=>{
   const status=document.getElementById('editor-save-status'),saveButtons=['editor-save','editor-save-top'].map(id=>document.getElementById(id)),saveLabels=saveButtons.map(button=>button.innerHTML);

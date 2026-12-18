@@ -152,3 +152,19 @@ csendben, és nem társítunk találgatással egy másik településhez.
 A `scripts/import-streets.py` külön, offline adat-előkészítő: a postai neveket a saját településlistára oldja fel, és ismeretlen településnél megáll. Normál build és deploy nem tölti le újra a postai XML-t. CI-ben a `--check` a rögzített forrás egyezőségét ellenőrzi.
 
 A .NET-build a rögzített katalógusból készíti el az API-ba ágyazott keresőindexet. A gépelés közbeni javaslatok ezt használják. SQL-es `StreetCatalog` másolat nincs; telepítéskor csak az ingatlanok `Properties.StreetId` kapcsolatának verziózott ellenőrzése/javítása fut. A `__OtthonraStreetAssociation` az elvégzett ellenőrzés verzióját őrzi. Az új ingatlanok mentése ugyanazzal a katalógussal ellenőrzi az utca és település megfelelőségét.
+
+`Properties.StreetId` kötelező, `NOT NULL` katalógusazonosító. A `Properties.Street`
+oszlop megszűnt: a közterület megjelenített neve az API-ba épített katalógus adott
+azonosítójú bejegyzéséből származik, új SQL-lekérdezés nélkül. A `Property.Street`
+C# adapter csak a bevitt szöveg átmeneti ellenőrzését és a név megjelenítését
+szolgálja, nem adatbázismező. A mentési API nem fogad el a településhez nem
+illeszkedő, ismeretlen vagy többféleképpen feloldható utcát. A katalógusban
+házszámok nincsenek; a katalógusellenőrzés nem igazolja egy adott házszám létezését.
+
+A `20261217-required-catalogue-street` telepítési migráció először a régi utcanevek
+alapján feloldja a kapcsolatokat és egységesíti a házszámokat, majd elhagyja a régi
+szöveges utcaoszlopot. A SQL-séma megköveteli a kitöltött katalógusazonosítót és
+házszámot; az azonosító létezését a csomagolt katalógussal az API ellenőrzi, SQL-es
+katalógusmásolat és idegen kulcs nélkül. Nem javítható valódi cím esetén a migráció
+megáll, adatot nem töröl. Kizárólag az erre kifejezetten engedélyezett, eldobható
+TEST környezet cserélheti le az inkompatibilis adatokat az új tesztkatalógusra.

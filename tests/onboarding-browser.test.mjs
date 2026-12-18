@@ -1,3 +1,4 @@
+import {propertyAddressResponse} from './postal-address-browser-fixtures.mjs';
 /** Responsive anonymous and authenticated wizard integration. Deterministic HTTP fixtures isolate the browser;
  * backend/onboarding-smoke.mjs proves creation semantics against actual MySQL. */
 import {mockMapTiles} from './map-browser-network.mjs';
@@ -50,6 +51,7 @@ async function createFixture(browser,viewport){
   if(publicContext){const own=[...server.rows.values()].find(row=>row.id===server.active?.id);return json({available:false,active:own?{...own,kind:server.active.kind}:null,item:null,canDecide:false,myDecision:null,matchId:null,unavailableReason:own?'incompatible':'no_active_profile'});}
   if(/^\/listings\/(property|search)\/[^/]+\/connection$/.test(path))return json({connected:false});
   if(path==='/locations'){server.lookupRequests.push({authorization:request.headers().authorization,query:url.searchParams.get('q')});const query=url.searchParams.get('q')||'';return json({items:/Szeged/i.test(query)?[otherCity]:/Vénkert/i.test(query)?[quarter]:/Debrecen/i.test(query)?[city,quarter]:[]});}
+  if(path==='/property-address/validate'&&method==='POST'){const value=propertyAddressResponse(request.postDataJSON());return json(value.body,value.status);}
   if(path==='/streets')return json({items:[]});
   if(['/auth/register','/auth/login'].includes(path)){
    const body=request.postDataJSON();server.authRequests.push(body);
@@ -171,7 +173,7 @@ async function verifyTeaserSeeds(browser,viewport){
   await assertNoSourcePrivacy(page);await interact(viewport,page.locator('[data-action="onboarding-abandon"]'));await page.locator('.landing-search-card').first().waitFor();
   await startSourceDraft(page,viewport,page.locator('.landing-search-card [data-action="onboarding-start"]').first());await progress(page,0);assert.match(await page.locator('#location-chips').innerText(),/Debrecen/);assert.equal(await page.locator('#f-street').inputValue(),'');assert.equal(await page.locator('#f-houseNumber').inputValue(),'');
   await interact(viewport,page.locator('#editor-next'));await progress(page,0);assert.equal(await page.locator('#f-street').evaluate(element=>element.checkValidity()),false,'A teaser never supplies another property address');
-  await page.locator('#f-street').fill('OTTHONRA TEST');await page.locator('#f-houseNumber').fill('1');await choosePropertyType(page,'Lakás',locator=>interact(viewport,locator));await progress(page,2);
+  await page.locator('#f-street').fill('Böszörményi út');await page.locator('#f-houseNumber').fill('1');await choosePropertyType(page,'Lakás',locator=>interact(viewport,locator));await progress(page,2);
   for(const [name,value] of Object.entries({price:'50',area:'60',wholeRooms:'2',halfRooms:'1'}))assert.equal(await page.locator(`#f-${name}`).inputValue(),value,`Exact search teaser ${name}`);
   await assertNoSourcePrivacy(page);await interact(viewport,page.locator('[data-action="onboarding-abandon"]'));await page.locator('.landing-search-card').first().waitFor();
   await startSourceDraft(page,viewport,page.locator('.landing-search-card [data-action="onboarding-start"]').nth(1));await progress(page,0);assert.equal(await page.locator('#property-location-edit').count(),0,'Multiple source towns do not invent the seller location');
@@ -210,7 +212,7 @@ async function verifySignedInCreation(browser,viewport){
    }
    await progress(page,0);assert.equal(new URL(page.url()).hash,'#onboarding');assert.equal(await page.locator('#onboarding-page #entity-form').count(),1);assert.equal(await page.locator('.modal,#sidebar,#hosted-auth-form').count(),0,'Every signed-in creation entry uses the standalone wizard');
    if(entry==='workspace')await pickLocation(page,viewport,'location','Debrecen',city.id);
-   if(kind==='property'){await page.locator('#f-street').fill('OTTHONRA TEST');await page.locator('#f-houseNumber').fill('12');}
+   if(kind==='property'){await page.locator('#f-street').fill('Böszörményi út');await page.locator('#f-houseNumber').fill('12');}
    await choosePropertyType(page,'Lakás',locator=>interact(viewport,locator));await progress(page,2);
    if(kind==='search'){await page.locator('#f-maxPrice').fill('80');await page.locator('#f-minArea').fill('50');}
    else{await page.locator('#f-price').fill('50');await page.locator('#f-area').fill('60');await page.locator('#f-wholeRooms').fill('2');await page.locator('#f-halfRooms').fill('1');await fillRequiredSellerAttributes(page,locator=>interact(viewport,locator));}
@@ -302,7 +304,7 @@ async function verifyDraftOrigins(browser,viewport){
   const replacement=await draft(page);assert.notEqual(replacement.id,original.id,'A different, otherwise identical listing starts a new draft');assert.equal(replacement.origin.key,other.sourceKey);assert.equal(await page.locator('#f-maxPrice').inputValue(),'55');
   await showLanding(page);await startSourceDraft(page,viewport,page.locator(`.landing-search-card [data-source="${searchSource}"]`));await progress(page,0);await assertNoReplacementPrompt(page);
   const seller=await draft(page);assert.equal(seller.kind,'property');assert.notEqual(seller.id,replacement.id);assert.equal(seller.origin.key,searchSource);
-  await page.locator('#f-street').fill('OTTHONRA TEST');await page.locator('#f-houseNumber').fill('1');await choosePropertyType(page,'Lakás',locator=>interact(viewport,locator));await progress(page,2);await page.locator('#f-price').fill('123');await next(page,viewport,3);
+  await page.locator('#f-street').fill('Böszörményi út');await page.locator('#f-houseNumber').fill('1');await choosePropertyType(page,'Lakás',locator=>interact(viewport,locator));await progress(page,2);await page.locator('#f-price').fill('123');await next(page,viewport,3);
   await showLanding(page);assert.equal(await page.locator('#landing-recent-search').count(),0,'An unfinished seller property is not presented as a recent search');
   server.landing.searches.reverse();server.landing.searches.forEach((item,index)=>item.key=`search-${index+1}`);
   await page.reload({waitUntil:'domcontentloaded'});await page.locator('.landing-search-card').first().waitFor();await startSourceDraft(page,viewport,page.locator(`.landing-search-card [data-source="${searchSource}"]`));await progress(page,3);

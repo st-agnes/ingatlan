@@ -76,7 +76,7 @@ async function verify(browser,viewport){
   await query(page,'Debrecen');
   assert.equal(await page.locator('#location-options [data-location-id^="area:"]').count(),0);
   assert.equal(await page.locator('#location-options [data-location-id="city:Debrecen"]').count(),1);
-  await choose(page,interact,'city:Debrecen');assert.equal(await page.locator('#property-address-fields').isVisible(),true);await page.locator('#f-street').fill('Teszt utca');await page.locator('#f-houseNumber').fill('12/A');
+  await choose(page,interact,'city:Debrecen');assert.equal(await page.locator('#property-address-fields').isVisible(),true);await page.locator('#f-street').fill('Böszörményi út');await page.locator('#f-houseNumber').fill('12/A');
   const propertyTitle=`Pontos településű ingatlan – ${viewport.name}`;await choosePropertyType(page,'Lakás',interact);
   await (await editorField(page,'#f-price')).fill('65');await (await editorField(page,'#f-area')).fill('62');await (await editorField(page,'#f-wholeRooms')).fill('3');await (await editorField(page,'#f-halfRooms')).fill('0');
   await fillRequiredSellerAttributes(page,interact);await (await editorField(page,'#f-title')).fill(propertyTitle);await save(page,interact);

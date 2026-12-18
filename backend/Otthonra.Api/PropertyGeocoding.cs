@@ -28,6 +28,10 @@ public sealed class PropertyGeocodingService(IPropertyGeocoder geocoder)
     public async Task UpdateAsync(Property property, CancellationToken cancellationToken = default)
     {
         var address = Address(property);
+        // Persist the same spelling that is sent to Google, even when an
+        // equivalent spelling can reuse this property's existing coordinates.
+        property.HouseNumber = address.HouseNumber;
+        property.Address = address.Street + " " + address.HouseNumber;
         var key = PropertyGeocodingAddress.Key(address);
         if (property.GeocodingAddressKey == key && property.GeocodedAt.HasValue
             && !string.IsNullOrEmpty(property.GeocodingProvider) && !string.IsNullOrEmpty(property.GeocodingPlaceId)
@@ -60,12 +64,11 @@ public static class PropertyGeocodingAddress
     {
         var city = Clean(address.City, 100);
         var street = Clean(address.Street, 180);
-        var house = Clean(address.HouseNumber, 32);
+        var house = NormalizeHouseNumber(address.HouseNumber);
         var postal = Clean(address.PostalCode, 4);
         var location = LocationCatalog.ResolvePropertyInput(address.LocationId, city, null);
         if (address.OwnerId == Guid.Empty || address.PropertyId == Guid.Empty
             || Canonical(location.City) != Canonical(city) || street.Length == 0
-            || !Regex.IsMatch(house, @"^[0-9]{1,5}(?:(?:\s*[/\-]\s*[\p{L}0-9]{1,6})|(?:\s*\p{L}))?\.?$", RegexOptions.CultureInvariant)
             || postal.Length > 0 && !Regex.IsMatch(postal, @"^[1-9][0-9]{3}$", RegexOptions.CultureInvariant))
             throw InvalidAddress();
         return address with { City = location.City, Street = street, HouseNumber = house, PostalCode = postal, LocationId = location.Id };
@@ -78,7 +81,34 @@ public static class PropertyGeocodingAddress
     }
 
     internal static string Canonical(string? value) => Regex.Replace(Rules.Normalize(value ?? ""), @"\s+", " ").Trim().TrimEnd('.');
-    internal static string HouseKey(string? value) => Regex.Replace(Canonical(value).Replace(" ", ""), @"/(?=\p{L})", "");
+
+    /// <summary>One storage/provider spelling for house numbers, without losing suffixes or ranges.</summary>
+    public static string NormalizeHouseNumber(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value) || value.Length > 32
+            || value.Any(character => char.IsControl(character) && !char.IsWhiteSpace(character))) throw InvalidAddress();
+        var compact = string.Concat(value.Normalize(NormalizationForm.FormKC).Where(character => !char.IsWhiteSpace(character)))
+            .ToUpperInvariant();
+        compact = Regex.Replace(compact, @"\p{Pd}", "-").Replace('\u2044', '/').Replace('\u2215', '/');
+        var number = Regex.Match(compact, @"^([0-9]{1,5})\.?$", RegexOptions.CultureInvariant);
+        if (number.Success) return number.Groups[1].Value;
+
+        // A letter marks a suffix regardless of commonly typed punctuation.
+        // Numeric '/' suffixes and '-' ranges remain different addresses.
+        var letter = Regex.Match(compact, @"^([0-9]{1,5})[/\\.\-_:,]*([\p{L}]{1,6})\.?$", RegexOptions.CultureInvariant);
+        if (letter.Success) return letter.Groups[1].Value + "/" + letter.Groups[2].Value;
+        var numeric = Regex.Match(compact, @"^([0-9]{1,5})([/\-])([0-9]{1,6})\.?$", RegexOptions.CultureInvariant);
+        if (numeric.Success) return numeric.Groups[1].Value + numeric.Groups[2].Value + numeric.Groups[3].Value;
+        throw InvalidAddress();
+    }
+
+    internal static string HouseKey(string? value)
+    {
+        // A malformed provider candidate is simply not this address; it must
+        // not prevent checking a later, correctly formatted candidate.
+        try { return Regex.Replace(Canonical(NormalizeHouseNumber(value)), @"/(?=\p{L})", ""); }
+        catch (ApiException) { return ""; }
+    }
 
     public static string Key(PropertyGeocodingRequest address)
     {
@@ -262,7 +292,7 @@ public sealed class GooglePropertyGeocoder(IHttpClientFactory clients, IConfigur
     private static ApiException Unavailable() => new(503, "A címkereső szolgáltató jelenleg nem tudja feldolgozni a kérést. Próbáld később.");
 }
 
-/// <summary>Explicit synthetic address capability. Never resolves an ordinary address or invents a city centre.</summary>
+/// <summary>Explicit synthetic TEST capability; normal production always uses the real provider.</summary>
 public sealed class TestPropertyGeocoder : IPropertyGeocoder
 {
     public const string ReservedStreet = "OTTHONRA TEST";
@@ -271,26 +301,15 @@ public sealed class TestPropertyGeocoder : IPropertyGeocoder
     {
         cancellationToken.ThrowIfCancellationRequested();
         address = PropertyGeocodingAddress.Validate(address);
-        var ordinal = 0;
-        var postalFixture = false;
-        if (address.HouseNumber == "99999")
-        {
-            // Only the two designated, visibly fictional source-street cases
-            // can use their synthetic quarter points. This provider is itself
-            // gated to explicitly enabled Development/TEST; Google is separate.
-            var street = StreetCatalog.ResolveProperty(new Property { City = address.City, Street = address.Street,
-                PostalCode = address.PostalCode ?? "", LocationId = address.LocationId ?? "" });
-            ordinal = street?.Id switch {
-                "street:aae22ff8e2d0fa698c0291dc" => 1,
-                "street:6cd1dbc01d7aec3be234b7ba" => 2,
-                _ => 0
-            };
-            postalFixture = ordinal > 0;
-        }
-        if (!postalFixture && (PropertyGeocodingAddress.Canonical(address.Street) != ReservedStreet
-            || !int.TryParse(address.HouseNumber, NumberStyles.None, CultureInfo.InvariantCulture, out ordinal)
-            || ordinal is < 1 or > 9999))
-            throw new ApiException(400, "A tesztcímkereső csak a fenntartott tesztcímeket és a két kijelölt, 99999 házszámú kitalált postai példát fogadja el.");
+        var street = StreetCatalog.ResolveProperty(new Property { City = address.City, Street = address.Street,
+            PostalCode = address.PostalCode ?? "", LocationId = address.LocationId ?? "" });
+        if (street is null || !int.TryParse(Regex.Match(address.HouseNumber, @"^[0-9]+").Value,
+            NumberStyles.None, CultureInfo.InvariantCulture, out var ordinal) || ordinal is < 1 or > 99999)
+            throw new ApiException(400, "A tesztcímkereső csak a katalógusban szereplő közterületeket és érvényes házszámokat fogadja el.");
+
+        // Deterministic points are explicitly synthetic and only reachable
+        // through the existing opt-in Development/TEST provider registration.
+        // Never send test addresses to Google or claim these are verified homes.
 
         var choices = NeighborhoodCatalog.All.Where(area => area.City == address.City).OrderBy(area => area.Id, StringComparer.Ordinal).ToArray();
         NeighborhoodArea? area = null;
@@ -320,7 +339,7 @@ public sealed class TestPropertyGeocoder : IPropertyGeocoder
         if (point is null || !PropertyGeocodingAddress.ValidCoordinates(point.Latitude, point.Longitude))
             throw new ApiException(400, "Ehhez a településhez vagy kerülethez nincs előre meghatározott tesztcím.");
         return Task.FromResult(new PropertyGeocodeResult(point.Latitude, point.Longitude, "test-fixture",
-            "test-fixture:" + address.PropertyId.ToString("N") + ":" + (area?.Id[13..] ?? "city"), postalFixture ? "SYNTHETIC" : "test-fixture"));
+            "test-fixture:" + address.PropertyId.ToString("N") + ":" + (area?.Id[13..] ?? "city"), "SYNTHETIC"));
     }
 }
 

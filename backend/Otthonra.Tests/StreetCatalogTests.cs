@@ -208,4 +208,25 @@ public class StreetCatalogTests
         property.PostalCode = null!;
         Assert.Null(StreetCatalog.ResolveProperty(property));
     }
+
+    [Fact]
+    public void EnteredSellerStreetMustResolveAndItsDisplayNameComesFromTheChosenCatalogueIdentity()
+    {
+        var street = UniqueTownStreet("UTCA");
+        var input = new PropertyInput("Világos otthon", street.City, null, null, null, "Világos lakás.",
+            "Lakás", 50_000_000m, 60m, 2m, 1m, "Jó", "Tégla", null, false, [],
+            LocationId: "city:" + street.City, Street: Rules.Normalize(street.Name) + " u.", HouseNumber: "12 c.", BuildingFloors: 3);
+        var property = new Property();
+        Rules.Apply(property, input);
+        Assert.Equal(street.Id, property.StreetId);
+        Assert.Equal(street.StreetName, property.Street);
+        Assert.Equal("12/C", property.HouseNumber);
+        Assert.Equal(street.StreetName + " 12/C", property.Address);
+        Assert.Equal(400, Assert.Throws<ApiException>(() => Rules.Apply(new Property(), input with {
+            Street = "Biztosan nem létező kitalált tesztutca"
+        })).Status);
+        Assert.Equal(400, Assert.Throws<ApiException>(() => Rules.Apply(new Property(), input with {
+            StreetId = "street:000000000000000000000000"
+        })).Status);
+    }
 }

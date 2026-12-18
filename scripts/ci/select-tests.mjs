@@ -49,7 +49,7 @@ assign([
   'tests/model.test.mjs', 'tests/feedback.test.mjs', 'tests/seller-feedback-model.test.mjs',
   'tests/matching.test.mjs', 'tests/public-profile.test.mjs', 'tests/smoke-privacy.test.mjs',
   'tests/frontend.test.mjs', 'tests/api.test.mjs', 'tests/seller-feedback-api.test.mjs',
-  'tests/accounts.test.mjs', 'tests/phone-number.test.mjs', 'tests/user-names.test.mjs', 'tests/development.test.mjs', 'tests/locations.test.mjs',
+  'tests/property-address.test.mjs', 'tests/accounts.test.mjs', 'tests/phone-number.test.mjs', 'tests/user-names.test.mjs', 'tests/development.test.mjs', 'tests/locations.test.mjs',
   'tests/neighborhood-client.test.mjs', 'tests/neighborhood-map.test.mjs',
   'tests/neighborhood-map-data.test.mjs', 'tests/street-client.test.mjs',
   'tests/street-index-performance.test.mjs', 'tests/street-search-browser.test.mjs',
@@ -88,6 +88,7 @@ assign([
   'backend/onboarding-smoke.mjs', 'backend/onboarding-store.py',
   'backend/activity-notifications-smoke.mjs', 'backend/activity-notifications-store.py', 'backend/profile-activity-smoke.mjs'
 ], ['onboarding-integration']);
+assign(['tests/postal-address-browser-fixtures.mjs'], ['static-checks'], ['locations', 'workspace', 'onboarding']);
 assign(['backend/onboarding-store.py'], ['build-and-test']);
 assign(['backend/seed-smoke.mjs'], ['seed-importer']);
 // Test project C# sources are compiled only by build-and-test. Keep this exact:
@@ -104,7 +105,7 @@ assign([
   'MatchingGeographyTests', 'MatchingRankingTests', 'MatchingTests',
   'NeighborhoodMatchingTests', 'NeighborhoodRuntimeDataTests', 'NotificationVisitsTests',
   'PasswordValidationTests', 'PaymentSignatureTests', 'PhoneRequirementTests', 'PrebuiltStreetCatalogParityTests',
-  'PrebuiltStreetIndexFormatTests', 'PropertyAttributeTests', 'PropertyGeocodingTests',
+  'PrebuiltStreetIndexFormatTests', 'PropertyAddressValidationTests', 'PropertyAttributeTests', 'PropertyGeocodingTests',
   'PublicBudgetPublicTests', 'PublicBudgetTests', 'PublicLandingTests',
   'PublicListingConnectionsTests', 'PublicListingContextTests', 'PublicListingsTests',
   'PublicProfileTests', 'PublicSeoTests', 'PublicSitemapTests', 'RecommendationQueryTests', 'RequiredPropertyAttributesTests', 'SchemaAndInputTests',
@@ -160,7 +161,7 @@ export const SOURCE_OWNERS = Object.freeze({
     'dist/attributes.js', 'dist/contact-policy.js', 'dist/energy-rating.js',
     'dist/feedback.js', 'dist/locations-data.js', 'dist/locations.js',
     'dist/matching.js', 'dist/model.js', 'dist/neighborhood-demo-points.js',
-    'dist/neighborhoods-data.js', 'dist/onboarding.js', 'dist/phone-number.js',
+    'dist/neighborhoods-data.js', 'dist/onboarding.js', 'dist/phone-number.js', 'dist/property-address.js',
     'dist/public-profile.js', 'dist/regions-data.js', 'dist/street-demo-data.js',
     'dist/user-names.js'
   ].map(path => [path, ownership(['static-checks'], BROWSER_GROUP_IDS)]))
@@ -170,6 +171,7 @@ export const SOURCE_OWNERS = Object.freeze({
 // an accidentally omitted new UI/test file. Research tests remain full-only.
 export const FULL_VALIDATION_PATHS = Object.freeze([
   'dist/data/credit-pricing.json', 'scripts/generate-credit-pricing.mjs',
+  'backend/Otthonra.Api/PropertyAddressValidation.cs',
   'backend/Otthonra.Api/CreditPricing.cs', 'backend/Otthonra.Api/PropertyPhotoTerms.cs',
   'backend/Otthonra.Api/PropertyPhotos.cs', 'backend/Otthonra.Api/R2PhotoStorage.cs', 'backend/Otthonra.Api/PropertyImageProcessor.cs',
   // Shared persisted conversation read contract and deployment schema.

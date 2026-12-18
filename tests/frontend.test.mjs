@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import fs from 'node:fs/promises';
+import {gunzipSync} from 'node:zlib';
 import {createModel,demoPublicListing} from '../dist/model.js';
 import {searchLocations,getLocation,resolveLegacyLocations,locations,MAX_SEARCH_LOCATIONS,toggleMapLocation} from '../dist/locations.js';
 import * as propertyAttributes from '../dist/attributes.js';
@@ -26,6 +27,9 @@ import * as phoneNumberHelpers from '../dist/phone-number.js';
 import {fetchPublicListing as fetchApiPublicListing} from '../dist/api.js';
 import {regions as canonicalRegions} from '../dist/regions-data.js';
 
+
+const addressTestStreets=JSON.parse(gunzipSync(await fs.readFile(new URL('../dist/data/streets.json.gz',import.meta.url)))).filter(item=>item.id).map(item=>({...item,kind:'street'}));
+function testStreetName(context){const label=context?.document?.getElementById('property-location-edit')?.getAttribute('aria-label')?.replace(/: helyszín szerkesztése$/,'');const location=locations.find(item=>item.label===label)||getLocation(typeof context==='string'?context:'city:Debrecen');return addressTestStreets.find(item=>item.city===location.city&&(!location.district||item.district===location.district))?.streetName;}
 
 const publicSourceKey=(kind,character='a')=>kind+'-'+character.repeat(64);
 const landingRegions=[{id:'HU110',label:'Budapest'},{id:'HU321',label:'Hajdú-Bihar'},{id:'HU232',label:'Somogy'}];
@@ -193,7 +197,7 @@ test('DOM fixture markup stays fresh across root, nested and direct mutations wh
 });
 
 async function setup(options={}){
- const storage={getItem:()=>options.initialRaw?JSON.stringify(options.initialRaw):null,setItem:()=>{}},demoModel=createModel(storage),document=new Document();
+ const storage={getItem:()=>options.initialRaw?JSON.stringify(options.initialRaw):null,setItem:()=>{}},demoModel=createModel(storage,undefined,{streetLoader:async()=>addressTestStreets}),document=new Document();
  // This minimal DOM fixture exercises the immediate legacy picker unless a
  // test explicitly opts into the async catalogue callbacks below.
  delete demoModel.findLocations;delete demoModel.findStreets;
@@ -229,7 +233,7 @@ async function setup(options={}){
   prepareStoredPropertyPhotos:async(_scope,options)=>({images:[...(options.images||[])],photoCapacity:options.photoCapacity??10}),commitStoredPropertyPhotos:async()=>{},
   loadDraft:()=>onboardingHelpers.loadDraft(ctx.localStorage),saveDraft:draft=>onboardingHelpers.saveDraft(draft,ctx.localStorage),clearDraft:id=>onboardingHelpers.clearDraft(id,ctx.localStorage),
   ...listingEntryHelpers,...activityPresentation,loadListingEntryIntent:()=>listingEntryHelpers.loadListingEntryIntent(entrySessionStorage),saveListingEntryIntent:intent=>listingEntryHelpers.saveListingEntryIntent(intent,entrySessionStorage),clearListingEntryIntent:id=>listingEntryHelpers.clearListingEntryIntent(id,entrySessionStorage),pauseEntryDraftAuth:paused=>listingEntryHelpers.pauseEntryDraftAuth(paused,entrySessionStorage),entryDraftAuthPaused:()=>listingEntryHelpers.entryDraftAuthPaused(entrySessionStorage),sessionStorage:entrySessionStorage,
-  findPublicLocations:options.findPublicLocations||(async(query,limit,options)=>searchLocations(query,limit,options)),findPublicStreets:options.findPublicStreets||(async()=>[]),API_CONFIG_KEY:'otthonra.api',
+  findPublicLocations:options.findPublicLocations||(async(query,limit,options)=>searchLocations(query,limit,options)),findPublicStreets:options.findPublicStreets||(async()=>[]),validatePublicPropertyAddress:options.validatePublicPropertyAddress||((input,options)=>demoModel.validatePropertyAddress(input,options)),API_CONFIG_KEY:'otthonra.api',
   hostedMode:()=>!!options.hosted,deploymentEnvironment:()=>options.hosted?(options.environment||'test'):'local',
   getModel:()=>selected,
   __createLocationMap:(container,{selectedIds,onSelect})=>{const map={id:container.id,ids:[...selectedIds],disposed:false,select:onSelect,setSelection(ids){this.ids=[...ids];},destroy(){this.disposed=true;}};maps.push(map);return map;},
@@ -818,6 +822,13 @@ test('statistics show only the active search and its real viewer and interest co
  calls.length=0;await t.click({action:'insights-refresh'});assert.deepEqual(calls,[['search',search.id]],'Refreshing reads only this active search');assert.equal(t.ui.getModelState().active.id,search.id);
 });
 
+test('statistics distinguish an unmeasured match rate from a measured zero percent',async()=>{
+ const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState(),search=snapshot.searches.find(row=>row.id===snapshot.active.id);
+ let views=0;const t=await setup({hosted:true,authenticated:true,hash:'#insights',apiOverrides:{getState:()=>snapshot,getSearchInsights:()=>({searchRequestId:search.id,stats:{uniqueViewers:views,sellerLikes:0,buyerLikes:0,matchedViewers:0,matchRate:0}})}});
+ let html=t.document.getElementById('app').innerHTML;assert.match(html,/Még nincs mért megtekintés/);assert.match(html,/Párosítási arány<\/p><strong>–<\/strong>/);
+ views=5;await t.click({action:'insights-refresh'});html=t.document.getElementById('app').innerHTML;assert.doesNotMatch(html,/Még nincs mért megtekintés/);assert.match(html,/Párosítási arány<\/p><strong>0<small>%/);
+});
+
 test('statistics refreshes cannot replace a newer page, profile or authenticated session',async context=>{
  for(const fence of ['page','profile','session'])await context.test(fence,async()=>{
   const local=createModel({getItem:()=>null,setItem(){}}),initial=local.getState().active,second=local.getState().searches.find(row=>row.id!==initial.id);let held=false,resolveOld,oldSignal;
@@ -894,7 +905,7 @@ test('card resets drag transform when a horizontal gesture becomes vertical',asy
 
 test('location picker selects multiple canonical towns, removes chips and accepts keyboard district selection',async()=>{const t=await setup();t.ui.openEditor('search');for(const name of ['Debrecen','Hajdúszoboszló','Hajdúsámson'])await chooseLocation(t,`city:${name}`);let chips=t.document.getElementById('location-chips');assert.match(chips.innerHTML,/Hajdúszoboszló/);const target={dataset:{removeLocation:'city:Debrecen'},closest:()=>target};chips.handlers.click({target});assert.doesNotMatch(chips.innerHTML,/Debrecen/);const input=t.document.getElementById('location-input');input.value='Budapest V. kerület';input.handlers.input();await settle();key(input,'ArrowDown');assert.equal(input.getAttribute('aria-activedescendant'),'location-option-0');key(input,'Enter');assert.match(chips.innerHTML,/Budapest V\. kerület/);assert.equal(input.value,'');assert.equal(input.getAttribute('aria-expanded'),'false');submitEntity(t,{title:'Több helyen keresünk',type:'Lakás',minPrice:'',maxPrice:'100',minArea:'40',maxArea:'',minRooms:'2',maxRooms:'',moveIn:'Rugalmas'});await settle();const saved=t.model.getState().searches.find(x=>x.title==='Több helyen keresünk');assert.ok(saved);assert.deepEqual([...saved.locationIds],['city:Hajdúszoboszló','city:Hajdúsámson','district:Budapest:5']);for(const name of ['minPrice','maxArea','maxRooms'])assert.equal(saved[name],null);await t.click({page:'searches'});const html=t.document.getElementById('app').innerHTML;assert.match(html,/legalább 40 m²/);assert.match(html,/legfeljebb 100 M Ft/);assert.doesNotMatch(html,/NaN/);});
 test('unselected typed location cannot save and Escape closes only autocomplete options',async()=>{const t=await setup();t.ui.openEditor('search');const input=t.document.getElementById('location-input');input.value='Debrceeen';input.handlers.input();assert.equal(key(input,'Escape').defaultPrevented,true);assert.equal(t.document.getElementById('location-options').hidden,true);assert.match(t.document.getElementById('app').innerHTML,/entity-form/);submitEntity(t,{title:'Elírt hely',type:'Lakás',maxPrice:'100',minArea:'40',minRooms:'2'});await settle();assert.equal(t.model.getState().searches.some(x=>x.title==='Elírt hely'),false);assert.match(input.validationMessage,/Válassz/);await chooseLocation(t,'city:Debrecen');assert.equal(input.validationMessage,'');});
-test('property uses a single canonical location and house lot size toggles without replacing other fields',async()=>{const t=await setup();t.ui.openEditor('property');await chooseLocation(t,'city:Solymár');await chooseLocation(t,'city:Pilisvörösvár');const chips=t.document.getElementById('location-chips');assert.doesNotMatch(chips.innerHTML,/Solymár/);assert.match(chips.innerHTML,/Pilisvörösvár/);const title=t.document.getElementById('f-title');title.value='Családi ház';const type=t.document.getElementById('f-type'),lot=t.document.getElementById('f-lotArea'),wrapper=t.document.getElementById('lot-area-field');type.value='Ház';type.handlers.change({currentTarget:type});assert.equal(lot.disabled,false);assert.doesNotMatch(wrapper.className,/hidden/);assert.equal(title.value,'Családi ház');submitEntity(t,{street:'Teszt utca',houseNumber:'12/A',title:'Családi ház',type:'Ház',price:'95',area:'120',wholeRooms:'4',halfRooms:'0',floor:'0',buildingFloors:'3',lotArea:'650',images:'',condition:'Jó állapotú',building:'Tégla'});await settle();const saved=t.model.getState().properties.find(x=>x.title==='Családi ház');assert.ok(saved);assert.equal(saved.locationId,'city:Pilisvörösvár');assert.equal(saved.lotArea,650);await t.click({page:'properties'});assert.match(t.document.getElementById('app').innerHTML,/650 m² telek/);t.ui.openEditor('property',saved.id);const type2=t.document.getElementById('f-type');type2.value='Lakás';type2.handlers.change({currentTarget:type2});assert.equal(t.document.getElementById('f-lotArea').disabled,true);submitEntity(t,{street:'Teszt utca',houseNumber:'12/A',title:'Családi ház',type:'Lakás',price:'95',area:'120',wholeRooms:'4',halfRooms:'0',floor:'0',buildingFloors:'3',lotArea:'650',images:'',condition:'Jó állapotú',building:'Tégla'});await settle();assert.equal(t.model.getState().properties.find(x=>x.id===saved.id).lotArea,null);});
+test('property uses a single canonical location and house lot size toggles without replacing other fields',async()=>{const t=await setup();t.ui.openEditor('property');await chooseLocation(t,'city:Solymár');await chooseLocation(t,'city:Pilisvörösvár');const chips=t.document.getElementById('location-chips');assert.doesNotMatch(chips.innerHTML,/Solymár/);assert.match(chips.innerHTML,/Pilisvörösvár/);const title=t.document.getElementById('f-title');title.value='Családi ház';const type=t.document.getElementById('f-type'),lot=t.document.getElementById('f-lotArea'),wrapper=t.document.getElementById('lot-area-field');type.value='Ház';type.handlers.change({currentTarget:type});assert.equal(lot.disabled,false);assert.doesNotMatch(wrapper.className,/hidden/);assert.equal(title.value,'Családi ház');submitEntity(t,{street:testStreetName(t),houseNumber:'12/A',title:'Családi ház',type:'Ház',price:'95',area:'120',wholeRooms:'4',halfRooms:'0',floor:'0',buildingFloors:'3',lotArea:'650',images:'',condition:'Jó állapotú',building:'Tégla'});await settle();const saved=t.model.getState().properties.find(x=>x.title==='Családi ház');assert.ok(saved);assert.equal(saved.locationId,'city:Pilisvörösvár');assert.equal(saved.lotArea,650);await t.click({page:'properties'});assert.match(t.document.getElementById('app').innerHTML,/650 m² telek/);t.ui.openEditor('property',saved.id);const type2=t.document.getElementById('f-type');type2.value='Lakás';type2.handlers.change({currentTarget:type2});assert.equal(t.document.getElementById('f-lotArea').disabled,true);submitEntity(t,{street:testStreetName(t),houseNumber:'12/A',title:'Családi ház',type:'Lakás',price:'95',area:'120',wholeRooms:'4',halfRooms:'0',floor:'0',buildingFloors:'3',lotArea:'650',images:'',condition:'Jó állapotú',building:'Tégla'});await settle();assert.equal(t.model.getState().properties.find(x=>x.id===saved.id).lotArea,null);});
 
 test('creating a search confirms the saved title and offers discovery without changing the active profile',async()=>{
  const t=await setup(),before=t.model.getState().active;
@@ -1238,7 +1249,7 @@ test('new seller listings require condition and applicable floors while optional
  const radios=t.document.getElementById('entity-form').querySelectorAll('input').filter(input=>input.name==='constructionAge');assert.equal(radios.length,propertyAttributes.CONSTRUCTION_AGE_OPTIONS.length+1);assert.equal(radios[0].checked,true);assert.equal(radios[0].value,'');assert.match(html,/Nem adom meg/);
  const heaters=t.document.getElementById('entity-form').querySelectorAll('button').filter(button=>button.dataset.attributeName==='heatingType');assert.deepEqual(heaters.map(button=>button.dataset.attributeValue),[...propertyAttributes.HEATING_OPTIONS]);assert.equal(t.document.getElementById('f-secondaryHeatingType'),null);assert.ok(html.includes('Nincs fűtés'));assert.equal((html.match(/name="parkingTypes"/g)||[]).length,propertyAttributes.PARKING_OPTIONS.length);
  await chooseLocation(t,'city:Solymár');
- submitEntity(t,{street:'Teszt utca',houseNumber:'12/A',title:'Kötelező és opcionális jellemzők',type:'Lakás',price:'82',area:'64',wholeRooms:'3',halfRooms:'0',floor:'',buildingFloors:'',condition:'',building:'',constructionAge:'',view:'',ceilingHeight:'',insulated:'',airConditioning:'',solarPanels:'',images:''});await settle();
+ submitEntity(t,{street:testStreetName(t),houseNumber:'12/A',title:'Kötelező és opcionális jellemzők',type:'Lakás',price:'82',area:'64',wholeRooms:'3',halfRooms:'0',floor:'',buildingFloors:'',condition:'',building:'',constructionAge:'',view:'',ceilingHeight:'',insulated:'',airConditioning:'',solarPanels:'',images:''});await settle();
  assert.equal(editorStep(t),3);assert.equal(t.model.getState().properties.some(item=>item.title==='Kötelező és opcionális jellemzők'),false);assert.equal(t.document.getElementById('condition-validation-error').hidden,false);
  delete t.document.getElementById('entity-form').values;
  chooseOptionalCard(t,'condition','Átlagos');await editorAction(t,'editor-next');assert.equal(editorStep(t),3);assert.equal(t.document.getElementById('floor-validation-error').hidden,false);
@@ -1283,7 +1294,7 @@ test('seller condition is required for every type while numbered floors apply on
 
 test('seller inputs preserve explicit no, unknown amenities and existing higher floor values',async()=>{
  const t=await setup();t.ui.openEditor('property');await chooseLocation(t,'district:Budapest:13');
- submitEntity(t,{street:'Teszt utca',houseNumber:'12/A',title:'Részletes eladó lakás',type:'Lakás',price:'78',area:'65',wholeRooms:'3',halfRooms:'0',floor:'12',buildingFloors:'12',condition:'Jó',building:'Csúsztatott zsalu',constructionAge:'31–40 év közötti',view:'Panorámás',ceilingHeight:'3 m feletti',heatingType:'Hőszivattyú',energyRating:'A+',energyRatingScheme:'2023',parkingTypes:'Mélygarázs',insulated:'false',airConditioning:'true',solarPanels:'',images:''});await settle();
+ submitEntity(t,{street:testStreetName(t),houseNumber:'12/A',title:'Részletes eladó lakás',type:'Lakás',price:'78',area:'65',wholeRooms:'3',halfRooms:'0',floor:'12',buildingFloors:'12',condition:'Jó',building:'Csúsztatott zsalu',constructionAge:'31–40 év közötti',view:'Panorámás',ceilingHeight:'3 m feletti',heatingType:'Hőszivattyú',energyRating:'A+',energyRatingScheme:'2023',parkingTypes:'Mélygarázs',insulated:'false',airConditioning:'true',solarPanels:'',images:''});await settle();
  const saved=t.model.getState().properties.find(item=>item.title==='Részletes eladó lakás');assert.ok(saved);
  assert.equal(saved.floor,12);assert.equal(saved.insulated,false);assert.equal(saved.airConditioning,true);assert.equal(saved.solarPanels,null);
  assert.equal(saved.building,'Csúsztatott zsalu');assert.equal(saved.energyRating,'A+');
@@ -1352,7 +1363,7 @@ test('seller suggestions and a forged picker action cannot assign a broad city-r
  assert.equal(t.document.getElementById('location-chips').innerHTML,'');
  assert.equal(input.value,'Debrecen','rejecting a forged region action must not silently consume the typed query');
  await chooseLocation(t,'city:Debrecen');
- submitEntity(t,{street:'Teszt utca',houseNumber:'12/A',title:'Pontos településen lévő lakás',type:'Lakás',price:'65',area:'62',wholeRooms:'3',halfRooms:'0',floor:'0',buildingFloors:'3',images:'',condition:'Jó',building:''});await settle();
+ submitEntity(t,{street:testStreetName(t),houseNumber:'12/A',title:'Pontos településen lévő lakás',type:'Lakás',price:'65',area:'62',wholeRooms:'3',halfRooms:'0',floor:'0',buildingFloors:'3',images:'',condition:'Jó',building:''});await settle();
  const saved=t.model.getState().properties.find(item=>item.title==='Pontos településen lévő lakás');
  assert.ok(saved);assert.equal(saved.locationId,'city:Debrecen');
 });
@@ -1362,7 +1373,7 @@ test('seller illustrated heating and multiple parking choices persist with exact
  const t=await setup({initialRaw:raw});t.ui.openEditor('property','own-p1');
  const html=t.document.getElementById('app').innerHTML,buttons=t.document.getElementById('entity-form').querySelectorAll('button').filter(button=>button.dataset.attributeName==='heatingType');
  assert.deepEqual(buttons.map(button=>button.dataset.attributeValue),[...propertyAttributes.HEATING_OPTIONS]);assert.equal(t.document.getElementById('f-secondaryHeatingType'),null);assert.doesNotMatch(html,/Kiegészítő fűtés|id="f-rooms"|id="f-parkingType"/);
- submitEntity(t,[...Object.entries({street:'Teszt utca',houseNumber:'12/A',title:'Egész és fél szobák',type:'Lakás',price:'82.5',area:'64.5',wholeRooms:'2',halfRooms:'3',floor:'-1',buildingFloors:'3',condition:'Átlagos',heatingType:'Nincs fűtés',images:''}),['parkingTypes','Garázs'],['parkingTypes','Udvari beálló']]);await settle();
+ submitEntity(t,[...Object.entries({street:testStreetName(t),houseNumber:'12/A',title:'Egész és fél szobák',type:'Lakás',price:'82.5',area:'64.5',wholeRooms:'2',halfRooms:'3',floor:'-1',buildingFloors:'3',condition:'Átlagos',heatingType:'Nincs fűtés',images:''}),['parkingTypes','Garázs'],['parkingTypes','Udvari beálló']]);await settle();
  const saved=t.model.getState().properties.find(item=>item.id==='own-p1');assert.equal(saved.title,'Egész és fél szobák');assert.equal(saved.wholeRooms,2);assert.equal(saved.halfRooms,3);assert.equal(saved.rooms,3.5);assert.equal(saved.floor,-1);assert.equal(saved.heatingType,'Nincs fűtés');assert.equal(Object.hasOwn(saved,'secondaryHeatingType'),false,'Retired supplemental heating is not persisted by the editor');assert.deepEqual([...saved.parkingTypes],['Garázs','Udvari beálló']);
  t.ui.openEditor('property',saved.id);assert.equal(t.document.getElementById('f-wholeRooms').value,'2');assert.equal(t.document.getElementById('f-halfRooms').value,'3');
  assert.match(t.document.getElementById('app').innerHTML,/name="parkingTypes" value="Garázs" checked/);
@@ -1400,7 +1411,7 @@ test('house forms require lot area only for sellers and hide or disable floor, b
   type.value='Lakás';type.handlers.change();assert.doesNotMatch(t.document.getElementById('entity-amenities').className,/hidden/);assert.equal(t.document.getElementById('f-balcony').disabled,false);
   if(kind==='property'){assert.equal(t.document.getElementById('f-lotArea').required,false);assert.equal(t.document.getElementById('f-lotArea').disabled,true);assert.equal(t.document.getElementById('f-floor').disabled,false);}else assert.equal(t.document.getElementById('floors-group').disabled,false);
  }
- t.ui.openEditor('property');await chooseLocation(t,'city:Debrecen');submitEntity(t,{street:'Teszt utca',houseNumber:'12/A',title:'Ház mezőtisztítás',type:'Ház',price:'99.5',area:'120.5',wholeRooms:'2',halfRooms:'3',lotArea:'650',floor:'3',condition:'Jó',balcony:'on',elevator:'on',images:''});await settle();
+ t.ui.openEditor('property');await chooseLocation(t,'city:Debrecen');submitEntity(t,{street:testStreetName(t),houseNumber:'12/A',title:'Ház mezőtisztítás',type:'Ház',price:'99.5',area:'120.5',wholeRooms:'2',halfRooms:'3',lotArea:'650',floor:'3',condition:'Jó',balcony:'on',elevator:'on',images:''});await settle();
  const property=t.model.getState().properties.find(item=>item.title==='Ház mezőtisztítás');assert.ok(property);assert.equal(property.floor,null);assert.equal(property.balcony,null);assert.equal(property.elevator,false);
  t.ui.openEditor('search');await chooseLocation(t,'city:Debrecen');submitEntity(t,[...Object.entries({...searchValues('Ház keresési mezőtisztítás'),type:'Ház',balcony:'on',elevator:'on'}),['floors','-1'],['heatingTypes','Gázkazán'],['heatingTypes','Hőszivattyú']]);await settle();
  const search=t.model.getState().searches.find(item=>item.title==='Ház keresési mezőtisztítás');assert.ok(search);assert.deepEqual([...search.floors],[]);assert.equal(search.balcony,false);assert.equal(search.elevator,false);assert.deepEqual([...search.heatingTypes],['Gázkazán / cirkó','Hőszivattyú']);
@@ -2242,6 +2253,31 @@ test('discovery records only the visible card in both directions once and ignore
  await t.ui.render();observers.at(-1).callback([{isIntersecting:true,intersectionRatio:1}]);await settle();assert.equal(calls.length,2,'A search impression is deduplicated across repaints');await t.click({page:'settings'});seller.callback([{isIntersecting:true,intersectionRatio:1}]);await settle();assert.equal(calls.length,2,'A retired search observer cannot record another view');
 });
 
+test('incoming, matched and detailed listings count only actually visible foreign listings once',async context=>{
+ for(const surface of ['incoming','matches','detail'])await context.test(surface,async()=>{
+  const observers=[],calls=[];class Observer{constructor(callback){this.callback=callback;this.targets=[];observers.push(this);}observe(element){this.targets.push(element);}unobserve(){}disconnect(){}}
+  const t=await setup({hosted:true,authenticated:true,IntersectionObserver:Observer,apiOverrides:{recordImpression:async(...args)=>calls.push(args)}});
+  if(surface==='detail'){const item=t.ui.getRecommendations()[0];assert.ok(item.publicListingKey);t.ctx.location.hash='#listing/property/'+item.publicListingKey;await t.ui.render();await settle();}else await t.ui.changePage(surface);
+  const visible=observers.findLast(observer=>observer.targets.some(element=>element.dataset.incomingDecisionId||element.dataset.seenMatchId||element.id==='public-listing'||element.classList.contains('public-listing-heading')));assert.ok(visible,surface);
+  assert.equal(calls.length,0,'Fetching or painting a complete page is not an impression');
+  const target=visible.targets[0];visible.callback([{target,isIntersecting:false,intersectionRatio:0}]);await settle();assert.equal(calls.length,0);
+  visible.callback([{target,isIntersecting:true,intersectionRatio:.5}]);await settle();assert.equal(calls.length,1);assert.equal(calls[0][1],t.ui.getModelState().active.id);
+  visible.callback([{target,isIntersecting:true,intersectionRatio:1}]);await settle();assert.equal(calls.length,1,'One person sees a listing only once in the statistics');
+  await t.ui.changePage('settings');visible.callback([{target,isIntersecting:true,intersectionRatio:1}]);await settle();assert.equal(calls.length,1,'Retired listing observers cannot record a view');
+ });
+});
+
+test('queued non-discovery impressions cannot cross route or raw session changes',async context=>{
+ for(const fence of ['route','session'])await context.test(fence,async()=>{
+  const observers=[],calls=[];class Observer{constructor(callback){this.callback=callback;this.targets=[];observers.push(this);}observe(element){this.targets.push(element);}disconnect(){}}
+  const t=await setup({hosted:true,authenticated:true,hash:'#incoming',regionStorage:{'otthonra.api':'listing-view-session-a'},IntersectionObserver:Observer,apiOverrides:{recordImpression:async(...args)=>calls.push(args)}});
+  const observer=observers.findLast(item=>item.targets.some(element=>element.dataset.incomingDecisionId)),target=observer?.targets.find(element=>element.dataset.incomingDecisionId);assert.ok(target);
+  observer.callback([{target,isIntersecting:true,intersectionRatio:.5}]);
+  if(fence==='route')t.ctx.location.hash='#settings';else t.regionStorage.set('otthonra.api','listing-view-session-b');
+  await settle();assert.equal(calls.length,0,'A visibility callback must recheck its captured credentials and route before starting a write');
+ });
+});
+
 test('discovery cards put the linked advertisement, owner, prices and readable facts in their role-specific places',async()=>{
  for(const seller of [false,true]){
   const t=await setup();if(seller)await t.click({action:'activate-one',kind:'property',id:'own-p1'});
@@ -2321,7 +2357,7 @@ function editorChoice(t,name,value){
 }
 async function advanceEditor(t,target){
  for(let attempt=0;editorStep(t)<target&&attempt<6;attempt++){
-  const before=editorStep(t);await editorAction(t,'editor-next');assert.equal(editorStep(t),before+1,'A valid step must advance exactly once');
+  const before=editorStep(t);await editorAction(t,'editor-next');assert.equal(editorStep(t),before+1,'A valid step must advance exactly once: '+(t.document.getElementById('property-address-status')?.textContent||''));
  }
  assert.equal(editorStep(t),target);
 }
@@ -2363,7 +2399,7 @@ test('seller wizard preserves required house plot, nullable amenities, image URL
  const t=await setup(),before=t.model.getState(),saved=[],save=t.model.saveEntity;t.model.saveEntity=(...args)=>{saved.push(args);return save(...args);};
  t.ui.openEditor('property');const html=t.document.getElementById('app').innerHTML;
  for(const label of ['Helyszín','Ingatlan típusa','Ár és méret','Ingatlanjellemzők','Felszereltség','Képek és leírás'])assert.ok(html.includes(label),label);
- await chooseLocation(t,'city:Solymár');t.document.getElementById('f-street').value='Teszt utca';t.document.getElementById('f-houseNumber').value='12/A';
+ await chooseLocation(t,'city:Solymár');t.document.getElementById('f-street').value=testStreetName(t);t.document.getElementById('f-houseNumber').value='12/A';
  await editorAction(t,'editor-next');assert.equal(editorStep(t),1);chooseEditorType(t,'Ház');assert.equal(editorStep(t),2);
  for(const [name,value] of Object.entries({price:'110.5',area:'130.5',wholeRooms:'3',halfRooms:'1'}))t.document.getElementById('f-'+name).value=value;
  await editorAction(t,'editor-next');assert.equal(editorStep(t),2,'A house cannot advance without its plot');assert.equal(t.document.activeElement.id,'f-lotArea');
@@ -2629,7 +2665,7 @@ test('anonymous final validation freezes the completed draft before registration
 
 test('authenticated public wizards create each profile directly with one receipt and wait for explicit discovery',async context=>{
  for(const kind of ['search','property'])await context.test(kind,async()=>{
-  const data=kind==='search'?{title:'Bejelentkezve készített keresés',type:'Lakás',locationIds:['city:Debrecen'],minPrice:null,maxPrice:90,minArea:40,maxArea:null,minRooms:null,maxRooms:3}:{title:'Bejelentkezve készített ingatlan',type:'Ház',locationId:'city:Debrecen',street:'Teszt utca',houseNumber:'12',price:70,area:90,lotArea:450,rooms:3,wholeRooms:3,halfRooms:0,condition:'Jó',images:[]};
+  const data=kind==='search'?{title:'Bejelentkezve készített keresés',type:'Lakás',locationIds:['city:Debrecen'],minPrice:null,maxPrice:90,minArea:40,maxArea:null,minRooms:null,maxRooms:3}:{title:'Bejelentkezve készített ingatlan',type:'Ház',locationId:'city:Debrecen',street:testStreetName(),houseNumber:'12',price:70,area:90,lotArea:450,rooms:3,wholeRooms:3,halfRooms:0,condition:'Jó',images:[]};
   const draft=onboardingHelpers.updateDraft(onboardingHelpers.createDraft(kind,data,{editor:{locations:[getLocation('city:Debrecen')],titleGenerated:false,completedSteps:[0,1,2,3,4]}}),{step:5}),local=createModel({getItem:()=>null,setItem(){}}),before=local.getState(),requests=[];let releaseSave;
   const t=await setup({hosted:true,authenticated:true,hash:'#onboarding',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},apiOverrides:{getState:()=>local.getState(),saveEntity:async(...args)=>{requests.push(args);await new Promise(resolve=>{releaseSave=resolve;});return local.saveEntity(...args);},activate:(...args)=>local.activate(...args)}});
   assert.ok(t.document.getElementById('onboarding-page'));assert.equal(t.document.currentModal,null);for(const id of ['editor-save','editor-save-top'])assert.match(t.document.getElementById('app').innerHTML,new RegExp('id="'+id+'"[^>]*>[\\s\\S]*?Létrehozás<\\/button>'));
@@ -2714,6 +2750,42 @@ test('registration conflict lets the same form correct its email and save its un
  assert.equal(storedOnboarding(t).expectedEmail,undefined);assert.deepEqual(storedOnboarding(t).completedData,draft.completedData);assert.equal(storedOnboarding(t).creationRequestId,draft.creationRequestId);assert.equal(saves.length,0);assert.equal(t.document.getElementById('hosted-auth-form'),form);
  form.values.email='anna@example.hu';await form.handlers.submit({preventDefault(){},currentTarget:form});
  assert.equal(auths,2);assert.equal(saves.length,1);assert.equal(saves[0].key,draft.creationRequestId);assert.deepEqual(saves[0].payload,draft.completedData);assert.equal(storedOnboarding(t),null);assert.equal(t.ctx.location.hash,'#searches');
+});
+
+for(const [mode,status] of [['register',400],['login',400],['login',401]])test(`a definitive ${mode} ${status} permits correcting email without replacing the draft`,async()=>{
+ const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',{title:'Változatlan keresésem',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:80}));let auths=0;const saves=[];
+ const t=await setup({hosted:true,hash:'#'+mode,regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},connectApi:async()=>{if(++auths===1)throw Object.assign(apiError(mode==='login'?'Hibás e-mail-cím vagy jelszó.':'Érvénytelen regisztráció.',status),{authenticationRejected:true});},apiOverrides:{saveEntity:async(kind,payload,id,options)=>{saves.push(options.creationRequestId);return{id:'corrected-auth-draft',...payload};}}});
+ const form=t.document.getElementById('hosted-auth-form');form.values={...hostedCredentials,email:'incorrect@example.hu',firstName:'Anna',phone:'+36 30 555 0197'};
+ await form.handlers.submit({preventDefault(){},currentTarget:form});assert.equal(storedOnboarding(t).expectedEmail,undefined);assert.equal(storedOnboarding(t).creationRequestId,draft.creationRequestId);
+ form.values.email='anna@example.hu';await form.handlers.submit({preventDefault(){},currentTarget:form});
+ assert.equal(auths,2);assert.deepEqual(saves,[draft.creationRequestId]);assert.equal(storedOnboarding(t),null);
+});
+
+test('locally invalid registration never binds its draft to the attempted email',async()=>{
+ const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',{title:'Még nem hitelesített keresés',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:80}));
+ const t=await setup({hosted:true,hash:'#register',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)}}),form=t.document.getElementById('hosted-auth-form');
+ for(const invalid of [{firstName:'   ',phone:'+36 30 555 0197'},{firstName:'Anna',phone:'+44 7700 900123'},{firstName:'Anna',phone:'+36 30 555 0197',accountType:'unsupported'}]){
+  form.values={...hostedCredentials,email:'incorrect@example.hu',...invalid};await form.handlers.submit({preventDefault(){},currentTarget:form});
+  assert.equal(t.connected.length,0);assert.deepEqual(storedOnboarding(t),draft);
+ }
+ form.values={...hostedCredentials,email:'anna@example.hu',firstName:'Anna',phone:'+36 30 555 0197'};await form.handlers.submit({preventDefault(){},currentTarget:form});assert.equal(t.connected.length,1);assert.equal(storedOnboarding(t),null);
+});
+
+for(const navigation of ['mode','leave-and-return'])test(`late auth rejection allows an email correction after ${navigation} without overwriting the new form`,async()=>{
+ const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',{title:'Visszatérve is folytatható',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:80}));let reject,auths=0;
+ const t=await setup({hosted:true,hash:'#register',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},connectApi:async()=>{if(++auths===1)await new Promise((resolve,rejectRequest)=>{reject=()=>rejectRequest(Object.assign(apiError('Ezzel az e-mail-címmel már létezik fiók.',409),{authenticationRejected:true}));});}});
+ const old=t.document.getElementById('hosted-auth-form');old.values={...hostedCredentials,email:'incorrect@example.hu',firstName:'Anna',phone:'+36 30 555 0197'};const submitted=old.handlers.submit({preventDefault(){},currentTarget:old});await settle();
+ if(navigation==='leave-and-return')await t.click({action:'landing'});
+ await t.click({action:'auth-mode',mode:'login'});const current=t.document.getElementById('hosted-auth-form');assert.notEqual(current,old);current.values={...hostedCredentials,email:'anna@example.hu'};
+ reject();await submitted;assert.equal(storedOnboarding(t).expectedEmail,undefined);assert.equal(t.document.getElementById('hosted-auth-form'),current);assert.equal(current.values.email,'anna@example.hu');assert.equal(t.document.getElementById('auth-error').textContent,'');
+ await current.handlers.submit({preventDefault(){},currentTarget:current});assert.equal(auths,2);assert.equal(storedOnboarding(t),null);
+});
+
+test('a post-authentication lookup failure retains the original draft binding',async()=>{
+ const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',{title:'Ellenőrzésre váró keresés',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:80}));let calls=0;
+ const t=await setup({hosted:true,hash:'#register',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},connectApi:async()=>{calls++;throw apiError('A fiók ellenőrzése nem sikerült.',400);}}),form=t.document.getElementById('hosted-auth-form');
+ form.values={...hostedCredentials,email:'original@example.hu',firstName:'Anna',phone:'+36 30 555 0197'};await form.handlers.submit({preventDefault(){},currentTarget:form});
+ assert.equal(storedOnboarding(t).expectedEmail,'original@example.hu');form.values.email='different@example.hu';await form.handlers.submit({preventDefault(){},currentTarget:form});assert.equal(calls,1);assert.match(t.document.getElementById('auth-error').textContent,/eredetileg/);
 });
 
 test('the same auth form can retry an uncertain error with its original email without accepting another account',async()=>{
@@ -3021,7 +3093,7 @@ test('new private search gets a short final name and clearing a customized name 
 
 test('blank half rooms serializes as zero without pre-filling that control',async()=>{
  const t=await setup();t.ui.openEditor('property');await chooseLocation(t,'city:Debrecen');
- const values={type:'Lakás',street:'Teszt utca',houseNumber:'12',price:'65',area:'60',wholeRooms:'2',halfRooms:'',condition:'Jó',floor:'0',buildingFloors:'3',title:'Két egész szoba'};
+ const values={type:'Lakás',street:testStreetName(t),houseNumber:'12',price:'65',area:'60',wholeRooms:'2',halfRooms:'',condition:'Jó',floor:'0',buildingFloors:'3',title:'Két egész szoba'};
  assert.equal(t.document.getElementById('f-halfRooms').value,'');submitEntity(t,values);await settle();
  const created=t.model.getState().properties.find(item=>item.title==='Két egész szoba');assert.ok(created);assert.equal(created.wholeRooms,2);assert.equal(created.halfRooms,0);assert.equal(created.rooms,2);
 });
@@ -3434,8 +3506,8 @@ test('location-only first steps require an illustrated type choice and explicit 
   if(kind==='property')for(const name of ['street','houseNumber','postalCode'])assert.equal(first.contains(t.document.getElementById('f-'+name)),true);
   if(guest){const input=t.document.getElementById('location-input');input.value='Debrecen';input.handlers.input();const lookup=t.timers.findLast(timer=>timer.delay===200);assert.ok(lookup,'The guest picker schedules its bounded lookup');await lookup.callback();await settle();assert.match(t.document.getElementById('location-options').innerHTML,/data-location-id="city:Debrecen"/,kind+' guest suggestions');const target={dataset:{locationId:'city:Debrecen'},closest:()=>target};t.document.getElementById('location-options').handlers.click({target});}
   else await chooseLocation(t,'city:Debrecen');
-  if(kind==='property'){t.document.getElementById('f-street').value='Teszt utca';t.document.getElementById('f-houseNumber').value='12';}
-  await editorAction(t,'editor-next');assert.equal(editorStep(t),1,`${kind}/${guest?'guest':'owned'}: A valid location advances without a type being selected (${t.document.getElementById('location-input').value}; ${t.document.getElementById('location-error').textContent})`);
+  if(kind==='property'){t.document.getElementById('f-street').value=testStreetName(t);t.document.getElementById('f-houseNumber').value='12';}
+  await editorAction(t,'editor-next');assert.equal(editorStep(t),1,`${kind}/${guest?'guest':'owned'}: A valid location advances without a type being selected (${t.document.getElementById('location-input').value}; ${t.document.getElementById('location-error').textContent}; ${t.document.getElementById('property-address-status')?.textContent})`);
   assert.equal(t.document.getElementById('f-type').value,'');assert.equal(t.document.getElementById('editor-save').hidden,true);
   for(const value of ['Lakás','Ház','Telek','Üzlethelyiség']){
    const card=propertyTypeCard(t,value);assert.equal(card.type,'button');assert.equal(card.getAttribute('aria-pressed'),'false');
@@ -3454,7 +3526,7 @@ test('location-only first steps require an illustrated type choice and explicit 
 
 test('restored and owned preselected types remain on their topic until explicit Next',async()=>{
  for(const kind of ['search','property']){
-  const draft=onboardingHelpers.updateDraft(onboardingHelpers.createDraft(kind,{type:'Ház',locationIds:['city:Debrecen'],locationId:'city:Debrecen',street:'Teszt utca',houseNumber:'12'},{editor:{locations:[getLocation('city:Debrecen')],titleGenerated:true}}),{step:1});
+  const draft=onboardingHelpers.updateDraft(onboardingHelpers.createDraft(kind,{type:'Ház',locationIds:['city:Debrecen'],locationId:'city:Debrecen',street:testStreetName(),houseNumber:'12'},{editor:{locations:[getLocation('city:Debrecen')],titleGenerated:true}}),{step:1});
   const guest=await setup({hosted:true,hash:'#onboarding',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)}});
   assert.equal(editorStep(guest),1);assert.equal(propertyTypeCard(guest,'Ház').getAttribute('aria-pressed'),'true');assert.equal(storedOnboarding(guest).step,1);selectEditorType(guest,'Ház');assert.equal(storedOnboarding(guest).step,1);await editorAction(guest,'editor-next');assert.equal(editorStep(guest),2);
   const owned=await setup();owned.ui.openEditor(kind,kind==='property'?'own-p1':'own-s1');assert.equal(editorStep(owned),0);await editorAction(owned,'editor-next');assert.equal(editorStep(owned),1,'Opening or restoring a selected type is never an implicit navigation');
@@ -3494,7 +3566,7 @@ test('optional illustrated seller attributes toggle off, retain other fields and
  await editorAction(t,'building-help-close');assert.equal(t.document.getElementById('building-help-panel').hidden,true);assert.equal(building.value,before);assert.equal(title.value,originalTitle);
  await editorAction(t,'editor-step-button-2');await editorAction(t,'editor-step-button-3');assert.equal(building.value,before);assert.equal(writes,0);
  await t.click({action:'editor-cancel'});for(const [type,count] of Object.entries(listeners))assert.equal(t.document.listenerCount(type),count,`${type} help listeners are cleaned up when the editor closes`);
- const legacy=onboardingHelpers.updateDraft(onboardingHelpers.createDraft('property',{type:'Lakás',locationId:'city:Debrecen',street:'Teszt utca',houseNumber:'12',price:'85',area:'60',wholeRooms:'2',condition:'Felújított',building:'Vert fal'},{editor:{locations:[getLocation('city:Debrecen')],titleGenerated:true}}),{step:3});
+ const legacy=onboardingHelpers.updateDraft(onboardingHelpers.createDraft('property',{type:'Lakás',locationId:'city:Debrecen',street:testStreetName(),houseNumber:'12',price:'85',area:'60',wholeRooms:'2',condition:'Felújított',building:'Vert fal'},{editor:{locations:[getLocation('city:Debrecen')],titleGenerated:true}}),{step:3});
  const guest=await setup({hosted:true,hash:'#onboarding',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(legacy)}}),condition=guest.document.getElementById('f-condition'),unknownBuilding=illustratedAttribute(guest,'building',propertyAttributes.BUILDING_OPTIONS.length);
  assert.equal(condition.value,'Felújított','Restoring a raw legacy draft keeps its saved text until an explicit edit');
  assert.equal(illustratedAttribute(guest,'condition',3).getAttribute('aria-pressed'),'true','The known legacy alias highlights its canonical illustrated option');
@@ -3517,7 +3589,7 @@ test('guest illustrated search choices remain independent and persist explicit c
 
 test('the responsive step menu owns only named progress controls and the reordered attributes keep floor and lift together',async()=>{
  for(const kind of ['property','search'])for(const guest of [false,true]){
-  const draft=onboardingHelpers.createDraft(kind,{type:'Lakás',locationIds:['city:Debrecen'],locationId:'city:Debrecen',street:'Teszt utca',houseNumber:'1',maxPrice:90,minArea:40},{editor:{locations:[getLocation('city:Debrecen')],titleGenerated:true}});
+  const draft=onboardingHelpers.createDraft(kind,{type:'Lakás',locationIds:['city:Debrecen'],locationId:'city:Debrecen',street:testStreetName(),houseNumber:'1',maxPrice:90,minArea:40},{editor:{locations:[getLocation('city:Debrecen')],titleGenerated:true}});
   const t=await setup(guest?{hosted:true,hash:'#onboarding',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)}}:{});if(!guest)t.ui.openEditor(kind,kind==='property'?'own-p1':'own-s1');const nav=t.document.getElementById('editor-navigation'),form=t.document.getElementById('entity-form');assert.ok(nav);
   for(const id of Array.from({length:6},(_unused,index)=>`editor-step-button-${index}`))assert.equal(nav.contains(t.document.getElementById(id)),true,`${id} belongs to the common responsive step menu`);
   for(const id of ['editor-next','editor-back','editor-save','editor-next-top','editor-back-top','editor-save-top']){const action=t.document.getElementById(id);assert.ok(action,id);assert.equal(nav.contains(action),false,'Actions belong to the content, separate from the responsive step menu');assert.equal(form.contains(action),true);}
@@ -3612,9 +3684,9 @@ test('a same-session account lookup completing after another tab saved the draft
 
 test('top and bottom wizard actions share validation, preserve manual type choice and submit only once',async()=>{
  for(const kind of ['search','property'])for(const guest of [false,true]){
-  const draft=onboardingHelpers.createDraft(kind,{locationId:'city:Debrecen',locationIds:['city:Debrecen'],street:'Teszt utca',houseNumber:'12'},{editor:{locations:[getLocation('city:Debrecen')],titleGenerated:true}});
+  const draft=onboardingHelpers.createDraft(kind,{locationId:'city:Debrecen',locationIds:['city:Debrecen'],street:testStreetName(),houseNumber:'12'},{editor:{locations:[getLocation('city:Debrecen')],titleGenerated:true}});
   const t=await setup(guest?{hosted:true,hash:'#onboarding',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)}}:{});
-  if(!guest){t.ui.openEditor(kind);await chooseLocation(t,'city:Debrecen');if(kind==='property'){t.document.getElementById('f-street').value='Teszt utca';t.document.getElementById('f-houseNumber').value='12';}}
+  if(!guest){t.ui.openEditor(kind);await chooseLocation(t,'city:Debrecen');if(kind==='property'){t.document.getElementById('f-street').value=testStreetName(t);t.document.getElementById('f-houseNumber').value='12';}}
   const form=t.document.getElementById('entity-form'),html=t.document.html,calls=[],save=t.model.saveEntity;let release;
   t.model.saveEntity=async(...args)=>{calls.push(args);await new Promise(resolve=>{release=resolve;});return save(...args);};
   assert.equal(t.document.getElementById('editor-step-status'),null);assert.doesNotMatch(html,/Később folytatom|\d\. lépés a \d-ból/);
@@ -3734,7 +3806,7 @@ test('move-in illustrations are optional single choices whose explicit clearing 
 
 test('description contacts warn and block both wizard paths until corrected without changing private profile contacts',async()=>{
  for(const kind of ['property','search'])for(const guest of [false,true]){
-  const data={title:'Leírás ellenőrzése',type:'Lakás',locationId:'city:Debrecen',locationIds:['city:Debrecen'],street:'Teszt utca',houseNumber:'12',price:85,area:65,wholeRooms:2,halfRooms:1,rooms:2.5,maxPrice:90,minArea:40,minRooms:null,maxRooms:null,...(kind==='property'?{condition:'Jó',floor:1,buildingFloors:3}:{}),description:'Világos, csendes otthon.'};
+  const data={title:'Leírás ellenőrzése',type:'Lakás',locationId:'city:Debrecen',locationIds:['city:Debrecen'],street:testStreetName(),houseNumber:'12',price:85,area:65,wholeRooms:2,halfRooms:1,rooms:2.5,maxPrice:90,minArea:40,minRooms:null,maxRooms:null,...(kind==='property'?{condition:'Jó',floor:1,buildingFloors:3}:{}),description:'Világos, csendes otthon.'};
   const draft=onboardingHelpers.updateDraft(onboardingHelpers.createDraft(kind,data,{editor:{locations:[getLocation('city:Debrecen')],completedSteps:[0,1,2,3,4]}}),{step:5});
   const t=await setup(guest?{hosted:true,hash:'#onboarding',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)}}:{});
   if(!guest){t.ui.openEditor(kind,kind==='property'?'own-p1':'own-s1');await advanceEditor(t,5);}
@@ -3753,7 +3825,7 @@ test('description contacts warn and block both wizard paths until corrected with
 
 test('mandatory form fields have stars while optional labels and dynamic house fields remain accurate',async()=>{
  for(const kind of ['property','search'])for(const guest of [false,true]){
-  const draft=onboardingHelpers.createDraft(kind,{type:'Lakás',locationId:'city:Debrecen',locationIds:['city:Debrecen'],street:'Teszt utca',houseNumber:'12',maxPrice:90,minArea:40},{editor:{locations:[getLocation('city:Debrecen')],titleGenerated:true}});
+  const draft=onboardingHelpers.createDraft(kind,{type:'Lakás',locationId:'city:Debrecen',locationIds:['city:Debrecen'],street:testStreetName(),houseNumber:'12',maxPrice:90,minArea:40},{editor:{locations:[getLocation('city:Debrecen')],titleGenerated:true}});
   const t=await setup(guest?{hosted:true,hash:'#onboarding',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)}}:{});
   if(!guest)t.ui.openEditor(kind,kind==='property'?'own-p1':'own-s1');
   const form=t.document.getElementById('entity-form');
@@ -3889,7 +3961,7 @@ test('adapted public floor-or-attic criteria stay unknown throughout seller draf
  const seed=onboardingHelpers.prefillFromTeaser('property',detail);assert.equal(seed.floor,undefined);assert.equal(seed.isAttic,undefined);
  const t=await setup({hosted:true,hash:'#listing/search/'+key,fetchPublicListing:async()=>detail});await beginNewListingDraft(t,{action:'onboarding-start',kind:'property',source:key});
  assert.equal(storedOnboarding(t).data.isAttic,null,'Initial wizard autosave must preserve ambiguous attic state');assert.equal(t.document.getElementById('f-isAttic').checked,false);assert.equal(t.document.getElementById('f-floor').value,'');
- setEditorValues(t,{street:'Teszt utca',houseNumber:'12',price:'65',area:'60',wholeRooms:'2',halfRooms:''});await advanceEditor(t,3);await editorAction(t,'editor-next');assert.equal(editorStep(t),3,'Ambiguous inferred attributes cannot bypass required seller facts');assert.equal(t.document.getElementById('f-floor').value,'');fillRequiredSellerAttributes(t,{condition:'Jó',floor:.5,buildingFloors:3});await advanceEditor(t,5);submitEditor(t);await settle();
+ setEditorValues(t,{street:testStreetName(t),houseNumber:'12',price:'65',area:'60',wholeRooms:'2',halfRooms:''});await advanceEditor(t,3);await editorAction(t,'editor-next');assert.equal(editorStep(t),3,'Ambiguous inferred attributes cannot bypass required seller facts');assert.equal(t.document.getElementById('f-floor').value,'');fillRequiredSellerAttributes(t,{condition:'Jó',floor:.5,buildingFloors:3});await advanceEditor(t,5);submitEditor(t);await settle();
  let completed=storedOnboarding(t);assert.equal(completed.phase,'awaiting-auth');assert.equal(completed.completedData.isAttic,null,'Untouched unknown attic is still unknown in the final creation payload');const receipt=completed.creationRequestId;
  await t.click({action:'onboarding-edit'});await editorAction(t,'editor-step-button-3');const checkbox=t.document.getElementById('f-isAttic');
  changeChoice(t,checkbox,true);assert.equal(storedOnboarding(t).data.isAttic,true);changeChoice(t,checkbox,false);assert.equal(storedOnboarding(t).data.isAttic,false,'An explicit uncheck records a known non-attic property');
@@ -4545,4 +4617,26 @@ test('owned editors retain their native form and step across unrelated guest dra
   assert.equal(t.ctx.location.hash,'#editor/search/own-s1');assert.equal(t.document.getElementById('entity-form'),form,'Guest draft and lifecycle events retain the mounted owned editor');assert.equal(t.document.getElementById('f-title'),title);assert.equal(t.document.getElementById('f-description'),description);assert.equal(title.value,'A saját szerkesztés még nem mentett címe');assert.equal(description.value,'A saját szerkesztés nyers mezőértéke maradjon meg.');assert.equal(editorStep(t),3);assert.equal(t.document.getElementById('editor-step-button-3').getAttribute('aria-current'),'step');
   for(const [type,count]of Object.entries(listeners))assert.equal(t.document.listenerCount(type),count,'Page restoration retains the existing '+type+' listeners');assert.equal(t.regionStorage.get(onboardingHelpers.DRAFT_STORAGE_KEY),raw,'An owned editor never rewrites or consumes the unrelated guest draft');assert.equal(saves.length,0);assert.equal(t.connected.length,0);assert.equal(t.document.getElementById('hosted-auth-form'),null);assert.equal(t.document.getElementById('onboarding-save-panel'),null);assert.equal(t.document.getElementById('modal-root').innerHTML,'');assert.deepEqual(local.getState(),before);
  });
+});
+
+test('seller first-topic Next rejects an unknown street and normalizes a valid house before advancing',async()=>{
+ const t=await setup();t.ui.openEditor('property');await chooseLocation(t,'city:Debrecen');
+ const street=t.document.getElementById('f-street'),house=t.document.getElementById('f-houseNumber');street.value='Nemlétező példa utca';house.value='1.c.';
+ let checks=0;const validate=t.model.validatePropertyAddress;t.model.validatePropertyAddress=(...args)=>{checks++;return validate(...args);};
+ await editorAction(t,'editor-next');assert.equal(editorStep(t),0);assert.match(t.document.getElementById('property-address-status').textContent,/katalógus/);assert.equal(checks,1);
+ street.value=testStreetName(t);formInputEvent(t,street,'input');await editorAction(t,'editor-next-top');assert.equal(editorStep(t),1);assert.equal(house.value,'1/C');assert.equal(t.document.getElementById('property-address-status').hidden,true);assert.equal(checks,2);
+ await editorAction(t,'editor-back');await editorAction(t,'editor-next');assert.equal(editorStep(t),1);assert.equal(checks,2,'Back/Next reuses the unchanged local catalogue validation, without another request');
+});
+test('an old first-topic address response cannot replace newer edits or advance a retired editor',async()=>{
+ const t=await setup();t.ui.openEditor('property');await chooseLocation(t,'city:Debrecen');const street=t.document.getElementById('f-street'),house=t.document.getElementById('f-houseNumber');street.value=testStreetName(t);house.value='1.c.';
+ let finish,request;const validate=t.model.validatePropertyAddress;t.model.validatePropertyAddress=async(input,{signal})=>{request={input,signal};return await new Promise(resolve=>{finish=resolve;});};
+ const pending=editorAction(t,'editor-next');await settle();assert.equal(editorStep(t),0);assert.equal(t.document.getElementById('entity-form').getAttribute('aria-busy'),'true');
+ house.value='2.b.';formInputEvent(t,house,'input');assert.equal(request.signal.aborted,true);finish(await validate(request.input));await pending;assert.equal(editorStep(t),0);assert.equal(house.value,'2.b.');assert.equal(t.document.getElementById('entity-form').getAttribute('aria-busy'),null);
+ t.model.validatePropertyAddress=validate;await editorAction(t,'editor-next');assert.equal(editorStep(t),1);assert.equal(house.value,'2/B');
+});
+test('an existing property early Save cannot bypass the first-topic catalogue check',async()=>{
+ const raw=configuredCriteriaRaw('property'),owned=raw.properties.find(item=>item.id==='own-p1');owned.locationId='city:Debrecen';owned.city='Debrecen';owned.district='';owned.street=testStreetName();owned.houseNumber='1';owned.streetId=null;owned.addressDetails={street:owned.street,houseNumber:'1',postalCode:''};
+ const t=await setup({initialRaw:raw});let writes=0;t.model.saveEntity=()=>{writes++;throw new Error('Must not save');};t.ui.openEditor('property','own-p1');
+ const street=t.document.getElementById('f-street');street.value='Nemlétező példa utca';formInputEvent(t,street,'input');
+ const form=t.document.getElementById('entity-form');await form.handlers.submit({preventDefault(){}});assert.equal(writes,0);assert.equal(editorStep(t),0);assert.match(t.document.getElementById('property-address-status').textContent,/katalógus/);
 });

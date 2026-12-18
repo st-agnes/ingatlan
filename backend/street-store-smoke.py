@@ -62,7 +62,7 @@ def query(container, statement, stage='postal query'):
 def markers(container, header):
     association = query(container, 'SELECT DatasetVersion,PolicyVersion,ReclassifiedAt FROM __OtthonraStreetAssociation WHERE Id=1', 'association marker').split('\t')
     assert len(association) == 3 and association[0] == header['datasetVersion'] \
-        and association[1] == '20261129-validated-street-associations-v1' and association[2]
+        and association[1] == '20261217-required-catalogue-streets-v2' and association[2]
     assert query(container, 'SELECT COUNT(*) FROM __OtthonraStreetAssociation') == '1'
     return {'association': association}
 
@@ -123,7 +123,8 @@ def indexed_associations(container, expected):
     assert definitions(container, 'SearchLocations').get(reverse) == ['LocationId', 'SearchRequestId']
     column = query(container, "SELECT DATA_TYPE,IS_NULLABLE,CHARACTER_MAXIMUM_LENGTH,CHARACTER_SET_NAME,COLLATION_NAME "
                    "FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND COLUMN_NAME='StreetId'").split('\t')
-    assert column == ['varchar', 'YES', '64', 'ascii', 'ascii_bin'], 'Property street association must remain nullable and case-exact.'
+    assert column == ['varchar', 'NO', '64', 'ascii', 'ascii_bin'], 'Property street association must be required and case-exact.'
+    assert query(container, "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND COLUMN_NAME='Street'") == '0', 'Street names belong only to the embedded catalogue.'
     sample = next(iter(expected))
     assert re.fullmatch(r'street:[a-f0-9]{24}', sample)
     observed = []
@@ -144,7 +145,7 @@ def indexed_associations(container, expected):
 
 def protected_signature(container, identifier):
     assert re.fullmatch(r'[a-f0-9-]{36}', identifier)
-    columns = ('City', 'District', 'LocationId', 'Address', 'Street', 'HouseNumber', 'PostalCode',
+    columns = ('City', 'District', 'LocationId', 'Address', 'HouseNumber', 'PostalCode',
                'HEX(ST_AsWKB(Position))', 'GeocodedAt', 'GeocodingProvider', 'GeocodingPlaceId', 'GeocodingQuality',
                'GeocodingAddressKey')
     address = query(container, 'SELECT SHA2(CAST(JSON_ARRAY(' + ','.join(columns) + ") AS CHAR),256) FROM Properties WHERE Id='" + identifier + "'")
@@ -173,8 +174,14 @@ def main():
         assert len(selected) == 2 and re.fullmatch(r'[a-f0-9-]{36}', selected[0]) and selected[1] in expected, 'Seed a canonical street property before exercising association backfill.'
         state['stale'] = {'id': selected[0], 'streetId': selected[1], 'protected': protected_signature(container, selected[0])}
         save(state)
-        query(container, "START TRANSACTION; UPDATE Properties SET StreetId=NULL WHERE Id='" + selected[0]
-              + "'; UPDATE __OtthonraStreetAssociation SET DatasetVersion='" + '0' * 64 + "' WHERE Id=1; COMMIT")
+        # Reconstruct the old nullable/text representation only in disposable CI.
+        # The next initializer must repair it without losing business history.
+        query(container, "ALTER TABLE Properties DROP CHECK CK_Properties_RequiredStreet")
+        query(container, "ALTER TABLE Properties MODIFY COLUMN StreetId VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL, ADD COLUMN Street VARCHAR(180) NOT NULL DEFAULT ''")
+        street_hex = expected[selected[1]]['streetName'].encode('utf-8').hex()
+        query(container, "UPDATE Properties SET Street=CONVERT(0x" + street_hex + " USING utf8mb4), StreetId=NULL WHERE Id='" + selected[0] + "'")
+        query(container, "DELETE FROM __OtthonraSchemaVersions WHERE Version='20261217-required-catalogue-street'")
+        query(container, "UPDATE __OtthonraStreetAssociation SET DatasetVersion='" + '0' * 64 + "' WHERE Id=1")
         print('Prepared one stale postal association in the disposable CI database.')
         return
 
@@ -196,7 +203,7 @@ def main():
             save(state)
         else:
             assert current == state['markers'], 'A current catalog/association version must preserve import and backfill timestamps.'
-    print(f'Postal MySQL {phase} passed: {header["count"]} packaged source identities, no SQL catalogue, preserved association marker, scoped nullable associations and covering street indexes.')
+    print(f'Postal MySQL {phase} passed: {header["count"]} packaged source identities, no SQL catalogue, preserved association marker, required scoped associations and no duplicate street column and covering street indexes.')
     print('Observed MySQL exact street access paths: ' + json.dumps(observed, ensure_ascii=False))
 
 

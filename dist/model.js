@@ -5,6 +5,7 @@ import {normalizeHungarianPhone} from './phone-number.js';
 import { MAX_SEARCH_LOCATIONS, getLocation, resolveLegacyLocations, isPropertyLocation, registerLocations, searchLocations, searchStreets, resolveStreetLocation, isStreetId } from './locations.js';
 import {neighborhoodDemoPoints} from './neighborhood-demo-points.js';
 import {streetDemoData} from './street-demo-data.js';
+import {validateCataloguePropertyAddress} from './property-address.js';
 import {normalizePropertyAttributes, normalizeSearchAttributes} from './attributes.js';
 import {normalizeAccountType,likeCost,canInteract,normalizeReportReason,normalizeListingProfilePagination,normalizeIncomingPagination} from './accounts.js';
 import {prepareSearch,evaluateMatch,exactLocationMatch,valueForMoney,searchSpecificity,publicMaxPrice} from './matching.js';
@@ -719,6 +720,14 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
       if(!isPropertyLocation(getLocation(locationId))||!String(query??'').trim())return [];
       const selected=searchStreets(query,locationId,limit,await findStreetCatalog());
       return registerLocations(selected);
+    },
+    async validatePropertyAddress(input,{signal}={}) {
+      if(signal?.aborted)throw Object.assign(new Error('Az elavult címellenőrzést megszakítottuk.'),{code:'API_READ_CANCELLED'});
+      const streets=await findStreetCatalog();
+      if(signal?.aborted)throw Object.assign(new Error('Az elavult címellenőrzést megszakítottuk.'),{code:'API_READ_CANCELLED'});
+      const address=validateCataloguePropertyAddress(input,streets);
+      registerLocations(streets.filter(street=>street.id===address.streetId));
+      return address;
     },
     getState() {
       processRefunds();

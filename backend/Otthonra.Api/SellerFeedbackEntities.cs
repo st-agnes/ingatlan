@@ -2,7 +2,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Otthonra.Api;
 
-/// <summary>A real visible discovery card, deduplicated by person rather than search profile.</summary>
+/// <summary>A visibly displayed foreign listing, deduplicated by person rather than search profile.</summary>
 public sealed class PropertyImpression
 {
     public Guid Id { get; set; } = Guid.NewGuid();

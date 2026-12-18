@@ -133,6 +133,7 @@ jobs:
           node tests/api.test.mjs
           node tests/seller-feedback-api.test.mjs
           node tests/accounts.test.mjs
+          node tests/property-address.test.mjs
           node tests/phone-number.test.mjs
           node tests/user-names.test.mjs
           node tests/development.test.mjs

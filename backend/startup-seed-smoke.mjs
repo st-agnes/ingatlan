@@ -186,6 +186,18 @@ async function fresh(f){
   if(isSeller)assert.equal(row.ledger.filter(item=>item.amount===-10&&item.feedbackPackageId).length,1);
   assert.ok([...row.entities.properties,...row.entities.searchRequests].every(item=>item.ownerAccountType===(user.accountType??'private')));
   const active=entity(row,catalog(user.active.key));assert.ok(active);assert.deepEqual(row.entities.active,{kind:user.active.kind,id:active.id});
+  if(activity){
+   const kind=user.active.kind,ownKey=user.active.key,opposite=kind==='property'?'search':'property';
+   const scenarios=DEMO_ACTIVITY_SCENARIOS.filter(item=>item[kind]===ownKey);
+   const viewers=new Set(scenarios.filter(item=>item.actors.includes(opposite)).map(item=>catalog(item[opposite]).owner));
+   const connected=new Set(scenarios.filter(item=>item.actors.length===2).map(item=>catalog(item[opposite]).owner));
+   const matchedViewers=[...viewers].filter(owner=>connected.has(owner)).length;
+   const insights=await api(`/${kind==='property'?'properties':'searches'}/${active.id}/insights`,{token:f.tokens[row.key]});
+   assert.equal(insights.stats.uniqueViewers,viewers.size,'Prepared interests retain their deduplicated historical views');
+   assert.equal(insights.stats.matchedViewers,matchedViewers,'Seeded mutual interests are included in viewer-based statistics');
+   assert.equal(insights.stats.matchRate,Math.round(1000*matchedViewers/viewers.size)/10,'The seeded ratio uses actual distinct people rather than raw profile-pair matches');
+   if(connected.size)assert.ok(insights.stats.matchRate>0,'An active prepared match cannot have an unmeasured zero rate');
+  }
   const exactActivityCount=({activitybuyer:11,activityseller:27})[row.key];
   const feed=await api('/feed',{token:f.tokens[row.key]});assert.ok(feed.items.length>=(isTrial?1:exactActivityCount??30),`${row.key} must start with its compatible recommendations`);
   if(exactActivityCount!==undefined)assert.equal(feed.items.length,exactActivityCount,'Activity recommendations exclude already connected people on either reused profile axis before partial consent');

@@ -159,7 +159,8 @@ public static class TestDataSeed
         var activity = TestActivitySeed.Build(catalog.ActivityScenarios, fixtureEntities, users, properties, searches, credits, now);
         return new(catalog.Version, users.Values.ToArray(), properties.ToArray(), searches.ToArray(), credits.ToArray()) {
             FeedbackPackages = feedbackPackages.ToArray(), Decisions = activity.Decisions,
-            Matches = activity.Matches, Messages = activity.Messages, Notifications = activity.Notifications
+            Matches = activity.Matches, Messages = activity.Messages, Notifications = activity.Notifications,
+            PropertyImpressions = activity.PropertyImpressions, SearchImpressions = activity.SearchImpressions
         };
     }
 
@@ -297,6 +298,8 @@ public static class TestDataSeed
             db.FeedbackPackages.AddRange(plan.FeedbackPackages);
             db.Decisions.AddRange(plan.Decisions);
             db.Matches.AddRange(plan.Matches);
+            db.PropertyImpressions.AddRange(plan.PropertyImpressions);
+            db.SearchImpressions.AddRange(plan.SearchImpressions);
             db.Messages.AddRange(plan.Messages);
             db.UserNotifications.AddRange(plan.Notifications);
             db.CreditEntries.AddRange(plan.Credits);
@@ -356,4 +359,6 @@ public sealed record TestDataPlan(string Version, User[] Users, Property[] Prope
     public Match[] Matches { get; init; } = [];
     public Message[] Messages { get; init; } = [];
     public UserNotification[] Notifications { get; init; } = [];
+    public PropertyImpression[] PropertyImpressions { get; init; } = [];
+    public SearchImpression[] SearchImpressions { get; init; } = [];
 }

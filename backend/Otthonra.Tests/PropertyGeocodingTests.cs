@@ -129,6 +129,9 @@ public class PropertyGeocodingTests
     [InlineData("1/C")]
     [InlineData("1C")]
     [InlineData("1 c")]
+    [InlineData("1.c.")]
+    [InlineData("1-C")]
+    [InlineData("1\\c")]
     public async Task AcceptsReportedHatvanStreetAddressWhenAllComponentsAgreeDespitePartialFlag(string providerHouseNumber)
     {
         var address = Address with { Street = "Hatvan utca", HouseNumber = "1/c", PostalCode = "4025" };
@@ -145,7 +148,61 @@ public class PropertyGeocodingTests
         Assert.Equal("google-property-place", result.PlaceId);
         Assert.Equal("rooftop", result.Quality);
         Assert.Equal(1, handler.Calls);
-        Assert.Contains("Hatvan utca 1/c", Uri.UnescapeDataString(handler.RequestUri!.Query));
+        Assert.Contains("Hatvan utca 1/C", Uri.UnescapeDataString(handler.RequestUri!.Query));
+    }
+
+    [Theory]
+    [InlineData("1/C.")]
+    [InlineData("1.c.")]
+    [InlineData("1c")]
+    [InlineData("1 c")]
+    [InlineData("1.c")]
+    [InlineData(" 1 / c. ")]
+    [InlineData("1-c")]
+    [InlineData("1–c")]
+    [InlineData("1—c")]
+    [InlineData("1\\c")]
+    [InlineData("1:c")]
+    [InlineData("1_c")]
+    [InlineData("1,c")]
+    [InlineData("1\u00a0c")]
+    [InlineData("1\tc")]
+    [InlineData("1\u2044c")]
+    public async Task NormalizesSuffixFormattingBeforeSendingTheGoogleQuery(string houseNumber)
+    {
+        var (google, handler) = Google(Response(result => Component(result, "street_number")["long_name"] = "1/C"));
+        Assert.Equal("1/C", PropertyGeocodingAddress.NormalizeHouseNumber(houseNumber));
+        Assert.Equal("1/C", PropertyGeocodingAddress.Validate(Address with { HouseNumber = houseNumber }).HouseNumber);
+        Assert.Equal("google", (await google.GeocodeAsync(Address with { HouseNumber = houseNumber })).Provider);
+        Assert.Contains("Piac utca 1/C,", Uri.UnescapeDataString(handler.RequestUri!.Query));
+        Assert.Equal(1, handler.Calls);
+        Assert.Equal(PropertyGeocodingAddress.Key(Address with { HouseNumber = "1/C" }),
+            PropertyGeocodingAddress.Key(Address with { HouseNumber = houseNumber }));
+    }
+
+    [Theory]
+    [InlineData("12.", "12")]
+    [InlineData(" 12 / 34. ", "12/34")]
+    [InlineData("12 – 14.", "12-14")]
+    [InlineData("12 34", "1234")]
+    [InlineData("12/ab", "12/AB")]
+    public void NormalizesHouseNumbersWithoutConflatingNumericSuffixesOrRanges(string entered, string canonical)
+    {
+        Assert.Equal(canonical, PropertyGeocodingAddress.NormalizeHouseNumber(entered));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("C1")]
+    [InlineData("1+C")]
+    [InlineData("1/C/D")]
+    [InlineData("1/2/3")]
+    [InlineData("1-2C")]
+    [InlineData("123456")]
+    [InlineData("1\0C")]
+    public void RejectsMalformedHouseNumbersInsteadOfDiscardingMeaningfulCharacters(string entered)
+    {
+        Assert.Equal(400, Assert.Throws<ApiException>(() => PropertyGeocodingAddress.NormalizeHouseNumber(entered)).Status);
     }
 
     [Theory]
@@ -346,7 +403,7 @@ public class PropertyGeocodingTests
         var (google, handler) = Google(Response());
         foreach (var address in new[]
         {
-            Address with { Street = "" }, Address with { HouseNumber = "" }, Address with { HouseNumber = "12 34" },
+            Address with { Street = "" }, Address with { HouseNumber = "" }, Address with { HouseNumber = "12+34" },
             Address with { PostalCode = "0000" }, Address with { PostalCode = "4024X" },
             Address with { City = "Szeged" }, Address with { LocationId = "area:Debrecen" },
             Address with { Street = "Piac\nutca" }, Address with { OwnerId = Guid.Empty }
@@ -388,6 +445,8 @@ public class PropertyGeocodingTests
         property.Street = "  PIAC   UTCA  "; property.HouseNumber = "20a";
         await service.UpdateAsync(property);
         Assert.Equal(1, geocoder.Calls);
+        Assert.Equal("20/A", property.HouseNumber);
+        Assert.Equal("PIAC UTCA 20/A", property.Address);
 
         // Equal text is not a cache key shared by another listing or another owner.
         var other = Property(); other.Id = Guid.NewGuid();
@@ -448,22 +507,23 @@ public class PropertyGeocodingTests
     }
 
     [Fact]
-    public async Task TestGeocoderOnlyResolvesReservedSyntheticAddressesAtKnownNeighborhoodPoints()
+    public async Task TestGeocoderRequiresCatalogueStreetsAndMarksItsDeterministicPointsAsSynthetic()
     {
         var geocoder = new TestPropertyGeocoder();
-        var first = await geocoder.GeocodeAsync(Address with { Street = TestPropertyGeocoder.ReservedStreet, HouseNumber = "1", PostalCode = "" });
-        var second = await geocoder.GeocodeAsync(Address with { Street = TestPropertyGeocoder.ReservedStreet, HouseNumber = "2", PostalCode = "" });
+        var first = await geocoder.GeocodeAsync(TestAddress());
+        var second = await geocoder.GeocodeAsync(TestAddress(houseNumber: "2"));
         var venkert = NeighborhoodCatalog.RepresentativePoint("neighborhood:e8c749e1fc0a306c717ad312")!;
         var sestakert = NeighborhoodCatalog.RepresentativePoint("neighborhood:f22df415c7b5ea79925e8886")!;
         Assert.Equal((venkert.Latitude, venkert.Longitude), (first.Latitude, first.Longitude));
         Assert.Equal((sestakert.Latitude, sestakert.Longitude), (second.Latitude, second.Longitude));
         Assert.Equal("test-fixture", first.Provider);
-        Assert.Equal("test-fixture", first.Quality);
-        Assert.Equal(400, (await Assert.ThrowsAsync<ApiException>(() => geocoder.GeocodeAsync(Address))).Status);
+        Assert.Equal("SYNTHETIC", first.Quality);
+        Assert.Equal(400, (await Assert.ThrowsAsync<ApiException>(() => geocoder.GeocodeAsync(
+            Address with { Street = TestPropertyGeocoder.ReservedStreet }))).Status);
 
         var citiesWithAreas = NeighborhoodCatalog.All.Select(area => area.City).ToHashSet(StringComparer.Ordinal);
         var noAreaCity = LocationCatalog.All.First(location => location.Kind == "city" && !citiesWithAreas.Contains(location.City));
-        var municipal = Address with { Street = TestPropertyGeocoder.ReservedStreet, HouseNumber = "1", City = noAreaCity.City, LocationId = noAreaCity.Id };
+        var municipal = TestAddress(noAreaCity.City);
         var municipalResult = await geocoder.GeocodeAsync(municipal);
         var municipalPoint = NeighborhoodCatalog.TestPointForCity(noAreaCity.City)!;
         Assert.Equal((municipalPoint.Latitude, municipalPoint.Longitude), (municipalResult.Latitude, municipalResult.Longitude));
@@ -475,33 +535,32 @@ public class PropertyGeocodingTests
     [InlineData("Hajdúszoboszló")]
     [InlineData("Abádszalók")]
     [InlineData("Kaszaper")]
-    public async Task ReservedTestAddressesCanUseTheirOwnCanonicalMunicipalityPointWithoutAQuarter(string city)
+    public async Task CatalogueTestAddressesCanUseTheirOwnCanonicalMunicipalityPointWithoutAQuarter(string city)
     {
         var geocoder = new TestPropertyGeocoder();
-        var address = Address with { Street = TestPropertyGeocoder.ReservedStreet, HouseNumber = "1", PostalCode = "",
-            City = city, LocationId = "city:" + city };
+        var address = TestAddress(city);
         var result = await geocoder.GeocodeAsync(address);
         var point = NeighborhoodCatalog.TestPointForCity(city)!;
         Assert.Equal((point.Latitude, point.Longitude), (result.Latitude, result.Longitude));
         Assert.Equal("test-fixture", result.Provider);
-        Assert.Equal("test-fixture", result.Quality);
+        Assert.Equal("SYNTHETIC", result.Quality);
         Assert.Equal(400, (await Assert.ThrowsAsync<ApiException>(() => geocoder.GeocodeAsync(address with { Street = "Valódi utca" }))).Status);
     }
 
     [Theory]
-    [InlineData("Böszörményi út", "4027", "neighborhood:e8c749e1fc0a306c717ad312")]
-    [InlineData("Egyetem sugárút", "4032", "neighborhood:f22df415c7b5ea79925e8886")]
-    public async Task TestSpecificFixtureCasesUseOnlyTheDesignatedPostalStreetsAndFictionalHouse(string street, string postal, string areaId)
+    [InlineData("Böszörményi út", "4027", "1", "neighborhood:e8c749e1fc0a306c717ad312")]
+    [InlineData("Egyetem sugárút", "4032", "2", "neighborhood:f22df415c7b5ea79925e8886")]
+    public async Task TestCatalogueAddressesRetainExplicitSyntheticQuarterExamples(string street, string postal, string house, string areaId)
     {
         var geocoder = new TestPropertyGeocoder();
-        var address = Address with { Street = street, PostalCode = postal, HouseNumber = "99999" };
+        var address = Address with { Street = street, PostalCode = postal, HouseNumber = house };
         var result = await geocoder.GeocodeAsync(address);
         var point = NeighborhoodCatalog.RepresentativePoint(areaId)!;
         Assert.Equal((point.Latitude, point.Longitude), (result.Latitude, result.Longitude));
         Assert.Equal("test-fixture", result.Provider); Assert.Equal("SYNTHETIC", result.Quality);
-        foreach (var invalid in new[] { address with { HouseNumber = "12" }, address with { HouseNumber = "99998" },
+        foreach (var invalid in new[] { address with { HouseNumber = "invalid" },
             address with { PostalCode = "9999" }, address with { City = "Szeged", LocationId = "city:Szeged" },
-            address with { Street = "Piac utca", PostalCode = "4024" }, address with { Street = "Nemlétező utca" } })
+            address with { Street = "Nemlétező utca" } })
             Assert.Equal(400, (await Assert.ThrowsAsync<ApiException>(() => geocoder.GeocodeAsync(invalid))).Status);
     }
 
@@ -515,8 +574,7 @@ public class PropertyGeocodingTests
     public async Task TestGeocoderHonorsKnownBudapestDistricts(int district, string neighborhoodId)
     {
         var geocoder = new TestPropertyGeocoder();
-        var address = Address with { City = "Budapest", LocationId = "district:Budapest:" + district,
-            Street = TestPropertyGeocoder.ReservedStreet, HouseNumber = "1", PostalCode = "" };
+        var address = TestAddress("Budapest", locationId: "district:Budapest:" + district);
         var result = await geocoder.GeocodeAsync(address);
         var point = NeighborhoodCatalog.RepresentativePoint(neighborhoodId)!;
         Assert.Equal((point.Latitude, point.Longitude), (result.Latitude, result.Longitude));
@@ -611,6 +669,16 @@ public class PropertyGeocodingTests
         Id = Address.PropertyId, OwnerId = Address.OwnerId, City = Address.City, LocationId = Address.LocationId!,
         Street = Address.Street, HouseNumber = Address.HouseNumber, PostalCode = Address.PostalCode!
     };
+
+    private static PropertyGeocodingRequest TestAddress(string city = "Debrecen", string houseNumber = "1", string? locationId = null)
+    {
+        locationId ??= "city:" + city;
+        var location = LocationCatalog.Get(locationId)!;
+        var street = StreetCatalog.All.First(candidate => candidate.City == city
+            && (string.IsNullOrEmpty(location.District) || candidate.District == location.District));
+        return Address with { City = city, LocationId = locationId, Street = street.StreetName,
+            HouseNumber = houseNumber, PostalCode = "" };
+    }
 
     private static void AssertSanitized(Exception error)
     {

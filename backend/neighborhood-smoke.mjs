@@ -1,3 +1,4 @@
+import {testStreetAddress} from './smoke-address.mjs';
 /** Native MySQL polygons and owner-address API regression. Disposable loopback CI only. */
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
@@ -61,7 +62,7 @@ function canonicalNeighborhoods(property) {
 }
 function geocodeSignature(id) {
   assert.match(id,/^[a-f0-9-]{36}$/);
-  return sql(`SELECT SHA2(CONCAT_WS('|',Street,HouseNumber,PostalCode,HEX(ST_AsWKB(Position)),GeocodedAt,GeocodingProvider,GeocodingPlaceId,GeocodingQuality,GeocodingAddressKey),256) FROM Properties WHERE Id='${id}'`);
+  return sql(`SELECT SHA2(CONCAT_WS('|',StreetId,HouseNumber,PostalCode,HEX(ST_AsWKB(Position)),GeocodedAt,GeocodingProvider,GeocodingPlaceId,GeocodingQuality,GeocodingAddressKey),256) FROM Properties WHERE Id='${id}'`);
 }
 function privateCard(card) {
   canonicalNeighborhoods(card.property);
@@ -161,7 +162,7 @@ if(mode==='--stale') {
   const account=async name=>(await api('/auth/register',{method:'POST',body:{name:'Neighborhood '+name,email:`neighborhood-${name}-${suffix}@example.test`,password:'NeighborhoodSmoke2026!',phone:'+36 30 555 0804'}})).accessToken;
   const buyer=await account('buyer'),seller=await account('seller'),outsider=await account('outsider');
   const propertyBody={condition:'Jó',floor:1,buildingFloors:3,hideStreet:true,hideHouseNumber:true,title:'Városrész API teszt · kitalált cím',city:'Debrecen',district:'',locationId:'city:Debrecen',type:'Lakás',price:50000000,area:65,rooms:3,
-    street:'OTTHONRA TEST',houseNumber:'1',postalCode:null,balcony:false,elevator:false,images:[]};
+    ...testStreetAddress({city:'Debrecen'}),balcony:false,elevator:false,images:[]};
   const {street,houseNumber,...withoutAddress}=propertyBody;
   await api('/properties',{token:seller,method:'POST',body:{...withoutAddress,houseNumber},status:400});
   await api('/properties',{token:seller,method:'POST',body:{...withoutAddress,street},status:400});
@@ -169,7 +170,7 @@ if(mode==='--stale') {
   await api('/properties',{token:seller,method:'POST',body:{...propertyBody,postalCode:'invalid'},status:400});
   await api('/properties',{token:seller,method:'POST',body:{...propertyBody,locationId:scenario.venkertId},status:400});
   await api('/properties',{method:'POST',body:propertyBody,status:401});
-  const create=body=>api('/properties',{token:seller,method:'POST',body:{...propertyBody,...body},status:201});
+  const create=body=>api('/properties',{token:seller,method:'POST',body:{...propertyBody,...(body.city?testStreetAddress(body):{}),...body},status:201});
   const legacyReceiptInput={...propertyBody,latitude:0,longitude:0,neighborhoodIds:[scenario.sestakertId],creationRequestId:randomUUID()};
   const venkert=await create(legacyReceiptInput);
   // Simulate the old typed request format on exactly this CI-owned row. New
@@ -191,7 +192,7 @@ if(mode==='--stale') {
   assert.ok(venkert.neighborhoodIds.includes(scenario.venkertId)); assert.equal(venkert.neighborhoodIds.includes(scenario.sestakertId),false);
   assert.ok(sestakert.neighborhoodIds.includes(scenario.sestakertId)); assert.equal(sestakert.neighborhoodIds.includes(scenario.venkertId),false);
   assert.ok(Number.isFinite(venkert.addressDetails.latitude)); assert.ok(Number.isFinite(venkert.addressDetails.longitude));
-  assert.equal(venkert.addressDetails.street,'OTTHONRA TEST'); assert.equal(venkert.addressDetails.houseNumber,'1');
+  assert.equal(venkert.addressDetails.street,propertyBody.street); assert.equal(venkert.addressDetails.houseNumber,'1');
   for(const property of [venkert,sestakert,town,outside])propertyLinks(property);
   // Fresh schemas have no scalar label column. Owned and public reads must
   // derive their labels from the same persisted memberships and saved point.

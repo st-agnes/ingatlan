@@ -42,7 +42,7 @@ for(const current of buyerEntities.searchRequests)assert.deepEqual(current.locat
 const property=sellerEntities.properties.find(item=>item.id===fixture.propertyId);
 assert.ok(property);assert.equal(property.ownerAccountType,'private');assert.equal(property.city,'Budapest');assert.equal(property.district,'XIII.');
 assert.equal(property.locationId,'district:Budapest:13');assert.equal(property.location.id,'district:Budapest:13');
-assert.equal(property.address,'OTTHONRA TEST 1');assert.equal(property.lotArea,null);
+assert.equal(property.address,property.addressDetails.street+' 1');assert.match(property.addressDetails.streetId,/^street:[a-f0-9]{24}$/);assert.equal(property.lotArea,null);
 assert.equal(property.condition,'Átlagos','The disposable legacy row with an unspecified condition must be completed before the new SQL check');
 assert.equal(property.floor,0);assert.equal(property.buildingFloors,0,'The opted-in TEST repair must complete the original unknown floor without deleting related business rows');
 assert.equal(property.hideStreet,true);assert.equal(property.hideHouseNumber,true);

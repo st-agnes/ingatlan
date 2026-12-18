@@ -47,8 +47,17 @@ public sealed class Property
     public string Address { get; set; } = "";
     public bool HideStreet { get; set; } = true;
     public bool HideHouseNumber { get; set; } = true;
-    public string Street { get; set; } = "";
-    public string? StreetId { get; set; }
+    private string? enteredStreet;
+    // The catalogue is the single source of the street name. Typed text is
+    // transient input only and is discarded after its identity is resolved.
+    [NotMapped]
+    public string Street
+    {
+        get => enteredStreet ?? (string.IsNullOrEmpty(StreetId) ? "" : StreetCatalog.Get(StreetId)?.StreetName ?? "");
+        set => enteredStreet = value;
+    }
+    public string StreetId { get; set; } = "";
+    internal void AcceptStreet(PostalStreet street) { StreetId = street.Id; enteredStreet = null; }
     public string HouseNumber { get; set; } = "";
     public string PostalCode { get; set; } = "";
     private Point? position;
@@ -271,6 +280,8 @@ public sealed class UserReport
 
 public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
 {
+    private static readonly string[] PropertyAddressFields = [nameof(Property.StreetId), nameof(Property.City), nameof(Property.District),
+        nameof(Property.LocationId), nameof(Property.HouseNumber), nameof(Property.PostalCode)];
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
         // Configure every application/initializer/test context consistently.
@@ -299,7 +310,21 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
     private void PreparePublicListingKeys()
     {
         foreach (var entry in ChangeTracker.Entries<Property>().Where(entry => entry.State is EntityState.Added or EntityState.Modified))
+        {
+            // Validate internal EF writers as well as HTTP saves. Ordinary
+            // photo/credit/match work never repeats address validation, and this
+            // bounded catalogue lookup makes no SQL or provider request.
+            if (entry.State == EntityState.Added || PropertyAddressFields.Any(name => entry.Property(name).IsModified))
+            {
+                var property = entry.Entity;
+                var street = StreetCatalog.ResolveProperty(property, property.StreetId)
+                    ?? throw new ApiException(400, "Az ingatlan közterületének szerepelnie kell az utcakatalógusban.");
+                property.HouseNumber = PropertyGeocodingAddress.NormalizeHouseNumber(property.HouseNumber);
+                property.AcceptStreet(street);
+                property.Address = street.StreetName + " " + property.HouseNumber;
+            }
             entry.Entity.PublicListingKey = PublicLanding.SourceKey("property", entry.Entity.Id);
+        }
         foreach (var entry in ChangeTracker.Entries<SearchRequest>().Where(entry => entry.State is EntityState.Added or EntityState.Modified))
             entry.Entity.PublicListingKey = PublicLanding.SourceKey("search", entry.Entity.Id);
     }
@@ -328,6 +353,7 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
         {
             table.HasCheckConstraint(RequiredPropertyAttributes.ConditionConstraint, RequiredPropertyAttributes.ConditionSql);
             table.HasCheckConstraint(RequiredPropertyAttributes.FloorConstraint, RequiredPropertyAttributes.FloorSql);
+            table.HasCheckConstraint(StreetData.RequiredStreetConstraint, StreetData.RequiredStreetSql);
         });
         b.Entity<Property>().Property(property => property.Position).HasColumnType("point")
             .HasSpatialReferenceSystem(4326).IsRequired().UsePropertyAccessMode(PropertyAccessMode.Property);
@@ -423,7 +449,7 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
         b.Entity<Property>().Navigation(property => property.NeighborhoodMemberships).AutoInclude();
         b.Entity<SearchRequest>().Navigation(search => search.LocationSelections).AutoInclude();
         b.Entity<PropertyNeighborhood>().Property(x => x.NeighborhoodId).HasMaxLength(64).UseCollation("ascii_bin").HasCharSet("ascii");
-        b.Entity<Property>().Property(x => x.StreetId).HasMaxLength(64).UseCollation("ascii_bin").HasCharSet("ascii");
+        b.Entity<Property>().Property(x => x.StreetId).HasMaxLength(64).UseCollation("ascii_bin").HasCharSet("ascii").IsRequired();
         b.Entity<UserNotification>().Property(x => x.EventKey).HasMaxLength(160).UseCollation("ascii_bin").HasCharSet("ascii");
         b.Entity<UserNotification>().Property(x => x.EntityKind).HasMaxLength(20);
         b.Entity<Property>().Property(x => x.CreationRequestHash).HasMaxLength(64).UseCollation("ascii_bin").HasCharSet("ascii");

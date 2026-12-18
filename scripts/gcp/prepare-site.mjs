@@ -16,6 +16,7 @@ for (const file of ['location-map.js', 'location-map.css', 'data/map/index.json'
 const optionalCodeFiles = new Set(['vendor/leaflet/leaflet.js', 'vendor/leaflet/leaflet.css', 'vendor/leaflet/LICENSE']);
 for (const name of ['campaign-pages.js','campaign-pages.css']) codeFiles.add(name);
 codeFiles.add('listing-entry.js');
+codeFiles.add('property-address.js');
 codeFiles.add('activity-presentation.js');
 codeFiles.add('credit-pricing.js');
 for (const name of ['property-photo-editor.js', 'property-photo-editor.css', 'property-photo-drafts.js', 'property-photo-gallery.js', 'property-photo-gallery.css', 'property-photo-policy.js']) codeFiles.add(name);

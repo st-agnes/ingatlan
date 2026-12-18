@@ -144,6 +144,8 @@ app.MapGet("/api/locations", (string? q, int? limit, string? kind) => Results.Ok
 app.MapGet("/api/streets", (string? q, int? limit, string? locationId) => Results.Ok(new {
     items = StreetCatalog.Search(q, limit ?? 12, locationId).Select(LocationCatalog.FromStreet)
 }));
+app.MapPost("/api/property-address/validate", (PropertyAddressInput input) =>
+    Results.Ok(PropertyAddressValidation.Validate(input)));
 app.MapGet("/api/health", async Task<IResult> (CancellationToken cancellationToken) =>
 {
     try
@@ -298,7 +300,7 @@ api.MapPut("/properties/{id:guid}", async (Guid id, PropertyInput input, AppDb d
     await PropertyPhotos.BindAsync(db, p, input, owner, app.Services.GetRequiredService<PropertyImageSettings>(), DateTime.UtcNow, cancellationToken);
     // Address, coordinates and memberships are one value, even when a concurrent
     // editor changed the row while this request was waiting on the provider.
-    foreach (var field in new[] { nameof(Property.Street), nameof(Property.StreetId), nameof(Property.HouseNumber), nameof(Property.PostalCode),
+    foreach (var field in new[] { nameof(Property.StreetId), nameof(Property.HouseNumber), nameof(Property.PostalCode),
         nameof(Property.City), nameof(Property.District), nameof(Property.LocationId), nameof(Property.Address),
         nameof(Property.Position), nameof(Property.GeocodedAt), nameof(Property.GeocodingProvider),
         nameof(Property.GeocodingPlaceId), nameof(Property.GeocodingQuality), nameof(Property.GeocodingAddressKey) }) db.Entry(p).Property(field).IsModified = true;

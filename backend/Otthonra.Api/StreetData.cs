@@ -10,7 +10,44 @@ namespace Otthonra.Api;
 /// <summary>Deployment-only street association repair, using the packaged catalogue.</summary>
 public static class StreetData
 {
-    public const string AssociationPolicy = "20261129-validated-street-associations-v1";
+    public const string AssociationPolicy = "20261217-required-catalogue-streets-v2";
+    public const string RequiredStreetConstraint = "CK_Properties_RequiredStreet";
+    public const string RequiredStreetSql = "CHAR_LENGTH(`StreetId`)=31 AND REGEXP_LIKE(`StreetId`,'^street:[0-9a-f]{24}$','c') AND CHAR_LENGTH(TRIM(`HouseNumber`))>0";
+
+    /// <summary>Resolve legacy text once, then retain only the required catalogue key.</summary>
+    internal static async Task EnsureRequiredSchemaAsync(AppDb db, DbConnection connection, bool discardIncompatibleTestData,
+        CancellationToken cancellationToken)
+    {
+        var oldText = Convert.ToInt32(await ScalarAsync(connection, null,
+            "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND COLUMN_NAME='Street'", cancellationToken)) > 0;
+        var applied = Convert.ToInt32(await ScalarAsync(connection, null,
+            "SELECT COUNT(*) FROM `__OtthonraSchemaVersions` WHERE `Version`=@version", cancellationToken,
+            ("version", SchemaUpgrade.RequiredStreetVersion))) > 0;
+        if (oldText || !applied)
+        {
+            if (!await ReclassifyAsync(connection, oldText, cancellationToken))
+            {
+                if (!discardIncompatibleTestData)
+                    throw new InvalidOperationException("Every existing property must have a known catalogue street and a house number before the required-street migration. Correct the incompatible addresses and retry; no application data was discarded.");
+                // This flag is passed only by the explicitly disposable TEST
+                // initializer. Its durable handoff survives an interrupted DDL.
+                await SchemaUpgrade.DiscardDisposableApplicationDataAsync(db, connection, cancellationToken);
+            }
+        }
+        var nullable = Convert.ToString(await ScalarAsync(connection, null,
+            "SELECT IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND COLUMN_NAME='StreetId'", cancellationToken));
+        if (nullable != "NO") await ExecuteAsync(connection, null,
+            "ALTER TABLE `Properties` MODIFY COLUMN `StreetId` VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL", cancellationToken);
+        var constraint = Convert.ToInt32(await ScalarAsync(connection, null,
+            "SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND CONSTRAINT_NAME=@name AND CONSTRAINT_TYPE='CHECK'",
+            cancellationToken, ("name", RequiredStreetConstraint))) > 0;
+        if (!constraint) await ExecuteAsync(connection, null,
+            "ALTER TABLE `Properties` ADD CONSTRAINT `" + RequiredStreetConstraint + "` CHECK (" + RequiredStreetSql + ")", cancellationToken);
+        if (oldText) await ExecuteAsync(connection, null, "ALTER TABLE `Properties` DROP COLUMN `Street`", cancellationToken);
+        await ExecuteAsync(connection, null,
+            "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`,`AppliedAt`) VALUES (@version,UTC_TIMESTAMP(6))",
+            cancellationToken, ("version", SchemaUpgrade.RequiredStreetVersion));
+    }
 
     public static async Task InitializeAsync(AppDb db, CancellationToken cancellationToken = default)
     {
@@ -47,7 +84,8 @@ public static class StreetData
             {
                 // Validate existing saved pairs once before the SQL hot path trusts
                 // StreetId. Completed locked pages can safely repeat after failure.
-                await ReclassifyAsync(connection, cancellationToken);
+                if (!await ReclassifyAsync(connection, false, cancellationToken))
+                    throw new InvalidOperationException("A saved property street is not present in the packaged catalogue.");
                 await ExecuteAsync(connection, null, """
                     INSERT INTO `__OtthonraStreetAssociation` (`Id`,`DatasetVersion`,`PolicyVersion`,`ReclassifiedAt`)
                     VALUES (1,@version,@policy,UTC_TIMESTAMP(6))
@@ -65,7 +103,7 @@ public static class StreetData
         }
     }
 
-    private static async Task ReclassifyAsync(DbConnection connection, CancellationToken cancellationToken)
+    private static async Task<bool> ReclassifyAsync(DbConnection connection, bool legacyText, CancellationToken cancellationToken)
     {
         string? after = null;
         while (true)
@@ -77,7 +115,7 @@ public static class StreetData
             await using (var command = connection.CreateCommand())
             {
                 command.Transaction = transaction; command.CommandTimeout = 30;
-                command.CommandText = "SELECT `Id`,`City`,`District`,`Street`,`PostalCode`,`StreetId`,`LocationId` FROM `Properties` "
+                command.CommandText = "SELECT `Id`,`City`,`District`," + (legacyText ? "`Street`" : "''") + ",`PostalCode`,`StreetId`,`LocationId`,`HouseNumber`,`Address` FROM `Properties` "
                     + (after is null ? "" : "WHERE `Id`>@after ") + "ORDER BY `Id` LIMIT 100 FOR UPDATE";
                 if (after is not null) Parameter(command, "after", after);
                 await using var reader = await command.ExecuteReaderAsync(cancellationToken);
@@ -85,7 +123,15 @@ public static class StreetData
                 {
                     string ReadText(int ordinal) => reader.IsDBNull(ordinal) ? "" : reader.GetString(ordinal);
                     var id = Convert.ToString(reader.GetValue(0), CultureInfo.InvariantCulture)!;
-                    rows.Add((id, new Property { City = ReadText(1), District = ReadText(2), Street = ReadText(3), PostalCode = ReadText(4), LocationId = ReadText(6) },
+                    var property = new Property { City = ReadText(1), District = ReadText(2), PostalCode = ReadText(4), LocationId = ReadText(6), HouseNumber = ReadText(7),
+                        StreetId = ReadText(5) };
+                    if (legacyText && ReadText(3).Length > 0) property.Street = ReadText(3);
+                    // The oldest schema stored the entered full address only.
+                    // Recover it only when its street and house can be resolved
+                    // unambiguously; no lookup or guessed address is invented.
+                    if ((property.Street.Length == 0 || property.HouseNumber.Length == 0) && ReadText(8).Length > 0)
+                        RecoverLegacyAddress(property, ReadText(8));
+                    rows.Add((id, property,
                         reader.IsDBNull(5) ? null : reader.GetString(5)));
                 }
             }
@@ -97,17 +143,46 @@ public static class StreetData
                     try { selected = StreetCatalog.ResolveProperty(row.Property, row.PreviousStreetId); }
                     catch (ApiException exception) when (exception.Status == 400) { }
                 }
-                var resolved = (selected ?? StreetCatalog.ResolveProperty(row.Property))?.Id;
-                if (resolved == row.PreviousStreetId) continue;
-                // Do not rewrite street text, coordinates, geocoding hashes,
-                // district/location selections or neighborhood memberships.
-                await ExecuteAsync(connection, transaction, "UPDATE `Properties` SET `StreetId`=@street WHERE `Id`=@id", cancellationToken,
-                    ("street", resolved), ("id", row.Id));
+                selected ??= StreetCatalog.ResolveProperty(row.Property);
+                string house;
+                try { house = PropertyGeocodingAddress.NormalizeHouseNumber(row.Property.HouseNumber); }
+                catch (ApiException) { return false; }
+                if (selected is null) return false;
+                if (selected.Id == row.PreviousStreetId && house == row.Property.HouseNumber && !legacyText) continue;
+                // Position and provider receipts stay attached to their property;
+                // this migration never calls a billable geocoder.
+                await ExecuteAsync(connection, transaction, "UPDATE `Properties` SET `StreetId`=@street,`HouseNumber`=@house,`Address`=@address WHERE `Id`=@id", cancellationToken,
+                    ("street", selected.Id), ("house", house), ("address", selected.StreetName + " " + house), ("id", row.Id));
             }
             await transaction.CommitAsync(cancellationToken);
-            if (rows.Count == 0) return;
+            if (rows.Count == 0) return true;
             after = rows[^1].Id;
         }
+    }
+
+    private static void RecoverLegacyAddress(Property property, string address)
+    {
+        PostalStreet? resolved = null;
+        string? normalizedHouse = null;
+        // A street itself may contain a number (e.g. Október 6. utca), so try
+        // every bounded numeric suffix, retaining only an unambiguous result.
+        var text = address.Trim();
+        if (text.Length > 255) return;
+        for (var split = text.Length - 1; split > 0; split--)
+        {
+            if (!char.IsWhiteSpace(text[split - 1]) || !char.IsDigit(text[split])) continue;
+            string house;
+            try { house = PropertyGeocodingAddress.NormalizeHouseNumber(text[split..]); }
+            catch (ApiException) { continue; }
+            var candidate = new Property { City = property.City, District = property.District, LocationId = property.LocationId,
+                Street = text[..split].Trim(), PostalCode = property.PostalCode };
+            var street = StreetCatalog.ResolveProperty(candidate);
+            if (street is null) continue;
+            if (resolved is not null && (resolved.Id != street.Id || normalizedHouse != house)) return;
+            resolved = street; normalizedHouse = house;
+        }
+        if (resolved is null) return;
+        property.AcceptStreet(resolved); property.HouseNumber = normalizedHouse!;
     }
 
     private static void Parameter(DbCommand command, string name, object? value)
