@@ -239,7 +239,8 @@ public class FlatAmenitiesTests
     [Fact]
     public void RequestFingerprintsPreserveOldDefaultPayloadsButBindEveryNewNondefaultChoice()
     {
-        var p = PropertyInput() with { Condition = null, BuildingFloors = null }; var q = SearchInput();
+        // Hash the original historical request bytes; current property writes use the canonical street.
+        var p = PropertyInput() with { Street = "Fiktív teszt utca", Condition = null, BuildingFloors = null }; var q = SearchInput();
         // These are the canonical fingerprints of these exact pre-feature record payloads.
         Assert.Equal("4110FFF3F97EA4DB0432948C1C583B930FA64785A3DC056FA93F07124B887FDC", EntityCreation.RequestHash(p));
         Assert.Equal("A4CF6F2AA6CBB19D047E765004ECF81600893C9B8381508B10F6C7A1B8FACA27", EntityCreation.RequestHash(q));
@@ -256,8 +257,9 @@ public class FlatAmenitiesTests
     public void FrozenSharedGardenCreationReceiptsKeepTheirOriginalHashWhileTheSavedOptionIsRetired()
     {
         // Canonical fingerprints of the same pre-retirement input record payloads.
-        // Keep the raw legacy field until creation replay has been authenticated.
-        var p = PropertyInput() with { Condition = null, BuildingFloors = null, SharedGarden = true, CreationRequestId = Guid.NewGuid() };
+        // Keep the raw legacy field and address until creation replay has been authenticated.
+        // This frozen payload is hash-only; it is not seeded or accepted as a new address.
+        var p = PropertyInput() with { Street = "Fiktív teszt utca", Condition = null, BuildingFloors = null, SharedGarden = true, CreationRequestId = Guid.NewGuid() };
         var q = SearchInput() with { SharedGarden = true, CreationRequestId = Guid.NewGuid() };
         const string propertyHash = "60ABEBA3EA46EF43B97D09874FBB099016FA6806232A09C3682BE1933928F72F";
         const string searchHash = "C01F6A17B6A1C1E65FC83052C16A39116A5E703F531499D3EEA70EF4B8D1C39D";
@@ -266,7 +268,7 @@ public class FlatAmenitiesTests
         Assert.Equal("53CCF6905B225D8C090B4CDDC2EC96A8B697FFDF515A4D978EAB251B7BAF0654",
             EntityCreation.RequestHash(p with { SharedGarden = false }));
         var home = new Property(); var wanted = new SearchRequest();
-        Rules.Apply(home, p with { Condition = "Jó", BuildingFloors = 5 }); Rules.Apply(wanted, q);
+        Rules.Apply(home, p with { Street = PropertyInput().Street, Condition = "Jó", BuildingFloors = 5 }); Rules.Apply(wanted, q);
         AssertMissing(Dto.Property(home), "sharedGarden"); AssertMissing(Dto.Search(wanted), "sharedGarden");
         Assert.True(p.SharedGarden); Assert.True(q.SharedGarden);
         EntityCreation.VerifyReplay(propertyHash, EntityCreation.RequestHash(p));

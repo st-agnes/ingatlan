@@ -30,6 +30,9 @@ async function fresh(page,kind='search',long=false){
 }
 
 async function verifyProgress(page,kind,index){
+ // Address validation may still be pending after the pointer action returns.
+ // Observe the completed topic transition rather than assuming it is synchronous.
+ await page.locator(`#editor-step-${index}`).waitFor({state:'visible'});
  const buttons=page.locator('.editor-progress [data-action="editor-step"]');assert.equal(await buttons.count(),6);
  for(let step=0;step<6;step++)assert.equal(await buttons.nth(step).getAttribute('aria-label'),labels[kind][step],`Step ${step+1} must retain its complete accessible topic name`);
  assert.equal(await page.locator(`#editor-step-button-${index}`).getAttribute('aria-current'),'step');

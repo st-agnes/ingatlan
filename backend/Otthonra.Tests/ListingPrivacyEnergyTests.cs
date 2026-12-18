@@ -27,9 +27,9 @@ public sealed class ListingPrivacyEnergyTests
         Assert.True(p.HideStreet); Assert.True(p.HideHouseNumber);
         Assert.Equal("", Dto.PublicAddress(p));
         Rules.Apply(p, Input() with { HideStreet = false, HideHouseNumber = true });
-        Assert.Equal("Fiktív teszt utca", Dto.PublicAddress(p));
+        Assert.Equal("Böszörményi út", Dto.PublicAddress(p));
         Rules.Apply(p, Input() with { HideStreet = false, HideHouseNumber = false });
-        Assert.Equal("Fiktív teszt utca 12", Dto.PublicAddress(p));
+        Assert.Equal("Böszörményi út 12", Dto.PublicAddress(p));
         Rules.Apply(p, Input() with { HideStreet = true, HideHouseNumber = false });
         Assert.True(p.HideHouseNumber);
         var foreign = Json(Dto.Property(p)); var own = Json(Dto.Property(p, own: true));
@@ -37,7 +37,7 @@ public sealed class ListingPrivacyEnergyTests
         Assert.Equal("", foreign.GetProperty("street").GetString());
         Assert.Equal("", foreign.GetProperty("houseNumber").GetString());
         Assert.Equal(JsonValueKind.Null, foreign.GetProperty("addressDetails").ValueKind);
-        Assert.Equal("Fiktív teszt utca 12", own.GetProperty("address").GetString());
+        Assert.Equal("Böszörményi út 12", own.GetProperty("address").GetString());
         Assert.Equal("12", own.GetProperty("addressDetails").GetProperty("houseNumber").GetString());
         // A reciprocal match must not turn its legacy own flag into raw coordinate access.
         var matchedForeign = Json(Dto.Property(p, own: true, includeOwnedLocationDetails: false));

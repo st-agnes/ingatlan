@@ -6,6 +6,7 @@ import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {fillRequiredSellerAttributes,setAttributeChoice,assertAddressPrivacyControls,editorField,editorSave,editorStep,removeSelectedLocation,choosePropertyType,fillRoomBound} from './editor-browser-helpers.mjs';
 import {getLocation,searchLocations} from '../dist/locations.js';
+import {propertyAddressResponse} from './postal-address-browser-fixtures.mjs';
 
 const modulePath=process.env.PLAYWRIGHT_MODULE;
 const playwrightUrl=modulePath?(modulePath.startsWith('file:')?modulePath:pathToFileURL(resolve(modulePath)).href):new URL('../.local/browser-tests/node_modules/playwright/index.mjs',import.meta.url).href;
@@ -106,6 +107,7 @@ async function addressFlow(browser,viewport){
   const reply=(body,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(body)});
   if(path==='/api/locations')return reply(searchLocations(url.searchParams.get('q'),Number(url.searchParams.get('limit'))||12,{kind:url.searchParams.get('kind')||'search'}));
   if(path==='/api/streets')return reply([]);
+  if(path==='/api/property-address/validate'&&request.method()==='POST'){const result=propertyAddressResponse(request.postDataJSON());return reply(result.body,result.status);}
   if(path==='/api/me')return reply({...owner,credits:100});
   if(path==='/api/me/entities')return reply({active,properties,searches:[search],decisions:[]});
   if(path==='/api/credits/ledger'||path==='/api/matches')return reply([]);
@@ -132,7 +134,7 @@ async function addressFlow(browser,viewport){
   await page.locator('#f-street').fill('Pozsonyi út');await interact(page.locator('#editor-next'));assert.equal(await page.locator('#editor-step-0').isVisible(),true);assert.equal(await page.locator('#f-houseNumber').evaluate(element=>element.validity.valid),false);
   await page.locator('#f-houseNumber').fill('12/A');assert.equal(await page.locator('#f-houseNumber').getAttribute('type'),'text');
   await assertAddressPrivacyControls(page,interact,{city:'Budapest 13',locationId:'district:Budapest:13'});
-  await interact(page.locator('#editor-next'));assert.equal(await page.locator('#editor-step-1').isVisible(),true,'A complete address advances without asking for a postcode');
+  await interact(page.locator('#editor-next'));await page.locator('#editor-step-1').waitFor({state:'visible'});assert.equal(await page.locator('#editor-step-1').isVisible(),true,'A complete address advances without asking for a postcode');
   await editorStep(page,0,interact);assert.equal(await page.locator('#property-street-edit').isVisible(),true,'A complete street returns as a compact editable selection');
   await editorField(page,'#f-street',interact);assert.equal(await page.locator('#f-street').isVisible(),true,'The edit control restores the street input for address changes');
   const geometry=await page.locator('#f-street,#f-houseNumber').evaluateAll(inputs=>inputs.map(input=>{const box=input.getBoundingClientRect();return{left:box.left,right:box.right,width:box.width};}));

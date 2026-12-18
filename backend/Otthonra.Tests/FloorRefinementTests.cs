@@ -136,13 +136,14 @@ public class FloorRefinementTests
     {
         // Canonical pre-feature fingerprints, independently verified against
         // the existing baseline property/search hashes before changing floors.
-        var property = Input() with { Condition = null, BuildingFloors = null, Floor = 12m, CreationRequestId = Guid.NewGuid() };
+        // Preserve the historical request text only for hashing, not current address writes.
+        var property = Input() with { Street = "Fiktív teszt utca", Condition = null, BuildingFloors = null, Floor = 12m, CreationRequestId = Guid.NewGuid() };
         var search = SearchInput() with { Floors = [11m], CreationRequestId = Guid.NewGuid() };
         const string oldPropertyHash = "955F4857385B7D81C53AA57170EB2E009FE00CF84A96A6BB22769207632B9ED3";
         const string oldSearchHash = "A32AA8638A315F280F234BBBA8F724D05B03CD59F893A8662130A2B73B555522";
         Assert.Equal(oldPropertyHash, EntityCreation.RequestHash(property));
         Assert.Equal(oldSearchHash, EntityCreation.RequestHash(search));
-        Rules.Apply(Home(), property with { Condition = "Jó", BuildingFloors = 13 }); Rules.Apply(Wanted(), search);
+        Rules.Apply(Home(), property with { Street = Input().Street, Condition = "Jó", BuildingFloors = 13 }); Rules.Apply(Wanted(), search);
         EntityCreation.VerifyReplay(oldPropertyHash, EntityCreation.RequestHash(property));
         EntityCreation.VerifyReplay(oldSearchHash, EntityCreation.RequestHash(search));
         Assert.NotEqual(EntityCreation.RequestHash(property), EntityCreation.RequestHash(property with { Floor = 9, FloorIsUpperRange = true }));
