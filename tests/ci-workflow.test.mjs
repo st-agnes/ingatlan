@@ -187,6 +187,7 @@ test('API unit and real database facts use complementary filters on the existing
  assert.deepEqual(facts.sort(),[
   'FreshCachingSha2AuthenticationOverLoopbackTcpRequiresPublicKeyRetrieval',
   'MySqlCanonicalPrimaryKeysKeepKomloAndKomloDistinct',
+  'PrivateDuplicateLinksAreConcurrentMonotonicPagedAndDeploymentBackfillIsResumable',
   'RealMySqlExpiresRenewsAndPurgesPaidPhotosExactlyOnce',
   'RealMySqlSerializesCapacityChargesAndAssetOwnershipWhileR2UsesAnInMemoryTransport',
   'StaleEditorsRestoreTheirExplicitLocationListsWithoutResurrectingOtherEditorsLinks'
@@ -202,7 +203,8 @@ test('the actual TRX partition proof rejects lost, repeated, skipped or cross-la
   'Otthonra.Tests.CloudSqlProxyAuthenticationTests.FreshCachingSha2AuthenticationOverLoopbackTcpRequiresPublicKeyRetrieval',
   'Otthonra.Tests.MatchingGeographyTests.MySqlCanonicalPrimaryKeysKeepKomloAndKomloDistinct',
   'Otthonra.Tests.PropertyPhotosTests.RealMySqlSerializesCapacityChargesAndAssetOwnershipWhileR2UsesAnInMemoryTransport',
-  'Otthonra.Tests.PropertyPhotoTermsTests.RealMySqlExpiresRenewsAndPurgesPaidPhotosExactlyOnce'
+  'Otthonra.Tests.PropertyPhotoTermsTests.RealMySqlExpiresRenewsAndPurgesPaidPhotosExactlyOnce',
+  'Otthonra.Tests.PropertyDuplicateDatabaseTests.PrivateDuplicateLinksAreConcurrentMonotonicPagedAndDeploymentBackfillIsResumable'
  ];
  const unit=Array.from({length:5},(_,i)=>'Otthonra.Tests.MatchingGeographyTests.PureGeography'+i);
  unit.push('Otthonra.Tests.ExampleTests.ApiBehavior');
@@ -210,7 +212,7 @@ test('the actual TRX partition proof rejects lost, repeated, skipped or cross-la
  const execute=()=>execFileSync('python3',['-c',script],{cwd:directory,encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:5000});
  try{
   await writeFile(join(path,'api-unit-tests.trx'),xml(unit));await writeFile(join(path,'database-tests.trx'),xml(database));
-  assert.match(execute(),/API unit cases: 6; database facts: 5; no overlap or skipped cases/);
+  assert.match(execute(),/API unit cases: 6; database facts: 6; no overlap or skipped cases/);
   for(const rows of [database.slice(1),[...database,database[0]]]){
    await writeFile(join(path,'database-tests.trx'),xml(rows));assert.throws(execute);
   }

@@ -298,7 +298,9 @@ public static class TestDataSeed
             // Staged/public R2 objects outlive SQL rows. Retain only opaque IDs
             // in a native queue before the authorized TEST reset removes owners.
             await Execute(db, connection, "INSERT INTO `__PropertyPhotoGarbage` (`AssetId`,`CreatedAt`) SELECT `Id`,UTC_TIMESTAMP(6) FROM `PropertyPhotoAssets` ON DUPLICATE KEY UPDATE `Generation`=`Generation`+1,`CreatedAt`=VALUES(`CreatedAt`)", cancellationToken);
-            foreach (var table in tables)
+            // The singleton coordinates concurrent publication, not application
+            // data. Preserve it across the explicitly authorized TEST reset.
+            foreach (var table in tables.Where(table => table != "PropertyDuplicateMutex"))
                 await Execute(db, connection, "DELETE FROM `" + table.Replace("`", "``") + "`", cancellationToken);
             db.Users.AddRange(plan.Users);
             db.Properties.AddRange(plan.Properties);

@@ -41,7 +41,7 @@ public sealed record DatabaseInitializationReceipt(string DeploymentId, string D
 /// <summary>One deployment-time writer; serving replicas only verify a few indexed receipt/metadata rows.</summary>
 public static class DatabaseDeployment
 {
-    public const string ProtocolVersion = "20261217-deployment-initialization-v10-catalogue-streets";
+    public const string ProtocolVersion = "20261218-deployment-initialization-v11-private-duplicate-evidence";
     public const string ReceiptTable = "__OtthonraDeploymentInitializations";
     // Packaging tests keep this tiny serving contract aligned with the embedded fixture header.
     public const string ExpectedTestDataVersion = "20261217-test-fixtures-v18";
@@ -53,7 +53,8 @@ public static class DatabaseDeployment
             seedTestFixtures ? "fixtures" : "no-fixtures", seedDemo ? "demo" : "no-demo")))).ToLowerInvariant();
 
     public static async Task<DatabaseInitializationReceipt> InitializeAsync(string connectionString, DatabaseDeploymentSettings settings,
-        DeploymentSettings deployment, bool development, CancellationToken cancellationToken = default)
+        DeploymentSettings deployment, bool development, CancellationToken cancellationToken = default,
+        Func<AppDb, CancellationToken, Task>? preparePhotoFingerprints = null)
     {
         ValidateSettings(settings);
         if (settings.DeploymentName != deployment.Name || settings.SeedTestFixtures && (!deployment.IsTest || deployment.Name != "test")
@@ -106,6 +107,8 @@ public static class DatabaseDeployment
                 if (settings.SeedTestFixtures) await TestDataSeed.RunAsync(db, deployment, settings.DeploymentId, cancellationToken);
                 else if (settings.SeedDemo) await Seed.Run(db);
                 await ActivityNotificationBackfill.RunAsync(db, settings.DeploymentId, cancellationToken);
+                if (preparePhotoFingerprints is not null) await preparePhotoFingerprints(db, cancellationToken);
+                await PropertyDuplicates.BackfillAsync(db, DateTime.UtcNow, cancellationToken);
             }
             if (!exists) await guard.ChangeDatabaseAsync(database, cancellationToken);
             // Native metadata is deliberately outside AppDb and disposable fixture resets.
@@ -215,6 +218,8 @@ public static class DatabaseDeployment
                     AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@activityStatisticsSchema)
                     AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@propertyImagesSchema)
                     AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@requiredStreetSchema)
+                    AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@propertyDuplicatesSchema)
+                    AND EXISTS (SELECT 1 FROM `PropertyDuplicateBackfill` WHERE `Id`=1 AND `AlgorithmVersion`=@duplicateVersion AND `CompletedAt` IS NOT NULL)
                     AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@photoTermsSchema)) AS `ArtifactsCurrent`
             FROM `__OtthonraDeploymentInitializations` r
             LEFT JOIN `__OtthonraNeighborhoodDataset` n ON n.`Id`=1
@@ -235,6 +240,8 @@ public static class DatabaseDeployment
         command.Parameters.AddWithValue("@activityStatisticsSchema", SchemaUpgrade.ActivityStatisticsVersion);
         command.Parameters.AddWithValue("@propertyImagesSchema", SchemaUpgrade.PropertyImagesVersion);
         command.Parameters.AddWithValue("@requiredStreetSchema", SchemaUpgrade.RequiredStreetVersion);
+        command.Parameters.AddWithValue("@propertyDuplicatesSchema", SchemaUpgrade.PropertyDuplicatesVersion);
+        command.Parameters.AddWithValue("@duplicateVersion", PropertyDuplicates.Version);
         command.Parameters.AddWithValue("@photoTermsSchema", PropertyPhotoTerms.Version);
         await using var reader = await command.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct)) throw new InvalidOperationException("The requested database deployment has not completed initialization.");

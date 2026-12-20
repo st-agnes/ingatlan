@@ -608,7 +608,8 @@ jobs:
               'Otthonra.Tests.CloudSqlProxyAuthenticationTests.FreshCachingSha2AuthenticationOverLoopbackTcpRequiresPublicKeyRetrieval',
               'Otthonra.Tests.MatchingGeographyTests.MySqlCanonicalPrimaryKeysKeepKomloAndKomloDistinct',
               'Otthonra.Tests.PropertyPhotosTests.RealMySqlSerializesCapacityChargesAndAssetOwnershipWhileR2UsesAnInMemoryTransport',
-              'Otthonra.Tests.PropertyPhotoTermsTests.RealMySqlExpiresRenewsAndPurgesPaidPhotosExactlyOnce'
+              'Otthonra.Tests.PropertyPhotoTermsTests.RealMySqlExpiresRenewsAndPurgesPaidPhotosExactlyOnce',
+              'Otthonra.Tests.PropertyDuplicateDatabaseTests.PrivateDuplicateLinksAreConcurrentMonotonicPagedAndDeploymentBackfillIsResumable'
           }
           assert len(database) == len(expected) and {name for name, _ in database} == expected, 'Every real MySQL fact must execute exactly once.'
           assert {name for name, _ in unit}.isdisjoint(expected), 'The API unit filter must exclude every database fact.'
@@ -679,6 +680,7 @@ jobs:
           node backend/attributes-smoke.mjs http://127.0.0.1:3000
           node backend/areas-smoke.mjs http://127.0.0.1:3000
           node backend/seller-form-smoke.mjs http://127.0.0.1:3000
+          node backend/property-duplicates-smoke.mjs http://127.0.0.1:3000
           node scripts/dev.mjs --restart
           node backend/attributes-smoke.mjs http://127.0.0.1:3000 --verify
           node backend/areas-smoke.mjs http://127.0.0.1:3000 --verify

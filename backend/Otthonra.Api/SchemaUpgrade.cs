@@ -41,6 +41,7 @@ public static class SchemaUpgrade
     public const string ActivityStatisticsVersion = "20261213-profile-activity-statistics";
     public const string PropertyImagesVersion = "20261214-r2-property-images";
     public const string RequiredStreetVersion = "20261217-required-catalogue-street";
+    public const string PropertyDuplicatesVersion = "20261218-private-property-duplicates-and-edit-limit";
     public const string DisposableResetPendingVersion = "20261129-location-reseed-pending";
     private static readonly (string Table, string Column, string Definition)[] Additions =
     [
@@ -157,6 +158,7 @@ public static class SchemaUpgrade
             await EnsureIndex(connection, "__PropertyPhotoGarbage", "IX_PropertyPhotoGarbage_CreatedAt_AssetId", "CREATE INDEX `IX_PropertyPhotoGarbage_CreatedAt_AssetId` ON `__PropertyPhotoGarbage` (`CreatedAt`,`AssetId`)", cancellationToken);
             await EnsureColumn(connection, "PropertyPhotoAssets", "LeaseId", "char(36) COLLATE ascii_general_ci NULL", cancellationToken);
             await EnsureColumn(connection, "PropertyPhotoAssets", "LeaseExpiresAt", "datetime(6) NULL", cancellationToken);
+            await UpgradePropertyDuplicates(connection, cancellationToken);
             await Execute(connection, "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`,`AppliedAt`) VALUES (@version,UTC_TIMESTAMP(6))", cancellationToken, ("version", PropertyImagesVersion));
             await UpgradePhotoTerms(connection, repairSyntheticPropertyAttributes, cancellationToken);
             await UpgradeUserNames(connection, cancellationToken);
@@ -592,7 +594,7 @@ public static class SchemaUpgrade
             garbage.CommandText = "INSERT INTO `__PropertyPhotoGarbage` (`AssetId`,`CreatedAt`) SELECT `Id`,UTC_TIMESTAMP(6) FROM `PropertyPhotoAssets` ON DUPLICATE KEY UPDATE `Generation`=`Generation`+1,`CreatedAt`=VALUES(`CreatedAt`)";
             await garbage.ExecuteNonQueryAsync(cancellationToken);
         }
-        foreach (var table in TestDataSeed.DeletionOrder(db.Model))
+        foreach (var table in TestDataSeed.DeletionOrder(db.Model).Where(table => table != "PropertyDuplicateMutex"))
         {
             await using var exists = connection.CreateCommand(); exists.Transaction = transaction;
             exists.CommandText = "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=@table";
@@ -658,6 +660,54 @@ public static class SchemaUpgrade
         await EnsureIndex(connection, "Properties", "SX_Properties_Position",
             "CREATE SPATIAL INDEX `SX_Properties_Position` ON `Properties` (`Position`)", cancellationToken);
         if (hasPointTable) await Execute(connection, "DROP TABLE `MatchingPropertyPoints`", cancellationToken);
+    }
+
+    private static async Task UpgradePropertyDuplicates(DbConnection connection, CancellationToken ct)
+    {
+        foreach (var (column, definition) in new[] {
+            ("FingerprintVersion", "int NULL"), ("DifferenceHash", "bigint unsigned NULL"),
+            ("AverageHash", "bigint unsigned NULL"), ("FingerprintBand0", "smallint unsigned NULL"),
+            ("FingerprintBand1", "smallint unsigned NULL"), ("FingerprintBand2", "smallint unsigned NULL"),
+            ("FingerprintBand3", "smallint unsigned NULL") })
+            await EnsureColumn(connection, "PropertyPhotoAssets", column, definition, ct);
+        for (var band = 0; band < 4; band++)
+            await EnsureIndex(connection, "PropertyPhotoAssets", $"IX_PropertyPhotoAssets_DuplicateBand{band}",
+                $"CREATE INDEX `IX_PropertyPhotoAssets_DuplicateBand{band}` ON `PropertyPhotoAssets` (`FingerprintVersion`,`FingerprintBand{band}`,`PropertyId`)", ct);
+        await EnsureIndex(connection, "Properties", "IX_Properties_DuplicateAddress",
+            "CREATE INDEX `IX_Properties_DuplicateAddress` ON `Properties` (`StreetId`,`HouseNumber`,`Id`)", ct);
+        await Execute(connection, """
+            CREATE TABLE IF NOT EXISTS `PropertyDuplicateLinks` (
+                `OriginalPropertyId` char(36) COLLATE ascii_general_ci NOT NULL,
+                `DuplicatePropertyId` char(36) COLLATE ascii_general_ci NOT NULL,
+                `DetectedAt` datetime(6) NOT NULL, `Kind` varchar(20) NOT NULL,
+                `EvidenceJson` longtext NOT NULL, `AlgorithmVersion` int NOT NULL,
+                PRIMARY KEY (`OriginalPropertyId`,`DuplicatePropertyId`),
+                KEY `IX_PropertyDuplicateLinks_DuplicatePropertyId` (`DuplicatePropertyId`),
+                CONSTRAINT `CK_PropertyDuplicateLinks_DifferentProperties` CHECK (`OriginalPropertyId` <> `DuplicatePropertyId`),
+                CONSTRAINT `FK_PropertyDuplicateLinks_Properties_OriginalPropertyId` FOREIGN KEY (`OriginalPropertyId`) REFERENCES `Properties` (`Id`) ON DELETE RESTRICT,
+                CONSTRAINT `FK_PropertyDuplicateLinks_Properties_DuplicatePropertyId` FOREIGN KEY (`DuplicatePropertyId`) REFERENCES `Properties` (`Id`) ON DELETE RESTRICT
+            ) CHARACTER SET=utf8mb4
+            """, ct);
+        await Execute(connection, """
+            CREATE TABLE IF NOT EXISTS `PropertyParameterEdits` (
+                `Id` char(36) COLLATE ascii_general_ci NOT NULL PRIMARY KEY,
+                `PropertyId` char(36) COLLATE ascii_general_ci NOT NULL,
+                `ChangedAt` datetime(6) NOT NULL,
+                KEY `IX_PropertyParameterEdits_PropertyId_ChangedAt` (`PropertyId`,`ChangedAt`),
+                CONSTRAINT `FK_PropertyParameterEdits_Properties_PropertyId` FOREIGN KEY (`PropertyId`) REFERENCES `Properties` (`Id`) ON DELETE RESTRICT
+            ) CHARACTER SET=utf8mb4
+            """, ct);
+        await Execute(connection, "CREATE TABLE IF NOT EXISTS `PropertyDuplicateMutex` (`Id` int NOT NULL PRIMARY KEY) ENGINE=InnoDB", ct);
+        await Execute(connection, "INSERT IGNORE INTO `PropertyDuplicateMutex` (`Id`) VALUES (1)", ct);
+        await Execute(connection, """
+            CREATE TABLE IF NOT EXISTS `PropertyDuplicateBackfill` (
+                `Id` int NOT NULL PRIMARY KEY, `AlgorithmVersion` int NOT NULL,
+                `LastPropertyId` varchar(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `CompletedAt` datetime(6) NULL
+            ) ENGINE=InnoDB
+            """, ct);
+        await Execute(connection, "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`,`AppliedAt`) VALUES (@version,UTC_TIMESTAMP(6))", ct,
+            ("version", PropertyDuplicatesVersion));
     }
 
     private static async Task BackfillPublicKeys(DbConnection connection, string table, string kind, CancellationToken cancellationToken)

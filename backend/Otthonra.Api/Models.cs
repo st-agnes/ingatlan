@@ -302,6 +302,8 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
     public DbSet<Message> Messages => Set<Message>();
     public DbSet<CreditEntry> CreditEntries => Set<CreditEntry>();
     public DbSet<PropertyPhotoAsset> PropertyPhotoAssets => Set<PropertyPhotoAsset>();
+    public DbSet<PropertyDuplicateLink> PropertyDuplicateLinks => Set<PropertyDuplicateLink>();
+    public DbSet<PropertyParameterEdit> PropertyParameterEdits => Set<PropertyParameterEdit>();
     public DbSet<UserNotification> UserNotifications => Set<UserNotification>();
     public DbSet<PropertyImpression> PropertyImpressions => Set<PropertyImpression>();
     public DbSet<SearchImpression> SearchImpressions => Set<SearchImpression>();
@@ -379,6 +381,10 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
         b.Entity<Message>().ToTable("Messages");
         b.Entity<CreditEntry>().ToTable("CreditEntries");
         PropertyPhotos.Configure(b);
+        PropertyDuplicates.Configure(b);
+        b.Entity<PropertyParameterEdit>().ToTable("PropertyParameterEdits");
+        b.Entity<PropertyParameterEdit>().HasIndex(edit => new { edit.PropertyId, edit.ChangedAt });
+        b.Entity<PropertyParameterEdit>().HasOne<Property>().WithMany().HasForeignKey(edit => edit.PropertyId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<UserNotification>().ToTable("UserNotifications");
         b.Entity<SearchImpression>().ToTable("SearchImpressions");
         b.Entity<SearchImpression>().HasIndex(row => new { row.SearchRequestId, row.ViewerUserId }).IsUnique();
@@ -472,6 +478,7 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
         b.Entity<UserReport>().HasOne<User>().WithMany().HasForeignKey(x => x.ReporterId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<UserReport>().HasOne<User>().WithMany().HasForeignKey(x => x.ReportedUserId).OnDelete(DeleteBehavior.Restrict);
         PropertyPhotos.ConfigureLengths(b);
+        PropertyDuplicates.ConfigureLengths(b);
         b.Entity<User>().ToTable(t => t.HasCheckConstraint("CK_User_Credits", "`Credits` >= 0"));
     }
 }

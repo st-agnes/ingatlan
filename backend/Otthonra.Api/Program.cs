@@ -29,8 +29,19 @@ if (args.Contains("--initialize-database", StringComparer.Ordinal))
         var settings = DatabaseDeploymentSettings.From(command.Configuration, target, isDevelopment)
             ?? throw new InvalidOperationException("The initialization command requires deployment initialization mode.");
         var sql = command.Configuration.GetConnectionString("MySql") ?? throw new InvalidOperationException("The initialization command requires a database connection.");
+        command.Services.AddSingleton(TimeProvider.System);
+        command.Services.AddPropertyPhotos(command.Configuration);
+        using var initializationHost = command.Build();
+        var imageSettings = initializationHost.Services.GetRequiredService<PropertyImageSettings>();
         await using var proxy = await DeploymentSqlProxy.StartAsync(command.Configuration, sql, cancellation.Token);
-        await DatabaseDeployment.InitializeAsync(sql, settings, target, isDevelopment, cancellation.Token);
+        await DatabaseDeployment.InitializeAsync(sql, settings, target, isDevelopment, cancellation.Token,
+            preparePhotoFingerprints: async (db, ct) =>
+            {
+                if (imageSettings.Enabled && await PropertyPhotos.BackfillFingerprintsAsync(db,
+                    initializationHost.Services.GetRequiredService<R2PhotoStorage>(),
+                    initializationHost.Services.GetRequiredService<PropertyImageProcessor>(), ct))
+                    await db.Set<PropertyDuplicateBackfill>().ExecuteDeleteAsync(ct);
+            });
         Console.WriteLine("Database deployment initialization completed.");
     }
     catch (Exception error)
@@ -132,6 +143,10 @@ if (databaseDeployment is null && builder.Configuration.GetValue<bool>("Database
     }
     else if (development && builder.Configuration.GetValue<bool>("Database:SeedDemo")) await Seed.Run(db);
     await ActivityNotificationBackfill.RunAsync(db, deployment.IsTest ? builder.Configuration["K_REVISION"] ?? TestDataSeed.CatalogVersion : "existing");
+    if (app.Services.GetRequiredService<PropertyImageSettings>().Enabled && await PropertyPhotos.BackfillFingerprintsAsync(db,
+        app.Services.GetRequiredService<R2PhotoStorage>(), app.Services.GetRequiredService<PropertyImageProcessor>()))
+        await db.Set<PropertyDuplicateBackfill>().ExecuteDeleteAsync();
+    await PropertyDuplicates.BackfillAsync(db, DateTime.UtcNow);
 }
 app.MapLikeRefunds();
 app.MapPublicLanding();
@@ -253,7 +268,7 @@ api.MapPut("/me/active", async (ActiveInput input, AppDb db, ClaimsPrincipal pri
     user.ActiveKind = kind; user.ActiveEntityId = input.Id; await db.SaveChangesAsync(); return Results.Ok(new { kind, id = input.Id });
 });
 api.MapGet("/properties", async (AppDb db, ClaimsPrincipal principal) => { var user = await CurrentUser(db, principal); var items = await db.Properties.AsNoTracking().Where(x => x.OwnerId == user.Id && !x.Archived).ToListAsync(); return Results.Ok(items.Select(p => Dto.Property(p, true, user.AccountType, ownerGivenName: user.FirstName))); });
-api.MapPost("/properties", async (PropertyInput input, AppDb db, ClaimsPrincipal principal, PropertyGeocodingService geocoding, CancellationToken cancellationToken) =>
+api.MapPost("/properties", async (PropertyInput input, AppDb db, ClaimsPrincipal principal, PropertyGeocodingService geocoding, TimeProvider clock, CancellationToken cancellationToken) =>
 {
     await using var creation = await EntityCreation.BeginAsync(db, principal.UserId(), input, cancellationToken);
     var owner = creation.Owner;
@@ -274,30 +289,53 @@ api.MapPost("/properties", async (PropertyInput input, AppDb db, ClaimsPrincipal
     Rules.Apply(p, input);
     await geocoding.UpdateAsync(p, cancellationToken);
     await AssignNeighborhoods(db, p, cancellationToken);
+    await PropertyDuplicates.AcquireAsync(db, cancellationToken);
     db.Properties.Add(p);
-    await PropertyPhotos.BindAsync(db, p, input, owner, app.Services.GetRequiredService<PropertyImageSettings>(), DateTime.UtcNow, cancellationToken);
+    var now = clock.GetUtcNow().UtcDateTime;
+    await PropertyPhotos.BindAsync(db, p, input, owner, app.Services.GetRequiredService<PropertyImageSettings>(), now, cancellationToken);
     await db.SaveChangesAsync(cancellationToken);
+    await PropertyDuplicates.DetectAsync(db, p, now, cancellationToken);
     await creation.CommitAsync(cancellationToken);
     return Results.Created($"/api/properties/{p.Id}", Dto.Property(p, true, owner.AccountType, ownerGivenName: owner.FirstName));
 }).RequireRateLimiting("property-write");
-api.MapPut("/properties/{id:guid}", async (Guid id, PropertyInput input, AppDb db, ClaimsPrincipal principal, PropertyGeocodingService geocoding, CancellationToken cancellationToken) =>
+api.MapPut("/properties/{id:guid}", async (Guid id, PropertyInput input, AppDb db, ClaimsPrincipal principal, PropertyGeocodingService geocoding, TimeProvider clock, CancellationToken cancellationToken) =>
 {
     var uid = principal.UserId();
-    var proposed = await db.Properties.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id && x.OwnerId == uid && !x.Archived, cancellationToken) ?? throw new ApiException(404, "Az ingatlan nem található.");
+    var previous = await db.Properties.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id && x.OwnerId == uid && !x.Archived, cancellationToken) ?? throw new ApiException(404, "Az ingatlan nem található.");
+    var proposed = new Property();
+    db.Entry(proposed).CurrentValues.SetValues(previous);
     Rules.Apply(proposed, input);
+    // Refuse an already exhausted allowance before a potentially billed geocoding call.
+    // This is only a preflight: the authoritative check follows under the row locks.
+    await PropertyParameterEdits.AssertAvailableAsync(db, previous, proposed, clock.GetUtcNow().UtcDateTime, cancellationToken);
     await geocoding.UpdateAsync(proposed, cancellationToken);
     await AssignNeighborhoods(db, proposed, cancellationToken);
     await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
     var owner = (await ActivityNotifications.LockUsersAsync(db, [uid], cancellationToken)).Single();
+    await PropertyDuplicates.AcquireAsync(db, cancellationToken);
     var p = (await db.Properties.FromSqlInterpolated($"SELECT * FROM `Properties` WHERE `Id` = {id} FOR UPDATE").ToListAsync(cancellationToken))
         .SingleOrDefault(row => row.OwnerId == uid && !row.Archived) ?? throw new ApiException(404, "Az ingatlan nem található.");
+    var now = clock.GetUtcNow().UtcDateTime;
+    var materialChange = await PropertyParameterEdits.EnforceAndRecordAsync(db, p, proposed, now, cancellationToken);
+    var photosChanged = !Dto.Strings(p.ImagesJson).Order(StringComparer.Ordinal)
+        .SequenceEqual(Dto.Strings(proposed.ImagesJson).Order(StringComparer.Ordinal));
     var photoTerms = p.PhotoSlotsJson;
     var photoWorkAt = p.PhotoWorkAt;
+    var createdAt = p.CreatedAt;
+    var creationRequestId = p.CreationRequestId;
+    var creationRequestHash = p.CreationRequestHash;
+    var creationRequestHashVersion = p.CreationRequestHashVersion;
+    var publicListingKey = p.PublicListingKey;
     db.Entry(p).CurrentValues.SetValues(proposed);
     p.NeighborhoodIdsJson = proposed.NeighborhoodIdsJson;
     p.PhotoSlotsJson = photoTerms;
     p.PhotoWorkAt = photoWorkAt;
-    await PropertyPhotos.BindAsync(db, p, input, owner, app.Services.GetRequiredService<PropertyImageSettings>(), DateTime.UtcNow, cancellationToken);
+    p.CreatedAt = createdAt;
+    p.CreationRequestId = creationRequestId;
+    p.CreationRequestHash = creationRequestHash;
+    p.CreationRequestHashVersion = creationRequestHashVersion;
+    p.PublicListingKey = publicListingKey;
+    await PropertyPhotos.BindAsync(db, p, input, owner, app.Services.GetRequiredService<PropertyImageSettings>(), now, cancellationToken);
     // Address, coordinates and memberships are one value, even when a concurrent
     // editor changed the row while this request was waiting on the provider.
     foreach (var field in new[] { nameof(Property.StreetId), nameof(Property.HouseNumber), nameof(Property.PostalCode),
@@ -305,13 +343,21 @@ api.MapPut("/properties/{id:guid}", async (Guid id, PropertyInput input, AppDb d
         nameof(Property.Position), nameof(Property.GeocodedAt), nameof(Property.GeocodingProvider),
         nameof(Property.GeocodingPlaceId), nameof(Property.GeocodingQuality), nameof(Property.GeocodingAddressKey) }) db.Entry(p).Property(field).IsModified = true;
     await ClearArchivedActive(db, uid, p.Id, p.Archived); await db.SaveChangesAsync(cancellationToken);
+    if (materialChange || photosChanged) await PropertyDuplicates.DetectAsync(db, p, now, cancellationToken);
     await transaction.CommitAsync(cancellationToken);
     return Results.Ok(Dto.Property(p, true, owner.AccountType, ownerGivenName: owner.FirstName));
 }).RequireRateLimiting("property-write");
-api.MapDelete("/properties/{id:guid}", async (Guid id, AppDb db, ClaimsPrincipal principal) =>
+api.MapDelete("/properties/{id:guid}", async (Guid id, AppDb db, ClaimsPrincipal principal, CancellationToken cancellationToken) =>
 {
-    var uid = principal.UserId(); var p = await db.Properties.SingleOrDefaultAsync(x => x.Id == id && x.OwnerId == uid) ?? throw new ApiException(404, "Az ingatlan nem található.");
-    p.Archived = true; await ClearArchivedActive(db, uid, id, true); await db.SaveChangesAsync(); return Results.NoContent();
+    var uid = principal.UserId();
+    await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
+    _ = await ActivityNotifications.LockUsersAsync(db, [uid], cancellationToken);
+    await PropertyDuplicates.AcquireAsync(db, cancellationToken);
+    var p = (await db.Properties.FromSqlInterpolated($"SELECT * FROM `Properties` WHERE `Id` = {id} FOR UPDATE").ToListAsync(cancellationToken))
+        .SingleOrDefault(row => row.OwnerId == uid) ?? throw new ApiException(404, "Az ingatlan nem található.");
+    p.Archived = true; await ClearArchivedActive(db, uid, id, true); await db.SaveChangesAsync(cancellationToken);
+    await transaction.CommitAsync(cancellationToken);
+    return Results.NoContent();
 });
 api.MapGet("/searches", async (AppDb db, ClaimsPrincipal principal) => { var user = await CurrentUser(db, principal); var items = await db.SearchRequests.AsNoTracking().Where(x => x.OwnerId == user.Id && !x.Archived).ToListAsync(); return Results.Ok(items.Select(s => Dto.Search(s, user.AccountType, own: true, ownerGivenName: user.FirstName))); });
 api.MapPost("/searches", async (SearchInput input, AppDb db, ClaimsPrincipal principal, CancellationToken cancellationToken) =>

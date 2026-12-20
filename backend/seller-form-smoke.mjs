@@ -42,7 +42,9 @@ if(process.argv[3]==='--verify'){
   assert.deepEqual(property.parkingTypes,['Garázs','Udvari beálló']);
   assert.equal(property.wholeRooms,2);assert.equal(property.halfRooms,3);assert.equal(property.rooms,3.5);
   const noCounts={...complete};delete noCounts.wholeRooms;delete noCounts.halfRooms;
-  property=await call('/properties/'+property.id,{token:seller,method:'PUT',body:{...noCounts,title:'Szobabontást megőrző régi kliens'}});
+  // This compatibility round-trip changes no material parameter. Keep its title
+  // unchanged so the independent clear/restore cases use the two allowed edits.
+  property=await call('/properties/'+property.id,{token:seller,method:'PUT',body:noCounts});
   assert.equal(property.wholeRooms,2);assert.equal(property.halfRooms,3,'A legacy client with unchanged total must not collapse the composition');
   const olderParkingClient={...noCounts,parkingType:property.parkingType};delete olderParkingClient.parkingTypes;
   property=await call('/properties/'+property.id,{token:seller,method:'PUT',body:olderParkingClient});
