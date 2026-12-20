@@ -204,6 +204,7 @@ public static class PropertyPhotos
     {
         var after = Guid.Empty;
         var changed = false;
+        var invalidated = false;
         while (true)
         {
             var page = await db.PropertyPhotoAssets.FromSqlInterpolated($"""
@@ -213,10 +214,6 @@ public static class PropertyPhotos
                 """).AsNoTracking().ToListAsync(cancellationToken);
             if (page.Count == 0) return changed;
             storage.EnsureConfigured();
-            // Invalidate before any asset update. If the deployment stops after
-            // processing its final image, a resumed run must still compare the
-            // new evidence even though no unprocessed photo remains.
-            if (!changed) await db.Set<PropertyDuplicateBackfill>().ExecuteDeleteAsync(cancellationToken);
             foreach (var asset in page)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -224,6 +221,14 @@ public static class PropertyPhotos
                 // Checking the recorded public URL is only an ownership/scope
                 // guard. The GET itself always constructs the private fixed key.
                 if (!StringComparer.Ordinal.Equals(asset.Url, storage.Urls(asset.Id).Gallery)) continue;
+                // Invalidate before the first trusted read/update. If the job
+                // stops after its final image, retry must still compare the new
+                // evidence. Unsupported legacy URLs alone do not force a scan.
+                if (!invalidated)
+                {
+                    await db.Set<PropertyDuplicateBackfill>().ExecuteDeleteAsync(cancellationToken);
+                    invalidated = true;
+                }
                 var encoded = await storage.GetGalleryAsync(asset.Id, cancellationToken);
                 PropertyImageFingerprint? fingerprint = null;
                 if (encoded is not null)

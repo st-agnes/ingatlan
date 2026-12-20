@@ -1,8 +1,10 @@
 using System.Data;
+using System.Net;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using MySqlConnector;
 using Otthonra.Api;
+using SkiaSharp;
 using Xunit;
 
 namespace Otthonra.Tests;
@@ -211,6 +213,72 @@ public sealed class PropertyDuplicateDatabaseTests
             Assert.NotNull(checkpoint.CompletedAt); Assert.Equal(PropertyDuplicates.Version, checkpoint.AlgorithmVersion);
             Assert.Equal(0, await PropertyDuplicates.BackfillAsync(setup, now.AddDays(1), ct));
             Assert.Equal(checkpoint.CompletedAt, (await setup.Set<PropertyDuplicateBackfill>().AsNoTracking().SingleAsync(ct)).CompletedAt);
+
+            // TEST deployments replace application data before the deployment
+            // pass. Keep real legacy assets here so the signed-read migration,
+            // nullable unsigned hashes and resumable SQL updates are exercised.
+            var imageSettings = new PropertyImageSettings(true,
+                "https://0123456789abcdef0123456789abcdef.eu.r2.cloudflarestorage.com", "photos-dev", "https://photos.example.test",
+                "test-access-key-123456", "test-secret-key-1234567890");
+            var legacyRich = LegacyAsset(second); var legacyFlat = LegacyAsset(second);
+            var legacyMissing = LegacyAsset(third); var untrusted = LegacyAsset(third);
+            var richBytes = LegacyImage(); var flatBytes = LegacyImage(flat: true);
+            var bodies = new Dictionary<Guid, byte[]?> { [legacyRich.Id] = richBytes, [legacyFlat.Id] = flatBytes, [legacyMissing.Id] = null };
+            using var reads = new LegacyPhotoReadTransport(bodies);
+            var storage = new R2PhotoStorage(reads, imageSettings, TimeProvider.System);
+            foreach (var asset in new[] { legacyRich, legacyFlat, legacyMissing }) asset.Url = storage.Urls(asset.Id).Gallery;
+            untrusted.Url = "https://unrelated.example.test/private/never-fetch.webp";
+            setup.PropertyPhotoAssets.AddRange(legacyRich, legacyFlat, legacyMissing, untrusted);
+            await setup.SaveChangesAsync(ct);
+            using var richStream = new MemoryStream(richBytes);
+            var processor = new PropertyImageProcessor();
+            var expectedFingerprint = (await processor.ProcessAsync(richStream, ct)).Fingerprint;
+            Assert.NotNull(expectedFingerprint);
+            await using (var migration = Context())
+            {
+                Assert.True(await PropertyPhotos.BackfillFingerprintsAsync(migration, storage, processor, ct));
+                Assert.Equal(3, reads.Calls);
+                Assert.False(await migration.Set<PropertyDuplicateBackfill>().AnyAsync(ct));
+                var fingerprinted = await migration.PropertyPhotoAssets.AsNoTracking().SingleAsync(row => row.Id == legacyRich.Id, ct);
+                Assert.Equal(PropertyImageFingerprint.CurrentVersion, fingerprinted.FingerprintVersion);
+                Assert.Equal(expectedFingerprint.DifferenceHash, fingerprinted.DifferenceHash);
+                Assert.Equal(expectedFingerprint.AverageHash, fingerprinted.AverageHash);
+                Assert.Equal(expectedFingerprint.Band0, fingerprinted.FingerprintBand0);
+                Assert.Equal(expectedFingerprint.Band1, fingerprinted.FingerprintBand1);
+                Assert.Equal(expectedFingerprint.Band2, fingerprinted.FingerprintBand2);
+                Assert.Equal(expectedFingerprint.Band3, fingerprinted.FingerprintBand3);
+                foreach (var id in new[] { legacyFlat.Id, legacyMissing.Id })
+                {
+                    var noEvidence = await migration.PropertyPhotoAssets.AsNoTracking().SingleAsync(row => row.Id == id, ct);
+                    Assert.Equal(PropertyImageFingerprint.CurrentVersion, noEvidence.FingerprintVersion);
+                    Assert.Null(noEvidence.DifferenceHash); Assert.Null(noEvidence.AverageHash);
+                    Assert.Null(noEvidence.FingerprintBand0); Assert.Null(noEvidence.FingerprintBand1);
+                    Assert.Null(noEvidence.FingerprintBand2); Assert.Null(noEvidence.FingerprintBand3);
+                }
+                Assert.Null((await migration.PropertyPhotoAssets.AsNoTracking().SingleAsync(row => row.Id == untrusted.Id, ct)).FingerprintVersion);
+                // A successfully completed duplicate pass must survive a repeat
+                // photo pass when only unsupported legacy URLs remain.
+                migration.Set<PropertyDuplicateBackfill>().Add(new PropertyDuplicateBackfill { Id = 1,
+                    AlgorithmVersion = PropertyDuplicates.Version, CompletedAt = now, LastPropertyId = checkpoint.LastPropertyId });
+                await migration.SaveChangesAsync(ct);
+                Assert.False(await PropertyPhotos.BackfillFingerprintsAsync(migration, storage, processor, ct));
+                Assert.Equal(3, reads.Calls);
+                Assert.Equal(now, (await migration.Set<PropertyDuplicateBackfill>().AsNoTracking().SingleAsync(ct)).CompletedAt);
+
+                // Provider failure does not mark the remaining asset complete;
+                // retrying resumes its fingerprint without reading old images.
+                var retry = LegacyAsset(third); retry.Url = storage.Urls(retry.Id).Gallery;
+                migration.PropertyPhotoAssets.Add(retry); await migration.SaveChangesAsync(ct);
+                bodies[retry.Id] = richBytes; reads.NextStatus = HttpStatusCode.Forbidden;
+                var failed = await Assert.ThrowsAsync<ApiException>(() => PropertyPhotos.BackfillFingerprintsAsync(migration, storage, processor, ct));
+                Assert.Equal(503, failed.Status);
+                Assert.Null((await migration.PropertyPhotoAssets.AsNoTracking().SingleAsync(row => row.Id == retry.Id, ct)).FingerprintVersion);
+                Assert.False(await migration.Set<PropertyDuplicateBackfill>().AnyAsync(ct));
+                Assert.True(await PropertyPhotos.BackfillFingerprintsAsync(migration, storage, processor, ct));
+                Assert.Equal(5, reads.Calls);
+                Assert.Equal(expectedFingerprint.DifferenceHash,
+                    (await migration.PropertyPhotoAssets.AsNoTracking().SingleAsync(row => row.Id == retry.Id, ct)).DifferenceHash);
+            }
         }
         finally
         {
@@ -230,6 +298,57 @@ public sealed class PropertyDuplicateDatabaseTests
                 Sha256 = new string('a', 64), Status = "ready", Width = 1200, Height = 800 };
             asset.Url = "https://images.example.test/" + asset.Id.ToString("N") + "/gallery.webp";
             PropertyPhotos.ApplyFingerprint(asset, hash); return asset;
+        }
+        PropertyPhotoAsset LegacyAsset(Property property) => new() { PropertyId = property.Id, OwnerId = property.OwnerId,
+            RequestId = Guid.NewGuid(), Sha256 = new string('b', 64), Status = "ready", Width = 576, Height = 512 };
+    }
+
+    private static byte[] LegacyImage(bool flat = false)
+    {
+        using var bitmap = new SKBitmap(576, 512); using var canvas = new SKCanvas(bitmap);
+        canvas.Clear(SKColors.Beige);
+        if (!flat)
+        {
+            using var paint = new SKPaint { IsAntialias = false };
+            for (var y = 0; y < 8; y++)
+            for (var x = 0; x < 8; x++)
+            {
+                paint.Color = (x * 3 + y * 5 + x * y) % 7 < 3 ? new SKColor(216, 225, 203) : new SKColor(39, 49, 61);
+                canvas.DrawRect(x * 72, y * 64, 72, 64, paint);
+            }
+        }
+        using var image = SKImage.FromBitmap(bitmap); using var encoded = image.Encode(SKEncodedImageFormat.Webp, 82);
+        return encoded.ToArray();
+    }
+
+    private sealed class LegacyPhotoReadTransport(Dictionary<Guid, byte[]?> bodies) : HttpMessageHandler, IHttpClientFactory
+    {
+        public int Calls { get; private set; }
+        public HttpStatusCode? NextStatus { get; set; }
+        public HttpClient CreateClient(string name)
+        {
+            Assert.Equal(R2PhotoStorage.HttpClientName, name);
+            return new(this, disposeHandler: false);
+        }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested(); Calls++;
+            Assert.Equal(HttpMethod.Get, request.Method);
+            Assert.Equal("0123456789abcdef0123456789abcdef.eu.r2.cloudflarestorage.com", request.RequestUri!.Host);
+            var parts = request.RequestUri.AbsolutePath.Split('/');
+            Assert.Equal(new[] { "", "photos-dev", "property-photos" }, parts[..3]);
+            Assert.Equal("gallery.webp", parts[4]);
+            var id = Guid.ParseExact(parts[3], "N");
+            Assert.True(bodies.ContainsKey(id), "Only explicitly configured owned legacy images may be downloaded.");
+            Assert.Contains("AWS4-HMAC-SHA256", request.Headers.GetValues("Authorization").Single());
+            if (NextStatus is { } failure)
+            {
+                NextStatus = null;
+                return Task.FromResult(new HttpResponseMessage(failure) { Content = new StringContent("PRIVATE_PROVIDER_CANARY") });
+            }
+            return Task.FromResult(bodies[id] is { } bytes
+                ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) }
+                : new HttpResponseMessage(HttpStatusCode.NotFound));
         }
     }
 }
