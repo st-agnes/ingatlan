@@ -2,7 +2,8 @@ using SkiaSharp;
 
 namespace Otthonra.Api;
 
-public sealed record ProcessedPhoto(byte[] Gallery, byte[] Thumbnail, byte[] Preview, int Width, int Height);
+public sealed record ProcessedPhoto(byte[] Gallery, byte[] Thumbnail, byte[] Preview, int Width, int Height,
+    PropertyImageFingerprint? Fingerprint = null);
 
 /// <summary>Decode known raster formats once, apply orientation, and emit metadata-free bounded derivatives.</summary>
 public sealed class PropertyImageProcessor
@@ -43,6 +44,9 @@ public sealed class PropertyImageProcessor
             var rotate = codec.EncodedOrigin is SKEncodedOrigin.LeftTop or SKEncodedOrigin.RightTop or SKEncodedOrigin.RightBottom or SKEncodedOrigin.LeftBottom;
             var width = rotate ? bitmap.Height : bitmap.Width; var height = rotate ? bitmap.Width : bitmap.Height;
             using var gallery = Render(bitmap, codec.EncodedOrigin, width, height, 1920, false);
+            // Reuse the sanitized, correctly oriented surface; no extra decode,
+            // storage read or provider request is needed for duplicate detection.
+            var fingerprint = PropertyImageFingerprint.Create(gallery);
             var galleryBytes = Encode(gallery, SKEncodedImageFormat.Webp, 82);
             cancellationToken.ThrowIfCancellationRequested();
             using var thumb = Render(bitmap, codec.EncodedOrigin, width, height, 480, false);
@@ -51,7 +55,7 @@ public sealed class PropertyImageProcessor
             using var preview = Render(bitmap, codec.EncodedOrigin, width, height, 1200, true);
             var previewBytes = Encode(preview, SKEncodedImageFormat.Jpeg, 82);
             cancellationToken.ThrowIfCancellationRequested();
-            return new(galleryBytes, thumbnailBytes, previewBytes, gallery.Width, gallery.Height);
+            return new(galleryBytes, thumbnailBytes, previewBytes, gallery.Width, gallery.Height, fingerprint);
         }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or OverflowException or IOException)
         {

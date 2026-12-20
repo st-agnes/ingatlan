@@ -78,6 +78,7 @@ assign([
   'backend/landing-refund-smoke.mjs', 'backend/refund-store-smoke.py',
   'backend/landing-selection-smoke.mjs', 'backend/deployment-smoke.mjs',
   'backend/deployment-init-smoke.mjs', 'backend/form-refinements-smoke.mjs',
+  'backend/property-duplicates-smoke.mjs',
   'backend/public-listing-smoke.mjs', 'backend/public-budget-smoke.mjs', 'backend/public-seo-smoke.mjs'
 ], ['build-and-test']);
 assign([
@@ -94,7 +95,7 @@ assign(['backend/seed-smoke.mjs'], ['seed-importer']);
 // Test project C# sources are compiled only by build-and-test. Keep this exact:
 // a new project file, helper outside this inventory, or build config stays full.
 assign([
-  'CreditPricingTests', 'PropertyPhotoTermsTests', 'PropertyPhotosTests', 'PropertyImageProcessorTests', 'R2PhotoStorageTests',
+  'CreditPricingTests', 'PropertyPhotoTermsTests', 'PropertyPhotosTests', 'PropertyImageProcessorTests', 'PropertyImageFingerprintTests', 'PropertyParameterEditsTests', 'PropertyDuplicateTests', 'R2PhotoStorageTests',
   'ActivityNotificationsTests', 'ApiResponseCompressionTests', 'AreaLocationTests',
   'BrokerAccountTests', 'CloudSqlProxyAuthenticationTests', 'ContactTextPolicyTests',
   'DatabaseDeploymentTests', 'DeploymentSettingsTests', 'EntityCreationTests',
@@ -175,6 +176,7 @@ export const FULL_VALIDATION_PATHS = Object.freeze([
   'backend/Otthonra.Api/Data/test-property-addresses.json',
   'backend/Otthonra.Api/CreditPricing.cs', 'backend/Otthonra.Api/PropertyPhotoTerms.cs',
   'backend/Otthonra.Api/PropertyPhotos.cs', 'backend/Otthonra.Api/R2PhotoStorage.cs', 'backend/Otthonra.Api/PropertyImageProcessor.cs',
+  'backend/Otthonra.Api/PropertyImageFingerprint.cs', 'backend/Otthonra.Api/PropertyDuplicates.cs', 'backend/Otthonra.Api/PropertyParameterEdits.cs',
   // Shared persisted conversation read contract and deployment schema.
   'backend/Otthonra.Api/ConversationMessages.cs',
   'backend/Otthonra.Api/ProfileActivity.cs', 'backend/Otthonra.Api/MatchViews.cs',

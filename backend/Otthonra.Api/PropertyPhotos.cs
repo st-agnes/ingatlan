@@ -1,6 +1,7 @@
 using System.Data;
 using System.Security.Claims;
 using System.Security.Cryptography;
+using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 
 namespace Otthonra.Api;
@@ -12,6 +13,15 @@ public sealed class PropertyPhotoAsset
     public Guid RequestId { get; set; }
     public Guid? PropertyId { get; set; }
     public string Sha256 { get; set; } = "";
+    // Private detection data. Older or low-information photos deliberately have
+    // no perceptual fingerprint; upload receipts never include these columns.
+    [JsonIgnore] public int? FingerprintVersion { get; set; }
+    [JsonIgnore] public ulong? DifferenceHash { get; set; }
+    [JsonIgnore] public ulong? AverageHash { get; set; }
+    [JsonIgnore] public ushort? FingerprintBand0 { get; set; }
+    [JsonIgnore] public ushort? FingerprintBand1 { get; set; }
+    [JsonIgnore] public ushort? FingerprintBand2 { get; set; }
+    [JsonIgnore] public ushort? FingerprintBand3 { get; set; }
     public string Url { get; set; } = "";
     public string Status { get; set; } = "pending";
     public int Width { get; set; }
@@ -46,6 +56,10 @@ public static class PropertyPhotos
         b.Entity<PropertyPhotoAsset>().HasIndex(a => a.Url).IsUnique();
         b.Entity<PropertyPhotoAsset>().HasIndex(a => new { a.Status, a.ExpiresAt });
         b.Entity<PropertyPhotoAsset>().HasIndex(a => new { a.PropertyId, a.ExpiresAt });
+        for (var band = 0; band < 4; band++)
+            b.Entity<PropertyPhotoAsset>().HasIndex(nameof(PropertyPhotoAsset.FingerprintVersion),
+                $"FingerprintBand{band}", nameof(PropertyPhotoAsset.PropertyId))
+                .HasDatabaseName($"IX_PropertyPhotoAssets_DuplicateBand{band}");
         b.Entity<PropertyPhotoAsset>().HasOne<User>().WithMany().HasForeignKey(a => a.OwnerId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<PropertyPhotoAsset>().HasOne<Property>().WithMany().HasForeignKey(a => a.PropertyId).OnDelete(DeleteBehavior.Restrict);
         // The global string setup runs after Configure; the explicit lengths are
@@ -132,6 +146,7 @@ public static class PropertyPhotos
                     if (asset.Status != "processing" || asset.LeaseId != leaseId || asset.LeaseExpiresAt <= clock.GetUtcNow().UtcDateTime)
                         throw new ApiException(409, "A feltöltés időközben megváltozott. Próbáld újra rövidesen.");
                     asset.Width = processed.Width; asset.Height = processed.Height; asset.Status = "ready";
+                    ApplyFingerprint(asset, processed.Fingerprint);
                     asset.LeaseId = null; asset.LeaseExpiresAt = null;
                     await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
                 }
@@ -166,6 +181,77 @@ public static class PropertyPhotos
     public static object Receipt(PropertyPhotoAsset asset) => new { asset.Id, url = asset.Url,
         thumbnailUrl = asset.Url.Replace("/gallery.webp", "/thumb.webp", StringComparison.Ordinal),
         previewUrl = asset.Url.Replace("/gallery.webp", "/preview.jpg", StringComparison.Ordinal), asset.Width, asset.Height };
+    public static void ApplyFingerprint(PropertyPhotoAsset asset, PropertyImageFingerprint? fingerprint)
+    {
+        // A completed low-information image has a version but no hashes. Null
+        // version is reserved for old assets still awaiting the deployment pass.
+        asset.FingerprintVersion = PropertyImageFingerprint.CurrentVersion;
+        asset.DifferenceHash = fingerprint?.DifferenceHash;
+        asset.AverageHash = fingerprint?.AverageHash;
+        asset.FingerprintBand0 = fingerprint?.Band0;
+        asset.FingerprintBand1 = fingerprint?.Band1;
+        asset.FingerprintBand2 = fingerprint?.Band2;
+        asset.FingerprintBand3 = fingerprint?.Band3;
+    }
+    /// <summary>
+    /// Resumable deployment-only pass over existing ready, bound R2 images.
+    /// A sixty-four-row keyset page and sequential bounded object reads keep
+    /// retained memory independent of catalogue size. Arbitrary legacy image
+    /// URLs are never fetched; an unavailable provider leaves the pass resumable.
+    /// </summary>
+    public static async Task<bool> BackfillFingerprintsAsync(AppDb db, R2PhotoStorage storage,
+        PropertyImageProcessor processor, CancellationToken cancellationToken = default)
+    {
+        var after = Guid.Empty;
+        var changed = false;
+        var invalidated = false;
+        while (true)
+        {
+            var page = await db.PropertyPhotoAssets.FromSqlInterpolated($"""
+                SELECT * FROM `PropertyPhotoAssets`
+                WHERE `Id` > {after} AND `Status` = 'ready' AND `PropertyId` IS NOT NULL AND `FingerprintVersion` IS NULL
+                ORDER BY `Id` LIMIT 64
+                """).AsNoTracking().ToListAsync(cancellationToken);
+            if (page.Count == 0) return changed;
+            storage.EnsureConfigured();
+            foreach (var asset in page)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                after = asset.Id;
+                // Checking the recorded public URL is only an ownership/scope
+                // guard. The GET itself always constructs the private fixed key.
+                if (!StringComparer.Ordinal.Equals(asset.Url, storage.Urls(asset.Id).Gallery)) continue;
+                // Invalidate before the first trusted read/update. If the job
+                // stops after its final image, retry must still compare the new
+                // evidence. Unsupported legacy URLs alone do not force a scan.
+                if (!invalidated)
+                {
+                    await db.Set<PropertyDuplicateBackfill>().ExecuteDeleteAsync(cancellationToken);
+                    invalidated = true;
+                }
+                var encoded = await storage.GetGalleryAsync(asset.Id, cancellationToken);
+                PropertyImageFingerprint? fingerprint = null;
+                if (encoded is not null)
+                {
+                    using var stream = new MemoryStream(encoded, writable: false);
+                    var processed = await processor.ProcessAsync(stream, cancellationToken);
+                    fingerprint = processed.Fingerprint;
+                }
+                var target = asset.PropertyId;
+                var updated = await db.PropertyPhotoAssets.Where(row => row.Id == asset.Id && row.PropertyId == target
+                    && row.Status == "ready" && row.FingerprintVersion == null)
+                    .ExecuteUpdateAsync(set => set
+                        .SetProperty(row => row.FingerprintVersion, (int?)PropertyImageFingerprint.CurrentVersion)
+                        .SetProperty(row => row.DifferenceHash, fingerprint == null ? null : (ulong?)fingerprint.DifferenceHash)
+                        .SetProperty(row => row.AverageHash, fingerprint == null ? null : (ulong?)fingerprint.AverageHash)
+                        .SetProperty(row => row.FingerprintBand0, fingerprint == null ? null : (ushort?)fingerprint.Band0)
+                        .SetProperty(row => row.FingerprintBand1, fingerprint == null ? null : (ushort?)fingerprint.Band1)
+                        .SetProperty(row => row.FingerprintBand2, fingerprint == null ? null : (ushort?)fingerprint.Band2)
+                        .SetProperty(row => row.FingerprintBand3, fingerprint == null ? null : (ushort?)fingerprint.Band3), cancellationToken);
+                changed |= updated > 0;
+            }
+        }
+    }
     public static Task<int> QueueGarbageAsync(AppDb db, Guid id, DateTime now, CancellationToken ct = default) =>
         db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO `__PropertyPhotoGarbage` (`AssetId`,`CreatedAt`) VALUES ({id},{now}) ON DUPLICATE KEY UPDATE `Generation`=`Generation`+1,`CreatedAt`=VALUES(`CreatedAt`)", ct);
     public static string Variant(string url, string variant, PropertyImageSettings? settings)

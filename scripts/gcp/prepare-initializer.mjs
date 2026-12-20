@@ -65,6 +65,14 @@ export function buildInitializerJob(input) {
             {name: 'Database__StartSqlProxy', value: 'true'},
             {name: 'Database__SqlConnectionName', value: config.connectionName},
             {name: 'Credits__EnableDemoTopup', value: 'true'},
+            {name: 'PropertyImages__Enabled', value: String(Boolean(config.propertyImagesBucket))},
+            ...(config.propertyImagesBucket ? [
+              {name: 'PropertyImages__Endpoint', value: config.propertyImagesEndpoint},
+              {name: 'PropertyImages__Bucket', value: config.propertyImagesBucket},
+              {name: 'PropertyImages__PublicBaseUrl', value: config.propertyImagesPublicBaseUrl},
+              secret('PropertyImages__AccessKeyId', config.propertyImagesAccessKeySecret),
+              secret('PropertyImages__SecretAccessKey', config.propertyImagesSecretKeySecret)
+            ] : []),
             secret('ConnectionStrings__MySql', config.mysqlSecret), secret('Jwt__Key', config.jwtSecret)
           ]
         }]

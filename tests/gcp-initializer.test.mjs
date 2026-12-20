@@ -9,6 +9,7 @@ import {fileURLToPath} from 'node:url';
 import {INITIALIZER_JOB, assertOwnedInitializer, buildInitializerJob, initializationTarget,
   verifyInitializerExecution} from '../scripts/gcp/prepare-initializer.mjs';
 import {buildCloudRunService} from '../scripts/gcp/prepare-run.mjs';
+import {DEV_PROPERTY_IMAGES} from '../scripts/gcp/prepare-site.mjs';
 
 const repository = fileURLToPath(new URL('../', import.meta.url));
 const config = {
@@ -79,6 +80,21 @@ test('foreign jobs, mutable images and invalid deployment inputs cannot produce 
     {deploymentRequestedAt: undefined}, {deploymentRequestedAt: '2026-02-30T13:00:00.000Z'},
     {deploymentRequestedAt: 'private-secret-marker'}, {config: {...config, serviceName: 'otthonra-api-prod'}}])
     assert.throws(() => buildInitializerJob({...input, ...change}), error => !error.message.includes('private-secret-marker'));
+});
+
+test('legacy image preparation binds the same fixed R2 bucket and secret selectors as the API', () => {
+  const imageConfig = {...config, ...DEV_PROPERTY_IMAGES};
+  const job = buildInitializerJob({...input, config: imageConfig});
+  const api = buildCloudRunService({...input, config: imageConfig, existingService});
+  const jobEnv = Object.fromEntries(job.spec.template.spec.template.spec.containers[0].env.map(item => [item.name, item]));
+  const apiEnv = Object.fromEntries(api.spec.template.spec.containers[0].env.map(item => [item.name, item]));
+  for (const name of ['Enabled', 'Endpoint', 'Bucket', 'PublicBaseUrl', 'AccessKeyId', 'SecretAccessKey'])
+    assert.deepEqual(jobEnv['PropertyImages__' + name], apiEnv['PropertyImages__' + name]);
+  for (const name of ['AccessKeyId', 'SecretAccessKey']) {
+    assert.equal(jobEnv['PropertyImages__' + name].value, undefined);
+    assert.equal(jobEnv['PropertyImages__' + name].valueFrom.secretKeyRef.key, 'latest');
+  }
+  assert.equal(jobEnv.Geocoding__Google__ApiKey, undefined);
 });
 
 test('execution proof matches the immutable v1 Execution spec, not latest execution metadata', () => {

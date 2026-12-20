@@ -164,7 +164,7 @@ test('R2 opt-in rejects an untrusted manifest before replacing any invalid R2 se
     });
 });
 
-test('R2 uses exact backend configuration and Secret Manager references only on the API, never the initializer', () => {
+test('R2 uses exact server-only configuration and Secret Manager references on the API and legacy-image initializer', () => {
   const enabled = {...config, ...DEV_PROPERTY_IMAGES};
   const value = service({config: enabled});
   const [api, proxy] = value.spec.template.spec.containers;
@@ -180,7 +180,8 @@ test('R2 uses exact backend configuration and Secret Manager references only on 
   const existingJob = {kind: 'Job', metadata: {...existingService.metadata, name: 'otthonra-initialize-dev'},
     spec: {template: {spec: {template: {spec: {serviceAccountName: config.runtimeServiceAccount}}}}}};
   const job = buildInitializerJob({...input, config: enabled, existingJob});
-  assert.equal(job.spec.template.spec.template.spec.containers[0].env.some(item => item.name.startsWith('PropertyImages__')), false);
+  assert.deepEqual(job.spec.template.spec.template.spec.containers[0].env.filter(item => item.name.startsWith('PropertyImages__')),
+    api.env.filter(item => item.name.startsWith('PropertyImages__')));
   const disabled = service().spec.template.spec.containers[0].env.filter(item => item.name.startsWith('PropertyImages__'));
   assert.deepEqual(disabled, [{name: 'PropertyImages__Enabled', value: 'false'}]);
 });

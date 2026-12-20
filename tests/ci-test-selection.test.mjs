@@ -105,6 +105,22 @@ test('persistent message read helper has explicit shared full-validation ownersh
   fullCoverage(selected(path));
 });
 
+test('duplicate detection and edit restrictions explicitly retain backend and database coverage', () => {
+  for (const path of ['backend/Otthonra.Api/PropertyImageFingerprint.cs',
+    'backend/Otthonra.Api/PropertyDuplicates.cs', 'backend/Otthonra.Api/PropertyParameterEdits.cs']) {
+    assert.deepEqual(classifyPath(path), {kind: 'full'}, path);
+    fullCoverage(selected(path));
+  }
+  for (const path of ['backend/Otthonra.Tests/PropertyImageFingerprintTests.cs',
+    'backend/Otthonra.Tests/PropertyParameterEditsTests.cs', 'backend/Otthonra.Tests/PropertyDuplicateTests.cs',
+    'backend/property-duplicates-smoke.mjs']) {
+    assert.equal(classifyPath(path).kind, 'selected', path);
+    assert.deepEqual(selected(path).jobs, ['build-and-test'], path);
+    assert.deepEqual(selected(path).browserGroups, [], path);
+  }
+  assert.deepEqual(selected('docs/PROPERTY-DUPLICATES.md').jobs, ['static-checks']);
+});
+
 test('shared contracts, backend, catalogues, generators and configuration fail closed', () => {
   for (const path of [
     'dist/data/settlements.json', 'dist/data/map/index.json', 'dist/data/map/town-deleted.json',

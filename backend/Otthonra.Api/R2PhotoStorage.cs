@@ -63,6 +63,46 @@ public sealed class R2PhotoStorage(IHttpClientFactory clients, PropertyImageSett
         await SendAsync(HttpMethod.Put, assetId, Variants[1], photo.Thumbnail, "image/webp", budget.Token, cancellationToken);
         await SendAsync(HttpMethod.Put, assetId, Variants[2], photo.Preview, "image/jpeg", budget.Token, cancellationToken);
     }
+    /// <summary>
+    /// Deployment-only reading of an already owned gallery object. The caller
+    /// supplies an opaque asset ID, never a URL, bucket, path or redirect target.
+    /// </summary>
+    public async Task<byte[]?> GetGalleryAsync(Guid assetId, CancellationToken cancellationToken = default)
+    {
+        EnsureConfigured(); ValidateId(assetId);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(20));
+        using var request = new HttpRequestMessage(HttpMethod.Get,
+            settings.Endpoint!.TrimEnd('/') + "/" + settings.Bucket + "/" + Prefix(assetId) + Variants[0]);
+        Sign(request, [], clock.GetUtcNow());
+        try
+        {
+            using var response = await clients.CreateClient(HttpClientName).SendAsync(request,
+                HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            if (response.StatusCode == HttpStatusCode.NotFound) return null;
+            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
+                throw Unavailable();
+            if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > PropertyImageProcessor.MaximumFileBytes)
+                throw Failure();
+            await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
+            using var bytes = new MemoryStream();
+            var buffer = new byte[64 * 1024];
+            while (true)
+            {
+                var read = await stream.ReadAsync(buffer, timeout.Token);
+                if (read == 0) break;
+                if (bytes.Length + read > PropertyImageProcessor.MaximumFileBytes) throw Failure();
+                bytes.Write(buffer, 0, read);
+            }
+            return bytes.ToArray();
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { throw Unavailable(); }
+        catch (OperationCanceledException) { throw new OperationCanceledException(cancellationToken); }
+        catch (Exception error) when (error is HttpRequestException or IOException or InvalidOperationException)
+        {
+            throw Failure();
+        }
+    }
     public async Task DeleteAsync(Guid assetId, CancellationToken cancellationToken = default)
     {
         EnsureConfigured(); ValidateId(assetId);

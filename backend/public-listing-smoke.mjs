@@ -33,8 +33,12 @@ export async function checkPublicListingRefinements(call,baseProperty){
  assert.equal(property.hideStreet,true);assert.equal(property.hideHouseNumber,true);
  for(const key of ['balcony','airConditioning','privateGarden','insulated','solarPanels','isAttic'])assert.equal(property[key],null,key+' must preserve the unspecified state');
  assert.equal(property.heatingType,'Gázkazán / cirkó');
- const propertyKey=source('property',property.id),publicPath='/public/listings/property/'+propertyKey;
- const propertyContext='/listings/property/'+propertyKey+'/context',propertyMap=publicPath+'/map';
+ let propertyKey,publicPath,propertyContext,propertyMap;
+ const selectPropertyCase=next=>{
+  property=next;propertyKey=source('property',property.id);publicPath='/public/listings/property/'+propertyKey;
+  propertyContext='/listings/property/'+propertyKey+'/context';propertyMap=publicPath+'/map';
+ };
+ selectPropertyCase(property);
  assert.equal(property.publicListingKey,propertyKey);
  await call(propertyContext,{status:401});
  assert.equal((await call(propertyContext,{token:buyer})).unavailableReason,'no_active_profile');
@@ -90,6 +94,10 @@ export async function checkPublicListingRefinements(call,baseProperty){
  detail=await call(publicPath);assert.equal(detail.listing.street,canonicalStreet);assert.equal(detail.listing.houseNumber,'');assert.equal(detail.listing.address,canonicalStreet);
  search=await call('/searches/'+search.id,{token:buyer,method:'PUT',body:{...criteria,atticPreference:'exclude'}});
  assert.equal(await has(),false,'Known attic homes must not satisfy the exclusion');
+ // Address visibility, energy and nullable amenities are independent scenarios.
+ // Give each scenario its own starting row rather than exceeding the production
+ // rule of two material edits in a rolling sixty-day window.
+ selectPropertyCase(await call('/properties',{token:seller,method:'POST',body:modern,status:201}));
  const nonAttic={...modern,isAttic:false,hideStreet:true,hideHouseNumber:false};
  property=await call('/properties/'+property.id,{token:seller,method:'PUT',body:nonAttic});
  assert.equal(property.hideHouseNumber,true,'Hiding the street also hides its number');
@@ -99,10 +107,12 @@ export async function checkPublicListingRefinements(call,baseProperty){
  detail=await call(publicPath);for(const key of ['street','houseNumber','address'])assert.equal(detail.listing[key],'');
  property=await call('/properties/'+property.id,{token:seller,method:'PUT',body:{...nonAttic,energyRating:'A++',energyRatingScheme:''}});
  assert.equal(await has(),false,'A legacy-looking good label is not proof of the current energy scheme');
+ selectPropertyCase(await call('/properties',{token:seller,method:'POST',body:{...nonAttic,energyRating:'A++',energyRatingScheme:''},status:201}));
  property=await call('/properties/'+property.id,{token:seller,method:'PUT',body:{...nonAttic,balcony:null}});
  search=await call('/searches/'+search.id,{token:buyer,method:'PUT',body:{...criteria,atticPreference:'exclude',balcony:true}});
  assert.equal(await has(),false,'Unknown balcony does not satisfy a balcony requirement');
  property=await call('/properties/'+property.id,{token:seller,method:'PUT',body:{...nonAttic,balcony:false}});assert.equal(await has(),false);
+ selectPropertyCase(await call('/properties',{token:seller,method:'POST',body:nonAttic,status:201}));
  property=await call('/properties/'+property.id,{token:seller,method:'PUT',body:{...nonAttic,balcony:true}});assert.equal(await has(),true);
  for(const changes of [{energyRating:'AA',energyRatingScheme:'2023'},{energyRating:'A',energyRatingScheme:'unknown'}])await call('/properties',{token:seller,method:'POST',body:{...base,...changes},status:400});
  await call('/searches',{token:buyer,method:'POST',body:{...criteria,minEnergyRating:'AA'},status:400});

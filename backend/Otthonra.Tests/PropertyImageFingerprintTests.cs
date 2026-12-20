@@ -1,0 +1,208 @@
+using System.Net;
+using System.Text.Json;
+using Otthonra.Api;
+using SkiaSharp;
+using Xunit;
+
+namespace Otthonra.Tests;
+
+public class PropertyImageFingerprintTests
+{
+    private static byte[] Scene(SKEncodedImageFormat format, int width = 576, int height = 512,
+        int quality = 95, bool different = false)
+    {
+        using var bitmap = new SKBitmap(width, height);
+        using var canvas = new SKCanvas(bitmap);
+        using var paint = new SKPaint { IsAntialias = false };
+        for (var y = 0; y < 8; y++)
+        for (var x = 0; x < 8; x++)
+        {
+            var light = ((x * 3 + y * 5 + x * y) % 7 < 3) ^ different;
+            paint.Color = light ? new SKColor(216, 225, 203) : new SKColor(39, 49, 61);
+            canvas.DrawRect(x * width / 8f, y * height / 8f, width / 8f + 1, height / 8f + 1, paint);
+        }
+        using var image = SKImage.FromBitmap(bitmap);
+        using var data = image.Encode(format, quality);
+        return data.ToArray();
+    }
+
+    private static async Task<ProcessedPhoto> Process(byte[] bytes)
+    {
+        using var stream = new MemoryStream(bytes);
+        return await new PropertyImageProcessor().ProcessAsync(stream);
+    }
+
+    [Theory]
+    [InlineData(SKEncodedImageFormat.Jpeg, 288, 256, 70)]
+    [InlineData(SKEncodedImageFormat.Webp, 864, 768, 65)]
+    [InlineData(SKEncodedImageFormat.Png, 1152, 1024, 100)]
+    public async Task ServerFingerprintsRecognizeResizedAndRecompressedImages(SKEncodedImageFormat format,
+        int width, int height, int quality)
+    {
+        var first = (await Process(Scene(SKEncodedImageFormat.Png))).Fingerprint;
+        var second = (await Process(Scene(format, width, height, quality))).Fingerprint;
+        Assert.NotNull(first); Assert.NotNull(second);
+        Assert.Equal(1, first.Version); Assert.Equal(first.Version, second.Version);
+        Assert.InRange(PropertyImageFingerprint.Distance(first.DifferenceHash, second.DifferenceHash), 0, 3);
+        Assert.InRange(PropertyImageFingerprint.Distance(first.AverageHash, second.AverageHash), 0, 6);
+        Assert.True(first.Band0 == second.Band0 || first.Band1 == second.Band1
+            || first.Band2 == second.Band2 || first.Band3 == second.Band3);
+    }
+
+    [Fact]
+    public async Task DifferentVisualContentDoesNotShareACorroboratingFingerprint()
+    {
+        var first = (await Process(Scene(SKEncodedImageFormat.Png))).Fingerprint!;
+        var other = (await Process(Scene(SKEncodedImageFormat.Png, different: true))).Fingerprint!;
+        Assert.NotNull(first); Assert.NotNull(other);
+        Assert.True(PropertyImageFingerprint.Distance(first.AverageHash, other.AverageHash) > 6);
+    }
+
+    [Fact]
+    public async Task FingerprintUsesTheExifCorrectedImageRatherThanTheUnrotatedUpload()
+    {
+        var jpeg = Scene(SKEncodedImageFormat.Jpeg);
+        using var oriented = new MemoryStream();
+        oriented.Write(jpeg.AsSpan(0, 2));
+        oriented.Write(new byte[] { 0xff, 0xe1, 0, 34 });
+        // A minimal little-endian EXIF IFD with orientation 6 (90 degrees).
+        oriented.Write(new byte[] { 69, 120, 105, 102, 0, 0, 73, 73, 42, 0, 8, 0, 0, 0,
+            1, 0, 18, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0 });
+        oriented.Write(jpeg.AsSpan(2));
+        var rotated = await Process(oriented.ToArray());
+        Assert.Equal(512, rotated.Width); Assert.Equal(576, rotated.Height);
+        var canonical = await Process(rotated.Gallery);
+        Assert.NotNull(rotated.Fingerprint); Assert.NotNull(canonical.Fingerprint);
+        Assert.InRange(PropertyImageFingerprint.Distance(rotated.Fingerprint.DifferenceHash,
+            canonical.Fingerprint.DifferenceHash), 0, 3);
+        Assert.InRange(PropertyImageFingerprint.Distance(rotated.Fingerprint.AverageHash,
+            canonical.Fingerprint.AverageHash), 0, 6);
+    }
+
+    [Theory]
+    [InlineData(false)] [InlineData(true)]
+    public async Task FlatOrTransparentPicturesHaveNoPerceptualEvidence(bool transparent)
+    {
+        using var bitmap = new SKBitmap(128, 128);
+        bitmap.Erase(transparent ? SKColors.Transparent : SKColors.Beige);
+        using var image = SKImage.FromBitmap(bitmap);
+        using var data = image.Encode(SKEncodedImageFormat.Png, 100);
+        Assert.Null((await Process(data.ToArray())).Fingerprint);
+    }
+
+    [Fact]
+    public async Task TinyPicturesHaveNoPerceptualEvidence()
+    {
+        Assert.Null((await Process(Scene(SKEncodedImageFormat.Png, 8, 8))).Fingerprint);
+    }
+
+    [Fact]
+    public async Task StoredFingerprintsAreServerPrivateAndAbsentFromReceipts()
+    {
+        var photo = await Process(Scene(SKEncodedImageFormat.Png));
+        var asset = new PropertyPhotoAsset { Url = "https://photos.example/property-photos/private/gallery.webp" };
+        PropertyPhotos.ApplyFingerprint(asset, photo.Fingerprint);
+        Assert.NotNull(asset.FingerprintVersion); Assert.NotNull(asset.DifferenceHash); Assert.NotNull(asset.AverageHash);
+        Assert.Equal(photo.Fingerprint!.Band0, asset.FingerprintBand0);
+        var json = JsonSerializer.Serialize(PropertyPhotos.Receipt(asset));
+        foreach (var privateName in new[] { "Fingerprint", "DifferenceHash", "AverageHash", "Band", "Sha256" })
+            Assert.DoesNotContain(privateName, json, StringComparison.OrdinalIgnoreCase);
+        PropertyPhotos.ApplyFingerprint(asset, null);
+        Assert.Equal(1, asset.FingerprintVersion); Assert.Null(asset.DifferenceHash); Assert.Null(asset.AverageHash);
+        Assert.Null(asset.FingerprintBand0); Assert.Null(asset.FingerprintBand1);
+        Assert.Null(asset.FingerprintBand2); Assert.Null(asset.FingerprintBand3);
+    }
+
+    [Fact]
+    public void SixteenBitBandsRetainCandidateRecallForEveryThreeBitChange()
+    {
+        const ulong value = 0xb52a9c1e74d3068f;
+        var original = new PropertyImageFingerprint(value, 0);
+        for (var a = 0; a < 64; a++)
+        for (var b = a + 1; b < 64; b++)
+        for (var c = b + 1; c < 64; c++)
+        {
+            var changed = new PropertyImageFingerprint(value ^ (1UL << a) ^ (1UL << b) ^ (1UL << c), 0);
+            Assert.True(original.Band0 == changed.Band0 || original.Band1 == changed.Band1
+                || original.Band2 == changed.Band2 || original.Band3 == changed.Band3);
+        }
+    }
+
+    private static PropertyImageSettings StorageSettings() => new(true,
+        "https://0123456789abcdef0123456789abcdef.eu.r2.cloudflarestorage.com", "photos-dev", "https://photos.example.test",
+        "test-access-key-123456", "test-secret-key-1234567890");
+
+    private sealed class ReadTransport(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler, IHttpClientFactory
+    {
+        public int Calls { get; private set; }
+        public HttpClient CreateClient(string name)
+        {
+            Assert.Equal(R2PhotoStorage.HttpClientName, name);
+            return new(this, disposeHandler: false);
+        }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested(); Calls++;
+            return Task.FromResult(respond(request));
+        }
+    }
+
+    [Fact]
+    public async Task LegacyFingerprintReadsOnlyTheSignedConfiguredOpaqueGalleryKey()
+    {
+        var id = Guid.NewGuid(); var expected = Scene(SKEncodedImageFormat.Webp);
+        using var transport = new ReadTransport(request =>
+        {
+            Assert.Equal(HttpMethod.Get, request.Method);
+            Assert.Equal("/photos-dev/property-photos/" + id.ToString("N") + "/gallery.webp", request.RequestUri!.AbsolutePath);
+            Assert.Equal("0123456789abcdef0123456789abcdef.eu.r2.cloudflarestorage.com", request.RequestUri.Host);
+            Assert.Contains("AWS4-HMAC-SHA256", request.Headers.GetValues("Authorization").Single());
+            Assert.True(request.Headers.Contains("x-amz-date"));
+            return new(HttpStatusCode.OK) { Content = new ByteArrayContent(expected) };
+        });
+        var storage = new R2PhotoStorage(transport, StorageSettings(), TimeProvider.System);
+        Assert.Equal(expected, await storage.GetGalleryAsync(id));
+        Assert.Equal(1, transport.Calls);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Forbidden, 503)]
+    [InlineData(HttpStatusCode.TooManyRequests, 503)]
+    [InlineData(HttpStatusCode.BadGateway, 502)]
+    [InlineData(HttpStatusCode.Redirect, 502)]
+    public async Task LegacyFingerprintReadFailuresAreSanitizedAndNeverFollowRedirects(HttpStatusCode status, int expected)
+    {
+        using var transport = new ReadTransport(request =>
+        {
+            var response = new HttpResponseMessage(status) { Content = new StringContent("PRIVATE_PROVIDER_CANARY") };
+            response.Headers.Location = new Uri("https://unrelated.example.test/private");
+            return response;
+        });
+        var storage = new R2PhotoStorage(transport, StorageSettings(), TimeProvider.System);
+        var error = await Assert.ThrowsAsync<ApiException>(() => storage.GetGalleryAsync(Guid.NewGuid()));
+        Assert.Equal(expected, error.Status); Assert.Null(error.InnerException);
+        Assert.DoesNotContain("PRIVATE_PROVIDER_CANARY", error.Message);
+        Assert.DoesNotContain("test-access", error.Message); Assert.Equal(1, transport.Calls);
+    }
+
+    [Fact]
+    public async Task MissingLegacyGalleryProducesNoFabricatedImageAndOversizedReadsAreBounded()
+    {
+        using var missing = new ReadTransport(request => new(HttpStatusCode.NotFound));
+        Assert.Null(await new R2PhotoStorage(missing, StorageSettings(), TimeProvider.System).GetGalleryAsync(Guid.NewGuid()));
+        using var excessive = new ReadTransport(request =>
+        {
+            var content = new ByteArrayContent([1]);
+            content.Headers.ContentLength = PropertyImageProcessor.MaximumFileBytes + 1L;
+            return new(HttpStatusCode.OK) { Content = content };
+        });
+        var error = await Assert.ThrowsAsync<ApiException>(() => new R2PhotoStorage(excessive, StorageSettings(), TimeProvider.System)
+            .GetGalleryAsync(Guid.NewGuid()));
+        Assert.Equal(502, error.Status);
+        using var blocked = new ReadTransport(_ => throw new InvalidOperationException("network must not run"));
+        var invalid = StorageSettings() with { Endpoint = "https://untrusted.example.test" };
+        Assert.Equal(503, (await Assert.ThrowsAsync<ApiException>(() => new R2PhotoStorage(blocked, invalid, TimeProvider.System)
+            .GetGalleryAsync(Guid.NewGuid()))).Status);
+        Assert.Equal(0, blocked.Calls);
+    }
+}

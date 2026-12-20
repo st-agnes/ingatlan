@@ -6,6 +6,12 @@
 -- mysql's stdin client can inherit a non-UTF-8 locale in CI. Decode Hungarian
 -- literals explicitly, otherwise the title predicate below silently matches no rows.
 SET NAMES utf8mb4;
+DROP TABLE IF EXISTS `PropertyDuplicateLinks`;
+DROP TABLE IF EXISTS `PropertyParameterEdits`;
+DROP TABLE IF EXISTS `PropertyDuplicateBackfill`;
+DROP TABLE IF EXISTS `PropertyDuplicateMutex`;
+ALTER TABLE `Properties` DROP INDEX `IX_Properties_DuplicateAddress`;
+DELETE FROM `__OtthonraSchemaVersions` WHERE `Version`='20261218-private-property-duplicates-and-edit-limit';
 DROP TABLE IF EXISTS `PropertyPhotoAssets`;
 DROP TABLE IF EXISTS `PhotoRenewalReceipts`;
 DROP TABLE IF EXISTS `__PropertyPhotoGarbage`;
