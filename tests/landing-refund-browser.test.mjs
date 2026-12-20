@@ -134,7 +134,7 @@ async function verifySignedInLanding(browser,viewport){
 }
 const demoState=page=>page.evaluate(async()=>(await import('/model.js')).model.getState());
 const rawDemo=page=>page.evaluate(async()=>JSON.parse(localStorage.getItem((await import('/model.js')).STORAGE_KEY)));
-async function navigate(page,interact,name){if(await page.locator('.mobile-menu').isVisible())await interact(page.locator('.mobile-menu'));await interact(page.locator(`.nav-button[data-page="${name}"]`));await page.waitForFunction(expected=>location.hash===`#${expected}`,name);}
+async function navigate(page,interact,name){if(await page.locator('.mobile-menu').isVisible())await interact(page.locator('.mobile-menu'));await interact(page.locator(name==='incoming'?'#incoming-nav-button':`.nav-button[data-page="${name}"]`));await page.waitForFunction(expected=>location.hash===`#${expected}`,name);}
 async function verifyRefundAndReport(browser,viewport){
  const context=await createContext(browser,viewport),page=await context.newPage(),errors=[];page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));const interact=locator=>viewport.touch?locator.tap():locator.click();
  try{

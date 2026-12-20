@@ -3599,9 +3599,10 @@ async function openOwnerInfo(target){
  if(view&&(!key||key===view.detail.key)&&(!kind||kind===view.detail.kind)){
   kind=view.detail.kind;key=view.detail.key;name=name||view.detail.ownerFirstName||view.detail.listing?.ownerFirstName||'Hirdető';accountType=view.detail.ownerAccountType||view.detail.listing?.ownerAccountType||accountType;
  }
- const cached=workspaceCacheCurrent()?matches.find(match=>match?.partner&&(data.ownerMatchId?match.id===data.ownerMatchId:key&&match[kind]?.publicListingKey===key)):null;
- const receipt=view&&view.detail.kind===kind&&view.detail.key===key?publicListingContactConnection(view):null;
- const match=cached||receipt?.connected&&{id:receipt.matchId,partner:receipt.contact,property:receipt.property,search:receipt.searchRequest,counterpartKind:kind}||null;
+ const sameDetail=!!view&&view.detail.kind===kind&&view.detail.key===key,pendingDetail=sameDetail&&listingConnectionRequest?.view===view;
+ const receipt=sameDetail?publicListingContactConnection(view):null,detailKnown=sameDetail&&(view.context?.unavailableReason==='own_listing'||view.connectionChecked&&!view.connectionError||receipt?.connected===true);
+ const cached=workspaceCacheCurrent()&&!pendingDetail&&!detailKnown?matches.find(match=>match?.partner&&(data.ownerMatchId?match.id===data.ownerMatchId:key&&match[kind]?.publicListingKey===key)):null;
+ const match=receipt?.connected&&{id:receipt.matchId,partner:receipt.contact,property:receipt.property,search:receipt.searchRequest,counterpartKind:kind}||cached||null;
  const context=createOwnerPopup({name,accountType,kind,key:listingHref(kind,key)?key:'',match});
  if(context.match||!context.model||!context.key){paintOwnerPopup(context);return;}
  if(view&&view.detail.kind===kind&&view.detail.key===key&&view.context?.unavailableReason==='own_listing'){paintOwnerPopup(context);return;}

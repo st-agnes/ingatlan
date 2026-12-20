@@ -454,6 +454,32 @@ test('cached matched names reuse their exact authorized match without a request 
  const popup=h.calls.modals.at(-1).innerHTML;assert.match(popup,/Kapcsolat Anna/);assert.match(popup,/anna@example.test/);assert.match(popup,/Magánszemély/);assert.match(popup,/owner-popup-open-chat/);assert.doesNotMatch(popup,/A kapcsolódó keresésem|Kapcsolódó keresés/);assert.equal(h.calls.activations.length,0);assert.equal(h.calls.decisions.length,0);
 });
 
+test('a loaded detail person popup keeps its authoritative connection instead of an older cached same-listing match',async()=>{
+ const h=harness(),receipt=connectedReceipt();
+ h.ctx.matches=[{id:'older-cached-match',partner:{...receipt.contact,email:'OLDER-PRIVATE-CONTACT'},property:receipt.property,search:{...receipt.searchRequest,id:'older-own-search'}}];
+ h.setView({connection:receipt,connectionChecked:true});h.ctx.model.getListingConnection=async()=>{throw new Error('The detail already supplies its authoritative connection');};
+ await h.api.openOwnerInfo({dataset:{ownerKind:'property',ownerKey:key,ownerName:'Anna',ownerAccountType:'private'}});
+ const popup=h.calls.modals.at(-1).innerHTML;assert.equal(h.api.ownerPopup.match.id,receipt.matchId);assert.match(popup,/anna@example.test/);assert.match(popup,/data-action="owner-popup-open-chat" data-id="existing-match"/);assert.doesNotMatch(popup,/older-cached-match|OLDER-PRIVATE-CONTACT/);assert.equal(h.calls.activations.length,0);assert.equal(h.calls.decisions.length,0);
+});
+
+test('a completed disconnected detail never borrows contacts from an older same-listing cache',async()=>{
+ const h=harness(),receipt=connectedReceipt();h.ctx.matches=[{id:receipt.matchId,partner:receipt.contact,property:receipt.property,search:receipt.searchRequest}];
+ h.setView({connection:null,connectionChecked:true});h.ctx.model.getListingConnection=async()=>{throw new Error('An authoritative disconnected result needs no repeated lookup');};
+ await h.api.openOwnerInfo({dataset:{ownerKind:'property',ownerKey:key,ownerName:'Anna',ownerAccountType:'private'}});
+ const popup=h.calls.modals.at(-1).innerHTML;assert.equal(h.api.ownerPopup.match,null);assert.match(popup,/A felhasználó adatai rejtve vannak/);assert.doesNotMatch(popup,/anna@example.test|tel:|mailto:|owner-popup-open-chat/);assert.equal(h.calls.activations.length,0);
+});
+
+test('an in-flight detail lookup settles before an older same-listing cache can reveal person contacts',async()=>{
+ for(const connected of [false,true]){
+  const h=harness(),pending=deferred(),receipt=connectedReceipt();let reads=0;
+  h.ctx.matches=[{id:'older-cached-match',partner:{...receipt.contact,email:'OLDER-PRIVATE-CONTACT'},property:receipt.property,search:receipt.searchRequest}];h.setView();
+  h.ctx.model.getListingConnection=async()=>{reads++;return pending.promise;};const lookup=h.api.loadPublicListingConnection(h.api.view),opening=h.api.openOwnerInfo({dataset:{ownerKind:'property',ownerKey:key,ownerName:'Anna',ownerAccountType:'private'}});
+  assert.equal(reads,1);const modal=h.calls.modals.at(-1);assert.match(modal.innerHTML,/A felhasználó adatainak betöltése/);assert.doesNotMatch(modal.innerHTML,/OLDER-PRIVATE-CONTACT|anna@example.test|owner-popup-open-chat/);
+  pending.resolve(connected?receipt:{connected:false});await Promise.all([lookup,opening]);assert.equal(reads,1);assert.doesNotMatch(modal.innerHTML,/OLDER-PRIVATE-CONTACT/);
+  if(connected){assert.equal(h.api.ownerPopup.match.id,receipt.matchId);assert.match(modal.innerHTML,/anna@example.test/);}else{assert.equal(h.api.ownerPopup.match,null);assert.match(modal.innerHTML,/A felhasználó adatai rejtve vannak/);assert.doesNotMatch(modal.innerHTML,/tel:|mailto:|owner-popup-open-chat/);}assert.equal(h.calls.activations.length,0);assert.equal(h.calls.decisions.length,0);
+ }
+});
+
 test('late card person lookups cannot reveal contacts or expire a changed route, session, profile or dialog',async()=>{
  for(const change of ['route','session','profile','modal','close'])for(const rejected of [false,true]){
   const pending=deferred(),h=harness();let signal;
