@@ -159,3 +159,16 @@ body:has(.modal) .public-listing-decision-dock{visibility:hidden;pointer-events:
 .public-listing-other-connection>div{min-width:0;overflow-wrap:anywhere}.public-listing-other-connection p{margin:0 0 5px}.public-listing-other-connection .own-profile-link{font-weight:650;color:#354e6e;text-decoration:underline;text-underline-offset:3px}.public-listing-other-connection .btn{flex:none}.public-listing-other-connection .own-profile-link:focus-visible{outline:2px solid #6f86a5;outline-offset:3px;border-radius:3px}
 @media(max-width:720px){.public-listing-other-connection{align-items:flex-start;flex-direction:column;gap:12px;padding:14px 15px}.public-listing-other-connection .btn{min-height:44px}}
 .contact-own-profile-context{margin:12px 0 18px;padding:12px 0 0;border-top:1px solid #e3e7ed;color:#526174;overflow-wrap:anywhere}.contact-own-profile-context>small{display:block;margin-bottom:5px;font-size:12px;line-height:1.5;color:#6b798a}.contact-own-profile-context>.matched-listing-link{font-size:14px;line-height:1.6}
+
+/* Public details keep an incoming request reachable while the advertisement scrolls. */
+#public-listing-incoming-interest-region{position:fixed;top:calc(78px + env(safe-area-inset-top,0px));left:50%;z-index:18;transform:translateX(-50%);width:var(--connection-badge-width);pointer-events:none}
+#public-listing-incoming-interest-region[hidden]{display:none}
+#public-listing-incoming-interest-region>.public-listing-incoming-interest{pointer-events:auto;box-shadow:0 4px 18px #3d161c26}
+body:has(.modal-backdrop) #public-listing-incoming-interest-region,body:has(.notification-popup-backdrop) #public-listing-incoming-interest-region{visibility:hidden;pointer-events:none}
+.public-listing-match-score:has(>.match-score-value){cursor:pointer}
+.public-listing-match-score>.match-score-value{font-size:26px;font-weight:800;line-height:1.05;margin:0}
+.public-listing-match-score>.match-score-label{font-size:10.5px;font-weight:600;line-height:1.15;margin:0}
+@media(max-width:720px){
+ #public-listing-incoming-interest-region{top:calc(73px + env(safe-area-inset-top,0px))}
+ .public-listing-match-score>.match-score-value{font-size:24px}.public-listing-match-score>.match-score-label{font-size:10px}
+}

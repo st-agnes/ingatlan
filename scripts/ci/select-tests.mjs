@@ -19,7 +19,8 @@ const browserTests = {
     'tests/wizard-dock-browser.test.mjs', 'tests/seller-form-browser.test.mjs',
     'tests/broker-browser.test.mjs', 'tests/interaction-browser.test.mjs',
     'tests/matching-browser.test.mjs', 'tests/seller-feedback-browser.test.mjs',
-    'tests/conversation-layout-browser.test.mjs', 'tests/property-photo-browser.test.mjs'
+    'tests/conversation-layout-browser.test.mjs', 'tests/property-photo-browser.test.mjs',
+    'tests/connection-requests-browser.test.mjs'
   ],
   onboarding: [
     'tests/onboarding-browser.test.mjs', 'tests/public-listings-browser.test.mjs',
@@ -46,7 +47,7 @@ function assign(paths, jobs, groups = []) {
 }
 assign([
   'tests/credit-pricing.test.mjs', 'tests/property-photo-policy.test.mjs', 'tests/property-photo-editor.test.mjs', 'tests/property-photo-drafts.test.mjs', 'tests/property-photo-gallery.test.mjs',
-  'tests/model.test.mjs', 'tests/feedback.test.mjs', 'tests/seller-feedback-model.test.mjs',
+  'tests/model.test.mjs', 'tests/connection-requests.test.mjs', 'tests/match-score-badges.test.mjs', 'tests/feedback.test.mjs', 'tests/seller-feedback-model.test.mjs',
   'tests/matching.test.mjs', 'tests/public-profile.test.mjs', 'tests/smoke-privacy.test.mjs',
   'tests/frontend.test.mjs', 'tests/api.test.mjs', 'tests/seller-feedback-api.test.mjs',
   'tests/property-address.test.mjs', 'tests/accounts.test.mjs', 'tests/phone-number.test.mjs', 'tests/user-names.test.mjs', 'tests/development.test.mjs', 'tests/locations.test.mjs',
@@ -100,7 +101,7 @@ assign([
   'BrokerAccountTests', 'CloudSqlProxyAuthenticationTests', 'ContactTextPolicyTests',
   'DatabaseDeploymentTests', 'DeploymentSettingsTests', 'EntityCreationTests',
   'FlatAmenitiesTests', 'FloorRefinementTests', 'HostedFixturePlanCollection',
-  'IncomingLikeCountTests', 'InteractionTests', 'LegacyStreetCatalogReference',
+  'IncomingLikeCountTests', 'InteractionTests', 'OutgoingRequestTests', 'LegacyStreetCatalogReference',
   'LikeRefundTests', 'ListingPrivacyEnergyTests', 'ListingProfileOptionsTests', 'ProfileActivityTests', 'MatchViewsTests',
   'LocationRelationshipConcurrencyTests', 'LocationStorageSchemaTests', 'LocationTests',
   'MatchingGeographyTests', 'MatchingRankingTests', 'MatchingTests',
@@ -180,6 +181,7 @@ export const FULL_VALIDATION_PATHS = Object.freeze([
   // Shared persisted conversation read contract and deployment schema.
   'backend/Otthonra.Api/ConversationMessages.cs',
   'backend/Otthonra.Api/ProfileActivity.cs', 'backend/Otthonra.Api/MatchViews.cs',
+  'backend/Otthonra.Api/OutgoingRequests.cs',
   'dist/index.html', 'dist/runtime-config.js',
   'tests/map-label-visibility.test.py', 'tests/neighborhood-barriers.test.py',
   'tests/neighborhood-country.test.py', 'tests/neighborhood-estimates.test.py',

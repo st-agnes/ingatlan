@@ -396,6 +396,7 @@ api.MapGet("/feed", async (bool? includeApproximate, AppDb db, ClaimsPrincipal p
     var user = await CurrentUser(db, principal);
     return Results.Ok(await RecommendationFeed.GetAsync(db, user, includeApproximate ?? false, cancellationToken));
 });
+api.MapOutgoingRequests();
 api.MapGet("/incoming-likes", async (int? offset, int? limit, string? cursor, AppDb db, ClaimsPrincipal principal, TimeProvider clock, CancellationToken cancellationToken) =>
 {
     var page = ListingProfileOptions.Page(offset, limit);
@@ -826,7 +827,8 @@ static async Task<Dictionary<Guid, PublicOwnerSummary>> OwnerProfiles(AppDb db, 
 public sealed record PublicOwnerSummary(string AccountType, string FirstName);
 public record FeedItem(object Property, object SearchRequest, Guid PropertyId, Guid SearchRequestId, int CompatibilityScore,
     string[] Reasons, bool LikedYou, bool IsExact = true, decimal ValueForMoney = 0, int SearchSpecificity = 0, MatchCriterion[]? MatchDetails = null,
-    Guid? IncomingDecisionId = null, DateTime? IncomingSeenAt = null, DateTime? ExpiresAt = null, bool IsExpired = false);
+    Guid? IncomingDecisionId = null, DateTime? IncomingSeenAt = null, DateTime? ExpiresAt = null, bool IsExpired = false,
+    DateTime? LikedAt = null);
 public record IncomingLikeItem(object Property, object SearchRequest, Guid PropertyId, Guid SearchRequestId,
     int CompatibilityScore, string[] Reasons, bool LikedYou, DateTime LikedAt, string? MyDecision, Guid? MatchId, bool Compatible,
     bool IsExact = true, decimal ValueForMoney = 0, int SearchSpecificity = 0, MatchCriterion[]? MatchDetails = null,

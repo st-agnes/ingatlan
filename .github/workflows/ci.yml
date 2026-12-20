@@ -119,6 +119,8 @@ jobs:
       - name: Run JavaScript tests
         run: |
           node tests/model.test.mjs
+          node tests/connection-requests.test.mjs
+          node tests/match-score-badges.test.mjs
           node tests/feedback.test.mjs
           node tests/seller-feedback-model.test.mjs
           node tests/matching.test.mjs
