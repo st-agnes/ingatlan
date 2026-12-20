@@ -166,7 +166,8 @@ async function fixture(browser,viewport,{authenticated=false,owned=false,expired
   const search={id:'20000000-0000-4000-8000-000000000001',publicListingKey:'search-'+'b'.repeat(64),ownerId:discoveryRole==='search'?server.user.id:'10000000-0000-4000-8000-000000000002',title:'Kényelmes otthont keresek Debrecenben',type:'Ház',locationIds:[city.id],locations:[city],city:city.city,maxPrice:90000000,minArea:40,minRooms:1,description:'Világos, kényelmes otthont keresek.',ownerFirstName:'Péter',ownerAccountType:'private',searchSpecificity:65,archived:false};
   const property=discoveryRole==='property'?server.rows.get(propertyId):{...propertyData(),id:propertyId,publicListingKey:publicKey,ownerId:'10000000-0000-4000-8000-000000000003',ownerFirstName:'Péter',ownerAccountType:'private',images:[photoUrl('9'.repeat(32))]};
   if(discoveryRole==='search'){server.searches=[search];server.active={kind:'search',id:search.id};}
-  server.feedItems=[{property,searchRequest:search,propertyId:property.id,searchRequestId:search.id,compatibilityScore:100,isExact:true,compatible:true,likedYou:true,searchSpecificity:65,matchDetails:[],reasons:[]}];
+  const likedAt=new Date(Date.now()-3600000).toISOString(),expiresAt=new Date(Date.parse(likedAt)+14*86400000).toISOString();
+  server.feedItems=[{property,searchRequest:search,propertyId:property.id,searchRequestId:search.id,compatibilityScore:100,isExact:true,compatible:true,likedYou:true,incomingDecisionId:'60000000-0000-4000-8000-000000000001',likedAt,expiresAt,isExpired:false,incomingSeenAt:null,searchSpecificity:65,matchDetails:[],reasons:[]}];
  }
  if(authenticated)await context.addInitScript(origin=>localStorage.setItem('otthonra.api',JSON.stringify({baseUrl:origin,token:'photo-browser-session'})),origin);
  await context.route('https://fonts.googleapis.com/**',route=>route.abort());await context.route('https://fonts.gstatic.com/**',route=>route.abort());
