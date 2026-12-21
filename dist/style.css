@@ -1010,7 +1010,7 @@ button.match-score:has(>.match-score-value):focus-visible{outline:3px solid #cc9
 .incoming-interest-badge:focus-visible,#candidate .discovery-incoming-interest:focus-visible{outline:3px solid #cc996d;outline-offset:3px}
 #candidate .discovery-incoming-interest{position:absolute;grid-area:auto;top:0;left:50%;transform:translateX(-50%);max-width:calc(100% - 2 * (var(--connection-badge-width) + 12px))}
 @media(min-width:1001px){#candidate .discovery-incoming-interest{white-space:nowrap}}
-@media(min-width:721px) and (max-width:1000px){#candidate .discovery-hero-top:has(>.discovery-incoming-interest)>.discovery-owner{max-width:var(--connection-badge-width)}}
+@media(min-width:721px) and (max-width:1000px){#candidate .discovery-hero-top:has(>.discovery-incoming-interest)>.discovery-owner{max-width:var(--connection-badge-width);padding-inline:6px}}
 .connection-score-dialog #connection-score-title,.connection-score-dialog #connection-score-title.match-score,
 #listing-entry-comparison-title,.incoming-request-details>h2{color:var(--ink,#24312a)}
 .public-listing-better-profile-dialog .better-profile-score:has(>.match-score-value){font-size:inherit;white-space:normal;padding:7px 8px;border-radius:10px}
