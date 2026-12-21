@@ -33,9 +33,20 @@ async function configure(page,kind){
  await page.reload({waitUntil:'domcontentloaded'});await page.locator('#candidate .incoming-interest-badge').waitFor();return fixture;
 }
 async function scoreContract(score){
- assert.equal(await score.locator('svg').count(),0,'The shared compatibility badge has no information icon');assert.equal(await score.locator('.match-score-label').innerText(),'egyezés');
- const style=await score.evaluate(element=>{const value=element.querySelector('.match-score-value'),label=element.querySelector('.match-score-label'),v=value.getBoundingClientRect(),l=label.getBoundingClientRect();return{valueSize:parseFloat(getComputedStyle(value).fontSize),labelSize:parseFloat(getComputedStyle(label).fontSize),valueBottom:v.bottom,labelTop:l.top};});
- assert.ok(style.valueSize>style.labelSize,'The percentage is larger than its caption');assert.ok(style.labelTop>=style.valueBottom-1,'The caption is below the percentage');
+ const deadline=Date.now()+7000,discarded=[];let style;
+ do{
+  style=await score.evaluateAll(elements=>{
+   const element=elements[0],value=element?.querySelector('.match-score-value'),label=element?.querySelector('.match-score-label'),v=value?.getBoundingClientRect(),l=label?.getBoundingClientRect(),valueFont=value?getComputedStyle(value).fontSize:'',labelFont=label?getComputedStyle(label).fontSize:'';
+   const stylesheets=[...document.querySelectorAll('link[rel="stylesheet"]')].filter(link=>new URL(link.href).origin===location.origin).map(link=>({href:new URL(link.href).pathname,loaded:!!link.sheet,disabled:link.disabled,media:link.media,rules:link.sheet?.cssRules.length??null}));
+   return{count:elements.length,connected:!!element?.isConnected&&!!value?.isConnected&&!!label?.isConnected,svgCount:element?.querySelectorAll('svg').length,labelText:label?.innerText,valueFont,labelFont,valueSize:parseFloat(valueFont),labelSize:parseFloat(labelFont),valueBottom:v?.bottom,labelTop:l?.top,valueBox:v?.toJSON(),labelBox:l?.toJSON(),classes:element?.className,html:element?.outerHTML,route:location.pathname+location.hash,viewport:innerWidth,readyState:document.readyState,stylesheets};
+  });
+  if(style.count===1&&style.connected&&Number.isFinite(style.valueSize)&&Number.isFinite(style.labelSize))break;
+  discarded.push({count:style.count,connected:style.connected,valueFont:style.valueFont,labelFont:style.labelFont,classes:style.classes,route:style.route});
+  if(Date.now()>=deadline)break;
+  await score.page().evaluate(()=>new Promise(resolve=>requestAnimationFrame(resolve)));
+ }while(Date.now()<deadline);
+ const diagnostic=JSON.stringify({discarded,...style});assert.equal(style.count,1,'The compatibility badge is unique: '+diagnostic);assert.ok(style.connected,'Compatibility styles belong to the current attached badge: '+diagnostic);assert.ok(Number.isFinite(style.valueSize)&&Number.isFinite(style.labelSize),'Both compatibility font sizes are computed: '+diagnostic);assert.equal(style.svgCount,0,'The shared compatibility badge has no information icon: '+diagnostic);assert.equal(style.labelText,'egyezés','The compatibility caption is unchanged: '+diagnostic);assert.ok(style.valueSize>style.labelSize,'The percentage is larger than its caption: '+diagnostic);assert.ok(style.labelTop>=style.valueBottom-1,'The caption is below the percentage: '+diagnostic);
+ if(discarded.length)console.log('Compatibility style reads re-resolved after render: '+diagnostic);
 }
 async function popupContract(page,fixture){
  const popup=page.locator('#incoming-request-dialog');await popup.waitFor();assert.equal(await popup.locator('.incoming-request-chips').count(),0,'The request is summarized in one sentence rather than three separate chips');
