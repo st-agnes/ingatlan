@@ -71,12 +71,12 @@ export function accountTypeIconMarkup(item){
  const agent=normalizeAccountType(item?.ownerAccountType)==='agent',label=agent?'Ingatlanközvetítő':'Magánszemély';
  return `<span class="advertiser-info account-type-tag"><button type="button" class="account-type-icon account-badge ${agent?'agent-badge':'private-badge'}" data-action="account-type-info" data-account-help aria-label="${label}" aria-expanded="false">${symbol(agent?'agent':'person')}</button><span class="advertiser-tooltip" popover="manual" hidden data-account-help-panel role="tooltip">${label}</span></span>`;
 }
-export function publicAuthorMarkup(item,{className='',id='',contactAvailable=false,clickable=true,kind='',matchId=''}={}){
+export function publicAuthorMarkup(item,{className='',id='',contactAvailable=false,clickable=true,kind='',matchId='',displayName}={}){
  const name=publicUserFirstName({firstName:item?.ownerFirstName}),label=name||'Hirdető';
  const source=item?.publicListingKey||item?.sourceKey||item?.key||'',profileKind=['property','search'].includes(kind)?kind:['property','search'].includes(item?.kind)?item.kind:String(source).startsWith('property-')?'property':String(source).startsWith('search-')?'search':'';
  const key=listingHref(profileKind,source)?source:'';
  const data=` data-owner-kind="${esc(profileKind)}" data-owner-key="${esc(key)}" data-owner-name="${esc(label)}" data-owner-account-type="${esc(normalizeAccountType(item?.ownerAccountType))}"${matchId?` data-owner-match-id="${esc(matchId)}"`:''}`;
- const author=clickable?`<button type="button" class="owner-first-name public-author-name" data-action="public-listing-contact-info"${data} aria-haspopup="dialog" aria-label="${esc(label)} ${contactAvailable?'elérhetőségei és beszélgetés':'adatai'}">${esc(label)}${symbol('arrow')}</button>`:`<span class="owner-first-name">${esc(label)}</span>`;
+ const author=clickable?`<button type="button" class="owner-first-name public-author-name" data-action="public-listing-contact-info"${data} aria-haspopup="dialog" aria-label="${esc(label)} ${contactAvailable?'elérhetőségei és beszélgetés':'adatai'}">${esc(displayName??label)}${symbol('arrow')}</button>`:`<span class="owner-first-name">${esc(label)}</span>`;
  return `<span${id?` id="${esc(id)}"`:''} class="public-listing-author ${esc(className)}">${accountTypeIconMarkup(item)}${author}</span>`;
 }
 export function safeListingImages(item){

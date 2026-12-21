@@ -12,7 +12,8 @@ import {originFromListing} from '../dist/onboarding.js';
 
 const source=await fs.readFile(new URL('../dist/app.js',import.meta.url),'utf8');
 const interestSource=source.slice(source.indexOf('async function submitInterestDecision('),source.indexOf('let toastTimer,'));
-const incomingBadgeSource=source.slice(source.indexOf('function incomingInterestAvailable('),source.indexOf('let incomingRequestPopup='));
+// Person dialogs share the real request-return guards even outside a request.
+const incomingBadgeSource=source.slice(source.indexOf('function incomingInterestAvailable('),source.indexOf('function discoveryHeroTop('));
 const progressSource=source.slice(source.indexOf('let activeProfileProgress='),source.indexOf('function cancelWorkspaceRead('));
 const listingSource=source.slice(source.indexOf('let currentPublicListing='),source.indexOf('function toggleAccountTypeHelp('));
 const messagesRouteSource=source.slice(source.indexOf('function parseMessagesRoute('),source.indexOf('let chatComposerContext='));

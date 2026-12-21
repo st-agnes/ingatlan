@@ -63,6 +63,10 @@ test('author identity is an icon with an accessible explanation, never an inline
  assert.match(agent,/popover="manual" hidden data-account-help-panel/,'An explicitly opened top-layer explanation can escape card clipping');
  assert.doesNotMatch(agent,/\btitle=/,'Account type text has no native hover tooltip');
 });
+test('a grammatical author label changes visible text while retaining the original public identity',()=>{
+ const markup=publicAuthorMarkup({kind:'property',publicListingKey:key,ownerFirstName:'Péter',ownerAccountType:'private'},{displayName:'Péternek <üzenet> & adat'});
+ assert.match(markup,/data-owner-name="Péter"/);assert.match(markup,/aria-label="Péter adatai"/);assert.match(markup,/>Péternek &lt;üzenet&gt; &amp; adat<svg/);assert.doesNotMatch(markup,/data-owner-name="Péternek|<üzenet>/);
+});
 test('teaser cards use the actual title, a full-card destination and a separate prominent creation action',()=>{
  const markup=publicSearchCard({key:searchKey,sourceKey:searchKey,title:'Kertes otthont keresek',ownerFirstName:'Anna',locations:['Debrecen'],type:'Ház',maxPrice:95,minArea:85,minRooms:3});
  assert.match(markup,/h3 class="landing-ad-title"><a class="landing-title-link" href="\/kereses\/[^" ]+">Kertes otthont keresek<\/a><\/h3>/);assert.match(markup,/class="landing-card-open"[^>]*tabindex="-1" aria-hidden="true"/);assert.match(markup,/href="\/kereses\//);
