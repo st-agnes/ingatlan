@@ -247,6 +247,9 @@ async function verifyViewport(browser, viewport) {
     assert.deepEqual(signedIn.active, {kind: 'search', id: saved.id});
     assert.deepEqual(errors, [], 'The hosted flow must not produce unhandled browser errors');
     console.log(`Hosted browser ${viewport.name} ${viewport.width}x${viewport.height}: real registration, MySQL search, activation, free test credits, reload persistence and logout to anonymous landing and login passed.`);
+    const ownerToken = await page.evaluate(() => JSON.parse(localStorage.getItem('otthonra.api') || 'null')?.token);
+    assert.ok(typeof ownerToken === 'string' && ownerToken.length > 0, 'The verified login provides a private gallery-fixture session');
+    return ownerToken;
   } catch (error) {
     await mkdir(screenshots, {recursive: true});
     await page.screenshot({path: resolve(screenshots, `hosted-${viewport.name}-failure.png`), fullPage: true}).catch(() => {});
@@ -256,9 +259,10 @@ async function verifyViewport(browser, viewport) {
   }
 }
 
-async function publicGalleryFixture() {
+async function publicGalleryFixture(ownerToken) {
   const base = new URL(origin);
   assert.ok(base.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(base.hostname), 'Gallery fixtures require the disposable loopback API');
+  assert.ok(typeof ownerToken === 'string' && ownerToken.length > 0, 'Gallery fixtures reuse an already verified hosted login');
   const request = async (path, {method = 'GET', body, token, status = 200} = {}) => {
     const response = await fetch(origin + path, {method, redirect: 'error', signal: AbortSignal.timeout(20000),
       headers: {...(body ? {'Content-Type': 'application/json'} : {}), ...(token ? {Authorization: `Bearer ${token}`} : {})},
@@ -268,18 +272,14 @@ async function publicGalleryFixture() {
   };
   const health = await request('/api/health');
   assert.equal(health.status, 'ready');assert.equal(health.deployment, 'test');assert.equal(health.testCreditsEnabled, true);
-  const account = await request('/api/auth/register', {method: 'POST', body: {
-    firstName: 'Réka', lastName: '', email: `hosted-gallery-${Date.now()}-${Math.random().toString(16).slice(2)}@example.test`,
-    phone: '+36305550149', password: 'Teszt6', accountType: 'private'
-  }});
   const images = Array.from({length: 7}, (_, index) => `https://photos.example.test/hosted-gallery/${index + 1}.jpg`);
-  const property = await request('/api/properties', {method: 'POST', token: account.accessToken, status: 201,
+  const property = await request('/api/properties', {method: 'POST', token: ownerToken, status: 201,
     body: withTestAddress('/properties', 'POST', {title: 'Valódi HTML galériapróba', type: 'Lakás', city: 'Debrecen', locationId: 'city:Debrecen',
       price: 65000000, area: 73, rooms: 3, wholeRooms: 3, halfRooms: 0, condition: 'Jó', floor: 2, buildingFloors: 4,
       hideStreet: true, hideHouseNumber: true, description: 'Kizárólag az eldobható CI-környezet képgaléria-próbája.', images})});
   assert.match(property.publicListingKey, /^property-[a-f0-9]{64}$/);
   return {href: origin + '/ingatlan/' + property.publicListingKey, images,
-    cleanup: () => request('/api/properties/' + property.id, {method: 'DELETE', token: account.accessToken, status: 204})};
+    cleanup: () => request('/api/properties/' + property.id, {method: 'DELETE', token: ownerToken, status: 204})};
 }
 
 async function verifyPublicGallery(browser, viewport, fixture) {
@@ -328,11 +328,12 @@ async function verifyPublicGallery(browser, viewport, fixture) {
 const browser = await chromium.launch({headless: true});
 let failures = 0;
 try {
+  let galleryOwnerToken;
   for (const viewport of viewports) {
-    try { await verifyViewport(browser, viewport); }
+    try { galleryOwnerToken = await verifyViewport(browser, viewport); }
     catch (error) { failures++; console.error(`Hosted browser ${viewport.name} failed: ${error.stack || error}`); }
   }
-  const gallery = await publicGalleryFixture();
+  const gallery = await publicGalleryFixture(galleryOwnerToken);
   try {for (const viewport of viewports) await verifyPublicGallery(browser, viewport, gallery);}
   finally {await gallery.cleanup();}
 } finally { await browser.close(); }
