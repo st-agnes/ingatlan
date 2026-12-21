@@ -113,10 +113,22 @@ public static class PublicSeo
         body.Append("</header>");
         if (images.Length > 0)
         {
-            body.Append("<section class=\"public-listing-gallery\" aria-label=\"Az ingatlan képei\">");
-            for (var index = 0; index < images.Length; index++) body.Append("<a href=\"").Append(E(images[index])).Append("\" target=\"_blank\" rel=\"noopener noreferrer\"><img src=\"")
-                .Append(E(PropertyPhotos.Variant(images[index], "thumb.webp", photos))).Append("\" alt=\"").Append(E(detail.Title)).Append(" – ").Append(index + 1).Append(". kép\" decoding=\"async\"").Append(index > 0 ? " loading=\"lazy\"" : "").Append("></a>");
-            body.Append("</section>");
+            // Keep the first render bounded while the browser loads the full
+            // gallery from the public projection and attaches its lightbox.
+            var visible = Math.Min(images.Length, 5);
+            body.Append("<section class=\"public-listing-gallery\" aria-label=\"Az ingatlan képei\"><div class=\"property-photo-collage\" data-photo-count=\"")
+                .Append(visible).Append("\" role=\"group\" aria-label=\"Az ingatlan képei\">");
+            for (var index = 0; index < visible; index++)
+            {
+                body.Append("<a class=\"property-photo-tile").Append(index == 0 ? " is-primary" : "").Append("\" href=\"").Append(E(images[index]))
+                    .Append("\" target=\"_blank\" rel=\"noopener noreferrer\"><img src=\"").Append(E(PropertyPhotos.Variant(images[index], "thumb.webp", photos)))
+                    .Append("\" alt=\"").Append(E(detail.Title)).Append(" – ").Append(index + 1).Append(". kép\" decoding=\"async\"")
+                    .Append(index > 0 ? " loading=\"lazy\"" : "").Append(">");
+                if (index == visible - 1 && images.Length > visible)
+                    body.Append("<span class=\"property-photo-more\" aria-hidden=\"true\">+").Append(images.Length - visible).Append("</span>");
+                body.Append("</a>");
+            }
+            body.Append("</div></section>");
         }
         body.Append("<section class=\"public-listing-specification\"><h2>").Append(property ? "Az ingatlan adatai" : "A keresés feltételei").Append("</h2><dl class=\"public-listing-facts\">")
             .Append(property ? PropertyFacts(item) : SearchFacts(item)).Append("</dl></section>");
@@ -134,7 +146,7 @@ public static class PublicSeo
         "<main class=\"public-listing-main\"><h1>A hirdetés nem található</h1><p>Lehet, hogy a hirdető már eltávolította vagy archiválta.</p><a class=\"btn btn-dark\" href=\"/\">Főoldal</a></main>");
 
     private static string Shell(string title, string metadata, string body) => "<!DOCTYPE html><html lang=\"hu\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"theme-color\" content=\"#fbfaf7\"><title>" + E(title) + "</title>" + metadata
-        + "<link rel=\"stylesheet\" href=\"/style.css\"><link rel=\"stylesheet\" href=\"/public-listings.css\"><script src=\"/runtime-config.js\"></script><script type=\"module\" src=\"/app.js\"></script></head><body><div id=\"app\">" + body
+        + "<link rel=\"stylesheet\" href=\"/style.css\"><link rel=\"stylesheet\" href=\"/public-listings.css\"><link rel=\"stylesheet\" href=\"/property-photo-gallery.css\"><link rel=\"stylesheet\" href=\"/property-photo-editor.css\"><link rel=\"stylesheet\" href=\"/campaign-pages.css\"><script src=\"/runtime-config.js\"></script><script type=\"module\" src=\"/app.js\"></script></head><body><div id=\"app\">" + body
         + "</div><div id=\"modal-root\"></div><div id=\"toast\" role=\"status\" aria-live=\"polite\"></div></body></html>";
 
     private static string PropertyFacts(JsonElement item) => Fact("Ingatlan típusa", Text(item, "type")) + Fact("Városrész", Text(item, "neighborhood"))

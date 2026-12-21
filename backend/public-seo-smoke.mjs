@@ -1,6 +1,7 @@
 /** Public SEO endpoints through the real loopback API/web proxy and disposable MySQL. */
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
 import {withTestAddress} from './smoke-address.mjs';
 
 const origin = new URL(process.argv[2] || 'http://127.0.0.1:3000');
@@ -12,6 +13,9 @@ if (process.env.CI !== 'true' || origin.protocol !== 'http:'
   throw new Error('Use only the disposable loopback CI environment, optionally with --production.');
 }
 const canonicalOrigin = 'https://otthonra.example';
+const appTemplate = await readFile(new URL('../dist/index.html', import.meta.url), 'utf8');
+const appStylesheets = [...appTemplate.matchAll(/<link\b[^>]*rel="stylesheet"[^>]*href="(\/(?!\/)[^"]+)"/g)].map(match => match[1]);
+assert.ok(appStylesheets.length > 0);
 const decode = value => value.replace(/&#x([a-f0-9]+);/gi, (_, code) => String.fromCodePoint(parseInt(code, 16)))
   .replace(/&#([0-9]+);/g, (_, code) => String.fromCodePoint(Number(code)))
   .replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
@@ -48,6 +52,8 @@ function htmlPage({response, text}, {indexable = false} = {}) {
   assert.match(text, /<h1\b/i, 'The first HTTP response must contain the actual public advertisement, before JavaScript.');
   assert.match(text, /<script\b[^>]*src="\/runtime-config\.js"/i);
   assert.match(text, /<script\b[^>]*src="\/app\.js"/i);
+  assert.deepEqual([...text.matchAll(/<link\b[^>]*rel="stylesheet"[^>]*href="(\/(?!\/)[^"]+)"/g)].map(match => match[1]), appStylesheets,
+    'Direct public pages must load every same-origin app stylesheet before hydration.');
   assert.match(text, /<meta\b[^>]*property="og:title"/i);
   assert.match(text, /<meta\b[^>]*name="description"/i);
   privateCache(response);
@@ -176,6 +182,10 @@ if (production) {
     noindex(missing.response);
   }
   // Verify that the HTML shell refers to actual same-origin deployment assets.
-  for (const path of ['/app.js', '/runtime-config.js', '/style.css', '/public-listings.css']) await request(path);
+  for (const path of ['/app.js', '/runtime-config.js', ...appStylesheets]) {
+    const asset = await request(path);
+    assert.match(asset.response.headers.get('content-type') || '', path.endsWith('.css') ? /^text\/css\b/i : /(?:javascript|ecmascript)/i,
+      'A public page asset must be served with its actual type, not a fallback HTML document.');
+  }
   console.log('Public SEO native smoke passed: pre-rendered escaped advertisements, private contacts/address/coordinates/budget excluded, canonical public paths, immediate archived404, dev noindex and disabled sitemaps.');
 }
