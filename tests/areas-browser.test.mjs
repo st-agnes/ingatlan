@@ -37,7 +37,7 @@ async function verify(browser,viewport){
  try{
   await newEntity(page,interact,'search');
   assert.equal(await page.locator('.location-source,.street-source').count(),0);
-  assert.equal(await page.locator('.form-sources-footer a').getAttribute('href'),'/THIRD-PARTY-NOTICES.txt');
+  assert.equal(await page.locator('.form-sources-footer').count(),0,'The search wizard must not render a per-step sources footer');
   await query(page,'Debrecen');
   const debrecen=page.locator('#location-options [data-location-id="area:Debrecen"]');
   assert.match(await debrecen.innerText(),/Debrecen és környéke \(13 település\)/);
@@ -72,6 +72,7 @@ async function verify(browser,viewport){
   search=(await readState(page)).searches.find(item=>item.id===search.id);
   assert.deepEqual(search.locationIds,['area:Budapest','city:Solymár']);
   await newEntity(page,interact,'property');assert.equal(await page.locator('#property-address-fields').isVisible(),false,'Seller address entry waits for a canonical town or district');
+  assert.equal(await page.locator('.form-sources-footer').count(),0,'The seller wizard must not render a per-step sources footer');
   assert.equal(await page.locator('.location-source').count(),0,'Seller field must stay a precise location selector');
   await query(page,'Debrecen');
   assert.equal(await page.locator('#location-options [data-location-id^="area:"]').count(),0);
@@ -83,7 +84,7 @@ async function verify(browser,viewport){
   const property=(await readState(page)).properties.find(item=>item.title===propertyTitle);assert.ok(property);
   assert.equal(property.locationId,'city:Debrecen');
   assert.deepEqual(errors,[],'City-region selection must not emit frontend errors');
-  console.log(`Areas browser ${viewport.name}: counted region suggestions, mixed selections, source link, compact IDs, reload/edit/removal and precise seller location passed.`);
+  console.log(`Areas browser ${viewport.name}: counted region suggestions, mixed selections, no per-step sources footer, compact IDs, reload/edit/removal and precise seller location passed.`);
  }catch(error){await mkdir(screenshots,{recursive:true});await page.screenshot({path:resolve(screenshots,`areas-${viewport.name}-failure.png`),fullPage:true}).catch(()=>{});throw error;}
  finally{await context.close();}
 }

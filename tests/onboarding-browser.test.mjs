@@ -165,6 +165,7 @@ async function verifyTeaserSeeds(browser,viewport){
  try{
   await page.goto(origin+'/',{waitUntil:'domcontentloaded'});await page.locator('.landing-property-card').first().waitFor();
   await startSourceDraft(page,viewport,page.locator('.landing-property-card [data-action="onboarding-start"]').first());await progress(page,0);assert.match(await page.locator('#location-chips').innerText(),/Vénkert/);assert.notEqual(await page.locator('#f-title').inputValue(),'A másik ember ingatlanhirdetése');
+  assert.equal(server.landing.properties[0].prefill.wholeRooms,2);assert.equal(server.landing.properties[0].prefill.halfRooms,1,'Properties retain their half-room composition');
   await choosePropertyType(page,'Lakás',locator=>interact(viewport,locator));await progress(page,2);
   for(const [name,value] of Object.entries({minPrice:'',maxPrice:'55',publicMaxPrice:'',minArea:'50',maxArea:'',minRooms:'2',maxRooms:''}))assert.equal(await page.locator(`#f-${name}`).inputValue(),value,`Property teaser ${name}`);
   assert.equal(await page.locator('#f-hideMaxPrice').isChecked(),false,'A property-derived search starts with an openly displayed maximum');
@@ -174,7 +175,7 @@ async function verifyTeaserSeeds(browser,viewport){
   await startSourceDraft(page,viewport,page.locator('.landing-search-card [data-action="onboarding-start"]').first());await progress(page,0);assert.match(await page.locator('#location-chips').innerText(),/Debrecen/);assert.equal(await page.locator('#f-street').inputValue(),'');assert.equal(await page.locator('#f-houseNumber').inputValue(),'');
   await interact(viewport,page.locator('#editor-next'));await progress(page,0);assert.equal(await page.locator('#f-street').evaluate(element=>element.checkValidity()),false,'A teaser never supplies another property address');
   await page.locator('#f-street').fill('Böszörményi út');await page.locator('#f-houseNumber').fill('1');await choosePropertyType(page,'Lakás',locator=>interact(viewport,locator));await progress(page,2);
-  for(const [name,value] of Object.entries({price:'50',area:'60',wholeRooms:'2',halfRooms:'1'}))assert.equal(await page.locator(`#f-${name}`).inputValue(),value,`Exact search teaser ${name}`);
+  for(const [name,value] of Object.entries({price:'50',area:'60',wholeRooms:'3',halfRooms:'0'}))assert.equal(await page.locator(`#f-${name}`).inputValue(),value,`Exact search teaser ${name}`);
   await assertNoSourcePrivacy(page);await interact(viewport,page.locator('[data-action="onboarding-abandon"]'));await page.locator('.landing-search-card').first().waitFor();
   await startSourceDraft(page,viewport,page.locator('.landing-search-card [data-action="onboarding-start"]').nth(1));await progress(page,0);assert.equal(await page.locator('#property-location-edit').count(),0,'Multiple source towns do not invent the seller location');
   const snapshot=await draft(page);for(const field of ['price','area','rooms','wholeRooms'])assert.ok(snapshot.data[field]==null||snapshot.data[field]==='','Ranges must not be guessed into an exact property');
