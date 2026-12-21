@@ -6,6 +6,11 @@
 -- mysql's stdin client can inherit a non-UTF-8 locale in CI. Decode Hungarian
 -- literals explicitly, otherwise the title predicate below silently matches no rows.
 SET NAMES utf8mb4;
+ALTER TABLE `SearchRequests` DROP CHECK `CK_SearchRequests_WholeRoomBounds`;
+DELETE FROM `__OtthonraSchemaVersions` WHERE `Version`='20261221-whole-search-room-bounds';
+-- Restore an old fractional criterion. Disposable demo initialization must
+-- round it up once without changing the home's half-room composition.
+UPDATE `SearchRequests` SET `MinRooms`=2.5 WHERE `Title`='Smoke keresés';
 DROP TABLE IF EXISTS `PropertyDuplicateLinks`;
 DROP TABLE IF EXISTS `PropertyParameterEdits`;
 DROP TABLE IF EXISTS `PropertyDuplicateBackfill`;

@@ -365,8 +365,8 @@ async function tapUncoveredMapBackground(page, map, viewport) {
 }
 async function assertSourceLink(page, {landing = false} = {}) {
   assert.equal(await page.locator('.landing-location-source,#location-picker .location-source,#location-picker .neighborhood-source,#street-source').count(), 0);
-  const footer = page.locator(landing ? '.landing-map-footer' : '.form-sources-footer');
-  assert.equal(await footer.locator('a').getAttribute('href'), '/THIRD-PARTY-NOTICES.txt');
+  if (landing) assert.equal(await page.locator('.landing-map-footer a').getAttribute('href'), '/THIRD-PARTY-NOTICES.txt');
+  else assert.equal(await page.locator('.form-sources-footer').count(), 0, 'Form topics must not render a per-step sources footer');
 }
 
 function gate() {let release; const promise = new Promise(resolve => {release = resolve;}); return {promise, release};}

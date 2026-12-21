@@ -63,6 +63,10 @@ class Element {
  set innerHTML(value){this.doc.retirePublicMatchSurfaces(this.id);const previous=this._innerHTML;this._innerHTML=value;this.innerHTMLWasAssigned=true;if(['app','modal-root'].includes(this.id)||this.bodyChild){for(const match of previous.matchAll(/\sid=["']([^"']+)["']/g))if(!['app','modal-root','toast'].includes(match[1]))this.doc.elements.delete(match[1]);}else this.doc.replaceContents(this.id,value);if(this.id==='modal-root'){const markup=value.match(/<[^>]*class="modal(?:\s[^"]*)?"[^>]*>/)?.[0];this.doc.currentModal=markup?new Element('__modal-'+(++this.doc.modalSerial),this.doc,markup):null;if(this.doc.currentModal)this.doc.currentModal.isModal=true;}}
  get innerHTML(){return this._innerHTML;}
  insertAdjacentHTML(position,value){assert.ok(['afterbegin','beforeend'].includes(position));for(const id of ['app','modal-root']){const root=this.doc.elements.get(id),html=root._innerHTML,opening=[...html.matchAll(/<([a-z][\w-]*)\b[^>]*>/gi)].find(match=>match[0].includes(` id="${this.id}"`));if(opening){let at=opening.index+opening[0].length;if(position==='beforeend'){const tag=opening[1];let depth=1;for(const token of html.slice(at).matchAll(new RegExp(`</?${tag}\\b[^>]*>`,'gi'))){depth+=token[0].startsWith('</')?-1:1;if(!depth){at+=token.index;break;}}}root._innerHTML=html.slice(0,at)+value+html.slice(at);return;}}}
+ appendChild(element){
+  const attributes={...element.attributes,id:element.id,...(element.className?{class:element.className}:{})},tag=element.tagName.toLowerCase(),markup='<'+tag+Object.entries(attributes).map(([name,value])=>' '+name+'="'+String(value).replaceAll('&','&amp;').replaceAll('"','&quot;')+'"').join('')+'>'+element.innerHTML+'</'+tag+'>';
+  this.insertAdjacentHTML('beforeend',markup);this.doc.elements.set(element.id,element);return element;
+ }
  addEventListener(type,handler){const prior=this.handlers[type];this.handlers[type]=prior?event=>{prior(event);return handler(event);}:handler;}
  dispatchEvent(event){event.target??=this;event.currentTarget=this;this.handlers[event.type]?.(event);if(event.bubbles&&!event.propagationStopped)this.parentElement?.dispatchEvent?.(event);return !event.defaultPrevented;}
  querySelectorAll(selector){return this.doc.selectWithin(this,selector);}
@@ -1367,7 +1371,7 @@ test('search city-region choices show settlement counts and preserve compact IDs
  const t=await setup();t.ui.openEditor('search');
  const html=t.document.getElementById('app').innerHTML;
  assert.doesNotMatch(html,/A településszám a központot is tartalmazza|Települést, városrészt vagy utcát/);
- assert.doesNotMatch(html,/class="location-source"/);assert.match(html,/<footer class="form-sources-footer">/);
+ assert.doesNotMatch(html,/class="location-source"|<footer class="form-sources-footer">/);
  assert.doesNotMatch(html,/class="neighborhood-source"|Városkörnyékek:|Magyar Posta Partner Extra/);
  await chooseLocation(t,'area:Debrecen');await chooseLocation(t,'city:Solymár');
  let chips=t.document.getElementById('location-chips');
@@ -1575,14 +1579,14 @@ test('Kedveltek uses the active profile and reciprocal actions target the chosen
  await t.click({action:'activate-one',kind:'property',id:'own-p1'});assert.match(t.document.getElementById('app').innerHTML,/incoming-card\b[^>]*data-id="s1"/);await t.click({action:'incoming-like',kind:'search',id:'s1'});assert.equal(t.model.getState().credits,before.credits-2);
 });
 test('incoming requests adapt their heading and show relevance, area and rooms without search focus',async()=>{
- const raw=incomingFixture();Object.assign(raw.searches.find(item=>item.id==='s1'),{minArea:55,maxArea:95,minRooms:2,maxRooms:3.5});raw.properties.find(item=>item.id==='p2').price=200;
+ const raw=incomingFixture();Object.assign(raw.searches.find(item=>item.id==='s1'),{minArea:55,maxArea:95,minRooms:2,maxRooms:4});raw.properties.find(item=>item.id==='p2').price=200;
  const t=await setup({initialRaw:raw});await t.click({page:'incoming'});let html=t.document.getElementById('app').innerHTML;
  assert.match(html,/<h1>Akiknek lehet számodra megfelelő ingatlanuk<\/h1>/);assert.doesNotMatch(html,/Az aktív ingatlanod vagy keresésed iránt érdeklődők egy helyen\.|class="specialization"/);
  const received=t.model.incomingLikes().items;assert.ok(received.some(item=>item.score===100));assert.ok(received.some(item=>item.score<100));assert.equal((html.match(/class="tag incoming-match-score/g)||[]).length,received.length);
  for(const item of received)assert.ok(html.includes(matchingPresentationHelpers.matchScoreTitle(item.score,'search')));
  const cards=[...html.matchAll(/<article\b[^>]*class="[^"]*\bincoming-card\b[^>]*>([\s\S]*?)<\/article>/g)];assert.equal(cards.length,received.length);for(const card of cards){assert.match(card[1],/connection-card-top[\s\S]*?owner-info[\s\S]*?incoming-match-score[\s\S]*?<h3/);assert.doesNotMatch(card[1],/data-action="report-account"/,'Reporting belongs to the full listing rather than pending request cards');assert.match(card[1],/data-action="incoming-like"/);assert.match(card[1],/data-action="incoming-pass"/);}
  await t.click({action:'activate-one',kind:'property',id:'own-p1'});html=t.document.getElementById('app').innerHTML;
- assert.match(html,/<h1>Akiknek tetszik az ingatlanod<\/h1>/);assert.match(html,/55–95 m²/);assert.match(html,/2–3,5 szoba/);assert.match(html,/incoming-match-score/);assert.doesNotMatch(html,/class="specialization"|%-ban fókuszált keresés|Az aktív ingatlanod vagy keresésed iránt érdeklődők egy helyen\./);
+ assert.match(html,/<h1>Akiknek tetszik az ingatlanod<\/h1>/);assert.match(html,/55–95 m²/);assert.match(html,/2–4 szoba/);assert.match(html,/incoming-match-score/);assert.doesNotMatch(html,/class="specialization"|%-ban fókuszált keresés|Az aktív ingatlanod vagy keresésed iránt érdeklődők egy helyen\./);
  const searchCards=[...html.matchAll(/<article\b[^>]*class="[^"]*\bconnection-card\b[^>]*>([\s\S]*?)<\/article>/g)];for(const card of searchCards){assert.match(card[1],/entity-search-cover"><h3 class="connection-search-title"><a class="listing-title-link incoming-title-link connection-search-title-link"[^>]*href="\/kereses\//);assert.doesNotMatch(card[1],/KERESÉS|entity-card-content[\s\S]*?<h3|connection-quick-actions|href="(?:tel:|mailto:)/);assert.match(card[1],/<button type="button" class="tag incoming-match-score[^>]*data-action="connection-score" data-kind="search"/);}
  await t.click({page:'properties'});const insights=t.document.getElementById('app').innerHTML.match(/<button[^>]*property-insights-button[\s\S]*?<\/button>/)?.[0];assert.ok(insights);const navInsights=t.document.getElementById('app').innerHTML.match(/<button[^>]*data-page="insights"[^>]*>[\s\S]*?<\/button>/)?.[0];assert.ok(navInsights);assert.equal(insights.match(/<svg[\s\S]*?<\/svg>/)?.[0],navInsights.match(/<svg[\s\S]*?<\/svg>/)?.[0],'Owned property statistics uses the same chart icon as its menu');
 });
@@ -2136,7 +2140,7 @@ test('an external active-profile change retires the old composer and reissues th
 test('partial recommendations appear automatically without consuming or billing an undecided candidate',async()=>{
  const t=await setup({initialRaw:partialOnlyFixture()}),before=t.model.getState();
  const eligiblePartial=t.model.feed();assert.equal(eligiblePartial.length,2);assert.ok(eligiblePartial.every(item=>item.score>=20&&item.score<100&&!item.isExact),'The fixture contains eligible partial matches above the discovery relevance floor');
- assert.ok(t.document.getElementById('candidate'));assert.match(t.document.getElementById('app').innerHTML,/Részleges egyezések/);
+ assert.ok(t.document.getElementById('candidate'));assert.doesNotMatch(t.document.getElementById('app').innerHTML,/matching-stage|Részleges egyezések:/);
  assert.doesNotMatch(t.document.getElementById('app').innerHTML,/approximate-accept|approximate-decline|Elfogytak a tökéletes egyezések|Csak tökéletes egyezések/);
  await t.ui.render();assert.deepEqual(t.model.getState(),before);assert.equal(t.document.getElementById('modal-root').innerHTML,'');
  const candidate=t.model.feed()[0];await t.click({action:'pass'});
@@ -2146,10 +2150,10 @@ test('partial recommendations appear automatically without consuming or billing 
 test('automatic partial discovery refreshes when the active profile or its criteria change',async()=>{
  const t=await setup({initialRaw:partialOnlyFixture()});assert.ok(t.document.getElementById('candidate'));
  await t.click({action:'activate-one',kind:'search',id:'own-s2'});
- await t.click({action:'activate-one',kind:'search',id:'own-s1'});assert.ok(t.document.getElementById('candidate'));assert.match(t.document.getElementById('app').innerHTML,/Részleges egyezések/);
+ await t.click({action:'activate-one',kind:'search',id:'own-s1'});assert.ok(t.document.getElementById('candidate'));assert.doesNotMatch(t.document.getElementById('app').innerHTML,/matching-stage|Részleges egyezések:/);
  const search=t.model.getState().searches.find(item=>item.id==='own-s1');t.model.saveEntity('search',{...search,maxPrice:41},search.id);await t.ui.render();
  const changedPartial=t.model.feed();assert.equal(changedPartial.length,2);assert.ok(changedPartial.every(item=>item.score>=20&&item.score<100&&!item.isExact),'Editing preserves eligible partial matches with fresh scores');
- assert.ok(t.document.getElementById('candidate'));assert.match(t.document.getElementById('app').innerHTML,/Részleges egyezések/);assert.doesNotMatch(t.document.getElementById('app').innerHTML,/approximate-accept|Elfogytak a tökéletes egyezések/);
+ assert.ok(t.document.getElementById('candidate'));assert.doesNotMatch(t.document.getElementById('app').innerHTML,/matching-stage|Részleges egyezések:/);assert.doesNotMatch(t.document.getElementById('app').innerHTML,/approximate-accept|Elfogytak a tökéletes egyezések/);
 });
 
 test('zero-percent partial cards stay zero and describe deviations without positive hardcoded tags',async()=>{
@@ -2563,7 +2567,7 @@ function configuredCriteriaRaw(kind){
  });
  Object.assign(raw.searches.find(item=>item.id==='own-s1'),{
   title:'Minden feltétel <keresés> & tér',type:'Lakás',locationIds:['city:Debrecen','district:Budapest:5'],city:'Debrecen',districts:['V.'],
-  minPrice:0,maxPrice:120.5,minArea:0,maxArea:150,minRooms:0,maxRooms:5.5,conditions:['Átlagos','Jó'],buildings:['Tégla','Panel'],
+  minPrice:0,maxPrice:120.5,minArea:0,maxArea:150,minRooms:1,maxRooms:6,conditions:['Átlagos','Jó'],buildings:['Tégla','Panel'],
   constructionAges:['10 évnél fiatalabb','31–40 év közötti'],views:['Kertre néző','Panorámás'],heatingTypes:['Hőszivattyú','Klíma'],ceilingHeight:'3 m alatti',floors:[-1,0,11],
   balcony:true,elevator:true,moveIn:'Azonnal',financing:'Saját forrásból',description:'Csendes <kert> & tágas tér.'
  });
@@ -2618,8 +2622,8 @@ test('discovery filters first show every configured search criterion read-only, 
  await t.click({action:'active-criteria-summary'});t.runTimers();assert.equal(t.document.activeElement.id,'criteria-summary-heading','The read-only overview starts at its heading');const html=t.document.getElementById('modal-root').innerHTML;
  assert.match(html,/class="criteria-summary"[^>]*data-kind="search"[^>]*data-id="own-s1"/);assert.match(html,/Beállított feltételek/);assert.match(html,/Minden feltétel &lt;keresés&gt; &amp; tér/);assert.doesNotMatch(html,/<form\b|<input\b|<select\b|<textarea\b|id="entity-form"/);
  assert.equal(criteriaRow(t,'type').text,'Lakás');assert.match(criteriaRow(t,'locationIds').text,/Debrecen/);assert.match(criteriaRow(t,'locationIds').text,/Budapest V\. kerület/);
- for(const key of ['minPrice','minArea','minRooms'])assert.match(criteriaRow(t,key).text,/^0(?:\s|,|\.|$)/,`${key}=0 is a configured value`);
- assert.match(criteriaRow(t,'maxPrice').text,/120,5.*M Ft/);assert.match(criteriaRow(t,'maxArea').text,/150.*m²/);assert.match(criteriaRow(t,'maxRooms').text,/5,5.*szoba/);
+ for(const key of ['minPrice','minArea'])assert.match(criteriaRow(t,key).text,/^0(?:\s|,|\.|$)/,`${key}=0 is a configured value`);
+ assert.match(criteriaRow(t,'maxPrice').text,/120,5.*M Ft/);assert.match(criteriaRow(t,'maxArea').text,/150.*m²/);assert.match(criteriaRow(t,'minRooms').text,/1.*szoba/);assert.match(criteriaRow(t,'maxRooms').text,/6.*szoba/);
  for(const [key,values] of Object.entries({conditions:['Átlagos','Jó'],buildings:['Tégla','Panel'],constructionAges:['10 évnél fiatalabb','31–40 év közötti'],views:['Kertre néző','Panorámás'],heatingTypes:['Hőszivattyú','Fűtő klíma'],floors:['Szuterén','Földszint','8 vagy afölötti']}))for(const value of values)assert.ok(criteriaRow(t,key).text.includes(value),`${key} must show ${value}`);
  assert.equal(criteriaRow(t,'ceilingHeight').text,'3 m alatti');assert.equal(criteriaRow(t,'balcony').text,'Szükséges');assert.equal(criteriaRow(t,'elevator').text,'Szükséges');assert.equal(criteriaRow(t,'moveIn').text,'Azonnal');assert.equal(criteriaRow(t,'financing').text,'Saját forrásból');
  assert.match(criteriaRow(t,'description').html,/Csendes &lt;kert&gt; &amp; tágas tér\./);assert.doesNotMatch(html,/<keresés>|<kert>/);
@@ -2942,7 +2946,7 @@ test('a different teaser automatically replaces the previous draft with a fresh 
  await beginNewListingDraft(t,{action:'onboarding-start',kind:'search',source:'chosen-property'});
  assert.equal(t.document.getElementById('modal-root').innerHTML,'');assert.ok(t.document.getElementById('entity-form'));
  const replacement=storedOnboarding(t);assert.notEqual(replacement.id,existing.id);assert.notEqual(replacement.creationRequestId,existing.creationRequestId);assert.equal(replacement.kind,'search');assert.deepEqual(replacement.origin,{kind:'property',key:source.sourceKey});
- assert.equal(Number(t.document.getElementById('f-maxPrice').value),75);assert.equal(Number(t.document.getElementById('f-minArea').value),50);assert.equal(t.document.getElementById('f-maxArea').value,'');assert.equal(t.document.getElementById('f-minRooms').value,'2.5');assert.equal(t.document.getElementById('f-maxRooms').value,'');
+ assert.equal(Number(t.document.getElementById('f-maxPrice').value),75);assert.equal(Number(t.document.getElementById('f-minArea').value),50);assert.equal(t.document.getElementById('f-maxArea').value,'');assert.equal(t.document.getElementById('f-minRooms').value,'2');assert.equal(t.document.getElementById('f-maxRooms').value,'');
  assert.equal(t.document.getElementById('f-maxPrice').checkValidity(),true);assert.equal(t.document.getElementById('f-minArea').checkValidity(),true);
  assert.match(t.document.getElementById('location-chips').innerHTML,/Debrecen/);assert.equal(replacement.data.sourceKey,undefined);
 });
@@ -3412,12 +3416,13 @@ test('guest search map removal persists to its draft and does not restore the re
  assert.doesNotMatch(reloaded.document.getElementById('location-chips').innerHTML,/Vénkert/);
 });
 
-test('landing and guest search/property pickers keep sources in footers instead of below inputs',async()=>{
+test('landing retains attribution while guest search/property steps have no per-step source footer',async()=>{
  const t=await setup({hosted:true,hash:'#landing',mockMaps:true});await settle();
  const assertCompact=html=>{assert.equal((html.match(/>Források<\/a>/g)||[]).length,1);assert.match(html,/href="\/THIRD-PARTY-NOTICES\.txt"[^>]*>Források/);assert.doesNotMatch(html,/landing-location-source|class="location-source"|street-source|neighborhood-source|Városkörnyékek:|Városrészek: <a|Utcák: <a|Magyar Posta Partner Extra/);};
  assertCompact(t.document.getElementById('app').innerHTML);
- t.ui.startOnboarding('search',null,[getLocation('city:Debrecen')]);await settle();assertCompact(t.document.getElementById('app').innerHTML);
- await t.click({action:'landing'});t.ui.startOnboarding('property',null,[]);await settle();assertCompact(t.document.getElementById('app').innerHTML);
+ const assertForm=()=>assert.doesNotMatch(t.document.getElementById('app').innerHTML,/form-sources-footer|>Források<\/a>|class="location-source"/);
+ t.ui.startOnboarding('search',null,[getLocation('city:Debrecen')]);await settle();assertForm();
+ await t.click({action:'landing'});t.ui.startOnboarding('property',null,[]);await settle();assertForm();
  assert.equal(t.document.getElementById('street-source'),null);
  assert.doesNotMatch(t.document.getElementById('f-street').getAttribute('aria-describedby')||'',/street-source/);
  const notices=await fs.readFile(new URL('../dist/THIRD-PARTY-NOTICES.txt',import.meta.url),'utf8');
@@ -3561,7 +3566,7 @@ test('location-only first steps require an illustrated type choice and explicit 
    const card=propertyTypeCard(t,value);assert.equal(card.type,'button');assert.equal(card.getAttribute('aria-pressed'),'false');
   }
   assert.equal((t.document.html.match(/class="property-type-illustration"/g)||[]).length,4,'Each type has its own illustrated choice');
-  await editorAction(t,'editor-next');assert.equal(editorStep(t),1,'The type step cannot be bypassed without a choice');assert.equal(t.document.getElementById('property-type-error').hidden,false);assert.equal(t.document.activeElement,propertyTypeCard(t,'Lakás'));
+  await editorAction(t,'editor-next');assert.equal(editorStep(t),1,'The type step cannot be bypassed without a choice');const typeError=t.document.getElementById('property-type-error');assert.equal(typeError.hidden,false);assert.equal(typeError.getAttribute('role'),'alert');assert.ok(typeError.classList.contains('editor-field-error'));assert.ok(typeError.textContent);assert.equal(t.document.activeElement,typeError,'The visible explanation receives focus before the illustrated choices');
   selectEditorType(t,'Lakás');assert.equal(editorStep(t),1,'A type-card click only selects its value');await editorAction(t,'editor-next');assert.equal(editorStep(t),2,'Explicit Next advances to price and size');assert.equal(t.document.getElementById('f-type').value,'Lakás');assert.equal(propertyTypeCard(t,'Lakás').getAttribute('aria-pressed'),'true');assert.equal(writes,0);
   const price=t.document.getElementById(kind==='property'?'f-price':'f-maxPrice');price.value='83';
   await editorAction(t,'editor-back');assert.equal(editorStep(t),1);selectEditorType(t,'Lakás');assert.equal(editorStep(t),1,'Clicking the already selected required type preserves it without navigating');await editorAction(t,'editor-next');assert.equal(editorStep(t),2);assert.equal(price.value,'83');assert.equal(t.document.getElementById('entity-form'),form);assert.equal(writes,0);
@@ -3667,7 +3672,7 @@ test('floor exclusions, raised ground floors and legacy exact upper floors survi
  t.ui.openEditor('property','own-p1');await advanceEditor(t,3);chooseOptionalCard(t,'floor',.5);chooseOptionalCard(t,'buildingFloors',0);await advanceEditor(t,4);chooseOptionalCard(t,'privateGarden',false);assert.equal(t.document.getElementById('f-sharedGarden'),null);
  await advanceEditor(t,5);submitEditor(t);await settle();property=t.model.getState().properties.find(item=>item.id==='own-p1');assert.equal(property.floor,.5);assert.equal(property.floorIsUpperRange,false);assert.equal(property.buildingFloors,0);assert.equal(property.privateGarden,false);assert.equal(Object.hasOwn(property,'sharedGarden'),false);
  t.ui.openEditor('property','own-p1');assert.equal(t.document.getElementById('f-floor').value,'0.5');assert.equal(t.document.getElementById('f-buildingFloors').value,'0');assert.equal(t.document.getElementById('f-privateGarden').value,'false');
- await advanceEditor(t,3);chooseOptionalCard(t,'buildingFloors',null);await editorAction(t,'editor-next');assert.equal(editorStep(t),3);assert.equal(t.document.getElementById('buildingFloors-validation-error').hidden,false);chooseOptionalCard(t,'buildingFloors',0);await advanceEditor(t,4);chooseOptionalCard(t,'privateGarden',null);await advanceEditor(t,5);submitEditor(t);await settle();property=t.model.getState().properties.find(item=>item.id==='own-p1');assert.equal(property.buildingFloors,0,'A required known building height must be restored before saving');assert.equal(property.privateGarden,null,'Optional garden information can still be cleared');assert.equal(Object.hasOwn(property,'sharedGarden'),false);
+ await advanceEditor(t,3);chooseOptionalCard(t,'buildingFloors',null);await editorAction(t,'editor-next');assert.equal(editorStep(t),3);const error=t.document.getElementById('buildingFloors-validation-error');assert.equal(error.hidden,false);assert.equal(error.getAttribute('role'),'alert');assert.ok(error.classList.contains('editor-field-error'));assert.equal(t.document.activeElement,error);assert.ok(error.textContent);chooseOptionalCard(t,'buildingFloors',0);assert.equal(error.hidden,true);assert.equal(error.textContent,'');await advanceEditor(t,4);chooseOptionalCard(t,'privateGarden',null);await advanceEditor(t,5);submitEditor(t);await settle();property=t.model.getState().properties.find(item=>item.id==='own-p1');assert.equal(property.buildingFloors,0,'A required known building height must be restored before saving');assert.equal(property.privateGarden,null,'Optional garden information can still be cleared');assert.equal(Object.hasOwn(property,'sharedGarden'),false);
  t.ui.openEditor('search','own-s1');for(const id of ['f-excludeTopFloor','f-excludeGroundFloorAndBelow','f-airConditioning','f-privateGarden'])changeChoice(t,t.document.getElementById(id),true);
  await advanceEditor(t,5);submitEditor(t);await settle();let search=t.model.getState().searches.find(item=>item.id==='own-s1');for(const key of ['excludeTopFloor','excludeGroundFloorAndBelow','airConditioning','privateGarden'])assert.equal(search[key],true,key);assert.equal(Object.hasOwn(search,'sharedGarden'),false);
  t.ui.openEditor('search','own-s1');for(const id of ['f-excludeTopFloor','f-excludeGroundFloorAndBelow','f-airConditioning','f-privateGarden']){assert.equal(t.document.getElementById(id).checked,true);changeChoice(t,t.document.getElementById(id),false);}
@@ -3744,7 +3749,7 @@ test('top and bottom wizard actions share validation, preserve manual type choic
    for(const suffix of ['', '-top']){assert.equal(t.document.getElementById('editor-back'+suffix).hidden,step===0);assert.equal(t.document.getElementById('editor-next'+suffix).hidden,step===5);assert.equal(t.document.getElementById('editor-save'+suffix).hidden,step!==5);assert.equal(t.document.getElementById('editor-save'+suffix).type,'submit');}
    if(step===1){selectEditorType(t,'Lakás');assert.equal(editorStep(t),1);}
    if(step===3&&kind==='property')fillRequiredSellerAttributes(t);
-   if(step===2){const required=t.document.getElementById(kind==='property'?'f-price':'f-maxPrice');required.value='';await editorAction(t,'editor-next-top');assert.equal(editorStep(t),2);assert.equal(t.document.activeElement.id,required.id);setEditorValues(t,kind==='property'?{price:'85',area:'65',wholeRooms:'2',halfRooms:'1'}:{maxPrice:'90',minArea:'40',minRooms:'1.5',maxRooms:''});}
+   if(step===2){const required=t.document.getElementById(kind==='property'?'f-price':'f-maxPrice');required.value='';await editorAction(t,'editor-next-top');assert.equal(editorStep(t),2);assert.equal(t.document.activeElement.id,required.id);const error=t.document.getElementById(required.id+'-validation-error');assert.ok(error);assert.equal(error.hidden,false);assert.equal(error.getAttribute('role'),'alert');assert.ok(error.classList.contains('editor-field-error'));assert.ok(error.textContent.trim());assert.equal(required.getAttribute('aria-invalid'),'true');assert.ok((required.getAttribute('aria-describedby')||'').includes(error.id));setEditorValues(t,kind==='property'?{price:'85',area:'65',wholeRooms:'2',halfRooms:'1'}:{maxPrice:'90',minArea:'40',minRooms:'2',maxRooms:''});}
    assert.equal(calls.length,0,'Neither topic navigation nor validation may save the entity');
    if(step<5)await editorAction(t,step%2?'editor-next':'editor-next-top');
   }
@@ -3800,7 +3805,7 @@ test('retired shared garden never appears in legacy criteria summaries, editor c
  }
 });
 
-test('readonly search room counters cycle through unbounded and half-room values and preserve drafts and owner saves',async()=>{
+test('readonly search room counters cycle through unbounded and whole-room values and preserve drafts and owner saves',async()=>{
  for(const guest of [false,true]){
   const draft=onboardingHelpers.updateDraft(onboardingHelpers.createDraft('search',{type:'Lakás',locationIds:['city:Debrecen'],maxPrice:90,minArea:40,minRooms:null,maxRooms:null},{editor:{locations:[getLocation('city:Debrecen')],titleGenerated:true,completedSteps:[0,1]}}),{step:2});
   const raw=configuredCriteriaRaw('search');Object.assign(raw.searches.find(item=>item.id==='own-s1'),{minRooms:null,maxRooms:null});
@@ -3813,18 +3818,18 @@ test('readonly search room counters cycle through unbounded and half-room values
    const positions=[down.id,readout.id,up.id].map(id=>t.document.html.indexOf(`id="${id}"`));assert.deepEqual(positions,[...positions].sort((a,b)=>a-b),'The minus, value and plus controls follow the expected reading order');
    await pressRoom(name,'down');assert.equal(input.value,'','A downward action preserves an unbounded limit');
    await pressRoom(name,'up');assert.equal(Number(input.value),1,'The first explicitly selected room count is one');
-   await pressRoom(name,'up');assert.equal(Number(input.value),1.5);assert.match(readout.textContent,/1[,\.]5/);
+   await pressRoom(name,'up');assert.equal(Number(input.value),2);assert.match(readout.textContent,/2/);assert.match(up.getAttribute('aria-label'),/egy szobával/);
    await pressRoom(name,'down');assert.equal(Number(input.value),1);await pressRoom(name,'down');assert.equal(input.value,'','Decreasing below one restores an unbounded limit');assert.match(readout.textContent,new RegExp(name==='minRooms'?'Nincs minimum':'Nincs maximum'));assert.equal(editorStep(t),2,'Room controls never submit or navigate');
   }
   for(let count=0;count<5;count++)await pressRoom('minRooms','up');
   for(let count=0;count<4;count++)await pressRoom('maxRooms','up');
-  assert.equal(Number(t.document.getElementById('f-minRooms').value),3);assert.equal(Number(t.document.getElementById('f-maxRooms').value),2.5);
-  await editorAction(t,'editor-next-top');assert.equal(editorStep(t),2,'The independently adjustable room limits must still form a valid range');assert.ok(t.document.getElementById('room-bounds-error').textContent);assert.match(t.document.activeElement.id,/^f-(?:min|max)Rooms-(?:up|down)$/,'Invalid hidden values focus a visible room action');
+  assert.equal(Number(t.document.getElementById('f-minRooms').value),5);assert.equal(Number(t.document.getElementById('f-maxRooms').value),4);
+  await editorAction(t,'editor-next-top');assert.equal(editorStep(t),2,'The independently adjustable room limits must still form a valid range');assert.ok(t.document.getElementById('room-bounds-error').textContent);assert.equal(t.document.activeElement.id,'room-bounds-error','Invalid hidden values focus their visible explanation');
   for(let count=0;count<3;count++)await pressRoom('maxRooms','up');await pressRoom('minRooms','down');
-  const min=t.document.getElementById('f-minRooms'),max=t.document.getElementById('f-maxRooms');assert.equal(Number(min.value),2.5);assert.equal(Number(max.value),4);
-  if(guest){assert.equal(Number(storedOnboarding(t).data.minRooms),2.5);assert.equal(Number(storedOnboarding(t).data.maxRooms),4);}
+  const min=t.document.getElementById('f-minRooms'),max=t.document.getElementById('f-maxRooms');assert.equal(Number(min.value),4);assert.equal(Number(max.value),7);
+  if(guest){assert.equal(Number(storedOnboarding(t).data.minRooms),4);assert.equal(Number(storedOnboarding(t).data.maxRooms),7);}
   await advanceEditor(t,5);submitEditor(t,t.document.getElementById('editor-save-top'));await settle();
-  let saved=guest?storedOnboarding(t).data:t.model.getState().searches.find(row=>row.id==='own-s1');assert.equal(Number(saved.minRooms),2.5);assert.equal(Number(saved.maxRooms),4);
+  let saved=guest?storedOnboarding(t).data:t.model.getState().searches.find(row=>row.id==='own-s1');assert.equal(Number(saved.minRooms),4);assert.equal(Number(saved.maxRooms),7);
   if(guest){await t.click({action:'onboarding-edit'});await editorAction(t,'editor-step-button-2');}else{t.ui.openEditor('search','own-s1');await advanceEditor(t,2);}
   for(const name of ['minRooms','maxRooms']){const input=t.document.getElementById('f-'+name);for(let count=0;input.value!==''&&count<20;count++)await pressRoom(name,'down');assert.equal(input.value,'');}
   await advanceEditor(t,5);submitEditor(t);await settle();saved=guest?storedOnboarding(t).data:t.model.getState().searches.find(row=>row.id==='own-s1');assert.equal(saved.minRooms,null);assert.equal(saved.maxRooms,null,'Returning either counter to its unbounded state persists a null limit');
@@ -3894,13 +3899,13 @@ test('mandatory form fields have stars while optional labels and dynamic house f
  }
 });
 
-test('legacy room limits below one remain unchanged until a counter action chooses a new supported value',async()=>{
+test('legacy fractional search room limits round upward before editing and save as whole rooms',async()=>{
  const raw=configuredCriteriaRaw('search');Object.assign(raw.searches.find(row=>row.id==='own-s1'),{minRooms:.5,maxRooms:.5});
  const t=await setup({initialRaw:raw});t.ui.openEditor('search','own-s1');await advanceEditor(t,2);
- for(const name of ['minRooms','maxRooms'])assert.equal(Number(t.document.getElementById('f-'+name).value),.5,'Opening a stored request is not an implicit edit');
- await advanceEditor(t,5);submitEditor(t);await settle();let saved=t.model.getState().searches.find(row=>row.id==='own-s1');assert.equal(saved.minRooms,.5);assert.equal(saved.maxRooms,.5);
+ for(const name of ['minRooms','maxRooms'])assert.equal(Number(t.document.getElementById('f-'+name).value),1,'Legacy fractional search bounds are rounded upward before editing');
+ await advanceEditor(t,5);submitEditor(t);await settle();let saved=t.model.getState().searches.find(row=>row.id==='own-s1');assert.equal(saved.minRooms,1);assert.equal(saved.maxRooms,1);
  t.ui.openEditor('search','own-s1');await advanceEditor(t,2);
- for(const name of ['minRooms','maxRooms']){await editorAction(t,`f-${name}-up`);assert.equal(Number(t.document.getElementById('f-'+name).value),1);await editorAction(t,`f-${name}-down`);assert.equal(t.document.getElementById('f-'+name).value,'');}
+ for(const name of ['minRooms','maxRooms']){await editorAction(t,`f-${name}-up`);assert.equal(Number(t.document.getElementById('f-'+name).value),2);await editorAction(t,`f-${name}-down`);assert.equal(Number(t.document.getElementById('f-'+name).value),1);await editorAction(t,`f-${name}-down`);assert.equal(t.document.getElementById('f-'+name).value,'');}
  await advanceEditor(t,5);submitEditor(t);await settle();saved=t.model.getState().searches.find(row=>row.id==='own-s1');assert.equal(saved.minRooms,null);assert.equal(saved.maxRooms,null);
 });
 
@@ -3977,7 +3982,8 @@ test('anonymous full listing routes show public facts and images without leaking
  const t=await setup({hosted:true,hash:'#listing/property/'+key,fetchPublicListing:async(...args)=>{calls.push(args);return detail;}}),html=t.document.getElementById('app').innerHTML;
  assert.deepEqual(calls.map(([kind,source])=>[kind,source]),[['property',key]]);assert.equal(t.getSelectedModel(),null);assert.match(html,/Fényes kertkapcsolatos lakás/);assert.match(html,/Réka/);assert.match(html,/example.test\/otthon-1.jpg/);assert.match(html,/example.test\/otthon-2.jpg/);assert.match(html,/Magasföldszint|Energetikai tanúsítvány/);assert.match(html,/Világos &lt;kert&gt; &amp; tágas szobák/);assert.match(html,/Ilyen otthont keresek/);assert.doesNotMatch(html,/PRIVATE-|47\.000123|21\.000123|<kert>|sidebar|hosted-auth-form/);
  assert.match(html,/data-action="public-listing-contact-info"/);await t.click({action:'public-listing-contact-info'});const popup=t.document.getElementById('modal-root').innerHTML;
- assert.match(popup,/Réka/);assert.match(popup,/Magánszemély/);assert.match(popup,/A felhasználó adatai rejtve vannak/);assert.doesNotMatch(popup,/PRIVATE-|mailto:|tel:|public-listing-open-chat/);assert.equal(calls.length,1,'Anonymous identity dialog never fetches private contacts');assert.equal(t.ctx.location.hash,'#listing/property/'+key);await t.click({action:'close'});assert.equal(t.document.getElementById('modal-root').innerHTML,'');
+ assert.match(popup,/Réka/);assert.match(popup,/Magánszemély/);assert.ok(popup.includes('Réka elérhetőségei jelenleg rejtve vannak. Ha fel szeretnéd venni vele a kapcsolatot, küldj neki egy kapcsolatfelvételi kérelmet, vagy ha már kaptál tőle ilyet, fogadd azt el.'));assert.doesNotMatch(popup,/PRIVATE-|mailto:|tel:|public-listing-open-chat/);assert.equal(calls.length,1,'Anonymous identity dialog never fetches private contacts');assert.equal(t.ctx.location.hash,'#listing/property/'+key);await t.click({action:'close'});assert.equal(t.document.getElementById('modal-root').innerHTML,'');
+ await t.click({action:'public-listing-contact-info',ownerName:'Réka <img src=x onerror=alert(1)>',ownerKind:'property',ownerKey:key});const escaped=t.document.getElementById('modal-root').innerHTML;assert.ok(escaped.includes('Réka &lt;img src=x onerror=alert(1)&gt; elérhetőségei jelenleg rejtve vannak.'));assert.doesNotMatch(escaped,/<img src=x/,'Names inside the privacy sentence remain plain text');assert.equal(calls.length,1);await t.click({action:'close'});
  const missing=await setup({hosted:true,hash:'#listing/property/'+key});assert.match(missing.document.getElementById('app').innerHTML,/Ez a hirdetés már nem elérhető/);assert.equal(missing.document.getElementById('hosted-auth-form'),null);
 });
 
@@ -4051,7 +4057,7 @@ test('a full public listing CTA uses fresh detail parameters before an older tea
  const detail={...feedbackPublicProperty(key),prefill:{locations:[getLocation('city:Debrecen')],type:'Lakás',price:110,area:88,rooms:3.5,heatingType:'Hőszivattyú',energyRating:'B',energyRatingScheme:'2023'}};
  const t=await setup({hosted:true,hash:'#landing',fetchLanding:async()=>landing,fetchPublicListing:async()=>detail});assert.match(t.document.getElementById('app').innerHTML,/Napfényes erkélyes otthon/);
  t.ctx.location.hash='#listing/property/'+key;await t.ui.render();await beginNewListingDraft(t,{action:'onboarding-start',kind:'search',source:key});const draft=storedOnboarding(t);
- assert.equal(draft.kind,'search');assert.equal(Number(draft.data.maxPrice),125,'Fresh110M detail seeds125M after the10% cushion and5M rounding');assert.equal(Number(draft.data.minArea),75);assert.equal(Number(draft.data.minRooms),3.5);assert.deepEqual([...draft.data.locationIds],['city:Debrecen']);assert.deepEqual([...draft.data.heatingTypes],['Hőszivattyú']);assert.equal(draft.data.minEnergyRating,'B');assert.deepEqual(draft.origin,onboardingHelpers.originFromListing('property',key));
+ assert.equal(draft.kind,'search');assert.equal(Number(draft.data.maxPrice),125,'Fresh110M detail seeds125M after the10% cushion and5M rounding');assert.equal(Number(draft.data.minArea),75);assert.equal(Number(draft.data.minRooms),3);assert.deepEqual([...draft.data.locationIds],['city:Debrecen']);assert.deepEqual([...draft.data.heatingTypes],['Hőszivattyú']);assert.equal(draft.data.minEnergyRating,'B');assert.deepEqual(draft.origin,onboardingHelpers.originFromListing('property',key));
 });
 
 

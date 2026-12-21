@@ -66,7 +66,7 @@ if(process.argv[3]==='--verify'){
   assert.equal(house.floor,null);assert.equal(house.balcony,null);assert.equal(house.elevator,false);
   const apartment=await call('/properties',{token:seller,method:'POST',body:{...complete,lotArea:480,floor:-1},status:201});
   assert.equal(apartment.lotArea,null);assert.equal(apartment.floor,-1,'Basement is a valid categorical floor');
-  const searchBase={title:'Közös fűtéslista API-próba',city:'Budapest',locationIds:['district:Budapest:13'],type:'Lakás',minPrice:null,maxPrice:90000000,minArea:40,maxArea:null,minRooms:3.5,maxRooms:3.5,balcony:false,elevator:false,heatingTypes:['Nincs fűtés','Hőszivattyú','Hőszivattyú']};
+  const searchBase={title:'Közös fűtéslista API-próba',city:'Budapest',locationIds:['district:Budapest:13'],type:'Lakás',minPrice:null,maxPrice:90000000,minArea:40,maxArea:null,minRooms:3,maxRooms:4,balcony:false,elevator:false,heatingTypes:['Nincs fűtés','Hőszivattyú','Hőszivattyú']};
   let search=await call('/searches',{token:buyer,method:'POST',body:searchBase,status:201});
   assert.deepEqual(search.heatingTypes,['Nincs fűtés','Hőszivattyú']);
   const secondaryOnly=await call('/properties',{token:seller,method:'POST',body:{...complete,heatingType:'Gázkazán',secondaryHeatingType:'Hőszivattyú'},status:201});

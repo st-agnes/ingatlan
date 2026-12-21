@@ -34,7 +34,7 @@ async function verify(fixture) {
   assert.equal(property.buildingFloors,14);assert.equal(property.privateGarden,true);assert.equal(Object.hasOwn(property,'sharedGarden'),false,'The removed garden field must be absent');
   for(const field of ['excludeTopFloor','excludeGroundFloorAndBelow','airConditioning','privateGarden'])assert.equal(search[field],true,field+' must survive a restart');
   assert.equal(Object.hasOwn(search,'sharedGarden'),false,'The removed garden criterion must be absent');
-  assert.equal(search.minRooms,2.5,'Half-room bounds must retain their exact value after a restart');
+  assert.equal(search.minRooms,3,'Whole-room search bounds must retain their exact value after a restart');
   await verifyFormRefinementPersistence(fixture.refinements,seller,buyer,call);
 }
 if (process.argv[3] === '--verify') {
@@ -46,7 +46,7 @@ if (process.argv[3] === '--verify') {
   const buyer=await account('buyer'),seller=await account('seller');
   const baseProperty={condition:'Átlagos',floor:0,buildingFloors:0,hideStreet:true,hideHouseNumber:true,title:'Opcionális adatok API-próbája',city:'Budapest',locationId:'district:Budapest:13',district:'XIII.',type:'Lakás',price:80000000,area:70,rooms:3,balcony:false,elevator:false,images:[]};
   const propertyBody={...baseProperty,condition:'Jó',building:'Tégla',constructionAge:'10–30 év közötti',view:'Kertre néző',ceilingHeight:'3 m feletti',floor:12,buildingFloors:14,heatingType:'Hőszivattyú',insulated:false,energyRating:'A+',airConditioning:true,privateGarden:true,sharedGarden:true,solarPanels:false,parkingType:'Udvari beálló'};
-  const searchBody={title:'Több opcionális választás API-próbája',city:'Budapest',locationIds:['district:Budapest:13'],type:'Lakás',minPrice:null,maxPrice:100000000,minArea:40,maxArea:null,minRooms:2.5,maxRooms:null,balcony:false,elevator:false,conditions:['Átlagos','Jó'],buildings:['Tégla','Panel'],constructionAges:['10–30 év közötti','31–40 év közötti'],views:['Kertre néző','Panorámás'],ceilingHeight:'3 m feletti',floors:[11],excludeTopFloor:true,excludeGroundFloorAndBelow:true,airConditioning:true,privateGarden:true,sharedGarden:true};
+  const searchBody={title:'Több opcionális választás API-próbája',city:'Budapest',locationIds:['district:Budapest:13'],type:'Lakás',minPrice:null,maxPrice:100000000,minArea:40,maxArea:null,minRooms:3,maxRooms:null,balcony:false,elevator:false,conditions:['Átlagos','Jó'],buildings:['Tégla','Panel'],constructionAges:['10–30 év közötti','31–40 év közötti'],views:['Kertre néző','Panorámás'],ceilingHeight:'3 m feletti',floors:[11],excludeTopFloor:true,excludeGroundFloorAndBelow:true,airConditioning:true,privateGarden:true,sharedGarden:true};
   const property=await call('/properties',{token:seller,method:'POST',body:propertyBody,status:201});
   const search=await call('/searches',{token:buyer,method:'POST',body:searchBody,status:201});
   assert.deepEqual(search.floors,[8],'A legacy upper-floor selection must normalize to the current eighth-or-above bucket');

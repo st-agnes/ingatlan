@@ -17,7 +17,7 @@ public class PublicListingsTests
     };
     private static SearchRequest Search() => new() {
         Id = Guid.NewGuid(), OwnerId = Guid.NewGuid(), Title = "Csendes lakást keresünk", Type = "Lakás", City = "Debrecen",
-        LocationIdsJson = "[\"city:Debrecen\"]", MaxPrice = 60_000_000m, MinArea = 55m, MinRooms = 2.5m,
+        LocationIdsJson = "[\"city:Debrecen\"]", MaxPrice = 60_000_000m, MinArea = 55m, MinRooms = 3m,
         ConditionsJson = "[\"Jó\",\"Új/felújított\"]", BuildingsJson = "[\"Tégla\"]", HeatingTypesJson = "[\"Gázcirkó\"]",
         FloorsJson = "[0.5,9]", AtticPreference = "exclude", MinEnergyRating = "C", Balcony = true, AirConditioning = true,
         MoveIn = "3 hónapon belül", Financing = "Saját megtakarítás", Description = "Nagy konyhát szeretnénk.",
@@ -181,7 +181,7 @@ public class PublicListingsTests
         Assert.Equal(60_000_000m, clone.GetProperty("maxPrice").GetDecimal());
         Assert.Equal(55m, clone.GetProperty("minArea").GetDecimal());
         Assert.Equal(JsonValueKind.Null, clone.GetProperty("maxArea").ValueKind);
-        Assert.Equal(2.5m, clone.GetProperty("minRooms").GetDecimal());
+        Assert.Equal(3m, clone.GetProperty("minRooms").GetDecimal());
         Assert.Equal(JsonValueKind.Null, clone.GetProperty("maxRooms").ValueKind);
         Assert.Equal(new[] { .5m, 8m }, clone.GetProperty("floors").EnumerateArray().Select(value => value.GetDecimal()));
         Assert.Equal(new[] { "Gázkazán / cirkó" }, clone.GetProperty("heatingTypes").EnumerateArray().Select(value => value.GetString()));

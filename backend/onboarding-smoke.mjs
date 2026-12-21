@@ -40,7 +40,7 @@ for(let index=0;index<2;index++){
 }
 const creationRequestId=randomUUID(),rows=[];
 const property={condition:'Jó',floor:1,buildingFloors:3,hideStreet:true,hideHouseNumber:true,title:'Saját szerkeszthető otthon',locationId:'city:Debrecen',city:'Debrecen',district:'',type:'Lakás',price:50000000,area:60,wholeRooms:2,halfRooms:1,rooms:2.5,images:[],balcony:false,elevator:false,description:'PRIVATE-ONBOARDING-DESCRIPTION',street:'OTTHONRA TEST',houseNumber:'1',postalCode:null};
-const search={title:'Saját szerkeszthető keresés',locationIds:['city:Debrecen'],city:'Debrecen',type:'Lakás',minPrice:null,maxPrice:55000000,minArea:54,maxArea:66,minRooms:null,maxRooms:2.5,balcony:false,elevator:false,description:'PRIVATE-ONBOARDING-DESCRIPTION'};
+const search={title:'Saját szerkeszthető keresés',locationIds:['city:Debrecen'],city:'Debrecen',type:'Lakás',minPrice:null,maxPrice:55000000,minArea:54,maxArea:66,minRooms:null,maxRooms:3,balcony:false,elevator:false,description:'PRIVATE-ONBOARDING-DESCRIPTION'};
 for(const [kind,path,body,field] of [['property','/properties',property,'properties'],['search','/searches',search,'searchRequests']]){
  const token=owners[0].token,keyed={...body,creationRequestId};
  await api(path,{method:'POST',body:keyed,status:401});

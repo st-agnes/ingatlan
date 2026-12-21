@@ -35,7 +35,7 @@ export async function checkPublicBudgets(call,{buyer,seller}){
  const primary=await call('/properties',{token:seller,method:'POST',body:propertyBody,status:201});
  const higher=await call('/properties',{token:seller,method:'POST',body:{...propertyBody,title:'Második árkeretpróba',price:85_000_000,houseNumber:'86'},status:201});
  const searchBody={title:'Alkupozíciót védő keresés',city:town,locationIds,type:'Lakás',minPrice:null,
-  maxPrice:80_000_000,publicMaxPrice:70_000_000,minArea:70,maxArea:null,minRooms:2.5,maxRooms:null,balcony:false,elevator:false};
+  maxPrice:80_000_000,publicMaxPrice:70_000_000,minArea:70,maxArea:null,minRooms:3,maxRooms:null,balcony:false,elevator:false};
  const creationRequestId=randomUUID(),createBody={...searchBody,creationRequestId};
  let search=await call('/searches',{token:buyer,method:'POST',body:createBody,status:201});
  assert.equal(search.maxPrice,80_000_000);assert.equal(search.publicMaxPrice,70_000_000);

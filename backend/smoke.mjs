@@ -37,6 +37,10 @@ assert.equal(property.locationId,'district:Budapest:13');
 assert.deepEqual(search.locationIds,searchBody.locationIds);
 assert.equal(search.locations.length,1);
 assert.equal(search.minPrice,null);assert.equal(search.maxArea,null);assert.equal(search.maxRooms,null);
+for(const change of [{minRooms:0},{minRooms:2.5},{maxRooms:2.5},{minRooms:4,maxRooms:3}])
+ await call('/searches',{method:'POST',token:b,body:{...searchBody,...change},status:400});
+await call('/searches/'+search.id,{method:'PUT',token:b,body:{...searchBody,minRooms:1.5},status:400});
+assert.equal((await call('/me/entities',{token:b})).searchRequests.find(item=>item.id===search.id).minRooms,2,'Invalid bounds cannot alter an existing criterion');
 await call('/properties',{method:'POST',token:s,body:{...propertyBody,locationId:'city:Debrceen'},status:400});
 await call('/searches',{method:'POST',token:b,body:{...searchBody,locationIds:[]},status:400});
 await call('/searches',{method:'POST',token:b,body:{...searchBody,locationIds:['city:Debrceen']},status:400});

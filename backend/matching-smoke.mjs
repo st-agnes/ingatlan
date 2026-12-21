@@ -222,7 +222,7 @@ const broad = await search('Broad seller ranking search', {
   locationIds:[`city:${town}`,'city:Tiszafüred','city:Karcag']
 },secondBuyer);
 const specific = await search('Specialized seller ranking search', {
-  maxPrice:90_000_000,minArea:75,maxArea:90,minRooms:4,maxRooms:4.5,
+  maxPrice:90_000_000,minArea:75,maxArea:90,minRooms:4,maxRooms:5,
   conditions:['Jó'],buildings:['Tégla'],constructionAges:['10–30 év közötti'],
   views:['Kertre néző'],ceilingHeight:'3 m alatti',floors:[2],heatingTypes:['Gázkazán'],balcony:true,elevator:true
 },secondBuyer);
@@ -353,7 +353,7 @@ const attributeHome=await property('Complete SQL distance parity property',{
   heatingType:'Gázkonvektor',energyRating:'G',energyRatingScheme:'2023'
 });
 const attributeSearch=await search('Complete SQL distance parity search',{
-  minPrice:90_000_000,maxPrice:100_000_000,minArea:250,maxArea:255,minRooms:4.5,maxRooms:5,
+  minPrice:90_000_000,maxPrice:100_000_000,minArea:250,maxArea:255,minRooms:5,maxRooms:5,
   conditions:['Jó','Új/felújított'],buildings:['Tégla','Kő és tégla'],floors:[4,5],
   excludeTopFloor:true,excludeGroundFloorAndBelow:true,atticPreference:'exclude',
   balcony:true,elevator:true,airConditioning:true,constructionAges:['10 évnél fiatalabb'],

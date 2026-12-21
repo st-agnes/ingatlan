@@ -261,9 +261,11 @@ function propertyToApi(value, updating = false, replayingCreation = false) {
     balcony: attributes.balcony, elevator: type === 'Ház' ? false : inputBoolean(value.elevator), images, ...(value.photoCapacity!=null?{photoCapacity:normalizePhotoCapacity(value.photoCapacity)}:{}), ...(photoPurchaseCredits!=null?{photoPurchaseCredits}:{}), archived: inputBoolean(value.archived)
   };
 }
-function searchToApi(value) {
+function searchToApi(value,preserveOriginal=false) {
   const type = inputText(value.type) || 'Lakás';
-  const attributes = normalizeSearchAttributes({...value,type},{strict:true});
+  // Frozen requests must reach the server's receipt-first lookup unchanged.
+  // A genuinely new request still receives authoritative whole-room validation.
+  const attributes = normalizeSearchAttributes({...value,type,...(preserveOriginal?{minRooms:null,maxRooms:null}:{})},{strict:true});
   const minPrice = inputNumber(value.minPrice, 'minimumár', true), maxPrice = inputNumber(value.maxPrice, 'maximumár', true);
   const publicPrice=inputNumber(value.publicMaxPrice,'publikus maximumár',true);
   if(publicPrice!=null&&(publicPrice<=0||publicPrice>1000000||maxPrice!=null&&publicPrice>maxPrice||minPrice!=null&&publicPrice<minPrice))throw new Error('A publikus maximumár a minimumár és a saját maximumár közé essen.');
@@ -699,7 +701,7 @@ export class ApiModel {
     // Keyed requests may replay a successful older receipt; the backend checks
     // that receipt before applying the current description policy to new data.
     if (!creationRequestId) assertDescriptionContactFree(data.description);
-    const payload=kind === 'property' ? propertyToApi(data,!!id,!!creationRequestId) : searchToApi(data);
+    const payload=kind === 'property' ? propertyToApi(data,!!id,!!creationRequestId) : searchToApi(data,!!creationRequestId);
     if (creationRequestId) {
       payload.creationRequestId=creationRequestId.toLowerCase();
       // An accepted old receipt must replay its original pre-alias heating labels.

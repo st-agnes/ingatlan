@@ -140,7 +140,7 @@ public static class Rules
     public static void Apply(SearchRequest s, SearchInput i)
     {
         s.Title = Required(PublicText(i.Title, 150), "megnevezés", 150); s.Type = Required(PublicText(i.Type, 50), "ingatlantípus", 50);
-        Range(i.MinPrice, i.MaxPrice, "ár"); Range(i.MinArea, i.MaxArea, "alapterület"); Range(i.MinRooms, i.MaxRooms, "szobaszám");
+        Range(i.MinPrice, i.MaxPrice, "ár"); Range(i.MinArea, i.MaxArea, "alapterület"); SearchRoomBounds.Validate(i.MinRooms, i.MaxRooms);
         SearchBudgets.Validate(i.MinPrice, i.MaxPrice, i.PublicMaxPrice);
         s.MinPrice = i.MinPrice; s.MaxPrice = i.MaxPrice; s.MinArea = i.MinArea; s.MaxArea = i.MaxArea; s.MinRooms = i.MinRooms; s.MaxRooms = i.MaxRooms;
         s.PublicMaxPrice = i.PublicMaxPrice;
@@ -159,6 +159,25 @@ public static class Rules
         s.AirConditioning = i.AirConditioning;
         s.PrivateGarden = flat && i.PrivateGarden;
         s.Description = ContactTextPolicy.ValidateDescription(i.Description); s.MoveIn = PublicText(i.MoveIn, 100); s.Financing = PublicText(i.Financing, 255); s.Balcony = Normalize(s.Type) != "HAZ" && i.Balcony; s.Elevator = Normalize(s.Type) != "HAZ" && i.Elevator; s.Archived = i.Archived;
+    }
+}
+/// <summary>Search bounds are whole rooms; a property's half-room composition remains independent.</summary>
+public static class SearchRoomBounds
+{
+    public const string ConstraintName = "CK_SearchRequests_WholeRoomBounds";
+    public const string ConstraintSql = "(`MinRooms` IS NULL OR (`MinRooms`>=1 AND MOD(`MinRooms`,1)=0)) AND (`MaxRooms` IS NULL OR (`MaxRooms`>=1 AND MOD(`MaxRooms`,1)=0)) AND (`MinRooms` IS NULL OR `MaxRooms` IS NULL OR `MinRooms`<=`MaxRooms`)";
+    private static bool Valid(decimal? value) => value is null || value >= 1 && decimal.Truncate(value.Value) == value;
+    public static void Validate(decimal? min, decimal? max)
+    {
+        if (!Valid(min) || !Valid(max) || min > max)
+            throw new ApiException(400, "A minimum és maximum szobaszám pozitív egész szám legyen, a minimum nem lehet nagyobb a maximumnál.");
+    }
+    public static (decimal? Min, decimal? Max) UpgradeExisting(decimal? min, decimal? max, bool repairSynthetic)
+    {
+        if (Valid(min) && Valid(max) && !(min > max)) return (min, max);
+        if (repairSynthetic && !(min <= 0) && !(max <= 0) && !(min > max))
+            return (min.HasValue ? decimal.Ceiling(min.Value) : null, max.HasValue ? decimal.Ceiling(max.Value) : null);
+        throw new InvalidOperationException("Search room bounds must be positive whole numbers. Review incompatible SearchRequests.MinRooms/MaxRooms before deploying; automatic upward rounding is limited to explicitly disposable TEST/demo data.");
     }
 }
 public static class Passwords

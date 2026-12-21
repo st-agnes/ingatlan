@@ -47,6 +47,80 @@ public class SchemaAndInputTests
         false, false, "Rugalmas", "Saját megtakarítás");
 
     [Fact]
+    public void SearchRoomBoundsAcceptOnlyNullablePositiveIntegersInOrder()
+    {
+        foreach (var (min, max) in new (decimal? Min, decimal? Max)[] {
+            (null, null), (1, null), (null, 1), (1, 1), (2, 4)
+        })
+        {
+            var search = new SearchRequest();
+            Rules.Apply(search, ValidSearchInput() with { MinRooms = min, MaxRooms = max });
+            Assert.Equal(min, search.MinRooms); Assert.Equal(max, search.MaxRooms);
+        }
+        foreach (var (min, max) in new (decimal? Min, decimal? Max)[] {
+            (0, null), (null, 0), (-1, 4), (1, -1), (.5m, 4), (1, .5m),
+            (2.5m, 4), (1, 4.5m), (4, 2)
+        })
+        {
+            var error = Assert.Throws<ApiException>(() => Rules.Apply(new SearchRequest(),
+                ValidSearchInput() with { MinRooms = min, MaxRooms = max }));
+            Assert.Equal(400, error.Status);
+        }
+    }
+
+    [Fact]
+    public void WholeRoomSearchBoundsDoNotRoundPropertyHalfRooms()
+    {
+        var property = new Property();
+        Rules.Apply(property, ValidPropertyInput() with { Rooms = 2.5m, WholeRooms = 2, HalfRooms = 1 });
+        Assert.Equal(2.5m, property.Rooms); Assert.Equal(2, property.WholeRooms); Assert.Equal(1, property.HalfRooms);
+    }
+
+    [Fact]
+    public void SearchRoomUpgradeRoundsOnlyExplicitlyDisposableDataAndRemainsIdempotent()
+    {
+        foreach (var (min, max) in new (decimal? Min, decimal? Max)[] {
+            (null, null), (1, null), (null, 1), (2, 4)
+        })
+        {
+            Assert.Equal((min, max), SearchRoomBounds.UpgradeExisting(min, max, repairSynthetic: false));
+            Assert.Equal((min, max), SearchRoomBounds.UpgradeExisting(min, max, repairSynthetic: true));
+        }
+        foreach (var (min, max) in new (decimal? Min, decimal? Max)[] {
+            (2.5m, 4.5m), (null, 1.5m), (.5m, null)
+        })
+        {
+            Assert.Throws<InvalidOperationException>(() => SearchRoomBounds.UpgradeExisting(min, max, repairSynthetic: false));
+            var repaired = SearchRoomBounds.UpgradeExisting(min, max, repairSynthetic: true);
+            Assert.Equal(min.HasValue ? decimal.Ceiling(min.Value) : null, repaired.Min);
+            Assert.Equal(max.HasValue ? decimal.Ceiling(max.Value) : null, repaired.Max);
+            Assert.Equal(repaired, SearchRoomBounds.UpgradeExisting(repaired.Min, repaired.Max, repairSynthetic: true));
+            SearchRoomBounds.Validate(repaired.Min, repaired.Max);
+        }
+        foreach (var (min, max) in new (decimal? Min, decimal? Max)[] {
+            (0, null), (null, 0), (-1, 2), (1, -1), (4, 2), (2.5m, 2.1m)
+        })
+            foreach (var repairSynthetic in new[] { false, true })
+                Assert.Throws<InvalidOperationException>(() => SearchRoomBounds.UpgradeExisting(min, max, repairSynthetic));
+    }
+
+    [Fact]
+    public void WholeRoomSearchConstraintIsGeneratedAndInternalWritesFailBeforeConnecting()
+    {
+        var options = new DbContextOptionsBuilder<AppDb>()
+            .UseMySql("Server=localhost;Database=model_only;User=test;Password=test",
+                new MySqlServerVersion(new Version(8, 4, 0))).Options;
+        using var db = new AppDb(options);
+        var sql = db.Database.GenerateCreateScript();
+        Assert.Contains(SearchRoomBounds.ConstraintName, sql);
+        Assert.Contains(SearchRoomBounds.ConstraintSql, sql);
+        db.SearchRequests.Add(new SearchRequest { MinRooms = 1.5m, MaxRooms = 4 });
+        var error = Assert.Throws<ApiException>(() => db.SaveChanges());
+        Assert.Equal(400, error.Status);
+        Assert.Equal(System.Data.ConnectionState.Closed, db.Database.GetDbConnection().State);
+    }
+
+    [Fact]
     public void NullDistrictElementIsAValidationErrorRatherThanServerFailure()
     {
         var input = ValidSearchInput() with { Districts = [null!] };

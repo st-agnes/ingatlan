@@ -16,7 +16,7 @@ export async function checkFormRefinements({call, buyer, seller, baseProperty}) 
   assert.equal(upper.floor,9);assert.equal(upper.floorIsUpperRange,true);
   assert.equal(exact.floor,12);assert.equal(exact.floorIsUpperRange,false);
   const searchBody={title:'Új emeletfeltételek próbája',city:baseProperty.city,locationIds:[baseProperty.locationId],type:'Lakás',
-    minPrice:propertyBody.price,maxPrice:propertyBody.price,minArea:propertyBody.area,maxArea:propertyBody.area,minRooms:2.5,maxRooms:2.5,
+    minPrice:propertyBody.price,maxPrice:propertyBody.price,minArea:propertyBody.area,maxArea:propertyBody.area,minRooms:2,maxRooms:3,
     balcony:false,elevator:false,description:safeDescription};
   const searchAndFeed=async change=>{
     const search=await call('/searches',{token:buyer,method:'POST',body:{...searchBody,...change},status:201});

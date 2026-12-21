@@ -85,7 +85,10 @@ public class PublicSeoTests
     {
         var home = Home(); var detail = PublicListings.Property(home, AccountTypes.Private, ownerGivenName: "Anna")!;
         var html = PublicSeo.Page(detail, Settings()); var text = WebUtility.HtmlDecode(html);
-        foreach (var fact in new[] { detail.Title, home.Description, "Anna", "Debrecen", "48123456 Ft", "65 m²", "2,5", "Magasföldszint", "Jó" }) Assert.Contains(fact, text);
+        foreach (var fact in new[] { detail.Title, home.Description, "Anna", "Debrecen", "48123456 Ft", "65 m²", "2 egész + 1 fél szoba", "Magasföldszint", "Jó" }) Assert.Contains(fact, text);
+        var roomRows = Regex.Matches(text, @"<dt>(Szobák|Szobaszám|Egész szobák|Fél szobák)</dt><dd>[^<]*</dd>");
+        Assert.Single(roomRows);
+        Assert.Equal("<dt>Szobák</dt><dd>2 egész + 1 fél szoba</dd>", roomRows[0].Value);
         Assert.DoesNotContain("<otthon>", detail.Title, StringComparison.Ordinal);
         Assert.Contains("<h1>", html); Assert.Contains("property=\"og:title\"", html);
         Assert.DoesNotContain("Vissza a kezdőoldalra", html); Assert.DoesNotContain(">Vissza</", html);
@@ -101,7 +104,7 @@ public class PublicSeoTests
     {
         var search = new SearchRequest {
             Title = "Kertes otthont keresek", Type = "Lakás", City = "Debrecen", LocationIdsJson = "[\"city:Debrecen\",\"city:Hajdúszoboszló\"]",
-            MaxPrice = 83_123_456, PublicMaxPrice = 70_123_456, MinArea = 45, MaxArea = 95, MinRooms = 2.5m,
+            MaxPrice = 83_123_456, PublicMaxPrice = 70_123_456, MinArea = 45, MaxArea = 95, MinRooms = 3,
             ConditionsJson = "[\"Jó\"]", BuildingsJson = "[\"Tégla\"]", Balcony = true, AirConditioning = true,
             MinEnergyRating = "C", Description = "Tágas konyhát szeretnénk."
         };

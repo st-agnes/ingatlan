@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CONDITION_OPTIONS,BUILDING_OPTIONS,CONSTRUCTION_AGE_OPTIONS,VIEW_OPTIONS,CEILING_HEIGHT_OPTIONS,FLOOR_OPTIONS,HEATING_OPTIONS,PARKING_OPTIONS,
-  normalizeCondition,normalizeHeating,normalizeBuilding,normalizePropertyAttributes,normalizePropertyRooms,roomLabel,normalizeSearchAttributes,attributesCompatible
+  normalizeCondition,normalizeHeating,normalizeBuilding,normalizePropertyAttributes,normalizePropertyRooms,roomLabel,normalizeSearchAttributes,normalizeSearchRoomBound,attributesCompatible
 } from '../dist/attributes.js';
 
 import {ENERGY_RATINGS,ENERGY_SLIDER_OPTIONS,ENERGY_EMPTY_BACKGROUND,energyIndex,energySliderIndex,knownEnergyRating,meetsEnergyMinimum} from '../dist/energy-rating.js';
@@ -11,6 +11,14 @@ const completeProperty=value=>({type:'Lakás',condition:'Jó',floor:0,buildingFl
 
 const property = {condition:'Jó',building:'Tégla',constructionAge:'10–30 év közötti',view:'Kertre néző',ceilingHeight:'3 m alatti',floor:3};
 const search = {conditions:['Jó','Átlagos'],buildings:['Panel','Tégla'],constructionAges:['10–30 év közötti','31–40 év közötti'],views:['Kertre néző','Panorámás'],ceilingHeight:'3 m alatti',floors:[0,3]};
+
+test('search room writes require whole positive bounds and legacy reads ceil without changing property half rooms',()=>{
+  for(const value of [null,undefined,'',' '])assert.equal(normalizeSearchRoomBound(value,{strict:true}),null);
+  for(const value of [1,2,'3'])assert.equal(normalizeSearchRoomBound(value,{strict:true}),Number(value));
+  for(const value of [0,-1,.5,2.5,'1.5',false,true,NaN,Infinity,'invalid'])assert.throws(()=>normalizeSearchRoomBound(value,{strict:true}),/pozitív egész/);
+  assert.deepEqual([normalizeSearchAttributes({minRooms:1.5,maxRooms:'4.5'}).minRooms,normalizeSearchAttributes({minRooms:1.5,maxRooms:'4.5'}).maxRooms],[2,5]);
+  assert.equal(normalizePropertyRooms({rooms:2.5}).rooms,2.5);
+});
 
 test('attribute choices cover every requested category and the floor buckets include basement and ground level',()=>{
   assert.deepEqual(CONDITION_OPTIONS,['Felújítandó','Átlagos','Jó','Új/felújított']);

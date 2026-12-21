@@ -87,6 +87,23 @@ test('canonical test accounts store explicit given and family names without a du
  assert.equal(anna.firstName,'Anna');assert.equal(anna.lastName,'Kovács');
 });
 
+test('canonical search room bounds round up to whole rooms while property half rooms remain exact',()=>{
+ for(const batch of [DEFAULT_BATCH,'room-bounds-trial']){
+  const catalog=createDemoCatalog(batch),suffix=batch===DEFAULT_BATCH?'':`--${batch}`;
+  for(const fixture of kind(catalog,'search')){
+   for(const field of ['minRooms','maxRooms']){
+    const value=fixture.input[field];
+    assert.ok(value==null||Number.isInteger(value)&&value>=1,`${fixture.key}: ${field} is a nullable positive whole-room bound`);
+   }
+  }
+  assert.equal(catalog.fixtures.find(item=>item.key==='activityagent-search-1'+suffix).input.minRooms,3);
+  assert.equal(catalog.fixtures.find(item=>item.key==='reka'+suffix+'-budapest-search-4').input.minRooms,4);
+  assert.equal(catalog.fixtures.find(item=>item.key==='regional-hu110-haz-1'+suffix+'-search').input.maxRooms,3);
+  const home=catalog.fixtures.find(item=>item.key==='regional-hu110-haz-1'+suffix+'-property').input;
+  assert.equal(home.rooms,1.5);assert.equal(home.wholeRooms,1);assert.equal(home.halfRooms,1);
+ }
+});
+
 test('original accounts, active selections and original criteria survive explicit neighborhood, required-attribute and fictional address corrections',()=>{
  const catalog=createDemoCatalog();
  assert.equal(DEMO_PASSWORD,'OtthonraDemo2026!');

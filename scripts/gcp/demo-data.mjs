@@ -588,6 +588,14 @@ export function createDemoCatalog(batch = DEFAULT_BATCH) {
     locationIds:[DEMO_STREET_SCENARIO.firstId, 'city:Hajdúsámson'],
     description:fictional + 'A debreceni Böszörményi út vagy bármely hajdúsámsoni lakás megfelelő.'
   });
+  // Search room bounds are whole-room preferences. Round older fractional
+  // examples up before using them in titles; property composition stays exact.
+  for (const item of fixtures.filter(item => item.kind === 'search')) {
+    for (const field of ['minRooms','maxRooms']) {
+      const value = item.input[field];
+      if (value != null) item.input[field] = Math.ceil(value);
+    }
+  }
   // Titles read like individual advertisements rather than numbered fixture
   // labels. Use only a search's displayed budget, including in the title.
   const preservedTitles=new Set([...LEGACY_FIXTURES.map(item=>item.key),propertyKey,searchKey,

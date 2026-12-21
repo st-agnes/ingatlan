@@ -16,7 +16,7 @@ public class TestDataSeedTests
     [Fact]
     public void EmbeddedCatalogBuildsTheEntireReadyDatasetWithRolesCreditsAndStableIds()
     {
-        Assert.Equal("20261217-test-fixtures-v18", TestDataSeed.CatalogVersion);
+        Assert.Equal("20261221-test-fixtures-v19", TestDataSeed.CatalogVersion);
         Assert.Equal(17, Plan.Users.Length);
         Assert.All(TestDataSeed.LoadCatalog().Users, definition => {
             Assert.False(string.IsNullOrWhiteSpace(definition.FirstName));
@@ -65,7 +65,12 @@ public class TestDataSeedTests
                 Assert.Null(property.Floor); Assert.Null(property.BuildingFloors);
             }
         });
-        Assert.All(Plan.Searches, search => Assert.Contains(Plan.Users, user => user.Id == search.OwnerId));
+        Assert.All(Plan.Searches, search => {
+            Assert.Contains(Plan.Users, user => user.Id == search.OwnerId);
+            foreach (var bound in new[] { search.MinRooms, search.MaxRooms })
+                Assert.True(bound is null || bound >= 1 && decimal.Truncate(bound.Value) == bound, search.Title);
+        });
+        Assert.Contains(Plan.Properties, property => property.HalfRooms > 0 && property.Rooms % 1 == .5m);
     }
 
     [Theory]
@@ -288,7 +293,7 @@ public class TestDataSeedTests
     [Fact]
     public void DeploymentHistoryKeysDistinguishRevisionsAndLocalCatalogVersions()
     {
-        Assert.Equal("local:20261217-test-fixtures-v18", TestDataSeed.RevisionKey(null, TestDataSeed.CatalogVersion));
+        Assert.Equal("local:20261221-test-fixtures-v19", TestDataSeed.RevisionKey(null, TestDataSeed.CatalogVersion));
         Assert.Equal("ci-fixtures-a", TestDataSeed.RevisionKey("ci-fixtures-a", TestDataSeed.CatalogVersion));
         Assert.NotEqual(TestDataSeed.RevisionKey("ci-fixtures-a", TestDataSeed.CatalogVersion), TestDataSeed.RevisionKey("ci-fixtures-b", TestDataSeed.CatalogVersion));
         Assert.NotEqual(TestDataSeed.RevisionKey(null, "catalog-v1"), TestDataSeed.RevisionKey(null, "catalog-v2"));

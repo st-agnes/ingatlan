@@ -1,6 +1,6 @@
 import {MAX_PROPERTY_PHOTOS} from './property-photo-policy.js';
 import {getLocation, isPropertyLocation, registerLocations, MAX_SEARCH_LOCATIONS} from './locations.js';
-import {CONDITION_OPTIONS, BUILDING_OPTIONS, CONSTRUCTION_AGE_OPTIONS, VIEW_OPTIONS, HEATING_OPTIONS, CEILING_HEIGHT_OPTIONS, FLOOR_OPTIONS, normalizeCondition, normalizeBuilding, normalizeHeating} from './attributes.js';
+import {CONDITION_OPTIONS, BUILDING_OPTIONS, CONSTRUCTION_AGE_OPTIONS, VIEW_OPTIONS, HEATING_OPTIONS, CEILING_HEIGHT_OPTIONS, FLOOR_OPTIONS, normalizeCondition, normalizeBuilding, normalizeHeating, normalizeSearchRoomBound} from './attributes.js';
 
 import {energyCode,knownEnergyRating} from './energy-rating.js';
 
@@ -122,6 +122,10 @@ function normalizedDraft(value) {
   const editor=legacy?{...value.editor,completedSteps:(Array.isArray(value.editor?.completedSteps)?value.editor.completedSteps:[])
     .filter(index=>Number.isInteger(index)&&index>=0&&index<=4).flatMap(index=>index===0?[0,1]:[index+1])}:value.editor;
   const result={version:VERSION,id:value.id.toLowerCase(),kind:value.kind,data:sanitizeDraftData(value.data,value.kind),step,phase:value.phase,editor:editorState(editor),createdAt:new Date(createdAt).toISOString(),updatedAt:new Date(updatedAt).toISOString(),expiresAt:new Date(expiresAt).toISOString()};
+  // Editable legacy searches adopt whole bounds. Frozen creations retain the
+  // original payload so retries still match an already accepted receipt.
+  if (result.kind==='search' && result.phase==='editing' && !value.completedData)
+    for (const field of ['minRooms','maxRooms']) if (Object.hasOwn(result.data,field)) result.data[field]=normalizeSearchRoomBound(result.data[field]);
   const origin=normalizeDraftOrigin(value.origin,value.kind);if (origin) result.origin=origin;
   if (typeof value.expectedEmail === 'string' && email(value.expectedEmail)) result.expectedEmail=email(value.expectedEmail);
   if (typeof value.ownerId === 'string' && value.ownerId.trim()) result.ownerId=value.ownerId.slice(0,100);
@@ -233,6 +237,7 @@ export function sanitizeTeaserPrefill(kind,value={}, {pricesInHuf=false}={}) {
   if (propertyTypes.includes(source.type)) data.type=source.type;
   const numbers=kind==='property'?['price','area','rooms','wholeRooms','halfRooms','lotArea','floor','buildingFloors']:['minPrice','maxPrice','minArea','maxArea','minRooms','maxRooms'];
   for (const field of numbers) {const number=finite(kind==='search'&&field==='maxPrice'?(source.publicMaxPrice==null||source.publicMaxPrice===''?source.maxPrice:source.publicMaxPrice):source[field]);data[field]=number!=null && pricesInHuf && ['price','minPrice','maxPrice'].includes(field)?number/1000000:number;}
+  if (kind==='search') for (const field of ['minRooms','maxRooms']) data[field]=normalizeSearchRoomBound(data[field]);
   if (kind==='property') for (const [field,options,normalize] of [['condition',CONDITION_OPTIONS,normalizeCondition],['building',BUILDING_OPTIONS,normalizeBuilding],['constructionAge',CONSTRUCTION_AGE_OPTIONS],['view',VIEW_OPTIONS],['heatingType',HEATING_OPTIONS,normalizeHeating]]) data[field]=knownChoice(source[field],options,normalize);
   else {
     for (const [field,options,normalize] of [['conditions',CONDITION_OPTIONS,normalizeCondition],['buildings',BUILDING_OPTIONS,normalizeBuilding],['constructionAges',CONSTRUCTION_AGE_OPTIONS],['views',VIEW_OPTIONS],['heatingTypes',HEATING_OPTIONS,normalizeHeating]]) data[field]=[...new Set((Array.isArray(source[field])?source[field]:[]).slice(0,50).map(value=>knownChoice(value,options,normalize)).filter(Boolean))];
@@ -291,7 +296,9 @@ export function prefillFromTeaser(targetKind,teaser,{locations}={}) {
     // Multiply by integer ratios before rounding: 50 * 1.1 is not exactly 55 in JS.
     const maxPrice=price!=null && price>0?Math.ceil(price*11/50)*5:null;
     const minArea=area!=null && area>0?Math.floor(area*9/50)*5:null;
-    Object.assign(data,{minPrice:null,maxPrice,publicMaxPrice:null,hideMaxPrice:false,minArea:minArea>0?minArea:null,maxArea:null,minRooms:rooms,maxRooms:null});
+    // A new minimum must still admit the source property's half-room total.
+    const minRooms=rooms!=null?Math.floor(rooms):null;
+    Object.assign(data,{minPrice:null,maxPrice,publicMaxPrice:null,hideMaxPrice:false,minArea:minArea>0?minArea:null,maxArea:null,minRooms:minRooms>=1?minRooms:null,maxRooms:null});
     for (const [field,plural,options,normalize] of [['condition','conditions',CONDITION_OPTIONS,normalizeCondition],['building','buildings',BUILDING_OPTIONS,normalizeBuilding],['constructionAge','constructionAges',CONSTRUCTION_AGE_OPTIONS],['view','views',VIEW_OPTIONS],['heatingType','heatingTypes',HEATING_OPTIONS,normalizeHeating]]) {
       const choice=knownChoice(source[field],options,normalize);data[plural]=choice?[choice]:[];
     }

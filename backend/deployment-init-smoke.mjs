@@ -23,10 +23,11 @@ const derivedNeighborhoodVersion='20261130-derived-neighborhood-names';
 const messageReadVersion='20261212-conversation-message-read-state';
 const profileActivityVersion='20261212-profile-activity-and-match-views';
 const activityStatisticsVersion='20261213-profile-activity-statistics';
+const wholeSearchRoomsVersion='20261221-whole-search-room-bounds';
 const requestedAt=new Date(Date.now()-60000),timestamp=offset=>new Date(requestedAt.getTime()+offset).toISOString();
 const readUser='otthonra_init_readonly_ci',readPassword='ci-only-deployment-read-password';
 const children=new Set(),pause=milliseconds=>new Promise(done=>setTimeout(done,milliseconds));
-let readUserCreated=false,requiredPropertyWritesChecked=false;
+let readUserCreated=false,requiredPropertyWritesChecked=false,wholeSearchWritesChecked=false;
 
 function query(sql,{admin=false,captureErrors=false}={}){
  return execFileSync('docker',['exec','--env',`MYSQL_PWD=${admin?'ci-only-root-password':'ci-only-password'}`,container,
@@ -172,10 +173,30 @@ function requiredPropertyStorage(){
 }
 function derivedNeighborhoodStorage(){
  requiredPropertyStorage();
+ wholeSearchRoomStorage();
  messageReadStorage();
  assert.equal(query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND COLUMN_NAME='Neighborhood'"),'0','The completed initializer must remove duplicated neighborhood label storage.');
  assert.equal(query(`SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='${derivedNeighborhoodVersion}'`),'1','The repeatable drop must publish one schema receipt.');
  return query(`SELECT AppliedAt FROM __OtthonraSchemaVersions WHERE Version='${derivedNeighborhoodVersion}'`);
+}
+function wholeSearchRoomStorage(){
+ assert.equal(query("SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME='SearchRequests' AND CONSTRAINT_TYPE='CHECK' AND CONSTRAINT_NAME='CK_SearchRequests_WholeRoomBounds'"),'1','Fresh and upgraded SQL must require positive whole search-room bounds.');
+ assert.equal(query(`SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='${wholeSearchRoomsVersion}'`),'1','Serving requires the completed whole-room schema receipt.');
+ assert.equal(query('SELECT COUNT(*) FROM SearchRequests WHERE (MinRooms IS NOT NULL AND (MinRooms<1 OR MOD(MinRooms,1)<>0)) OR (MaxRooms IS NOT NULL AND (MaxRooms<1 OR MOD(MaxRooms,1)<>0)) OR MinRooms>MaxRooms'),'0');
+ if(wholeSearchWritesChecked)return;
+ const id=query('SELECT Id FROM SearchRequests ORDER BY Id LIMIT 1');assert.match(id,/^[a-f0-9-]{36}$/i);
+ const snapshot=()=>query(`SELECT COALESCE(MinRooms,'NULL'),COALESCE(MaxRooms,'NULL'),COALESCE(CreationRequestId,'NULL'),COALESCE(CreationRequestHash,'NULL') FROM SearchRequests WHERE Id='${id}'`);
+ const before=snapshot();
+ for(const changes of ['MinRooms=0,MaxRooms=NULL','MinRooms=2.5,MaxRooms=NULL','MinRooms=NULL,MaxRooms=2.5','MinRooms=4,MaxRooms=3']){
+  let failure;try{query(`START TRANSACTION; UPDATE SearchRequests SET ${changes} WHERE Id='${id}'; ROLLBACK;`,{captureErrors:true});}catch(error){failure=error;}
+  assert.ok(failure,'MySQL itself must reject invalid room bounds.');
+  assert.match(String(failure.stderr??''),/ERROR 3819.*CK_SearchRequests_WholeRoomBounds/s);
+  assert.equal(snapshot(),before,'A rejected write must preserve the criterion and original creation receipt.');
+ }
+ for(const changes of ['MinRooms=NULL,MaxRooms=NULL','MinRooms=2,MaxRooms=3']){
+  query(`START TRANSACTION; UPDATE SearchRequests SET ${changes} WHERE Id='${id}'; ROLLBACK;`);assert.equal(snapshot(),before);
+ }
+ wholeSearchWritesChecked=true;
 }
 function messageReadStorage({receipt=true}={}){
  assert.equal(query("SELECT CONCAT(IS_NULLABLE,':',COLUMN_TYPE) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Messages' AND COLUMN_NAME='ReadAt'"),'YES:datetime(6)','Message read receipts must be nullable and durable at microsecond precision.');
@@ -330,11 +351,13 @@ try{
  const receiptInput={condition:'Jó',floor:1,buildingFloors:3,hideStreet:true,hideHouseNumber:true,title:'Városrész séma teszt · kitalált cím',city:'Debrecen',district:'',locationId:'city:Debrecen',
   type:'Lakás',price:50000000,area:65,rooms:3,...testStreetAddress({city:'Debrecen'}),
   balcony:false,elevator:false,images:[],creationRequestId:randomUUID()};
- let receiptProperty,receiptToken;
+ const searchReceiptInput={title:'Egész szobás keresés eredeti létrehozási nyugtával',city:'Debrecen',locationIds:['city:Debrecen'],type:'Lakás',minRooms:2,maxRooms:5,creationRequestId:randomUUID()};
+ let receiptProperty,receiptSearch,receiptToken;
  await serve(c,async({origin})=>{
   const login=await api(origin,'/api/auth/login',{method:'POST',body:{email:'anna@otthonra.local',password:catalog.password}});
   receiptToken=login.accessToken;
   receiptProperty=await api(origin,'/api/properties',{token:receiptToken,method:'POST',body:receiptInput,status:201});
+  receiptSearch=await api(origin,'/api/searches',{token:receiptToken,method:'POST',body:searchReceiptInput,status:201});
   canonicalNeighborhoods(receiptProperty);assert.ok(receiptProperty.neighborhoodIds.length>0);
   assert.equal(query(`SELECT CreationRequestHashVersion FROM Properties WHERE Id='${receiptProperty.id}'`),'2');
   assert.match(query(`SELECT CreationRequestHash FROM Properties WHERE Id='${receiptProperty.id}'`),/^[A-F0-9]{64}$/);
@@ -534,6 +557,11 @@ DELIMITER ;
  assert.match(quarter,/^neighborhood:[a-f0-9]{24}$/);
  const boundarySignature=()=>query(`SELECT SHA2(CONCAT_WS('|',HEX(ST_AsWKB(Boundary)),West,South,East,North),256) FROM MatchingLocationAreas WHERE Id='${quarter}'`);
  const originalBoundary=boundarySignature();assert.match(originalBoundary,/^[a-f0-9]{64}$/);
+ const originalSearchReceipt=query(`SELECT CreationRequestId,CreationRequestHash FROM SearchRequests WHERE Id='${receiptSearch.id}'`);
+ assert.match(originalSearchReceipt,/^[a-f0-9-]{36}\t[A-F0-9]{64}$/i);
+ query(`ALTER TABLE SearchRequests DROP CHECK CK_SearchRequests_WholeRoomBounds;
+  UPDATE SearchRequests SET MinRooms=2.5 WHERE Id='${receiptSearch.id}';
+  DELETE FROM __OtthonraSchemaVersions WHERE Version='${wholeSearchRoomsVersion}'`);
  query(`START TRANSACTION;
   UPDATE MatchingLocationAreas SET Boundary=ST_GeomFromText('POLYGON((19 47,19.01 47,19.01 47.01,19 47.01,19 47))',4326,'axis-order=long-lat'),
     West=19,South=47,East=19.01,North=47.01 WHERE Id='${quarter}';
@@ -541,7 +569,12 @@ DELIMITER ;
   COMMIT`);
  assert.notEqual(boundarySignature(),originalBoundary,'The partial-migration fixture must actually alter a boundary.');
  assert.equal(query("SELECT COUNT(*) FROM MatchingLocationAreas WHERE Kind='neighborhood'"),'4308');
- await serve(local,async()=>{
+ await serve(local,async({origin})=>{
+  wholeSearchRoomStorage();
+  assert.equal(Number(query(`SELECT MinRooms FROM SearchRequests WHERE Id='${receiptSearch.id}'`)),3,'Explicit TEST initialization must ceil the legacy bound once.');
+  assert.equal(query(`SELECT CreationRequestId,CreationRequestHash FROM SearchRequests WHERE Id='${receiptSearch.id}'`),originalSearchReceipt,'A numeric schema upgrade must retain the original creation fingerprint.');
+  const replay=await api(origin,'/api/searches',{token:receiptToken,method:'POST',body:searchReceiptInput});
+  assert.equal(replay.id,receiptSearch.id);assert.equal(replay.minRooms,3,'A receipt-first replay returns the upgraded row without resetting its bound.');
   assert.equal(boundarySignature(),originalBoundary,'An absent unified-storage receipt must reimport canonical geometry even when the count and source version match.');
   assert.equal(query("SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='20261129-unified-neighborhood-geometries'"),'1');
   assert.equal(sentinel(),'ci recovered deployment sentinel\t775','Repairing geometry must not reset an already seeded revision.');

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {editorField,editorStep,editorSave,choosePropertyType,setAttributeChoice,assertEditorNavigation,assertKeyboardNavigation,assertRoomSteppers,installEditorViewportMock,settleEditorLayout,fillRoomBound,assertMoveInChoices,assertDescriptionPrivacy,setHeatingRequirement} from './editor-browser-helpers.mjs';
+import {editorField,editorStep,editorSave,choosePropertyType,setAttributeChoice,assertEditorNavigation,assertKeyboardNavigation,assertRoomSteppers,installEditorViewportMock,settleEditorLayout,fillRoomBound,assertMoveInChoices,assertDescriptionPrivacy,setHeatingRequirement,assertRequiredFeedback} from './editor-browser-helpers.mjs';
 
 const modulePath=process.env.PLAYWRIGHT_MODULE;
 const playwrightUrl=modulePath?(modulePath.startsWith('file:')?modulePath:pathToFileURL(resolve(modulePath)).href):new URL('../.local/browser-tests/node_modules/playwright/index.mjs',import.meta.url).href;
@@ -51,6 +51,7 @@ async function verifyTypeSelection(page,interact,kind,viewport){
  assert.equal(await cards.locator('.property-type-illustration svg').count(),4,'Each property type has an actual illustration');
  assert.deepEqual(await cards.evaluateAll(elements=>elements.map(element=>element.dataset.propertyType)),types);
  assert.equal(await page.locator('#property-type-options [aria-pressed="true"]').count(),0,'A new form must wait for an explicit type choice');
+ await interact(page.locator('#editor-next-top'));await verifyProgress(page,kind,1);await assertRequiredFeedback(page,'property-type-error',{group:'property-type-options'});
  const geometry=await page.locator('#property-type-options').evaluate(element=>({width:element.clientWidth,scroll:element.scrollWidth}));assert.ok(geometry.scroll<=geometry.width+1,'The illustrated choices must fit the viewport');
  if(kind==='property'){await mkdir(screenshots,{recursive:true});await page.locator('#onboarding-page').evaluate(()=>document.scrollingElement.scrollTo({top:0,behavior:'instant'}));await page.screenshot({path:resolve(screenshots,`form-refinements-${viewport.name}.png`)});}
  for(const type of types){
@@ -87,11 +88,14 @@ async function createWizard(page,interact,kind,viewport){
  const before=await state(page),title=`Lépésenként ${kind} ${viewport.name}`;
  await interact(page.locator(`.page-heading [data-action="new"][data-kind="${kind}"]`));
  await page.locator('#onboarding-page #entity-form').waitFor();assert.equal(new URL(page.url()).hash,'#onboarding');assert.equal(await page.locator('.modal,#sidebar').count(),0);await verifyProgress(page,kind,0);
+ assert.equal(await page.locator('#onboarding-page').getByRole('link',{name:'Források',exact:true}).count(),0,'Every topic shares a form without the redundant sources footer');assert.doesNotMatch(await page.locator('#onboarding-page').innerText(),/A piszkozatodat automatikusan mentjük/);
+ const backPlacement=await page.locator('.onboarding-topline').evaluate(element=>{const box=element.getBoundingClientRect(),back=element.querySelector('[data-action="editor-cancel"]')?.getBoundingClientRect();return {left:box.left,backLeft:back?.left};});assert.ok(Math.abs(backPlacement.backLeft-backPlacement.left)<=1,'The form Back action starts at the left edge');
  await mkdir(screenshots,{recursive:true});await page.locator('#editor-header').screenshot({path:resolve(screenshots,`form-header-${kind}-${viewport.name}.png`)});
  if(kind==='search')assert.equal(await page.locator('.modal-description').innerText(),'Először a feltételeidnek mindenben megfelelő ingatlanokat mutatjuk. Ha ezek elfogynak, az igényeidhez legközelebb állókat nézheted meg.');
  assert.equal(await page.locator('#location-input').getAttribute('type'),'search');assert.equal(await page.locator('#location-input').getAttribute('role'),'combobox');assert.equal(await page.locator('#location-input').getAttribute('autocomplete'),'off');assert.deepEqual(await page.locator('.entity-wizard input[type="search"]').evaluateAll(inputs=>inputs.map(input=>input.id)),kind==='property'?['location-input','f-street']:['location-input'],'Only location and seller street queries use search semantics');
  assert.equal(await page.locator('#editor-save').isVisible(),false,'Saving is offered only after all topic screens');
  await interact(page.locator('#editor-next-top'));await verifyProgress(page,kind,0);
+ await assertRequiredFeedback(page,'location-error',{focus:'location-input'});
  assert.equal((await state(page))[kind==='property'?'properties':'searches'].length,before[kind==='property'?'properties':'searches'].length,'An invalid next action must not create an entity');
  assert.equal(await page.locator('#f-title').isVisible(),false);assert.equal(await page.locator('#f-type').inputValue(),'');assert.equal(await page.locator('#f-type').getAttribute('type'),'hidden');assert.equal(await page.locator('select#f-type').count(),0);
  await page.locator('#location-input').fill('Debrecen');await interact(page.locator('[data-location-id="city:Debrecen"]'));
@@ -108,11 +112,12 @@ async function createWizard(page,interact,kind,viewport){
   await page.locator('#f-price').fill('95.5');await page.locator('#f-area').fill('86.5');await page.locator('#f-wholeRooms').fill('3');await page.locator('#f-halfRooms').fill('1');
   await interact(page.locator('#editor-next'));await verifyProgress(page,kind,2);
   assert.equal(await page.locator('#f-lotArea').evaluate(element=>element.validity.valueMissing),true,'House plot is required on the size screen');
+  await assertRequiredFeedback(page,'f-lotArea-validation-error',{focus:'f-lotArea'});
   await page.locator('#f-lotArea').fill('520.5');
  }else{
-  await page.locator('#f-minPrice').fill('');await page.locator('#f-maxPrice').fill('105.5');await page.locator('#f-minArea').fill('65');await page.locator('#f-maxArea').fill('');await fillRoomBound(page,'minRooms','2.5',interact);await fillRoomBound(page,'maxRooms','',interact);
+  await page.locator('#f-minPrice').fill('');await page.locator('#f-maxPrice').fill('105.5');await page.locator('#f-minArea').fill('65');await page.locator('#f-maxArea').fill('');await fillRoomBound(page,'minRooms','3',interact);await fillRoomBound(page,'maxRooms','',interact);
  }
- if(kind==='search')await assertRoomSteppers(page,interact);
+ if(kind==='search'){await assertRoomSteppers(page,interact);await fillRoomBound(page,'maxRooms','2',interact);await interact(page.locator('#editor-next'));await assertRequiredFeedback(page,'room-bounds-error');assert.equal(await page.locator('#entity-form').getAttribute('data-editor-current-step'),'2','Inverted hidden room bounds block the same navigation as native invalid fields');await fillRoomBound(page,'maxRooms','',interact);assert.equal(await page.locator('#room-bounds-error').isVisible(),false);}
  if(viewport.name==='mobile'&&kind==='property')await assertKeyboardNavigation(page);
  await interact(page.locator('#editor-next'));await verifyProgress(page,kind,3);
  if(kind==='property'){
@@ -162,7 +167,7 @@ async function createWizard(page,interact,kind,viewport){
  const after=await state(page),saved=after[kind==='property'?'properties':'searches'].find(item=>item.title===title+' módosítva');assert.ok(saved);assert.equal(after[kind==='property'?'properties':'searches'].length,before[kind==='property'?'properties':'searches'].length+1,'Only the final save creates one entity');assert.deepEqual(after.active,before.active);
  assert.equal(saved.description,description);
  if(kind==='property'){assert.equal(saved.area,87.5);assert.equal(saved.lotArea,520.5);assert.equal(saved.rooms,3.5);assert.equal(saved.insulated,false);assert.equal(saved.airConditioning,true);assert.equal(saved.heatingType,'Hőszivattyú');assert.deepEqual(saved.parkingTypes,['Udvari beálló','Garázs']);}
- else{assert.equal(saved.minArea,87.5);assert.equal(saved.maxPrice,105.5);for(const field of ['minPrice','maxArea','maxRooms'])assert.equal(saved[field],null);assert.deepEqual(saved.locationIds,['city:Debrecen','city:Hajdúszoboszló']);assert.equal(saved.moveIn,'3 hónapon belül');}
+ else{assert.equal(saved.minArea,87.5);assert.equal(saved.maxPrice,105.5);assert.equal(saved.minRooms,3);for(const field of ['minPrice','maxArea','maxRooms'])assert.equal(saved[field],null);assert.deepEqual(saved.locationIds,['city:Debrecen','city:Hajdúszoboszló']);assert.equal(saved.moveIn,'3 hónapon belül');}
  await interact(page.locator(`[data-action="edit"][data-kind="${kind}"][data-id="${saved.id}"]`));await page.locator('#entity-form').waitFor();await verifyProgress(page,kind,0);
  assert.equal(new URL(page.url()).hash,`#editor/${kind}/${saved.id}`);assert.equal(await page.locator('.modal,#sidebar').count(),0);assert.equal(await page.locator('#entity-form').getAttribute('data-editing'),'true');assert.equal(await page.locator('#f-title').inputValue(),saved.title);
  for(let step=0;step<6;step++){
@@ -176,6 +181,7 @@ async function createWizard(page,interact,kind,viewport){
  const priceField=kind==='property'?'#f-price':'#f-maxPrice';await editorStep(page,2,interact);const originalPrice=await page.locator(priceField).inputValue();await page.locator(priceField).fill('');
  await editorStep(page,0,interact);await interact(page.locator('#editor-save-top'));await verifyProgress(page,kind,2);
  assert.equal(await page.locator(priceField).evaluate(element=>element.validity.valueMissing),true);assert.deepEqual(coreState(await state(page)),coreState(after),'Top Save must not write while a required field in another topic is invalid');
+ await assertRequiredFeedback(page,priceField.slice(1)+'-validation-error',{focus:priceField.slice(1)});
  await page.locator(priceField).fill(originalPrice);await editorStep(page,5,interact);await page.locator('#f-description').fill(description+' szerkesztve');
  await editorStep(page,2,interact);await page.locator(kind==='property'?'#f-area':'#f-minArea').fill('88.5');await editorStep(page,3,interact);await interact(page.locator('#editor-save-top'));await page.locator('#entity-form').waitFor({state:'detached'});
  const edited=await state(page),editedItem=edited[kind==='property'?'properties':'searches'].find(item=>item.id===saved.id);assert.equal(edited[kind==='property'?'properties':'searches'].length,after[kind==='property'?'properties':'searches'].length);assert.equal(editedItem.description,description+' szerkesztve');assert.equal(editedItem[kind==='property'?'area':'minArea'],88.5);
@@ -232,7 +238,7 @@ async function verifyCriteriaSummary(page,interact,kind,viewport){
   });
   else Object.assign(raw.searches.find(item=>item.id==='own-s1'),{
    type:'Lakás',title:'Összesített tesztkeresés',locationIds:['city:Debrecen','city:Hajdúszoboszló','district:Budapest:5'],city:'Debrecen',districts:['V.'],
-   minPrice:0,maxPrice:120.5,minArea:0,maxArea:95.5,minRooms:0,maxRooms:4.5,conditions:['Átlagos','Jó','Új/felújított'],buildings:['Tégla','Panel'],constructionAges:['10 évnél fiatalabb','10–30 év közötti'],views:['Kertre néző','Panorámás'],heatingTypes:['Nincs fűtés','Hőszivattyú'],ceilingHeight:'3 m alatti',floors:[-1,0,11],balcony:true,elevator:false,moveIn:'3 hónapon belül',financing:'Teszt saját forrás és hitel',description:'Keresői összesítő <b>szöveg</b>'
+   minPrice:0,maxPrice:120.5,minArea:0,maxArea:95.5,minRooms:1,maxRooms:5,conditions:['Átlagos','Jó','Új/felújított'],buildings:['Tégla','Panel'],constructionAges:['10 évnél fiatalabb','10–30 év közötti'],views:['Kertre néző','Panorámás'],heatingTypes:['Nincs fűtés','Hőszivattyú'],ceilingHeight:'3 m alatti',floors:[-1,0,11],balcony:true,elevator:false,moveIn:'3 hónapon belül',financing:'Teszt saját forrás és hitel',description:'Keresői összesítő <b>szöveg</b>'
   });
   localStorage.setItem(STORAGE_KEY,JSON.stringify(raw));
  },kind);
@@ -246,7 +252,7 @@ async function verifyCriteriaSummary(page,interact,kind,viewport){
   assert.equal(await page.locator('[data-summary-field=secondaryHeatingType]').count(),0,'Retired supplementary heating is not displayed as an active criterion');await summaryIncludes(page,'parkingTypes','Udvari beálló','Garázs');assert.equal(await page.locator('.criteria-summary-row[data-summary-field="images"] a').count(),2);
  }else{
   await summaryIncludes(page,'locationIds','Debrecen','Hajdúszoboszló','Budapest','V.');
-  for(const [key,value,unit]of [['minPrice',/^0\s*M Ft$/,'M Ft'],['maxPrice',/120[,.]5/,'M Ft'],['minArea',/^0\s*m²$/,'m²'],['maxArea',/95[,.]5/,'m²'],['minRooms',/^0\s*szoba$/,'szoba'],['maxRooms',/4[,.]5/,'szoba']])await summaryIncludes(page,key,value,unit);
+  for(const [key,value,unit]of [['minPrice',/^0\s*M Ft$/,'M Ft'],['maxPrice',/120[,.]5/,'M Ft'],['minArea',/^0\s*m²$/,'m²'],['maxArea',/95[,.]5/,'m²'],['minRooms',/^1\s*szoba$/,'szoba'],['maxRooms',/^5\s*szoba$/,'szoba']])await summaryIncludes(page,key,value,unit);
   await summaryIncludes(page,'conditions','Átlagos','Jó','Új/felújított');await summaryIncludes(page,'buildings','Tégla','Panel');await summaryIncludes(page,'constructionAges','10 évnél fiatalabb','10–30 év közötti');await summaryIncludes(page,'views','Kertre néző','Panorámás');await summaryIncludes(page,'heatingTypes','Nincs fűtés','Hőszivattyú');await summaryIncludes(page,'ceilingHeight','3 m alatti');await summaryIncludes(page,'floors','Szuterén','Földszint','8 vagy afölötti');await summaryIncludes(page,'balcony','Szükséges');await summaryIncludes(page,'elevator','Nem feltétel');await summaryIncludes(page,'moveIn','3 hónapon belül');await summaryIncludes(page,'financing','Teszt saját forrás és hitel');
  }
  await summaryIncludes(page,'description',`${kind==='property'?'Eladói':'Keresői'} összesítő <b>szöveg</b>`);assert.equal(await page.locator('.criteria-summary b,.criteria-summary script').count(),0,'Summary values must be escaped as text');

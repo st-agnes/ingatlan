@@ -63,7 +63,7 @@ export async function checkPublicListingRefinements(call,baseProperty){
  assert.ok(property.neighborhoodIds.length?property.neighborhoodIds.includes(map.locationIds[0]):map.locationIds[0]==='city:'+base.city,'A hidden map outline must actually contain the saved property point');
  for(const path of ['/public/listings/property/'+property.id,'/public/listings/search/'+propertyKey,'/public/listings/property/property-'+'0'.repeat(64)])await call(path,{status:404});
  const criteria={title:'Pontos tetőtér- és energiaigény',city:baseProperty.city,locationIds:[baseProperty.locationId],type:'Lakás',
-  minPrice:base.price,maxPrice:base.price,minArea:base.area,maxArea:base.area,minRooms:base.rooms,maxRooms:base.rooms,
+  minPrice:base.price,maxPrice:base.price,minArea:base.area,maxArea:base.area,minRooms:Math.floor(base.rooms),maxRooms:Math.ceil(base.rooms),
   balcony:false,elevator:false,atticPreference:'only',minEnergyRating:'B',description:'Tágas, világos otthont keresek.'};
  let search=await call('/searches',{token:buyer,method:'POST',body:criteria,status:201});
  assert.equal(search.publicListingKey,source('search',search.id));
@@ -118,7 +118,7 @@ export async function checkPublicListingRefinements(call,baseProperty){
  await call('/searches',{token:buyer,method:'POST',body:{...criteria,minEnergyRating:'AA'},status:400});
  await call('/searches',{token:buyer,method:'POST',body:{...criteria,atticPreference:'unknown'},status:400});
  // A full public search can be copied without inventing any bound or losing an optional criterion.
- const cloneBody={...criteria,title:'Másolható részletes keresés',minPrice:null,maxPrice:75000000,minArea:70,maxArea:null,minRooms:2.5,maxRooms:null,
+ const cloneBody={...criteria,title:'Másolható részletes keresés',minPrice:null,maxPrice:75000000,minArea:70,maxArea:null,minRooms:3,maxRooms:null,
   conditions:['Jó','Új/felújított'],buildings:['Tégla'],constructionAges:['10 évnél fiatalabb'],views:['Kertre néző'],ceilingHeight:'3 m feletti',
   floors:[0.5,8],heatingTypes:['Gázkazán','Hőszivattyú'],balcony:true,elevator:true,excludeTopFloor:true,airConditioning:true,privateGarden:true,
   atticPreference:'exclude',minEnergyRating:'C',moveIn:'3 hónapon belül',financing:'Saját megtakarítás'};
