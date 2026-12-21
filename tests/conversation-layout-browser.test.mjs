@@ -26,7 +26,7 @@ async function finishProfileSwitch(page){
  }
 }
 async function verifySquareProfileCards(cards,viewport){
- const expectedSize=viewport.width<=720?104:112;
+ const expectedSize=viewport.width<=720?96:100;
  const actual=await cards.evaluateAll(elements=>elements.filter(element=>!element.hidden).map(element=>{
   const box=element.getBoundingClientRect(),title=element.querySelector('.message-profile-title'),icon=element.querySelector('.message-profile-icon'),state=element.querySelector('.message-profile-state'),style=getComputedStyle(element),titleStyle=getComputedStyle(title),titleBox=title.getBoundingClientRect(),iconBox=icon.getBoundingClientRect();
   return{id:element.dataset.id,kind:element.dataset.kind,active:element.getAttribute('aria-pressed')==='true',width:box.width,height:box.height,background:style.backgroundColor,border:style.borderTopColor,titleClamp:titleStyle.webkitLineClamp,titleWhiteSpace:titleStyle.whiteSpace,titleHeight:titleBox.height,lineHeight:parseFloat(titleStyle.lineHeight),titleSize:parseFloat(titleStyle.fontSize),titleInside:titleBox.left>=box.left&&titleBox.right<=box.right&&titleBox.top>=box.top&&titleBox.bottom<=box.bottom,iconLabel:icon.getAttribute('aria-label'),iconRole:icon.getAttribute('role'),iconPaths:[...icon.querySelectorAll('svg path')].map(path=>path.getAttribute('d')).join(' '),iconVisible:iconBox.width>0&&iconBox.height>0,activeLabel:state?.textContent.trim()||'',hasState:!!state};
@@ -34,7 +34,7 @@ async function verifySquareProfileCards(cards,viewport){
  assert.ok(actual.length>0,'There is at least one visible owned profile card');
  for(const card of actual){
   assert.ok(Math.abs(card.width-card.height)<1,`Profile ${card.id} has an actual square border box`);assert.ok(Math.abs(card.width-expectedSize)<1,`Profile ${card.id} uses the compact ${expectedSize}px square`);
-  assert.equal(card.titleClamp,card.active?'2':'3');assert.notEqual(card.titleWhiteSpace,'nowrap');assert.ok(card.titleSize>=11&&card.titleSize<=13,'Compact titles remain readable');assert.ok(card.titleHeight<=card.lineHeight*(card.active?2:3)+1&&card.titleInside,'Inactive titles use a third line without escaping their square');
+  assert.equal(card.titleClamp,'3');assert.notEqual(card.titleWhiteSpace,'nowrap');assert.ok(card.titleSize>=10&&card.titleSize<=11,'Compact titles remain readable');assert.ok(card.titleHeight<=card.lineHeight*3+1&&card.titleInside,'All titles retain three lines inside the smaller square');
   assert.equal(card.iconRole,'img');assert.equal(card.iconLabel,card.kind==='property'?'Ingatlan':'Keresés');assert.ok(card.iconVisible,'Every profile has a visible semantic kind icon');assert.match(card.iconPaths,card.kind==='property'?/^M3 10 12 3l9 7/:/^M21 21l-4\.4-4\.4/,'The icon drawing matches the profile kind');
   assert.equal(card.activeLabel,card.active?'Aktív profil':'','The active profile is explicitly identified');assert.equal(card.hasState,card.active,'Only the active card reserves footer space');
   if(card.active){assert.ok(['rgb(255, 244, 223)','rgb(255, 237, 200)'].includes(card.background),'Active and hovered active cards use an amber background');assert.ok(['rgb(200, 135, 50)','rgb(174, 107, 33)'].includes(card.border),'Active cards use an amber frame');}

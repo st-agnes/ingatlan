@@ -275,7 +275,10 @@ async function checkListingBudgetContexts(call,budget){
  }
  const matched=(await call('/matches',{token:seller})).find(row=>row.id===matchId);assert.ok(matched);
  await call('/me/active',{token:seller,method:'PUT',body:{kind:'property',id:matched.property.id}});
- const prior=await call('/listings/search/'+source('search',matched.searchRequest.id)+'/context',{token:seller});assert.equal(prior.myDecision,'liked');assert.equal(prior.matchId,matchId);assert.equal(prior.canDecide,false);assert.equal(prior.item.likedYou,true);
+ const prior=await call('/listings/search/'+source('search',matched.searchRequest.id)+'/context',{token:seller});assert.equal(prior.myDecision,'liked');assert.equal(prior.matchId,matchId);assert.equal(prior.canDecide,false);
+ // A mutual connection retains its decision/contact state, but no longer
+ // advertises an unanswered incoming request or its response deadline.
+ assert.equal(prior.item.likedYou,false);for(const field of ['incomingDecisionId','likedAt','expiresAt'])assert.equal(prior.item[field],null);
  await call('/me/active',{token:seller,method:'PUT',body:{kind:'property',id:propertyId}});
  const ownSearch=(await call('/me/entities',{token:buyer})).searchRequests.find(row=>row.id===searchId);assert.ok(ownSearch);
  const exact=await call('/searches',{token:buyer,method:'POST',body:{title:'Felfedezésben előbb teljes egyezés',city:ownSearch.city,locationIds:ownSearch.locationIds,type:ownSearch.type,maxPrice:100_000_000,publicMaxPrice:85_000_000,balcony:false,elevator:false},status:201});

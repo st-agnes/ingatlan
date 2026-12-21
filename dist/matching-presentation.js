@@ -10,6 +10,13 @@ export function matchScoreClass(value){
  return 'match-score match-score-'+(score===100?'green':score>=90?'blue':score>=80?'purple':score>=70?'yellow':score>=50?'orange':'red');
 }
 
+/** Shared badge content: the percentage and its caption always occupy separate lines. */
+export function matchScoreMarkup(value){
+ if(value===null||value===undefined||value===''||!Number.isFinite(Number(value)))return '';
+ const score=Math.max(0,Math.min(100,Math.round(Number(value))));
+ return `<span class="match-score-value">${score}%</span><small class="match-score-label">egyezés</small>`;
+}
+
 export function matchScoreTitle(value,ownKind='search'){
  const score=value!==null&&value!==undefined&&value!==''&&Number.isFinite(Number(value))?Math.max(0,Math.min(100,Math.round(Number(value)))):null;
  if(ownKind==='property')return score===null?'Az ingatlanod egyezése ezzel a kereséssel':`Az ingatlanod ${score}%-ban felel meg ennek a keresésnek`;

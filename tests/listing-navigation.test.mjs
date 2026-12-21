@@ -3,14 +3,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import fs from 'node:fs/promises';
-import {listingHref,parsePublicListingRoute,createListingNavigationState,listingNavigationReturn,createPublicRouteLocation,publicListingMarkup,listingDecisionMarkup,publicListingLoading,publicListingError,listingProfileOptionsMarkup,publicAuthorMarkup,listingScopedConnection,listingOtherConnectionMarkup} from '../dist/public-listings.js';
+import {listingHref,parsePublicListingRoute,createListingNavigationState,listingNavigationReturn,createPublicRouteLocation,publicListingMarkup,listingDecisionMarkup,publicListingLoading,publicListingError,listingProfileOptionsMarkup,publicAuthorMarkup,accountTypeIconMarkup,listingScopedConnection,listingOtherConnectionMarkup} from '../dist/public-listings.js';
+import {normalizeAccountType} from '../dist/accounts.js';
 import * as interestHelpers from '../dist/interest.js';
 import * as listingEntryHelpers from '../dist/listing-entry.js';
-import {matchScoreClass} from '../dist/matching-presentation.js';
+import {matchScoreClass,matchScoreMarkup} from '../dist/matching-presentation.js';
 import {originFromListing} from '../dist/onboarding.js';
 
 const source=await fs.readFile(new URL('../dist/app.js',import.meta.url),'utf8');
 const interestSource=source.slice(source.indexOf('async function submitInterestDecision('),source.indexOf('let toastTimer,'));
+const incomingBadgeSource=source.slice(source.indexOf('function incomingInterestAvailable('),source.indexOf('let incomingRequestPopup='));
 const progressSource=source.slice(source.indexOf('let activeProfileProgress='),source.indexOf('function cancelWorkspaceRead('));
 const listingSource=source.slice(source.indexOf('let currentPublicListing='),source.indexOf('function toggleAccountTypeHelp('));
 const messagesRouteSource=source.slice(source.indexOf('function parseMessagesRoute('),source.indexOf('let chatComposerContext='));
@@ -18,6 +20,7 @@ const decisionScopeSource=source.slice(source.indexOf('function currentDecisionS
 const entrySource=source.slice(source.indexOf('let listingEntryGate='),source.indexOf('function startSearchCopy('));
 const activeAdoptionSource=source.slice(source.indexOf('function adoptAcknowledgedActiveProfile('),source.indexOf('function hasWorkingWorkspaceForm('));
 const conversationRetirementSource=source.slice(source.indexOf('function retireActiveConversations('),source.indexOf('function mergeProfileActivityRead('));
+const personPopupSource=source.slice(source.indexOf('function matchContactMethodsMarkup('),source.indexOf('function celebrate('));
 const key='property-'+'a'.repeat(64),route='#listing/property/'+key;
 const detail={kind:'property',key,sourceKey:key,title:'A kiválasztott ingatlan',listing:{type:'Lakás',location:'Debrecen',price:70,area:60,rooms:2,images:[]}};
 const pair={kind:'property',id:'target-property',pair:{propertyId:'target-property',searchId:'active-search'},isExact:true};
@@ -28,12 +31,12 @@ function harness(overrides={}){
  const entryValues=new Map(),entryStorage={getItem:key=>entryValues.get(key)??null,setItem:(key,value)=>entryValues.set(key,value),removeItem:key=>entryValues.delete(key)};
  const assignHistoryUrl=url=>{const target=new URL(url,'https://listing.test'+ctx.location.pathname+ctx.location.search+ctx.location.hash);Object.assign(ctx.location,{pathname:target.pathname,search:target.search,hash:target.hash});};
  const ctx=vm.createContext({console,Promise,AbortController,Date,setTimeout:()=>0,clearTimeout:()=>{},location:{pathname:'/',search:'',hash:route},titles:Object.fromEntries(['discover','incoming','matches','messages','notifications','properties','searches','insights','credits','settings'].map(name=>[name,name])),isPublicLanding:()=>false,session:'session-a',busy:false,renderVersion:0,state:{user:{id:'viewer'},active:{kind:'search',id:'active-search'},credits:10},modalCleanup:null,incoming:[],incomingPage:null,workspaceCacheModel:null,workspaceCacheSession:null,imageIndex:0,page:'discover',tab:'recommended',feedbackPrompt:null,deferredFeedbackPrompt:null,matches:[],recommendationGeneration:0,profileCounterVersions:new Map(),notificationReadVersion:0,notificationViewVersion:0,recommendationScopeFor:()=>'',
-  listingHref,parsePublicListingRoute,createListingNavigationState,listingNavigationReturn,publicListingMarkup,listingDecisionMarkup,publicListingLoading,publicListingError,listingProfileOptionsMarkup,publicAuthorMarkup,listingScopedConnection,listingOtherConnectionMarkup,publicPageMetadata:metadata=>{ctx.document.title=metadata.title;},...interestHelpers,...listingEntryHelpers,matchScoreClass,originFromListing,
+  listingHref,parsePublicListingRoute,createListingNavigationState,listingNavigationReturn,publicListingMarkup,listingDecisionMarkup,publicListingLoading,publicListingError,listingProfileOptionsMarkup,publicAuthorMarkup,accountTypeIconMarkup,normalizeAccountType,listingScopedConnection,listingOtherConnectionMarkup,publicPageMetadata:metadata=>{ctx.document.title=metadata.title;},...interestHelpers,...listingEntryHelpers,matchScoreClass,matchScoreMarkup,originFromListing,
   sessionStorage:entryStorage,loadListingEntryIntent:()=>listingEntryHelpers.loadListingEntryIntent(entryStorage),saveListingEntryIntent:intent=>listingEntryHelpers.saveListingEntryIntent(intent,entryStorage),clearListingEntryIntent:id=>listingEntryHelpers.clearListingEntryIntent(id,entryStorage),pauseEntryDraftAuth:value=>listingEntryHelpers.pauseEntryDraftAuth(value,entryStorage),entryDraftAuthPaused:()=>listingEntryHelpers.entryDraftAuthPaused(entryStorage),getModel:()=>ctx.model,hosted:true,authMessage:'',initError:null,authMode:'login',authPage:()=>{calls.authPages=(calls.authPages||0)+1;},cleanupPublicEditor:()=>{},startOnboarding:(...args)=>{calls.onboarding??=[];calls.onboarding.push(args);},getListingEntry:async()=>({kind:'search',active:{profile:context.active,score:100,isExact:true,compatible:true,isActive:true,matchDetails:[]},alternatives:[],total:1,connection:null,unavailableReason:null}),
-  document:{title:'',activeElement:{},contains:()=>false,addEventListener(){},createElement(){const node={hidden:true,innerHTML:'',className:'',attributes:{},setAttribute(name,value){this.attributes[name]=String(value);},getAttribute(name){return this.attributes[name]??null;},contains(target){return target===this;},focus(){ctx.document.activeElement=this;}};node.classList={add:name=>{node.className=[...new Set([...node.className.split(' ').filter(Boolean),name])].join(' ');},remove:name=>{node.className=node.className.split(' ').filter(value=>value!==name).join(' ');}};return node;},body:{style:{overflow:''},appendChild:element=>elements.set(element.id,element)},getElementById(id){if(elements.has(id))return elements.get(id);if(id==='active-profile-progress-status'&&elements.get('active-profile-progress')?.innerHTML.includes(id)){const status={textContent:''};elements.set(id,status);return status;}if(id==='app')return app;if(id==='public-listing'&&app.innerHTML.includes('id="public-listing"'))return {insertAdjacentHTML:(_position,value)=>inserted.push(value)};return null;},querySelector:selector=>selector==='.modal'?modal:null,querySelectorAll:()=>buttons},
+  document:{title:'',activeElement:{},contains:()=>false,addEventListener(){},createElement(){const node={hidden:true,innerHTML:'',className:'',attributes:{},setAttribute(name,value){this.attributes[name]=String(value);},getAttribute(name){return this.attributes[name]??null;},contains(target){return target===this;},focus(){ctx.document.activeElement=this;}};node.classList={add:name=>{node.className=[...new Set([...node.className.split(' ').filter(Boolean),name])].join(' ');},remove:name=>{node.className=node.className.split(' ').filter(value=>value!==name).join(' ');}};return node;},body:{style:{overflow:''},appendChild:element=>elements.set(element.id,element)},getElementById(id){if(elements.has(id))return elements.get(id);if(id==='active-profile-progress-status'&&elements.get('active-profile-progress')?.innerHTML.includes(id)){const status={textContent:''};elements.set(id,status);return status;}if(id==='person-info-content'&&modal?.innerHTML.includes('id="person-info-content"'))return {get innerHTML(){return modal.innerHTML;},set innerHTML(value){modal.innerHTML='<div id="person-info-content">'+value+'</div>';}};if(id==='app')return app;if(id==='public-listing'&&app.innerHTML.includes('id="public-listing"'))return {insertAdjacentHTML:(_position,value)=>inserted.push(value)};return null;},querySelector:selector=>selector==='.modal'?modal:null,querySelectorAll:()=>buttons},
   workspaceCacheCurrent:()=>true,model:{getState:async()=>({active:{kind:'search',id:'active-search'}}),decide:async(item,liked,options)=>{calls.decisions.push({item,liked,options});return {}; }},
   onboardingSessionKey:()=>ctx.session,sameActive:(a,b)=>a?.id===b?.id&&a?.kind===b?.kind,fetchPublicListing:async()=>detail,getListingContext:async()=>context,getListingProfiles:async(...args)=>{calls.profiles.push(args);return {kind:'search',items:[{profile:context.active,score:100,isExact:true,compatible:true,isActive:true},{profile:{...context.active,id:'second-search',title:'Másik keresésem'},score:73,isExact:false,compatible:true,isActive:false}],total:2,offset:0,limit:50,hasMore:false};},getListingMap:async()=>({kind:'property',available:true,locationIds:['city:Debrecen'],externalUrl:null}),
-  toast:(...args)=>calls.toasts.push(args),expireSession:async message=>{calls.expired.push(message);ctx.model=null;},openModal:html=>{ctx.notificationViewVersion++;const classes=new Set();modal={innerHTML:html,querySelector:()=>null,querySelectorAll:()=>[],setAttribute(name,value){this[name]=value;},classList:{add:name=>classes.add(name),toggle:(name,on)=>on?classes.add(name):classes.delete(name),contains:name=>classes.has(name)}};calls.modals.push(modal);},closeModal:()=>{if(modal)ctx.notificationViewVersion++;ctx.modalCleanup?.();ctx.modalCleanup=null;modal=null;},openEditor:(...args)=>calls.editors.push(args),openMessagesList:async()=>{ctx.page='messages';ctx.location.hash='#messages';},openConversation:async id=>{ctx.chatId=id;ctx.page='messages';ctx.location.hash='#messages/chat/'+encodeURIComponent(id);await ctx.render({reuse:true,preserve:true,resolveMatchId:id});},ensureWorkspaceSession:()=>true,adoptAcknowledgedActiveProfile:(kind,id)=>{ctx.state={...ctx.state,active:{kind,id}};},resetRecommendations:()=>{},retireActiveConversations:()=>{calls.retiredConversations++;},decoratePublicMatchSeen:()=>{},matchSeenAttributes:()=>'',markRenderedMatchesSeen:()=>{},markDiscoveryStale:()=>{},normalizeFeedbackPrompt:()=>null,openFeedbackPrompt:()=>{},openCreditsNeeded:()=>{calls.credits++;},celebrate:()=>{},scrollToNextRecommendation:()=>{calls.scroll++;},render:async options=>{calls.render.push(options);},changePage:async page=>{ctx.page=page;},getLocation:()=>null,entityLocations:item=>(item?.locationIds||item?.locations||[]).map(id=>({id,kind:String(id).startsWith('street:')?'street':'city'})),icon:()=>'',esc:value=>String(value),num:value=>String(value??0),rangeLabel:(min,max,unit)=>[min,max].filter(value=>value!==null&&value!==undefined).join('–')+' '+unit,roomLabel:item=>String(item.rooms??item.wholeRooms??0)+' szoba',locationLabel:item=>item.city||item.location||item.locations?.join(', ')||'',photo:item=>item.images?.[0]||'/assets/living.jpg',
+  toast:(...args)=>calls.toasts.push(args),expireSession:async message=>{calls.expired.push(message);ctx.model=null;},openModal:html=>{ctx.modalCleanup?.();ctx.modalCleanup=null;ctx.notificationViewVersion++;const classes=new Set();modal={innerHTML:html,querySelector:()=>null,querySelectorAll:()=>[],setAttribute(name,value){this[name]=value;},classList:{add:name=>classes.add(name),toggle:(name,on)=>on?classes.add(name):classes.delete(name),contains:name=>classes.has(name)}};calls.modals.push(modal);},closeModal:()=>{if(modal)ctx.notificationViewVersion++;ctx.modalCleanup?.();ctx.modalCleanup=null;modal=null;},openEditor:(...args)=>calls.editors.push(args),openMessagesList:async()=>{ctx.page='messages';ctx.location.hash='#messages';},openConversation:async id=>{ctx.chatId=id;ctx.page='messages';ctx.location.hash='#messages/chat/'+encodeURIComponent(id);await ctx.render({reuse:true,preserve:true,resolveMatchId:id});},ensureWorkspaceSession:()=>true,adoptAcknowledgedActiveProfile:(kind,id)=>{ctx.state={...ctx.state,active:{kind,id}};},resetRecommendations:()=>{},retireActiveConversations:()=>{calls.retiredConversations++;},decoratePublicMatchSeen:()=>{},matchSeenAttributes:()=>'',markRenderedMatchesSeen:()=>{},markDiscoveryStale:()=>{},normalizeFeedbackPrompt:()=>null,openFeedbackPrompt:()=>{},openCreditsNeeded:()=>{calls.credits++;},celebrate:()=>{},scrollToNextRecommendation:()=>{calls.scroll++;},render:async options=>{calls.render.push(options);},changePage:async page=>{ctx.page=page;},getLocation:()=>null,entityLocations:item=>(item?.locationIds||item?.locations||[]).map(id=>({id,kind:String(id).startsWith('street:')?'street':'city'})),icon:()=>'',esc:value=>String(value),num:value=>String(value??0),rangeLabel:(min,max,unit)=>[min,max].filter(value=>value!==null&&value!==undefined).join('–')+' '+unit,roomLabel:item=>String(item.rooms??item.wholeRooms??0)+' szoba',locationLabel:item=>item.city||item.location||item.locations?.join(', ')||'',photo:item=>item.images?.[0]||'/assets/living.jpg',
   run:async fn=>{const owner=ctx.model,session=ctx.session,origin=ctx.location.hash,release=()=>ctx.model===owner&&ctx.session===session;release.sameView=()=>release()&&ctx.location.hash===origin;release.closeModal=()=>{if(release())ctx.closeModal();};return fn(release);},
   // Scope guards are real product helpers. Queue and counter patching are
   // collaborators here; full frontend tests exercise their actual behavior.
@@ -42,7 +45,7 @@ function harness(overrides={}){
   history:{state:createListingNavigationState('/#discover','property',key,{page:'discover'}),pushState(state,_title,url){this.state=state;calls.push.push({state,url});assignHistoryUrl(url);},replaceState(state,_title,url){this.state=state;calls.replace.push({state,url});assignHistoryUrl(url);},back(){calls.back++;}},window:{scrollTo:()=>{},location:{assign:url=>{calls.assigned=url;}}},...overrides});
  if(ctx.model)ctx.model.activate=async(kind,id)=>{calls.activations.push({kind,id});};
  ctx.routeLocation=createPublicRouteLocation(ctx.location,ctx.history);
- vm.runInContext(interestSource+progressSource+listingSource+messagesRouteSource+decisionScopeSource+entrySource+`;globalThis.listingTest={publicListingPage,openListingDetails,pushListingNavigation,listingReturnNavigation,listingReturnPage,backFromListing,openListingMap,listingMapPage,decidePublicListing,confirmPublicDecisionProfile,get decisionChoice(){return publicDecisionChoice;},cancelPublicListingRequest,drawPublicListing,openListingProfiles,loadListingProfiles,selectListingProfile,openListingNewProfile,openListingEntry,loadListingEntry,selectEntryProfile,startListingEntryLogin,resumeListingEntryAfterAuth,entryNewProfile,entryScore,get entry(){return listingEntryGate;},get picker(){return listingProfilePicker;},loadPublicListingConnection,openPublicListingContact,openPublicListingChat,get view(){return publicListingView;},set view(value){publicListingView=value;}};`,ctx);
+ vm.runInContext(interestSource+progressSource+listingSource+incomingBadgeSource+messagesRouteSource+decisionScopeSource+entrySource+personPopupSource+`;globalThis.listingTest={publicListingPage,openListingDetails,pushListingNavigation,listingReturnNavigation,listingReturnPage,backFromListing,openListingMap,listingMapPage,decidePublicListing,confirmPublicDecisionProfile,get decisionChoice(){return publicDecisionChoice;},cancelPublicListingRequest,drawPublicListing,openListingProfiles,loadListingProfiles,selectListingProfile,openListingNewProfile,openListingEntry,loadListingEntry,selectEntryProfile,startListingEntryLogin,resumeListingEntryAfterAuth,entryNewProfile,entryScore,get entry(){return listingEntryGate;},get picker(){return listingProfilePicker;},loadPublicListingConnection,openPublicListingContact,openPublicListingChat,openOwnerInfo,loadOwnerPopup,openOwnerPopupChat,get ownerPopup(){return ownerPopupContext;},get view(){return publicListingView;},set view(value){publicListingView=value;}};`,ctx);
  return {ctx,api:ctx.listingTest,calls,app,buttons,inserted,setView(value={}){ctx.listingTest.view={route,detail,context,model:ctx.model,session:ctx.session,includeApproximate:false,...value};}};
 }
 
@@ -133,7 +136,7 @@ test('detail interest offers only the current and strongest better profile and r
  for(const activeKind of ['search','property']){
   const h=preflightHarness(activeKind);await h.api.decidePublicListing(true);
   assert.equal(h.calls.decisions.length,0);assert.equal(h.calls.activations.length,0);assert.equal(h.calls.entryReads.length,1);assert.equal(h.calls.entryReads[0].options.forDecision,true);
-  const modal=h.calls.modals.at(-1);assert.match(modal.innerHTML,/public-listing-better-profile-title/);assert.match(modal.innerHTML,/A jelenlegi/);assert.match(modal.innerHTML,/66% egyezés/);assert.match(modal.innerHTML,/94% egyezés/);assert.doesNotMatch(modal.innerHTML,/77% egyezés/);
+  const modal=h.calls.modals.at(-1);assert.match(modal.innerHTML,/public-listing-better-profile-title/);assert.match(modal.innerHTML,/A jelenlegi/);assert.match(modal.innerHTML,/class="match-score-value">66%<\/span><small class="match-score-label">egyezés/);assert.match(modal.innerHTML,/class="match-score-value">94%<\/span><small class="match-score-label">egyezés/);assert.doesNotMatch(modal.innerHTML,/class="match-score-value">77%<\/span><small class="match-score-label">egyezés/);
   assert.match(modal.innerHTML,activeKind==='search'?/Melyik keresésedről/:/Melyik ingatlanodról/);
   await h.api.confirmPublicDecisionProfile(activeKind,'unoffered-profile');assert.equal(h.calls.decisions.length,0);
   await h.api.confirmPublicDecisionProfile(activeKind,h.active.id);assert.equal(h.calls.decisions.length,1);assert.equal(h.calls.entryReads.length,1);assert.equal(h.calls.activations.length,0);assert.equal(h.calls.decisions[0].options.listingKey,h.sourceKey);
@@ -391,13 +394,15 @@ test('a late authorized connection keeps a cross-profile exclusion blocked witho
  assert.equal(h.api.view.connection.matchId,'existing-match');assert.equal(h.api.view.context.matchId,undefined);assert.equal(h.api.view.context.active.id,'active-search');assert.equal(h.api.view.context.canDecide,false);assert.equal(h.calls.activations.length,0);assert.equal(h.calls.decisions.length,0);
  await h.api.decidePublicListing(true);assert.equal(h.calls.decisions.length,0,'A forged stale decision control cannot resubmit a blocked relationship');
 });
-test('contact action reuses an in-flight authorized lookup and fences navigation before opening',async()=>{
+test('contact action reuses an in-flight authorized lookup and fences navigation before revealing contacts',async()=>{
  for(const navigate of ['none','route','modal']){
-  const h=harness(),pending=deferred(),contacts=[];let reads=0;
-  h.ctx.model.getListingConnection=async()=>{reads++;return pending.promise;};h.ctx.openContact=(...args)=>contacts.push(args);h.setView({context:{...context,matchId:'existing-match'}});
-  const first=h.api.loadPublicListingConnection(h.api.view),opening=h.api.openPublicListingContact();assert.equal(reads,1);
+  const h=harness(),pending=deferred();let reads=0;
+  h.ctx.model.getListingConnection=async()=>{reads++;return pending.promise;};h.setView({context:{...context,matchId:'existing-match'}});
+  const first=h.api.loadPublicListingConnection(h.api.view),opening=h.api.openPublicListingContact();assert.equal(reads,1,'The person popup shares the exact listing connection lookup already in flight');
+  assert.match(h.calls.modals.at(-1).innerHTML,/A felhasználó adatainak betöltése/);
   if(navigate==='route')h.ctx.location.hash='#landing';if(navigate==='modal')h.ctx.openModal('A newly opened dialog');pending.resolve(connectedReceipt());await Promise.all([first,opening]);
-  assert.equal(contacts.length,navigate==='none'?1:0);assert.equal(h.calls.activations.length,0);assert.equal(h.calls.decisions.length,0);
+  const popup=h.calls.modals.at(-1).innerHTML;if(navigate==='none'){assert.match(popup,/anna@example.test/);assert.match(popup,/owner-popup-open-chat/);}else assert.doesNotMatch(popup,/anna@example.test|tel:|mailto:/);
+  if(navigate==='modal')assert.equal(popup,'A newly opened dialog');assert.equal(h.calls.activations.length,0);assert.equal(h.calls.decisions.length,0);
  }
 });
 test('a disconnected optional lookup leaves existing decision controls untouched',async()=>{
@@ -421,22 +426,77 @@ test('anonymous advertiser dialogs use only sanitized public identity and never 
  await h.api.publicListingPage();await h.api.openPublicListingContact();const modal=h.calls.modals.at(-1);
  assert.ok(modal);assert.match(modal.innerHTML,/Anna/);assert.match(modal.innerHTML,/Magánszemély/);assert.match(modal.innerHTML,/A felhasználó adatai rejtve vannak/);assert.doesNotMatch(modal.innerHTML,/PRIVATE-|mailto:|tel:|public-listing-open-chat/);assert.equal(h.calls.expired.length,0);assert.equal(h.calls.render.length,0);
 });
-test('a current unauthorized optional connection expires the session without opening a privacy or contact popup',async()=>{
+test('a current unauthorized person lookup expires the session without revealing contact data',async()=>{
  const h=harness();h.setView();h.ctx.model.getListingConnection=async()=>{throw Object.assign(new Error('Current session expired'),{status:401});};
- await h.api.openPublicListingContact();assert.deepEqual(h.calls.expired,['Current session expired']);assert.equal(h.ctx.model,null);assert.equal(h.calls.modals.length,0);assert.equal(h.calls.toasts.length,0);
+ await h.api.openPublicListingContact();assert.deepEqual(h.calls.expired,['Current session expired']);assert.equal(h.ctx.model,null);assert.doesNotMatch(h.calls.modals.at(-1).innerHTML,/anna@example.test|tel:|mailto:/);assert.equal(h.calls.toasts.length,0);
 });
 
-test('a failed optional contact lookup remains retryable without exposing stale contact data',async()=>{
- const h=harness(),contacts=[];h.setView({context:{...context,matchId:'existing-match'}});h.ctx.openContact=(...args)=>contacts.push(args);
- h.ctx.model.getListingConnection=async()=>{throw new Error('Temporary outage');};await h.api.openPublicListingContact();assert.equal(contacts.length,0);assert.equal(h.calls.toasts.length,1);
- h.ctx.model.getListingConnection=async()=>connectedReceipt();await h.api.openPublicListingContact();assert.equal(contacts.length,1);assert.equal(contacts[0][0],'existing-match');
+test('a failed person lookup remains retryable in the same popup without exposing stale contact data',async()=>{
+ const h=harness();h.setView({context:{...context,matchId:'existing-match'}});
+ h.ctx.model.getListingConnection=async()=>{throw new Error('Temporary outage');};await h.api.openPublicListingContact();const modal=h.calls.modals.at(-1);assert.match(modal.innerHTML,/owner-popup-retry/);assert.doesNotMatch(modal.innerHTML,/anna@example.test|tel:|mailto:/);assert.equal(h.calls.toasts.length,0);
+ h.ctx.model.getListingConnection=async()=>connectedReceipt();await h.api.loadOwnerPopup(h.api.ownerPopup);assert.equal(h.calls.modals.at(-1),modal);assert.match(modal.innerHTML,/anna@example.test/);assert.match(modal.innerHTML,/data-action="owner-popup-open-chat" data-id="existing-match"/);assert.doesNotMatch(modal.innerHTML,/A kapcsolódó keresésem|Kapcsolódó keresés/);
+});
+
+test('public card person actions use only exact authorized listing lookups and never match by a shared name',async()=>{
+ const h=harness(),lookups=[];
+ h.ctx.matches=[{id:'unrelated-match',partner:{name:'Anna',email:'OTHER-PERSON-PRIVATE'},property:{publicListingKey:'property-'+'f'.repeat(64)}}];
+ h.ctx.model.getState=async()=>{throw new Error('Opening a person must not load account data');};
+ h.ctx.model.getListingConnection=async(kind,listingKey,options)=>{lookups.push({kind,key:listingKey,signal:options.signal});return {connected:false,contact:{email:'UNAUTHORIZED-PRIVATE'}};};
+ await h.api.openOwnerInfo({dataset:{ownerKind:'property',ownerKey:key,ownerName:'Anna',ownerAccountType:'agent'}});
+ assert.equal(lookups.length,1);assert.equal(lookups[0].kind,'property');assert.equal(lookups[0].key,key);assert.ok(lookups[0].signal instanceof AbortSignal);
+ const popup=h.calls.modals.at(-1).innerHTML;assert.match(popup,/Anna/);assert.match(popup,/Ingatlanközvetítő/);assert.match(popup,/A felhasználó adatai rejtve vannak/);assert.doesNotMatch(popup,/PRIVATE|mailto:|tel:/);assert.equal(h.calls.activations.length,0);assert.equal(h.calls.decisions.length,0);
+});
+
+test('cached matched names reuse their exact authorized match without a request or profile activation',async()=>{
+ const h=harness(),receipt=connectedReceipt();h.ctx.matches=[{id:receipt.matchId,partner:receipt.contact,property:receipt.property,search:receipt.searchRequest}];
+ h.ctx.model.getListingConnection=async()=>{throw new Error('A cached exact match needs no connection lookup');};
+ await h.api.openOwnerInfo({dataset:{ownerMatchId:receipt.matchId,ownerName:'Anna',ownerAccountType:'private'}});
+ const popup=h.calls.modals.at(-1).innerHTML;assert.match(popup,/Kapcsolat Anna/);assert.match(popup,/anna@example.test/);assert.match(popup,/Magánszemély/);assert.match(popup,/owner-popup-open-chat/);assert.doesNotMatch(popup,/A kapcsolódó keresésem|Kapcsolódó keresés/);assert.equal(h.calls.activations.length,0);assert.equal(h.calls.decisions.length,0);
+});
+
+test('a loaded detail person popup keeps its authoritative connection instead of an older cached same-listing match',async()=>{
+ const h=harness(),receipt=connectedReceipt();
+ h.ctx.matches=[{id:'older-cached-match',partner:{...receipt.contact,email:'OLDER-PRIVATE-CONTACT'},property:receipt.property,search:{...receipt.searchRequest,id:'older-own-search'}}];
+ h.setView({connection:receipt,connectionChecked:true});h.ctx.model.getListingConnection=async()=>{throw new Error('The detail already supplies its authoritative connection');};
+ await h.api.openOwnerInfo({dataset:{ownerKind:'property',ownerKey:key,ownerName:'Anna',ownerAccountType:'private'}});
+ const popup=h.calls.modals.at(-1).innerHTML;assert.equal(h.api.ownerPopup.match.id,receipt.matchId);assert.match(popup,/anna@example.test/);assert.match(popup,/data-action="owner-popup-open-chat" data-id="existing-match"/);assert.doesNotMatch(popup,/older-cached-match|OLDER-PRIVATE-CONTACT/);assert.equal(h.calls.activations.length,0);assert.equal(h.calls.decisions.length,0);
+});
+
+test('a completed disconnected detail never borrows contacts from an older same-listing cache',async()=>{
+ const h=harness(),receipt=connectedReceipt();h.ctx.matches=[{id:receipt.matchId,partner:receipt.contact,property:receipt.property,search:receipt.searchRequest}];
+ h.setView({connection:null,connectionChecked:true});h.ctx.model.getListingConnection=async()=>{throw new Error('An authoritative disconnected result needs no repeated lookup');};
+ await h.api.openOwnerInfo({dataset:{ownerKind:'property',ownerKey:key,ownerName:'Anna',ownerAccountType:'private'}});
+ const popup=h.calls.modals.at(-1).innerHTML;assert.equal(h.api.ownerPopup.match,null);assert.match(popup,/A felhasználó adatai rejtve vannak/);assert.doesNotMatch(popup,/anna@example.test|tel:|mailto:|owner-popup-open-chat/);assert.equal(h.calls.activations.length,0);
+});
+
+test('an in-flight detail lookup settles before an older same-listing cache can reveal person contacts',async()=>{
+ for(const connected of [false,true]){
+  const h=harness(),pending=deferred(),receipt=connectedReceipt();let reads=0;
+  h.ctx.matches=[{id:'older-cached-match',partner:{...receipt.contact,email:'OLDER-PRIVATE-CONTACT'},property:receipt.property,search:receipt.searchRequest}];h.setView();
+  h.ctx.model.getListingConnection=async()=>{reads++;return pending.promise;};const lookup=h.api.loadPublicListingConnection(h.api.view),opening=h.api.openOwnerInfo({dataset:{ownerKind:'property',ownerKey:key,ownerName:'Anna',ownerAccountType:'private'}});
+  assert.equal(reads,1);const modal=h.calls.modals.at(-1);assert.match(modal.innerHTML,/A felhasználó adatainak betöltése/);assert.doesNotMatch(modal.innerHTML,/OLDER-PRIVATE-CONTACT|anna@example.test|owner-popup-open-chat/);
+  pending.resolve(connected?receipt:{connected:false});await Promise.all([lookup,opening]);assert.equal(reads,1);assert.doesNotMatch(modal.innerHTML,/OLDER-PRIVATE-CONTACT/);
+  if(connected){assert.equal(h.api.ownerPopup.match.id,receipt.matchId);assert.match(modal.innerHTML,/anna@example.test/);}else{assert.equal(h.api.ownerPopup.match,null);assert.match(modal.innerHTML,/A felhasználó adatai rejtve vannak/);assert.doesNotMatch(modal.innerHTML,/tel:|mailto:|owner-popup-open-chat/);}assert.equal(h.calls.activations.length,0);assert.equal(h.calls.decisions.length,0);
+ }
+});
+
+test('late card person lookups cannot reveal contacts or expire a changed route, session, profile or dialog',async()=>{
+ for(const change of ['route','session','profile','modal','close'])for(const rejected of [false,true]){
+  const pending=deferred(),h=harness();let signal;
+  h.ctx.model.getListingConnection=async(_kind,_key,options)=>{signal=options.signal;return pending.promise;};
+  const opening=h.api.openOwnerInfo({dataset:{ownerKind:'property',ownerKey:key,ownerName:'Anna',ownerAccountType:'private'}}),initial=h.calls.modals.at(-1);
+  if(change==='route')h.ctx.location.hash='#landing';else if(change==='session')h.ctx.session='new-session';else if(change==='profile')h.ctx.state.active={kind:'search',id:'other-search'};else if(change==='modal')h.ctx.openModal('A newer dialog');else h.ctx.closeModal();
+  if(rejected)pending.reject(Object.assign(new Error('Old authorization failure'),{status:401}));else pending.resolve(connectedReceipt());await opening;
+  assert.doesNotMatch(initial.innerHTML,/anna@example.test|tel:|mailto:/);assert.equal(h.calls.expired.length,0);assert.equal(h.calls.activations.length,0);assert.equal(h.calls.decisions.length,0);assert.equal(h.calls.toasts.length,0);
+  if(change==='modal'){assert.equal(h.calls.modals.at(-1).innerHTML,'A newer dialog');assert.equal(signal.aborted,true);}if(change==='close')assert.equal(signal.aborted,true);
+ }
 });
 
 test('existing connection contacts work independently of active kind but never for a signed-out viewer',async()=>{
- const h=harness({getListingContext:async()=>({available:false,active:{kind:'property',id:'own-property'},unavailableReason:'opposite_profile_required'})}),contacts=[];
- h.ctx.model.getState=async()=>({user:{id:'viewer'},active:{kind:'property',id:'own-property'}});h.ctx.model.getListingConnection=async()=>connectedReceipt();h.ctx.openContact=(...args)=>contacts.push(args);
- await h.api.publicListingPage();await settleConnection();h.api.openPublicListingContact();
- assert.equal(contacts.length,1);assert.equal(contacts[0][0],'existing-match');assert.equal(contacts[0][1].counterpartKind,'property');assert.equal(contacts[0][1].partner.email,'anna@example.test');assert.equal(h.calls.activations.length,0);
+ const h=harness({getListingContext:async()=>({available:false,active:{kind:'property',id:'own-property'},unavailableReason:'opposite_profile_required'})});
+ h.ctx.model.getState=async()=>({user:{id:'viewer'},active:{kind:'property',id:'own-property'}});h.ctx.model.getListingConnection=async()=>connectedReceipt();
+ await h.api.publicListingPage();await settleConnection();await h.api.openPublicListingContact();
+ assert.match(h.calls.modals.at(-1).innerHTML,/anna@example.test/);assert.match(h.calls.modals.at(-1).innerHTML,/owner-popup-open-chat/);assert.doesNotMatch(h.calls.modals.at(-1).innerHTML,/A kapcsolódó keresésem|Kapcsolódó keresés/);assert.equal(h.api.ownerPopup.match.id,'existing-match');assert.equal(h.api.ownerPopup.kind,'property');assert.equal(h.calls.activations.length,0);
  const guest=harness({model:null});await guest.api.publicListingPage();assert.equal(guest.api.view.connection,null);assert.match(guest.app.innerHTML,/public-listing-contact-info/);await guest.api.openPublicListingContact();assert.match(guest.calls.modals.at(-1).innerHTML,/A felhasználó adatai rejtve vannak/);
 });
 

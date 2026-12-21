@@ -57,9 +57,9 @@ test('street and house visibility are independent with street as the enclosing p
 });
 test('author identity is an icon with an accessible explanation, never an inline account badge caption',()=>{
  const agent=publicAuthorMarkup({ownerFirstName:'Kata',ownerAccountType:'agent'}),privateOwner=publicAuthorMarkup({ownerFirstName:'Péter',ownerAccountType:'private'});
- assert.match(agent,/class="owner-first-name">Kata/);assert.match(agent,/aria-label="Ingatlanközvetítő"/);assert.match(agent,/data-account-help-panel role="tooltip">Ingatlanközvetítő/);
+ assert.match(agent,/class="owner-first-name(?: [^"]*)?"[^>]*>Kata/);assert.match(agent,/aria-label="Ingatlanközvetítő"/);assert.match(agent,/data-account-help-panel role="tooltip">Ingatlanközvetítő/);
  assert.match(privateOwner,/aria-label="Magánszemély"/);assert.doesNotMatch(agent,/<button[^>]*>Ingatlanközvetítő/);
- assert.ok(agent.indexOf('data-account-help')<agent.indexOf('class="owner-first-name"'),'The advertiser icon precedes the name');
+ assert.ok(agent.indexOf('data-account-help')<agent.indexOf('class="owner-first-name'),'The advertiser icon precedes the name');
  assert.match(agent,/popover="manual" hidden data-account-help-panel/,'An explicitly opened top-layer explanation can escape card clipping');
  assert.doesNotMatch(agent,/\btitle=/,'Account type text has no native hover tooltip');
 });
@@ -131,7 +131,7 @@ test('demo detail pages retain every real local asset photo and the computed nei
 const activeContext={active:{kind:'search',id:'my-search',title:'Kertre néző lakás <jó>',locations:['Debrecen'],maxPrice:90,minArea:50,minRooms:2,phone:'secret-contact'},item:{pair:{propertyId:'property-id',searchId:'search-id'}},available:true,compatible:true,isExact:true,compatibilityScore:100,myDecision:null,matchId:null,likeCost:2,credits:10,canDecide:true,hasUnseenExact:false,requiresApproximateConsent:false};
 test('signed-in detail pages show the authoritative active-profile score and available decision actions',()=>{
  const markup=publicListingMarkup(property,{signedIn:true,context:activeContext,returnPage:'discover'});
- assert.match(markup,/Aktív keresésed/);assert.match(markup,/Kertre néző lakás &lt;jó&gt;/);assert.match(markup,/100% <span>egyezés/);
+ assert.match(markup,/Aktív keresésed/);assert.match(markup,/Kertre néző lakás &lt;jó&gt;/);assert.match(markup,/class="match-score-value">100%<\/span><small class="match-score-label">egyezés/);
  assert.match(markup,/data-action="public-listing-back"/);assert.doesNotMatch(markup,/href="#discover"/);assert.match(markup,/data-action="public-listing-decision" data-liked="false"/);assert.match(markup,/data-liked="true"/);assert.match(markup,/Vegyük fel a kapcsolatot!<\/span><small>2 kredit/);
  assert.doesNotMatch(markup,/secret-contact|data-action="auth-mode"/);
  assert.equal((markup.match(/id="public-listing-profile"/g)||[]).length,1,'The active profile is mounted once');
@@ -147,7 +147,7 @@ test('signed-in detail pages show the authoritative active-profile score and ava
  assert.match(ownProfile,/Kertre néző lakás &lt;jó&gt;/);assert.doesNotMatch(ownProfile,/data-action="public-listing-decision"/,'The active profile only owns its management controls');
  assert.match(dock,/public-listing-decision-dock public-listing-decisions/);assert.equal((dock.match(/data-action="public-listing-decision"/g)||[]).length,2);
  assert.doesNotMatch(markup,/Erről az ingatlanról döntesz|public-listing-target-response/);assert.match(markup,/<h1>Világos otthon<\/h1>/);assert.doesNotMatch(dock,/Világos otthon/,'The viewed listing title is not repeated above the dock');
- assert.match(publicListingMarkup(property,{signedIn:true,context:{...activeContext,compatibilityScore:0}}),/0% <span>egyezés/);
+ assert.match(publicListingMarkup(property,{signedIn:true,context:{...activeContext,compatibilityScore:0}}),/class="match-score-value">0%<\/span><small class="match-score-label">egyezés/);
  assert.doesNotMatch(publicListingMarkup(property,{context:activeContext}),/public-listing-context|public-listing-decision/);
  assert.equal(listingContextMarkup({...activeContext,active:{...activeContext.active,kind:'property'}},{kind:'property'}),'');
 });
@@ -343,7 +343,7 @@ test('zero-percent detail and comparison surfaces keep concrete failed criteria 
  assert.equal(evaluation.score,0);assert.equal(evaluation.eligible,true);
  const context={...activeContext,compatibilityScore:0,isExact:false,item:{...evaluation,kind:'property'}};
  const buyer=listingContextMarkup(context,{kind:'property'});
- assert.match(buyer,/0% <span>egyezés/);assert.match(buyer,/Az elképzeléseidtől eltérő paraméterek/);
+ assert.match(buyer,/class="match-score-value">0%<\/span><small class="match-score-label">egyezés/);assert.match(buyer,/Az elképzeléseidtől eltérő paraméterek/);
  assert.match(buyer,/data-criterion="price"/);assert.match(buyer,/10000 M Ft/);assert.match(buyer,/data-criterion="rooms"/);assert.match(buyer,/Megfelelő alapterület/);
  assert.doesNotMatch(buyer,/data-criterion="(?:type|location)"|PRIVATE-STREET|PRIVATE-HOUSE/);
  const incompatible=evaluateMatch({...home,type:'Ház'},search);
@@ -362,7 +362,7 @@ test('missing zero-percent explanations use one explicit fallback instead of a b
  for(const item of [{score:0},{compatible:false},{eligible:false,matchDetails:[]},{score:0,matchDetails:[{key:'type',label:'Ingatlantípus',expected:'Lakás',actual:'Lakás',matches:true}]}])assert.match(matchComparisonMarkup(item),fallback);
  assert.match(listingContextMarkup({...activeContext,compatibilityScore:0,item:{kind:'property'}},{kind:'property'}),fallback);
  assert.equal(matchComparisonMarkup({score:100,matchDetails:[{key:'type',label:'Ingatlantípus',expected:'Lakás',actual:'Lakás',matches:true},{key:'location',label:'Helyszín',expected:'Debrecen',actual:'Debrecen',matches:true}]}),'','Always-fulfilled hard criteria stay omitted rather than claiming missing details');
- assert.doesNotMatch(listingContextMarkup({...activeContext,compatibilityScore:'unavailable'},{kind:'property'}),/0% <span>egyezés/,'A missing score must not become a fabricated zero');
+ assert.doesNotMatch(listingContextMarkup({...activeContext,compatibilityScore:'unavailable'},{kind:'property'}),/class="match-score-value">0%<\/span><small class="match-score-label">egyezés/,'A missing score must not become a fabricated zero');
 });
 test('profile choices show only the expected owned kind with each score, active state and pagination',()=>{
  const page={kind:'search',hasMore:true,items:[

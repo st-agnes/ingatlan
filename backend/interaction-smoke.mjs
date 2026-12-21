@@ -86,14 +86,56 @@ if(mode==='--verify'){
  for(const key of ['a1','a2']){assert.equal((await api('/me/entities',{token:tokens[key]})).decisions.length,0);assert.deepEqual(await api('/credits/ledger',{token:tokens[key]}),[]);}
  for(const key of ['a1','a2','b1'])await api('/credits/demo-topup',{token:tokens[key],method:'POST',body:{amount:20}});
  await decision(tokens.b1,entities.b1.p,entities.a1.s);await decision(tokens.b1,entities.b1.p,entities.b2.s);await decision(tokens.a2,entities.a2.p,entities.b2.s);
+ // Sent history is a bounded active-profile list, not the full workspace
+ // decision history. Opening either list cannot debit or reveal contacts.
+ const sentB1=await api('/outgoing-likes',{token:tokens.b1});
+ assert.deepEqual(sentB1.active,{kind:'property',id:entities.b1.p.id});assert.equal(sentB1.total,2);
+ for(const row of sentB1.items){
+  assert.equal(row.myDecision,'liked');assert.equal(row.replyDecision,null);assert.equal(row.matchId,null);
+  assert.equal(row.likedYou,false);assert.equal(row.sentAt,row.likedAt);assert.ok(row.outgoingDecisionId);
+  assert.equal(row.charged,2);assert.equal(row.refundedAt,null);
+  assert.equal(Date.parse(row.expiresAt)-Date.parse(row.sentAt),14*24*60*60*1000);
+  assert.equal(row.property.address,'');assert.ok(row.matchDetails.length>=5);
+  for(const entity of [row.property,row.searchRequest])for(const field of ['phone','email','contact','ownerName'])assert.equal(Object.hasOwn(entity,field),false);
+ }
+ const sentFirst=await api('/outgoing-likes?limit=1',{token:tokens.b1});assert.equal(sentFirst.hasMore,true);assert.ok(sentFirst.nextCursor);
+ const sentSecond=await api('/outgoing-likes?limit=1&cursor='+encodeURIComponent(sentFirst.nextCursor),{token:tokens.b1});
+ assert.equal(sentSecond.items.length,1);assert.equal(sentSecond.hasMore,false);assert.equal(sentSecond.snapshotAt,sentFirst.snapshotAt);
+ assert.notEqual(sentSecond.items[0].outgoingDecisionId,sentFirst.items[0].outgoingDecisionId);
+ for(const query of ['offset=-1','limit=0','limit=101','cursor=invalid'])await api('/outgoing-likes?'+query,{token:tokens.b1,status:400});
+ await active(tokens.b1,'search',entities.b1.s.id);
+ assert.equal((await api('/outgoing-likes',{token:tokens.b1})).total,0);
+ await api('/outgoing-likes?cursor='+encodeURIComponent(sentFirst.nextCursor),{token:tokens.b1,status:409});
+ await active(tokens.b1,'property',entities.b1.p.id);
  const beforeAgentView=await api('/me',{token:tokens.a1}),beforeLedger=await api('/credits/ledger',{token:tokens.a1});
  const incomingA=await api('/incoming-likes',{token:tokens.a1});privatePage(incomingA);assert.equal(incomingA.total,1);assert.equal(incomingA.items[0].propertyId,entities.b1.p.id);assert.equal(incomingA.items[0].myDecision,null);assert.equal(incomingA.items[0].compatible,true);assert.equal(incomingA.items[0].isExact,true);assert.equal(incomingA.items[0].compatibilityScore,100);assert.equal(incomingA.likeCost,1);
+ const requestedFeed=(await api('/feed',{token:tokens.a1})).items.find(row=>row.propertyId===entities.b1.p.id);
+ assert.equal(requestedFeed.likedYou,true);assert.equal(requestedFeed.incomingDecisionId,incomingA.items[0].incomingDecisionId);
+ assert.equal(requestedFeed.likedAt,incomingA.items[0].likedAt);assert.equal(requestedFeed.expiresAt,incomingA.items[0].expiresAt);
+ const requestedContext=await api('/listings/property/'+entities.b1.p.publicListingKey+'/context',{token:tokens.a1});
+ assert.equal(requestedContext.item.likedYou,true);assert.equal(requestedContext.item.likedAt,requestedFeed.likedAt);
+ assert.equal(requestedContext.item.expiresAt,requestedFeed.expiresAt);
+ await api('/searches/'+entities.a1.s.id,{token:tokens.a1,method:'PUT',body:{...search,title:entities.a1.s.title,type:'Ház'}});
+ try{
+  const incompatibleRequest=await api('/listings/property/'+entities.b1.p.publicListingKey+'/context',{token:tokens.a1});
+  assert.equal(incompatibleRequest.compatible,false);assert.equal(incompatibleRequest.canDecide,false);
+  assert.equal(incompatibleRequest.item.likedYou,true,'A changed criterion cannot hide an unanswered incoming request.');
+  assert.equal(incompatibleRequest.item.incomingDecisionId,requestedContext.item.incomingDecisionId);
+  assert.equal(incompatibleRequest.item.likedAt,requestedContext.item.likedAt);
+  assert.equal(incompatibleRequest.item.expiresAt,requestedContext.item.expiresAt);
+ }finally{await api('/searches/'+entities.a1.s.id,{token:tokens.a1,method:'PUT',body:{...search,title:entities.a1.s.title}});}
  await pendingBadge(tokens.a1,1);await pendingBadge(tokens.b2,2);
  assert.equal((await api('/me',{token:tokens.a1})).credits,beforeAgentView.credits);assert.deepEqual(await api('/credits/ledger',{token:tokens.a1}),beforeLedger,'Viewing incoming likes is free');
  const matchA=await decision(tokens.a1,entities.b1.p,entities.a1.s);assert.equal(matchA.charged,1);assert.ok(matchA.matchId);
  const matchedA=await api('/incoming-likes',{token:tokens.a1});assert.equal(matchedA.total,0);assert.deepEqual(matchedA.items,[]);assert.equal(matchedA.hasMore,false);assert.ok((await api('/matches',{token:tokens.a1})).some(row=>row.id===matchA.matchId));
+ const acceptedSent=(await api('/outgoing-likes',{token:tokens.b1})).items.find(row=>row.searchRequestId===entities.a1.s.id);
+ assert.equal(acceptedSent.replyDecision,'liked');assert.equal(acceptedSent.matchId,matchA.matchId);
+ assert.equal((await api('/listings/property/'+entities.b1.p.publicListingKey+'/context',{token:tokens.a1})).item.likedYou,false,
+  'An answered request must not keep the pending-request banner.');
  await pendingBadge(tokens.a1,0);
  await decision(tokens.b2,entities.a2.p,entities.b2.s,false);
+ const rejectedSent=(await api('/outgoing-likes',{token:tokens.a2})).items.find(row=>row.searchRequestId===entities.b2.s.id);
+ assert.equal(rejectedSent.replyDecision,'passed');assert.equal(rejectedSent.matchId,null);
  const afterPass=await api('/incoming-likes',{token:tokens.b2});assert.equal(afterPass.total,1);assert.deepEqual(afterPass.items.map(row=>row.propertyId),[entities.b1.p.id]);privatePage(afterPass);
  await pendingBadge(tokens.b2,1);
  const matchB=await decision(tokens.b2,entities.b1.p,entities.b2.s);assert.equal(matchB.charged,0);assert.ok(matchB.matchId);

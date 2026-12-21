@@ -4,6 +4,8 @@ A támogatott adatbázis minden futó környezetben **MySQL 8.4**: a Docker Comp
 
 ## Melyik változtatás mit tesztel?
 
+A kapcsolatfelvételi felület regressziói közül a `connection-requests.test.mjs` és a `match-score-badges.test.mjs` a statikus csoportban fut. A `connection-requests-browser.test.mjs` egyszer, a `workspace` böngészőcsoportban ellenőrzi a felfedezésből és adatlapról megnyitott kérelmeket, a valódi egér-/érintéses válaszadást, az időbélyegeket, a személyadatok védelmét és a Kimenő almenüt asztali, táblagépes és mobil méreten. Ezekhez nincs szükség MySQL-re; az új szerveroldali kimenőlista-szerződés valódi API-ellenőrzése a meglévő `backend/interaction-smoke.mjs` része.
+
 A **Build and integration tests** minden PR-frissítéskor és a `main` / `codex/google-cloud-test` push-eseményeinél elindul. A teljes workflow helyett a benne lévő tesztcsoportokat választjuk ki. Így a kötelező összesített ellenőrzés mindig megjelenik, a szándékosan kihagyott csoport pedig megkülönböztethető a hibás vagy megszakított teszttől.
 
 A pontos, verziókezelt függőségi szabályok a `scripts/ci/select-tests.mjs` fájlban vannak. Példák:

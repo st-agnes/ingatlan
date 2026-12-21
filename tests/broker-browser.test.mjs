@@ -57,7 +57,7 @@ async function verifyWorkspace(browser,viewport){
   await go(page,'properties');assert.equal(await page.locator('.entity-grid .account-badge').count(),0,'Own listings do not need account type badges');assert.equal(await page.locator('.entity-grid [data-action="report-account"]').count(),0,'Own listings cannot be reported');
   await go(page,'searches');assert.equal(await page.locator('.entity-grid .account-badge').count(),0,'Own searches do not need account type badges');
   await go(page,'matches');await expectBadge(page.locator('.match-card .agent-badge').first());
-  await go(page,'discover');await interact(page.locator('[data-action="tab"][data-tab="liked"]'));assert.match(await page.locator('.liked-grid .private-badge').first().getAttribute('aria-label'),/Magánszemély/);
+  await go(page,'outgoing');assert.match(await page.locator('#outgoing-grid .private-badge').first().getAttribute('aria-label'),/Magánszemély/);
   await go(page,'settings');assert.match(await page.locator('#app').innerText(),/Ingatlanközvetítő/);
   await page.evaluate(async()=>{const {model}=await import('/model.js');model.activate('property','own-p1');});await go(page);assert.match(await page.locator('.decision-like-caption').innerText(),/Vegyük fel a kapcsolatot!\s+2 kredit/);
   candidate=await first(page);assert.equal(candidate.kind,'search');assert.equal(candidate.ownerAccountType,'private');assert.match(await page.locator('#candidate .private-badge').getAttribute('aria-label'),/Magánszemély/);

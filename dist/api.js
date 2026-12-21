@@ -310,7 +310,8 @@ function candidateFromApi(item,activeKind) {
   const score=Math.round(Number(item.compatibilityScore??item.score??100));
   return {...entity,kind:property?'property':'search',score,isExact:item.isExact??score===100,searchSpecificity:Number(item.searchSpecificity??entity.searchSpecificity??0),valueForMoney:Number(item.valueForMoney??0),reasons:clone(item.reasons||[]),matchDetails:matchDetailsFromApi(item.matchDetails),pair:{propertyId,searchId},likedYou:!!(item.likedYou??item.hasLiked),
     ...(typeof item.incomingDecisionId==='string'&&item.incomingDecisionId.trim()?{incomingDecisionId:item.incomingDecisionId,...(Object.hasOwn(item,'incomingSeenAt')?{incomingSeenAt:typeof item.incomingSeenAt==='string'&&Number.isFinite(Date.parse(item.incomingSeenAt))?item.incomingSeenAt:null}:{})}:{}),
-    ...(typeof item.expiresAt==='string'&&Number.isFinite(Date.parse(item.expiresAt))?{expiresAt:item.expiresAt}:{}),...(typeof item.isExpired==='boolean'?{isExpired:item.isExpired}:{})};
+    ...(typeof item.expiresAt==='string'&&Number.isFinite(Date.parse(item.expiresAt))?{expiresAt:item.expiresAt}:{}),...(typeof item.isExpired==='boolean'?{isExpired:item.isExpired}:{}),
+    ...(typeof item.likedAt==='string'&&Number.isFinite(Date.parse(item.likedAt))?{likedAt:item.likedAt}:{})};
 }
 function requestedPageCursor(value){if(value==null)return null;if(typeof value!=='string'||!value.trim()||value.length>4096||/[\u0000-\u001f\u007f]/.test(value))throw new Error('Érvénytelen lapozási kurzor.');return value;}
 function pageSnapshotFromApi(value){return {...(Object.hasOwn(value||{},'nextCursor')?{nextCursor:typeof value.nextCursor==='string'&&value.nextCursor.trim()&&value.nextCursor.length<=4096&&!/[\u0000-\u001f\u007f]/.test(value.nextCursor)?value.nextCursor:null}:{}),...(typeof value?.snapshotAt==='string'&&Number.isFinite(Date.parse(value.snapshotAt))?{snapshotAt:value.snapshotAt}:{})};}
@@ -559,6 +560,22 @@ export class ApiModel {
       return {...candidate,likedYou:true,likedAt:item.likedAt,myDecision:['liked','passed'].includes(item.myDecision)?item.myDecision:null,matchId:item.matchId==null?null:String(item.matchId),compatible:item.compatible!==false};
     }):[];
     return {active,items,total:Number(response?.total??items.length),offset:Number(response?.offset??offset),limit:Number(response?.limit??limit),hasMore:!!response?.hasMore,likeCost:Number(response?.likeCost??0),...pageSnapshotFromApi(response)};
+  }
+  async outgoingRequests(options={}) {
+    requireCurrentRead(options.signal);
+    const {offset,limit}=normalizeIncomingPagination(options);
+    const cursor=requestedPageCursor(options.cursor),query=new URLSearchParams({offset:String(offset),limit:String(limit)});if(cursor)query.set('cursor',cursor);
+    const response=await this.call('/outgoing-likes?'+query,'GET',undefined,{signal:options.signal});
+    requireCurrentRead(options.signal);
+    const raw=response?.active,active=raw&&['property','search'].includes(raw.kind)&&raw.id!=null?{kind:raw.kind,id:String(raw.id)}:null;
+    const validDate=value=>typeof value==='string'&&Number.isFinite(Date.parse(value))?value:null;
+    const items=active?rows(response).map(item=>({...candidateFromApi(item,active.kind),likedYou:false,
+      sentAt:validDate(item.sentAt??item.likedAt),likedAt:validDate(item.sentAt??item.likedAt),
+      outgoingDecisionId:typeof item.outgoingDecisionId==='string'?item.outgoingDecisionId:null,
+      myDecision:'liked',replyDecision:['liked','passed'].includes(item.replyDecision)?item.replyDecision:null,
+      charged:Number.isSafeInteger(item.charged)&&item.charged>=0?item.charged:0,refundedAt:validDate(item.refundedAt),
+      matchId:typeof item.matchId==='string'?item.matchId:null,compatible:item.compatible!==false})):[];
+    return {active,items,total:Number(response?.total??items.length),offset:Number(response?.offset??offset),limit:Number(response?.limit??limit),hasMore:!!response?.hasMore,...pageSnapshotFromApi(response)};
   }
   async markIncomingLikesSeen(kind,id,decisionIds,{signal}={}) {
     if(!['property','search'].includes(kind)||typeof id!=='string'||!id.trim()||!Array.isArray(decisionIds)||decisionIds.length>500||decisionIds.some(value=>typeof value!=='string'||!value.trim()))throw new Error('Legfeljebb 500 megjelenített kapcsolatfelvételi kérelmet jelölhetsz megtekintettnek.');
