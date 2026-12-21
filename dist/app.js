@@ -1875,7 +1875,9 @@ async function decideIncomingRequest(liked){
  try{
   if(popup.view){
    if(!currentListingConnectionView(popup.view)||popup.view.context?.item?.id!==popup.item.id)return;
-   await decidePublicListing(liked);
+   // Accepting this request confirms its captured active profile; a better
+   // profile suggestion would answer a different pair instead of this request.
+   await decidePublicListing(liked,{confirmed:liked?{view:popup.view,active:popup.active}:null});
    if(currentIncomingRequestPopup(popup)&&popup.view.context?.myDecision)closeModal();
   }else if(page==='discover'&&feed[0]?.id===popup.item.id&&feed[0]?.kind===popup.item.kind)await decide(liked);
  }finally{if(currentIncomingRequestPopup(popup)){if(incomingRequestSourceCurrent(popup))paintIncomingRequestInfo(popup);else closeModal();}}
