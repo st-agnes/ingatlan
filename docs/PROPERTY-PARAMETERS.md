@@ -36,6 +36,8 @@ Mentéskor az üres opcionális szöveg `""`, a keresési választás `[]`, a ne
 
 Az eladói űrlap egész és fél szobákat kér: `wholeRooms` és `halfRooms` nemnegatív egész számok (egyenként legfeljebb 1000). Az összesített `rooms = wholeRooms + halfRooms / 2`, 0-nál nagyobb és legfeljebb 1000; ezt használják a keresési szobaszámhatárok. A bontást külön tároljuk: 2 egész + 3 fél szoba mentés és újraindítás után is ezt jelenti. A régi, csak `rooms` mezőt küldő kliensek használhatók; változatlan összeg mellett a mentett bontás megmarad. Ha mindkét alak szerepel, az összegnek egyeznie kell (a hiányzó vagy 0 összeg kiszámolható a megadott bontásból). A korábbi fél szobákra nem bontható értékeket a rendszer nem kerekíti át.
 
+A keresés `minRooms` és `maxRooms` értéke üres vagy pozitív egész szám. A plusz–mínusz választó egyesével lép; 1 alá lépve visszaáll a korlát nélküli állapotra. A régi, törtszámú tesztkeresési határok felfelé kerekítve kerülnek az új tesztkészletbe. Ingatlanból indított új keresés minimuma lefelé kerekített egész szobaszám (1 alatt üres), így a kiválasztott ingatlan továbbra is megfelel a belőle indított keresésnek.
+
 Ház mentésekor a `lotArea` kötelező, 0-nál nagyobb és legfeljebb 10 000 000 m²; más ingatlantípusnál `null`. Házhoz nem kérünk emeletet, erkélyt és liftet; mentéskor `floor=null`, `balcony=null`, `isAttic=null`, `elevator=false`. Házkereséskor ezek a feltételek szintén rejtettek és törlődnek (`floors=[]`). A korábbi házadatok olvasáskor megmaradnak; hiányzó telekméretet szerkesztéskor kell pótolni.
 
 A számmezők a negatív karakterek bevitelét és beillesztését is blokkolják, külön figyelmeztető szöveg nélkül. A szuterén továbbra is a választható emeletkategóriák egyike.

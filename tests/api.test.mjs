@@ -575,11 +575,23 @@ test('house API saves remove hidden controls while search heating remains an opt
  const calls=routes({'/api/properties':options=>response({id:ids.property,...JSON.parse(options.body)},201),'/api/searches':options=>response({id:ids.search,...JSON.parse(options.body)},201)});
  const house=await adapter().saveEntity('property',{...exactAddress,title:'Kertes ház',locationId:'city:Solymár',type:'Ház',price:95,area:110,wholeRooms:4,halfRooms:0,lotArea:700,floor:'invalid',balcony:true,elevator:true});
  assert.deepEqual([house.floor,house.balcony,house.elevator],[null,null,false]);
- const saved=await adapter().saveEntity('search',{title:'Házat keresünk',locationIds:['city:Solymár'],type:'Ház',floors:[3],balcony:true,elevator:true,heatingTypes:['Gázkazán','Klíma','Gázkazán'],minRooms:2.5,maxRooms:4.5});
+ const saved=await adapter().saveEntity('search',{title:'Házat keresünk',locationIds:['city:Solymár'],type:'Ház',floors:[3],balcony:true,elevator:true,heatingTypes:['Gázkazán','Klíma','Gázkazán'],minRooms:3,maxRooms:5});
  assert.deepEqual([saved.floors,saved.balcony,saved.elevator],[[],false,false]);
  assert.deepEqual(saved.heatingTypes,['Gázkazán / cirkó','Fűtő klíma']);
- assert.deepEqual([saved.minRooms,saved.maxRooms],[2.5,4.5]);
+ assert.deepEqual([saved.minRooms,saved.maxRooms],[3,5]);
  const body=JSON.parse(calls[1].body);assert.deepEqual(body.heatingTypes,saved.heatingTypes);
+});
+
+test('search API writes reject fractional or zero room bounds but frozen creation receipts retain their original payload',async()=>{
+ const calls=routes({'/api/searches':options=>response({id:ids.search,...JSON.parse(options.body)},201)}),api=adapter();
+ const base={title:'Egész szobás keresés',locationIds:['city:Debrecen'],type:'Lakás'};
+ for(const change of [{minRooms:0},{maxRooms:0},{minRooms:2.5},{maxRooms:.5}])await assert.rejects(api.saveEntity('search',{...base,...change}),/pozitív egész/);
+ assert.equal(calls.length,0,'Ordinary invalid writes must stop before transport');
+ const creationRequestId='1252f520-aefe-4a9c-b1b6-932ef64fe38a';
+ await api.saveEntity('search',{...base,minRooms:2.5,maxRooms:4.5},undefined,{creationRequestId});
+ const payload=JSON.parse(calls[0].body);assert.deepEqual([payload.minRooms,payload.maxRooms],[2.5,4.5]);assert.equal(payload.creationRequestId,creationRequestId);
+ routes({'/api/searches':()=>response({message:'A szobaszám pozitív egész szám legyen.'},400)});
+ await assert.rejects(api.saveEntity('search',{...base,minRooms:2.5},undefined,{creationRequestId}),error=>error.status===400,'A genuinely new keyed request still receives authoritative server validation');
 });
 
 test('agent declarations register explicitly while invalid choices never send credentials',async()=>{
@@ -1209,7 +1221,7 @@ test('search detail cloning retains optional criteria without advertiser prose, 
  const key='search-'+'b'.repeat(64),city=locations.find(x=>x.id==='city:Debrecen');globalThis.OTTHONRA_CONFIG={mode:'api'};globalThis.location={origin:'https://dev.otthonra.hu'};
  const source={type:'Lakás',locations:[city],minPrice:50000000,maxPrice:90000000,minArea:55,maxArea:95,minRooms:1.5,maxRooms:4,heatingTypes:['Gázcirkó'],atticPreference:'exclude',minEnergyRating:'C',description:'Világos otthont keresek.',moveIn:'Azonnal',financing:'Önerő',balcony:true};
  globalThis.fetch=async()=>response({kind:'search',key,sourceKey:key,title:'Keresésem',ownerFirstName:'Péter',listing:{...source,ownerId:'PRIVATE'},prefill:source,clonePrefill:source});
- const detail=await fetchPublicListing('search',key);assert.equal(detail.listing.maxPrice,90);assert.equal(detail.clonePrefill.maxPrice,90);assert.equal(detail.clonePrefill.minPrice,50);assert.equal(detail.clonePrefill.minRooms,1.5);assert.equal(Object.hasOwn(detail.clonePrefill,'description'),false);assert.equal(detail.listing.description,source.description);assert.equal(detail.clonePrefill.atticPreference,'exclude');assert.equal(detail.clonePrefill.minEnergyRating,'C');assert.deepEqual(detail.clonePrefill.heatingTypes,['Gázkazán / cirkó']);assert.doesNotMatch(JSON.stringify(detail),/PRIVATE|ownerId/);
+ const detail=await fetchPublicListing('search',key);assert.equal(detail.listing.maxPrice,90);assert.equal(detail.clonePrefill.maxPrice,90);assert.equal(detail.clonePrefill.minPrice,50);assert.equal(detail.clonePrefill.minRooms,2);assert.equal(Object.hasOwn(detail.clonePrefill,'description'),false);assert.equal(detail.listing.description,source.description);assert.equal(detail.clonePrefill.atticPreference,'exclude');assert.equal(detail.clonePrefill.minEnergyRating,'C');assert.deepEqual(detail.clonePrefill.heatingTypes,['Gázkazán / cirkó']);assert.doesNotMatch(JSON.stringify(detail),/PRIVATE|ownerId/);
 });
 
 test('missing or malformed anonymous listings fail without demo fallback or private authentication',async()=>{

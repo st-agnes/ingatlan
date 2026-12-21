@@ -626,7 +626,7 @@ form label[for],.entity-wizard .location-search-controls>label{font-size:14px}
 .landing-showcase .landing-demand-footer{align-items:center;text-align:center}.landing-showcase .landing-demand-footer .landing-text-link{font-size:16px;justify-content:center}
 .landing-how h3{font-size:18px;line-height:1.5}.landing-how p{font-size:15px;line-height:1.7;color:#64725a}.landing-how li>span{font-size:15px;line-height:1.8}
 .entity-wizard .editor-match-note{color:#ac352e}
-.form-sources-footer{margin:24px 0 0;text-align:center;font-size:11px;color:#6b7564}.form-sources-footer a,.landing-map-footer a{text-decoration:underline;text-underline-offset:3px}
+.landing-map-footer a{text-decoration:underline;text-underline-offset:3px}
 .landing-map-footer{flex:none;padding:6px 24px 12px;font-size:11px;color:#6b7564;text-align:right}
 @media(max-width:720px){.landing-seller-intro{align-items:flex-start;flex-direction:column;gap:10px;margin-bottom:16px}.landing-seller-intro>p{font-size:14px}.landing-showcase .landing-section-heading{min-height:48px}.landing-showcase .landing-demand-footer .landing-text-link{font-size:14px;white-space:normal}.landing-how h3{font-size:17px}.landing-how p{font-size:14px}}
 
@@ -1016,9 +1016,11 @@ button.match-score:has(>.match-score-value):focus-visible{outline:3px solid #cc9
 .public-listing-better-profile-dialog .better-profile-score:has(>.match-score-value){font-size:inherit;white-space:normal;padding:7px 8px;border-radius:10px}
 
 /* Compact activity cards preserve three title lines by reducing type and chrome together. */
+:root{--workspace-content-gap:12px}
+.content{padding-top:var(--workspace-content-gap)}
 .message-profile-picker,.message-profile-popup{--message-profile-card-size:92px}
-.message-profile-picker,.activity-profile-picker{margin-top:0;margin-bottom:4px}
-.message-profile-picker+.messages-toolbar{margin-top:2px;margin-bottom:8px}
+.message-profile-picker,.activity-profile-picker{margin-top:0;margin-bottom:var(--workspace-content-gap)}
+.message-profile-picker+.messages-toolbar{margin-top:0;margin-bottom:8px}
 .message-profile-strip{gap:6px}
 .message-profile-card{padding:6px;gap:2px;grid-template-rows:18px minmax(0,1fr);font-size:9.5px;line-height:1.2}
 .message-profile-card.is-active{padding:5px;grid-template-rows:18px minmax(0,1fr)11px}
@@ -1083,7 +1085,6 @@ button.public-author-name:focus-visible{outline:3px solid #cc996d;outline-offset
  .message-profile-picker,.message-profile-popup{--message-profile-card-size:88px}
  .message-profile-card{padding:5px;font-size:9px}.message-profile-card.is-active{padding:4px}
  .message-profile-more{padding:5px;font-size:9.5px}
- .message-profile-picker,.activity-profile-picker{margin-bottom:3px}
  .incoming-request-heading{gap:8px;margin-bottom:14px}
  .incoming-request-heading>h2{flex-basis:100%}
  .incoming-request-summary{padding:14px;gap:12px}
@@ -1094,6 +1095,17 @@ button.public-author-name:focus-visible{outline:3px solid #cc996d;outline-offset
  .incoming-request-question{font-size:17px;margin:20px 0 17px}
 }
 @media(max-width:600px){.new-message-person{padding-left:68px}}
+
+/* Form controls and picture choices share the same visible validation feedback. */
+#entity-form .editor-field-error{display:block;margin:8px 0 12px;padding:8px 10px;border:1px solid #e7b5a9;border-radius:7px;background:#fff3ee;color:#a54332;font-size:14px;font-weight:600;line-height:1.5;scroll-margin-block:14px}
+#entity-form .editor-field-error[hidden],#entity-form .editor-field-error:empty{display:none!important}
+#entity-form .editor-field-error:focus{outline:2px solid #c86650;outline-offset:2px}
+#entity-form .editor-invalid:is(fieldset,[role="group"]){outline:1px solid #d99081;outline-offset:5px;border-radius:8px}
+#entity-form :is(input,select,textarea)[aria-invalid="true"]{border-color:#b44e3a;box-shadow:0 0 0 1px #b44e3a30}
+.onboarding-topline{justify-content:flex-start}
+.onboarding-topline>[data-action="editor-cancel"]{margin-left:0}
+.onboarding-main{padding-bottom:24px}
+@media(max-width:720px){.onboarding-main{padding-bottom:16px}}
 
 /* The taller shared score needs a true header inside the square source-profile choices. */
 .listing-entry-cards,.listing-entry-dialog.is-all .listing-entry-cards{grid-template-columns:repeat(auto-fit,164px)}

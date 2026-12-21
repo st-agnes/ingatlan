@@ -328,7 +328,10 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
             entry.Entity.PublicListingKey = PublicLanding.SourceKey("property", entry.Entity.Id);
         }
         foreach (var entry in ChangeTracker.Entries<SearchRequest>().Where(entry => entry.State is EntityState.Added or EntityState.Modified))
+        {
+            SearchRoomBounds.Validate(entry.Entity.MinRooms, entry.Entity.MaxRooms);
             entry.Entity.PublicListingKey = PublicLanding.SourceKey("search", entry.Entity.Id);
+        }
     }
     public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
     {
@@ -367,7 +370,7 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
         b.Entity<Property>().HasIndex(property => property.PublicListingKey).IsUnique();
         b.Entity<SearchRequest>().HasIndex(search => search.PublicListingKey).IsUnique();
         b.Entity<Property>().Property(property => property.FloorIsUpperRange).HasDefaultValue(false);
-        b.Entity<SearchRequest>().ToTable("SearchRequests");
+        b.Entity<SearchRequest>().ToTable("SearchRequests", table => table.HasCheckConstraint(SearchRoomBounds.ConstraintName, SearchRoomBounds.ConstraintSql));
         b.Entity<SearchLocation>().ToTable("SearchLocations");
         b.Entity<SearchLocation>().Property(location => location.LocationId).UseCollation("utf8mb4_bin");
         b.Entity<SearchLocation>().Property(location => location.SortOrder).HasDefaultValue(0);

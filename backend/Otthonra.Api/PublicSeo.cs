@@ -150,8 +150,8 @@ public static class PublicSeo
         + "</div><div id=\"modal-root\"></div><div id=\"toast\" role=\"status\" aria-live=\"polite\"></div></body></html>";
 
     private static string PropertyFacts(JsonElement item) => Fact("Ingatlan típusa", Text(item, "type")) + Fact("Városrész", Text(item, "neighborhood"))
-        + Fact("Irányár", Number(item, "price", " Ft")) + Fact("Alapterület", Number(item, "area", " m²")) + Fact("Szobák", Number(item, "rooms"))
-        + Fact("Egész szobák", Number(item, "wholeRooms")) + Fact("Fél szobák", Number(item, "halfRooms")) + Fact("Telekméret", Number(item, "lotArea", " m²"))
+        + Fact("Irányár", Number(item, "price", " Ft")) + Fact("Alapterület", Number(item, "area", " m²")) + Fact("Szobák", RoomLabel(item))
+        + Fact("Telekméret", Number(item, "lotArea", " m²"))
         + Fact("Állapot", Text(item, "condition")) + Fact("Emelet", Floor(item)) + Fact("Az épület emeleteinek száma", Number(item, "buildingFloors"))
         + Fact("Tetőtéri ingatlan", YesNo(item, "isAttic")) + Fact("Építés éve", Text(item, "constructionAge")) + Fact("Kilátás", Text(item, "view"))
         + Fact("Falazat", Text(item, "building")) + Fact("Belmagasság", Text(item, "ceilingHeight")) + Fact("Fűtés típusa", Text(item, "heatingType"))
@@ -183,6 +183,12 @@ public static class PublicSeo
     private static string[] Strings(JsonElement item, string name) => item.TryGetProperty(name, out var values) && values.ValueKind == JsonValueKind.Array
         ? values.EnumerateArray().Where(value => value.ValueKind == JsonValueKind.String).Select(value => value.GetString()!).ToArray() : [];
     private static string? Number(JsonElement item, string name, string suffix = "") => item.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out var number) ? number.ToString("0.##", Hungarian) + suffix : null;
+    private static string? RoomLabel(JsonElement item)
+    {
+        var whole = Number(item, "wholeRooms"); var half = Number(item, "halfRooms");
+        if (whole is null || half is null) return Number(item, "rooms", " szoba");
+        return half == "0" ? whole + " szoba" : whole == "0" ? half + " fél szoba" : whole + " egész + " + half + " fél szoba";
+    }
     private static string? Range(JsonElement item, string minimum, string maximum, string unit)
     {
         var min = Number(item, minimum); var max = Number(item, maximum);

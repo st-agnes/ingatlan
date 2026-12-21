@@ -41,10 +41,10 @@ public sealed record DatabaseInitializationReceipt(string DeploymentId, string D
 /// <summary>One deployment-time writer; serving replicas only verify a few indexed receipt/metadata rows.</summary>
 public static class DatabaseDeployment
 {
-    public const string ProtocolVersion = "20261218-deployment-initialization-v11-private-duplicate-evidence";
+    public const string ProtocolVersion = "20261221-deployment-initialization-v12-whole-search-rooms";
     public const string ReceiptTable = "__OtthonraDeploymentInitializations";
     // Packaging tests keep this tiny serving contract aligned with the embedded fixture header.
-    public const string ExpectedTestDataVersion = "20261217-test-fixtures-v18";
+    public const string ExpectedTestDataVersion = "20261221-test-fixtures-v19";
     private const int ReadTimeoutSeconds = 5;
 
     public static string ContractHashFor(string deploymentName, bool seedTestFixtures, bool seedDemo) =>
@@ -100,7 +100,8 @@ public static class DatabaseDeployment
                 await db.Database.EnsureCreatedAsync(cancellationToken);
                 await MatchingGeography.EnsureSchemaAsync(db, cancellationToken);
                 await SchemaUpgrade.ApplyAsync(db, cancellationToken, discardUnlocatedProperties: settings.SeedTestFixtures,
-                    repairSyntheticPropertyAttributes: settings.SeedTestFixtures || settings.SeedDemo);
+                    repairSyntheticPropertyAttributes: settings.SeedTestFixtures || settings.SeedDemo,
+                    repairSyntheticSearchRooms: settings.SeedTestFixtures || settings.SeedDemo);
                 await NeighborhoodData.InitializeAsync(db, cancellationToken);
                 await MatchingGeography.InitializeAsync(db, cancellationToken);
                 await StreetData.InitializeAsync(db, cancellationToken);
@@ -219,6 +220,7 @@ public static class DatabaseDeployment
                     AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@propertyImagesSchema)
                     AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@requiredStreetSchema)
                     AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@propertyDuplicatesSchema)
+                    AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@wholeSearchRoomsSchema)
                     AND EXISTS (SELECT 1 FROM `PropertyDuplicateBackfill` WHERE `Id`=1 AND `AlgorithmVersion`=@duplicateVersion AND `CompletedAt` IS NOT NULL)
                     AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@photoTermsSchema)) AS `ArtifactsCurrent`
             FROM `__OtthonraDeploymentInitializations` r
@@ -241,6 +243,7 @@ public static class DatabaseDeployment
         command.Parameters.AddWithValue("@propertyImagesSchema", SchemaUpgrade.PropertyImagesVersion);
         command.Parameters.AddWithValue("@requiredStreetSchema", SchemaUpgrade.RequiredStreetVersion);
         command.Parameters.AddWithValue("@propertyDuplicatesSchema", SchemaUpgrade.PropertyDuplicatesVersion);
+        command.Parameters.AddWithValue("@wholeSearchRoomsSchema", SchemaUpgrade.WholeSearchRoomsVersion);
         command.Parameters.AddWithValue("@duplicateVersion", PropertyDuplicates.Version);
         command.Parameters.AddWithValue("@photoTermsSchema", PropertyPhotoTerms.Version);
         await using var reader = await command.ExecuteReaderAsync(ct);

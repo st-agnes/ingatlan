@@ -418,14 +418,14 @@ test('unmatched advertisers show only public identity and privacy copy without r
   h.ctx.model.getListingConnection=async()=>{reads++;return {connected:false,contact:{email:'PRIVATE-UNMATCHED',phone:'PRIVATE-PHONE'}};};
   await h.api.loadPublicListingConnection(h.api.view);await h.api.openPublicListingContact();h.ctx.closeModal();await h.api.openPublicListingContact();
   assert.equal(reads,unavailableReason==='own_listing'?0:1);assert.equal(contacts.length,0);assert.equal(h.calls.toasts.length,0,'A legitimate unmatched response is not a failed contact request');
-  for(const modal of h.calls.modals){assert.match(modal.innerHTML,/Anna/);assert.match(modal.innerHTML,/Ingatlanközvetítő/);assert.match(modal.innerHTML,/A felhasználó adatai rejtve vannak/);assert.doesNotMatch(modal.innerHTML,/PRIVATE-|mailto:|tel:|public-listing-open-chat/);}
+  for(const modal of h.calls.modals){assert.match(modal.innerHTML,/Anna/);assert.match(modal.innerHTML,/Ingatlanközvetítő/);assert.match(modal.innerHTML,/elérhetőségei jelenleg rejtve vannak/);assert.doesNotMatch(modal.innerHTML,/PRIVATE-|mailto:|tel:|public-listing-open-chat/);}
   assert.equal(h.calls.activations.length,0);assert.equal(h.calls.decisions.length,0);
  }
 });
 test('anonymous advertiser dialogs use only sanitized public identity and never request private contacts',async()=>{
  const h=harness({model:null,fetchPublicListing:async()=>({...detail,ownerFirstName:'Anna',ownerAccountType:'private',listing:{...detail.listing,email:'PRIVATE-EMAIL',phone:'PRIVATE-PHONE'}})});
  await h.api.publicListingPage();await h.api.openPublicListingContact();const modal=h.calls.modals.at(-1);
- assert.ok(modal);assert.match(modal.innerHTML,/Anna/);assert.match(modal.innerHTML,/Magánszemély/);assert.match(modal.innerHTML,/A felhasználó adatai rejtve vannak/);assert.doesNotMatch(modal.innerHTML,/PRIVATE-|mailto:|tel:|public-listing-open-chat/);assert.equal(h.calls.expired.length,0);assert.equal(h.calls.render.length,0);
+ assert.ok(modal);assert.match(modal.innerHTML,/Anna/);assert.match(modal.innerHTML,/Magánszemély/);assert.match(modal.innerHTML,/elérhetőségei jelenleg rejtve vannak/);assert.doesNotMatch(modal.innerHTML,/PRIVATE-|mailto:|tel:|public-listing-open-chat/);assert.equal(h.calls.expired.length,0);assert.equal(h.calls.render.length,0);
 });
 test('a current unauthorized person lookup expires the session without revealing contact data',async()=>{
  const h=harness();h.setView();h.ctx.model.getListingConnection=async()=>{throw Object.assign(new Error('Current session expired'),{status:401});};
@@ -445,7 +445,7 @@ test('public card person actions use only exact authorized listing lookups and n
  h.ctx.model.getListingConnection=async(kind,listingKey,options)=>{lookups.push({kind,key:listingKey,signal:options.signal});return {connected:false,contact:{email:'UNAUTHORIZED-PRIVATE'}};};
  await h.api.openOwnerInfo({dataset:{ownerKind:'property',ownerKey:key,ownerName:'Anna',ownerAccountType:'agent'}});
  assert.equal(lookups.length,1);assert.equal(lookups[0].kind,'property');assert.equal(lookups[0].key,key);assert.ok(lookups[0].signal instanceof AbortSignal);
- const popup=h.calls.modals.at(-1).innerHTML;assert.match(popup,/Anna/);assert.match(popup,/Ingatlanközvetítő/);assert.match(popup,/A felhasználó adatai rejtve vannak/);assert.doesNotMatch(popup,/PRIVATE|mailto:|tel:/);assert.equal(h.calls.activations.length,0);assert.equal(h.calls.decisions.length,0);
+ const popup=h.calls.modals.at(-1).innerHTML;assert.match(popup,/Anna/);assert.match(popup,/Ingatlanközvetítő/);assert.match(popup,/elérhetőségei jelenleg rejtve vannak/);assert.doesNotMatch(popup,/PRIVATE|mailto:|tel:/);assert.equal(h.calls.activations.length,0);assert.equal(h.calls.decisions.length,0);
 });
 
 test('cached matched names reuse their exact authorized match without a request or profile activation',async()=>{
@@ -467,7 +467,7 @@ test('a completed disconnected detail never borrows contacts from an older same-
  const h=harness(),receipt=connectedReceipt();h.ctx.matches=[{id:receipt.matchId,partner:receipt.contact,property:receipt.property,search:receipt.searchRequest}];
  h.setView({connection:null,connectionChecked:true});h.ctx.model.getListingConnection=async()=>{throw new Error('An authoritative disconnected result needs no repeated lookup');};
  await h.api.openOwnerInfo({dataset:{ownerKind:'property',ownerKey:key,ownerName:'Anna',ownerAccountType:'private'}});
- const popup=h.calls.modals.at(-1).innerHTML;assert.equal(h.api.ownerPopup.match,null);assert.match(popup,/A felhasználó adatai rejtve vannak/);assert.doesNotMatch(popup,/anna@example.test|tel:|mailto:|owner-popup-open-chat/);assert.equal(h.calls.activations.length,0);
+ const popup=h.calls.modals.at(-1).innerHTML;assert.equal(h.api.ownerPopup.match,null);assert.match(popup,/elérhetőségei jelenleg rejtve vannak/);assert.doesNotMatch(popup,/anna@example.test|tel:|mailto:|owner-popup-open-chat/);assert.equal(h.calls.activations.length,0);
 });
 
 test('an in-flight detail lookup settles before an older same-listing cache can reveal person contacts',async()=>{
@@ -477,7 +477,7 @@ test('an in-flight detail lookup settles before an older same-listing cache can 
   h.ctx.model.getListingConnection=async()=>{reads++;return pending.promise;};const lookup=h.api.loadPublicListingConnection(h.api.view),opening=h.api.openOwnerInfo({dataset:{ownerKind:'property',ownerKey:key,ownerName:'Anna',ownerAccountType:'private'}});
   assert.equal(reads,1);const modal=h.calls.modals.at(-1);assert.match(modal.innerHTML,/A felhasználó adatainak betöltése/);assert.doesNotMatch(modal.innerHTML,/OLDER-PRIVATE-CONTACT|anna@example.test|owner-popup-open-chat/);
   pending.resolve(connected?receipt:{connected:false});await Promise.all([lookup,opening]);assert.equal(reads,1);assert.doesNotMatch(modal.innerHTML,/OLDER-PRIVATE-CONTACT/);
-  if(connected){assert.equal(h.api.ownerPopup.match.id,receipt.matchId);assert.match(modal.innerHTML,/anna@example.test/);}else{assert.equal(h.api.ownerPopup.match,null);assert.match(modal.innerHTML,/A felhasználó adatai rejtve vannak/);assert.doesNotMatch(modal.innerHTML,/tel:|mailto:|owner-popup-open-chat/);}assert.equal(h.calls.activations.length,0);assert.equal(h.calls.decisions.length,0);
+  if(connected){assert.equal(h.api.ownerPopup.match.id,receipt.matchId);assert.match(modal.innerHTML,/anna@example.test/);}else{assert.equal(h.api.ownerPopup.match,null);assert.match(modal.innerHTML,/elérhetőségei jelenleg rejtve vannak/);assert.doesNotMatch(modal.innerHTML,/tel:|mailto:|owner-popup-open-chat/);}assert.equal(h.calls.activations.length,0);assert.equal(h.calls.decisions.length,0);
  }
 });
 
@@ -498,7 +498,7 @@ test('existing connection contacts work independently of active kind but never f
  h.ctx.model.getState=async()=>({user:{id:'viewer'},active:{kind:'property',id:'own-property'}});h.ctx.model.getListingConnection=async()=>connectedReceipt();
  await h.api.publicListingPage();await settleConnection();await h.api.openPublicListingContact();
  assert.match(h.calls.modals.at(-1).innerHTML,/anna@example.test/);assert.match(h.calls.modals.at(-1).innerHTML,/owner-popup-open-chat/);assert.doesNotMatch(h.calls.modals.at(-1).innerHTML,/A kapcsolódó keresésem|Kapcsolódó keresés/);assert.equal(h.api.ownerPopup.match.id,'existing-match');assert.equal(h.api.ownerPopup.kind,'property');assert.equal(h.calls.activations.length,0);
- const guest=harness({model:null});await guest.api.publicListingPage();assert.equal(guest.api.view.connection,null);assert.match(guest.app.innerHTML,/public-listing-contact-info/);await guest.api.openPublicListingContact();assert.match(guest.calls.modals.at(-1).innerHTML,/A felhasználó adatai rejtve vannak/);
+ const guest=harness({model:null});await guest.api.publicListingPage();assert.equal(guest.api.view.connection,null);assert.match(guest.app.innerHTML,/public-listing-contact-info/);await guest.api.openPublicListingContact();assert.match(guest.calls.modals.at(-1).innerHTML,/elérhetőségei jelenleg rejtve vannak/);
 });
 
 test('route, session and cancellation fence late optional contacts and unauthorized failures',async()=>{

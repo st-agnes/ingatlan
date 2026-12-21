@@ -29,7 +29,9 @@ const parkingOptions=['Utcai parkolás','Udvari beálló','Fedett beálló','Gar
 export const publicMaxPrice = search => search?.publicMaxPrice == null || search.publicMaxPrice === '' ? search?.maxPrice ?? null : search.publicMaxPrice;
 
 export function prepareSearch(input={}, {perspective='buyer'}={}) {
-  const search={...input,...normalizeSearchAttributes(input),maxPrice:perspective==='seller'?publicMaxPrice(input):input.maxPrice};
+  // Persistence/draft readers upgrade legacy criteria. The pure evaluator must
+  // measure the supplied bounds without silently changing its mathematical input.
+  const search={...input,...normalizeSearchAttributes(input),minRooms:input.minRooms,maxRooms:input.maxRooms,maxPrice:perspective==='seller'?publicMaxPrice(input):input.maxPrice};
   // Saved older rows may have an empty selection plus a canonical legacy city.
   // Save-time validation still rejects empty choices; explicit unknown IDs never fall back.
   let chosen=input.locationIds==null||Array.isArray(input.locationIds)&&input.locationIds.length===0

@@ -92,6 +92,7 @@ for(const oldProperty of sellerEntities.properties) {
 const search=buyerEntities.searchRequests.find(item=>item.id===fixture.searchId);
 assert.ok(search);assert.equal(search.ownerAccountType,'private');assert.deepEqual(search.locationIds,['district:Budapest:13']);
 assert.equal(search.minPrice,null);assert.equal(search.maxArea,null);assert.equal(search.maxRooms,null);
+assert.equal(search.minRooms,3,'The explicit disposable legacy fixture rounds its old 2.5-room search minimum upward once');
 assert.equal(search.publicMaxPrice,null,'The additive upgrade leaves an old maximum public through the compatible null fallback');
 const publicSearchKey='search-'+createHash('sha256').update('otthonra:landing-source:v1:search:'+search.id.replaceAll('-','').toLowerCase()).digest('hex');
 const publicSearch=await get('/public/listings/search/'+publicSearchKey);

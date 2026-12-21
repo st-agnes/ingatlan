@@ -70,6 +70,17 @@ public class EntityCreationTests
         Assert.Equal(409, Assert.Throws<ApiException>(() => EntityCreation.VerifyReplay(hash, null)).Status);
     }
 
+    [Fact]
+    public void WholeRoomUpgradeDoesNotRewriteAcceptedLegacyCreationFingerprints()
+    {
+        var oldInput = SearchInput() with { MinRooms = 2.5m, MaxRooms = 4.5m };
+        var oldHash = EntityCreation.RequestHash(oldInput);
+        var upgraded = SearchRoomBounds.UpgradeExisting(oldInput.MinRooms, oldInput.MaxRooms, repairSynthetic: true);
+        EntityCreation.VerifyReplay(oldHash, EntityCreation.RequestHash(oldInput));
+        Assert.NotEqual(oldHash, EntityCreation.RequestHash(oldInput with { MinRooms = upgraded.Min, MaxRooms = upgraded.Max }));
+        Assert.Equal(400, Assert.Throws<ApiException>(() => Rules.Apply(new SearchRequest(), oldInput)).Status);
+    }
+
     [Theory]
     [InlineData(1)]
     [InlineData(2)]

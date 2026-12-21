@@ -169,7 +169,7 @@ body:has(.modal-backdrop) #public-listing-incoming-interest-region,body:has(.not
 .public-listing-match-score>.match-score-value{font-size:26px;font-weight:800;line-height:1.05;margin:0}
 .public-listing-match-score>.match-score-label{font-size:10.5px;font-weight:600;line-height:1.15;margin:0}
 @media(max-width:720px){
- #public-listing-incoming-interest-region{top:calc(6px + env(safe-area-inset-top,0px))}
+ #public-listing-incoming-interest-region{top:calc(6px + env(safe-area-inset-top,0px));left:calc(12px + env(safe-area-inset-left,0px));transform:none}
  #public-listing-incoming-interest-region>.public-listing-incoming-interest{padding:4px}
  .public-listing-match-score>.match-score-value{font-size:20px}.public-listing-match-score>.match-score-label{font-size:9px}
 }

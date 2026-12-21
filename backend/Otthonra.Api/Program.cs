@@ -132,6 +132,8 @@ if (databaseDeployment is null && builder.Configuration.GetValue<bool>("Database
     await MatchingGeography.EnsureSchemaAsync(db);
     await SchemaUpgrade.ApplyAsync(db, discardUnlocatedProperties: deployment.IsTest && builder.Configuration.GetValue<bool>("Database:SeedTestFixtures"),
         repairSyntheticPropertyAttributes: deployment.IsTest && builder.Configuration.GetValue<bool>("Database:SeedTestFixtures")
+            || development && builder.Configuration.GetValue<bool>("Database:SeedDemo"),
+        repairSyntheticSearchRooms: deployment.IsTest && builder.Configuration.GetValue<bool>("Database:SeedTestFixtures")
             || development && builder.Configuration.GetValue<bool>("Database:SeedDemo"));
     await NeighborhoodData.InitializeAsync(db);
     await MatchingGeography.InitializeAsync(db);

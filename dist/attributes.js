@@ -173,6 +173,14 @@ export function normalizePropertyAttributes(value = {}, {strict = false, previou
     solarPanels:nullableBoolean(value.solarPanels,strict)
   };
 }
+/** Old editable criteria round upwards; new writes require whole positive room bounds. */
+export function normalizeSearchRoomBound(value, {strict = false} = {}) {
+  if (value == null || typeof value === 'string' && !value.trim()) return null;
+  const number=typeof value === 'boolean'?NaN:Number(value);
+  if (Number.isFinite(number) && number>0 && (!strict || Number.isInteger(number))) return strict?number:Math.ceil(number);
+  if (strict) throw new Error('A minimum és maximum szobaszám pozitív egész szám legyen.');
+  return value;
+}
 export function normalizeSearchAttributes(value = {}, {strict = false} = {}) {
   value=activeAttributes(value);
   const legacy = (plural,singular) => Object.hasOwn(value,plural) ? value[plural] : value[singular] && !['barmilyen','mindegy','osszes'].includes(normalized(value[singular])) ? [value[singular]] : [];
@@ -188,6 +196,8 @@ export function normalizeSearchAttributes(value = {}, {strict = false} = {}) {
   const normalizedFloors = [...new Set(rawFloors.map(floor=>Number.isInteger(floor) && floor >= 8 && floor <= 11 ? 8 : floor))];
   return {
     ...value,
+    minRooms:normalizeSearchRoomBound(value.minRooms,{strict}),
+    maxRooms:normalizeSearchRoomBound(value.maxRooms,{strict}),
     conditions:choices(legacy('conditions','condition'),CONDITION_OPTIONS,normalizeCondition,strict),
     buildings:choices(legacy('buildings','building'),BUILDING_OPTIONS,normalizeBuilding,strict),
     constructionAges:choices(value.constructionAges,CONSTRUCTION_AGE_OPTIONS,(item,options)=>choice(item,CONSTRUCTION_AGE_OPTIONS,options),strict),

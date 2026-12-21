@@ -89,7 +89,7 @@ test('property cards show a valid supplied photo and reject executable image sch
 test('complete property pages retain all images and known negative amenities without leaking private fields',()=>{
  const markup=publicListingMarkup(property);
  for(const value of ['private-phone','private-email','private-hash','private-owner','Titkos út','99999','47.53','21.62'])assert.equal(markup.includes(value),false,value);
- assert.match(markup,/id="public-listing"/);assert.match(markup,/82\s?123\s?456/);assert.match(markup,/Magasföldszint/);assert.match(markup,/Fél szobák/);
+ assert.match(markup,/id="public-listing"/);assert.match(markup,/82\s?123\s?456/);assert.match(markup,/Magasföldszint/);assert.match(markup,/Szobák<\/dt><dd>2 egész \+ 1 fél szoba/);assert.doesNotMatch(markup,/Egész szobák|Fél szobák/);assert.equal((markup.match(/<dt>Szobák<\/dt>/g)||[]).length,1);
  assert.match(markup,/Erkély<\/dt><dd>Nincs/);assert.match(markup,/Légkondi<\/dt><dd>Van/);assert.match(markup,/Szigetelés<\/dt><dd>Nincs/);
  assert.match(markup,/Világos otthon/);assert.doesNotMatch(markup,/<szöveg>/);assert.equal((markup.match(/https:\/\/example\.test\/one\.jpg/g)||[]).length,1);
  assert.match(markup,/https:\/\/example\.test\/two\.jpg/);assert.match(markup,/public-listing-gallery/);
@@ -113,7 +113,7 @@ test('public detail visibility cannot accidentally echo a hidden house number th
 });
 test('complete search pages display every supplied criterion and offer selling or full search cloning',()=>{
  const detail={kind:'search',key:searchKey,sourceKey:searchKey,title:'Napfényes lakást keresek',ownerFirstName:'Péter',ownerAccountType:'agent',listing:{
- type:'Lakás',locations:[{label:'Debrecen Vénkert'}],maxPrice:95,minArea:55,minRooms:2.5,conditions:['Jó','Új/felújított'],floors:[0.5,8],
+ type:'Lakás',locations:[{label:'Debrecen Vénkert'}],maxPrice:95,minArea:55,minRooms:3,conditions:['Jó','Új/felújított'],floors:[0.5,8],
  atticPreference:'exclude',excludeTopFloor:true,elevator:true,heatingTypes:['Hőszivattyú'],minEnergyRating:'A+',balcony:true,airConditioning:true,
  moveIn:'3 hónapon belül',financing:'Saját forrás',description:'Fontos a csend.'}};
  const markup=publicListingMarkup(detail);

@@ -28,7 +28,7 @@ public class SellerFormTests
         Assert.Equal(3.5m, Field(dto.RootElement, "rooms").GetDecimal());
         var search = new SearchRequest {
             OwnerId = Guid.NewGuid(), City = "Debrecen", LocationIdsJson = "[\"city:Debrecen\"]",
-            MinRooms = 3.5m, MaxRooms = 3.5m
+            MinRooms = 3m, MaxRooms = 4m
         };
         Assert.True(Rules.Compatible(property, search));
         search.MinRooms = 4m; search.MaxRooms = null;

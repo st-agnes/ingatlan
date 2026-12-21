@@ -92,7 +92,7 @@ test('expanded map selections preserve every supported location through save, re
   assert.equal(restored.data.conditions.length,50);assert.equal(restored.data.images.length,110);
 });
 
-test('legacy five-topic drafts migrate only navigation and stay stable across tabs and repeated reloads',()=>{
+test('legacy five-topic drafts migrate navigation and editable whole-room bounds consistently across tabs',()=>{
   for(const kind of ['property','search'])for(let step=0;step<5;step++){
     const storage=store(),data=kind==='property'?{title:'Saját címem',locationId:city.id,type:'Ház',street:'Saját utca',houseNumber:'12/A',postalCode:'4024',price:'-',lotArea:'123',images:'https://images.example.hu/home.jpg'}:{title:'Pontos keresésem',locationIds:[city.id,district.id],type:'Lakás',maxPrice:'',minRooms:'2.5',conditions:['Jó','Átlagos']};
     const original=createDraft(kind,data,{now:NOW,origin:originBlank(kind),editor:{query:'Debre',streetQuery:'Saját',locations:[city],titleGenerated:false}});
@@ -102,7 +102,8 @@ test('legacy five-topic drafts migrate only navigation and stay stable across ta
     assert.deepEqual(firstTab,otherTab,'Tabs must agree before the first migrated save');
     assert.equal(firstTab.step,step===0?0:step+1);assert.equal(firstTab.editor.layoutVersion,DRAFT_EDITOR_LAYOUT_VERSION);
     assert.deepEqual(firstTab.editor.completedSteps,[0,1,3,5]);
-    for(const field of ['id','creationRequestId','kind','data','origin','phase','createdAt','updatedAt','expiresAt'])assert.deepEqual(firstTab[field],legacy[field],field+' must survive a navigation migration');
+    for(const field of ['id','creationRequestId','kind','origin','phase','createdAt','updatedAt','expiresAt'])assert.deepEqual(firstTab[field],legacy[field],field+' must survive a navigation migration');
+    assert.deepEqual(firstTab.data,kind==='search'?{...legacy.data,minRooms:3}:legacy.data,'Only editable legacy search room bounds round upward');
     assert.equal(firstTab.editor.query,'Debre');assert.equal(firstTab.editor.streetQuery,'Saját');assert.equal(firstTab.editor.titleGenerated,false);assert.deepEqual(firstTab.editor.locations,original.editor.locations);
     assert.equal(storage.getItem(DRAFT_STORAGE_KEY),before,'Reading a legacy draft must not mutate storage or extend its lifetime');
     saveDraft(firstTab,storage);assert.deepEqual(loadDraft(storage,{now:NOW}),firstTab,'A saved migration must not shift topics again');
@@ -288,7 +289,7 @@ test('property-to-search rounds relaxed price upward and area downward without i
   for (const [price,area,maxPrice,minArea] of [[165,64,185,55],[50,60,55,50],[100,50,110,45],[45.454545,100,50,90],[45.454546,100,55,90],[0.000001,5,5,null],[null,null,null,null]]) {
     const data=prefillFromTeaser('search',{prefill:{type:'Lakás',locations:[city],price,area,rooms:2.5}});
     assert.deepEqual([data.maxPrice,data.minArea],[maxPrice,minArea],`price=${price}, area=${area}`);
-    assert.deepEqual([data.minPrice,data.maxArea,data.minRooms,data.maxRooms],[null,null,2.5,null]);
+    assert.deepEqual([data.minPrice,data.maxArea,data.minRooms,data.maxRooms],[null,null,2,null]);
     if(maxPrice!=null)assert.equal(maxPrice%5,0);if(minArea!=null)assert.equal(minArea%5,0);
   }
   const source=sanitizeTeaserPrefill('property',{locations:[city],type:'Lakás',price:165000000,area:64,rooms:3},{pricesInHuf:true});
@@ -298,6 +299,18 @@ test('property-to-search rounds relaxed price upward and area downward without i
   assert.equal(empty.type,undefined);assert.deepEqual([empty.minPrice,empty.maxPrice,empty.minArea,empty.maxArea,empty.minRooms,empty.maxRooms],[null,null,null,null,null,null]);
   const invalid=prefillFromTeaser('search',{prefill:{price:-5,area:0}});
   assert.deepEqual([invalid.maxPrice,invalid.minArea],[null,null]);
+  assert.equal(prefillFromTeaser('search',{prefill:{rooms:.5}}).minRooms,null,'A source property below one room must not invent a minimum that excludes itself');
+});
+
+test('editable search drafts ceil legacy bounds while frozen creation payloads keep their original receipt fields',()=>{
+ const storage=store(),legacy=createDraft('search',{type:'Lakás',locationIds:[city.id],minRooms:2.5,maxRooms:'4.5'},{now:NOW});
+ saveDraft(legacy,storage);assert.deepEqual([loadDraft(storage,{now:NOW}).data.minRooms,loadDraft(storage,{now:NOW}).data.maxRooms],[3,5]);
+ const pending=structuredClone(prepareDraftSave(createDraft('search',{type:'Lakás',locationIds:[city.id],minRooms:3,maxRooms:5},{now:NOW}),USER,{now:NOW}));
+ pending.data.minRooms=2.5;pending.data.maxRooms='4.5';pending.completedData.minRooms=2.5;pending.completedData.maxRooms='4.5';
+ storage.setItem(DRAFT_STORAGE_KEY,JSON.stringify(pending));
+ const restored=loadDraft(storage,{now:NOW});assert.deepEqual(restored.completedData,pending.completedData);
+ assert.deepEqual(prepareDraftSave(restored,USER,{now:NOW}).completedData,pending.completedData,'Accepted old requests must retry the exact original payload');
+ assert.deepEqual([restored.data.minRooms,restored.data.maxRooms],[2.5,'4.5']);
 });
 
 test('suggested editable names summarize canonical place and entered price/size within seventy characters',()=>{
@@ -486,7 +499,8 @@ test('copying a public search has a distinct resumable origin and clones criteri
  assert.equal(normalizeDraftOrigin({kind:'search',key:sourceKey},'search'),null);
  const original={locations:[city],type:'Lakás',minPrice:45,maxPrice:90,minArea:45,maxArea:120,minRooms:1.5,maxRooms:4.5,conditions:['Jó'],buildings:['Panel','Tégla'],floors:[0.5,9],heatingTypes:['Gázcirkó'],atticPreference:'exclude',minEnergyRating:'B',description:'Világos otthont keresünk.',moveIn:'Azonnal',financing:'Önerő',balcony:true,airConditioning:true,privateGarden:true};
  const data=prefillFromSearchClone({clonePrefill:original});
- for(const field of ['minPrice','maxPrice','minArea','maxArea','minRooms','maxRooms','conditions','buildings','atticPreference','minEnergyRating','moveIn','financing','balcony','airConditioning','privateGarden'])assert.deepEqual(data[field],original[field],field);
+ for(const field of ['minPrice','maxPrice','minArea','maxArea','conditions','buildings','atticPreference','minEnergyRating','moveIn','financing','balcony','airConditioning','privateGarden'])assert.deepEqual(data[field],original[field],field);
+ assert.deepEqual([data.minRooms,data.maxRooms],[2,5],'Legacy search criteria clone as rounded-up whole room bounds');
  assert.equal(Object.hasOwn(data,'description'),false,'The new search starts with its own description');
  assert.equal(data.publicMaxPrice,null);assert.equal(data.hideMaxPrice,false);
  assert.deepEqual(data.floors,[0.5,8],'Legacy ninth-plus criteria clone into the current eighth-plus control');

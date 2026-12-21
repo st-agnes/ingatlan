@@ -42,6 +42,7 @@ public static class SchemaUpgrade
     public const string PropertyImagesVersion = "20261214-r2-property-images";
     public const string RequiredStreetVersion = "20261217-required-catalogue-street";
     public const string PropertyDuplicatesVersion = "20261218-private-property-duplicates-and-edit-limit";
+    public const string WholeSearchRoomsVersion = "20261221-whole-search-room-bounds";
     public const string DisposableResetPendingVersion = "20261129-location-reseed-pending";
     private static readonly (string Table, string Column, string Definition)[] Additions =
     [
@@ -113,7 +114,7 @@ public static class SchemaUpgrade
     ];
 
     public static async Task ApplyAsync(AppDb db, CancellationToken cancellationToken = default, bool discardUnlocatedProperties = false,
-        bool repairSyntheticPropertyAttributes = false)
+        bool repairSyntheticPropertyAttributes = false, bool repairSyntheticSearchRooms = false)
     {
         var connection = db.Database.GetDbConnection();
         var openedHere = connection.State != ConnectionState.Open;
@@ -172,6 +173,7 @@ public static class SchemaUpgrade
             if (floorType is not "decimal")
                 await Execute(connection, "ALTER TABLE `Properties` MODIFY COLUMN `Floor` decimal(4,1) NULL", cancellationToken);
             await UpgradeRequiredPropertyAttributes(connection, repairSyntheticPropertyAttributes, cancellationToken);
+            await UpgradeWholeSearchRooms(connection, repairSyntheticSearchRooms, cancellationToken);
             var balconyNullable = Convert.ToString(await Scalar(connection,
                 "SELECT IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Properties' AND COLUMN_NAME = 'Balcony'", cancellationToken));
             if (balconyNullable == "NO")
@@ -418,6 +420,46 @@ public static class SchemaUpgrade
             }
             finally { if (openedHere) await db.Database.CloseConnectionAsync(); }
         }
+    }
+
+    private static async Task UpgradeWholeSearchRooms(DbConnection connection, bool repairSynthetic, CancellationToken ct)
+    {
+        if (Convert.ToInt32(await Scalar(connection,
+            "SELECT COUNT(*) FROM `__OtthonraSchemaVersions` WHERE `Version`=@version", ct,
+            ("version", WholeSearchRoomsVersion))) != 0) return;
+        // Deployment-only bounded backfill. Keep decimal storage/indexes and
+        // original creation receipts; property half-room totals never change.
+        string? after = null;
+        while (true)
+        {
+            var rows = new List<(string Id, decimal? Min, decimal? Max)>();
+            await using (var command = connection.CreateCommand())
+            {
+                command.CommandText = "SELECT `Id`,`MinRooms`,`MaxRooms` FROM `SearchRequests` WHERE @after IS NULL OR `Id`>@after ORDER BY `Id` LIMIT 500";
+                var parameter = command.CreateParameter(); parameter.ParameterName = "@after"; parameter.Value = (object?)after ?? DBNull.Value; command.Parameters.Add(parameter);
+                await using var reader = await command.ExecuteReaderAsync(ct);
+                while (await reader.ReadAsync(ct)) rows.Add((reader.GetGuid(0).ToString("D"), reader.IsDBNull(1) ? null : reader.GetDecimal(1), reader.IsDBNull(2) ? null : reader.GetDecimal(2)));
+            }
+            if (rows.Count == 0) break;
+            foreach (var row in rows)
+            {
+                var (min, max) = SearchRoomBounds.UpgradeExisting(row.Min, row.Max, repairSynthetic);
+                if (min == row.Min && max == row.Max) continue;
+                await using var update = connection.CreateCommand();
+                update.CommandText = "UPDATE `SearchRequests` SET `MinRooms`=@min,`MaxRooms`=@max WHERE `Id`=@id";
+                foreach (var (name, value) in new (string, object?)[] { ("min", min), ("max", max), ("id", row.Id) })
+                {
+                    var parameter = update.CreateParameter(); parameter.ParameterName = "@" + name; parameter.Value = value ?? DBNull.Value; update.Parameters.Add(parameter);
+                }
+                await update.ExecuteNonQueryAsync(ct);
+            }
+            after = rows[^1].Id;
+        }
+        var exists = Convert.ToInt32(await Scalar(connection,
+            "SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME='SearchRequests' AND CONSTRAINT_NAME=@name AND CONSTRAINT_TYPE='CHECK'",
+            ct, ("name", SearchRoomBounds.ConstraintName))) != 0;
+        if (!exists) await Execute(connection, $"ALTER TABLE `SearchRequests` ADD CONSTRAINT `{SearchRoomBounds.ConstraintName}` CHECK ({SearchRoomBounds.ConstraintSql})", ct);
+        await Execute(connection, "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`,`AppliedAt`) VALUES (@version,UTC_TIMESTAMP(6))", ct, ("version", WholeSearchRoomsVersion));
     }
 
     private static async Task UpgradeRequiredPropertyAttributes(DbConnection connection, bool repairSynthetic, CancellationToken cancellationToken)

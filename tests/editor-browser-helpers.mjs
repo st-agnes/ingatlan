@@ -16,6 +16,26 @@ export async function editorStep(page, index, interact) {
   assert.equal(await target.getAttribute('aria-current'), 'step');
 }
 
+/** Prove failed navigation explains the current field without hiding the feedback off-screen. */
+export async function assertRequiredFeedback(page, id, {focus = id, group} = {}) {
+  await page.waitForFunction(({id, focus}) => {
+    const error = document.getElementById(id), target = document.getElementById(focus);
+    if (!error?.isConnected || !target || !error.textContent.trim()) return false;
+    const box = error.getBoundingClientRect(), style = getComputedStyle(error);
+    if (box.width <= 0 || box.height <= 0 || box.top < 0 || box.bottom > innerHeight || style.visibility !== 'visible' || document.activeElement !== target) return false;
+    const x = Math.max(0, Math.min(innerWidth - 1, box.left + box.width / 2)), y = box.top + box.height / 2;
+    const hit = document.elementFromPoint(x, y);
+    return hit === error || error.contains(hit);
+  }, {id, focus});
+  const feedback = await page.locator('#' + id).evaluateAll(elements => elements.map(error => ({text: error.textContent.trim(), role: error.getAttribute('role'), standardStyle: error.classList.contains('editor-field-error')})));
+  assert.equal(feedback.length, 1, 'Required-field feedback must have one live, unambiguous target');
+  assert.equal(feedback[0].role, 'alert');
+  assert.equal(feedback[0].standardStyle, true, 'Native and illustrated fields share the visible error style');
+  assert.ok(feedback[0].text.length > 5, 'The error explains what needs to be completed');
+  if (group) assert.equal(await page.locator('#' + group).getAttribute('aria-invalid'), 'true');
+  return feedback[0];
+}
+
 /** Choose a type, retain the selection screen, then explicitly continue. */
 export async function choosePropertyType(page, value, interact) {
   await editorStep(page, 1, interact);
@@ -435,7 +455,7 @@ export async function assertKeyboardNavigation(page){
 export async function fillRoomBound(page,name,value,interact){
  assert.ok(['minRooms','maxRooms'].includes(name));
  const input=await editorField(page,'#f-'+name,interact),target=value==null||value===''?null:Number(value);
- assert.ok(target===null||Number.isFinite(target)&&target>=1&&target*2%1===0,'A new room preference starts at one and advances in half rooms');
+ assert.ok(target===null||Number.isInteger(target)&&target>=1,'A new room preference starts at one and advances in whole rooms');
  for(let count=0;count<80;count++){
   const raw=await input.inputValue(),current=raw===''?null:Number(raw);
   if(current===target)return input;
@@ -447,7 +467,7 @@ export async function fillRoomBound(page,name,value,interact){
  assert.fail('The visible room controls did not reach the requested preference');
 }
 
-/** Readouts have no editable number box; null, 1 and half-step transitions round-trip. */
+/** Readouts have no editable number box; null, 1 and whole-step transitions round-trip. */
 export async function assertRoomSteppers(page,interact){
  for(const name of ['minRooms','maxRooms']){
   const input=await editorField(page,'#f-'+name,interact),previous=await input.inputValue(),empty=name==='minRooms'?'Nincs minimum':'Nincs maximum';
@@ -457,7 +477,7 @@ export async function assertRoomSteppers(page,interact){
   await fillRoomBound(page,name,null,interact);assert.equal(await output.innerText(),empty);
   if(await down.isEnabled())await press(page,down,interact);assert.equal(await input.inputValue(),'','Minus at the unspecified bound stays unspecified');
   await press(page,up,interact);assert.equal(await input.inputValue(),'1');assert.match(await output.innerText(),/1/);
-  await press(page,up,interact);assert.equal(await input.inputValue(),'1.5');
+  await press(page,up,interact);assert.equal(await input.inputValue(),'2');
   await press(page,down,interact);assert.equal(await input.inputValue(),'1');
   await press(page,down,interact);assert.equal(await input.inputValue(),'');assert.equal(await output.innerText(),empty,'Decrementing one room removes the bound');
   const boxes=await page.evaluate(name=>['down','value','up'].map(suffix=>{const b=document.getElementById('f-'+name+'-'+suffix).getBoundingClientRect();return{left:b.left,right:b.right,top:b.top,bottom:b.bottom};}),name);
