@@ -49,12 +49,18 @@ export async function choosePropertyType(page, value, interact) {
   assert.equal(await page.locator('#editor-step-button-2').getAttribute('aria-current'), 'step');
 }
 
-/** Set a native three-state amenity or an optional illustrated single choice through its visible control. */
+/** Set a cycling amenity or an optional illustrated single choice through its visible control. */
 export async function setAttributeChoice(page, name, value, interact) {
   value = value == null ? '' : String(value);
   const input = await editorField(page, `#f-${name}`, interact);
   const before = await input.inputValue();
   if (before === value) return input;
+  const cycle = page.locator(`[data-amenity-cycle="${name}"]`);
+  if (await cycle.count()) {
+    for (let count = 0; count < 3 && await input.inputValue() !== value; count++) await press(page, cycle, interact);
+    assert.equal(await input.inputValue(), value, `${name} cycles through unknown, present and absent`);
+    return input;
+  }
   const radio = page.locator(`input[type="radio"][name="${name}"][value="${value}"]`);
   if (await radio.count()) {
     await press(page, page.locator('label').filter({has: radio}), interact);
@@ -114,14 +120,48 @@ export async function setEnergyRating(page, value, interact, {search = false} = 
   return input;
 }
 
-/** Seller construction age remains optional and single-valued; buyer ages retain their multiselect. */
+/** The seller's year is a discrete range; unknown and the 1950-or-earlier sentinel are not exact years. */
+export async function setConstructionYear(page, value, interact, {exact = false} = {}) {
+  const input = await editorField(page, '#f-constructionYear', interact), slider = page.locator('#f-constructionYear-slider');
+  const year = value == null || value === '' ? null : Number(value), index = year == null ? 0 : year - 1949;
+  const currentYear = new Date().getUTCFullYear(), maximum = currentYear - 1949;
+  assert.ok(year == null || Number.isInteger(year) && year >= 1950 && year <= currentYear);
+  assert.equal(await slider.getAttribute('type'), 'range');assert.equal(await slider.getAttribute('min'), '0');assert.equal(await slider.getAttribute('max'), String(maximum));
+  await slider.focus();await slider.press(index <= maximum / 2 ? 'Home' : 'End');
+  for (let count = 0; count < Math.min(index, maximum - index); count++) await slider.press(index <= maximum / 2 ? 'ArrowRight' : 'ArrowLeft');
+  assert.equal(await input.inputValue(), year == null ? '' : String(year));
+  const precision = page.locator('#f-constructionYearExact');
+  if (year != null && year > 1950) {
+    if (await precision.isChecked() !== exact) await press(page, page.locator('label').filter({has: precision}), interact);
+    assert.equal(await precision.isChecked(), exact);
+    assert.equal((await page.locator('#constructionYear-value').innerText()).trim(), exact ? String(year) : `${year} körüli`);
+  } else {
+    assert.equal(await precision.isVisible(), false);assert.equal(await precision.isChecked(), false);
+    assert.equal((await page.locator('#constructionYear-value').innerText()).trim(), year == null ? 'Nem adom meg / fogalmam sincs' : '1950 vagy az előtti');
+  }
+  return input;
+}
+
+/** Legacy fixture categories choose an explicitly approximate representative year. */
 export async function setConstructionAge(page, value, interact) {
-  const choice = await editorField(page, `input[name="constructionAge"][value="${value || ''}"]`, interact);
-  assert.equal(await choice.getAttribute('type'), 'radio');
-  await press(page, page.locator('label').filter({has: choice}), interact);
-  assert.equal(await choice.isChecked(), true);
-  assert.equal(await page.locator('input[name="constructionAge"]:checked').count(), 1);
-  return choice;
+  const offsets = {'10 évnél fiatalabb':5, '10–30 év közötti':20, '31–40 év közötti':35, '41–50 év közötti':45, 'Több mint 50 éves':60};
+  const year = value ? Math.max(1950, new Date().getUTCFullYear() - offsets[value]) : null;
+  assert.ok(!value || Number.isInteger(year), 'Use a known legacy age fixture or the concrete year helper');
+  return setConstructionYear(page, year, interact);
+}
+
+export async function assertConstructionYearSlider(page, interact) {
+  const input = await editorField(page, '#f-constructionYear', interact), saved = await input.inputValue(), precise = await page.locator('#f-constructionYearExact').isChecked();
+  const currentYear = new Date().getUTCFullYear(), ticks = [];
+  for (let year = 1950; year <= currentYear; year += 10) ticks.push(String(year));
+  if (!ticks.includes(String(currentYear))) ticks.push(String(currentYear));
+  assert.deepEqual(await page.locator('.construction-year-scale span').allTextContents(), ticks, 'The year scale labels decades and the current year once');
+  const rectangles=await page.locator('.construction-year-scale span').evaluateAll(elements=>elements.map(element=>{const box=element.getBoundingClientRect();return {left:box.left,right:box.right,top:box.top,bottom:box.bottom};}));
+  for(let i=0;i<rectangles.length;i++){assert.ok(rectangles[i].right>rectangles[i].left&&rectangles[i].bottom>rectangles[i].top,'Every requested tick label is visible');for(let j=i+1;j<rectangles.length;j++)assert.ok(Math.min(rectangles[i].right,rectangles[j].right)-Math.max(rectangles[i].left,rectangles[j].left)<=1||Math.min(rectangles[i].bottom,rectangles[j].bottom)-Math.max(rectangles[i].top,rectangles[j].top)<=1,'Decade and current-year labels do not overlap');}
+
+  assert.equal(await page.locator('#constructionYear-value').evaluate(element => getComputedStyle(element).textAlign), 'center');
+  for (const [year, exact] of [[null,false],[1950,false],[currentYear - 5,false],[currentYear - 5,true],[currentYear,false]]) await setConstructionYear(page, year, interact, {exact});
+  await setConstructionYear(page, saved, interact, {exact: precise});
 }
 
 export async function setAtticPreference(page, value, interact) {
@@ -135,9 +175,21 @@ export async function setAtticPreference(page, value, interact) {
   }
   assert.equal(await backing.inputValue(), value || '');
   assert.equal(await page.locator('#f-atticOnly:checked,#f-atticExclude:checked').count(), value ? 1 : 0, 'Attic inclusion and exclusion remain mutually exclusive');
-  assert.equal(await page.locator('#floors-group .attribute-choices label:last-child input').getAttribute('id'), 'f-atticOnly', 'Attic is the final choice in the floor grid');
+  assert.equal(await page.locator('#floors-group #f-atticOnly').count(), 1, 'Attic remains available alongside the drawn multi-floor selector');
   assert.equal(await page.locator('#floors-group input[type="radio"]').count(), 0, 'No extra no-restriction radio occupies the floor section');
   return choice;
+}
+
+/** The illustrated search controls are clicked on their visible labels, not their clipped native backing input. */
+export async function setSearchFloor(page, value, checked = true, interact) {
+  const input = await editorField(page, `input[name="floors"][value="${value}"]`, interact);
+  if (await input.isChecked() !== checked) await press(page, page.locator('label[data-search-floor-row]').filter({has: input}), interact);
+  assert.equal(await input.isChecked(), checked);return input;
+}
+export async function setSearchAmenity(page, name, checked = true, interact) {
+  const input = await editorField(page, '#f-' + name, interact);
+  if (await input.isChecked() !== checked) await press(page, page.locator(`label.amenity-toggle-card[for="f-${name}"]`), interact);
+  assert.equal(await input.isChecked(), checked);return input;
 }
 
 /** Illustrated buyer heating controls are operated through their visible labels. */
@@ -174,22 +226,25 @@ export async function assertAddressPrivacyControls(page, interact, {city = 'Debr
   assert.equal(await page.locator('#location-input').isVisible(), false);
 }
 
-/** Native three-state choices preserve No versus unknown without a hidden default. */
+/** Illustrated cycling controls preserve No versus unknown without a hidden default. */
 export async function assertNullableAmenities(page, interact) {
   for (const name of ['balcony', 'airConditioning', 'privateGarden', 'insulated', 'solarPanels']) {
-    const input = await editorField(page, '#f-' + name, interact), before = await input.inputValue();
-    assert.equal(await input.getAttribute('type'), 'hidden');
-    const radios = page.locator(`input[type="radio"][name="${name}"]`);
-    assert.deepEqual(await radios.evaluateAll(inputs => inputs.map(input => input.value)), ['', 'true', 'false']);
-    assert.equal(await page.locator(`[data-attribute-name="${name}"]`).count(), 0, 'Comfort and equipment no longer use picture cards');
-    assert.deepEqual(await radios.evaluateAll(inputs => inputs.map(input => input.labels[0].textContent.trim().toLocaleLowerCase('hu'))), ['nem adom meg', 'van', 'nincs']);
-    for (const value of ['true', 'false', '']) {
-      await setAttributeChoice(page, name, value, interact);
-      assert.equal(await page.locator(`input[type="radio"][name="${name}"][value="${value}"]`).isChecked(), true);
-      assert.equal(await page.locator(`input[type="radio"][name="${name}"]:checked`).count(), 1);
-      assert.equal(await input.inputValue(), value);
+    const input = await editorField(page, '#f-' + name, interact), before = await input.inputValue(), card = page.locator(`[data-amenity-cycle="${name}"]`);
+    assert.equal(await input.getAttribute('type'), 'hidden');assert.equal(await card.count(), 1);
+    assert.equal(await page.locator(`input[type="radio"][name="${name}"]`).count(), 0);
+    await setAttributeChoice(page, name, '', interact);
+    for (const [value, text] of [['true','Van'],['false','Nincs'],['','Nem adom meg']]) {
+      await press(page, card, interact);assert.equal(await input.inputValue(), value);assert.equal((await page.locator(`#${name}-state`).innerText()).trim(), text);
+      const state = await page.locator(`#${name}-state`).evaluate(element => ({background:getComputedStyle(element).backgroundColor,icon:element.querySelector('svg')?getComputedStyle(element.querySelector('svg')).color:null}));
+      if(value===''){assert.notEqual(state.background,'rgb(255, 255, 255)');assert.equal(state.icon,null);}else{assert.equal(state.background,'rgb(255, 255, 255)');const channels=(state.icon?.match(/\d+/g)||[]).slice(0,3).map(Number);assert.equal(channels.length,3);assert.ok(value==='true'?channels[1]>channels[0]&&channels[1]>channels[2]:channels[0]>channels[1]&&channels[0]>channels[2],'The present/absent icon has its green/red state color');}
+
     }
     await setAttributeChoice(page, name, before, interact);
+  }
+  for (const names of [['balcony','airConditioning','privateGarden'],['insulated','solarPanels']]) {
+    await editorField(page,'#f-'+names[0],interact);
+    const boxes = await page.locator(names.map(name=>`[data-amenity-cycle="${name}"]`).join(',')).evaluateAll(cards=>cards.map(card=>{const box=card.getBoundingClientRect();return {left:box.left,right:box.right,top:box.top,width:box.width};}));
+    assert.equal(boxes.length,names.length);assert.ok(boxes.every(box=>Math.abs(box.top-boxes[0].top)<=1),'Related amenity cards share one row even on mobile');assert.ok(boxes.every((box,index)=>index===0||box.left>=boxes[index-1].right-1),'The amenity cards fit without overlapping');
   }
 }
 
@@ -349,12 +404,12 @@ export async function assertEditorNavigation(page,{scroll=false,lastField=false}
  }else if(index==='3'){
   assert.ok(!proof.headings.some(heading=>heading.text==='Ingatlanjellemzők'),'The generic attribute title must not compete with its subsections');
   const expected=['Állapot','Építés éve','Kilátás','Falazat','Belmagasság'];
-  if(await page.locator('#f-type').inputValue()!=='Ház')expected.splice(1,0,'Emelet');
+  if(await page.locator('#f-type').inputValue()!=='Ház')expected.splice(1,0,await page.locator('#f-constructionYear').count()?'Emelet':'Mely emelet');
   for(const label of expected){const heading=proof.headings.find(heading=>heading.text.startsWith(label));assert.ok(heading,`The ${label} subsection must retain its accessible label`);assert.equal(heading.size,proof.referenceHeadingSize,`${label} uses the topic-heading size`);}
  }else if(index==='4'){
   assert.equal(await page.locator('#editor-heading-4').evaluate(element=>element.classList.contains('editor-topic-anchor')),true,'The generic comfort title is only a validation focus anchor');
   const comfort=proof.headings.find(heading=>heading.text==='Kényelem');assert.ok(comfort,'Comfort options have their own subsection');assert.equal(comfort.size,proof.referenceHeadingSize);
-  if(await page.locator('#f-airConditioning').getAttribute('type')==='checkbox')for(const [name,label]of [['balcony','Legyen erkély'],['airConditioning','Legyen légkondi'],['privateGarden','Legyen saját kert']])if(await page.locator('#f-'+name).isVisible())assert.equal((await page.locator('label:has(#f-'+name+')').innerText()).trim(),label);
+  if(await page.locator('#f-airConditioning').getAttribute('type')==='checkbox')for(const [name,label]of [['balcony','Erkély'],['airConditioning','Légkondi'],['privateGarden','Saját kert']])if(await page.locator('#f-'+name).isVisible())assert.equal((await page.locator('label:has(#f-'+name+')').innerText()).trim(),label);
  }
  if(scroll&&proof.mobile){
   for(const fraction of [0,.5,1]){

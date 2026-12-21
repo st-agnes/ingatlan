@@ -9,12 +9,12 @@ public sealed record LandingSearchPrefill(Location[] Locations, string Type, dec
     string[] Buildings, string[] ConstructionAges, string[] Views, string CeilingHeight, decimal[] Floors,
     string[] HeatingTypes, bool Balcony, bool Elevator, bool ExcludeTopFloor = false,
     bool ExcludeGroundFloorAndBelow = false, bool AirConditioning = false, bool PrivateGarden = false,
-    string AtticPreference = "", string MinEnergyRating = "");
+    string AtticPreference = "", string MinEnergyRating = "", bool HigherFloorWithElevator = false, string MoveIn = "", string Financing = "");
 public sealed record LandingPropertyPrefill(Location[] Locations, string Type, decimal Price, decimal Area, decimal Rooms,
     int? WholeRooms, int? HalfRooms, decimal? LotArea, string Condition, string Building, string ConstructionAge,
     string View, string CeilingHeight, decimal? Floor, string HeatingType, bool? Balcony, bool Elevator,
     int? BuildingFloors = null, bool? AirConditioning = null, bool? PrivateGarden = null, bool FloorIsUpperRange = false,
-    bool? IsAttic = null, string EnergyRating = "", string EnergyRatingScheme = "");
+    bool? IsAttic = null, string EnergyRating = "", string EnergyRatingScheme = "", int? ConstructionYear = null, bool ConstructionYearExact = false);
 
 internal static class LandingPrefill
 {
@@ -70,7 +70,8 @@ internal static class LandingPrefill
             !house && search.ExcludeGroundFloorAndBelow, search.AirConditioning,
             type == "Lakás" && search.PrivateGarden,
             house || search.AtticPreference is not ("only" or "exclude") ? "" : search.AtticPreference,
-            PropertyAttributes.EnergyRatings.Contains(search.MinEnergyRating) ? search.MinEnergyRating : "");
+            PropertyAttributes.EnergyRatings.Contains(search.MinEnergyRating) ? search.MinEnergyRating : "", !house && search.HigherFloorWithElevator,
+            Rules.PublicText(search.MoveIn, 100), Rules.PublicText(search.Financing, 255));
     }
 
     public static LandingPropertyPrefill Property(Property property, Location location)
@@ -89,7 +90,7 @@ internal static class LandingPrefill
             !house && property.BuildingFloors is >= 0 and <= 200 ? property.BuildingFloors : null,
             property.AirConditioning, type == "Lakás" ? property.PrivateGarden : null, !house && property.FloorIsUpperRange && property.Floor == 9m,
             house ? null : property.IsAttic, property.EnergyRatingScheme == "2023" && PropertyAttributes.EnergyRatings.Contains(property.EnergyRating) ? property.EnergyRating : "",
-            property.EnergyRatingScheme == "2023" && PropertyAttributes.EnergyRatings.Contains(property.EnergyRating) ? "2023" : "");
+            property.EnergyRatingScheme == "2023" && PropertyAttributes.EnergyRatings.Contains(property.EnergyRating) ? "2023" : "", property.ConstructionYear, property.ConstructionYearExact);
     }
 
     private static Location PropertyLocation(Property property, Location fallback)

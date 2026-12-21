@@ -27,6 +27,7 @@ public static class TestActivitySeed
                 || !references.TryGetValue(scenario.Property, out var propertyRef) || propertyRef.Kind != "property"
                 || !references.TryGetValue(scenario.Search, out var searchRef) || searchRef.Kind != "search"
                 || scenario.MinutesAgo is < 0 or > 43200
+                || scenario.RecipientSeen && scenario.Actors.Length != 1
                 || scenario.PropertyMessageRead && scenario.PropertyMessage is null
                 || scenario.SearchMessageRead && scenario.SearchMessage is null
                 || !pairs.Add((propertyRef.Id, searchRef.Id)))
@@ -80,12 +81,29 @@ public static class TestActivitySeed
                     PropertyId = property.Id, SearchRequestId = search.Id,
                     ActorKind = kind, ActorUserId = actor.Id, Liked = true, Charged = cost, CreatedAt = at
                 };
+                if (scenario.RecipientSeen) decision.RecipientSeenAt = at.AddDays(1);
                 decisions.Add(decision); actor.Credits -= cost;
                 if (cost > 0) credits.Add(new CreditEntry {
                     Id = TestDataSeed.StableId($"activity-charge:{scenario.Key}:{kind}"), UserId = actor.Id,
                     Amount = -cost, DecisionId = decision.Id, Description = "Előkészített tesztérdeklődés", CreatedAt = at
                 });
                 Add(ActivityNotifications.IncomingLike(decision, property, search, actorGivenName: actor.FirstName), scenario.ReadIncoming);
+                if (scenario.Actors.Length == 1 && LikeRefundPolicy.IsDue(decision, now, null))
+                {
+                    var refundedAt = LikeRefundPolicy.Deadline(decision);
+                    decision.RefundedAt = refundedAt; actor.Credits = checked(actor.Credits + cost);
+                    credits.Add(new CreditEntry {
+                        Id = TestDataSeed.StableId($"activity-refund:{scenario.Key}:{kind}"), UserId = actor.Id,
+                        Amount = cost, RefundedDecisionId = decision.Id,
+                        Description = "14 napja megválaszolatlan kedvelés visszatérítése", CreatedAt = refundedAt
+                    });
+                    var refund = new UserNotification {
+                        Id = TestDataSeed.StableId($"activity-refund-notification:{scenario.Key}:{kind}"),
+                        UserId = actor.Id, DecisionId = decision.Id, Amount = cost, CreatedAt = refundedAt,
+                        Text = $"Visszakaptál {cost} kreditet, mert kapcsolatfelvételi kérelmedet 14 napon belül nem nézték meg és nem válaszolták meg."
+                    };
+                    notifications.Add(refund);
+                }
             }
             if (scenario.Actors.Length == 1)
             {
@@ -128,7 +146,7 @@ public static class TestActivitySeed
 
 public sealed record TestActivityScenario(string Key, string Property, string Search, string[] Actors,
     string? PropertyMessage = null, string? SearchMessage = null, bool ReadIncoming = false, bool AllowApproximate = false,
-    bool PropertyMessageRead = false, bool SearchMessageRead = false, int? MinutesAgo = null);
+    bool PropertyMessageRead = false, bool SearchMessageRead = false, int? MinutesAgo = null, bool RecipientSeen = false);
 public sealed record TestActivityPlan(Decision[] Decisions, Match[] Matches, Message[] Messages, UserNotification[] Notifications)
 {
     public PropertyImpression[] PropertyImpressions { get; init; } = [];

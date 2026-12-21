@@ -24,6 +24,7 @@ export async function checkPublicListingRefinements(call,baseProperty){
  const buyer=accounts.buyer.token,seller=accounts.seller.token;
  const base={...baseProperty,hideStreet:true,hideHouseNumber:true,title:'Minden adattal bemutatott otthon',price:52345678,area:83.5,rooms:3.5,
   description:'Világos szobák és tágas konyha.',floor:10,buildingFloors:15,floorIsUpperRange:false,
+  constructionYear:new Date().getUTCFullYear()-5,constructionYearExact:true,
   balcony:null,airConditioning:null,privateGarden:null,insulated:null,solarPanels:null,isAttic:null,
   energyRating:'A++',energyRatingScheme:'',street:'OTTHONRA TEST',houseNumber:'82',postalCode:null,
   heatingType:'Gázkazán',images:['https://images.example.test/first.jpg','https://images.example.test/second.jpg']};
@@ -49,6 +50,7 @@ export async function checkPublicListingRefinements(call,baseProperty){
  assert.equal(detail.key,propertyKey);assert.equal(detail.sourceKey,propertyKey);assert.equal(detail.kind,'property');
  assert.equal(detail.href,'/ingatlan/'+propertyKey);
  assert.equal(detail.listing.title,base.title);assert.deepEqual(detail.listing.images,base.images);
+ for(const field of ['constructionYear','constructionYearExact']){assert.equal(detail.listing[field],base[field]);assert.equal(detail.prefill[field],base[field]);}
  for(const key of ['address','street','houseNumber'])assert.equal(detail.listing[key],'');
  const noPrivate=(item,ids=[])=>{
   const raw=JSON.stringify(item);
@@ -121,11 +123,11 @@ export async function checkPublicListingRefinements(call,baseProperty){
  const cloneBody={...criteria,title:'Másolható részletes keresés',minPrice:null,maxPrice:75000000,minArea:70,maxArea:null,minRooms:3,maxRooms:null,
   conditions:['Jó','Új/felújított'],buildings:['Tégla'],constructionAges:['10 évnél fiatalabb'],views:['Kertre néző'],ceilingHeight:'3 m feletti',
   floors:[0.5,8],heatingTypes:['Gázkazán','Hőszivattyú'],balcony:true,elevator:true,excludeTopFloor:true,airConditioning:true,privateGarden:true,
-  atticPreference:'exclude',minEnergyRating:'C',moveIn:'3 hónapon belül',financing:'Saját megtakarítás'};
+  atticPreference:'exclude',minEnergyRating:'C',higherFloorWithElevator:true,moveIn:'3 hónapon belül',financing:'Főként önerő'};
  const clonedSearch=await call('/searches',{token:buyer,method:'POST',body:cloneBody,status:201});
  const searchKey=source('search',clonedSearch.id),searchPath='/public/listings/search/'+searchKey;
  const searchDetail=await call(searchPath);noPrivate(searchDetail,[clonedSearch.id]);
- for(const key of ['minPrice','maxPrice','minArea','maxArea','minRooms','maxRooms','conditions','buildings','constructionAges','views','ceilingHeight','floors','balcony','elevator','excludeTopFloor','airConditioning','privateGarden','atticPreference','minEnergyRating','moveIn','financing'])assert.deepEqual(searchDetail.clonePrefill[key],cloneBody[key],key+' must round-trip into the anonymous search clone');
+ for(const key of ['minPrice','maxPrice','minArea','maxArea','minRooms','maxRooms','conditions','buildings','constructionAges','views','ceilingHeight','floors','balcony','elevator','excludeTopFloor','airConditioning','privateGarden','atticPreference','minEnergyRating','higherFloorWithElevator','moveIn','financing'])assert.deepEqual(searchDetail.clonePrefill[key],cloneBody[key],key+' must round-trip into the anonymous search clone');
  assert.equal(Object.hasOwn(searchDetail.clonePrefill,'description'),false,'Cloning a search must not reuse the original advertiser description');
  assert.deepEqual(searchDetail.clonePrefill.heatingTypes,['Gázkazán / cirkó','Hőszivattyú']);
  assert.deepEqual(searchDetail.clonePrefill.locations.map(row=>row.id),cloneBody.locationIds);

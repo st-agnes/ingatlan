@@ -1,6 +1,6 @@
 import {MAX_PROPERTY_PHOTOS} from './property-photo-policy.js';
 import {getLocation, isPropertyLocation, registerLocations, MAX_SEARCH_LOCATIONS} from './locations.js';
-import {CONDITION_OPTIONS, BUILDING_OPTIONS, CONSTRUCTION_AGE_OPTIONS, VIEW_OPTIONS, HEATING_OPTIONS, CEILING_HEIGHT_OPTIONS, FLOOR_OPTIONS, normalizeCondition, normalizeBuilding, normalizeHeating, normalizeSearchRoomBound} from './attributes.js';
+import {CONDITION_OPTIONS, BUILDING_OPTIONS, CONSTRUCTION_AGE_OPTIONS, VIEW_OPTIONS, HEATING_OPTIONS, CEILING_HEIGHT_OPTIONS, FLOOR_OPTIONS, normalizeCondition, normalizeBuilding, normalizeHeating, normalizeSearchRoomBound, normalizeConstructionYear, constructionAgeForProperty} from './attributes.js';
 
 import {energyCode,knownEnergyRating} from './energy-rating.js';
 
@@ -77,9 +77,9 @@ export function sameDraftOrigin(draft,entityKind,origin) {
   return previous?.kind===candidate.kind && (candidate.kind==='blank'?previous.entityKind===candidate.entityKind:previous.key===candidate.key&&previous.mode===candidate.mode);
 }
 const textFields = {title:150, description:6000, type:40, city:120, district:20, locationId:200, address:500, neighborhood:180, street:180, houseNumber:32, postalCode:4, streetId:64, condition:80, building:80, constructionAge:80, view:80, ceilingHeight:80, heatingType:80, secondaryHeatingType:80, energyRating:20, energyRatingScheme:20, minEnergyRating:20, atticPreference:20, parkingType:200, moveIn:200, financing:300};
-const numericFields = ['photoCapacity','photoPurchaseCredits','price','area','rooms','wholeRooms','halfRooms','lotArea','floor','buildingFloors','minPrice','maxPrice','publicMaxPrice','minArea','maxArea','minRooms','maxRooms'];
+const numericFields = ['photoCapacity','photoPurchaseCredits','price','area','rooms','wholeRooms','halfRooms','lotArea','floor','buildingFloors','constructionYear','minPrice','maxPrice','publicMaxPrice','minArea','maxArea','minRooms','maxRooms'];
 // sharedGarden is retained here only so old frozen creation payloads keep their receipt hash.
-const booleanFields = ['balcony','elevator','insulated','airConditioning','solarPanels','privateGarden','sharedGarden','floorIsUpperRange','excludeTopFloor','excludeGroundFloorAndBelow','hideStreet','hideHouseNumber','hideMaxPrice','isAttic'];
+const booleanFields = ['balcony','elevator','insulated','airConditioning','solarPanels','privateGarden','sharedGarden','floorIsUpperRange','excludeTopFloor','excludeGroundFloorAndBelow','hideStreet','hideHouseNumber','hideMaxPrice','isAttic','constructionYearExact','higherFloorWithElevator'];
 const listFields = ['locationIds','districts','conditions','buildings','constructionAges','views','floors','heatingTypes','parkingTypes','images'];
 /** Persist only editable form fields. Authentication and origin metadata never enter an entity payload. */
 export function sanitizeDraftData(value = {}, kind = 'search') {
@@ -126,6 +126,7 @@ function normalizedDraft(value) {
   // original payload so retries still match an already accepted receipt.
   if (result.kind==='search' && result.phase==='editing' && !value.completedData)
     for (const field of ['minRooms','maxRooms']) if (Object.hasOwn(result.data,field)) result.data[field]=normalizeSearchRoomBound(result.data[field]);
+  if (result.kind==='property' && result.phase==='editing' && !value.completedData && (Object.hasOwn(result.data,'constructionYear') || Object.hasOwn(result.data,'constructionAge'))) {Object.assign(result.data,normalizeConstructionYear(result.data));delete result.data.constructionAge;}
   const origin=normalizeDraftOrigin(value.origin,value.kind);if (origin) result.origin=origin;
   if (typeof value.expectedEmail === 'string' && email(value.expectedEmail)) result.expectedEmail=email(value.expectedEmail);
   if (typeof value.ownerId === 'string' && value.ownerId.trim()) result.ownerId=value.ownerId.slice(0,100);
@@ -193,7 +194,7 @@ export function isEmptySearchDraft(draft) {
   if (!Object.hasOwn(data,'locationIds') && ['city','district','locationId'].some(field=>filled(data[field]))) return false;
   if (['description','type','condition','building','constructionAge','view','ceilingHeight','heatingType','minEnergyRating','atticPreference','moveIn','financing'].some(field=>filled(data[field]))) return false;
   if (['minPrice','maxPrice','publicMaxPrice','minArea','maxArea','minRooms','maxRooms'].some(field=>filled(data[field]))) return false;
-  if (['balcony','elevator','airConditioning','privateGarden','excludeTopFloor','excludeGroundFloorAndBelow'].some(field=>data[field]===true||data[field]==='true')) return false;
+  if (['balcony','elevator','airConditioning','privateGarden','excludeTopFloor','excludeGroundFloorAndBelow','higherFloorWithElevator'].some(field=>data[field]===true||data[field]==='true')) return false;
   if (['conditions','buildings','constructionAges','views','floors','heatingTypes'].some(field=>Array.isArray(data[field])?data[field].some(filled):filled(data[field]))) return false;
   return true;
 }
@@ -238,13 +239,14 @@ export function sanitizeTeaserPrefill(kind,value={}, {pricesInHuf=false}={}) {
   const numbers=kind==='property'?['price','area','rooms','wholeRooms','halfRooms','lotArea','floor','buildingFloors']:['minPrice','maxPrice','minArea','maxArea','minRooms','maxRooms'];
   for (const field of numbers) {const number=finite(kind==='search'&&field==='maxPrice'?(source.publicMaxPrice==null||source.publicMaxPrice===''?source.maxPrice:source.publicMaxPrice):source[field]);data[field]=number!=null && pricesInHuf && ['price','minPrice','maxPrice'].includes(field)?number/1000000:number;}
   if (kind==='search') for (const field of ['minRooms','maxRooms']) data[field]=normalizeSearchRoomBound(data[field]);
-  if (kind==='property') for (const [field,options,normalize] of [['condition',CONDITION_OPTIONS,normalizeCondition],['building',BUILDING_OPTIONS,normalizeBuilding],['constructionAge',CONSTRUCTION_AGE_OPTIONS],['view',VIEW_OPTIONS],['heatingType',HEATING_OPTIONS,normalizeHeating]]) data[field]=knownChoice(source[field],options,normalize);
+  if (kind==='property') for (const [field,options,normalize] of [['condition',CONDITION_OPTIONS,normalizeCondition],['building',BUILDING_OPTIONS,normalizeBuilding],['view',VIEW_OPTIONS],['heatingType',HEATING_OPTIONS,normalizeHeating]]) data[field]=knownChoice(source[field],options,normalize);
   else {
     for (const [field,options,normalize] of [['conditions',CONDITION_OPTIONS,normalizeCondition],['buildings',BUILDING_OPTIONS,normalizeBuilding],['constructionAges',CONSTRUCTION_AGE_OPTIONS],['views',VIEW_OPTIONS],['heatingTypes',HEATING_OPTIONS,normalizeHeating]]) data[field]=[...new Set((Array.isArray(source[field])?source[field]:[]).slice(0,50).map(value=>knownChoice(value,options,normalize)).filter(Boolean))];
     data.floors=[...new Set((Array.isArray(source.floors)?source.floors:[]).slice(0,50).map(finite).map(value=>Number.isInteger(value)&&value>=8&&value<=11?8:value).filter(value=>value!=null&&FLOOR_OPTIONS.some(option=>option.value===value)))];
   }
   data.ceilingHeight=knownChoice(source.ceilingHeight,CEILING_HEIGHT_OPTIONS);data.balcony=kind==='property'?(typeof source.balcony==='boolean'?source.balcony:null):source.balcony===true;data.elevator=source.elevator===true;
   if (kind==='property') {
+    Object.assign(data,normalizeConstructionYear(source));data.constructionAge=constructionAgeForProperty(data);
     if (!Number.isInteger(data.buildingFloors) || data.buildingFloors<0 || data.buildingFloors>200 || data.floor!=null && data.floor>data.buildingFloors && !(data.floor===0.5 && data.buildingFloors===0)) data.buildingFloors=null;
     data.floorIsUpperRange=data.floor===9 && source.floorIsUpperRange===true;
     data.isAttic=data.type==='Ház'?null:typeof source.isAttic==='boolean'?source.isAttic:null;
@@ -256,6 +258,7 @@ export function sanitizeTeaserPrefill(kind,value={}, {pricesInHuf=false}={}) {
     data.atticPreference=data.type!=='Ház'&&['only','exclude'].includes(source.atticPreference)?source.atticPreference:'';
     data.minEnergyRating=energyCode(source.minEnergyRating);
     data.excludeTopFloor=data.type!=='Ház' && source.excludeTopFloor===true;
+    data.higherFloorWithElevator=data.type!=='Ház' && source.higherFloorWithElevator===true;
     data.excludeGroundFloorAndBelow=data.type!=='Ház' && source.excludeGroundFloorAndBelow===true;
     data.airConditioning=source.airConditioning===true;
     data.privateGarden=data.type==='Lakás' && source.privateGarden===true;
@@ -270,7 +273,8 @@ export function suggestEntityTitle(kind,data={}) {
   const type=propertyTypes.includes(data.type)?data.type:'Ingatlan';
   const place=places[0]?.label || '';
   const suffix=places.length>1?` +${places.length-1} helyszín`:'';
-  const start=kind==='property'?`${type} eladó`:`${type} keresés`;
+  const sought=({'Lakás':'Lakást','Ház':'Házat','Telek':'Telket','Nyaraló':'Nyaralót','Garázs':'Garázst','Iroda':'Irodát','Üzlethelyiség':'Üzlethelyiséget','Egyéb':'Ingatlant','Ingatlan':'Ingatlant'})[type];
+  const start=kind==='property'?`${type} eladó`:`${sought} keresek`;
   const number=value=>new Intl.NumberFormat('hu-HU',{maximumFractionDigits:2}).format(value);
   const detail=(value,unit)=>{const parsed=finite(value);return parsed!=null && parsed>0?`${number(parsed)}${unit}`:'';};
   const price=kind==='property'?detail(data.price,' M Ft'):detail(data.publicMaxPrice==null||data.publicMaxPrice===''?data.maxPrice:data.publicMaxPrice,' M Ft-ig');
@@ -300,12 +304,12 @@ export function prefillFromTeaser(targetKind,teaser,{locations}={}) {
     const minRooms=rooms!=null?Math.floor(rooms):null;
     Object.assign(data,{minPrice:null,maxPrice,publicMaxPrice:null,hideMaxPrice:false,minArea:minArea>0?minArea:null,maxArea:null,minRooms:minRooms>=1?minRooms:null,maxRooms:null});
     for (const [field,plural,options,normalize] of [['condition','conditions',CONDITION_OPTIONS,normalizeCondition],['building','buildings',BUILDING_OPTIONS,normalizeBuilding],['constructionAge','constructionAges',CONSTRUCTION_AGE_OPTIONS],['view','views',VIEW_OPTIONS],['heatingType','heatingTypes',HEATING_OPTIONS,normalizeHeating]]) {
-      const choice=knownChoice(source[field],options,normalize);data[plural]=choice?[choice]:[];
+      const choice=knownChoice(field==='constructionAge'?constructionAgeForProperty(source):source[field],options,normalize);data[plural]=choice?[choice]:[];
     }
     data.ceilingHeight=knownChoice(source.ceilingHeight,CEILING_HEIGHT_OPTIONS);
     const floor=finite(source.floor);data.floors=floor==null?[]:FLOOR_OPTIONS.some(option=>option.value===Math.min(8,floor))?[Math.min(8,floor)]:[];
     data.balcony=source.balcony===true;data.elevator=source.elevator===true;
-    data.excludeTopFloor=false;data.excludeGroundFloorAndBelow=false;
+    data.excludeTopFloor=false;data.excludeGroundFloorAndBelow=false;data.higherFloorWithElevator=false;
     data.atticPreference=typeof source.isAttic==='boolean'?(source.isAttic?'only':'exclude'):'';
     data.minEnergyRating=knownEnergyRating(source)>=0?energyCode(source.energyRating):'';
     data.airConditioning=source.airConditioning===true;
@@ -315,7 +319,7 @@ export function prefillFromTeaser(targetKind,teaser,{locations}={}) {
     for (const [min,max,target] of [['minPrice','maxPrice','price'],['minArea','maxArea','area'],['minRooms','maxRooms','rooms']]) {
       const low=finite(source[min]),high=finite(source[max]);if (low!=null && low===high) data[target]=low;
     }
-    for (const [plural,field,options,normalize] of [['conditions','condition',CONDITION_OPTIONS,normalizeCondition],['buildings','building',BUILDING_OPTIONS,normalizeBuilding],['constructionAges','constructionAge',CONSTRUCTION_AGE_OPTIONS],['views','view',VIEW_OPTIONS],['heatingTypes','heatingType',HEATING_OPTIONS,normalizeHeating]]) {const choice=single(source[plural],options,normalize);if (choice) data[field]=choice;}
+    for (const [plural,field,options,normalize] of [['conditions','condition',CONDITION_OPTIONS,normalizeCondition],['buildings','building',BUILDING_OPTIONS,normalizeBuilding],['views','view',VIEW_OPTIONS],['heatingTypes','heatingType',HEATING_OPTIONS,normalizeHeating]]) {const choice=single(source[plural],options,normalize);if (choice) data[field]=choice;}
     const ceilingHeight=knownChoice(source.ceilingHeight,CEILING_HEIGHT_OPTIONS);if (ceilingHeight) data.ceilingHeight=ceilingHeight;
     if (source.atticPreference!=='only' && Array.isArray(source.floors) && source.floors.length===1 && finite(source.floors[0])!=null && finite(source.floors[0])<8) data.floor=finite(source.floors[0]);
     if(source.atticPreference==='exclude')data.isAttic=false;
@@ -324,7 +328,7 @@ export function prefillFromTeaser(targetKind,teaser,{locations}={}) {
     if (source.airConditioning===true) data.airConditioning=true;
     if (data.type==='Lakás' && source.privateGarden===true) data.privateGarden=true;
   }
-  if (data.type==='Ház') {data.balcony=false;data.elevator=false;if (targetKind==='search') {data.floors=[];data.excludeTopFloor=false;data.excludeGroundFloorAndBelow=false;}else {delete data.floor;delete data.floorIsUpperRange;delete data.buildingFloors;}}
+  if (data.type==='Ház') {data.balcony=false;data.elevator=false;if (targetKind==='search') {data.floors=[];data.excludeTopFloor=false;data.excludeGroundFloorAndBelow=false;data.higherFloorWithElevator=false;}else {delete data.floor;delete data.floorIsUpperRange;delete data.buildingFloors;}}
   data.title=suggestEntityTitle(targetKind,data);
   return sanitizeDraftData(data,targetKind);
 }

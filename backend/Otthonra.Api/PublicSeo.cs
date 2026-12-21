@@ -153,7 +153,7 @@ public static class PublicSeo
         + Fact("Irányár", Number(item, "price", " Ft")) + Fact("Alapterület", Number(item, "area", " m²")) + Fact("Szobák", RoomLabel(item))
         + Fact("Telekméret", Number(item, "lotArea", " m²"))
         + Fact("Állapot", Text(item, "condition")) + Fact("Emelet", Floor(item)) + Fact("Az épület emeleteinek száma", Number(item, "buildingFloors"))
-        + Fact("Tetőtéri ingatlan", YesNo(item, "isAttic")) + Fact("Építés éve", Text(item, "constructionAge")) + Fact("Kilátás", Text(item, "view"))
+        + Fact("Tetőtéri ingatlan", YesNo(item, "isAttic")) + Fact("Építés éve", ConstructionYearLabel(item)) + Fact("Kilátás", Text(item, "view"))
         + Fact("Falazat", Text(item, "building")) + Fact("Belmagasság", Text(item, "ceilingHeight")) + Fact("Fűtés típusa", Text(item, "heatingType"))
         + Fact("Erkély", YesNo(item, "balcony")) + Fact("Lift", Text(item, "type") == "Ház" ? null : YesNo(item, "elevator")) + Fact("Légkondi", YesNo(item, "airConditioning"))
         + Fact("Saját kert", YesNo(item, "privateGarden")) + Fact("Szigetelés", YesNo(item, "insulated")) + Fact("Napelem", YesNo(item, "solarPanels"))
@@ -183,6 +183,11 @@ public static class PublicSeo
     private static string[] Strings(JsonElement item, string name) => item.TryGetProperty(name, out var values) && values.ValueKind == JsonValueKind.Array
         ? values.EnumerateArray().Where(value => value.ValueKind == JsonValueKind.String).Select(value => value.GetString()!).ToArray() : [];
     private static string? Number(JsonElement item, string name, string suffix = "") => item.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out var number) ? number.ToString("0.##", Hungarian) + suffix : null;
+    private static string? ConstructionYearLabel(JsonElement item)
+    {
+        if (!item.TryGetProperty("constructionYear", out var value) || value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out var year)) return null;
+        return ConstructionYears.Label(year, item.TryGetProperty("constructionYearExact", out var exact) && exact.ValueKind == JsonValueKind.True);
+    }
     private static string? RoomLabel(JsonElement item)
     {
         var whole = Number(item, "wholeRooms"); var half = Number(item, "halfRooms");

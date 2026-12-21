@@ -50,6 +50,7 @@ public sealed class CompiledSearch
             ExcludeGroundFloorAndBelow = !House && input.ExcludeGroundFloorAndBelow,
             AirConditioning = input.AirConditioning,
             PrivateGarden = Flat && input.PrivateGarden,
+            HigherFloorWithElevator = !House && input.HigherFloorWithElevator,
             AtticPreference = House ? "" : input.AtticPreference, MinEnergyRating = input.MinEnergyRating
         };
         Cities = cities; DistrictIds = districtIds; NeighborhoodIds = neighborhoodIds; StreetIds = streetIds;
@@ -219,6 +220,7 @@ public static class MatchingRanking
             : ((search.ConditionMinimum ?? 0) - condition) / 3m, "Állapot");
         var floorLoss = search.Floors.Length == 0 ? (s.AtticPreference == "only" ? 1m : 0m) : KnownFloor(property)
             ? search.Floors.Min(wanted => wanted == 8m && property.Floor!.Value >= 8m ? 0m : Math.Abs(wanted - property.Floor!.Value) / 5m) : 1m;
+        if (PropertyAttributes.HigherFloorSatisfied(property, search.Floors, s.HigherFloorWithElevator)) floorLoss = 0m;
         if (s.AtticPreference == "only") floorLoss = Math.Min(floorLoss, property.IsAttic == true ? 0m : 1m);
         if (s.ExcludeTopFloor && !BelowTopFloor(property)) floorLoss = Math.Max(floorLoss, 1m);
         if (s.ExcludeGroundFloorAndBelow && !AboveGroundFloor(property)) floorLoss = Math.Max(floorLoss, 1m);
@@ -305,11 +307,12 @@ public static class MatchingRanking
         if (!q.House && q.Floors.Length > 0)
         {
             var choices = q.Floors.Select(value => Floor(value, bucket: true));
+            if (s.HigherFloorWithElevator) choices = choices.Append("Lifttel magasabb emelet is megfelelő");
             if (s.AtticPreference == "only") choices = choices.Append("Tetőtéri ingatlan");
             var actual = KnownFloor(p) ? Floor(p.Floor!.Value, p.FloorIsUpperRange) : "Nincs megadva";
             if (s.AtticPreference == "only" && p.IsAttic == true) actual += " (tetőtéri ingatlan)";
             Add("floor", "Emelet", string.Join(" vagy ", choices), actual,
-                PropertyAttributes.FloorSelectionSatisfied(p, q.Floors, s.AtticPreference));
+                PropertyAttributes.FloorSelectionSatisfied(p, q.Floors, s.AtticPreference, s.HigherFloorWithElevator));
         }
         if (!q.House && s.Elevator) Add("elevator", "Lift", "Van lift", p.Elevator ? "Van lift" : "Nincs lift", p.Elevator);
         if (!q.House && s.Balcony) Add("balcony", "Erkély", "Van erkély", p.Balcony is null ? "Nincs megadva" : p.Balcony == true ? "Van erkély" : "Nincs erkély", p.Balcony == true);

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {editorField,editorStep,editorSave,choosePropertyType,setAttributeChoice,assertEditorNavigation,assertKeyboardNavigation,assertRoomSteppers,installEditorViewportMock,settleEditorLayout,fillRoomBound,assertMoveInChoices,assertDescriptionPrivacy,setHeatingRequirement,assertRequiredFeedback} from './editor-browser-helpers.mjs';
+import {editorField,editorStep,editorSave,choosePropertyType,setAttributeChoice,assertEditorNavigation,assertKeyboardNavigation,assertRoomSteppers,setSearchFloor,installEditorViewportMock,settleEditorLayout,fillRoomBound,assertMoveInChoices,assertDescriptionPrivacy,setHeatingRequirement,assertRequiredFeedback} from './editor-browser-helpers.mjs';
 
 const modulePath=process.env.PLAYWRIGHT_MODULE;
 const playwrightUrl=modulePath?(modulePath.startsWith('file:')?modulePath:pathToFileURL(resolve(modulePath)).href):new URL('../.local/browser-tests/node_modules/playwright/index.mjs',import.meta.url).href;
@@ -134,7 +134,7 @@ async function createWizard(page,interact,kind,viewport){
   await page.locator('input[name="parkingTypes"][value="Garázs"]').check();await page.locator('input[name="parkingTypes"][value="Udvari beálló"]').check();
   assert.equal(await page.locator('#entity-amenities').isVisible(),false);
  }else{
-  await setHeatingRequirement(page,'Hőszivattyú',true,interact);await setAttributeChoice(page,'ceilingHeight','3 m feletti',interact);await (await editorField(page,'input[name="floors"][value="0"]',interact)).check();await page.locator('#f-elevator').check();await editorStep(page,4,interact);
+  await setHeatingRequirement(page,'Hőszivattyú',true,interact);await setAttributeChoice(page,'ceilingHeight','3 m feletti',interact);await setSearchFloor(page,'0',true,interact);await page.locator('#f-elevator').check();await editorStep(page,4,interact);
  }
  await page.locator('#onboarding-page').evaluate(()=>document.scrollingElement.scrollTo({top:0,behavior:'instant'}));await mkdir(screenshots,{recursive:true});await page.screenshot({path:resolve(screenshots,`form-refinements-comfort-${kind}-${viewport.name}.png`)});
  await interact(page.locator('#editor-next'));await verifyProgress(page,kind,5);
@@ -232,7 +232,7 @@ async function verifyCriteriaSummary(page,interact,kind,viewport){
   const {STORAGE_KEY}=await import('/model.js'),raw=JSON.parse(localStorage.getItem(STORAGE_KEY));
   if(kind==='property')Object.assign(raw.properties.find(item=>item.id==='own-p1'),{
    type:'Lakás',title:'Összesített tesztotthon',locationId:'district:Budapest:5',city:'Budapest',district:'V.',neighborhood:'Belváros',address:'Nádor utca 12',addressDetails:{street:'Nádor utca',streetId:'street:355740bed13e780fde94a78c',houseNumber:'12',postalCode:'1051'},hideStreet:true,hideHouseNumber:true,
-   price:95.5,area:72.5,lotArea:null,rooms:3.5,wholeRooms:3,halfRooms:1,floor:0,condition:'Jó',building:'Tégla',constructionAge:'10–30 év közötti',view:'Panorámás',ceilingHeight:'3 m feletti',
+   price:95.5,area:72.5,lotArea:null,rooms:3.5,wholeRooms:3,halfRooms:1,floor:0,condition:'Jó',building:'Tégla',constructionYear:new Date().getUTCFullYear()-20,constructionYearExact:false,view:'Panorámás',ceilingHeight:'3 m feletti',
    heatingType:'Hőszivattyú',secondaryHeatingType:'Klíma',insulated:false,energyRating:'BB',airConditioning:true,solarPanels:false,parkingTypes:['Udvari beálló','Garázs'],parkingType:'Udvari beálló, Garázs',balcony:false,elevator:true,
    description:'Eladói összesítő <b>szöveg</b>',images:['https://images.unsplash.com/photo-1600585154340-be6161a56a0c','https://images.unsplash.com/photo-1600585154340-be6161a56a0c?view=2']
   });
@@ -248,7 +248,7 @@ async function verifyCriteriaSummary(page,interact,kind,viewport){
  if(kind==='property'){
   await summaryIncludes(page,'locationId','Budapest','V.');await summaryIncludes(page,'neighborhood','Belváros');await summaryIncludes(page,'address','Nádor utca 12','(elrejtve)');assert.equal(await page.locator('[data-summary-field=addressVisibility]').count(),0,'Visibility is annotated inline with the exact address');
   await summaryIncludes(page,'price',/95[,.]5/,'M Ft');await summaryIncludes(page,'area',/72[,.]5/,'m²');await summaryIncludes(page,'rooms','3','1','fél');await summaryIncludes(page,'floor','Földszint');
-  for(const [key,value]of Object.entries({condition:'Jó',building:'Tégla',constructionAge:'10–30 év közötti',view:'Panorámás',ceilingHeight:'3 m feletti',heatingType:'Hőszivattyú',insulated:'Nincs',energyRating:'BB',airConditioning:'Van',solarPanels:'Nincs',balcony:'Nincs',elevator:'Van'}))await summaryIncludes(page,key,value);
+  for(const [key,value]of Object.entries({condition:'Jó',building:'Tégla',constructionYear:`${new Date().getUTCFullYear()-20} körüli`,view:'Panorámás',ceilingHeight:'3 m feletti',heatingType:'Hőszivattyú',insulated:'Nincs',energyRating:'BB',airConditioning:'Van',solarPanels:'Nincs',balcony:'Nincs',elevator:'Van'}))await summaryIncludes(page,key,value);
   assert.equal(await page.locator('[data-summary-field=secondaryHeatingType]').count(),0,'Retired supplementary heating is not displayed as an active criterion');await summaryIncludes(page,'parkingTypes','Udvari beálló','Garázs');assert.equal(await page.locator('.criteria-summary-row[data-summary-field="images"] a').count(),2);
  }else{
   await summaryIncludes(page,'locationIds','Debrecen','Hajdúszoboszló','Budapest','V.');

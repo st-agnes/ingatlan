@@ -109,7 +109,7 @@ public static class PropertyAttributes
             && EnergyCertificates.MinimumSatisfied(property, search.MinEnergyRating)
             && (!search.AirConditioning || property.AirConditioning == true)
             && (type != "LAKAS" || !search.PrivateGarden || property.PrivateGarden == true)
-            && (type == "HAZ" || FloorSelectionSatisfied(property, floors, search.AtticPreference)
+            && (type == "HAZ" || FloorSelectionSatisfied(property, floors, search.AtticPreference, search.HigherFloorWithElevator)
                 && (!search.ExcludeTopFloor || BelowTopFloor(property))
                 && (!search.ExcludeGroundFloorAndBelow || AboveGroundFloor(property))
                 && (search.AtticPreference != "exclude" || AtticSatisfied(property, "exclude")));
@@ -117,10 +117,14 @@ public static class PropertyAttributes
 
     // "only" is the retained wire value for the attic choice: it is an
     // alternative to selected floors, while the exclusion flags stay conjunctive.
-    public static bool FloorSelectionSatisfied(Property property, decimal[] floors, string? atticPreference) =>
+    public static bool FloorSelectionSatisfied(Property property, decimal[] floors, string? atticPreference, bool higherFloorWithElevator = false) =>
         floors.Length == 0 && atticPreference != "only"
         || KnownFloor(property.Floor) && floors.Any(floor => floor == 8m ? property.Floor!.Value >= 8m : floor == property.Floor!.Value)
+        || HigherFloorSatisfied(property, floors, higherFloorWithElevator)
         || atticPreference == "only" && property.IsAttic == true;
+
+    public static bool HigherFloorSatisfied(Property property, decimal[] floors, bool allowed) =>
+        allowed && floors.Length > 0 && property.Elevator && KnownFloor(property.Floor) && property.Floor > floors.Max();
 
     public static bool AtticSatisfied(Property property, string? preference) => preference switch {
         "only" => property.IsAttic == true, "exclude" => property.IsAttic == false, _ => true
@@ -129,7 +133,7 @@ public static class PropertyAttributes
     {
         property.Condition = RequiredPropertyAttributes.Condition(input.Condition);
         property.Building = ChoicePreservingLegacy(input.Building, property.Building, Buildings, "falazat");
-        property.ConstructionAge = Choice(input.ConstructionAge, ConstructionAges, "építési korcsoport");
+        ConstructionYears.Apply(property, input);
         property.View = Choice(input.View, Views, "kilátás");
         property.CeilingHeight = Choice(input.CeilingHeight, CeilingHeights, "belmagasság");
         property.HeatingType = ChoicePreservingLegacy(input.HeatingType, property.HeatingType, HeatingTypes, "fűtéstípus");
@@ -170,6 +174,61 @@ public static class PropertyAttributes
         var attic = Rules.Optional(input.AtticPreference, 20);
         if (attic is not ("" or "only" or "exclude")) throw new ApiException(400, "Érvénytelen tetőtér-feltétel.");
         search.AtticPreference = Rules.Normalize(search.Type) == "HAZ" ? "" : attic;
+        search.HigherFloorWithElevator = Rules.Normalize(search.Type) != "HAZ" && input.HigherFloorWithElevator;
         search.MinEnergyRating = Choice(input.MinEnergyRating, EnergyRatings, "minimum energetikai besorolás");
     }
+}
+
+
+/// <summary>One persisted year plus precision; 1950 is the public "1950 or earlier" sentinel.</summary>
+public static class ConstructionYears
+{
+    public const int Earliest = 1950;
+    public const string ConstraintName = "CK_Properties_ConstructionYear";
+    public const string ConstraintSql = "(`ConstructionYear` IS NULL OR `ConstructionYear` BETWEEN 1950 AND 9999) AND `ConstructionYearExact` IN (0,1) AND (`ConstructionYearExact`=0 OR (`ConstructionYear` IS NOT NULL AND `ConstructionYear`>1950))";
+    public static void Validate(int? year, bool exact, int? currentYear = null)
+    {
+        if (year.HasValue && (year < Earliest || year > (currentYear ?? DateTime.UtcNow.Year)) || exact && (!year.HasValue || year == Earliest))
+            throw new ApiException(400, "Az építés éve 1950 és az aktuális év közé essen; pontos évszámként 1950 utáni évet adj meg.");
+    }
+    public static int? FromLegacy(string? category, int? currentYear = null)
+    {
+        var canonical = PropertyAttributes.ConstructionAges.FirstOrDefault(value => Rules.Normalize(value) == Rules.Normalize(category ?? ""));
+        var rank = Array.IndexOf(PropertyAttributes.ConstructionAges, canonical);
+        return rank < 0 ? null : Math.Max(Earliest, (currentYear ?? DateTime.UtcNow.Year) - new[] {5,20,35,45,60}[rank]);
+    }
+    public static int Rank(int? year, int? currentYear = null)
+    {
+        if (!year.HasValue || year < Earliest || year > (currentYear ?? DateTime.UtcNow.Year)) return -1;
+        var age = (currentYear ?? DateTime.UtcNow.Year) - year.Value;
+        return age < 10 ? 0 : age <= 30 ? 1 : age <= 40 ? 2 : age <= 50 ? 3 : 4;
+    }
+    public static string Category(int? year, int? currentYear = null)
+    {
+        var rank = Rank(year, currentYear);
+        return rank < 0 ? "" : PropertyAttributes.ConstructionAges[rank];
+    }
+    public static void Apply(Property property, PropertyInput input)
+    {
+        var year = input.ConstructionYear;
+        var exact = input.ConstructionYearExact;
+        if (year is null && exact) Validate(year, exact);
+        if (year is null && input.ConstructionAge is not null)
+        {
+            var category = PropertyAttributes.Choice(input.ConstructionAge, PropertyAttributes.ConstructionAges, "építési korcsoport");
+            // Old clients echo only the derived category on unrelated saves.
+            // Preserve a more specific stored fact instead of replacing it by a midpoint.
+            if (category.Length > 0 && property.ConstructionYear.HasValue && category == property.ConstructionAge)
+            {
+                year = property.ConstructionYear; exact = property.ConstructionYearExact;
+            }
+            else year = FromLegacy(category);
+        }
+        Validate(year, exact);
+        property.ConstructionYear = year; property.ConstructionYearExact = exact;
+    }
+    public static string Label(int? year, bool exact) => year is null ? "Nem adom meg / fogalmam sincs"
+        : year == Earliest ? "1950 vagy az előtti" : exact ? year.Value.ToString() : year + " körüli";
+    // YEAR(UTC_DATE()) is statement-constant: aging requires no row rewrite or extra query.
+    public static string RankSql(string alias = "p") => $"CASE WHEN {alias}.`ConstructionYear` IS NULL OR {alias}.`ConstructionYear`<1950 OR {alias}.`ConstructionYear`>YEAR(UTC_DATE()) THEN -1 WHEN YEAR(UTC_DATE())-{alias}.`ConstructionYear`<10 THEN 0 WHEN YEAR(UTC_DATE())-{alias}.`ConstructionYear`<=30 THEN 1 WHEN YEAR(UTC_DATE())-{alias}.`ConstructionYear`<=40 THEN 2 WHEN YEAR(UTC_DATE())-{alias}.`ConstructionYear`<=50 THEN 3 ELSE 4 END";
 }

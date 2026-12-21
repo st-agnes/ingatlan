@@ -52,7 +52,7 @@ async function fixture(browser,viewport){
  foreignSearch.ownerFirstName='Eszter';foreignSearch.ownerAccountType='private';foreignSearch.email='PRIVATE_FOREIGN_CONTACT@example.test';foreignSearch.phone='PRIVATE_FOREIGN_PHONE';
  const server={properties:[property(ids.property,ids.user,'Első eladó ingatlan'),property(ids.inactive,ids.user,'Második, nem aktív ingatlan')],searches:[ownedSearch],foreignSearch,active:{kind:'search',id:ids.search},notifications:initialNotices(),gets:[],writes:[],reads:[],messageReads:[],seenReads:[],incomingSeen:new Map(),incomingSeenReads:[],pendingPairCount:51,distinctPendingOwners:false,incomingPageGate:null,incomingPageGets:[],incomingSnapshots:new Map(),matchSnapshots:new Map(),matchPageGate:null,expiredIncomingIds:new Set(),incomingExpiries:new Map(),activations:[],incomingOffsets:[],decisions:[],deletions:[],unhandled:[],errors:[],markGate:null,messageReadGate:null,matchesGate:null,seenGate:null,includeProfileActivity:false,credits:100,lastVisit:null,visits:[],clock:Date.parse(timestamp)+600000};
  server.matches=[match(ids.match,property(ids.foreignProperty,'foreign-property-owner','Meglévő párosítás ingatlana'),ownedSearch)];
- const pendingPairs=(profile=server.active)=>{const own=profile?.kind==='property'?server.properties.find(item=>item.id===profile.id):null,allPairs=own?.id===ids.inactive?Array.from({length:server.pendingPairCount},(_,index)=>({property:clone(own),searchRequest:index===50?clone(server.foreignSearch):search(`40000000-0000-4000-8000-${String(index+100).padStart(12,'0')}`,server.distinctPendingOwners?'other-search-owner-'+index:'other-search-owner',`Újabb érdeklődő ${index+1}`),compatibilityScore:100,isExact:true,compatible:true,likedYou:true,likedAt:incomingTimestamp,incomingDecisionId:'50000000-0000-4000-8000-'+String(index+1).padStart(12,'0'),incomingSeenAt:server.incomingSeen.get('50000000-0000-4000-8000-'+String(index+1).padStart(12,'0'))||null,isExpired:server.expiredIncomingIds.has('50000000-0000-4000-8000-'+String(index+1).padStart(12,'0')),expiresAt:server.incomingExpiries.get('50000000-0000-4000-8000-'+String(index+1).padStart(12,'0'))||incomingExpiresAt,myDecision:null,matchId:null})):[];return allPairs.filter(item=>!server.decisions.some(decision=>decision.propertyId===item.property.id&&decision.searchRequestId===item.searchRequest.id)&&!server.matches.some(value=>value.property.id===item.property.id&&value.searchRequest.id===item.searchRequest.id));};
+ const pendingPairs=(profile=server.active)=>{const own=profile?.kind==='property'?server.properties.find(item=>item.id===profile.id):null,allPairs=own?.id===ids.inactive?Array.from({length:server.pendingPairCount},(_,index)=>({property:clone(own),searchRequest:index===50?clone(server.foreignSearch):search(`40000000-0000-4000-8000-${String(index+100).padStart(12,'0')}`,server.distinctPendingOwners?'other-search-owner-'+index:'other-search-owner',index===0?'Debrecenben keresek világos, kertkapcsolatos lakást egy csendes, parkos környéken, hosszú távra tervezve és rugalmas költözési időponttal':index===1?'Kis lakást keresek':`Újabb érdeklődő ${index+1}`),compatibilityScore:100,isExact:true,compatible:true,likedYou:true,likedAt:incomingTimestamp,incomingDecisionId:'50000000-0000-4000-8000-'+String(index+1).padStart(12,'0'),incomingSeenAt:server.incomingSeen.get('50000000-0000-4000-8000-'+String(index+1).padStart(12,'0'))||null,isExpired:server.expiredIncomingIds.has('50000000-0000-4000-8000-'+String(index+1).padStart(12,'0')),expiresAt:server.incomingExpiries.get('50000000-0000-4000-8000-'+String(index+1).padStart(12,'0'))||incomingExpiresAt,myDecision:null,matchId:null})):[];return allPairs.filter(item=>!server.decisions.some(decision=>decision.propertyId===item.property.id&&decision.searchRequestId===item.searchRequest.id)&&!server.matches.some(value=>value.property.id===item.property.id&&value.searchRequest.id===item.searchRequest.id));};
  const profileActivity=()=>[['property',server.properties],['search',server.searches]].flatMap(([kind,profiles])=>profiles.filter(profile=>!profile.archived).map(profile=>{const rows=server.matches.filter(match=>(kind==='property'?match.property:match.searchRequest).id===profile.id);return {kind,id:profile.id,pendingIncomingLikeCount:pendingPairs({kind,id:profile.id}).length,unseenIncomingLikeCount:pendingPairs({kind,id:profile.id}).filter(item=>!item.incomingSeenAt&&!item.isExpired).length,totalMatchCount:rows.length,conversationCount:rows.filter(item=>item.messages.length>0).length,unreadMessageCount:rows.reduce((sum,match)=>sum+match.unread,0),unseenMatchCount:rows.filter(match=>!match.seenAt).length};}));
  const pageFor=(rows,category,{cursor=null,offset=0,limit=50}={})=>{
   const snapshots=category==='incoming'?server.incomingSnapshots:server.matchSnapshots,key=item=>category==='incoming'?item.incomingDecisionId:item.id;
@@ -215,7 +215,13 @@ async function incomingBadge(page,value){
  },'The pending badge follows the current durable new/total count, scope and freshness');
  assert.equal(pendingPairs().length,value,'A view acknowledgement cannot remove a pending request');
 }
+async function assertSearchHeaderSizing(page,{expectedHeight=null,requireClampedExample=false}={}){
+ const proof=await page.locator('.connection-card .entity-search-cover').evaluateAll(headers=>headers.slice(0,5).map(header=>{const title=header.querySelector('.connection-search-title'),box=header.getBoundingClientRect(),style=getComputedStyle(title);return {height:box.height,titleHeight:title.clientHeight,titleScroll:title.scrollHeight,lineHeight:parseFloat(style.lineHeight),clamp:style.webkitLineClamp,overflow:style.overflow};}));
+ assert.ok(proof.length>0,'The search cards have a visible title header');for(const item of proof){assert.ok(Math.abs(item.height-proof[0].height)<=1,'Short and three-line titles retain equal header heights');assert.ok(item.titleHeight>=item.lineHeight*3-2,'Each header reserves a full three-line title block');assert.equal(item.clamp,'3');assert.equal(item.overflow,'hidden');if(expectedHeight!=null)assert.ok(Math.abs(item.height-expectedHeight)<=1,'Incoming and matched search cards share the same header height');}
+ if(requireClampedExample)assert.ok(proof.some(item=>item.titleScroll>item.titleHeight+1),'A genuinely longer title is truncated at three lines');return proof[0].height;
+}
 async function inspectIncomingPresentation(page,viewport,server){
+ const headerHeight=await assertSearchHeaderSizing(page,{requireClampedExample:true});
  assert.equal(await page.locator('.notice').filter({hasText:'Itt látod, kik kedvelték ezt a profilt.'}).count(),0,'Incoming interests omit the redundant explanatory banner');
  const columns=await page.locator('.incoming-card').evaluateAll(items=>{
   const boxes=items.slice(0,5).map(item=>item.getBoundingClientRect());
@@ -248,33 +254,22 @@ async function inspectIncomingPresentation(page,viewport,server){
  await interact(viewport,trigger);await panel.waitFor({state:'visible'});await page.keyboard.press('Escape');await panel.waitFor({state:'hidden'});assert.equal(await trigger.getAttribute('aria-expanded'),'false');
  assert.equal(new URL(page.url()).hash,before.hash,'Opening and dismissing account-type information never opens the card');
  assert.deepEqual(server.active,before.active);assert.equal(server.decisions.length,before.decisions,'Account-type help cannot answer an incoming interest');
+ return headerHeight;
 }
 async function verifyNotificationIncomingGeometry(page){
- const dialog=page.locator('.modal.notification-incoming-dialog');
- await dialog.waitFor();
- // Profile activation keeps this dialog mounted beneath its brief progress overlay.
- await finishProfileSwitch(page);
- const inspect=()=>dialog.evaluate(element=>{
-  const content=element.querySelector('.notification-incoming-content'),footer=element.querySelector('.notification-incoming-footer'),notice=footer.querySelector('.notice'),dock=footer.querySelector('.notification-decision-dock'),buttons=[...dock.querySelectorAll('button')];
-  const box=node=>{const b=node.getBoundingClientRect();return {left:b.left,right:b.right,top:b.top,bottom:b.bottom,width:b.width,height:b.height};};
-  const visible=node=>{const b=node.getBoundingClientRect(),inset=Math.min(9,b.width/4,b.height/4),points=[[b.left+inset,b.top+inset],[b.right-inset,b.top+inset],[b.left+b.width/2,b.top+b.height/2],[b.left+inset,b.bottom-inset],[b.right-inset,b.bottom-inset]];return points.every(([x,y])=>{const hit=document.elementFromPoint(x,y);return hit===node||node.contains(hit);});};
-  return {dialog:box(element),content:box(content),footer:box(footer),notice:box(notice),dock:box(dock),viewport:{width:innerWidth,height:innerHeight},contentScrollable:content.scrollHeight>content.clientHeight+1,footerPosition:getComputedStyle(footer).position,actionsPosition:getComputedStyle(footer.querySelector('.incoming-actions')).position,noticeUnclipped:visible(notice),buttonsReachable:buttons.length===2&&buttons.every(button=>{const b=button.getBoundingClientRect(),hit=document.elementFromPoint(b.left+b.width/2,b.top+b.height/2);return hit===button||button.contains(hit);})};
- });
- const initial=await inspect();
- const contains=(outer,inner)=>inner.left>=outer.left-1&&inner.right<=outer.right+1&&inner.top>=outer.top-1&&inner.bottom<=outer.bottom+1;
- assert.ok(contains({left:0,right:initial.viewport.width,top:0,bottom:initial.viewport.height},initial.dialog),'The notification detail fits the initial viewport');
- assert.ok(initial.contentScrollable,'Long notification details scroll inside their own body: '+JSON.stringify(initial));
- for(const name of ['footer','notice','dock'])assert.ok(contains(initial.dialog,initial[name]),`${name} is fully visible inside the dialog before any scrolling`);
- assert.ok(initial.notice.bottom<=initial.dock.top+1,'The privacy notice and decision controls do not overlap');
- assert.equal(initial.footerPosition,'static','The footer uses normal flex flow rather than a sticky or fixed offset');
- assert.equal(initial.actionsPosition,'static');assert.ok(initial.noticeUnclipped,'The complete privacy notice is visible immediately: '+JSON.stringify(initial));assert.ok(initial.buttonsReachable,'Both decision controls can be hit before scrolling');
- for(const bottom of [true,false]){
-  await dialog.locator('.notification-incoming-content').evaluate(async(element,bottom)=>{element.scrollTop=bottom?element.scrollHeight:0;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));},bottom);
-  const scrolled=await inspect();
-  assert.ok(Math.abs(scrolled.footer.top-initial.footer.top)<=1&&Math.abs(scrolled.footer.bottom-initial.footer.bottom)<=1,'Only the details scroll; the complete footer stays in place');
-  assert.ok(scrolled.noticeUnclipped&&scrolled.buttonsReachable,'The notice and both choices remain unclipped after scrolling the details');
+ const dialog=page.locator('.modal.notification-incoming-dialog');await dialog.waitFor();await finishProfileSwitch(page);
+ assert.equal((await dialog.locator('#notification-incoming-title').innerText()).trim(),'Beérkező kapcsolatfelvételi kérelem');
+ assert.equal(await dialog.locator('.connection-card.incoming-card').count(),1,'An incoming notification reuses the ordinary incoming-request card');
+ assert.equal(await dialog.locator('.notification-incoming-footer,.notification-like-context,[data-action="report-account"]').count(),0,'The shared card replaces the former detailed popup and repeated footer');
+ const proof=await dialog.evaluate(element=>{const box=element.getBoundingClientRect(),card=element.querySelector('.connection-card'),body=card.getBoundingClientRect(),heading=element.querySelector('#notification-incoming-title');return {left:box.left,right:box.right,top:box.top,bottom:box.bottom,width:innerWidth,height:innerHeight,cardWidth:body.width,cardScroll:card.scrollWidth,headingAlign:getComputedStyle(heading).textAlign,actionsPosition:getComputedStyle(card.querySelector('.incoming-actions')).position};});
+ assert.ok(proof.left>=0&&proof.top>=0&&proof.right<=proof.width&&proof.bottom<=proof.height,'The notification card fits inside the viewport');
+ assert.ok(proof.cardScroll<=proof.cardWidth+1,'The shared card has no horizontal overflow');assert.ok(['left','start'].includes(proof.headingAlign),'The incoming heading is left aligned');assert.equal(proof.actionsPosition,'static','Replies stay in the shared card normal flow');
+ for(const action of ['incoming-pass','incoming-like']){
+  const button=dialog.locator(`[data-action="${action}"]`);assert.equal(await button.count(),1);await button.scrollIntoViewIfNeeded();
+  const reachable=await button.evaluate(element=>{const b=element.getBoundingClientRect(),hit=document.elementFromPoint(b.left+b.width/2,b.top+b.height/2);return b.top>=0&&b.bottom<=innerHeight&&(hit===element||element.contains(hit));});assert.ok(reachable,'Each reply remains reachable inside the scrollable notification card');
  }
 }
+
 const card=(page,id)=>page.locator(`[data-notification-id="${id}"]`);
 async function openNotice(page,viewport,id){await interact(viewport,card(page,id).locator('[data-action="notification-open"]'));}
 
@@ -300,15 +295,16 @@ async function accountWideLikes(browser,viewport){
   await openNotice(page,viewport,notices.like);await page.locator(`.modal[data-notification-context="${notices.like}"]`).waitFor();await verifyNotificationIncomingGeometry(page);
   assert.deepEqual(server.activations.at(-1),{kind:'property',id:ids.inactive});assert.equal(server.active.id,ids.inactive);
   assert.equal(server.decisions.length,0,'Opening a notification does not send a reciprocal like');
-  assert.match(await page.locator('.modal h2').innerText(),/Régebbi, pontosan ezt az otthont kereső igény/);
+  assert.match(await page.locator('.modal .connection-search-title').innerText(),/Régebbi, pontosan ezt az otthont kereső igény/);
   assert.doesNotMatch(await page.locator('.modal').innerText(),/PRIVATE_FOREIGN_CONTACT|PRIVATE_FOREIGN_PHONE|mutual-contact@example/);
   assert.ok(server.gets.includes(`/notifications/${notices.like}/context`));assert.ok(server.gets.includes('/incoming-likes'));
-  assert.equal(await page.locator('.incoming-card').count(),50);await incomingBadge(page,51);assert.equal(await page.locator(`.incoming-card[data-id="${ids.foreignSearch}"]`).count(),0,'The notified older like is beyond the ordinary first page');assert.ok(server.incomingOffsets.every(offset=>offset===0),'Opening one older event does not scan every incoming page');
+  assert.equal(await page.locator('#incoming-feed .incoming-card').count(),50);await incomingBadge(page,51);assert.equal(await page.locator(`#incoming-feed .incoming-card[data-id="${ids.foreignSearch}"]`).count(),0,'The notified older like is beyond the ordinary first page');assert.ok(server.incomingOffsets.every(offset=>offset===0),'Opening one older event does not scan every incoming page');
   await badge(page,0);assert.equal((await page.locator('.breadcrumb').innerText()).trim(),'Bejövő kérelmek');
   await interact(viewport,page.locator('.modal [data-action="incoming-like"]'));await eventually(()=>server.decisions.length===1,'The exact notification context should remain actionable');
   assert.deepEqual([server.decisions[0].propertyId,server.decisions[0].searchRequestId],[ids.inactive,ids.foreignSearch]);
   await page.getByRole('heading',{name:'Kölcsönös az érdeklődés!',exact:true}).waitFor();await interact(viewport,page.locator('.modal [data-action="close"]').last());await incomingBadge(page,50);
-  await inspectIncomingPresentation(page,viewport,server);
+  const headerHeight=await inspectIncomingPresentation(page,viewport,server);
+  await navigate(page,viewport,'matches');await page.locator('.matched-listing-card .entity-search-cover').waitFor();await page.locator('#workspace-refresh-status').waitFor({state:'hidden'});await assertSearchHeaderSizing(page,{expectedHeight:headerHeight});
   await navigate(page,viewport,'notifications');await readyNotifications(page);await badge(page,0);
   assert.doesNotMatch(await card(page,notices.like).getAttribute('class'),/is-unread/);assert.equal(server.notifications.find(item=>item.id===notices.credit).readAt,firstRead);
   await page.reload({waitUntil:'domcontentloaded'});await readyNotifications(page);await badge(page,0);assert.equal(server.notifications.find(item=>item.id===notices.credit).readAt,firstRead);

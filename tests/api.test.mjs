@@ -488,7 +488,8 @@ test('all optional seller details round-trip through DTOs preserving null, false
  const body=JSON.parse(calls[0].body);
  assert.deepEqual([body.condition,body.building,body.floor],['Jó','Tégla',0]);
  assert.deepEqual([body.insulated,body.airConditioning,body.solarPanels],[false,true,null]);
- for(const field of ['condition','building','constructionAge','view','ceilingHeight','floor','heatingType','insulated','energyRating','airConditioning','solarPanels','parkingType'])assert.deepEqual(result[field],body[field],field);
+ for(const field of ['condition','building','constructionYear','constructionYearExact','view','ceilingHeight','floor','heatingType','insulated','energyRating','airConditioning','solarPanels','parkingType'])assert.deepEqual(result[field],body[field],field);
+ assert.equal(body.constructionAge,null);assert.equal(body.constructionYear,new Date().getUTCFullYear()-20);assert.equal(result.constructionAge,'10–30 év közötti');
  const blank=await adapter().saveEntity('property',{...exactAddress,title:'Ismeretlen részletek',locationId:'city:Debrecen',type:'Lakás',price:40,area:50,rooms:2,insulated:'',airConditioning:'',solarPanels:''});
  assert.deepEqual([blank.condition,blank.building,blank.floor,blank.insulated,blank.airConditioning,blank.solarPanels],['Jó','',1,null,null,null]);
 });
@@ -1650,4 +1651,20 @@ test('early address validation is cancellable and rejects malformed or cross-cit
  const input={locationId:'city:Debrecen',street:'Böszörményi út',houseNumber:'1/C',postalCode:'4027'},valid={...input,city:'Debrecen',district:'',streetId:'street:aae22ff8e2d0fa698c0291dc'};
  for(const invalid of [{...valid,locationId:'city:Szeged'},{...valid,streetId:'forged'},{...valid,street:''},{...valid,houseNumber:''},{...valid,postalCode:'invalid'}]){globalThis.fetch=async()=>response(invalid);await assert.rejects(adapter().validatePropertyAddress(input),/érvénytelen/);}
  let finish,calls=0;globalThis.fetch=async()=>{calls++;return await new Promise(resolve=>{finish=resolve;});};const controller=new AbortController(),pending=adapter().validatePropertyAddress(input,{signal:controller.signal});controller.abort();await assert.rejects(pending,error=>error.code==='API_READ_CANCELLED');finish(response(valid));assert.equal(calls,1);
+});
+
+
+test('construction year writes use canonical values and frozen category requests retain their original wire identity',async()=>{
+ const calls=routes({'/api/properties':options=>response({id:ids.property,...JSON.parse(options.body)},201),'/api/searches':options=>response({id:ids.search,...JSON.parse(options.body)},201)});
+ const data={...exactAddress,title:'Pontos építésű lakás',city:'Debrecen',type:'Lakás',price:60,area:65,rooms:3,constructionYear:2004,constructionYearExact:true,constructionAge:'Több mint 50 éves'};
+ const result=await adapter().saveEntity('property',data);
+ const body=JSON.parse(calls[0].body);assert.equal(body.constructionYear,2004);assert.equal(body.constructionYearExact,true);assert.equal(body.constructionAge,null);assert.equal(result.constructionYear,2004);assert.equal(result.constructionYearExact,true);
+ const key='aa853da8-ac30-4b3d-8d3c-a6d348ffda09',old={...exactAddress,title:'Régi lezárt lakás',city:'Debrecen',type:'Lakás',price:60,area:65,rooms:3,constructionAge:'10–30 év közötti'};
+ await adapter().saveEntity('property',old,undefined,{creationRequestId:key});const frozen=JSON.parse(calls[1].body);
+ assert.equal(frozen.constructionAge,old.constructionAge);assert.equal(Object.hasOwn(frozen,'constructionYear'),false);assert.equal(Object.hasOwn(frozen,'constructionYearExact'),false);
+ await adapter().saveEntity('property',data,undefined,{creationRequestId:key});const modern=JSON.parse(calls[2].body);assert.equal(modern.constructionYear,2004);assert.equal(modern.constructionYearExact,true);assert.equal(modern.constructionAge,null);
+ const searchData={title:'Feljebb is költöznék',city:'Debrecen',type:'Lakás',floors:[1,3],higherFloorWithElevator:true};
+ const search=await adapter().saveEntity('search',searchData);assert.equal(JSON.parse(calls[3].body).higherFloorWithElevator,true);assert.equal(search.higherFloorWithElevator,true);
+ await adapter().saveEntity('search',{...searchData,type:'Ház'});assert.equal(JSON.parse(calls[4].body).higherFloorWithElevator,false);
+ const {higherFloorWithElevator,...legacySearch}=searchData;await adapter().saveEntity('search',legacySearch,undefined,{creationRequestId:key});assert.equal(Object.hasOwn(JSON.parse(calls[5].body),'higherFloorWithElevator'),false);
 });

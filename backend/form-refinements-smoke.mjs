@@ -87,6 +87,35 @@ export async function checkFormRefinements({call, buyer, seller, baseProperty}) 
   assert.equal(withLift.feed.stage,'approximate');assert.equal(withLift.feed.requiresApproximateConsent,false);
   for(const property of [third,attic]){const card=alternativeItems(withLift.feed).find(item=>item.propertyId===property.id);assert.ok(card,'A missing lift remains a visible partial match');assert.equal(card.matchDetails.find(detail=>detail.key==='elevator').matches,false);assert.ok(card.compatibilityScore<100);}
 
+  const liftType='Műhely',liftPrice=propertyBody.price+9_000_000;
+  const higherLift=await createProperty({type:liftType,price:liftPrice,floor:6,buildingFloors:6,elevator:true,isAttic:false});
+  const higherNoLift=await createProperty({type:liftType,price:liftPrice,floor:6,buildingFloors:9,elevator:false,isAttic:false});
+  const middleLift=await createProperty({type:liftType,price:liftPrice,floor:2,buildingFloors:9,elevator:true,isAttic:false});
+  const chosenFloor=await createProperty({type:liftType,price:liftPrice,floor:3,buildingFloors:9,elevator:false,isAttic:false});
+  const liftIds=new Set([higherLift.id,higherNoLift.id,middleLift.id,chosenFloor.id]);
+  const liftExact=feed=>feed.items.filter(item=>liftIds.has(item.propertyId)&&item.isExact).map(item=>item.propertyId).sort();
+  const liftCriteria={type:liftType,minPrice:liftPrice,maxPrice:liftPrice,floors:[1,3],higherFloorWithElevator:true};
+  const liftExpanded=await searchAndFeed(liftCriteria);assert.equal(liftExpanded.search.higherFloorWithElevator,true);
+  assert.deepEqual(liftExact(liftExpanded.feed),[higherLift.id,chosenFloor.id].sort(),'A real lift broadens only floors above the highest selected floor');
+  for(const item of liftExpanded.feed.items.filter(item=>liftIds.has(item.propertyId)))assert.equal(item.compatibilityScore,evaluateMatch(item.property,item.searchRequest).score,'Conditional lift SQL/browser parity');
+  const liftNotTop=await searchAndFeed({...liftCriteria,excludeTopFloor:true});
+  assert.deepEqual(liftExact(liftNotTop.feed),[chosenFloor.id],'A top-floor exclusion still defeats the conditional lift exception');
+  const liftNoSelection=await searchAndFeed({...liftCriteria,floors:[],atticPreference:'only'});
+  assert.deepEqual(liftExact(liftNoSelection.feed),[],'Without numeric choices the lift flag cannot invent a new alternative to an attic request');
+  await call('/me/active',{token:seller,method:'PUT',body:{kind:'property',id:higherLift.id}});
+  const liftSeller=await call('/feed',{token:seller});
+  assert.ok(liftSeller.items.some(item=>item.searchRequestId===liftExpanded.search.id&&item.compatibilityScore===100),'Conditional lift matching is exact in the seller query too');
+
+  const constructionYear=new Date().getUTCFullYear()-20;
+  const yearProperty=await createProperty({type:'Raktár',price:liftPrice+3_000_000,floor:1,buildingFloors:3,constructionYear,constructionYearExact:true});
+  assert.equal(yearProperty.constructionYear,constructionYear);assert.equal(yearProperty.constructionYearExact,true);assert.equal(yearProperty.constructionAge,'10–30 év közötti');
+  const yearSearch=await searchAndFeed({type:'Raktár',minPrice:yearProperty.price,maxPrice:yearProperty.price,constructionAges:['10–30 év közötti']});
+  assert.ok(yearSearch.feed.items.some(item=>item.propertyId===yearProperty.id&&item.compatibilityScore===100),'SQL derives the selected age cohort from the saved year');
+  const unknownYear=await createProperty({type:'Raktár',price:yearProperty.price,floor:1,buildingFloors:3,constructionYear:null,constructionYearExact:false,constructionAge:null});
+  assert.equal(unknownYear.constructionYear,null);assert.equal(unknownYear.constructionAge,'');
+  for(const change of [{constructionYear:1949},{constructionYear:new Date().getUTCFullYear()+1},{constructionYear:1950,constructionYearExact:true},{constructionYear:null,constructionYearExact:true}])
+    await call('/properties',{token:seller,method:'POST',body:{...propertyBody,floor:1,buildingFloors:3,constructionAge:null,...change},status:400});
+
   const forbidden=[
     'Telefonon elérsz: +36 20 123 4567.',
     'Elérsz: nulla hat húsz egy kettő három négy öt hat hét.',

@@ -109,7 +109,7 @@ public static class PublicListings
             description = Description(property.Description), price = property.Price, area = property.Area, rooms = property.Rooms,
             wholeRooms = seed.WholeRooms, halfRooms = seed.HalfRooms, lotArea = seed.LotArea,
             condition = Text(PropertyAttributes.NormalizeCondition(property.Condition)), building = Text(PropertyAttributes.NormalizeBuilding(property.Building)),
-            constructionAge = Text(property.ConstructionAge), view = Text(property.View), ceilingHeight = Text(property.CeilingHeight),
+            constructionAge = Text(property.ConstructionAge), constructionYear = property.ConstructionYear, constructionYearExact = property.ConstructionYearExact, view = Text(property.View), ceilingHeight = Text(property.CeilingHeight),
             floor = seed.Floor, floorIsUpperRange = seed.FloorIsUpperRange, buildingFloors = seed.BuildingFloors,
             isAttic = house ? null : property.IsAttic, elevator = !house && property.Elevator,
             balcony = house ? null : property.Balcony, airConditioning = property.AirConditioning,
@@ -137,7 +137,7 @@ public static class PublicListings
             heatingTypes = seed.HeatingTypes, balcony = seed.Balcony, elevator = seed.Elevator,
             excludeTopFloor = seed.ExcludeTopFloor, excludeGroundFloorAndBelow = seed.ExcludeGroundFloorAndBelow,
             airConditioning = seed.AirConditioning, privateGarden = seed.PrivateGarden,
-            atticPreference = seed.AtticPreference, minEnergyRating = seed.MinEnergyRating,
+            atticPreference = seed.AtticPreference, minEnergyRating = seed.MinEnergyRating, higherFloorWithElevator = seed.HigherFloorWithElevator,
             moveIn, financing, search.CreatedAt
         };
         var clone = JsonSerializer.SerializeToElement(seed, WebJson).EnumerateObject()

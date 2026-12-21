@@ -90,7 +90,14 @@ const amenityScenes=Object.freeze({
  solarPanels:'<path d="m34 31 83-12 22 55-90 14z" fill="#98b2b1" stroke="#6c9391" stroke-width="3"/><path d="m59 28 20 55m6-59 21 55m-64-32 85-13m-77 28 84-12M59 90v6m62-17v17" fill="none" stroke="#d3e3dc" stroke-width="3"/><circle cx="24" cy="19" r="9" fill="#e4c680"/><path d="M24 4V0M9 19H3m35 0h6m-20 15v6M13 8 9 4m26 4 4-4" stroke="#d7b76e" stroke-width="3"/>'
 });
 const booleanArtwork=kind=>Object.freeze({true:amenityScenes[kind],false:`<g opacity=".52">${amenityScenes[kind]}</g><path d="M30 88 131 17" fill="none" stroke="#b68772" stroke-width="6"/>`});
-const scenes = Object.freeze({condition:conditions,view:views,building:buildings,ceilingHeight:ceilingHeights,moveIn,accountType:accountTypes,floor:floorScenes,buildingFloors:buildingFloorScenes,heatingType:heatings,balcony:booleanArtwork('balcony'),airConditioning:booleanArtwork('airConditioning'),privateGarden:booleanArtwork('privateGarden'),insulated:booleanArtwork('insulated'),solarPanels:booleanArtwork('solarPanels')});
+const savingsScene = '<path d="M30 80h100" stroke="#8c9f7d" stroke-width="3"/><g fill="#e6c27b" stroke="#ad8c4f" stroke-width="2"><path d="M38 61v14c0 8 38 8 38 0V61z"/><ellipse cx="57" cy="61" rx="19" ry="6"/><path d="M38 49v12c0 8 38 8 38 0V49z"/><ellipse cx="57" cy="49" rx="19" ry="6"/><path d="M84 67v8c0 8 31 8 31 0v-8z"/><ellipse cx="99.5" cy="67" rx="15.5" ry="5"/></g><path d="m94 22 7 7 15-17" fill="none" stroke="#7c9f66" stroke-width="4"/>';
+const bankScene = '<path d="m35 36 45-23 45 23z" fill="#d5c7ac" stroke="#958568" stroke-width="3"/><path d="M39 42h82M34 83h92M29 91h102" stroke="#8d9d80" stroke-width="5"/><path d="M48 46v31m21-31v31m22-31v31m21-31v31" stroke="#aab99a" stroke-width="9"/><circle cx="80" cy="29" r="5" fill="#fff7de"/>';
+const financing = Object.freeze({
+ 'Önerő':savingsScene,
+ 'Főként önerő':`<g transform="translate(-5 6) scale(.8)">${savingsScene}</g><g transform="translate(81 10) scale(.46)">${bankScene}</g>`,
+ 'Hitel':bankScene
+});
+const scenes = Object.freeze({condition:conditions,view:views,building:buildings,ceilingHeight:ceilingHeights,moveIn,financing,accountType:accountTypes,floor:floorScenes,buildingFloors:buildingFloorScenes,heatingType:heatings,balcony:booleanArtwork('balcony'),airConditioning:booleanArtwork('airConditioning'),privateGarden:booleanArtwork('privateGarden'),insulated:booleanArtwork('insulated'),solarPanels:booleanArtwork('solarPanels')});
 const fallback = '<rect x="35" y="25" width="90" height="57" rx="6" fill="#e3e9da" stroke="#8fa17f" stroke-width="2"/><path d="m54 65 18-20 13 13 12-15 14 22" fill="none" stroke="#a4b597" stroke-width="4"/>';
 
 /** Choice values select fixed artwork; unknown legacy labels never become SVG markup. */

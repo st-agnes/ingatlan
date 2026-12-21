@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {gunzipSync} from 'node:zlib';
-import {DEFAULT_BATCH, createDemoCatalog, DEMO_USERS, DEMO_FIXTURES, DEMO_PASSWORD, FEEDBACK_TEST_SCENARIO, DEMO_NEIGHBORHOOD_SCENARIO, DEMO_STREET_SCENARIO, DEMO_PUBLIC_BUDGET_SCENARIO, DEMO_ACTIVITY_SCENARIOS, DEMO_PUBLIC_ADDRESSES} from '../scripts/gcp/demo-data.mjs';
+import {DEFAULT_BATCH, createDemoCatalog, DEMO_USERS, DEMO_FIXTURES, DEMO_PASSWORD, FEEDBACK_TEST_SCENARIO, DEMO_NEIGHBORHOOD_SCENARIO, DEMO_STREET_SCENARIO, DEMO_PUBLIC_BUDGET_SCENARIO, DEMO_ACTIVITY_SCENARIOS, DEMO_PUBLIC_ADDRESSES, DEMO_CONSTRUCTION_REFERENCE_YEAR} from '../scripts/gcp/demo-data.mjs';
 import {getLocation, isPropertyLocation, locations} from '../dist/locations.js';
 import {CONDITION_OPTIONS, normalizePropertyAttributes, normalizeSearchAttributes} from '../dist/attributes.js';
 import {isCompatible} from '../dist/model.js';
@@ -87,6 +87,47 @@ test('canonical test accounts store explicit given and family names without a du
  assert.equal(anna.firstName,'Anna');assert.equal(anna.lastName,'Kovács');
 });
 
+test('canonical properties store nullable years and accuracy while searches expose the three financing choices',()=>{
+ const catalog=createDemoCatalog(),properties=kind(catalog,'property').map(item=>item.input),searches=kind(catalog,'search').map(item=>item.input);
+ assert.equal(DEMO_CONSTRUCTION_REFERENCE_YEAR,2026,'The archived fixture sample must not drift during a later build');
+ for(const input of properties){
+  assert.equal(Object.hasOwn(input,'constructionAge'),false,'Do not package the obsolete age-category property column');
+  assert.ok(input.constructionYear==null||Number.isInteger(input.constructionYear)&&input.constructionYear>=1950&&input.constructionYear<=DEMO_CONSTRUCTION_REFERENCE_YEAR);
+  assert.equal(typeof input.constructionYearExact,'boolean');
+  if(input.constructionYear==null||input.constructionYear===1950)assert.equal(input.constructionYearExact,false);
+ }
+ assert.ok(properties.some(input=>input.constructionYear==null));assert.ok(properties.some(input=>input.constructionYear===1950));
+ assert.ok(properties.some(input=>input.constructionYearExact));assert.ok(properties.some(input=>input.constructionYear>1950&&!input.constructionYearExact));
+ assert.ok(new Set(properties.map(input=>input.constructionYear).filter(Boolean)).size>=40,'The year slider needs realistically varied examples');
+ const ageGroups=new Set(properties.filter(input=>input.constructionYear!=null).map(input=>{const age=DEMO_CONSTRUCTION_REFERENCE_YEAR-input.constructionYear;return age<10?0:age<=30?1:age<=40?2:age<=50?3:4;}));
+ assert.equal(ageGroups.size,5);
+ assert.deepEqual(new Set(searches.map(input=>input.financing)),new Set(['Önerő','Főként önerő','Hitel']));
+ const elevatorExamples=searches.filter(input=>input.higherFloorWithElevator);assert.equal(elevatorExamples.length,6);assert.ok(elevatorExamples.every(input=>input.type==='Lakás'&&input.floors?.length>0));
+});
+
+test('activity buyer and seller have coherent seen and unseen expired requests in both their active and second profiles',()=>{
+ for(const batch of [DEFAULT_BATCH,'expiry-trial']){
+  const catalog=createDemoCatalog(batch),suffix=batch===DEFAULT_BATCH?'':`--${batch}`,byKey=new Map(catalog.fixtures.map(item=>[item.key,item]));
+  const expired=catalog.activityScenarios.filter(item=>(item.minutesAgo??0)>=14*24*60);
+  assert.equal(expired.length,8);assert.equal(expired.filter(item=>item.recipientSeen).length,4);
+  for(const [owner,kind,keys] of [['activitybuyer','search',['activitybuyer-search-1','activitybuyer-search-2']],['activityseller','property',['activityseller-property-1','activityseller-property-2']]]){
+   for(const key of keys){
+    const rows=expired.filter(item=>item[kind]===key+suffix);
+    assert.equal(rows.length,2,owner+' needs expired rows after switching profiles too');
+    assert.deepEqual(new Set(rows.map(item=>item.recipientSeen)),new Set([false,true]));
+    for(const row of rows){assert.deepEqual(row.actors,[kind==='search'?'property':'search']);assert.equal(row.readIncoming,row.recipientSeen);assert.ok(row.minutesAgo>=16*24*60&&row.minutesAgo<=24*24*60);assert.equal(byKey.get(row[kind]).owner,owner+suffix);}
+   }
+  }
+  const refunds=expired.filter(item=>!item.recipientSeen&&item.actors[0]==='property');
+  assert.equal(refunds.length,2,'Only unseen requests with an original positive charge receive a credit refund');
+  const cost=(actor,owner)=>actor==='property'?2:catalog.users.find(user=>user.key===owner).accountType==='agent'?1:0;
+  const charges=catalog.activityScenarios.flatMap(item=>item.actors.map(actor=>cost(actor,byKey.get(item[actor]).owner))).filter(value=>value>0);
+  assert.equal(charges.length,204);assert.equal(17+1+charges.length+refunds.length,224,'Starting grants, one feedback package, charges and refund receipts reconcile');
+  const initial=catalog.users.reduce((sum,user)=>sum+(user.startingCredits??100),0),feedback=catalog.feedbackScenarios.reduce((sum,item)=>sum+item.size,0);
+  assert.equal(initial-feedback-charges.reduce((sum,value)=>sum+value,0)+refunds.length*2,2517);
+ }
+});
+
 test('canonical search room bounds round up to whole rooms while property half rooms remain exact',()=>{
  for(const batch of [DEFAULT_BATCH,'room-bounds-trial']){
   const catalog=createDemoCatalog(batch),suffix=batch===DEFAULT_BATCH?'':`--${batch}`;
@@ -110,11 +151,12 @@ test('original accounts, active selections and original criteria survive explici
  const legacyUsers=catalog.users.filter(user=>oldUsers.includes(user.key)).map(user=>{assert.equal(user.accountType,'private');return {key:user.key,name:[user.lastName,user.firstName].filter(Boolean).join(' '),email:user.email,phone:user.phone,active:user.active};});
  assert.equal(hash(legacyUsers),'6e6e71428372a5f3fca6303b5ad32e6b1308e79b4e439b73c917e12190cf52a8');
  const legacyFixtures=catalog.fixtures.filter(fixture=>oldFixtures.includes(fixture.key)).map(fixture=>{
-  const {street,streetId,houseNumber,postalCode,hideStreet,hideHouseNumber,buildingFloors,isAttic,...input}=fixture.input;
+  const {street,streetId,houseNumber,postalCode,hideStreet,hideHouseNumber,buildingFloors,isAttic,constructionYear,constructionYearExact,...input}=fixture.input;
   if(fixture.kind==='property'){
    assert.ok(CONDITION_OPTIONS.includes(input.condition));
    input.condition=fixture.key==='peter-pozsonyi'?'Felújított':'Jó állapotú'; // Only the canonical condition spelling intentionally changed.
   }
+  if(fixture.kind==='search'){assert.equal(input.financing,'Önerő');input.financing='Tesztként megadott saját forrás';} // Preserve the frozen pre-choice spelling only in this legacy fingerprint.
   if(fixture.key==='peter-debrecen'){
    assert.equal(input.neighborhood,'Nagyerdő','The original Debrecen fixture now names its intended canonical quarter');
    input.neighborhood='Nagyerdő környéke'; // Normalize only this intentional correction for the frozen legacy baseline.
@@ -356,7 +398,7 @@ test('the feedback trial starts with an isolated exact counterpart and canonical
 test('activity catalog links pending interests and message-bearing mutual pairs for three named workspaces',()=>{
  for(const batch of [DEFAULT_BATCH,'activity-trial']){
   const catalog=createDemoCatalog(batch),suffix=batch===DEFAULT_BATCH?'':`--${batch}`;
-  assert.equal(catalog.activityScenarios.length,260);
+  assert.equal(catalog.activityScenarios.length,268);
   if(batch===DEFAULT_BATCH)assert.deepEqual(catalog.activityScenarios,DEMO_ACTIVITY_SCENARIOS);
   const pairs=new Set(),decisions=[];
   const matched=catalog.activityScenarios.filter(item=>item.actors.length===2),byKey=new Map(catalog.fixtures.map(item=>[item.key,item]));
@@ -371,13 +413,13 @@ test('activity catalog links pending interests and message-bearing mutual pairs 
    if(scenario.actors.length===1){assert.equal(scenario.propertyMessage,undefined);assert.equal(scenario.searchMessage,undefined);}
    else{assert.ok(scenario.propertyMessage.length>0&&scenario.searchMessage.length>0);}
   }
-  assert.equal(decisions.length,268);assert.equal(catalog.activityScenarios.filter(item=>item.actors.length===1).length,252);
+  assert.equal(decisions.length,276);assert.equal(catalog.activityScenarios.filter(item=>item.actors.length===1).length,260);
   assert.equal(catalog.activityScenarios.filter(item=>item.actors.length===2).length,8);
   for(const [key,expected] of [['activitybuyer',468],['activityseller',438],['activityagent',490]]){
    const user=catalog.users.find(item=>item.key===key+suffix);assert.ok(user);
    const charges=decisions.filter(item=>item.owner===user.key).reduce((sum,item)=>sum+(item.actor==='property'?2:user.accountType==='agent'?1:0),0);
    assert.equal(user.startingCredits-charges,expected);
-   const pending=catalog.activityScenarios.filter(item=>item.actors.length===1&&(user.active.kind==='property'?item.property:item.search)===user.active.key&&item.actors[0]!==user.active.kind&&!blocked(item));
+   const pending=catalog.activityScenarios.filter(item=>item.actors.length===1&&(user.active.kind==='property'?item.property:item.search)===user.active.key&&item.actors[0]!==user.active.kind&&!blocked(item)&&(item.minutesAgo??0)<14*24*60);
    assert.equal(pending.length,key==='activitybuyer'?62:61,'Each active workspace has more than one full page of unanswered interests');
    assert.equal(new Set(pending.map(item=>user.active.kind==='property'?item.search:item.property)).size,pending.length);
   }
@@ -390,7 +432,7 @@ test('activity catalog links pending interests and message-bearing mutual pairs 
   ]){
    const profile=catalog.fixtures.find(item=>item.key===key+suffix);
    assert.equal(profile.owner,owner+suffix);assert.equal(profile.kind,kind);
-   const pending=catalog.activityScenarios.filter(item=>item.actors.length===1&&item[kind==='property'?'property':'search']===profile.key&&item.actors[0]!==kind);
+   const pending=catalog.activityScenarios.filter(item=>item.actors.length===1&&item[kind==='property'?'property':'search']===profile.key&&item.actors[0]!==kind&&(item.minutesAgo??0)<14*24*60);
    assert.equal(pending.length,count,'Switching to an additional owned profile has its own unanswered inbox');
    assert.equal(new Set(pending.map(item=>item[kind==='property'?'search':'property'])).size,count);
   }
@@ -446,6 +488,7 @@ test('both initially active activity profiles have chats with three people and m
    const recipient=events.get(actor==='property'?search.owner:property.owner);
    recipient.total++;recipient.read+=!!scenario.readIncoming;
   }
+  if(scenario.actors.length===1&&(scenario.minutesAgo??0)>=14*24*60&&!scenario.recipientSeen){const actor=scenario.actors[0],owner=actor==='property'?property.owner:search.owner,cost=actor==='property'?2:catalog.users.find(user=>user.key===owner).accountType==='agent'?1:0;if(cost>0)events.get(owner).total++;}
   if(scenario.actors.length!==2)continue;
   events.get(property.owner).total++;events.get(search.owner).total++; // One match receipt per participant.
   for(const [text,read,recipient] of [
@@ -453,8 +496,8 @@ test('both initially active activity profiles have chats with three people and m
    [scenario.searchMessage,scenario.searchMessageRead,property.owner]
   ])if(text){events.get(recipient).total++;events.get(recipient).read+=!!read;}
  }
- for(const [owner,total,unread] of [['activitybuyer',100,98],['activityseller',96,94],['activityagent',71,70]]){
+ for(const [owner,total,unread] of [['activitybuyer',104,100],['activityseller',100,96],['activityagent',71,70]]){
   const event=events.get(owner);assert.equal(event.total,total);assert.equal(event.total-event.read,unread);
  }
- assert.equal([...events.values()].reduce((sum,event)=>sum+event.total,0),317);
+ assert.equal([...events.values()].reduce((sum,event)=>sum+event.total,0),327);
 });

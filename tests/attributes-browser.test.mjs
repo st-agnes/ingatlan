@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {fillRequiredSellerAttributes,editorField,editorSave,editorStep,choosePropertyType,setAttributeChoice,fillRoomBound,setSellerFloor,setBuildingFloors,setEnergyRating,setConstructionAge,assertAddressPrivacyControls,assertNullableAmenities,assertBuildingSelectors,setAtticPreference,assertRequiredFeedback} from './editor-browser-helpers.mjs';
+import {fillRequiredSellerAttributes,editorField,editorSave,editorStep,choosePropertyType,setAttributeChoice,fillRoomBound,setSellerFloor,setBuildingFloors,setEnergyRating,setConstructionAge,assertConstructionYearSlider,assertAddressPrivacyControls,assertNullableAmenities,assertBuildingSelectors,setAtticPreference,setSearchFloor,setSearchAmenity,assertRequiredFeedback} from './editor-browser-helpers.mjs';
 
 const modulePath=process.env.PLAYWRIGHT_MODULE;
 const playwrightUrl=modulePath?(modulePath.startsWith('file:')?modulePath:pathToFileURL(resolve(modulePath)).href):new URL('../.local/browser-tests/node_modules/playwright/index.mjs',import.meta.url).href;
@@ -32,11 +32,11 @@ async function verify(browser,viewport){
   const searchTitle=`Opcionális keresési szempontok – ${viewport.name}`;await choosePropertyType(page,'Lakás',interact);assert.equal(await page.locator('#f-sharedGarden').count(),0,'Shared garden is no longer an available form criterion');
   await (await editorField(page,'#f-maxPrice')).fill('100');await (await editorField(page,'#f-minArea')).fill('40');await fillRoomBound(page,'minRooms','1',interact);
   for(const [name,values] of Object.entries({conditions:['Jó','Új/felújított'],buildings:['Tégla','Panel'],constructionAges:['10 évnél fiatalabb','10–30 év közötti'],views:['Kertre néző','Panorámás'],floors:['-1','0','0.5','8']})){
-   for(const value of values)await (await editorField(page,`input[name="${name}"][value="${value}"]`)).check();
+   for(const value of values)if(name==='floors')await setSearchFloor(page,value,true,interact);else await (await editorField(page,`input[name="${name}"][value="${value}"]`)).check();
   }
   await setAttributeChoice(page,'ceilingHeight','3 m feletti',interact);await setAtticPreference(page,'exclude',interact);await setAtticPreference(page,'only',interact);await setEnergyRating(page,'B',interact,{search:true});
-  await editorStep(page,4,interact);for(const name of ['balcony','airConditioning','privateGarden'])assert.equal(await page.locator('#f-'+name).isVisible(),true,'Every flat-search comfort option must be visible together');
-  for(const name of ['balcony','excludeTopFloor','excludeGroundFloorAndBelow','airConditioning','privateGarden'])await (await editorField(page,`#f-${name}`)).check();
+  await editorStep(page,4,interact);for(const name of ['balcony','airConditioning','privateGarden'])assert.equal(await page.locator(`label.amenity-toggle-card[for="f-${name}"]`).isVisible(),true,'Every flat-search comfort option must be visible together');
+  for(const name of ['balcony','excludeTopFloor','excludeGroundFloorAndBelow','airConditioning','privateGarden'])if(['balcony','airConditioning','privateGarden'].includes(name))await setSearchAmenity(page,name,true,interact);else await (await editorField(page,`#f-${name}`)).check();
   const geometry=await page.locator('#onboarding-page').evaluate(element=>({width:element.clientWidth,scrollWidth:element.scrollWidth}));
   assert.ok(geometry.scrollWidth<=geometry.width+1,'Attribute choices must fit the standalone form without horizontal scrolling');
   await (await editorField(page,'#f-title')).fill(searchTitle);await save(page,interact,true);
@@ -46,15 +46,15 @@ async function verify(browser,viewport){
   assert.equal(await page.locator('input[name="conditions"][value="Jó"]').isChecked(),true);
   assert.equal(await page.locator('input[name="floors"][value="-1"]').isChecked(),true);
   assert.equal(await page.locator('#f-ceilingHeight').inputValue(),'3 m feletti');
-  for(const input of await page.locator('.attribute-group input[type="checkbox"]').all())await (await editorField(page,`#${await input.getAttribute('id')}`)).uncheck();
-  await setAtticPreference(page,'',interact);await setEnergyRating(page,'',interact,{search:true});await setAttributeChoice(page,'ceilingHeight','',interact);for(const name of ['balcony','excludeTopFloor','excludeGroundFloorAndBelow','airConditioning','privateGarden'])await (await editorField(page,`#f-${name}`)).uncheck();await save(page,interact);
+  for(const input of await page.locator('.attribute-group input[type="checkbox"]').all()){const name=await input.getAttribute('name');if(name==='floors')await setSearchFloor(page,await input.inputValue(),false,interact);else if(['balcony','airConditioning','privateGarden'].includes(name))await setSearchAmenity(page,name,false,interact);else await (await editorField(page,`#${await input.getAttribute('id')}`)).uncheck();}
+  await setAtticPreference(page,'',interact);await setEnergyRating(page,'',interact,{search:true});await setAttributeChoice(page,'ceilingHeight','',interact);for(const name of ['balcony','excludeTopFloor','excludeGroundFloorAndBelow','airConditioning','privateGarden'])if(['balcony','airConditioning','privateGarden'].includes(name))await setSearchAmenity(page,name,false,interact);else await (await editorField(page,`#f-${name}`)).uncheck();await save(page,interact);
   saved=(await state(page)).searches.find(value=>value.id===saved.id);
   for(const name of ['conditions','buildings','constructionAges','views','floors'])assert.deepEqual(saved[name],[]);
   assert.equal(saved.atticPreference,'');assert.equal(saved.minEnergyRating,'');assert.equal(saved.ceilingHeight,'');for(const name of ['balcony','excludeTopFloor','excludeGroundFloorAndBelow','airConditioning','privateGarden'])assert.equal(saved[name],false);
   await openNew(page,interact,'property');await location(page,interact);await page.locator('#f-street').fill('Böszörményi út');await page.locator('#f-houseNumber').fill('12/A');await assertAddressPrivacyControls(page,interact);
   const propertyTitle=`Opcionális ingatlanadatok – ${viewport.name}`;await choosePropertyType(page,'Lakás',interact);assert.equal(await page.locator('#f-sharedGarden').count(),0,'Shared garden is no longer an available form criterion');
   await (await editorField(page,'#f-price')).fill('85');await (await editorField(page,'#f-area')).fill('65');await (await editorField(page,'#f-wholeRooms')).fill('3');await (await editorField(page,'#f-halfRooms')).fill('0');
-  for(const name of ['condition','building','constructionAge','view','ceilingHeight','floor','buildingFloors','insulated','airConditioning','solarPanels','privateGarden'])assert.equal(await page.locator(`#f-${name}`).inputValue(),'');
+  for(const name of ['condition','building','constructionYear','view','ceilingHeight','floor','buildingFloors','insulated','airConditioning','solarPanels','privateGarden'])assert.equal(await page.locator(`#f-${name}`).inputValue(),'');
   await assertBuildingSelectors(page,interact);assert.equal(await page.locator('.building-selector-caption').count(),0,'The building legends replace duplicate lower choice instructions');
   await interact(page.locator('#editor-next'));await assertRequiredFeedback(page,'condition-validation-error',{group:'condition-group'});assert.equal(await page.locator('#entity-form').getAttribute('data-editor-current-step'),'3');
   await setAttributeChoice(page,'condition','Jó',interact);await interact(page.locator('#editor-step-button-4'));await assertRequiredFeedback(page,'floor-validation-error',{group:'floor-group'});assert.equal(await page.locator('#condition-validation-error').isVisible(),false,'Choosing a required picture clears its prior error');
@@ -67,13 +67,13 @@ async function verify(browser,viewport){
   await edit(page,interact,'property',property.id);
   await assertNullableAmenities(page,interact);await (await editorField(page,'#f-isAttic',interact)).check();
   for(const [name,value] of Object.entries({condition:'Új/felújított',building:'Csúsztatott zsalu',view:'Kertre néző',ceilingHeight:'3 m alatti'}))await setAttributeChoice(page,name,value,interact);
-  await setConstructionAge(page,'10–30 év közötti',interact);await setSellerFloor(page,'-1',interact);
+  await assertConstructionYearSlider(page,interact);await setConstructionAge(page,'10–30 év közötti',interact);await setSellerFloor(page,'-1',interact);
   for(const [name,value] of Object.entries({insulated:'false',airConditioning:'true',solarPanels:'',privateGarden:'true'}))await setAttributeChoice(page,name,value,interact);
   await setBuildingFloors(page,'4',interact);
   await setAttributeChoice(page,'heatingType','Hőszivattyú',interact);assert.equal(await page.locator('#f-secondaryHeatingType').count(),0,'Retired secondary heating has no editor control');await setEnergyRating(page,'A+',interact);await (await editorField(page,'input[name="parkingTypes"][value="Udvari beálló"]')).check();await (await editorField(page,'input[name="parkingTypes"][value="Garázs"]')).check();
   await save(page,interact);
   property=(await state(page)).properties.find(value=>value.id===property.id);
-  assert.equal(property.isAttic,true);assert.equal(property.floor,-1);assert.equal(property.insulated,false);assert.equal(property.airConditioning,true);assert.equal(property.solarPanels,null);assert.equal(property.heatingType,'Hőszivattyú');assert.equal(Object.hasOwn(property,'secondaryHeatingType'),false);assert.equal(property.energyRating,'A+');assert.equal(property.energyRatingScheme,'2023');assert.deepEqual(property.parkingTypes,['Udvari beálló','Garázs']);assert.equal(property.wholeRooms,3);assert.equal(property.halfRooms,0);assert.equal(property.rooms,3);assert.equal(property.buildingFloors,4);assert.equal(property.privateGarden,true);assert.equal(Object.hasOwn(property,'sharedGarden'),false);
+  assert.equal(property.isAttic,true);assert.equal(property.constructionYear,new Date().getUTCFullYear()-20);assert.equal(property.constructionYearExact,false);assert.equal(property.floor,-1);assert.equal(property.insulated,false);assert.equal(property.airConditioning,true);assert.equal(property.solarPanels,null);assert.equal(property.heatingType,'Hőszivattyú');assert.equal(Object.hasOwn(property,'secondaryHeatingType'),false);assert.equal(property.energyRating,'A+');assert.equal(property.energyRatingScheme,'2023');assert.deepEqual(property.parkingTypes,['Udvari beálló','Garázs']);assert.equal(property.wholeRooms,3);assert.equal(property.halfRooms,0);assert.equal(property.rooms,3);assert.equal(property.buildingFloors,4);assert.equal(property.privateGarden,true);assert.equal(Object.hasOwn(property,'sharedGarden'),false);
   await edit(page,interact,'property',property.id);
   assert.equal(await page.locator('#f-floor').inputValue(),'-1');assert.equal(await page.locator('#f-insulated').inputValue(),'false');assert.equal(await page.locator('#f-airConditioning').inputValue(),'true');assert.equal(await page.locator('#f-solarPanels').inputValue(),'');
   assert.equal(await page.locator('#f-building').inputValue(),'Csúsztatott zsalu');assert.equal(await page.locator('#f-heatingType').inputValue(),'Hőszivattyú');assert.equal(await page.locator('#f-secondaryHeatingType').count(),0);assert.equal(await page.locator('input[name="parkingTypes"][value="Udvari beálló"]').isChecked(),true);assert.equal(await page.locator('input[name="parkingTypes"][value="Garázs"]').isChecked(),true);assert.equal(await page.locator('#f-wholeRooms').inputValue(),'3');assert.equal(await page.locator('#f-halfRooms').inputValue(),'0');

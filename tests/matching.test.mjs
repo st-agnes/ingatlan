@@ -369,3 +369,25 @@ test('only valid nearby distances soften nonstreet locations and their penalty i
  for(const distance of [-1,NaN,Infinity])assert.equal(evaluateMatch(property,request,{locationDistanceKm:distance}).eligible,false);
  assert.equal(evaluateMatch({...property,locationId:'city:missing'},request,{locationDistanceKm:1}).eligible,false);
 });
+
+
+test('lift-enabled higher-floor matches use zero floor loss but retain other floor restrictions and explanations',()=>{
+ const criteria=wanted({floors:[1,3],higherFloorWithElevator:true});
+ const raised=evaluateMatch(home({floor:6,buildingFloors:7,elevator:true,isAttic:false}),criteria);
+ assert.equal(raised.score,100);assert.equal(raised.matchDetails.find(row=>row.key==='floor').matches,true);assert.match(raised.matchDetails.find(row=>row.key==='floor').expected,/magasabb emelet, ha van lift/);
+ assert.ok(evaluateMatch(home({floor:6,elevator:false}),criteria).score<100);
+ assert.ok(evaluateMatch(home({floor:2,elevator:true}),criteria).score<100);
+ assert.ok(evaluateMatch(home({floor:6,buildingFloors:6,elevator:true}),{...criteria,excludeTopFloor:true}).score<100);
+ assert.ok(evaluateMatch(home({floor:6,isAttic:true,elevator:true}),{...criteria,atticPreference:'exclude'}).score<100);
+ assert.equal(evaluateMatch(home({floor:null,elevator:true}),wanted({higherFloorWithElevator:true})).score,100);
+ assert.equal(searchSpecificity(criteria),searchSpecificity({...criteria,higherFloorWithElevator:false}),'The relaxation is not an extra restrictive criterion');
+});
+
+test('matching and value quality derive construction age from year instead of stale labels',()=>{
+ const year=new Date().getUTCFullYear(),criteria=wanted({constructionAges:['10 évnél fiatalabb']});
+ const modern=home({constructionYear:year-4,constructionYearExact:false,constructionAge:'Több mint 50 éves'}),old=home({constructionYear:1950,constructionAge:'10 évnél fiatalabb'});
+ assert.equal(evaluateMatch(modern,criteria).score,100);assert.ok(evaluateMatch(old,criteria).score<100);
+ assert.equal(evaluateMatch({...modern,constructionYearExact:true},criteria).score,100);
+ assert.ok(valueForMoney(modern)>valueForMoney(old));
+ assert.ok(evaluateMatch(home({constructionYear:null,constructionAge:'10 évnél fiatalabb'}),criteria).score<100);
+});

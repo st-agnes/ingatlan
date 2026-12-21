@@ -14,6 +14,8 @@ const fixtureAddress=(input,scenario,index=0)=>{
  return {street:address.street,streetId:address.streetId,houseNumber:address.houseNumber,postalCode:address.postalCode};
 };
 export const DEMO_PASSWORD = 'OtthonraDemo2026!';
+// The packaged fictional year sample is reproducible; live age matching uses the current UTC year.
+export const DEMO_CONSTRUCTION_REFERENCE_YEAR = 2026;
 
 const LEGACY_USERS = [
   {key: 'anna', lastName:'Kovács', firstName:'Anna', email: 'anna@otthonra.local', phone: '+36 30 555 0101', active: {kind: 'search', key: 'anna-budapest'}},
@@ -45,12 +47,13 @@ export const DEMO_PUBLIC_BUDGET_SCENARIO = Object.freeze({
 const propertyDefaults = {
   neighborhood: '', address: '', description: fictional, type: 'Lakás', floor: 1,
   condition: 'Jó', building: 'Tégla', balcony: false, elevator: false,
-  images: photos, archived: false, lotArea: null, hideStreet:true, hideHouseNumber:true
+  images: photos, archived: false, lotArea: null, hideStreet:true, hideHouseNumber:true,
+  constructionYear:null, constructionYearExact:false
 };
 const searchDefaults = {
   districts: [], description: fictional, type: 'Lakás', minPrice: null, maxPrice: null,
   minArea: null, maxArea: null, minRooms: null, maxRooms: null, balcony: false,
-  elevator: false, moveIn: '3 hónapon belül', financing: 'Tesztként megadott saját forrás', archived: false
+  elevator: false, moveIn: '3 hónapon belül', financing: 'Önerő', archived: false
 };
 
 const LEGACY_FIXTURES = [
@@ -163,10 +166,14 @@ const extraUsers = [
 const copy = value => JSON.parse(JSON.stringify(value));
 const displayName = user => [user.lastName, user.firstName].filter(Boolean).join(' ');
 
-const propertyExtras = (slot, ownerIndex) => ({
+const propertyExtras = (slot, ownerIndex) => {
+ const ageGroup=(slot+ownerIndex)%5;
+ const [oldest,newest]=[[2017,2026],[1996,2016],[1986,1995],[1976,1985],[1950,1975]][ageGroup];
+ const constructionYear=oldest+(slot*7+ownerIndex*3)%(newest-oldest+1);
+ return ({
   condition:['Jó','Új/felújított','Átlagos','Felújítandó'][(slot + ownerIndex) % 4],
   building:(slot + ownerIndex) % 3 === 0 ? 'Panel' : 'Tégla',
-  constructionAge:['10 évnél fiatalabb','10–30 év közötti','31–40 év közötti','41–50 év közötti','Több mint 50 éves'][(slot + ownerIndex) % 5],
+  constructionYear, constructionYearExact:constructionYear>1950&&(slot+ownerIndex)%3===0,
   view:['Kertre néző','Utcai','Udvari','Panorámás'][(slot + ownerIndex) % 4],
   ceilingHeight:slot % 2 ? '3 m feletti' : '3 m alatti',
   heatingType:['Gázkazán / cirkó','Távfűtés','Hőszivattyú','Elektromos fűtés','Fűtő klíma'][(slot + ownerIndex) % 5],
@@ -175,7 +182,8 @@ const propertyExtras = (slot, ownerIndex) => ({
   isAttic:slot % 4 === 0,
   airConditioning:slot % 2 === 0, solarPanels:slot % 3 === 0,
   parkingTypes:slot % 2 ? ['Garázs','Udvari beálló'] : ['Utcai parkolás']
-});
+ });
+};
 
 // County-specific examples supplement, rather than replace, the original matching scenarios.
 // Keep these exact town names aligned with the shared KSH region/location catalogues.
@@ -434,6 +442,7 @@ export function createDemoCatalog(batch = DEFAULT_BATCH) {
       maxPrice:displayedCap+(number%4===0?10_000_000:0),publicMaxPrice:number%4===0?displayedCap:null,
       minArea:[35,50,62,70,80,95][number%6],minRooms:[1,2,3,3.5,4,5][number%6],
       conditions:number%3===0?['Új/felújított']:[],buildings:number%4===0?['Panel']:[],floors:number%5===0?[3,4]:[],
+      ...(number%10===0?{higherFloorWithElevator:true}:{}),
       description:fictional+['Olyan lakást keresek, ahol hosszú távra tervezhetek, és egy dolgozósarok is elfér.','Közelebb költöznék a munkámhoz; az önálló szobák fontosabbak, mint a friss festés.','Első közös otthonunkat keressük, jó közlekedéssel és élhető szobákkal.','A méretben tudok engedni, ha a környék és az elosztás igazán megtetszik.'][number%4]}};
     if(number===1)Object.assign(sellerSearch.input,{maxPrice:100_000_000,publicMaxPrice:null,minArea:40,minRooms:2});
     fixtures.push(buyerHome,sellerSearch,agentHome);
@@ -528,6 +537,27 @@ export function createDemoCatalog(batch = DEFAULT_BATCH) {
     }
     if(pending()!==target)throw new Error('Insufficient independent pending activity profiles.');
   }
+  // Expired requests remain visible below the live inbox without inventing
+  // another contact, another account, or an answered pair. A timely seen
+  // request keeps its original charge; unseen charged requests get the normal
+  // refund receipt during seed construction, before the serving instance starts.
+  const expiredRequests=[
+    ['buyer-active-unseen','activitybuyer-agent-property-4','activitybuyer-search-1','property',16,false],
+    ['buyer-active-seen','activitybuyer-agent-property-11','activitybuyer-search-1','property',18,true],
+    ['buyer-second-unseen','reka-budapest-13-1','activitybuyer-search-2','property',22,false],
+    ['buyer-second-seen','bence-budapest-13-1','activitybuyer-search-2','property',24,true],
+    ['seller-active-unseen','activityseller-property-1','julia-budapest-search-1','search',17,false],
+    ['seller-active-seen','activityseller-property-1','julia-budapest-search-2','search',19,true],
+    ['seller-second-unseen','activityseller-property-2','reka-budapest-search-1','search',21,false],
+    ['seller-second-seen','activityseller-property-2','bence-budapest-search-1','search',23,true]
+  ];
+  for(const [key,property,search,actor,daysAgo,recipientSeen] of expiredRequests){
+    const propertyKey=conversationKey(property),searchKey=conversationKey(search);
+    if(blocked(byKey.get(propertyKey),byKey.get(searchKey))||activityScenarios.some(item=>item.property===propertyKey&&item.search===searchKey))
+      throw new Error('Expired fixture requests must be independent unanswered pairs.');
+    activityScenarios.push({key:activityKey('activity-expired-'+key),property:propertyKey,search:searchKey,
+      actors:[actor],allowApproximate:true,minutesAgo:daysAgo*24*60,recipientSeen,readIncoming:recipientSeen});
+  }
   // Every listing uses a sourced real publicly mapped address, never a fake
   // street or invented house number. The seed retains explicit SYNTHETIC
   // provenance because the listing itself is fictional; no Google calls occur.
@@ -590,7 +620,8 @@ export function createDemoCatalog(batch = DEFAULT_BATCH) {
   });
   // Search room bounds are whole-room preferences. Round older fractional
   // examples up before using them in titles; property composition stays exact.
-  for (const item of fixtures.filter(item => item.kind === 'search')) {
+  for (const [index,item] of fixtures.filter(item => item.kind === 'search').entries()) {
+    item.input.financing=LEGACY_FIXTURES.some(legacy=>legacy.key===item.key)?'Önerő':['Önerő','Főként önerő','Hitel'][index%3];
     for (const field of ['minRooms','maxRooms']) {
       const value = item.input[field];
       if (value != null) item.input[field] = Math.ceil(value);

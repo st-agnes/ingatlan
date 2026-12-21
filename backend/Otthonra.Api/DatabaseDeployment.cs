@@ -41,10 +41,10 @@ public sealed record DatabaseInitializationReceipt(string DeploymentId, string D
 /// <summary>One deployment-time writer; serving replicas only verify a few indexed receipt/metadata rows.</summary>
 public static class DatabaseDeployment
 {
-    public const string ProtocolVersion = "20261221-deployment-initialization-v12-whole-search-rooms";
+    public const string ProtocolVersion = "20261221-deployment-initialization-v13-construction-year-and-lift-floors";
     public const string ReceiptTable = "__OtthonraDeploymentInitializations";
     // Packaging tests keep this tiny serving contract aligned with the embedded fixture header.
-    public const string ExpectedTestDataVersion = "20261221-test-fixtures-v19";
+    public const string ExpectedTestDataVersion = "20261221-test-fixtures-v20";
     private const int ReadTimeoutSeconds = 5;
 
     public static string ContractHashFor(string deploymentName, bool seedTestFixtures, bool seedDemo) =>
@@ -221,6 +221,7 @@ public static class DatabaseDeployment
                     AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@requiredStreetSchema)
                     AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@propertyDuplicatesSchema)
                     AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@wholeSearchRoomsSchema)
+                    AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@constructionYearSchema)
                     AND EXISTS (SELECT 1 FROM `PropertyDuplicateBackfill` WHERE `Id`=1 AND `AlgorithmVersion`=@duplicateVersion AND `CompletedAt` IS NOT NULL)
                     AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@photoTermsSchema)) AS `ArtifactsCurrent`
             FROM `__OtthonraDeploymentInitializations` r
@@ -244,6 +245,7 @@ public static class DatabaseDeployment
         command.Parameters.AddWithValue("@requiredStreetSchema", SchemaUpgrade.RequiredStreetVersion);
         command.Parameters.AddWithValue("@propertyDuplicatesSchema", SchemaUpgrade.PropertyDuplicatesVersion);
         command.Parameters.AddWithValue("@wholeSearchRoomsSchema", SchemaUpgrade.WholeSearchRoomsVersion);
+        command.Parameters.AddWithValue("@constructionYearSchema", SchemaUpgrade.ConstructionYearVersion);
         command.Parameters.AddWithValue("@duplicateVersion", PropertyDuplicates.Version);
         command.Parameters.AddWithValue("@photoTermsSchema", PropertyPhotoTerms.Version);
         await using var reader = await command.ExecuteReaderAsync(ct);

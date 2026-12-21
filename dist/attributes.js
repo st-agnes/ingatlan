@@ -3,6 +3,42 @@ import {energyCode,energyIndex,meetsEnergyMinimum} from './energy-rating.js';
 export const CONDITION_OPTIONS = Object.freeze(['Felújítandó','Átlagos','Jó','Új/felújított']);
 export const BUILDING_OPTIONS = Object.freeze(['Tégla','Panel','Csúsztatott zsalu','Vályog','Szilikát','Vegyes falazat','Fa','Könnyűszerkezet','Kő és tégla','Rönkház','Passzívház','Egyéb']);
 export const CONSTRUCTION_AGE_OPTIONS = Object.freeze(['10 évnél fiatalabb','10–30 év közötti','31–40 év közötti','41–50 év közötti','Több mint 50 éves']);
+export const CONSTRUCTION_YEAR_MIN = 1950;
+export const FINANCING_OPTIONS = Object.freeze(['Önerő','Főként önerő','Hitel']);
+export const constructionYearNow = () => new Date().getUTCFullYear();
+/** 1950 is the explicit "1950 or earlier" choice, not a precise construction year. */
+export function normalizeConstructionYear(value = {}, {strict = false, year = constructionYearNow(), legacy = true} = {}) {
+  let selected = value.constructionYear;
+  const declared=Object.hasOwn(value,'constructionYear');
+  if (!declared && legacy) {
+    const category = choice(value.constructionAge,CONSTRUCTION_AGE_OPTIONS,{strict});
+    const index = CONSTRUCTION_AGE_OPTIONS.indexOf(category);
+    selected = index < 0 ? null : Math.max(CONSTRUCTION_YEAR_MIN,year-[5,20,35,45,60][index]);
+  }
+  const missing = selected == null || typeof selected === 'string' && !selected.trim();
+  const number = missing ? null : typeof selected === 'boolean' ? NaN : Number(selected);
+  const exact = nullableBoolean(value.constructionYearExact,strict) === true;
+  if (number != null && (!Number.isInteger(number) || number < CONSTRUCTION_YEAR_MIN || number > year)) {
+    if (strict) throw new Error(`Az építés éve ${CONSTRUCTION_YEAR_MIN} és ${year} közötti egész évszám legyen.`);
+    return {constructionYear:null,constructionYearExact:false};
+  }
+  if (strict && exact && (!declared || number == null || number === CONSTRUCTION_YEAR_MIN))
+    throw new Error('Pontos évszámot csak 1950 utáni, megadott évhez jelölhetsz.');
+  return {constructionYear:number,constructionYearExact:declared && number != null && number > CONSTRUCTION_YEAR_MIN && exact};
+}
+/** Derive search age buckets from the stored year, so they change correctly at New Year. */
+export function constructionAgeForProperty(value = {}, year = constructionYearNow()) {
+  if (!Object.hasOwn(value,'constructionYear')) return choice(value.constructionAge,CONSTRUCTION_AGE_OPTIONS);
+  const selected = normalizeConstructionYear(value,{year,legacy:false}).constructionYear;
+  if (selected == null) return '';
+  if (selected === CONSTRUCTION_YEAR_MIN) return CONSTRUCTION_AGE_OPTIONS[4];
+  const age = year-selected;
+  return CONSTRUCTION_AGE_OPTIONS[age<10?0:age<=30?1:age<=40?2:age<=50?3:4];
+}
+export function constructionYearLabel(value = {}) {
+  const {constructionYear:year,constructionYearExact:exact}=normalizeConstructionYear(value);
+  return year == null ? 'Nem adom meg / fogalmam sincs' : year === CONSTRUCTION_YEAR_MIN ? '1950 vagy az előtti' : exact ? String(year) : `${year} körüli`;
+}
 export const VIEW_OPTIONS = Object.freeze(['Kertre néző','Utcai','Udvari','Panorámás']);
 export const HEATING_OPTIONS = Object.freeze(['Gázkazán / cirkó','Gázkonvektor','Távfűtés','Házközponti fűtés','Hőszivattyú','Fűtő klíma','Elektromos fűtés','Fa- / vegyes tüzelésű kazán','Pelletkazán','Kályha / cserépkályha','Kandalló','Egyéb','Nincs fűtés']);
 export const PARKING_OPTIONS = Object.freeze(['Utcai parkolás','Udvari beálló','Fedett beálló','Garázs','Mélygarázs','Teremgarázs','Egyéb']);
@@ -149,6 +185,7 @@ export function normalizePropertyAttributes(value = {}, {strict = false, previou
   if (strict && upperRange && floor !== 9) throw new Error('A 9 vagy afölötti jelöléshez a csoportosított emeletet válaszd.');
   if (strict && floor != null && buildingFloors != null && floor > buildingFloors && !(floor === 0.5 && buildingFloors === 0)) throw new Error('Az ingatlan emelete nem lehet magasabb az épület legfelső emeleténél.');
   const condition=normalizeCondition(value.condition,{strict});
+  const construction=normalizeConstructionYear(value,{strict,legacy:!replayingCreation});
   if(strict&&!replayingCreation){
     if(!condition)throw new Error('Az ingatlan állapotának megadása kötelező.');
     if(requiredFloors&&floor==null)throw new Error('Az emelet megadása kötelező.');
@@ -158,7 +195,8 @@ export function normalizePropertyAttributes(value = {}, {strict = false, previou
     ...normalizePropertyRooms(value,{strict,previous}),
     condition,
     building:normalizeBuilding(value.building,legacyOptions('building')),
-    constructionAge:choice(value.constructionAge,CONSTRUCTION_AGE_OPTIONS,{strict}),
+    ...construction,
+    constructionAge:constructionAgeForProperty(construction),
     view:choice(value.view,VIEW_OPTIONS,{strict}),
     ceilingHeight:choice(value.ceilingHeight,CEILING_HEIGHT_OPTIONS,{strict}),
     floor, buildingFloors, floorIsUpperRange:upperRange && floor === 9,
@@ -208,6 +246,7 @@ export function normalizeSearchAttributes(value = {}, {strict = false} = {}) {
     atticPreference:normalized(value.type)==='haz'?'':['only','exclude'].includes(atticPreference)?atticPreference:'',
     minEnergyRating:energyCode(minEnergyRating),
     excludeTopFloor:normalized(value.type) === 'haz' ? false : nullableBoolean(value.excludeTopFloor,strict) === true,
+    higherFloorWithElevator:normalized(value.type) === 'haz' ? false : nullableBoolean(value.higherFloorWithElevator,strict) === true,
     excludeGroundFloorAndBelow:normalized(value.type) === 'haz' ? false : nullableBoolean(value.excludeGroundFloorAndBelow,strict) === true,
     airConditioning:nullableBoolean(value.airConditioning,strict) === true,
     privateGarden:normalized(value.type) === 'lakas' && nullableBoolean(value.privateGarden,strict) === true,
@@ -227,7 +266,8 @@ export function attributesCompatible(property, search) {
   if (s.ceilingHeight && (!CEILING_HEIGHT_OPTIONS.includes(p.ceilingHeight) || s.ceilingHeight !== p.ceilingHeight)) return false;
   if (s.type !== 'Ház' && (s.floors.length || s.atticPreference === 'only')) {
     const bucket = p.floor == null ? null : p.floor >= 8 ? 8 : p.floor;
-    const floorMatches = bucket != null && FLOOR_OPTIONS.some(option=>option.value === bucket) && s.floors.includes(bucket);
+    const floorMatches = bucket != null && FLOOR_OPTIONS.some(option=>option.value === bucket) && (s.floors.includes(bucket)
+      || s.higherFloorWithElevator && p.elevator === true && s.floors.length > 0 && p.floor > Math.max(...s.floors));
     if (!floorMatches && !(s.atticPreference === 'only' && p.isAttic === true)) return false;
   }
   if (s.type !== 'Ház' && s.excludeTopFloor && (p.floor == null || p.floorIsUpperRange || p.buildingFloors == null || p.floor >= (p.floor === 0.5 && p.buildingFloors === 0 ? 0.5 : p.buildingFloors))) return false;

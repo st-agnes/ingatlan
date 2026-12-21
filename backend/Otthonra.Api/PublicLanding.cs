@@ -198,7 +198,7 @@ public sealed class PublicLandingCache
             s.`BuildingsJson`,s.`ConstructionAgesJson`,s.`ViewsJson`,s.`CeilingHeight`,
             s.`FloorsJson`,s.`HeatingTypesJson`,s.`Balcony`,s.`Elevator`,
             s.`ExcludeTopFloor`,s.`ExcludeGroundFloorAndBelow`,s.`AirConditioning`,
-            s.`PrivateGarden`,s.`AtticPreference`,s.`MinEnergyRating`,s.`Title`,
+            s.`PrivateGarden`,s.`AtticPreference`,s.`HigherFloorWithElevator`,s.`MinEnergyRating`,s.`MoveIn`,s.`Financing`,s.`Title`,
             u.`FirstName`,u.`AccountType`,
             COALESCE((SELECT JSON_ARRAYAGG(JSON_OBJECT('id',l.`LocationId`,'order',l.`SortOrder`))
                 FROM `SearchLocations` l WHERE l.`SearchRequestId`=s.`Id`),JSON_ARRAY()) AS `LocationRows`
@@ -209,7 +209,7 @@ public sealed class PublicLandingCache
     private const string PropertyProjectionSql = """
         SELECT p.`Id`,p.`City`,p.`District`,p.`LocationId`,p.`Type`,p.`Price`,p.`Area`,
             p.`Rooms`,p.`WholeRooms`,p.`HalfRooms`,p.`LotArea`,p.`Condition`,p.`Building`,
-            p.`ConstructionAge`,p.`View`,p.`CeilingHeight`,p.`Floor`,p.`FloorIsUpperRange`,
+            p.`ConstructionYear`,p.`ConstructionYearExact`,p.`View`,p.`CeilingHeight`,p.`Floor`,p.`FloorIsUpperRange`,
             p.`BuildingFloors`,p.`AirConditioning`,p.`PrivateGarden`,p.`HeatingType`,
             p.`Balcony`,p.`Elevator`,p.`Title`,p.`ImagesJson`,p.`PhotoSlotsJson`,p.`IsAttic`,
             p.`EnergyRating`,p.`EnergyRatingScheme`,u.`FirstName`,u.`AccountType`,
@@ -251,7 +251,8 @@ public sealed class PublicLandingCache
                         Elevator = Flag(reader, "Elevator"), ExcludeTopFloor = Flag(reader, "ExcludeTopFloor"),
                         ExcludeGroundFloorAndBelow = Flag(reader, "ExcludeGroundFloorAndBelow"),
                         AirConditioning = Flag(reader, "AirConditioning"), PrivateGarden = Flag(reader, "PrivateGarden"),
-                        AtticPreference = Text(reader, "AtticPreference"), MinEnergyRating = Text(reader, "MinEnergyRating"),
+                        AtticPreference = Text(reader, "AtticPreference"), HigherFloorWithElevator = Flag(reader, "HigherFloorWithElevator"), MinEnergyRating = Text(reader, "MinEnergyRating"),
+                        MoveIn = Text(reader, "MoveIn"), Financing = Text(reader, "Financing"),
                         Title = Text(reader, "Title")
                     };
                     search.LocationSelections = locations.RootElement.EnumerateArray().Select(row => new SearchLocation {
@@ -275,7 +276,7 @@ public sealed class PublicLandingCache
                         Rooms = Number(reader, "Rooms")!.Value, WholeRooms = Integer(reader, "WholeRooms"),
                         HalfRooms = Integer(reader, "HalfRooms"), LotArea = Number(reader, "LotArea"),
                         Condition = Text(reader, "Condition"), Building = Text(reader, "Building"),
-                        ConstructionAge = Text(reader, "ConstructionAge"), View = Text(reader, "View"),
+                        ConstructionYear = Integer(reader, "ConstructionYear"), ConstructionYearExact = Flag(reader, "ConstructionYearExact"), View = Text(reader, "View"),
                         CeilingHeight = Text(reader, "CeilingHeight"), Floor = Number(reader, "Floor"),
                         FloorIsUpperRange = Flag(reader, "FloorIsUpperRange"), BuildingFloors = Integer(reader, "BuildingFloors"),
                         AirConditioning = NullableFlag(reader, "AirConditioning"), PrivateGarden = NullableFlag(reader, "PrivateGarden"),

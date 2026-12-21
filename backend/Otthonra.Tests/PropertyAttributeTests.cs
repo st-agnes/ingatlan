@@ -27,6 +27,68 @@ public class PropertyAttributeTests
         item.EnumerateObject().Single(value => value.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Value;
 
     [Fact]
+    public void ConstructionYearAndPrecisionReplaceThePersistedAgeCategory()
+    {
+        var property = new Property(); var current = DateTime.UtcNow.Year;
+        foreach (var (year, exact) in new (int? Year, bool Exact)[] { (null, false), (1950, false), (1951, false), (current, true), (current - 20, false) })
+        {
+            Rules.Apply(property, PropertyInput() with { ConstructionYear = year, ConstructionYearExact = exact });
+            Assert.Equal(year, property.ConstructionYear); Assert.Equal(exact, property.ConstructionYearExact);
+        }
+        foreach (var (year, exact) in new (int? Year, bool Exact)[] { (null, true), (1950, true), (1949, false), (current + 1, false) })
+            Assert.Equal(400, Assert.Throws<ApiException>(() => Rules.Apply(property,
+                PropertyInput() with { ConstructionYear = year, ConstructionYearExact = exact })).Status);
+        Rules.Apply(property, PropertyInput() with { ConstructionAge = "31–40 év közötti" });
+        Assert.Equal(current - 35, property.ConstructionYear); Assert.False(property.ConstructionYearExact);
+        using var db = new AppDb(new DbContextOptionsBuilder<AppDb>().UseMySql(
+            "Server=localhost;Database=model_only;User=test;Password=test", new MySqlServerVersion(new Version(8,4,0))).Options);
+        var entity = db.Model.FindEntityType(typeof(Property))!;
+        Assert.Null(entity.FindProperty(nameof(Property.ConstructionAge)));
+        Assert.NotNull(entity.FindProperty(nameof(Property.ConstructionYear)));
+        var sql = db.Database.GenerateCreateScript(); Assert.Contains(ConstructionYears.ConstraintName, sql);
+        Assert.Contains(ConstructionYears.ConstraintSql, sql);
+    }
+
+    [Fact]
+    public void LegacyCategoryEchoOnAPriceOnlySavePreservesStoredYearAndPrecision()
+    {
+        var year = DateTime.UtcNow.Year - 28;
+        foreach (var exact in new[] { false, true })
+        {
+            var original = PropertyInput() with { ConstructionYear = year, ConstructionYearExact = exact };
+            var current = new Property(); var proposed = new Property();
+            Rules.Apply(current, original); Rules.Apply(proposed, original);
+            var oldClient = PropertyInput() with { Price = original.Price + 100_000, ConstructionAge = current.ConstructionAge };
+            Rules.Apply(proposed, oldClient);
+            Assert.Equal(year, proposed.ConstructionYear); Assert.Equal(exact, proposed.ConstructionYearExact);
+            Assert.Equal(oldClient.Price, proposed.Price);
+            Assert.False(PropertyParameterEdits.HasMaterialChanges(current, proposed), "A legacy price-only save cannot spend a material edit by rounding an unchanged year.");
+            Rules.Apply(proposed, oldClient with { ConstructionAge = "31–40 év közötti" });
+            Assert.Equal(DateTime.UtcNow.Year - 35, proposed.ConstructionYear); Assert.False(proposed.ConstructionYearExact);
+            Rules.Apply(proposed, oldClient with { ConstructionAge = "" });
+            Assert.Null(proposed.ConstructionYear); Assert.False(proposed.ConstructionYearExact);
+            Rules.Apply(proposed, original);
+            Rules.Apply(proposed, oldClient with { ConstructionAge = null, ConstructionYear = null, ConstructionYearExact = false });
+            Assert.Null(proposed.ConstructionYear); Assert.False(proposed.ConstructionYearExact);
+        }
+        var created = new Property();
+        Rules.Apply(created, PropertyInput() with { ConstructionAge = "10–30 év közötti" });
+        Assert.Equal(DateTime.UtcNow.Year - 20, created.ConstructionYear); Assert.False(created.ConstructionYearExact);
+    }
+
+    [Fact]
+    public void ConstructionYearClassificationAgesDynamicallyAndExactnessDoesNotChangeTheBucket()
+    {
+        foreach (var (age, rank) in new[] { (0,0), (9,0), (10,1), (30,1), (31,2), (40,2), (41,3), (50,3), (51,4) })
+            Assert.Equal(rank, ConstructionYears.Rank(2026-age, 2026));
+        Assert.Equal(-1, ConstructionYears.Rank(null, 2026)); Assert.Equal(-1, ConstructionYears.Rank(2027, 2026));
+        Assert.Equal(0, ConstructionYears.Rank(2017, 2026)); Assert.Equal(1, ConstructionYears.Rank(2017, 2027));
+        Assert.Equal("1950 vagy az előtti", ConstructionYears.Label(1950,false));
+        Assert.Equal("2001 körüli", ConstructionYears.Label(2001,false)); Assert.Equal("2001", ConstructionYears.Label(2001,true));
+        Assert.Equal("Nem adom meg / fogalmam sincs", ConstructionYears.Label(null,false));
+    }
+
+    [Fact]
     public void RequiredSellerDetailsAndUnspecifiedOptionalDetailsDoNotRestrictAnUnfilteredSearch()
     {
         var (property, search) = Pair();

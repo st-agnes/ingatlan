@@ -24,10 +24,11 @@ const messageReadVersion='20261212-conversation-message-read-state';
 const profileActivityVersion='20261212-profile-activity-and-match-views';
 const activityStatisticsVersion='20261213-profile-activity-statistics';
 const wholeSearchRoomsVersion='20261221-whole-search-room-bounds';
+const constructionYearVersion='20261221-construction-year-and-lift-floors';
 const requestedAt=new Date(Date.now()-60000),timestamp=offset=>new Date(requestedAt.getTime()+offset).toISOString();
 const readUser='otthonra_init_readonly_ci',readPassword='ci-only-deployment-read-password';
 const children=new Set(),pause=milliseconds=>new Promise(done=>setTimeout(done,milliseconds));
-let readUserCreated=false,requiredPropertyWritesChecked=false,wholeSearchWritesChecked=false;
+let readUserCreated=false,requiredPropertyWritesChecked=false,wholeSearchWritesChecked=false,constructionYearWritesChecked=false;
 
 function query(sql,{admin=false,captureErrors=false}={}){
  return execFileSync('docker',['exec','--env',`MYSQL_PWD=${admin?'ci-only-root-password':'ci-only-password'}`,container,
@@ -174,10 +175,29 @@ function requiredPropertyStorage(){
 function derivedNeighborhoodStorage(){
  requiredPropertyStorage();
  wholeSearchRoomStorage();
+ constructionYearStorage();
  messageReadStorage();
  assert.equal(query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND COLUMN_NAME='Neighborhood'"),'0','The completed initializer must remove duplicated neighborhood label storage.');
  assert.equal(query(`SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='${derivedNeighborhoodVersion}'`),'1','The repeatable drop must publish one schema receipt.');
  return query(`SELECT AppliedAt FROM __OtthonraSchemaVersions WHERE Version='${derivedNeighborhoodVersion}'`);
+}
+function constructionYearStorage(){
+ assert.equal(query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND COLUMN_NAME='ConstructionAge'"),'0','Age categories must not be a second persisted property fact.');
+ assert.equal(query("SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND CONSTRAINT_NAME='CK_Properties_ConstructionYear' AND CONSTRAINT_TYPE='CHECK'"),'1');
+ assert.equal(query(`SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='${constructionYearVersion}'`),'1');
+ assert.equal(query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='SearchRequests' AND COLUMN_NAME='HigherFloorWithElevator' AND IS_NULLABLE='NO'"),'1');
+ if(constructionYearWritesChecked)return;
+ const id=query('SELECT Id FROM Properties ORDER BY Id LIMIT 1');assert.match(id,/^[a-f0-9-]{36}$/i);
+ const snapshot=()=>query(`SELECT COALESCE(ConstructionYear,'NULL'),ConstructionYearExact,COALESCE(CreationRequestId,'NULL'),COALESCE(CreationRequestHash,'NULL') FROM Properties WHERE Id='${id}'`);
+ const before=snapshot();
+ for(const values of ['ConstructionYear=1949,ConstructionYearExact=0','ConstructionYear=NULL,ConstructionYearExact=1','ConstructionYear=1950,ConstructionYearExact=1','ConstructionYear=2000,ConstructionYearExact=2']){
+  let failure;try{query(`START TRANSACTION; UPDATE Properties SET ${values} WHERE Id='${id}'; ROLLBACK;`,{captureErrors:true});}catch(error){failure=error;}
+  assert.ok(failure);assert.match(String(failure.stderr??''),/ERROR 3819.*CK_Properties_ConstructionYear/s);assert.equal(snapshot(),before);
+ }
+ for(const values of ['ConstructionYear=NULL,ConstructionYearExact=0','ConstructionYear=1950,ConstructionYearExact=0','ConstructionYear=2000,ConstructionYearExact=1']){
+  query(`START TRANSACTION; UPDATE Properties SET ${values} WHERE Id='${id}'; ROLLBACK;`);assert.equal(snapshot(),before);
+ }
+ constructionYearWritesChecked=true;
 }
 function wholeSearchRoomStorage(){
  assert.equal(query("SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME='SearchRequests' AND CONSTRAINT_TYPE='CHECK' AND CONSTRAINT_NAME='CK_SearchRequests_WholeRoomBounds'"),'1','Fresh and upgraded SQL must require positive whole search-room bounds.');
@@ -349,7 +369,7 @@ try{
  // scalar-label schema. The subsequent Production upgrade must retain it and
  // every existing point/relationship, without a TEST fixture reset hiding loss.
  const receiptInput={condition:'Jó',floor:1,buildingFloors:3,hideStreet:true,hideHouseNumber:true,title:'Városrész séma teszt · kitalált cím',city:'Debrecen',district:'',locationId:'city:Debrecen',
-  type:'Lakás',price:50000000,area:65,rooms:3,...testStreetAddress({city:'Debrecen'}),
+  type:'Lakás',price:50000000,area:65,rooms:3,constructionAge:'31–40 év közötti',...testStreetAddress({city:'Debrecen'}),
   balcony:false,elevator:false,images:[],creationRequestId:randomUUID()};
  const searchReceiptInput={title:'Egész szobás keresés eredeti létrehozási nyugtával',city:'Debrecen',locationIds:['city:Debrecen'],type:'Lakás',minRooms:2,maxRooms:5,creationRequestId:randomUUID()};
  let receiptProperty,receiptSearch,receiptToken;
@@ -557,6 +577,11 @@ DELIMITER ;
  assert.match(quarter,/^neighborhood:[a-f0-9]{24}$/);
  const boundarySignature=()=>query(`SELECT SHA2(CONCAT_WS('|',HEX(ST_AsWKB(Boundary)),West,South,East,North),256) FROM MatchingLocationAreas WHERE Id='${quarter}'`);
  const originalBoundary=boundarySignature();assert.match(originalBoundary,/^[a-f0-9]{64}$/);
+ const originalPropertyReceipt=query(`SELECT CreationRequestId,CreationRequestHash FROM Properties WHERE Id='${receiptProperty.id}'`);
+ query(`ALTER TABLE Properties DROP CHECK CK_Properties_ConstructionYear;
+  ALTER TABLE Properties ADD COLUMN ConstructionAge varchar(255) NOT NULL DEFAULT '';
+  UPDATE Properties SET ConstructionYear=NULL,ConstructionYearExact=0,ConstructionAge='31–40 év közötti' WHERE Id='${receiptProperty.id}';
+  DELETE FROM __OtthonraSchemaVersions WHERE Version='${constructionYearVersion}'`);
  const originalSearchReceipt=query(`SELECT CreationRequestId,CreationRequestHash FROM SearchRequests WHERE Id='${receiptSearch.id}'`);
  assert.match(originalSearchReceipt,/^[a-f0-9-]{36}\t[A-F0-9]{64}$/i);
  query(`ALTER TABLE SearchRequests DROP CHECK CK_SearchRequests_WholeRoomBounds;
@@ -570,6 +595,12 @@ DELIMITER ;
  assert.notEqual(boundarySignature(),originalBoundary,'The partial-migration fixture must actually alter a boundary.');
  assert.equal(query("SELECT COUNT(*) FROM MatchingLocationAreas WHERE Kind='neighborhood'"),'4308');
  await serve(local,async({origin})=>{
+  constructionYearStorage();
+  assert.equal(Number(query(`SELECT ConstructionYear FROM Properties WHERE Id='${receiptProperty.id}'`)),new Date().getUTCFullYear()-35,'Legacy age categories become approximate representative years once.');
+  assert.equal(query(`SELECT ConstructionYearExact FROM Properties WHERE Id='${receiptProperty.id}'`),'0');
+  assert.equal(query(`SELECT CreationRequestId,CreationRequestHash FROM Properties WHERE Id='${receiptProperty.id}'`),originalPropertyReceipt,'Year migration retains the original frozen receipt.');
+  const yearReplay=await api(origin,'/api/properties',{token:receiptToken,method:'POST',body:receiptInput});
+  assert.equal(yearReplay.id,receiptProperty.id);assert.equal(yearReplay.constructionYear,new Date().getUTCFullYear()-35);
   wholeSearchRoomStorage();
   assert.equal(Number(query(`SELECT MinRooms FROM SearchRequests WHERE Id='${receiptSearch.id}'`)),3,'Explicit TEST initialization must ceil the legacy bound once.');
   assert.equal(query(`SELECT CreationRequestId,CreationRequestHash FROM SearchRequests WHERE Id='${receiptSearch.id}'`),originalSearchReceipt,'A numeric schema upgrade must retain the original creation fingerprint.');

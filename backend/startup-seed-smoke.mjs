@@ -7,6 +7,7 @@ import {DEMO_USERS,DEMO_FIXTURES,DEMO_PASSWORD,FEEDBACK_TEST_SCENARIO,DEMO_NEIGH
 import {TEST_FIXTURE_VERSION} from '../scripts/gcp/export-demo-data.mjs';
 import {neighborhoods} from '../dist/neighborhoods-data.js';
 import {streetDemoData} from '../dist/street-demo-data.js';
+import {constructionAgeForProperty} from '../dist/attributes.js';
 const origin=new URL(process.argv[2]||'http://127.0.0.1:3000');
 if(origin.protocol!=='http:'||!['localhost','127.0.0.1','[::1]'].includes(origin.hostname)||origin.username||origin.password||origin.pathname!=='/'||origin.search||origin.hash)throw new Error('Use only a disposable loopback API.');
 const mode=process.argv[3],fixturePath=resolve('.local/startup-seed-fixture.json'),version=TEST_FIXTURE_VERSION;
@@ -21,25 +22,26 @@ if(mode==='--production'){assert.equal(health.deployment,'production');assert.eq
 else{assert.equal(health.deployment,'test');assert.equal(health.testDataVersion,version);}
 const agent=DEMO_USERS.find(user=>user.accountType==='agent'),scenario=FEEDBACK_TEST_SCENARIO,scenarioKeys=new Set([scenario.seller,scenario.buyer]);
 const quarterAccountKeys=new Set(['reka','bence','julia','marton']);
-const activityExpected={activitybuyer:{credits:468,decisions:43,matches:5,ledger:17,notifications:100,unread:98,incoming:62},activityseller:{credits:438,decisions:31,matches:4,ledger:32,notifications:96,unread:94,incoming:61},activityagent:{credits:490,decisions:7,matches:1,ledger:8,notifications:71,unread:70,incoming:61}};
-const secondaryInboxes={activitybuyer:[['search','activitybuyer-search-2',2],['search','activitybuyer-seller-search-1',2]],
- activityseller:[['property','activityseller-property-2',2],['property','activityseller-buyer-property-10',3]],activityagent:[['search','activityagent-search-2',5]]};
+const activityExpected={activitybuyer:{credits:468,decisions:43,matches:5,ledger:17,notifications:104,unread:100,incoming:64,timely:62},activityseller:{credits:438,decisions:31,matches:4,ledger:32,notifications:100,unread:96,incoming:63,timely:61},activityagent:{credits:490,decisions:7,matches:1,ledger:8,notifications:71,unread:70,incoming:61,timely:61}};
+const secondaryInboxes={activitybuyer:[['search','activitybuyer-search-2',4],['search','activitybuyer-seller-search-1',2]],
+ activityseller:[['property','activityseller-property-2',4],['property','activityseller-buyer-property-10',3]],activityagent:[['search','activityagent-search-2',5]]};
 const accounts=[...DEMO_USERS.slice(0,3),agent,...DEMO_USERS.filter(user=>scenarioKeys.has(user.key)||quarterAccountKeys.has(user.key)||Object.hasOwn(activityExpected,user.key))];
 const catalog=key=>DEMO_FIXTURES.find(fixture=>fixture.key===key);
 // Derive ordinary participant charges from the declarative graph, rather than
 // assuming only the three named activity accounts can have seeded interests.
 function expectedAccount(user){
- let decisions=0,charges=0,totalCharged=0,matches=0;
+ let decisions=0,charges=0,totalCharged=0,matches=0,refunds=0,totalRefunded=0;
  for(const source of DEMO_ACTIVITY_SCENARIOS){
   for(const kind of source.actors){
    if(catalog(kind==='property'?source.property:source.search).owner!==user.key)continue;
    const cost=kind==='property'?2:user.accountType==='agent'?1:0;
    decisions++;totalCharged+=cost;if(cost>0)charges++;
+   if(cost>0&&source.actors.length===1&&(source.minutesAgo??0)>=14*1440&&!source.recipientSeen){refunds++;totalRefunded+=cost;}
   }
   if(source.actors.length===2&&[catalog(source.property).owner,catalog(source.search).owner].includes(user.key))matches++;
  }
  const trialCharge=user.key===scenario.seller?10:0;
- return {credits:(user.startingCredits??100)-totalCharged-trialCharge,decisions,matches,ledger:1+charges+(trialCharge?1:0)};
+ return {credits:(user.startingCredits??100)-totalCharged-trialCharge+totalRefunded,decisions,matches,ledger:1+charges+refunds+(trialCharge?1:0)};
 }
 
 async function allNotifications(token){
@@ -72,8 +74,8 @@ async function seededLanding(){
  const searchKeys=['href','key','sourceKey','title','type','locations','minPrice','maxPrice','minArea','maxArea','minRooms','maxRooms','ownerAccountType','ownerFirstName','prefill'].sort();
  const propertyKeys=['href','image','key','sourceKey','title','type','location','price','area','wholeRooms','halfRooms','rooms','lotArea','ownerAccountType','ownerFirstName','prefill'].sort();
  const prefillKeys={
-  search:['locations','type','minPrice','maxPrice','minArea','maxArea','minRooms','maxRooms','conditions','buildings','constructionAges','views','ceilingHeight','floors','heatingTypes','balcony','elevator','excludeTopFloor','excludeGroundFloorAndBelow','airConditioning','privateGarden','atticPreference','minEnergyRating'].sort(),
-  property:['locations','type','price','area','rooms','wholeRooms','halfRooms','lotArea','condition','building','constructionAge','view','ceilingHeight','floor','heatingType','balcony','elevator','buildingFloors','floorIsUpperRange','airConditioning','privateGarden','isAttic','energyRating','energyRatingScheme'].sort()
+  search:['locations','type','minPrice','maxPrice','minArea','maxArea','minRooms','maxRooms','conditions','buildings','constructionAges','views','ceilingHeight','floors','heatingTypes','balcony','elevator','excludeTopFloor','excludeGroundFloorAndBelow','airConditioning','privateGarden','atticPreference','minEnergyRating','higherFloorWithElevator','moveIn','financing'].sort(),
+  property:['locations','type','price','area','rooms','wholeRooms','halfRooms','lotArea','condition','building','constructionAge','view','ceilingHeight','floor','heatingType','balcony','elevator','buildingFloors','floorIsUpperRange','airConditioning','privateGarden','isAttic','energyRating','energyRatingScheme','constructionYear','constructionYearExact'].sort()
  };
  const energyRatings=['I','H','G','F','E','D','C','B','A','A+','A++','A+++'];
  const sampleSignature=rows=>rows.map(({key,sourceKey,href,...visible})=>JSON.stringify(visible)).sort().join('\n');
@@ -100,12 +102,14 @@ async function seededLanding(){
      assert.ok(['','only','exclude'].includes(row.prefill.atticPreference),'Public attic criteria must use the canonical optional choice');
      assert.ok(row.prefill.minEnergyRating===''||energyRatings.includes(row.prefill.minEnergyRating),'Public minimum energy criteria use the current Hungarian scale');
      if(row.type==='Ház')assert.equal(row.prefill.atticPreference,'');
-     for(const field of ['excludeTopFloor','excludeGroundFloorAndBelow','airConditioning','privateGarden'])assert.equal(typeof row.prefill[field],'boolean',`Public search ${field} must be a boolean`);
-     if(row.type==='Ház')for(const field of ['excludeTopFloor','excludeGroundFloorAndBelow'])assert.equal(row.prefill[field],false,'House seeds must not include apartment floor restrictions');
+     for(const field of ['excludeTopFloor','excludeGroundFloorAndBelow','airConditioning','privateGarden','higherFloorWithElevator'])assert.equal(typeof row.prefill[field],'boolean',`Public search ${field} must be a boolean`);
+     if(row.type==='Ház')for(const field of ['excludeTopFloor','excludeGroundFloorAndBelow','higherFloorWithElevator'])assert.equal(row.prefill[field],false,'House seeds must not include apartment floor restrictions');
      if(row.type!=='Lakás')for(const field of ['privateGarden'])assert.equal(row.prefill[field],false,'Garden criteria belong only to apartment seeds');
     }else{
      assert.equal(Object.hasOwn(row.prefill,'sharedGarden'),false,'The removed shared-garden metadata must be absent');
      assert.equal(typeof row.prefill.floorIsUpperRange,'boolean','Floor range metadata must remain explicit and public');
+     assert.equal(typeof row.prefill.constructionYearExact,'boolean');assert.equal(row.prefill.constructionAge,constructionAgeForProperty(row.prefill));
+     assert.ok(row.prefill.constructionYear===null||Number.isInteger(row.prefill.constructionYear)&&row.prefill.constructionYear>=1950&&row.prefill.constructionYear<=new Date().getUTCFullYear());
      if(row.prefill.floorIsUpperRange)assert.equal(row.prefill.floor,9);
      if(row.type==='Ház')assert.equal(row.prefill.floorIsUpperRange,false);
      assert.ok(row.prefill.buildingFloors===null||Number.isInteger(row.prefill.buildingFloors)&&row.prefill.buildingFloors>=0&&row.prefill.buildingFloors<=200,'Public building floor count must be null or a bounded integer');
@@ -171,6 +175,10 @@ async function fresh(f){
   row.entities.properties.forEach(canonicalNeighborhoods);
   for(const property of row.entities.properties){
    assert.ok(['Felújítandó','Átlagos','Jó','Új/felújított'].includes(property.condition),'Every embedded seller fixture has its required canonical condition');
+   assert.equal(typeof property.constructionYearExact,'boolean');
+   if(property.constructionYear===null)assert.equal(property.constructionYearExact,false);
+   else{assert.ok(Number.isInteger(property.constructionYear)&&property.constructionYear>=1950&&property.constructionYear<=new Date().getUTCFullYear());if(property.constructionYear===1950)assert.equal(property.constructionYearExact,false);}
+   assert.equal(property.constructionAge,constructionAgeForProperty(property),'The API derives its compatibility age category from the one stored year');
    if(['Lakás','Üzlethelyiség'].includes(property.type)){
     assert.ok(property.floor!==null&&Number.isFinite(property.floor),'A floor-bearing fixture has a known floor');
     assert.ok(Number.isInteger(property.buildingFloors)&&property.buildingFloors>=0,'A floor-bearing fixture has a known building floor count');
@@ -236,12 +244,14 @@ async function seededActivity(f,rows){
   assert.ok(incoming.nextCursor);assert.ok(incoming.snapshotAt);
   const paintedIds=incoming.items.map(item=>item.incomingDecisionId);assert.equal(new Set(paintedIds).size,50);
   const receipt=await api('/incoming-likes/seen',{token,method:'POST',body:{...incoming.active,decisionIds:paintedIds}});
-  assert.equal(receipt.items.length,50);assert.equal(receipt.activity.unseenIncomingLikeCount,expected.incoming-50);
+  assert.equal(receipt.items.length,50);assert.equal(receipt.activity.unseenIncomingLikeCount,expected.timely-50);
   const rest=await api('/incoming-likes?limit=50&cursor='+encodeURIComponent(incoming.nextCursor),{token});assert.equal(rest.total,expected.incoming);assert.equal(rest.items.length,expected.incoming-50);assert.equal(rest.hasMore,false);
   assert.equal(rest.snapshotAt,incoming.snapshotAt,'Acknowledging the first fifty keeps the original ordering snapshot');
   assert.ok(rest.items.every(item=>!paintedIds.includes(item.incomingDecisionId)),'Seen acknowledgments cannot reshuffle cursor pages and skip or repeat requests');
   const pendingItems=[...incoming.items,...rest.items];assert.equal(new Set(pendingItems.map(item=>item.propertyId+':'+item.searchRequestId)).size,expected.incoming,'Pending incoming pages must not repeat or include answered/matched pairs');
-  for(const item of pendingItems){assert.equal(item.myDecision,null);assert.equal(item.matchId,null);assert.equal(item.compatible,true);assert.ok(Number.isInteger(item.compatibilityScore)&&item.compatibilityScore>=20&&item.compatibilityScore<=100);assert.equal(item.isExact,item.compatibilityScore===100);assert.equal(item.isExpired,false);assert.equal(Date.parse(item.expiresAt)-Date.parse(item.likedAt),14*86400000);}
+  for(const item of pendingItems){assert.equal(item.myDecision,null);assert.equal(item.matchId,null);assert.equal(item.compatible,true);assert.ok(Number.isInteger(item.compatibilityScore)&&item.compatibilityScore>=20&&item.compatibilityScore<=100);assert.equal(item.isExact,item.compatibilityScore===100);assert.equal(item.isExpired,Date.parse(item.expiresAt)<=Date.now());assert.equal(Date.parse(item.expiresAt)-Date.parse(item.likedAt),14*86400000);}
+  assert.equal(pendingItems.filter(item=>item.isExpired).length,expected.incoming-expected.timely,'Expired seeded requests remain at the end of the historical inbox');
+  assert.ok(pendingItems.slice(0,expected.timely).every(item=>!item.isExpired));assert.ok(pendingItems.slice(expected.timely).every(item=>item.isExpired));
   if(key!=='activityagent'){
    const counterpart=item=>row.entities.active.kind==='property'?item.searchRequest:item.property;
    assert.ok(new Set(pendingItems.map(item=>counterpart(item).ownerId)).size>=8,'Real seeded incoming requests must come from many different owners');
@@ -288,7 +298,7 @@ async function seededActivity(f,rows){
   const afterRead=await api('/me',{token});assert.equal(afterRead.credits,expected.credits,'Reading or resolving an activity cannot debit credits');assert.equal(afterRead.newNotificationCount,expected.notifications,'Reading an individual receipt does not acknowledge a menu visit');
   await api('/notifications/'+pending.id+'/context',{token:f.tokens.anna,status:404});
  }
- console.log('Prepared activity accounts passed: 62/61/61 unanswered incoming interests across multiple pages, diverse sender/recipient owners and real partial scores, separate 3/3/2 profile inboxes and matching badges, inactive-profile targets, likes/matches/messages, role-based fees, contacts hidden and independent first-read/new-since-visit counters.');
+ console.log('Prepared activity accounts passed: 62/61/61 live interests plus expired active/inactive examples across multiple pages, diverse sender/recipient owners and real partial scores, separate 3/3/2 profile inboxes and matching badges, inactive-profile targets, likes/matches/messages, role-based fees, contacts hidden and independent first-read/new-since-visit counters.');
 }
 async function seededNeighborhoods(f,rows){
  const quarter=DEMO_NEIGHBORHOOD_SCENARIO,row=key=>rows.find(item=>item.key===key);

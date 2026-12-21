@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CONDITION_OPTIONS,BUILDING_OPTIONS,CONSTRUCTION_AGE_OPTIONS,VIEW_OPTIONS,CEILING_HEIGHT_OPTIONS,FLOOR_OPTIONS,HEATING_OPTIONS,PARKING_OPTIONS,
-  normalizeCondition,normalizeHeating,normalizeBuilding,normalizePropertyAttributes,normalizePropertyRooms,roomLabel,normalizeSearchAttributes,normalizeSearchRoomBound,attributesCompatible
+  normalizeCondition,normalizeHeating,normalizeBuilding,normalizePropertyAttributes,normalizePropertyRooms,roomLabel,normalizeSearchAttributes,normalizeSearchRoomBound,attributesCompatible,CONSTRUCTION_YEAR_MIN,FINANCING_OPTIONS,constructionYearNow,normalizeConstructionYear,constructionAgeForProperty,constructionYearLabel
 } from '../dist/attributes.js';
 
 import {ENERGY_RATINGS,ENERGY_SLIDER_OPTIONS,ENERGY_EMPTY_BACKGROUND,energyIndex,energySliderIndex,knownEnergyRating,meetsEnergyMinimum} from '../dist/energy-rating.js';
@@ -311,4 +311,45 @@ test('seller writes require canonical condition and applicable floor facts witho
  }
  const unknown=normalizePropertyAttributes({type:'Lakás'});assert.equal(unknown.condition,'');assert.equal(unknown.floor,null);assert.equal(unknown.buildingFloors,null);
  assert.throws(()=>normalizePropertyAttributes({type:'Lakás',condition:'Régi egyedi állapot',floor:0,buildingFloors:0},{strict:true,allowLegacyUnknown:true}),/Érvénytelen/);
+});
+
+
+test('construction years distinguish unknown, pre-1950, approximate and exact values without a stored age bucket',()=>{
+  const year=constructionYearNow();assert.equal(CONSTRUCTION_YEAR_MIN,1950);
+  assert.deepEqual(FINANCING_OPTIONS,['Önerő','Főként önerő','Hitel']);
+  assert.deepEqual(normalizeConstructionYear({}),{constructionYear:null,constructionYearExact:false});
+  assert.equal(constructionYearLabel({constructionYear:null}),'Nem adom meg / fogalmam sincs');
+  assert.equal(constructionYearLabel({constructionYear:1950}),'1950 vagy az előtti');
+  assert.equal(constructionYearLabel({constructionYear:1987}),'1987 körüli');
+  assert.equal(constructionYearLabel({constructionYear:1987,constructionYearExact:true}),'1987');
+  assert.deepEqual(normalizeConstructionYear({constructionYear:String(year),constructionYearExact:'true'},{strict:true}),{constructionYear:year,constructionYearExact:true});
+  for(const constructionYear of [1949,year+1,1980.5,true,'invalid'])assert.throws(()=>normalizeConstructionYear({constructionYear},{strict:true}),/építés éve/);
+  for(const value of [{constructionYear:null,constructionYearExact:true},{constructionYear:1950,constructionYearExact:true},{constructionAge:'10–30 év közötti',constructionYearExact:true}])assert.throws(()=>normalizeConstructionYear(value,{strict:true}),/Pontos évszámot/);
+  assert.equal(normalizeConstructionYear({constructionYear:null,constructionAge:CONSTRUCTION_AGE_OPTIONS[0]}).constructionYear,null,'An explicitly cleared year never revives an old display category');
+  for(const [index,age]of [5,20,35,45,60].entries())assert.deepEqual(normalizeConstructionYear({constructionAge:CONSTRUCTION_AGE_OPTIONS[index]},{year:2026}),{constructionYear:Math.max(1950,2026-age),constructionYearExact:false});
+});
+
+test('year-based age buckets roll over at UTC year boundaries and keep exact/approximate matching equal',()=>{
+  for(const [age,index]of [[0,0],[9,0],[10,1],[30,1],[31,2],[40,2],[41,3],[50,3],[51,4]]){
+    const value={constructionYear:2026-age,constructionYearExact:true,constructionAge:'stale display text'};
+    assert.equal(constructionAgeForProperty(value,2026),CONSTRUCTION_AGE_OPTIONS[index]);
+    assert.equal(constructionAgeForProperty({...value,constructionYearExact:false},2026),CONSTRUCTION_AGE_OPTIONS[index]);
+  }
+  assert.equal(constructionAgeForProperty({constructionYear:1950},2026),CONSTRUCTION_AGE_OPTIONS[4]);
+  assert.equal(constructionAgeForProperty({constructionYear:null,constructionAge:CONSTRUCTION_AGE_OPTIONS[0]},2026),'');
+  assert.equal(constructionAgeForProperty({constructionYear:2017},2026),CONSTRUCTION_AGE_OPTIONS[0]);
+  assert.equal(constructionAgeForProperty({constructionYear:2017},2027),CONSTRUCTION_AGE_OPTIONS[1]);
+});
+
+test('higher floors with a lift extend only selected numeric floors and preserve every exclusion',()=>{
+  const wanted={type:'Lakás',floors:[1,3],higherFloorWithElevator:true};
+  assert.equal(attributesCompatible({type:'Lakás',floor:5,elevator:true},wanted),true);
+  assert.equal(attributesCompatible({type:'Lakás',floor:5,elevator:false},wanted),false);
+  assert.equal(attributesCompatible({type:'Lakás',floor:2,elevator:true},wanted),false,'The extension does not fill unselected lower gaps');
+  assert.equal(attributesCompatible({type:'Lakás',floor:3,elevator:false},wanted),true);
+  assert.equal(attributesCompatible({type:'Lakás',floor:null,elevator:true},wanted),false);
+  assert.equal(attributesCompatible({type:'Lakás',floor:5,buildingFloors:5,elevator:true},{...wanted,excludeTopFloor:true}),false);
+  assert.equal(attributesCompatible({type:'Lakás',floor:5,isAttic:true,elevator:true},{...wanted,atticPreference:'exclude'}),false);
+  assert.equal(attributesCompatible({type:'Lakás',floor:null,elevator:false},{higherFloorWithElevator:true}),true,'An unselected floor range stays unrestricted');
+  assert.equal(normalizeSearchAttributes({type:'Ház',floors:[1],higherFloorWithElevator:true},{strict:true}).higherFloorWithElevator,false);
 });

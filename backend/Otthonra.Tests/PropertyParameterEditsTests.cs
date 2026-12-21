@@ -19,7 +19,7 @@ public sealed class PropertyParameterEditsTests
     {
         var copy = new Property();
         foreach (var member in typeof(Property).GetProperties(BindingFlags.Instance | BindingFlags.Public)
-            .Where(member => member.CanRead && member.CanWrite && member.Name != nameof(Property.PhotoCapacity)))
+            .Where(member => member.CanRead && member.CanWrite && member.Name != nameof(Property.PhotoCapacity) && member.Name != nameof(Property.ConstructionAge)))
             member.SetValue(copy, member.GetValue(original));
         return copy;
     }
@@ -48,6 +48,17 @@ public sealed class PropertyParameterEditsTests
         member.SetValue(proposed, changed);
         Assert.True(PropertyParameterEdits.HasMaterialChanges(current, proposed), name);
         Assert.False(PropertyParameterEdits.HasMaterialChanges(current, Copy(current)));
+    }
+
+    [Fact]
+    public void YearAndPrecisionChangesAreMaterialEvenInsideTheSameAgeCategory()
+    {
+        var current = Sample(); current.ConstructionYear = DateTime.UtcNow.Year - 20;
+        var proposed = Copy(current); Assert.Equal(current.ConstructionYear, proposed.ConstructionYear);
+        proposed.ConstructionYear++; Assert.Equal(current.ConstructionAge, proposed.ConstructionAge);
+        Assert.True(PropertyParameterEdits.HasMaterialChanges(current, proposed));
+        proposed = Copy(current); proposed.ConstructionYearExact = true;
+        Assert.True(PropertyParameterEdits.HasMaterialChanges(current, proposed));
     }
 
     [Fact]
@@ -139,6 +150,7 @@ public sealed class PropertyParameterEditsTests
             nameof(PropertyInput.Neighborhood), nameof(PropertyInput.Address), nameof(PropertyInput.SecondaryHeatingType),
             nameof(PropertyInput.SharedGarden) };
         var aliases = new Dictionary<string, string>(StringComparer.Ordinal) {
+            [nameof(PropertyInput.ConstructionAge)] = nameof(Property.ConstructionYear),
             [nameof(PropertyInput.Street)] = nameof(Property.StreetId),
             [nameof(PropertyInput.ParkingType)] = nameof(Property.ParkingTypesJson),
             [nameof(PropertyInput.ParkingTypes)] = nameof(Property.ParkingTypesJson)
