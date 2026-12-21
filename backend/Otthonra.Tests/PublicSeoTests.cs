@@ -1,5 +1,7 @@
 using System.Net;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Configuration;
 using Otthonra.Api;
 using Xunit;
@@ -25,6 +27,9 @@ public class PublicSeoTests
         Description = "Világos & csendes <terasz>.", ImagesJson = "[\"https://images.example.com/home.jpg?x=1&y=2\"]",
         GeocodingProvider = "private-provider", GeocodingPlaceId = "private-place", CreationRequestHash = "private-receipt"
     };
+
+    private static string BrowserEntryPoint([CallerFilePath] string source = "") => File.ReadAllText(
+        System.IO.Path.GetFullPath(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(source)!, "..", "..", "dist", "index.html")));
 
     [Theory]
     [InlineData("production", true, true)]
@@ -106,6 +111,51 @@ public class PublicSeoTests
         Assert.DoesNotContain("83123456", html); Assert.DoesNotContain("publicMaxPrice", html);
         Assert.Contains("/kereses/" + detail.SourceKey, html);
         Assert.Contains("Én is ilyet keresek", text);
+    }
+
+    [Fact]
+    public void EveryPublicShellLoadsTheSameLocalStylesheetsAsTheBrowserEntryPoint()
+    {
+        static string[] Stylesheets(string html) => Regex.Matches(html, @"<link\b[^>]*\brel=""stylesheet""[^>]*\bhref=""(?<href>/(?!/)[^""]+)""")
+            .Select(match => match.Groups["href"].Value).ToArray();
+        var expected = Stylesheets(BrowserEntryPoint());
+        foreach (var stylesheet in new[] { "/property-photo-gallery.css", "/property-photo-editor.css", "/campaign-pages.css" }) Assert.Contains(stylesheet, expected);
+        var property = PublicListings.Property(Home(), AccountTypes.Private)!;
+        var search = PublicListings.Search(new SearchRequest { Title = "Lakást keresek", Type = "Lakás", City = "Debrecen" }, AccountTypes.Private)!;
+        foreach (var html in new[] { PublicSeo.Page(property, Settings()), PublicSeo.Page(search, Settings()), PublicSeo.MissingPage() })
+            Assert.Equal(expected, Stylesheets(html));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    [InlineData(5)]
+    [InlineData(6)]
+    [InlineData(10)]
+    [InlineData(110)]
+    public void InitialGalleryUsesBoundedCollageTilesAndPreservesOriginalImageLinks(int imageCount)
+    {
+        var images = Enumerable.Range(1, imageCount).Select(index => $"https://images.example.com/property-photos/{index:x32}/gallery.webp").ToArray();
+        var home = Home(); home.ImagesJson = JsonSerializer.Serialize(images);
+        var detail = PublicListings.Property(home, AccountTypes.Private)!;
+        var html = PublicSeo.Page(detail, Settings(), new PropertyImageSettings(PublicBaseUrl: "https://images.example.com"));
+        var gallery = Regex.Match(html, @"<section class=""public-listing-gallery""[^>]*>(?<gallery>[\s\S]*?)</section>");
+        Assert.Equal(imageCount > 0, gallery.Success);
+        if (imageCount == 0) return;
+        var visible = Math.Min(imageCount, 5); var markup = gallery.Groups["gallery"].Value;
+        Assert.Contains($"class=\"property-photo-collage\" data-photo-count=\"{visible}\"", markup);
+        Assert.Equal(visible, Regex.Matches(markup, @"<a class=""property-photo-tile(?: is-primary)?""").Count);
+        Assert.Single(Regex.Matches(markup, @"\bis-primary\b"));
+        for (var index = 0; index < visible; index++)
+        {
+            Assert.Contains($"href=\"{images[index]}\"", markup);
+            Assert.Contains($"src=\"{images[index].Replace("/gallery.webp", "/thumb.webp", StringComparison.Ordinal)}\"", markup);
+        }
+        if (imageCount > visible) Assert.Contains($"class=\"property-photo-more\" aria-hidden=\"true\">+{imageCount - visible}</span>", markup);
+        else Assert.DoesNotContain("property-photo-more", markup);
     }
 
     [Fact]

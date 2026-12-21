@@ -4,6 +4,7 @@
 import {mockMapTiles} from './map-browser-network.mjs';
 import assert from 'node:assert/strict';
 import {editorField,editorSave,choosePropertyType,fillRoomBound} from './editor-browser-helpers.mjs';
+import {withTestAddress} from '../backend/smoke-address.mjs';
 import {mkdir} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -246,6 +247,9 @@ async function verifyViewport(browser, viewport) {
     assert.deepEqual(signedIn.active, {kind: 'search', id: saved.id});
     assert.deepEqual(errors, [], 'The hosted flow must not produce unhandled browser errors');
     console.log(`Hosted browser ${viewport.name} ${viewport.width}x${viewport.height}: real registration, MySQL search, activation, free test credits, reload persistence and logout to anonymous landing and login passed.`);
+    const ownerToken = await page.evaluate(() => JSON.parse(localStorage.getItem('otthonra.api') || 'null')?.token);
+    assert.ok(typeof ownerToken === 'string' && ownerToken.length > 0, 'The verified login provides a private gallery-fixture session');
+    return ownerToken;
   } catch (error) {
     await mkdir(screenshots, {recursive: true});
     await page.screenshot({path: resolve(screenshots, `hosted-${viewport.name}-failure.png`), fullPage: true}).catch(() => {});
@@ -255,12 +259,82 @@ async function verifyViewport(browser, viewport) {
   }
 }
 
+async function publicGalleryFixture(ownerToken) {
+  const base = new URL(origin);
+  assert.ok(base.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(base.hostname), 'Gallery fixtures require the disposable loopback API');
+  assert.ok(typeof ownerToken === 'string' && ownerToken.length > 0, 'Gallery fixtures reuse an already verified hosted login');
+  const request = async (path, {method = 'GET', body, token, status = 200} = {}) => {
+    const response = await fetch(origin + path, {method, redirect: 'error', signal: AbortSignal.timeout(20000),
+      headers: {...(body ? {'Content-Type': 'application/json'} : {}), ...(token ? {Authorization: `Bearer ${token}`} : {})},
+      ...(body ? {body: JSON.stringify(body)} : {})});
+    assert.equal(response.status, status, `${method} ${path} gallery fixture HTTP status`);
+    return response.status === 204 ? null : response.json();
+  };
+  const health = await request('/api/health');
+  assert.equal(health.status, 'ready');assert.equal(health.deployment, 'test');assert.equal(health.testCreditsEnabled, true);
+  const images = Array.from({length: 7}, (_, index) => `https://photos.example.test/hosted-gallery/${index + 1}.jpg`);
+  const property = await request('/api/properties', {method: 'POST', token: ownerToken, status: 201,
+    body: withTestAddress('/properties', 'POST', {title: 'Valódi HTML galériapróba', type: 'Lakás', city: 'Debrecen', locationId: 'city:Debrecen',
+      price: 65000000, area: 73, rooms: 3, wholeRooms: 3, halfRooms: 0, condition: 'Jó', floor: 2, buildingFloors: 4,
+      hideStreet: true, hideHouseNumber: true, description: 'Kizárólag az eldobható CI-környezet képgaléria-próbája.', images})});
+  assert.match(property.publicListingKey, /^property-[a-f0-9]{64}$/);
+  return {href: origin + '/ingatlan/' + property.publicListingKey, images,
+    cleanup: () => request('/api/properties/' + property.id, {method: 'DELETE', token: ownerToken, status: 204})};
+}
+
+async function verifyPublicGallery(browser, viewport, fixture) {
+  const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGOQr7f/DwADewHd7G6LTwAAAABJRU5ErkJggg==', 'base64');
+  for (const javaScriptEnabled of [false, true]) {
+    const context = await browser.newContext({viewport: {width: viewport.width, height: viewport.height}, hasTouch: viewport.touch, javaScriptEnabled, reducedMotion: 'reduce'});
+    await context.route('https://photos.example.test/**', route => route.fulfill({contentType: 'image/png', body: pixel}));
+    await context.route('https://fonts.googleapis.com/**', route => route.abort());await context.route('https://fonts.gstatic.com/**', route => route.abort());
+    if (javaScriptEnabled) await context.route(`${origin}/runtime-config.js`, route => route.fulfill({contentType: 'text/javascript', body: 'globalThis.OTTHONRA_CONFIG=Object.freeze({mode:"api",environment:"test"});'}));
+    const page = await context.newPage();page.setDefaultTimeout(10000);page.setDefaultNavigationTimeout(30000);
+    try {
+      assert.equal((await page.goto(fixture.href, {waitUntil: 'domcontentloaded'})).status(), 200);
+      for (let visit = 0; visit < (javaScriptEnabled ? 2 : 1); visit++) {
+        if (visit) await page.reload({waitUntil: 'domcontentloaded'});
+        const collage = page.locator('#public-listing .property-photo-collage');
+        await collage.locator(javaScriptEnabled ? 'button[data-action="photo-gallery-open"]' : 'a.property-photo-tile').first().waitFor();
+        assert.equal(await collage.locator('.property-photo-tile').count(), 5);assert.equal(await collage.locator('.property-photo-more').innerText(), '+2');
+        const geometry = await collage.evaluateAll(nodes => {const element = nodes[0], rect = element.getBoundingClientRect();return {grid: getComputedStyle(element).display,
+          width: rect.width, height: rect.height, right: rect.right, viewport: innerWidth, overflow: document.documentElement.scrollWidth > innerWidth,
+          stylesheet: [...document.styleSheets].some(sheet => sheet.href?.endsWith('/property-photo-gallery.css'))};});
+        assert.equal(geometry.grid, 'grid');assert.ok(geometry.stylesheet, 'The real server document loads the gallery stylesheet');
+        assert.ok(geometry.height >= 190 && geometry.height <= 420 && geometry.right <= geometry.viewport + 1 && !geometry.overflow, 'The real clean-page collage is bounded by the viewport');
+        if (javaScriptEnabled) {
+          const interact = locator => viewport.touch ? locator.tap() : locator.click();
+          await interact(collage.locator('.property-photo-tile').first());const dialog = page.locator('.property-photo-lightbox[open]');await dialog.waitFor();
+          await page.waitForFunction(() => {const image = document.querySelector('.property-photo-lightbox-canvas>img');return image?.complete && image.naturalWidth > 0;});
+          assert.equal(await dialog.locator('.property-photo-lightbox-canvas>img').getAttribute('src'), fixture.images[0]);
+          const lightbox = await dialog.evaluateAll(nodes => {const element = nodes[0], rect = element.getBoundingClientRect(), image = element.querySelector('.property-photo-lightbox-canvas>img'), style = getComputedStyle(element);return {
+            left: rect.left, top: rect.top, width: rect.width, height: rect.height, viewportWidth: innerWidth, viewportHeight: innerHeight,
+            position: style.position, background: style.backgroundColor, fit: getComputedStyle(image).objectFit};});
+          assert.equal(lightbox.position, 'fixed');assert.equal(lightbox.fit, 'contain');assert.ok(Math.abs(lightbox.left) <= 1 && Math.abs(lightbox.top) <= 1);
+          assert.ok(Math.abs(lightbox.width - lightbox.viewportWidth) <= 1 && Math.abs(lightbox.height - lightbox.viewportHeight) <= 1, 'The real clean-page lightbox fills the viewport');
+          assert.ok((lightbox.background.match(/[\d.]+/g) || []).slice(0, 3).map(Number).every(channel => channel < 50), 'The lightbox has its dark application styling');
+          await interact(dialog.locator('.property-photo-lightbox-next'));assert.equal(await dialog.locator('.property-photo-lightbox-status').innerText(), '2 / 7');
+          assert.equal(await dialog.locator('.property-photo-lightbox-canvas>img').getAttribute('src'), fixture.images[1]);
+          await interact(dialog.locator('.property-photo-lightbox-close'));await dialog.waitFor({state: 'detached'});
+        }
+      }
+      console.log(`Hosted public gallery ${viewport.name}, JavaScript ${javaScriptEnabled ? 'enabled' : 'disabled'}: real clean HTML/styles, bounded collage${javaScriptEnabled ? ', refresh and styled lightbox' : ''} passed.`);
+    } catch (error) {
+      await mkdir(screenshots, {recursive: true});await page.screenshot({path: resolve(screenshots, `hosted-gallery-${viewport.name}-${javaScriptEnabled ? 'hydrated' : 'ssr'}-failure.png`), fullPage: true}).catch(() => {});throw error;
+    } finally {await context.close();}
+  }
+}
+
 const browser = await chromium.launch({headless: true});
 let failures = 0;
 try {
+  let galleryOwnerToken;
   for (const viewport of viewports) {
-    try { await verifyViewport(browser, viewport); }
+    try { galleryOwnerToken = await verifyViewport(browser, viewport); }
     catch (error) { failures++; console.error(`Hosted browser ${viewport.name} failed: ${error.stack || error}`); }
   }
+  const gallery = await publicGalleryFixture(galleryOwnerToken);
+  try {for (const viewport of viewports) await verifyPublicGallery(browser, viewport, gallery);}
+  finally {await gallery.cleanup();}
 } finally { await browser.close(); }
 if (failures) process.exitCode = 1;
