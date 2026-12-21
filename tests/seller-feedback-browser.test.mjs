@@ -17,9 +17,10 @@ async function finishProfileSwitch(page){
  await page.clock.runFor(2200);await progress.waitFor({state:'hidden'});await page.clock.resume();
 }
 async function freshDemo(page){
- await page.goto(origin+'/#discover',{waitUntil:'domcontentloaded'});await page.locator('#workspace-active-profile').waitFor();
+ // Retire the old app before seeding so its queued impression writes cannot overwrite this fixture.
+ const fixtureUrl=origin+'/__feedback-fixture.html';await page.route(fixtureUrl,route=>route.fulfill({contentType:'text/html',body:'<!doctype html><meta charset="utf-8"><title>Feedback fixture</title>'}),{times:1});await page.goto(fixtureUrl,{waitUntil:'domcontentloaded'});
  await page.evaluate(async()=>{const {createModel,STORAGE_KEY}=await import('/model.js');let raw;const demo=createModel({getItem:()=>null,setItem:(_key,value)=>{raw=JSON.parse(value);}});demo.activate('search','own-s1');localStorage.setItem(STORAGE_KEY,JSON.stringify(raw));});
- await page.reload({waitUntil:'domcontentloaded'});await page.locator('#candidate').waitFor();
+ await page.goto(origin+'/#discover',{waitUntil:'domcontentloaded'});await page.locator('#candidate').waitFor();assert.deepEqual((await readState(page)).active,{kind:'search',id:'own-s1'},'The fresh buyer fixture starts on its prepared search');
  await page.locator('#candidate .property-image').scrollIntoViewIfNeeded();
  await page.waitForFunction(async()=>{const {STORAGE_KEY}=await import('/model.js');const raw=JSON.parse(localStorage.getItem(STORAGE_KEY));return raw.propertyImpressions?.some(item=>item.propertyId==='p1'&&item.viewerUserId==='me');});
 }

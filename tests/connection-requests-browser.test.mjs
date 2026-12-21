@@ -18,7 +18,8 @@ function assertRequestInspectionDecisions(before,after,incomingDecisionId){
 }
 async function close(page,interact){await interact(page.locator('.modal [data-action="close"]').last());await page.locator('.modal').waitFor({state:'detached'});}
 async function configure(page,kind){
- await page.goto(origin+'/#discover',{waitUntil:'domcontentloaded'});await page.locator('#workspace-active-profile').waitFor();
+ // Seed before loading the app, which may otherwise persist a queued write over the new fixture.
+ const fixtureUrl=origin+'/__connection-request-fixture.html';await page.route(fixtureUrl,route=>route.fulfill({contentType:'text/html',body:'<!doctype html><meta charset="utf-8"><title>Connection request fixture</title>'}),{times:1});await page.goto(fixtureUrl,{waitUntil:'domcontentloaded'});
  const fixture=await page.evaluate(async kind=>{
   const {createModel,STORAGE_KEY}=await import('/model.js');let saved;const seed=createModel({getItem:()=>null,setItem:(_key,value)=>saved=value});seed.activate('search','own-s1');const data=JSON.parse(saved);
   data.decisions=[];data.matches=[];data.notifications=[];data.reports=[];data.credits=100;for(const user of data.users)user.accountType='private';
@@ -30,7 +31,7 @@ async function configure(page,kind){
   data.decisions=kind==='search'?[decision('request-for-search','property','p1','own-s1'),decision('sent-from-search','search','p2','own-s1'),decision('inactive-incoming','property','p4','own-s2')]:[decision('request-for-property','search','own-p1','s1'),decision('sent-from-property','property','own-p1','s2')];
   localStorage.setItem(STORAGE_KEY,JSON.stringify(data));return{sentAt,incomingDecisionId:kind==='search'?'request-for-search':'request-for-property',incomingId:kind==='search'?'p1':'s1',outgoingId:kind==='search'?'p2':'s2',otherKind:kind==='search'?'property':'search'};
  },kind);
- await page.reload({waitUntil:'domcontentloaded'});await page.locator('#candidate .incoming-interest-badge').waitFor();return fixture;
+ await page.goto(origin+'/#discover',{waitUntil:'domcontentloaded'});await page.locator('#candidate .incoming-interest-badge').waitFor();return fixture;
 }
 async function scoreContract(score){
  const deadline=Date.now()+7000,discarded=[];let style;
