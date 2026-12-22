@@ -297,8 +297,8 @@ form label[for],.entity-wizard .location-search-controls>label{font-size:14px}
 .nullable-amenity-group{margin-bottom:24px}.nullable-amenity-options{display:flex;flex-wrap:wrap;gap:10px 24px}.nullable-amenity-option{display:inline-flex;align-items:center;gap:9px;min-height:38px;font-size:16px;cursor:pointer}.nullable-amenity-option input{width:18px;height:18px;margin:0;accent-color:var(--green)}.nullable-amenity-option input:focus-visible{outline:3px solid #e9b39c;outline-offset:3px}.search-budget-maxima{min-width:0;display:grid;gap:4px}.search-budget-row{align-items:start}.budget-field label{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}.budget-visibility{display:inline-flex;align-items:center;gap:4px;padding:2px 6px;border-radius:5px;font-size:11px;font-weight:600;background:#edf3ec;color:#456a51}.budget-visibility svg{width:12px;height:12px}.budget-public .budget-visibility{background:#fbede6;color:#a95638}.budget-field small{display:block;font-size:13px;line-height:1.5;margin-top:7px;color:#737c71}.budget-field input{margin-top:0}
 @media(min-width:721px) and (max-width:940px){.floor-selector-pair .building-floor-row{grid-template-columns:29px minmax(0,1fr) 12px;gap:5px;padding:4px 5px;font-size:12px;line-height:1.15}.floor-selector-pair .building-floor-windows{grid-template-columns:repeat(2,1fr);gap:3px}.floor-selector-pair .building-floor-windows i{width:11px}.floor-selector-pair .building-floor-windows i:nth-child(3){display:none}}
 @media(max-width:720px){.floor-selector-pair{grid-template-columns:minmax(0,1fr);gap:20px}.building-selector{height:auto}.building-selector-height .building-basement-space{display:none}.entity-wizard .floor-selector-pair>.numbered-building-group>legend{min-height:0}}
-/* Share label and input tracks; the optional public cap uses the next full row. */
-.entity-wizard .search-bounds-row{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:auto auto;grid-auto-rows:auto;align-items:stretch;column-gap:15px;row-gap:8px}.entity-wizard .search-budget-maxima{display:contents}.entity-wizard .search-bounds-row>.field,.entity-wizard .search-budget-maxima>.field{display:grid;grid-template-rows:subgrid;grid-row:span 2;align-content:start;min-width:0}.entity-wizard .search-bounds-row>.field>label,.entity-wizard .search-budget-maxima>.field>label,.entity-wizard .search-budget-maxima>.field>.budget-label-row{grid-row:1;align-self:end}.entity-wizard .search-bounds-row>.field>input,.entity-wizard .search-budget-maxima>.field>input{grid-row:2;align-self:start}.entity-wizard .search-budget-maxima>.budget-public{grid-column:1/-1}
+/* Share label and input tracks; keep the public cap below the private maximum. */
+.entity-wizard .search-bounds-row{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:auto auto;grid-auto-rows:auto;align-items:stretch;column-gap:15px;row-gap:8px}.entity-wizard .search-budget-maxima{display:contents}.entity-wizard .search-bounds-row>.field,.entity-wizard .search-budget-maxima>.field{display:grid;grid-template-rows:subgrid;grid-row:span 2;align-content:start;min-width:0}.entity-wizard .search-bounds-row>.field>label,.entity-wizard .search-budget-maxima>.field>label,.entity-wizard .search-budget-maxima>.field>.budget-label-row{grid-row:1;align-self:end}.entity-wizard .search-bounds-row>.field>input,.entity-wizard .search-budget-maxima>.field>input{grid-row:2;align-self:start}.entity-wizard .search-budget-maxima>.budget-public{grid-column:2}
 @media(max-width:720px){.entity-wizard .search-bounds-row{column-gap:10px}}
 
 /* The headline and the upper forward action share one content row. */
@@ -395,6 +395,18 @@ form label[for],.entity-wizard .location-search-controls>label{font-size:14px}
 .decision-dock .decision.like.is-selected{outline-color:#bd6849}
 .decision-dock .decision:disabled:hover{transform:none}
 .decision-dock .decision-choice-mark{color:#3e5834;font-weight:650}
+.decision-dock .decision-labels>span>.decision-caption-text{min-width:0;max-width:100%;padding:0;white-space:normal;overflow-wrap:normal;hyphens:none;line-height:1.35}
+.decision-dock .decision-labels .decision-credit-cost{display:inline-block;min-width:0;width:18px;height:18px;margin-left:1px;vertical-align:-5px;line-height:1;white-space:nowrap}
+.decision-credit-cost>svg{display:block;width:100%;height:100%;overflow:visible}.decision-credit-cost circle{fill:#f4cb69;stroke:#aa7724;stroke-width:1.2}.decision-credit-cost .decision-credit-rim{fill:none;stroke:#d69e3c;stroke-width:.7}.decision-credit-cost text{fill:#654317;stroke:none;font-family:inherit;font-size:14px;font-weight:800}
+.decision-dock.has-incoming-request{isolation:isolate}
+body:has(.discovery-decision-dock.has-incoming-request) .content{padding-bottom:185px}
+html:has(.discovery-decision-dock.has-incoming-request){scroll-padding-bottom:185px}
+body:has(.discovery-decision-dock.has-incoming-request):not(:has(.modal)) #toast{bottom:calc(180px + env(safe-area-inset-bottom,0px))}
+.decision-dock.has-incoming-request:not(.discovery-decision-dock):not(.public-listing-decision-dock){position:relative}
+.decision-dock.has-incoming-request::before{content:"";position:absolute;inset:-2px;z-index:-1;border:inherit;border-radius:inherit;background:#fffef9;pointer-events:auto}
+.decision-dock .decision-incoming-request{position:absolute;left:8px;right:8px;bottom:calc(100% - 14px);z-index:-2;min-height:60px;padding:8px 10px 20px;border:2px solid #a72e29;border-radius:16px 16px 9px 9px;background:#bd3d35;color:#fff;box-shadow:0 -4px 14px #782d2826;text-align:center;font-size:11px;font-weight:750;line-height:1.35;white-space:normal;cursor:pointer;touch-action:manipulation}
+.decision-dock .decision-incoming-request:hover{background:#a9302c}.decision-dock .decision-incoming-request:focus-visible{outline:2px solid #fff;outline-offset:-6px}.decision-dock .decision-incoming-request:disabled{cursor:progress;opacity:.7}
+@media(max-width:720px){.decision-dock .decision-labels>span>.decision-caption-text{font-size:11px}.decision-dock .decision-labels .decision-credit-cost{width:17px;height:17px;vertical-align:-4px}}
 /* Keep the action frame conspicuous and its choices legible at every entry point. */
 .decision-dock{padding:9px 12px 8px;border:2px solid #456a51;border-radius:22px;background:#fffef9;box-shadow:0 8px 32px #263b2840,0 0 0 4px #edf3ecb3}
 @media(max-height:600px){.decision-dock{padding-top:6px;padding-bottom:6px}.decision-dock .decision{width:44px;height:44px}}
@@ -579,6 +591,9 @@ form label[for],.entity-wizard .location-search-controls>label{font-size:14px}
 .settings-panel .registration-privacy-notice>svg{color:#a54332}
 .budget-label-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:2px 8px;min-width:0}
 .budget-label-row>label{margin:0;line-height:1.5}
+.budget-label-tail{display:inline-block;white-space:nowrap}
+.entity-wizard .budget-public>label{display:block}
+@media(max-width:360px){.entity-wizard .budget-public>label{font-size:13px}}
 .budget-label-row>label:first-child{display:flex;flex:1 1 10rem;align-items:center;flex-wrap:wrap;gap:3px}
 .budget-label-row .budget-hide-choice{display:inline-flex;flex:0 0 auto;align-items:center;gap:6px;white-space:nowrap;font-size:13px;font-weight:400;cursor:pointer}
 .entity-wizard .search-budget-row .budget-hide-choice input{width:16px;height:16px;min-height:16px;margin:0;padding:0;accent-color:var(--green)}

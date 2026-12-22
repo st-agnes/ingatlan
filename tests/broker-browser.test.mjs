@@ -18,6 +18,12 @@ async function go(page,name='discover'){await page.goto(`${origin}/?broker-visit
 async function contextFor(browser,viewport){const context=await browser.newContext({viewport:{width:viewport.width,height:viewport.height},hasTouch:viewport.touch,reducedMotion:'reduce'});await mockMapTiles(context);await context.route('https://fonts.googleapis.com/**',route=>route.abort());await context.route('https://fonts.gstatic.com/**',route=>route.abort());return context;}
 async function saveScreenshot(page,name){await mkdir(screenshots,{recursive:true});await page.screenshot({path:resolve(screenshots,name),fullPage:true}).catch(()=>{});}
 async function expectBadge(locator){assert.equal(await locator.getAttribute('aria-label'),'Ingatlanközvetítő');assert.equal((await locator.innerText()).trim(),'','The role is conveyed by a small icon, not an inline word label');assert.equal(await locator.locator('svg').count(),1);}
+async function decisionCaption(page,cost){
+ const dock=page.locator('.discovery-decision-dock'),pending=await dock.evaluate(element=>element.classList.contains('has-incoming-request')),caption=dock.locator('.decision-like-caption'),coin=caption.locator('.decision-credit-cost');
+ assert.equal(await caption.evaluate(element=>{const copy=element.querySelector('.decision-caption-text').cloneNode(true);copy.querySelector('.decision-credit-cost')?.remove();return copy.textContent.replace(/\s+/g,' ').trim();}),pending?'Elfogadom, vegyük fel a kapcsolatot!':'Vegyük fel a kapcsolatot!');
+ assert.equal(await dock.locator('[data-action="like"]').getAttribute('aria-label'),(pending?'Elfogadom, vegyük fel a kapcsolatot!':'Vegyük fel a kapcsolatot!')+', '+cost+' kredit');assert.equal(await coin.getAttribute('aria-label'),cost+' kredit');assert.equal(await coin.locator('text').textContent(),String(cost));assert.equal(await caption.locator('small').count(),0,'The paid action uses an inline coin without an extra credit line');
+ assert.ok(await coin.evaluate(coin=>{const caption=coin.closest('.decision-caption-text'),text=[...caption.childNodes].filter(node=>node.nodeType===Node.TEXT_NODE&&node.textContent.trim()).at(-1),range=document.createRange();range.selectNodeContents(text);const line=[...range.getClientRects()].at(-1),box=coin.getBoundingClientRect();return coin.parentElement===caption&&box.top<line.bottom&&box.bottom>line.top&&box.left>=line.right-1;}),'The dynamic cost coin stays inline after the final action-caption line');
+}
 async function verifyWorkspace(browser,viewport){
  const context=await contextFor(browser,viewport),page=await context.newPage(),errors=[];page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(10000);page.setDefaultNavigationTimeout(15000);const interact=locator=>viewport.touch?locator.tap():locator.click();
  const reportFor=id=>page.locator(`[data-action="report-account"][data-id="${id}"]`).first();
@@ -32,7 +38,7 @@ async function verifyWorkspace(browser,viewport){
   await go(page);
   assert.equal((await current(page)).user.accountType,'agent');assert.equal((await current(page)).credits,1);
   let candidate=await first(page);assert.equal(candidate.id,'p1');assert.equal(candidate.ownerAccountType,'private');
-  assert.match(await page.locator('.decision-like-caption').innerText(),/Vegyük fel a kapcsolatot!\s+1 kredit/);assert.equal(await page.locator('.discovery-decision-dock .card-actions>button').count(),2);assert.equal(await page.locator('.discovery-decision-dock [data-action="details"]').count(),0);
+  await decisionCaption(page,1);assert.equal(await page.locator('.discovery-decision-dock .card-actions>button').count(),2);assert.equal(await page.locator('.discovery-decision-dock [data-action="details"]').count(),0);
   assert.equal(await page.locator('#candidate .agent-badge').count(),0,'A private owner must not inherit the current agent actor badge');
   assert.match(await page.locator('#candidate .private-badge').getAttribute('aria-label'),/Magánszemély/);
   assert.equal(await page.evaluate(async()=> (await import('/model.js')).model.feed().every(item=>item.ownerAccountType==='private')),true,'Agent searches must exclude all agent counterparties');
@@ -59,7 +65,7 @@ async function verifyWorkspace(browser,viewport){
   await go(page,'matches');await expectBadge(page.locator('.match-card .agent-badge').first());
   await go(page,'outgoing');assert.match(await page.locator('#outgoing-grid .private-badge').first().getAttribute('aria-label'),/Magánszemély/);
   await go(page,'settings');assert.match(await page.locator('#app').innerText(),/Ingatlanközvetítő/);
-  await page.evaluate(async()=>{const {model}=await import('/model.js');model.activate('property','own-p1');});await go(page);assert.match(await page.locator('.decision-like-caption').innerText(),/Vegyük fel a kapcsolatot!\s+2 kredit/);
+  await page.evaluate(async()=>{const {model}=await import('/model.js');model.activate('property','own-p1');});await go(page);await decisionCaption(page,2);
   candidate=await first(page);assert.equal(candidate.kind,'search');assert.equal(candidate.ownerAccountType,'private');assert.match(await page.locator('#candidate .private-badge').getAttribute('aria-label'),/Magánszemély/);
   assert.equal(await page.evaluate(async()=> (await import('/model.js')).model.feed().every(item=>item.ownerAccountType==='private')),true,'Agent sellers must exclude all agent searches');
   // A separate private-actor scenario still discovers and reports declared agents.

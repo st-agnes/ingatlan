@@ -46,7 +46,7 @@ function harness(overrides={}){
   history:{state:createListingNavigationState('/#discover','property',key,{page:'discover'}),pushState(state,_title,url){this.state=state;calls.push.push({state,url});assignHistoryUrl(url);},replaceState(state,_title,url){this.state=state;calls.replace.push({state,url});assignHistoryUrl(url);},back(){calls.back++;}},window:{scrollTo:()=>{},location:{assign:url=>{calls.assigned=url;}}},...overrides});
  if(ctx.model)ctx.model.activate=async(kind,id)=>{calls.activations.push({kind,id});};
  ctx.routeLocation=createPublicRouteLocation(ctx.location,ctx.history);
- vm.runInContext(interestSource+progressSource+listingSource+incomingBadgeSource+messagesRouteSource+decisionScopeSource+entrySource+personPopupSource+`;globalThis.listingTest={publicListingPage,openListingDetails,pushListingNavigation,listingReturnNavigation,listingReturnPage,backFromListing,openListingMap,listingMapPage,decidePublicListing,confirmPublicDecisionProfile,get decisionChoice(){return publicDecisionChoice;},cancelPublicListingRequest,drawPublicListing,openListingProfiles,loadListingProfiles,selectListingProfile,openListingNewProfile,openListingEntry,loadListingEntry,selectEntryProfile,startListingEntryLogin,resumeListingEntryAfterAuth,entryNewProfile,entryScore,get entry(){return listingEntryGate;},get picker(){return listingProfilePicker;},loadPublicListingConnection,openPublicListingContact,openPublicListingChat,openOwnerInfo,loadOwnerPopup,openOwnerPopupChat,get ownerPopup(){return ownerPopupContext;},get view(){return publicListingView;},set view(value){publicListingView=value;}};`,ctx);
+ vm.runInContext(interestSource+progressSource+listingSource+incomingBadgeSource+messagesRouteSource+decisionScopeSource+entrySource+personPopupSource+`;globalThis.listingTest={patchPublicIncomingInterest,publicListingPage,openListingDetails,pushListingNavigation,listingReturnNavigation,listingReturnPage,backFromListing,openListingMap,listingMapPage,decidePublicListing,confirmPublicDecisionProfile,get decisionChoice(){return publicDecisionChoice;},cancelPublicListingRequest,drawPublicListing,openListingProfiles,loadListingProfiles,selectListingProfile,openListingNewProfile,openListingEntry,loadListingEntry,selectEntryProfile,startListingEntryLogin,resumeListingEntryAfterAuth,entryNewProfile,entryScore,get entry(){return listingEntryGate;},get picker(){return listingProfilePicker;},loadPublicListingConnection,openPublicListingContact,openPublicListingChat,openOwnerInfo,loadOwnerPopup,openOwnerPopupChat,get ownerPopup(){return ownerPopupContext;},get view(){return publicListingView;},set view(value){publicListingView=value;}};`,ctx);
  return {ctx,api:ctx.listingTest,calls,app,buttons,inserted,setView(value={}){ctx.listingTest.view={route,detail,context,model:ctx.model,session:ctx.session,includeApproximate:false,...value};}};
 }
 
@@ -380,8 +380,15 @@ test('own listings, forbidden agent pairs and signed-out viewers never open a pr
 const connectedReceipt=()=>({connected:true,matchId:'existing-match',contact:{id:'partner',name:'Kapcsolat Anna',email:'anna@example.test',phone:'+36 30 555 0191',accountType:'private'},property:{id:'target-property',title:detail.title,publicListingKey:key},searchRequest:{id:'owned-search',title:'A kapcsolódó keresésem',publicListingKey:'search-'+'b'.repeat(64)}});
 const settleConnection=()=>new Promise(resolve=>setImmediate(resolve));
 
+test('a refreshed expired or answered request removes its old detail tab without another lookup or decision',()=>{
+ for(const state of ['expired','answered']){
+  const item={...pair,likedYou:true,incomingDecisionId:'request-one'},pending={...context,item},h=harness();h.setView({context:pending});let markup=listingDecisionMarkup(pending,{kind:'property'});const original=markup,dock={get outerHTML(){return markup;},set outerHTML(value){markup=value;},querySelector:selector=>selector==='.decision-incoming-request'&&markup.includes('class="decision-incoming-request"')?{}:null},query=h.ctx.document.querySelector;h.ctx.document.querySelector=selector=>selector==='.public-listing-decision-dock'?dock:query(selector);
+  assert.match(markup,/decision-incoming-request/);h.api.patchPublicIncomingInterest(h.api.view);assert.equal(markup,original,'Unchanged current metadata keeps the mounted request presentation');
+  h.api.view.context={...pending,...(state==='answered'?{myDecision:'passed'}:{}),item:{...item,...(state==='expired'?{isExpired:true}:{myDecision:'passed'})}};h.api.patchPublicIncomingInterest(h.api.view);assert.doesNotMatch(markup,/decision-incoming-request|Elfogadom, vegyük fel|Köszönöm, nem,/);assert.match(markup,/Nem az igazi,<br>\s*lássuk a következőt!/);assert.deepEqual(h.calls.decisions,[]);assert.equal(h.calls.credits,0);assert.deepEqual(h.calls.profiles,[]);
+ }
+});
 test('a late authorized connection keeps a cross-profile exclusion blocked without extra own-profile copy',async()=>{
- const blocked={...context,canDecide:false,unavailableReason:'already_connected'},pending=deferred(),author={outerHTML:''},dock={outerHTML:''},notice={innerHTML:''},stateOptions=[],h=harness({getListingContext:async()=>blocked});
+ const blocked={...context,canDecide:false,unavailableReason:'already_connected'},pending=deferred(),author={outerHTML:''},dock={outerHTML:'',querySelector:()=>null},notice={innerHTML:''},stateOptions=[],h=harness({getListingContext:async()=>blocked});
  const original=h.ctx.document.getElementById;h.ctx.document.getElementById=id=>id==='public-listing-author'?author:id==='public-listing-connection-context'?notice:original(id);
  const query=h.ctx.document.querySelector;h.ctx.document.querySelector=selector=>selector==='.public-listing-decision-dock'?(dock.outerHTML?dock:null):selector==='.public-listing-page>.landing-footer'?{insertAdjacentHTML(position,markup){assert.equal(position,'beforebegin');dock.outerHTML=markup;}}:query(selector);
  h.ctx.model.getListingConnection=async()=>pending.promise;h.ctx.model.getState=async options=>{stateOptions.push(options);return {user:{id:'viewer'},active:{kind:'search',id:'active-search'}};};
@@ -407,7 +414,7 @@ test('contact action reuses an in-flight authorized lookup and fences navigation
  }
 });
 test('a disconnected optional lookup leaves existing decision controls untouched',async()=>{
- const h=harness(),dock={outerHTML:'Unchanged decision controls'},query=h.ctx.document.querySelector;
+ const h=harness(),dock={outerHTML:'Unchanged decision controls',querySelector:()=>null},query=h.ctx.document.querySelector;
  h.ctx.document.querySelector=selector=>selector==='.public-listing-decision-dock'?dock:query(selector);h.ctx.model.getListingConnection=async()=>({connected:false});
  await h.api.publicListingPage();await settleConnection();assert.equal(dock.outerHTML,'Unchanged decision controls');assert.equal(h.api.view.connection,null);
 });
