@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {spawnSync} from 'node:child_process';
 import {DEMO_PASSWORD, DEMO_USERS, DEMO_FIXTURES, FEEDBACK_TEST_SCENARIO, DEMO_STREET_SCENARIO, DEMO_ACTIVITY_SCENARIOS} from '../scripts/gcp/demo-data.mjs';
 import {TEST_FIXTURE_VERSION, TEST_FIXTURE_PATH, DEMO_ADDRESS_PATH, exportTestFixtureCatalog} from '../scripts/gcp/export-demo-data.mjs';
 
@@ -66,4 +68,37 @@ test('browser-demo address packaging is source-backed and check mode detects dri
   await assert.rejects(exportTestFixtureCatalog({output,browserOutput,check:true}),/browser-demo addresses differ/);
   assert.equal(await readFile(browserOutput,'utf8'),'// stale address module\n');
  }finally{await rm(directory,{recursive:true,force:true});}
+});
+
+
+test('the Python SQL checker distinguishes declined decisions from billable interests and notification receipts',()=>{
+ // Execute the checker's actual pure catalogue derivation and expected-row
+ // expression. Deliberately omit its CI guard and every SQL/Docker operation.
+ const checker=fileURLToPath(new URL('../backend/startup-seed-store.py',import.meta.url));
+ const program=`import ast, json, sys
+from pathlib import Path
+source = Path(sys.argv[1])
+tree = ast.parse(source.read_text())
+nodes = []
+started = False
+for node in tree.body:
+    names = [target.id for target in node.targets if isinstance(target, ast.Name)] if isinstance(node, ast.Assign) else []
+    if 'catalog' in names: started = True
+    if started and 'expressions' in names: break
+    if started: nodes.append(node)
+expected = next(node for node in tree.body if isinstance(node, ast.Assign) and any(isinstance(target, ast.Name) and target.id == 'expected' for target in node.targets))
+results = {}
+for phase in ('changed', 'reset'):
+    scope = {'json': json, 'Path': Path, '__file__': str(source), 'phase': phase}
+    exec(compile(ast.Module(body=nodes + [expected], type_ignores=[]), str(source), 'exec'), scope)
+    results[phase] = {key: scope[key] for key in ('seed_interests','seed_decisions','seed_charges','seed_entries','seed_balance','seed_notices','expected')}
+print(json.dumps(results))`;
+ const result=spawnSync('python3',['-c',program,checker],{encoding:'utf8'});
+ assert.equal(result.status,0,result.stderr);
+ const values=JSON.parse(result.stdout);
+ for(const [phase,rows] of Object.entries(values)){
+  assert.deepEqual(Object.fromEntries(Object.entries(rows).filter(([key])=>key!=='expected')),{seed_interests:276,seed_decisions:278,seed_charges:377,seed_entries:225,seed_balance:2519,seed_notices:328});
+  const changed=phase==='changed';
+  assert.deepEqual(rows.expected,{users:17,agents:4,properties:481,searches:499,decisions:changed?281:279,matches:changed?9:8,messages:changed?17:16,reports:changed?1:0,credit_entries:changed?227:226,sum_credits:changed?2516:2518,archived_properties:changed?1:0,payment_orders:0,feedback_packages:1,feedback_invitations:0,feedback_ready_buyers:1,notifications:changed?334:329,read_notifications:18});
+ }
 });

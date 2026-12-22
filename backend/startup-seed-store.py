@@ -29,7 +29,10 @@ fixture_counts = {kind: sum(row['kind'] == kind for row in catalog['fixtures']) 
 fixtures = {row['key']: row for row in catalog['fixtures']}
 users = {row['key']: row for row in catalog['users']}
 scenarios = catalog.get('activityScenarios', [])
-seed_decisions = sum(len(row['actors']) for row in scenarios)
+seed_interests = sum(len(row['actors']) for row in scenarios)
+# Negative replies are persisted decisions, but create no interest notification
+# and consume no credits. Keep these totals separate in the SQL goldens.
+seed_decisions = seed_interests + sum(bool(row.get('rejectedBy')) for row in scenarios)
 seed_matches = sum(len(row['actors']) == 2 for row in scenarios)
 seed_messages = sum(bool(row.get(field)) for row in scenarios for field in ('propertyMessage', 'searchMessage'))
 charges = [(index, row, 2 if actor == 'property' else int(users[fixtures[row['search']]['owner']].get('accountType') == 'agent'))
@@ -38,12 +41,12 @@ costs = [cost for _, _, cost in charges]
 # Match TestActivitySeed's one-sided, unseen, positively charged overdue rows.
 # Its deterministic 10ms scenario offsets also count toward the exact deadline.
 refund_costs = [cost for index, row, cost in charges
-                if len(row['actors']) == 1 and cost > 0 and not row.get('recipientSeen')
+                if len(row['actors']) == 1 and not row.get('rejectedBy') and cost > 0 and not row.get('recipientSeen')
                 and (row.get('minutesAgo') or 0) * 60000 - (index + 1) * 10 >= 14 * 86400000]
 seed_charges = sum(costs)
 seed_entries = len(users) + len(catalog.get('feedbackScenarios', [])) + sum(cost > 0 for cost in costs) + len(refund_costs)
 seed_balance = sum(user.get('startingCredits', 100) for user in users.values()) - sum(row['size'] for row in catalog.get('feedbackScenarios', [])) - seed_charges + sum(refund_costs)
-seed_notices = len(users) + seed_decisions + 2 * seed_matches + seed_messages + len(refund_costs)
+seed_notices = len(users) + seed_interests + 2 * seed_matches + seed_messages + len(refund_costs)
 
 expressions = {
     'users': '(SELECT COUNT(*) FROM Users)',
