@@ -186,9 +186,9 @@ function seed(now) {
     search('own-s1','me','Első közös otthonunk'),
     search('own-s2','me','Befektetés Budán',{districts:['XI.','II.'],minPrice:35,maxPrice:65,minArea:25,maxArea:55,minRooms:1,maxRooms:2,description:'Jól kiadható, kisebb lakást keresek Budán, hosszú távú befektetésként.'}),
     search('s1','u1','Közös otthonunkat keressük',{districts:['XI.','XIII.'],maxPrice:75,minArea:50,maxArea:75,maxRooms:3,buyerName:'Péter és Lilla',description:'Fiatal párként a következő közös fejezetünkhöz keresünk napfényes otthont. Szeretünk a környéken sétálni, ezért örülnénk közeli zöldterületnek.',financing:'Előminősített lakáshitel',moveIn:'1–3 hónapon belül'}),
-    search('s2','u2','Kisebb, de saját otthon Budán',{districts:['XI.','II.'],minPrice:45,maxPrice:72,minArea:40,maxArea:65,maxRooms:3,buyerName:'Eszter',financing:'Készpénzes vásárló'}),
-    search('s3','u3','Lakásból otthont',{districts:['XI.'],minPrice:50,maxPrice:80,minArea:55,maxArea:90,buyerName:'Dániel',balcony:true,financing:'Önerő + lakáshitel'}),
-    search('s4','u4','Közelebb a családhoz',{districts:['XI.','XXII.'],minPrice:55,maxPrice:78,minArea:50,maxArea:80,buyerName:'Réka',elevator:true,financing:'Saját megtakarítás'}),
+    search('s2','u2','Kisebb, de saját otthon Budán',{districts:['XI.','II.'],minPrice:45,maxPrice:72,minArea:40,maxArea:65,maxRooms:3,buyerName:'Eszter',financing:'Önerő'}),
+    search('s3','u3','Lakásból otthont',{districts:['XI.'],minPrice:50,maxPrice:80,minArea:55,maxArea:90,buyerName:'Dániel',balcony:true,financing:'Főként önerő'}),
+    search('s4','u4','Közelebb a családhoz',{districts:['XI.','XXII.'],minPrice:55,maxPrice:78,minArea:50,maxArea:80,buyerName:'Réka',elevator:true,financing:'Önerő'}),
     search('incompatible-s1','u5','Tágas családi ház',{type:'Ház',districts:['II.'],maxPrice:150,minArea:100,maxArea:200,minRooms:4,maxRooms:7})
   ];
   const decisions = [
@@ -290,7 +290,7 @@ export function demoPublicListing(kind,key) {
   if(!entity)throw new Error('A hirdetés nem érhető el.');
   const owner=sample.users.find(user=>user.id===entity.ownerId),title=publicTitle(entity.title,kind==='property'?'Eladó ingatlan':'Ingatlant keresnek');
   const ownerFirstName=publicUserFirstName(owner),ownerAccountType=normalizeAccountType(owner?.accountType);
-  const fields=kind==='property'?['type','description','price','area','rooms','wholeRooms','halfRooms','lotArea','floor','floorIsUpperRange','buildingFloors','isAttic','condition','building','constructionAge','view','ceilingHeight','heatingType','insulated','energyRating','energyRatingScheme','airConditioning','solarPanels','parkingTypes','parkingType','balcony','elevator','privateGarden','hideStreet','hideHouseNumber','images']:['type','description','minPrice','maxPrice','minArea','maxArea','minRooms','maxRooms','conditions','buildings','constructionAges','views','ceilingHeight','floors','heatingTypes','atticPreference','minEnergyRating','excludeTopFloor','excludeGroundFloorAndBelow','airConditioning','privateGarden','balcony','elevator','moveIn','financing'];
+  const fields=kind==='property'?['type','description','price','area','rooms','wholeRooms','halfRooms','lotArea','floor','floorIsUpperRange','buildingFloors','isAttic','condition','building','constructionYear','constructionYearExact','constructionAge','view','ceilingHeight','heatingType','insulated','energyRating','energyRatingScheme','airConditioning','solarPanels','parkingTypes','parkingType','balcony','elevator','privateGarden','hideStreet','hideHouseNumber','images']:['type','description','minPrice','maxPrice','minArea','maxArea','minRooms','maxRooms','conditions','buildings','constructionAges','views','ceilingHeight','floors','heatingTypes','atticPreference','minEnergyRating','excludeTopFloor','higherFloorWithElevator','excludeGroundFloorAndBelow','airConditioning','privateGarden','balcony','elevator','moveIn','financing'];
   const normalized=kind==='property'?normalizePropertyAttributes(entity):{...normalizeSearchAttributes(entity),maxPrice:publicMaxPrice(entity)};
   const listing={title,...Object.fromEntries(fields.filter(field=>Object.hasOwn(normalized,field)).map(field=>[field,clone(normalized[field])]))};
   if(kind==='property'){

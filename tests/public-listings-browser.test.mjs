@@ -26,7 +26,7 @@ const searchCriteria={locations:[city],type:'Lakás',minPrice:50000000,maxPrice:
 function propertyDetail(sourceKey=propertyKey){
  const hideStreet=sourceKey===propertyKey,hideHouseNumber=sourceKey!==visibleKey;
  const listing={title:'Világos <b>otthon</b> és csend',type:'Lakás',city:'Debrecen',location:'Debrecen, Vénkert',neighborhood:'Vénkert',price:50000000,area:60,rooms:2.5,wholeRooms:2,halfRooms:1,
-  condition:'Jó',building:'Tégla',constructionAge:'10–30 év közötti',view:'Kertre néző',ceilingHeight:'3 m feletti',floor:2,buildingFloors:4,floorIsUpperRange:false,isAttic:false,
+  condition:'Jó',building:'Tégla',constructionYear:new Date().getUTCFullYear()-20,constructionYearExact:false,view:'Kertre néző',ceilingHeight:'3 m feletti',floor:2,buildingFloors:4,floorIsUpperRange:false,isAttic:false,
   heatingType:'Hőszivattyú',insulated:true,energyRating:'A+',energyRatingScheme:'2023',airConditioning:true,solarPanels:false,parkingTypes:['Garázs'],balcony:null,elevator:true,privateGarden:true,
   hideStreet,hideHouseNumber,street:'Titkos közterület',houseNumber:'12/A',address:'Titkos közterület 12/A',description:'Világos nappali és csendes, zöld kert vár az új lakóra.',images:[...images,'javascript:alert(1)'],
   ownerId:'PRIVATE OWNER ID',ownerEmail:'private-owner@example.test',phone:'+36 20 123 4567',latitude:47.53312345,longitude:21.62112345,addressDetails:{street:'PRIVATE STRUCTURED ADDRESS',houseNumber:'12/A',provider:'PRIVATE PROVIDER'}};

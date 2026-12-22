@@ -89,7 +89,8 @@ public static class RecommendationSql
         var aboveGround = $"({floorKnown} AND p.`Floor`>0)";
         var floorCount = Count("s.`FloorsJson`", "Floor");
         var floorMinimum = $"COALESCE((SELECT MIN(CASE WHEN f.`Value` BETWEEN 8 AND 11 AND p.`Floor`>=8 THEN 0 ELSE ABS((CASE WHEN f.`Value` BETWEEN 8 AND 11 THEN 8 ELSE f.`Value` END)-p.`Floor`)/5.0 END) FROM JSON_TABLE(COALESCE(s.`FloorsJson`,'[]'),'$[*]' COLUMNS (`Value` DECIMAL(10,2) PATH '$')) f),0)";
-        var numberedFloorLoss = $"CASE WHEN {floorCount}>0 THEN CASE WHEN {floorKnown} THEN {floorMinimum} ELSE 1 END WHEN s.`AtticPreference`='only' THEN 1 ELSE 0 END";
+        var higherFloor = $"(s.`HigherFloorWithElevator` AND p.`Elevator` AND {floorKnown} AND {floorCount}>0 AND p.`Floor`>(SELECT MAX(CASE WHEN f.`Value` BETWEEN 8 AND 11 THEN 8 ELSE f.`Value` END) FROM JSON_TABLE(COALESCE(s.`FloorsJson`,'[]'),'$[*]' COLUMNS (`Value` DECIMAL(10,2) PATH '$')) f))";
+        var numberedFloorLoss = $"CASE WHEN {floorCount}>0 THEN CASE WHEN {higherFloor} THEN 0 WHEN {floorKnown} THEN {floorMinimum} ELSE 1 END WHEN s.`AtticPreference`='only' THEN 1 ELSE 0 END";
         // An attic is an alternative to the selected floors. Exclusion flags
         // still apply to both alternatives and share the same floor weight.
         var floorChoiceLoss = $"CASE WHEN s.`AtticPreference`='only' THEN LEAST(({numberedFloorLoss}),CASE WHEN p.`IsAttic`=1 THEN 0 ELSE 1 END) ELSE ({numberedFloorLoss}) END";
@@ -98,7 +99,7 @@ public static class RecommendationSql
         var conditionMin = MinimumRank("s.`ConditionsJson`", PropertyAttributes.Conditions, "Condition");
         var energy = Rank("p.`EnergyRating`", PropertyAttributes.EnergyRatings, binary: true);
         var minEnergy = Rank("s.`MinEnergyRating`", PropertyAttributes.EnergyRatings, binary: true);
-        var age = Rank("p.`ConstructionAge`", PropertyAttributes.ConstructionAges);
+        var age = ConstructionYears.RankSql();
         var terms = new List<(string Alias, decimal Weight, string Loss)> {
             ("MinPriceLoss",MatchingRanking.MinPriceWeight,Minimum("p.`Price`","s.`MinPrice`")),
             ("MaxPriceLoss",MatchingRanking.MaxPriceWeight,Maximum("p.`Price`",maxPrice)),
@@ -645,7 +646,7 @@ public static class RecommendationSql
         var house=Equal("p.`Type`","Ház");var flat=Equal("p.`Type`","Lakás");
         var condition=Rank("p.`Condition`",PropertyAttributes.Conditions,"Condition");
         var building=Canonical("p.`Building`",PropertyAttributes.Buildings);
-        var age=Rank("p.`ConstructionAge`",PropertyAttributes.ConstructionAges);
+        var age=ConstructionYears.RankSql();
         var view=Canonical("p.`View`",PropertyAttributes.Views);
         var heating=Canonical("p.`HeatingType`",PropertyAttributes.HeatingTypes,"Heating");
         var energy="UPPER(TRIM(p.`EnergyRating`))";

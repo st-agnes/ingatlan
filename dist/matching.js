@@ -2,7 +2,7 @@
 import {getLocation,resolveLegacyLocations,isPropertyLocation,MAX_SEARCH_LOCATIONS} from './locations.js';
 import {agglomerations} from './agglomerations-data.js';
 import {CONDITION_OPTIONS,BUILDING_OPTIONS,CONSTRUCTION_AGE_OPTIONS,VIEW_OPTIONS,HEATING_OPTIONS,CEILING_HEIGHT_OPTIONS,
-  FLOOR_OPTIONS,normalizeCondition,normalizeBuilding,normalizeHeating,normalizeSearchAttributes} from './attributes.js';
+  FLOOR_OPTIONS,normalizeCondition,normalizeBuilding,normalizeHeating,normalizeSearchAttributes,constructionAgeForProperty} from './attributes.js';
 
 import {energyIndex,knownEnergyRating} from './energy-rating.js';
 
@@ -112,6 +112,7 @@ export function evaluateMatch(property,input,{includeReasons=true,perspective='b
   add('condition',q.conditions.size,actualCondition<0||q.conditionMinimum<0?1:(q.conditionMinimum-actualCondition)/3,'Állapot');
   const floor=!knownFloor(p)?null:Number(p.floor);
   let floorLoss=q.floors.length?(floor==null?1:Math.min(...q.floors.map(wanted=>wanted===8&&floor>=8?0:Math.abs(wanted-floor)))/5):s.atticPreference==='only'?1:0;
+  if(s.higherFloorWithElevator&&p.elevator===true&&q.floors.length&&floor!=null&&floor>Math.max(...q.floors))floorLoss=0;
   if(s.atticPreference==='only')floorLoss=Math.min(floorLoss,p.isAttic===true?0:1);
   if(s.excludeTopFloor&&!belowTopFloor(p))floorLoss=Math.max(floorLoss,1);
   if(s.excludeGroundFloorAndBelow&&!aboveGroundFloor(p))floorLoss=Math.max(floorLoss,1);
@@ -125,7 +126,7 @@ export function evaluateMatch(property,input,{includeReasons=true,perspective='b
   add('heatingType',q.heating.size,categoryLoss(normalizeHeating(p.heatingType),q.heating,HEATING_OPTIONS),'Fűtés típusa');
   const energyMinimum=energyIndex(s.minEnergyRating),energyActual=knownEnergyRating(p);
   add('minEnergyRating',energyMinimum>=0,energyActual<0?1:(energyMinimum-energyActual)/11,'Minimum energetikai besorolás');
-  const age=CONSTRUCTION_AGE_OPTIONS.indexOf(canon(p.constructionAge,CONSTRUCTION_AGE_OPTIONS));
+  const age=CONSTRUCTION_AGE_OPTIONS.indexOf(canon(constructionAgeForProperty(p),CONSTRUCTION_AGE_OPTIONS));
   add('constructionAge',q.ages.size,age<0?1:Math.min(...[...q.ages].map(value=>Math.abs(CONSTRUCTION_AGE_OPTIONS.indexOf(value)-age)))/4,'Építési kor');
   add('ceilingHeight',!!s.ceilingHeight,known(canon(p.ceilingHeight,CEILING_HEIGHT_OPTIONS),CEILING_HEIGHT_OPTIONS)&&canon(p.ceilingHeight,CEILING_HEIGHT_OPTIONS)===s.ceilingHeight?0:1,'Belmagasság');
   add('view',q.views.size,categoryLoss(canon(p.view,VIEW_OPTIONS),q.views,VIEW_OPTIONS),'Kilátás');
@@ -175,9 +176,10 @@ function explainMatch(p,q,place,exactLocation,locationDistanceKm){
     const floor=!knownFloor(p)?null:Number(p.floor);
     const choices=q.floors.map(value=>detailFloor(value,true));
     if(s.atticPreference==='only')choices.push('Tetőtéri ingatlan');
+    if(s.higherFloorWithElevator)choices.push('magasabb emelet, ha van lift');
     const actual=floor==null?'Nincs megadva':detailFloor(floor,p.floorIsUpperRange===true);
     add('floor','Emelet',choices.join(' vagy '),s.atticPreference==='only'&&p.isAttic===true?`${actual} (tetőtéri ingatlan)`:actual,
-      floor!=null&&q.floors.some(value=>value===floor||value===8&&floor>=8)||s.atticPreference==='only'&&p.isAttic===true);
+      floor!=null&&(q.floors.some(value=>value===floor||value===8&&floor>=8)||s.higherFloorWithElevator&&p.elevator===true&&floor>Math.max(...q.floors))||s.atticPreference==='only'&&p.isAttic===true);
   }
   if(!q.house&&s.elevator)add('elevator','Lift','Van lift',p.elevator?'Van lift':'Nincs lift',!!p.elevator);
   if(!q.house&&s.balcony)add('balcony','Erkély','Van erkély',p.balcony==null?'Nincs megadva':p.balcony===true?'Van erkély':'Nincs erkély',p.balcony===true);
@@ -190,7 +192,7 @@ function explainMatch(p,q,place,exactLocation,locationDistanceKm){
   category('heatingType','Fűtés típusa',normalizeHeating(p.heatingType),q.heating,HEATING_OPTIONS);
   const energyMinimum=energyIndex(s.minEnergyRating),energyActual=knownEnergyRating(p);
   if(energyMinimum>=0)add('minEnergyRating','Minimum energetikai besorolás',`${s.minEnergyRating} vagy jobb`,energyActual<0?'Nincs megadva':p.energyRating,energyActual>=energyMinimum);
-  category('constructionAge','Építési kor',canon(p.constructionAge,CONSTRUCTION_AGE_OPTIONS),q.ages,CONSTRUCTION_AGE_OPTIONS);
+  category('constructionAge','Építési kor',canon(constructionAgeForProperty(p),CONSTRUCTION_AGE_OPTIONS),q.ages,CONSTRUCTION_AGE_OPTIONS);
   if(s.ceilingHeight){
     const actual=canon(p.ceilingHeight,CEILING_HEIGHT_OPTIONS);
     add('ceilingHeight','Belmagasság',s.ceilingHeight,knownDetail(actual,CEILING_HEIGHT_OPTIONS),CEILING_HEIGHT_OPTIONS.includes(actual)&&actual===s.ceilingHeight);
@@ -206,7 +208,7 @@ export function valueForMoney(p={}){
   let quality=Math.max(0,conditionIndex(p.condition))/3*.05;
   const building=normalizeBuilding(p.building);
   quality+=building==='Passzívház'?.02:valueBuildings.has(building)?.015:building==='Panel'?.01:known(building,BUILDING_OPTIONS)?.005:0;
-  const age=CONSTRUCTION_AGE_OPTIONS.indexOf(canon(p.constructionAge,CONSTRUCTION_AGE_OPTIONS));quality+=age<0?0:(4-age)/4*.025;
+  const age=CONSTRUCTION_AGE_OPTIONS.indexOf(canon(constructionAgeForProperty(p),CONSTRUCTION_AGE_OPTIONS));quality+=age<0?0:(4-age)/4*.025;
   const view=canon(p.view,VIEW_OPTIONS);quality+=view==='Panorámás'?.015:view==='Kertre néző'?.01:view==='Udvari'?.005:0;
   const heating=normalizeHeating(p.heatingType);quality+=heating==='Hőszivattyú'?.025:valueHeating.has(heating)?.015:known(heating,HEATING_OPTIONS)&&heating!=='Nincs fűtés'?.005:0;
   quality+=p.insulated===true?.015:0;

@@ -94,13 +94,15 @@ ALTER TABLE `Properties` DROP INDEX `IX_Properties_OwnerId_CreationRequestId`,
 ALTER TABLE `SearchRequests` DROP INDEX `IX_SearchRequests_OwnerId_CreationRequestId`,
   DROP COLUMN `CreationRequestId`, DROP COLUMN `CreationRequestHash`;
 ALTER TABLE `Properties` DROP CHECK `CK_Properties_RequiredStreet`;
+ALTER TABLE `Properties` DROP CHECK `CK_Properties_ConstructionYear`;
+DELETE FROM `__OtthonraSchemaVersions` WHERE `Version`='20261221-construction-year-and-lift-floors';
 ALTER TABLE `Properties`
   DROP COLUMN `StreetId`, DROP COLUMN `HouseNumber`, DROP COLUMN `PostalCode`,
   DROP COLUMN `GeocodedAt`,
   DROP COLUMN `GeocodingProvider`, DROP COLUMN `GeocodingPlaceId`,
   DROP COLUMN `GeocodingQuality`, DROP COLUMN `GeocodingAddressKey`,
   DROP COLUMN `LocationId`, DROP COLUMN `LotArea`,
-  DROP COLUMN `ConstructionAge`, DROP COLUMN `View`, DROP COLUMN `CeilingHeight`,
+  DROP COLUMN `ConstructionYear`, DROP COLUMN `ConstructionYearExact`, DROP COLUMN `View`, DROP COLUMN `CeilingHeight`,
   DROP COLUMN `HeatingType`, DROP COLUMN `Insulated`, DROP COLUMN `EnergyRating`,
   DROP COLUMN `AirConditioning`, DROP COLUMN `SolarPanels`, DROP COLUMN `ParkingType`,
   DROP COLUMN `WholeRooms`, DROP COLUMN `HalfRooms`,
@@ -118,7 +120,7 @@ ALTER TABLE `SearchRequests`
   DROP COLUMN `ConstructionAgesJson`, DROP COLUMN `ViewsJson`, DROP COLUMN `CeilingHeight`, DROP COLUMN `FloorsJson`,
   DROP COLUMN `HeatingTypesJson`, DROP COLUMN `ExcludeTopFloor`, DROP COLUMN `ExcludeGroundFloorAndBelow`,
   DROP COLUMN `AirConditioning`, DROP COLUMN `PrivateGarden`,
-  DROP COLUMN `PublicListingKey`, DROP COLUMN `AtticPreference`, DROP COLUMN `MinEnergyRating`, DROP COLUMN `PublicMaxPrice`;
+  DROP COLUMN `PublicListingKey`, DROP COLUMN `HigherFloorWithElevator`, DROP COLUMN `AtticPreference`, DROP COLUMN `MinEnergyRating`, DROP COLUMN `PublicMaxPrice`;
 DELETE FROM `__OtthonraSchemaVersions`
   WHERE `Version` IN ('20261102-locations-and-lot-area', '20261105-property-attributes', '20261106-seller-form-details', '20261107-account-types-and-reports', '20261107-interactions-and-report-reasons', '20261108-public-landing-and-like-refunds', '20261110-ranked-recommendation-indexes', '20261110-seller-feedback-and-insights', '20261111-continuous-seller-feedback', '20261116-neighborhood-address-search', '20261118-postal-street-search', '20261118-idempotent-entity-creation', '20261119-account-activity-notifications', '20261123-floor-and-garden-amenities', '20261124-raised-and-upper-floor-range', '20261124-public-listings-and-energy', '20261124-search-public-budget', '20261126-binary-canonical-location-keys', '20261129-single-source-location-storage', '20261130-derived-neighborhood-names', '20261204-required-property-attributes', '20261212-conversation-message-read-state', '20261212-profile-activity-and-match-views');
 

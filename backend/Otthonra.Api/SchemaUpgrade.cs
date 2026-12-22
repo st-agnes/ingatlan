@@ -43,6 +43,7 @@ public static class SchemaUpgrade
     public const string RequiredStreetVersion = "20261217-required-catalogue-street";
     public const string PropertyDuplicatesVersion = "20261218-private-property-duplicates-and-edit-limit";
     public const string WholeSearchRoomsVersion = "20261221-whole-search-room-bounds";
+    public const string ConstructionYearVersion = "20261221-construction-year-and-lift-floors";
     public const string DisposableResetPendingVersion = "20261129-location-reseed-pending";
     private static readonly (string Table, string Column, string Definition)[] Additions =
     [
@@ -50,7 +51,8 @@ public static class SchemaUpgrade
         ("Properties", "PhotoSlotsJson", "longtext NULL"),
         ("Properties", "PhotoWorkAt", "datetime(6) NULL"),
         ("Properties", "LotArea", "decimal(18,2) NULL"),
-        ("Properties", "ConstructionAge", "varchar(255) NOT NULL DEFAULT ''"),
+        ("Properties", "ConstructionYear", "int NULL"),
+        ("Properties", "ConstructionYearExact", "tinyint(1) NOT NULL DEFAULT FALSE"),
         ("Properties", "View", "varchar(255) NOT NULL DEFAULT ''"),
         ("Properties", "CeilingHeight", "varchar(255) NOT NULL DEFAULT ''"),
         ("Properties", "HeatingType", "varchar(255) NOT NULL DEFAULT ''"),
@@ -105,6 +107,7 @@ public static class SchemaUpgrade
         ("SearchRequests", "PublicListingKey", "varchar(80) CHARACTER SET ascii COLLATE ascii_bin NULL"),
         ("Properties", "CreationRequestHashVersion", "int NOT NULL DEFAULT 1"),
         ("SearchRequests", "AtticPreference", "varchar(20) NOT NULL DEFAULT ''"),
+        ("SearchRequests", "HigherFloorWithElevator", "tinyint(1) NOT NULL DEFAULT FALSE"),
         ("SearchRequests", "MinEnergyRating", "varchar(20) NOT NULL DEFAULT ''"),
         ("SearchRequests", "PublicMaxPrice", "decimal(18,2) NULL"),
         ("Messages", "ReadAt", "datetime(6) NULL"),
@@ -172,6 +175,7 @@ public static class SchemaUpgrade
                 "SELECT DATA_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Properties' AND COLUMN_NAME = 'Floor'", cancellationToken));
             if (floorType is not "decimal")
                 await Execute(connection, "ALTER TABLE `Properties` MODIFY COLUMN `Floor` decimal(4,1) NULL", cancellationToken);
+            await UpgradeConstructionYears(connection, cancellationToken);
             await UpgradeRequiredPropertyAttributes(connection, repairSyntheticPropertyAttributes, cancellationToken);
             await UpgradeWholeSearchRooms(connection, repairSyntheticSearchRooms, cancellationToken);
             var balconyNullable = Convert.ToString(await Scalar(connection,
@@ -420,6 +424,29 @@ public static class SchemaUpgrade
             }
             finally { if (openedHere) await db.Database.CloseConnectionAsync(); }
         }
+    }
+
+    private static async Task UpgradeConstructionYears(DbConnection connection, CancellationToken ct)
+    {
+        if (Convert.ToInt32(await Scalar(connection,
+            "SELECT COUNT(*) FROM `__OtthonraSchemaVersions` WHERE `Version`=@version", ct,
+            ("version", ConstructionYearVersion))) != 0) return;
+        var oldColumn = Convert.ToInt32(await Scalar(connection,
+            "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND COLUMN_NAME='ConstructionAge'", ct)) != 0;
+        if (oldColumn)
+        {
+            // Legacy categories only establish a range. Keep an approximate
+            // midpoint, never exactness, and never modify original creation receipts.
+            var cases = PropertyAttributes.ConstructionAges.Select((category, index) =>
+                $"WHEN '{category.Replace("'", "''")}' THEN GREATEST(1950,YEAR(UTC_DATE())-{new[] {5,20,35,45,60}[index]})");
+            await Execute(connection, $"UPDATE `Properties` SET `ConstructionYear`=CASE TRIM(`ConstructionAge`) {string.Join(" ",cases)} ELSE NULL END,`ConstructionYearExact`=0 WHERE `ConstructionYear` IS NULL", ct);
+            await Execute(connection, "ALTER TABLE `Properties` DROP COLUMN `ConstructionAge`", ct);
+        }
+        var constraint = Convert.ToInt32(await Scalar(connection,
+            "SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND CONSTRAINT_NAME=@name AND CONSTRAINT_TYPE='CHECK'", ct,
+            ("name", ConstructionYears.ConstraintName))) != 0;
+        if (!constraint) await Execute(connection, $"ALTER TABLE `Properties` ADD CONSTRAINT `{ConstructionYears.ConstraintName}` CHECK ({ConstructionYears.ConstraintSql})", ct);
+        await Execute(connection, "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`,`AppliedAt`) VALUES (@version,UTC_TIMESTAMP(6))", ct, ("version", ConstructionYearVersion));
     }
 
     private static async Task UpgradeWholeSearchRooms(DbConnection connection, bool repairSynthetic, CancellationToken ct)

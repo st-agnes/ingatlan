@@ -34,7 +34,10 @@ public sealed class PropertyDuplicateBackfill
 
 public sealed record DuplicatePropertyFacts(Guid Id, DateTime CreatedAt, string StreetId, string HouseNumber,
     string Type, decimal Area, decimal Rooms, decimal? Floor, bool FloorIsUpperRange, decimal? LotArea,
-    string Condition, string Building, string ConstructionAge, int? BuildingFloors, bool? IsAttic);
+    string Condition, string Building, int? ConstructionYear, int? BuildingFloors, bool? IsAttic)
+{
+    public string ConstructionAge => ConstructionYears.Category(ConstructionYear);
+}
 
 public sealed record DuplicatePhotoFingerprint(ulong DifferenceHash, ulong AverageHash, int Width, int Height);
 
@@ -86,7 +89,7 @@ public static class PropertyDuplicates
     public static DuplicatePropertyFacts Facts(Property property) => new(property.Id, property.CreatedAt,
         property.StreetId, PropertyGeocodingAddress.NormalizeHouseNumber(property.HouseNumber), property.Type,
         property.Area, property.Rooms, property.Floor, property.FloorIsUpperRange, property.LotArea,
-        property.Condition, property.Building, property.ConstructionAge, property.BuildingFloors, property.IsAttic);
+        property.Condition, property.Building, property.ConstructionYear, property.BuildingFloors, property.IsAttic);
 
     public static (Guid Original, Guid Duplicate) OrderedPair(DuplicatePropertyFacts left, DuplicatePropertyFacts right)
     {
@@ -249,7 +252,7 @@ public static class PropertyDuplicates
         .Where(property => ids.Contains(property.Id)).Select(property =>
         new DuplicatePropertyFacts(property.Id, property.CreatedAt, property.StreetId, property.HouseNumber, property.Type,
             property.Area, property.Rooms, property.Floor, property.FloorIsUpperRange, property.LotArea,
-            property.Condition, property.Building, property.ConstructionAge, property.BuildingFloors, property.IsAttic));
+            property.Condition, property.Building, property.ConstructionYear, property.BuildingFloors, property.IsAttic));
 
     private static async Task<Dictionary<Guid, List<DuplicatePhotoFingerprint>>> PhotosAsync(AppDb db, Guid[] propertyIds, CancellationToken ct)
     {

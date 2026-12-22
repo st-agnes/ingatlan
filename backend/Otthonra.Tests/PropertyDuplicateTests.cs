@@ -15,7 +15,7 @@ public sealed class PropertyDuplicateTests
     private static readonly DuplicatePhotoFingerprint FirstPhoto = new(0x0f0f0f0f0f0f0f0fUL, 0x3333333333333333UL, 1200, 800);
     private static readonly DuplicatePhotoFingerprint SecondPhoto = new(0xf0f0f0f0f0f0f0f0UL, 0xccccccccccccccccUL, 1500, 1000);
     private static DuplicatePropertyFacts Home() => new(Guid.NewGuid(), Now, "street:aae22ff8e2d0fa698c0291dc", "1/C",
-        "Lakás", 60m, 3m, 2m, false, null, "Jó", "Tégla", "10-30 év közötti", 5, false);
+        "Lakás", 60m, 3m, 2m, false, null, "Jó", "Tégla", DateTime.UtcNow.Year - 20, 5, false);
 
     [Fact]
     public void SameBuildingIsNotSufficientAndDifferentKnownFloorsAreNotTheSameFlat()

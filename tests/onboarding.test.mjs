@@ -315,10 +315,10 @@ test('editable search drafts ceil legacy bounds while frozen creation payloads k
 
 test('suggested editable names summarize canonical place and entered price/size within seventy characters',()=>{
   const search=suggestEntityTitle('search',{type:'Lakás',locations:[city],maxPrice:'85',minArea:'55',minRooms:'3'});
-  assert.match(search,/Lakás keresés/);assert.match(search,/Debrecen/);assert.match(search,/85 M Ft-ig/);assert.match(search,/55\+ m²/);assert.ok(search.length<=70);
+  assert.match(search,/Lakást keresek/);assert.match(search,/Debrecen/);assert.match(search,/85 M Ft-ig/);assert.match(search,/55\+ m²/);assert.ok(search.length<=70);
   const property=suggestEntityTitle('property',{type:'Ház',locationId:city.id,price:'165',area:'120'});
   assert.match(property,/Ház eladó/);assert.match(property,/Debrecen/);assert.match(property,/165 M Ft/);assert.match(property,/120 m²/);assert.ok(property.length<=70);
-  assert.equal(suggestEntityTitle('search',{type:'Lakás',locations:[city],maxPrice:'',minArea:null,minRooms:''}),'Lakás keresés – Debrecen');
+  assert.equal(suggestEntityTitle('search',{type:'Lakás',locations:[city],maxPrice:'',minArea:null,minRooms:''}),'Lakást keresek – Debrecen');
   assert.match(suggestEntityTitle('search',{type:'Lakás',locations:[city],minRooms:2.5}),/2,5\+ szoba/);
   const longPlace=locations.filter(location=>location.kind==='neighborhood').sort((a,b)=>b.label.length-a.label.length)[0];
   const compact=suggestEntityTitle('search',{type:'Üzlethelyiség',locations:[longPlace,city,district],maxPrice:999.99,minArea:12345});
@@ -551,4 +551,14 @@ test('blank public budgets fall back to the actual cap in automatic titles and p
 
 test('paid photo draft quantities preserve single-place purchases without rounding to a pack',()=>{
  const memory=store();for(const photoCapacity of [10,11,12,110]){const draft=createDraft('property',{title:'Fényképes ingatlan',photoCapacity,photoPurchaseCredits:photoCapacity-10,images:Array.from({length:photoCapacity},(_,index)=>`https://photos.example.test/${index}.webp`)},{now:NOW});saveDraft(draft,memory);const saved=loadDraft(memory,{now:NOW});assert.equal(saved.data.photoCapacity,photoCapacity);assert.equal(saved.data.photoPurchaseCredits,photoCapacity-10);assert.equal(saved.data.images.length,photoCapacity);}
+});
+
+
+test('public year seeds preserve exactness, derive search age and never invent a seller year from a search interval',()=>{
+ const year=new Date().getUTCFullYear(),property={type:'Lakás',locations:[city],price:50,area:60,rooms:3,constructionYear:year-8,constructionYearExact:true};
+ const publicSeed=sanitizeTeaserPrefill('property',property);assert.equal(publicSeed.constructionYear,year-8);assert.equal(publicSeed.constructionYearExact,true);
+ const search=prefillFromTeaser('search',{prefill:publicSeed});assert.deepEqual(search.constructionAges,['10 évnél fiatalabb']);assert.equal(search.higherFloorWithElevator,false);
+ const seller=prefillFromTeaser('property',{prefill:{type:'Lakás',locations:[city],constructionAges:['10–30 év közötti']}});assert.equal(seller.constructionYear,undefined);assert.equal(seller.constructionAge,undefined);
+ const clone=prefillFromSearchClone({prefill:{type:'Lakás',locations:[city],floors:[1,3],higherFloorWithElevator:true,financing:'Főként önerő'}});assert.equal(clone.higherFloorWithElevator,true);assert.equal(clone.financing,'Főként önerő');
+ for(const [type,start]of [['Lakás','Lakást keresek'],['Ház','Házat keresek'],['Telek','Telket keresek'],['Nyaraló','Nyaralót keresek'],['Garázs','Garázst keresek'],['Iroda','Irodát keresek'],['Üzlethelyiség','Üzlethelyiséget keresek']])assert.ok(suggestEntityTitle('search',{type}).startsWith(start));
 });

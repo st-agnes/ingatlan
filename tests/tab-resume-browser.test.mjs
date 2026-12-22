@@ -94,15 +94,21 @@ async function readResponsiveness(browser,viewport){
  const t=await fixture(browser,viewport),{page,server}=t;
  await inspect(t,async()=>{
   await page.goto(origin+'/#discover',{waitUntil:'domcontentloaded'});await page.locator('#candidate').waitFor();
+  const beforeRefresh=await page.locator('#candidate').boundingBox();
   server.readGate=gate();const before=server.gets.length;await freezeResume(page,{advanceClock:true});
   await eventually(()=>server.gets.length>before,'Returning to a stale authenticated tab should begin one readonly refresh');
+  await page.locator('#workspace-refresh-status').waitFor({state:'visible'});
+  const duringRefresh=await page.locator('#candidate').boundingBox(),status=await page.locator('#workspace-refresh-status').evaluate(element=>{const box=element.getBoundingClientRect(),style=getComputedStyle(element);return {position:style.position,left:box.left,right:box.right,top:box.top,bottom:box.bottom,width:innerWidth,height:innerHeight};});
+  assert.ok(['fixed','absolute'].includes(status.position),'A pending refresh is displayed above the content, outside normal flow');assert.ok(status.left>=0&&status.top>=0&&status.right<=status.width&&status.bottom<=status.height,'The refresh notice stays inside the viewport');assert.ok(Math.abs(duringRefresh.y-beforeRefresh.y)<=1&&Math.abs(duringRefresh.x-beforeRefresh.x)<=1,'Showing the refresh notice must not move the already visible candidate');
   const refreshCalls=server.gets.slice(before);assert.ok(refreshCalls.filter(item=>item.path==='/me').length<=1,'A visible/focus/pageshow burst must not issue multiple account refreshes');
   await navigate(page,viewport,'settings');await page.locator('#profile-form').waitFor({timeout:1500});
   await page.locator('#f-name').fill('Még nem mentett név');await page.locator('#f-lastName').fill('Megőrzendő vezetéknév');await page.locator('#f-phone').fill('+36 30 555 0149');
   await page.evaluate(()=>{globalThis.profileNode=document.getElementById('profile-form');});
+  const settingsDuringRefresh=await page.locator('#profile-form').boundingBox();
   server.readGate.release();server.readGate=null;
   await page.locator('#workspace-refresh-status').waitFor({state:'hidden',timeout:5000});
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  const settingsAfterRefresh=await page.locator('#profile-form').boundingBox();assert.ok(Math.abs(settingsAfterRefresh.y-settingsDuringRefresh.y)<=1,'Hiding the refresh notice does not move the mounted form');
   assert.equal(await page.locator('#f-name').inputValue(),'Még nem mentett név','Late readonly data must preserve a dirty settings form');
   assert.equal(await page.locator('#f-lastName').inputValue(),'Megőrzendő vezetéknév','Late readonly data must preserve the separate family name too');
   assert.equal(await page.evaluate(()=>globalThis.profileNode===document.getElementById('profile-form')),true,'Refreshing must preserve input focus and mounted form nodes');

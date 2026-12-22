@@ -16,7 +16,7 @@ public class TestDataSeedTests
     [Fact]
     public void EmbeddedCatalogBuildsTheEntireReadyDatasetWithRolesCreditsAndStableIds()
     {
-        Assert.Equal("20261221-test-fixtures-v19", TestDataSeed.CatalogVersion);
+        Assert.Equal("20261221-test-fixtures-v20", TestDataSeed.CatalogVersion);
         Assert.Equal(17, Plan.Users.Length);
         Assert.All(TestDataSeed.LoadCatalog().Users, definition => {
             Assert.False(string.IsNullOrWhiteSpace(definition.FirstName));
@@ -27,24 +27,25 @@ public class TestDataSeedTests
         Assert.Equal(4, Plan.Users.Count(user => user.AccountType == AccountTypes.Agent));
         Assert.Equal(481, Plan.Properties.Length);
         Assert.Equal(499, Plan.Searches.Length);
-        Assert.Equal(218, Plan.Credits.Length);
-        Assert.Equal(268, Plan.Decisions.Length);
+        Assert.Equal(224, Plan.Credits.Length);
+        Assert.Equal(276, Plan.Decisions.Length);
         Assert.Equal(8, Plan.Matches.Length);
         Assert.Equal(16, Plan.Messages.Length);
-        Assert.Equal(300, Plan.Notifications.Length);
+        Assert.Equal(310, Plan.Notifications.Length);
         Assert.All(Plan.Users, user => {
             var initial = user.Email.StartsWith("aktivitas-", StringComparison.Ordinal) ? 500 : 100;
             var expectedCharges = Plan.Decisions.Where(item => item.ActorUserId == user.Id).Sum(item => item.Charged);
             var feedbackCharge = user.Email == "visszajelzes-elado@otthonra.local" ? 10 : 0;
-            Assert.Equal(initial - expectedCharges - feedbackCharge, user.Credits);
+            var refunds = Plan.Credits.Where(item => item.UserId == user.Id && item.RefundedDecisionId != null).Sum(item => item.Amount);
+            Assert.Equal(initial - expectedCharges - feedbackCharge + refunds, user.Credits);
             Assert.True(Passwords.Verify("OtthonraDemo2026!", user.PasswordHash));
             var initialCredits = user.Email.StartsWith("aktivitas-", StringComparison.Ordinal) ? 500 : 100;
-            var entry = Assert.Single(Plan.Credits, credit => credit.UserId == user.Id && credit.Amount > 0 && credit.FeedbackPackageId == null);
+            var entry = Assert.Single(Plan.Credits, credit => credit.UserId == user.Id && credit.Amount > 0 && credit.FeedbackPackageId == null && credit.RefundedDecisionId == null);
             Assert.Equal(initialCredits, entry.Amount); Assert.Null(entry.DecisionId);
             Assert.NotNull(user.ActiveEntityId);
             Assert.Equal(user.Credits, Plan.Credits.Where(credit => credit.UserId == user.Id).Sum(credit => credit.Amount));
         });
-        Assert.Equal(2521, Plan.Users.Sum(user => user.Credits));
+        Assert.Equal(2517, Plan.Users.Sum(user => user.Credits));
         var ids = Plan.Users.Select(user => user.Id).Concat(Plan.Properties.Select(property => property.Id))
             .Concat(Plan.Searches.Select(search => search.Id)).Concat(Plan.Credits.Select(credit => credit.Id))
             .Concat(Plan.FeedbackPackages.Select(package => package.Id))
@@ -293,7 +294,7 @@ public class TestDataSeedTests
     [Fact]
     public void DeploymentHistoryKeysDistinguishRevisionsAndLocalCatalogVersions()
     {
-        Assert.Equal("local:20261221-test-fixtures-v19", TestDataSeed.RevisionKey(null, TestDataSeed.CatalogVersion));
+        Assert.Equal("local:20261221-test-fixtures-v20", TestDataSeed.RevisionKey(null, TestDataSeed.CatalogVersion));
         Assert.Equal("ci-fixtures-a", TestDataSeed.RevisionKey("ci-fixtures-a", TestDataSeed.CatalogVersion));
         Assert.NotEqual(TestDataSeed.RevisionKey("ci-fixtures-a", TestDataSeed.CatalogVersion), TestDataSeed.RevisionKey("ci-fixtures-b", TestDataSeed.CatalogVersion));
         Assert.NotEqual(TestDataSeed.RevisionKey(null, "catalog-v1"), TestDataSeed.RevisionKey(null, "catalog-v2"));

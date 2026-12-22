@@ -66,12 +66,12 @@ public class TestActivitySeedTests
     [Fact]
     public void ActivityChargesFollowActorRolesAndBalancesEqualTheLedger()
     {
-        Assert.Equal(268, Plan.Decisions.Length);
+        Assert.Equal(276, Plan.Decisions.Length);
         Assert.Equal(8, Plan.Matches.Length);
         Assert.Equal(16, Plan.Messages.Length);
-        Assert.Equal(369, Plan.Decisions.Sum(item => item.Charged));
-        Assert.Equal(200, Plan.Decisions.Count(item => item.Charged > 0));
-        Assert.Equal(268, Plan.Decisions.Select(item => (item.PropertyId, item.SearchRequestId, item.ActorKind)).Distinct().Count());
+        Assert.Equal(377, Plan.Decisions.Sum(item => item.Charged));
+        Assert.Equal(204, Plan.Decisions.Count(item => item.Charged > 0));
+        Assert.Equal(276, Plan.Decisions.Select(item => (item.PropertyId, item.SearchRequestId, item.ActorKind)).Distinct().Count());
         foreach (var decision in Plan.Decisions)
         {
             var property = Plan.Properties.Single(item => item.Id == decision.PropertyId);
@@ -90,7 +90,15 @@ public class TestActivitySeedTests
                 Assert.True(evaluation.Eligible); Assert.InRange(evaluation.Score, 20, 100);
             }
             Assert.Equal(actor.Id, decision.ActorUserId);
-            Assert.True(decision.Liked); Assert.Null(decision.RefundedAt);
+            Assert.True(decision.Liked);
+            var refunds = Plan.Credits.Where(item => item.RefundedDecisionId == decision.Id).ToArray();
+            if (decision.RefundedAt is { } refunded)
+            {
+                var refund = Assert.Single(refunds); Assert.Equal(actor.Id, refund.UserId);
+                Assert.Equal(decision.Charged, refund.Amount); Assert.Equal(LikeRefundPolicy.Deadline(decision), refunded);
+                Assert.Equal(refunded, refund.CreatedAt); Assert.Null(decision.RecipientSeenAt);
+            }
+            else Assert.Empty(refunds);
             Assert.Equal(decision.ActorKind == "property" ? 2 : actor.AccountType == AccountTypes.Agent ? 1 : 0, decision.Charged);
             var charges = Plan.Credits.Where(item => item.DecisionId == decision.Id).ToArray();
             if (decision.Charged == 0) Assert.Empty(charges);
@@ -109,6 +117,28 @@ public class TestActivitySeedTests
     }
 
     [Fact]
+    public void ExpiredIncomingExamplesKeepSeenHistoryAndAlreadyRefundedUnseenChargesCoherent()
+    {
+        var expired = Plan.Decisions.Where(item => LikeRefundPolicy.Deadline(item) <= DateTime.UtcNow).ToArray();
+        Assert.Equal(8, expired.Length); Assert.Equal(4, expired.Count(item => item.RecipientSeenAt.HasValue));
+        Assert.Equal(2, expired.Count(item => item.RefundedAt.HasValue));
+        foreach (var decision in expired)
+        {
+            Assert.DoesNotContain(Plan.Decisions, reply => reply.PropertyId == decision.PropertyId
+                && reply.SearchRequestId == decision.SearchRequestId && reply.ActorKind != decision.ActorKind);
+            Assert.False(LikeRefundPolicy.IsDue(decision, DateTime.UtcNow, null), "The prepared past must not mutate again on first login.");
+            if (decision.RecipientSeenAt.HasValue) Assert.Null(decision.RefundedAt);
+            else if (decision.Charged > 0) Assert.NotNull(decision.RefundedAt);
+        }
+        foreach (var key in new[] { "activitybuyer", "activityseller" })
+        {
+            var user = Plan.Users.Single(item => item.Id == TestDataSeed.StableId("user:" + key));
+            Assert.Equal(2, expired.Count(item => item.ActorUserId != user.Id
+                && (user.ActiveKind == "property" ? item.PropertyId : item.SearchRequestId) == user.ActiveEntityId));
+        }
+    }
+
+    [Fact]
     public void MatchesRequireBothActorsAndMessagesAlwaysBelongToThoseParticipants()
     {
         foreach (var match in Plan.Matches)
@@ -124,7 +154,7 @@ public class TestActivitySeedTests
             Assert.All(messages, item => { Assert.True(item.CreatedAt > match.CreatedAt); Assert.False(string.IsNullOrWhiteSpace(item.Text)); });
         }
         Assert.All(Plan.Messages, item => Assert.Contains(Plan.Matches, match => match.Id == item.MatchId));
-        Assert.Equal(252, Plan.Decisions.Count(item => !Plan.Matches.Any(match => match.PropertyId == item.PropertyId && match.SearchRequestId == item.SearchRequestId)));
+        Assert.Equal(260, Plan.Decisions.Count(item => !Plan.Matches.Any(match => match.PropertyId == item.PropertyId && match.SearchRequestId == item.SearchRequestId)));
     }
 
     [Theory]
@@ -158,20 +188,31 @@ public class TestActivitySeedTests
     [Fact]
     public void NotificationsHaveUniqueStableIdsCorrectOwnedTargetsAndReadTimestamps()
     {
-        Assert.Equal(300, Plan.Notifications.Length);
-        Assert.Equal(268, Plan.Notifications.Count(item => item.Kind == "incoming_like"));
+        Assert.Equal(310, Plan.Notifications.Length);
+        Assert.Equal(276, Plan.Notifications.Count(item => item.Kind == "incoming_like"));
         Assert.Equal(16, Plan.Notifications.Count(item => item.Kind == "match_created"));
         Assert.Equal(16, Plan.Notifications.Count(item => item.Kind == "message_received"));
-        Assert.Equal(7, Plan.Notifications.Count(item => item.ReadAt is not null));
-        Assert.Equal(293, Plan.Notifications.Count(item => item.ReadAt is null));
+        Assert.Equal(11, Plan.Notifications.Count(item => item.ReadAt is not null));
+        Assert.Equal(299, Plan.Notifications.Count(item => item.ReadAt is null));
         var ids = Plan.Users.Select(item => item.Id).Concat(Plan.Properties.Select(item => item.Id))
             .Concat(Plan.Searches.Select(item => item.Id)).Concat(Plan.Credits.Select(item => item.Id))
             .Concat(Plan.Decisions.Select(item => item.Id)).Concat(Plan.Matches.Select(item => item.Id))
             .Concat(Plan.Messages.Select(item => item.Id)).Concat(Plan.Notifications.Select(item => item.Id)).ToArray();
         Assert.Equal(ids.Length, ids.Distinct().Count());
-        Assert.Equal(300, Plan.Notifications.Select(item => (item.UserId, item.EventKey)).Distinct().Count());
+        Assert.Equal(310, Plan.Notifications.Select(item => (item.UserId, item.EventKey)).Distinct().Count());
         foreach (var item in Plan.Notifications)
         {
+            if (item.Kind == "like_refund")
+            {
+                var source = Plan.Decisions.Single(decision => decision.Id == item.DecisionId);
+                var scenario = TestDataSeed.LoadCatalog().ActivityScenarios!.Single(value =>
+                    TestDataSeed.StableId($"activity-decision:{value.Key}:{source.ActorKind}") == source.Id);
+                Assert.Equal(TestDataSeed.StableId($"activity-refund-notification:{scenario.Key}:{source.ActorKind}"), item.Id);
+                Assert.Equal(source.ActorUserId, item.UserId); Assert.Equal(source.Charged, item.Amount);
+                Assert.Equal(source.RefundedAt, item.CreatedAt); Assert.Null(item.ReadAt);
+                Assert.Equal("credits", ActivityNotifications.Target(item)!.Page);
+                continue;
+            }
             Assert.Equal(TestDataSeed.StableId($"activity-notification:{item.UserId:D}:{item.EventKey}"), item.Id);
             var property = Plan.Properties.Single(property => property.Id == item.PropertyId);
             var search = Plan.Searches.Single(search => search.Id == item.SearchRequestId);
@@ -201,8 +242,8 @@ public class TestActivitySeedTests
             // The plan's activity receipts exclude the initial credit receipt
             // which SaveChanges adds independently for every seeded account.
             var expected = user.Email switch {
-                "aktivitas-kereso@otthonra.local" => (Total: 99, Unread: 97),
-                "aktivitas-elado@otthonra.local" => (Total: 95, Unread: 93),
+                "aktivitas-kereso@otthonra.local" => (Total: 103, Unread: 99),
+                "aktivitas-elado@otthonra.local" => (Total: 99, Unread: 95),
                 _ => (Total: 70, Unread: 69)
             };
             Assert.Equal(expected.Total, Plan.Notifications.Count(item => item.UserId == user.Id));
@@ -224,7 +265,7 @@ public class TestActivitySeedTests
             && (user.ActiveKind == "property" ? item.PropertyId : item.SearchRequestId) == user.ActiveEntityId
             && !Plan.Decisions.Any(own => own.ActorUserId == user.Id && own.ActorKind == user.ActiveKind
                 && own.PropertyId == item.PropertyId && own.SearchRequestId == item.SearchRequestId)
-            && !AlreadyConnected(item)).ToArray();
+            && !AlreadyConnected(item) && LikeRefundPolicy.Deadline(item) > DateTime.UtcNow).ToArray();
         Assert.Equal(count, pending.Length);
         Assert.Equal(count, pending.Select(item => (item.PropertyId, item.SearchRequestId)).Distinct().Count());
         Assert.Equal(count, pending.Select(item => item.CreatedAt).Distinct().Count());
@@ -251,7 +292,7 @@ public class TestActivitySeedTests
                 && (kind == "property" ? item.PropertyId : item.SearchRequestId) == id
                 && !Plan.Decisions.Any(own => own.ActorUserId == owner.Id && own.ActorKind == kind
                     && own.PropertyId == item.PropertyId && own.SearchRequestId == item.SearchRequestId)
-                && !AlreadyConnected(item)).ToArray();
+                && !AlreadyConnected(item) && LikeRefundPolicy.Deadline(item) > DateTime.UtcNow).ToArray();
             Assert.Equal(count, pending.Length);
             Assert.Equal(count, pending.Select(item => (item.PropertyId, item.SearchRequestId)).Distinct().Count());
         }
@@ -263,7 +304,7 @@ public class TestActivitySeedTests
         var blocked = Plan.Decisions.Where(item => AlreadyConnected(item)
             && !Plan.Matches.Any(match => match.PropertyId == item.PropertyId && match.SearchRequestId == item.SearchRequestId)).ToArray();
         Assert.Equal(41, blocked.Length);
-        Assert.Equal(268, Plan.Decisions.Length);
+        Assert.Equal(276, Plan.Decisions.Length);
         foreach (var item in blocked)
         {
             Assert.True(item.Liked);
@@ -286,7 +327,8 @@ public class TestActivitySeedTests
             Assert.Equal(definition.Active.Kind, user.ActiveKind);
             Assert.Equal(TestDataSeed.StableId(definition.Active.Kind + ":" + definition.Active.Key), user.ActiveEntityId);
             var charges = Plan.Decisions.Where(item => item.ActorUserId == user.Id).Sum(item => item.Charged);
-            Assert.Equal((definition.Email == "visszajelzes-elado@otthonra.local" ? 90 : 100) - charges, user.Credits);
+            var refunds = Plan.Credits.Where(item => item.UserId == user.Id && item.RefundedDecisionId != null).Sum(item => item.Amount);
+            Assert.Equal((definition.Email == "visszajelzes-elado@otthonra.local" ? 90 : 100) - charges + refunds, user.Credits);
             if (!isolatedKeys.Contains(definition.Key))
             {
                 Assert.Contains(Plan.Decisions, item => item.ActorUserId == user.Id);

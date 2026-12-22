@@ -177,7 +177,7 @@ function propertyFromApi(value, own = false) {
     price: millions(value.priceHuf ?? value.price), area: numeric(value.area ?? value.areaSqm ?? value.sizeSqm), rooms: numeric(value.rooms ?? value.roomCount), wholeRooms:value.wholeRooms, halfRooms:value.halfRooms,
     lotArea: numeric(value.lotArea ?? value.lotAreaSqm ?? null), floor: numeric(value.floor), floorIsUpperRange:value.floorIsUpperRange, buildingFloors:numeric(value.buildingFloors), condition: value.condition || '', building: value.building || value.buildingMaterial || '',
     balcony: value.balcony??value.hasBalcony??null, elevator: !!(value.elevator ?? value.hasElevator),
-    constructionAge:value.constructionAge, view:value.view, ceilingHeight:value.ceilingHeight,
+    constructionAge:value.constructionAge, ...(Object.hasOwn(value,'constructionYear')?{constructionYear:value.constructionYear,constructionYearExact:value.constructionYearExact}:{}), view:value.view, ceilingHeight:value.ceilingHeight,
     heatingType:value.heatingType, insulated:value.insulated, energyRating:value.energyRating,energyRatingScheme:value.energyRatingScheme,isAttic:value.isAttic,
     airConditioning:value.airConditioning, privateGarden:value.privateGarden, solarPanels:value.solarPanels, parkingType:value.parkingType, parkingTypes:value.parkingTypes,
     images: clone(value.images || value.imageUrls || []), archived: !!(value.archived ?? value.isArchived)
@@ -203,7 +203,7 @@ function searchFromApi(value,own=false) {
     conditions:value.conditions ?? (value.condition ? [value.condition] : []),
     buildings:value.buildings ?? (value.building ? [value.building] : []),
     constructionAges:value.constructionAges, views:value.views, ceilingHeight:value.ceilingHeight, floors:value.floors, heatingTypes:value.heatingTypes,
-    excludeTopFloor:value.excludeTopFloor, excludeGroundFloorAndBelow:value.excludeGroundFloorAndBelow,atticPreference:value.atticPreference,minEnergyRating:value.minEnergyRating,
+    excludeTopFloor:value.excludeTopFloor, higherFloorWithElevator:value.higherFloorWithElevator, excludeGroundFloorAndBelow:value.excludeGroundFloorAndBelow,atticPreference:value.atticPreference,minEnergyRating:value.minEnergyRating,
     airConditioning:value.airConditioning, privateGarden:value.privateGarden,
     archived: !!(value.archived ?? value.isArchived)
   });
@@ -252,7 +252,9 @@ function propertyToApi(value, updating = false, replayingCreation = false) {
     ...(streetId ? {streetId} : {}), address: inputText(value.address), description: inputText(value.description),
     type, price: Math.round(price * MILLION), area, rooms, wholeRooms:countsSupplied ? attributes.wholeRooms : null, halfRooms:countsSupplied ? attributes.halfRooms : null, lotArea, floor, floorIsUpperRange:attributes.floorIsUpperRange, buildingFloors:attributes.buildingFloors,
     condition:attributes.condition, building:attributes.building,
-    constructionAge:attributes.constructionAge, view:attributes.view, ceilingHeight:attributes.ceilingHeight,
+    constructionAge:replayingCreation&&!Object.hasOwn(value,'constructionYear')?inputText(value.constructionAge):null,
+    ...(!replayingCreation||Object.hasOwn(value,'constructionYear')?{constructionYear:attributes.constructionYear}:{}),
+    ...(!replayingCreation||Object.hasOwn(value,'constructionYearExact')?{constructionYearExact:attributes.constructionYearExact}:{}), view:attributes.view, ceilingHeight:attributes.ceilingHeight,
     heatingType:attributes.heatingType, insulated:attributes.insulated, energyRating:attributes.energyRating,
     airConditioning:attributes.airConditioning, privateGarden:attributes.privateGarden,
     solarPanels:attributes.solarPanels, parkingType:attributes.parkingType, parkingTypes:attributes.parkingTypes,
@@ -283,6 +285,7 @@ function searchToApi(value,preserveOriginal=false) {
     conditions:attributes.conditions, buildings:attributes.buildings, constructionAges:attributes.constructionAges,
     views:attributes.views, ceilingHeight:attributes.ceilingHeight, floors:attributes.floors, heatingTypes:attributes.heatingTypes,
     excludeTopFloor:attributes.excludeTopFloor, excludeGroundFloorAndBelow:attributes.excludeGroundFloorAndBelow,
+    ...(!preserveOriginal||Object.hasOwn(value,'higherFloorWithElevator')?{higherFloorWithElevator:attributes.higherFloorWithElevator}:{}),
     airConditioning:attributes.airConditioning, privateGarden:attributes.privateGarden,
     ...(Object.hasOwn(value,'atticPreference')?{atticPreference:attributes.atticPreference}:{}),...(Object.hasOwn(value,'minEnergyRating')?{minEnergyRating:attributes.minEnergyRating}:{}),
     balcony: value.type === 'Ház' ? false : inputBoolean(value.balcony), elevator: value.type === 'Ház' ? false : inputBoolean(value.elevator), moveIn: inputText(value.moveIn), financing: inputText(value.financing), archived: inputBoolean(value.archived)
@@ -823,7 +826,7 @@ export function publicListingFromApi(kind,key,value,{pricesInHuf=true}={}) {
     const street=hideStreet?'':inputText(source.street),houseNumber=hideHouseNumber?'':inputText(source.houseNumber);
     listing={...common,location:inputText(source.location),city:inputText(source.city),district:inputText(source.district),neighborhood:inputText(source.neighborhood),
       price:price(source.price),area:nullableNumber(source.area),rooms:nullableNumber(source.rooms),wholeRooms:nullableNumber(source.wholeRooms),halfRooms:nullableNumber(source.halfRooms),lotArea:nullableNumber(source.lotArea),
-      floor:p.floor,floorIsUpperRange:p.floorIsUpperRange,buildingFloors:p.buildingFloors,isAttic:p.isAttic,condition:p.condition,building:p.building,constructionAge:p.constructionAge,view:p.view,ceilingHeight:p.ceilingHeight,
+      floor:p.floor,floorIsUpperRange:p.floorIsUpperRange,buildingFloors:p.buildingFloors,isAttic:p.isAttic,condition:p.condition,building:p.building,constructionAge:p.constructionAge,constructionYear:p.constructionYear,constructionYearExact:p.constructionYearExact,view:p.view,ceilingHeight:p.ceilingHeight,
       heatingType:p.heatingType,insulated:p.insulated,energyRating:p.energyRating,energyRatingScheme:p.energyRatingScheme,airConditioning:p.airConditioning,solarPanels:p.solarPanels,parkingTypes:[...p.parkingTypes],parkingType:p.parkingType,
       balcony:p.balcony,elevator:source.elevator===true,privateGarden:p.privateGarden,hideStreet,hideHouseNumber,street,houseNumber,address:street?[street,houseNumber].filter(Boolean).join(' '):'',
       images:(Array.isArray(source.images)?source.images:[]).slice(0,MAX_PROPERTY_PHOTOS).map(value=>!pricesInHuf&&typeof value==='string'&&/^\/assets\/[a-z0-9._/-]+$/i.test(value)?value:publicImage(value)).filter(Boolean)};
@@ -832,7 +835,7 @@ export function publicListingFromApi(kind,key,value,{pricesInHuf=true}={}) {
     const locations=Array.isArray(source.locations)?source.locations.slice(0,MAX_SEARCH_LOCATIONS):[];
     listing={...common,locations:locations.map(item=>typeof item==='string'?item:inputText(item?.label)).filter(Boolean),minPrice:price(source.minPrice),maxPrice:price(source.publicMaxPrice??source.maxPrice),minArea:nullableNumber(source.minArea),maxArea:nullableNumber(source.maxArea),minRooms:nullableNumber(source.minRooms),maxRooms:nullableNumber(source.maxRooms),
       conditions:s.conditions,buildings:s.buildings,constructionAges:s.constructionAges,views:s.views,ceilingHeight:s.ceilingHeight,floors:s.floors,heatingTypes:s.heatingTypes,atticPreference:s.atticPreference,minEnergyRating:s.minEnergyRating,
-      excludeTopFloor:s.excludeTopFloor,excludeGroundFloorAndBelow:s.excludeGroundFloorAndBelow,airConditioning:s.airConditioning,privateGarden:s.privateGarden,balcony:source.balcony===true,elevator:source.elevator===true,moveIn:inputText(source.moveIn),financing:inputText(source.financing)};
+      excludeTopFloor:s.excludeTopFloor,higherFloorWithElevator:s.higherFloorWithElevator,excludeGroundFloorAndBelow:s.excludeGroundFloorAndBelow,airConditioning:s.airConditioning,privateGarden:s.privateGarden,balcony:source.balcony===true,elevator:source.elevator===true,moveIn:inputText(source.moveIn),financing:inputText(source.financing)};
   }
   const result={kind,key,sourceKey:key,title:common.title,ownerFirstName:common.ownerFirstName,ownerAccountType:common.ownerAccountType,listing,prefill,href:publicListingHref(kind,key)};
   if(kind==='search'){

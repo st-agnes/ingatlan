@@ -104,7 +104,7 @@ public class DatabaseDeploymentTests
         var production = DatabaseDeployment.ContractHashFor("production", false, false);
         Assert.Equal(4, new[] { ordinary, fixtures, development, production }.Distinct().Count());
         Assert.Equal(fixtures, DatabaseDeployment.ContractHashFor("test", true, false));
-        Assert.Equal("20261221-deployment-initialization-v12-whole-search-rooms", DatabaseDeployment.ProtocolVersion);
+        Assert.Equal("20261221-deployment-initialization-v13-construction-year-and-lift-floors", DatabaseDeployment.ProtocolVersion);
         Assert.Equal("20261221-whole-search-room-bounds", SchemaUpgrade.WholeSearchRoomsVersion);
         Assert.Equal("20261217-required-catalogue-street", SchemaUpgrade.RequiredStreetVersion);
         Assert.Equal("20261212-conversation-message-read-state", SchemaUpgrade.MessageReadStateVersion);

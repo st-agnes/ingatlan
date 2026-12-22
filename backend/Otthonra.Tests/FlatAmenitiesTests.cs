@@ -30,6 +30,31 @@ public class FlatAmenitiesTests
     private static void AssertMissing(object value, string name) => Assert.DoesNotContain(
         JsonSerializer.SerializeToElement(value).EnumerateObject(), field => field.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
 
+    [Fact]
+    public void ARealLiftCanBroadenOnlySelectedNumericFloorsWhileExclusionsStillApply()
+    {
+        var property = Home(); property.Floor = 5; property.BuildingFloors = 8; property.Elevator = true;
+        var search = Wanted(); search.FloorsJson = "[1,3]";
+        Assert.False(Match(property, search).IsExact);
+        search.HigherFloorWithElevator = true; Assert.True(Match(property, search).IsExact);
+        Assert.True(PropertyAttributes.Compatible(property, search));
+        Assert.True(Match(property, search).MatchDetails.Single(detail => detail.Key == "floor").Matches);
+        property.Elevator = false; Assert.False(Match(property, search).IsExact);
+        Assert.False(PropertyAttributes.Compatible(property, search));
+        property.Elevator = true; property.Floor = 2; Assert.False(Match(property, search).IsExact);
+        property.Floor = 5; property.BuildingFloors = 5; search.ExcludeTopFloor = true;
+        Assert.False(Match(property, search).IsExact); Assert.False(PropertyAttributes.Compatible(property, search));
+        search.ExcludeTopFloor = false; search.AtticPreference = "exclude"; property.IsAttic = true;
+        Assert.False(Match(property, search).IsExact);
+        search.AtticPreference = "only"; search.FloorsJson = "[]"; property.IsAttic = false;
+        Assert.False(Match(property, search).IsExact); // No chosen floor cannot invent an elevator alternative.
+        search.AtticPreference = ""; Assert.True(Match(property, search).IsExact);
+        var input = SearchInput() with { HigherFloorWithElevator = true, Floors = [1,3] };
+        var saved = new SearchRequest(); Rules.Apply(saved, input); Assert.True(saved.HigherFloorWithElevator);
+        Assert.True(Field(Dto.Search(saved), "higherFloorWithElevator").GetBoolean());
+        Rules.Apply(saved, input with { Type = "Ház" }); Assert.False(saved.HigherFloorWithElevator);
+    }
+
     [Theory]
     [InlineData(0, 0)]
     [InlineData(-1, 0)]

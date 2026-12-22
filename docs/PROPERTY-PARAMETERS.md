@@ -2,19 +2,19 @@
 
 A keresésben az állapot, falazat, épületkor, kilátás, fűtéstípus és emelet több értékkel is megadható. Egy mezőn belül bármelyik kijelölt érték megfelelő (VAGY), a különböző mezők feltételeinek együtt kell teljesülniük (ÉS). A belmagasságnál egy feltétel választható. Üres mező vagy üres lista nem szűr. Ha a kereső megadott egy feltételt, az eladó nem megadott adata azt nem teljesíti.
 
-Az ingatlanon ezekből a jellemzőkből mezőnként egy érték választható, mindegyik opcionális. A parkolóhelyek külön listáján több választás is megjelölhető. A belmagasság és az építés ideje a felületen megadott kategória; az épületkor nem konkrét évszám.
+Az ingatlanon ezekből a jellemzőkből mezőnként egy érték választható. Az állapot kötelező, lakásnál és üzlethelyiségnél az emelet és az épület emeletszáma is; a többi felsorolt jellemző opcionális. A parkolóhelyek külön listáján több választás is megjelölhető. Az építés idejét évszámként és pontossági jelzővel tároljuk; a kereső továbbra is korkategóriákat választ.
 
 | Adat | Ingatlan API-mező | Keresési API-mező | Választható értékek |
 |---|---|---|---|
 | Állapot | `condition` | `conditions` tömb | Felújítandó, Átlagos, Jó, Új/felújított |
 | Falazat | `building` | `buildings` tömb | Tégla, Panel, Csúsztatott zsalu, Vályog, Szilikát, Vegyes falazat, Fa, Könnyűszerkezet, Kő és tégla, Rönkház, Passzívház, Egyéb |
-| Építés ideje | `constructionAge` | `constructionAges` tömb | 10 évnél fiatalabb, 10–30 év közötti, 31–40 év közötti, 41–50 év közötti, Több mint 50 éves |
+| Építés ideje | `constructionYear`, `constructionYearExact` | `constructionAges` tömb | Ingatlan: évszám és pontosság; keresés: 10 évnél fiatalabb, 10–30 év közötti, 31–40 év közötti, 41–50 év közötti, Több mint 50 éves |
 | Kilátás | `view` | `views` tömb | Kertre néző, Utcai, Udvari, Panorámás |
 | Belmagasság | `ceilingHeight` | `ceilingHeight` | 3 m alatti, 3 m feletti |
-| Emelet | `floor` szám vagy `null` | `floors` számtömb | `-1`: szuterén; `0`: földszint; `0.5`: magasföldszint; `1`–`8`; `9`: 9 vagy afölötti keresési csoport |
+| Emelet | `floor` szám vagy `null` | `floors` számtömb | `-1`: szuterén; `0`: földszint; `0.5`: magasföldszint; `1`–`7`; `8`: 8 vagy afölötti keresési csoport |
 | Fűtés típusa | `heatingType` | `heatingTypes` tömb | Gázkazán / cirkó, Gázkonvektor, Távfűtés, Házközponti fűtés, Hőszivattyú, Fűtő klíma, Elektromos fűtés, Fa- / vegyes tüzelésű kazán, Pelletkazán, Kályha / cserépkályha, Kandalló, Egyéb, Nincs fűtés |
 
-A keresési `floors: [9]` minden 9. vagy magasabb emeletet elfogad. A régi keresési 10/11 érték olvasáskor és mentéskor ebbe a csoportba kerül. Az eladói képes választó pontos emeleteket mutat a szuteréntől a 10. emeletig; az „Egyéb” mezőben 11–200 közötti konkrét szám adható meg. Az épület emeleteinek száma hasonlóan, a „Földszintes” (`0`) opciótól választható. Új pontos választásnál `floorIsUpperRange:false`. A korábbi `floor:9, floorIsUpperRange:true` adat továbbra is ismeretlen pontos 9+ emeletet jelent, és változatlan szerkesztéskor megmarad; a zárószint kizárását nem igazolja. A korábbi pontos emelet (`floor:12, floorIsUpperRange:false`) változatlan szerkesztéskor megmarad. A `null` ingatlanemelet nem jelent földszintet. A korábbi konkrét emeletszám szerkesztéskor is megmarad, ha azt nem változtatják meg.
+A keresési `floors: [8]` minden 8. vagy magasabb emeletet elfogad. A régi keresési 9/10/11 érték olvasáskor és mentéskor ebbe a csoportba kerül. A kereső a ház ábráján egyszerre több emeletet jelölhet meg. A `higherFloorWithElevator` feltétel megengedi a legmagasabb kijelölt emelet fölötti lakásokat is, ha az épületben ténylegesen van lift. Üres emeletlistánál nem ad új korlátozást; a zárószint, földszint/szuterén és tetőtér kizárása továbbra is érvényes. Az eladói képes választó pontos emeleteket mutat a szuteréntől a 10. emeletig; az „Egyéb” mezőben 11–200 közötti konkrét szám adható meg. Az épület emeleteinek száma hasonlóan, a „Földszintes” (`0`) opciótól választható. Új pontos választásnál `floorIsUpperRange:false`. A korábbi `floor:9, floorIsUpperRange:true` adat továbbra is ismeretlen pontos 9+ emeletet jelent, és változatlan szerkesztéskor megmarad; a zárószint kizárását nem igazolja. A korábbi pontos emelet (`floor:12, floorIsUpperRange:false`) változatlan szerkesztéskor megmarad. A `null` ingatlanemelet nem jelent földszintet. A korábbi konkrét emeletszám szerkesztéskor is megmarad, ha azt nem változtatják meg.
 
 Csak az ingatlanhoz adható meg:
 
@@ -28,9 +28,15 @@ Csak az ingatlanhoz adható meg:
 | Napelem | `solarPanels` | `true`, `false` vagy `null` |
 | Parkolóhely típusa | `parkingTypes` tömb | Utcai parkolás, Udvari beálló, Fedett beálló, Garázs, Mélygarázs, Teremgarázs, Egyéb; több is választható |
 
-Az erkély, légkondi, saját kert, szigetelés és napelem eladói mezői képes Van/Nincs párok. „Nincs megadva” esetén `null`, „Van” esetén `true`, „Nincs” esetén `false` az érték; a kijelölt opció újbóli kattintása visszaállítja a `null` állapotot. A fűtés képes opciókból választható, a parkolóhely továbbra is többértékű lista. Az eladói építéskor rádiógombos, a keresői építéskor változatlanul többválasztásos. A kiegészítő fűtés mező kikerült az aktív felületből; korábban tárolt adatai és régi létrehozási kérései kompatibilisek maradnak. A fő fűtés hiánya nem azonos a „Nincs fűtés” választással. Nyilvános mezőben elérhetőség továbbra sem osztható meg párosítás előtt.
+Az erkély, légkondi, saját kert, szigetelés és napelem eladói képes kártyái kattintásonként körbejárják a „Nem adom meg” (`null`), „Van” (`true`), „Nincs” (`false`) állapotokat. A keresői képes kártyák kétállapotú feltételek; üresen nincs megkötés. A fűtés képes opciókból választható, a parkolóhely továbbra is többértékű lista. Az eladói építési év csúszkás, a keresői épületkor változatlanul többválasztásos. A kiegészítő fűtés mező kikerült az aktív felületből; korábban tárolt adatai és régi létrehozási kérései kompatibilisek maradnak. A fő fűtés hiánya nem azonos a „Nincs fűtés” választással. Nyilvános mezőben elérhetőség továbbra sem osztható meg párosítás előtt.
 
 Mentéskor az üres opcionális szöveg `""`, a keresési választás `[]`, a nem megadott logikai érték/emelet `null`. Ismeretlen választási érték hibás kérés (HTTP 400); a listák ismétlődő elemei egyszer tárolódnak. A teljes ingatlan- vagy keresésmódosításnál az opcionális mezők üres értékkel törölhetők.
+
+## Építési év és finanszírozás
+
+A `constructionYear=null` ismeretlen évet jelöl, `1950` az „1950 vagy az előtti” választás, `1951` és az aktuális UTC-év között konkrét évszám választható. A `constructionYearExact` csak konkrét évszám mellett lehet igaz; különben az adat körülbelüli. A csúszka évtizedenként és az aktuális évnél címkézett. Az adatbázis az évet és a pontosságát tárolja; az épületkori kategória az aktuális évből származik, ezért nem igényel évenkénti adatátírást.
+
+A korábbi korkategóriák telepítéskori átvezetése a kategóriákhoz rendre 5, 20, 35, 45 és 60 évvel korábbi becsült évet rendel (legalább 1950), pontossági jelző nélkül. Az eredeti létrehozási kérés nyugtája megmarad. Az opcionális `financing` mező új választásai: „Önerő”, „Főként önerő”, „Hitel”.
 
 ## Szobák és házak
 
