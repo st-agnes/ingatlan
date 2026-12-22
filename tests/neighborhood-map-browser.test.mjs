@@ -279,8 +279,9 @@ async function dragMap(page, map, viewport, pixels) {
 }
 async function pickerGeometry(page, {landing = false} = {}) {
   return page.locator(landing ? '.landing-map-search-layout' : '#location-picker.location-search-layout').evaluate(layout => {
-    const map = layout.querySelector('.search-location-map').getBoundingClientRect(), input = layout.querySelector('input[role="combobox"]').getBoundingClientRect(), chips = layout.querySelector('.location-chips').getBoundingClientRect(), outer = layout.getBoundingClientRect();
-    return {map: {left: map.left, top: map.top, right: map.right, width: map.width}, input: {left: input.left, top: input.top, right: input.right, bottom: input.bottom}, mapTop: map.top - outer.top, chipHeight: chips.height, chipWidth: chips.width, outerRight: outer.right};
+    const rect=element=>{const box=element.getBoundingClientRect();return {left:box.left,top:box.top,right:box.right,bottom:box.bottom,width:box.width,height:box.height};};
+    const field=layout.querySelector('.multi-location-field'),map=rect(layout.querySelector('.search-location-map')),outer=rect(layout);
+    return {map,field:rect(field),input:rect(layout.querySelector('input[role="combobox"]')),chips:[...field.querySelectorAll('.location-chip')].map(rect),mapTop:map.top-outer.top,outerRight:outer.right,overflow:document.documentElement.scrollWidth>innerWidth+1};
   });
 }
 async function assertPickerLayout(page, viewport, options = {}) {
@@ -289,15 +290,17 @@ async function assertPickerLayout(page, viewport, options = {}) {
   // intentionally stack the map, while the full-width landing stays beside it.
   const sideBySide = options.landing ? viewport.width >= 768 : viewport.width >= 941;
   if (sideBySide) {
-    assert.ok(geometry.map.left >= geometry.input.right + 8, 'Wide search controls sit to the left of the map');
-    assert.ok(geometry.map.top <= geometry.input.bottom, 'The map starts beside the text controls, rather than below the selected places');
+    assert.ok(geometry.map.left >= geometry.field.right + 8, 'Wide search controls sit to the left of the map');
+    assert.ok(geometry.map.top <= geometry.field.bottom, 'The map starts beside the text controls');
     assert.ok(geometry.map.width >= 200, 'The side-by-side map retains a usable viewport');
   } else {
-    assert.ok(geometry.map.top >= geometry.input.bottom, 'Narrow editor columns and mobile keep their map below the text search');
+    assert.ok(geometry.map.top >= geometry.field.bottom, 'Narrow columns keep their map below the growing text field');
     if (viewport.width >= 768) assert.ok(geometry.map.width >= 200, 'The stacked tablet editor map retains a usable viewport');
   }
-  assert.ok(geometry.chipHeight <= 36.5, 'Every search picker keeps selected places within one compact row');
-  assert.ok(geometry.map.right <= geometry.outerRight + 1, 'The responsive picker does not overflow horizontally');
+  assert.ok(geometry.chips.every(chip=>chip.left>=geometry.field.left-1&&chip.right<=geometry.field.right+1&&chip.top>=geometry.field.top-1&&chip.bottom<=geometry.field.bottom+1),'Every selected place fits inside the field');
+  assert.ok(geometry.input.left>=geometry.field.left-1&&geometry.input.right<=geometry.field.right+1&&geometry.input.bottom<=geometry.field.bottom+1,'The editable query stays inside the same field');
+  assert.ok(geometry.input.width>=Math.min(120,geometry.field.width-24),'The query retains usable typing space');
+  assert.ok(geometry.map.right <= geometry.outerRight + 1&&!geometry.overflow, 'The responsive picker does not overflow horizontally');
   return geometry;
 }
 
@@ -411,11 +414,9 @@ async function chooseText(page, viewport, id, value, {landing = false} = {}) {
   const item = page.locator(`#${prefix}-options [data-location-id="${id}"]`); await item.waitFor(); await interact(viewport, item);
 }
 async function removeChip(page, viewport, id, {landing = false} = {}) {
-  const remove = chip(page, id, landing), chips = page.locator(inputChips(landing)), toggle = chips.locator('[data-location-selection-toggle]');
-  if (!await remove.isVisible() && await toggle.isVisible()) await interact(viewport, toggle);
-  await interact(viewport, remove);
-  if (await toggle.isVisible() && await toggle.getAttribute('aria-expanded') === 'true') await toggle.press('Escape');
+  await interact(viewport, chip(page, id, landing));
 }
+
 async function openEditor(page, viewport, kind = 'search') {
   await page.goto(`${origin}/#${kind === 'property' ? 'properties' : 'searches'}`, {waitUntil: 'domcontentloaded'});
   await interact(viewport, page.locator(`.page-heading [data-action="new"][data-kind="${kind}"]`)); await page.locator('#onboarding-page #entity-form').waitFor();
@@ -1077,47 +1078,42 @@ async function responsiveSelections(browser, viewport) {
         await interact(viewport, page.locator(`[data-action="edit"][data-kind="search"][data-id="${searchId}"]`));
       }
       const map = await readyMap(page, landing ? '#landing-location-map' : '#search-location-map');
-      if (landing) {
-        assert.equal(await page.locator(inputChips(landing)).evaluate(element => element.getBoundingClientRect().height), 0, 'An empty picker reserves no selection row');
-        await chooseText(page, viewport, city.id, 'Debrecen', {landing});
-      }
-      const chips = page.locator(inputChips(landing)), toggle = chips.locator('[data-location-selection-toggle]'), more = chips.locator('.location-selection-more');
+      if (landing) await chooseText(page, viewport, city.id, 'Debrecen', {landing});
+      const chips = page.locator(inputChips(landing)),query=page.locator(landing?'#landing-location-input':'#location-input');
       const initial = await assertPickerLayout(page, viewport, {landing});
-      assert.equal(await toggle.isVisible(), false, 'A fitting single place is directly removable on every screen');
+      assert.equal(await chips.locator('[data-location-selection-toggle],.location-selection-more').count(),0,'Selections never require opening a disclosure');
       assert.equal(await chip(page, city.id, landing).isVisible(), true);
-      assert.equal(await more.isVisible(), false, 'A fitting location has no redundant count');
       for (const id of ids.slice(1)) await chooseText(page, viewport, id, getLocation(id).city, {landing});
       await waitMapPaint(map);
       const filled = await assertPickerLayout(page, viewport, {landing});
-      assert.equal(await chips.locator('[data-remove-location]').count(), ids.length, 'The summary retains every canonical selected place');
-      assert.ok(Math.abs(initial.mapTop - filled.mapTop) <= 1, 'Adding overflowed places never pushes the working map downward');
-      assert.equal(await chips.evaluate(element => element.classList.contains('is-overflowing')), true, 'These six full chip labels exceed the available control column');
-      assert.equal(await toggle.isVisible(), true); assert.equal(await more.isVisible(), true); assert.match(await more.innerText(), /\(\d+\s+helyszín\)/);
-      const names = chips.locator('.location-selection-names');
-      assert.equal(await names.evaluate(element => getComputedStyle(element).whiteSpace), 'nowrap', 'The selection summary never wraps');
-      assert.ok(await names.evaluate(element => parseFloat(getComputedStyle(element).fontSize)) <= 12, 'The selection summary uses compact text');
-      await interact(viewport, toggle); assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
-      const list = chips.locator('.location-selection-list'); assert.equal(await list.isVisible(), true);
-      assert.equal(await list.locator('[data-remove-location]').count(), ids.length, 'The expanded accessible list exposes all selected places');
-      assert.ok(await list.evaluate(element => element.getBoundingClientRect().height <= Math.min(250, innerHeight * .4) + 1), 'The overflow disclosure is bounded on desktop as well as mobile');
-      assert.ok(Math.abs((await pickerGeometry(page, {landing})).mapTop - filled.mapTop) <= 1, 'Opening the selection popup does not reflow the map');
+      assert.equal(await chips.locator('[data-remove-location]').count(), ids.length, 'All canonical selections remain directly removable');
+      assert.ok(Math.abs(initial.field.width-filled.field.width)<=1,'Adding places preserves the field width');
+      assert.ok(filled.field.height>initial.field.height,'Overflowing choices add rows downward inside the field');
+      const sideBySide=landing?viewport.width>=768:viewport.width>=941;
+      if(sideBySide)assert.ok(Math.abs(initial.mapTop-filled.mapTop)<=1,'A growing sidebar does not move its neighboring map');
+      else assert.ok(filled.mapTop>initial.mapTop,'A stacked map follows the field as its rows grow');
+      assert.ok(await chips.locator('.location-chip').evaluateAll(nodes=>nodes.every(node=>getComputedStyle(node).visibility==='visible')),'All choices remain visible without a popup');
+      await query.fill('Megmaradó keresés');await query.evaluate(input=>input.setSelectionRange(3,3));
       await interact(viewport, chip(page, solymar.id, landing));
-      assert.equal(await chip(page, solymar.id, landing).count(), 0); assert.equal(await toggle.getAttribute('aria-expanded'), 'true', 'Removing a place keeps the other removal controls available while the row still overflows');
-      assert.notEqual(await page.evaluate(() => document.activeElement?.id), landing ? 'landing-location-input' : 'location-input', 'Removing from the list does not summon the keyboard');
-      await toggle.press('Escape'); assert.equal(await list.isHidden(), true);
-      await interact(viewport, toggle); await tapUncoveredMapBackground(page, map, viewport); assert.equal(await list.isHidden(), true, 'An unobscured outside map tap closes the selection popup');
+      assert.equal(await chip(page, solymar.id, landing).count(),0);
+      assert.equal(await query.inputValue(),'Megmaradó keresés','Removing a place preserves typed query text');
+      assert.equal(await query.evaluate(element=>element===document.activeElement),true,'Removal returns focus to the editable query');assert.equal(await query.evaluate(element=>element.selectionStart),3,'Removing a selection preserves the typed query caret');
+      await query.press('Escape');
+      assert.equal(await chips.locator('[data-remove-location]').count(),ids.length-1,'Escape leaves every selection available');
+      await tapUncoveredMapBackground(page,map,viewport);
+      assert.equal(await chips.locator('[data-remove-location]').count(),ids.length-1,'An outside map interaction does not hide selections');
       const alternate = viewport.width === 800 ? {width: 1280, height: 900} : {width: 800, height: 1100};
       await page.setViewportSize(alternate); await assertPickerLayout(page, alternate, {landing});
-      assert.equal(await chips.locator('[data-remove-location]').count(), ids.length - 1, 'Responsive layout changes preserve all remaining choices');
+      assert.equal(await chips.locator('[data-remove-location]').count(), ids.length - 1, 'Responsive layout changes preserve every remaining choice');
       await page.setViewportSize({width: viewport.width, height: viewport.height}); await assertPickerLayout(page, viewport, {landing});
-      await page.waitForFunction(selector => document.querySelector(selector)?.classList.contains('is-overflowing'), inputChips(landing));
-      assert.equal(await toggle.isVisible(), true, 'Overflow remains based on the control width, not on a mobile-only breakpoint');
-      await interact(viewport, toggle);
       for (const id of ids.filter(id => id !== city.id && id !== solymar.id)) await interact(viewport, chip(page, id, landing));
-      assert.equal(await chips.locator('[data-remove-location]').count(), 1);
-      assert.equal(await toggle.isVisible(), false, 'Removing enough places returns to direct one-row controls without another disclosure click');
-      assert.equal(await more.isVisible(), false); assert.equal(await chip(page, city.id, landing).isVisible(), true);
-      console.log(`Neighborhood map responsive ${landing ? 'landing' : 'wizard'} ${viewport.name}: compact selections, retained canonical IDs, popup removal/resize and context-specific map layout passed.`);
+      assert.equal(await chips.locator('[data-remove-location]').count(),1);
+      assert.equal(await chip(page,city.id,landing).isVisible(),true);
+      const reduced=await assertPickerLayout(page,viewport,{landing});
+      assert.ok(reduced.field.height<filled.field.height,'Removing choices gives their rows back to the page');
+      assert.equal(await query.inputValue(),'Megmaradó keresés');
+      assert.equal(await chips.locator('[data-location-selection-toggle],.location-selection-more').count(),0);
+      console.log(`Neighborhood map responsive ${landing ? 'landing' : 'wizard'} ${viewport.name}: fixed field width, downward wrapping, direct removal, editable query, resize and context-specific map layout passed.`);
     });
   }
 }

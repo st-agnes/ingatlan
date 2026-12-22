@@ -42,9 +42,9 @@ async function verify(browser,viewport){
   const debrecen=page.locator('#location-options [data-location-id="area:Debrecen"]');
   assert.match(await debrecen.innerText(),/Debrecen és környéke \(13 település\)/);
   await choose(page,interact,'area:Debrecen');
-  assert.equal(await page.locator('#location-chips [data-location-selection-toggle]').isVisible(),false,'One long region name stays directly editable rather than opening a disclosure');
-  assert.equal(await page.locator('#location-chips [data-remove-location="area:Debrecen"]').isVisible(),true,'The remove button remains reachable beside an ellipsized region label');
-  assert.ok(await page.locator('#location-chips').evaluate(element=>element.getBoundingClientRect().height<=36.5),'A single region occupies only one row');
+  assert.equal(await page.locator('#location-chips [data-location-selection-toggle]').count(),0,'One long region name stays directly removable inside the field');assert.equal(await page.locator('#location-input').evaluate(input=>input.previousElementSibling.id==='location-chips'&&input.parentElement.classList.contains('multi-location-field')),true);
+  assert.equal(await page.locator('#location-chips [data-remove-location="area:Debrecen"]').isVisible(),true,'The long region label keeps its removal button directly reachable');
+  assert.ok(await page.locator('#location-input').evaluate(input=>{const field=input.parentElement,box=field.getBoundingClientRect(),chip=field.querySelector('.location-chip').getBoundingClientRect();return field.scrollWidth<=field.clientWidth+1&&chip.left>=box.left-1&&chip.right<=box.right+1&&chip.bottom<=box.bottom+1;}),'A long region wraps inside the field rather than widening it');
   await query(page,'Budapest');
   const budapest=page.locator('#location-options [data-location-id="area:Budapest"]');
   assert.match(await budapest.innerText(),/Budapest és környéke \(81 település\)/);

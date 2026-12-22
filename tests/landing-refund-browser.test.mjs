@@ -33,13 +33,13 @@ async function verifyLanding(browser,viewport){
  await context.route('https://get.geojs.io/v1/ip/geo.json',async route=>{geoRequests++;await geoWait;await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({country_code:'HU',region:'Budapest',ip:'203.0.113.77',latitude:47.5,longitude:19,city:'Budapest'})}).catch(()=>{});});
  try{
   await page.goto(origin+'/',{waitUntil:'domcontentloaded'});await page.locator('.landing-search-card').first().waitFor();
-  assert.equal(await page.locator('.landing-search-card').count(),16);assert.equal(await page.locator('.landing-property-card').count(),16);assert.equal(await page.locator('.sidebar,#hosted-auth-form').count(),0);
+  assert.equal(await page.locator('.landing-search-card').count(),16);assert.equal(await page.locator('.landing-property-card').count(),16);assert.equal(await page.locator('.sidebar,#hosted-auth-form').count(),0);assert.match(await page.locator('#app').innerText(),/Ahol a jó üzlet rád talál\./);
   const visible=await page.locator('#app').innerText();assert.match(visible,/Jelenleg ingatlant keresnek/);assert.match(await page.locator('.landing-seller-intro').innerText(),/Unod a passzív várakozást és a kéretlen telefonokat\?\s*Érd el a vevőidet egy kattintással!/);assert.doesNotMatch(visible,/Tedd közzé a keresésed és maradj inkognitóban!|Elérhetőségek csak kölcsönös érdeklődéskor/);assert.match(visible,/Fényes & csendes lakást keresünk/);assert.match(visible,/Illusztráció/);assert.match(visible,/Világos kertes otthon/);assert.equal(await page.locator('.landing-search-card .owner-first-name').first().innerText(),'Anna');assert.equal(await page.locator('.landing-property-card .owner-first-name').first().innerText(),'Péter');assert.equal(await page.locator('.landing-property-card .landing-type').count(),16);assert.equal(await page.locator('.landing-search-card .owner-first-name').count(),16,'Each search has a discreet named advertiser');assert.match(await page.locator('.landing-search-card h3').first().innerText(),/^Fényes & csendes lakást keresünk · válogatás [0-9]+$/,'The real ad title is the main heading');assert.equal(await page.locator('.landing-search-card .landing-ad-title>a.landing-title-link').first().count(),1,'The real ad title is an explicit listing link');assert.equal(await page.locator('.landing-search-card .landing-ad-title').first().evaluate(element=>element.querySelectorAll('img,b,script,iframe').length),0,'User title content remains escaped inside its link');assert.doesNotMatch(visible,/hidden@example|Titkos Név|Titkos utca|secret-owner/);assert.equal(await page.locator('img[src^="https://tracker"]').count(),0);assert.equal(await page.locator('.landing a[href="https://www.geojs.io/privacy/"]').count(),1);
   assert.ok(await page.locator('#landing-demands-title').evaluate(element=>element.compareDocumentPosition(document.querySelector('#landing-properties-title'))&Node.DOCUMENT_POSITION_FOLLOWING),'Demand section must precede property teasers');
   assert.equal(await page.evaluate(()=>scrollY),0,'The public page must open at the top without an automatic scroll');
   assert.equal(await page.locator('#landing-location-map,.maplibregl-map').count(),0,'The ordinary landing must not mount the interactive map');
   assert.deepEqual(mapRequests,[],'The ordinary landing does not contact map providers or load map geometry');
-  const mapButton=page.locator('#landing-open-map');assert.equal(await mapButton.isVisible(),true);assert.match(await mapButton.innerText(),/Térkép/);assert.ok(await mapButton.locator('svg').count(),'Map search has a recognizable icon');
+  const mapButton=page.locator('#landing-open-map');assert.equal(await mapButton.isVisible(),true);assert.match(await mapButton.innerText(),/Térkép/);assert.ok(await mapButton.locator('svg').count(),'Map search has a recognizable icon');if(viewport.width<768){const layout=await mapButton.evaluate(button=>{const icon=button.querySelector('svg').getBoundingClientRect(),label=button.querySelector('span').getBoundingClientRect();return {iconBottom:icon.bottom,labelTop:label.top,font:parseFloat(getComputedStyle(button.querySelector('span')).fontSize)};});assert.ok(layout.labelTop>=layout.iconBottom-1,'Mobile map caption sits below its icon');assert.ok(layout.font<=12,'Mobile map caption remains compact');}
   for(const [label,selector] of [['search','.landing-search-card'],['property','.landing-property-card']]){
    const first=page.locator(selector).first();
    await first.evaluate(element=>new Promise(resolve=>{element.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});requestAnimationFrame(()=>requestAnimationFrame(resolve));}));
@@ -116,22 +116,22 @@ async function verifySignedInLanding(browser,viewport){
   for(const kind of ['search','property']){
    const title=await page.evaluate(async kind=>{const {model}=await import('/model.js'),state=model.getState(),entity=(kind==='property'?state.properties:state.searches)[0];model.activate(kind,entity.id);return entity.title;},kind);
    await page.reload({waitUntil:'domcontentloaded'});
-   const card=page.locator('.landing-header #landing-active-profile .landing-active-profile'),discovery=card.locator('#landing-discover');
-   await discovery.waitFor();assert.match(await card.innerText(),new RegExp(kind==='property'?'Aktív ingatlanod':'Aktív keresésed'));assert.equal(await card.locator('strong').innerText(),title);
-   assert.equal(await card.evaluate(element=>element.tagName),'DIV','Only the embedded discovery action is linked');
-   assert.equal(await page.locator('.landing-main #landing-active-profile').count(),0,'The profile no longer consumes a full main-content row');
-   assert.equal(await page.locator('.landing-header #landing-discover').count(),1);assert.equal(await discovery.getAttribute('href'),'#discover');
+   const avatar=page.locator('.landing-header #landing-discover');
+   await avatar.waitFor();assert.equal(await avatar.evaluate(element=>element.classList.contains('avatar')&&element.classList.contains('landing-session-avatar')),true);
+   assert.equal(await avatar.getAttribute('aria-label'),'Felfedezés megnyitása');assert.equal(await avatar.getAttribute('href'),'#discover');
+   assert.equal(await page.locator('#landing-active-profile').count(),0,'The public header does not expose a private active profile');
+   assert.ok(!(await page.locator('.landing-header').innerText()).includes(title));
+   assert.equal(await page.locator('.landing-header #landing-discover').count(),1);
    assert.equal(await page.locator('.landing-header [data-action="auth-mode"]').count(),0);
-   await fit(card);await fit(page.locator('.landing-header'));await fit(page.locator('body'));
-   const box=await card.boundingBox(),header=await page.locator('.landing-header').boundingBox(),brand=await page.locator('.landing-header .brand').boundingBox(),button=await discovery.boundingBox();
-   assert.ok(box.x>=brand.x+brand.width&&box.y>=header.y&&box.y+box.height<=header.y+header.height+1,'The active profile fits beside the brand in the header');
-   assert.ok(button.x>=box.x&&button.y>=box.y&&button.x+button.width<=box.x+box.width+1&&button.y+button.height<=box.y+box.height+1,'Discovery is inside the compact profile box');
-   assert.ok(button.y+button.height<=viewport.height,'Discovery stays immediately visible');
-   const mounted=await discovery.elementHandle();await discovery.focus();await page.evaluate(()=>dispatchEvent(new Event('focus')));assert.ok(await mounted.evaluate(element=>element===document.getElementById('landing-discover')),'An unchanged resume keeps the focused discovery link mounted');
+   await fit(avatar);await fit(page.locator('.landing-header'));await fit(page.locator('body'));
+   const box=await avatar.boundingBox(),header=await page.locator('.landing-header').boundingBox(),brand=await page.locator('.landing-header .brand').boundingBox();
+   assert.ok(box.x>=brand.x+brand.width&&box.y>=header.y&&box.y+box.height<=header.y+header.height+1,'The account avatar fits beside the brand');
+   assert.ok(Math.abs(box.width-box.height)<=1,'The account action remains round');assert.ok(box.y+box.height<=viewport.height,'Discovery stays immediately visible');
+   const mounted=await avatar.elementHandle();await avatar.focus();await page.evaluate(()=>dispatchEvent(new Event('focus')));assert.ok(await mounted.evaluate(element=>element===document.getElementById('landing-discover')),'An unchanged resume keeps the focused avatar mounted');
   }
   const input=page.locator('#landing-location-input');await input.fill('Megmaradó helyszín');await page.evaluate(()=>dispatchEvent(new Event('focus')));assert.equal(await input.inputValue(),'Megmaradó helyszín');
-  const discovery=page.locator('#landing-discover');await (viewport.touch?discovery.tap():discovery.click());await page.locator('#workspace-active-profile').waitFor();assert.equal(new URL(page.url()).hash,'#discover');
-  assert.deepEqual(errors,[]);console.log(`Signed-in landing ${viewport.name}: compact header search/property summary, embedded discovery, unchanged focus and usable location input passed.`);
+  const seller=page.locator('[data-action="onboarding-start"][data-discovery-when-signed-in="true"]').first();await (viewport.touch?seller.tap():seller.click());await page.locator('#workspace-active-profile').waitFor();assert.equal(new URL(page.url()).hash,'#discover');
+  assert.deepEqual(errors,[]);console.log(`Signed-in landing ${viewport.name}: round account avatar, signed-in seller discovery action, unchanged focus and usable location input passed.`);
  }catch(error){await screenshot(page,`signed-in-landing-${viewport.name}-failure.png`);throw error;}finally{await context.close();}
 }
 const demoState=page=>page.evaluate(async()=>(await import('/model.js')).model.getState());
