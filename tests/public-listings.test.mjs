@@ -136,7 +136,7 @@ const activeContext={active:{kind:'search',id:'my-search',title:'Kertre néző l
 test('signed-in detail pages show the authoritative active-profile score and available decision actions',()=>{
  const markup=publicListingMarkup(property,{signedIn:true,context:activeContext,returnPage:'discover'});
  assert.match(markup,/Aktív keresésed/);assert.match(markup,/Kertre néző lakás &lt;jó&gt;/);assert.match(markup,/class="match-score-value">100%<\/span><small class="match-score-label">egyezés/);
- assert.match(markup,/data-action="public-listing-back"/);assert.doesNotMatch(markup,/href="#discover"/);assert.match(markup,/data-action="public-listing-decision" data-liked="false"/);assert.match(markup,/data-liked="true"/);assert.match(markup,/class="decision-credit-cost"[^>]*aria-label="2 kredit"/);
+ assert.match(markup,/data-action="public-listing-back"/);const header=markup.match(/<header class="landing-header public-listing-header">([\s\S]*?)<\/header>/)[1];assert.equal((header.match(/href="#discover"/g)||[]).length,1,'The consistent header avatar remains available beside contextual Back');assert.match(header,/class="avatar landing-session-avatar"/);assert.doesNotMatch(header.replace(/<[^>]*>/g,''),/Felfedezés/,'There is no duplicate discovery text button beside Back');assert.match(markup,/data-action="public-listing-decision" data-liked="false"/);assert.match(markup,/data-liked="true"/);assert.match(markup,/class="decision-credit-cost"[^>]*aria-label="2 kredit"/);
  assert.doesNotMatch(markup,/secret-contact|data-action="auth-mode"/);
  assert.equal((markup.match(/id="public-listing-profile"/g)||[]).length,1,'The active profile is mounted once');
  assert.ok(markup.indexOf('id="public-listing-profile"')>markup.indexOf('class="public-listing-description"'),'The active profile follows the entire advertisement, including its description');
@@ -321,6 +321,14 @@ test('authenticated foreign listing details offer one discreet report by public 
   assert.ok(button,unavailableReason);assert.match(markup,/public-listing-report-tools/);assert.match(markup,/Hirdetés jelentése/);assert.ok(button.includes('data-key="'+property.key+'"'));assert.doesNotMatch(button,/data-id=|ownerId|email|phone/);
  }
  for(const options of [{signedIn:false},{signedIn:true,context:null},{signedIn:true,context:{unavailableReason:'own_listing'}}])assert.doesNotMatch(publicListingMarkup(property,options),/data-action="public-listing-report"/,'Own, anonymous and unknown-owner contexts expose no report action');
+});
+test('search detail reporting shares the copy-search action row without duplicate moderation actions',()=>{
+ const detail={kind:'search',key:searchKey,sourceKey:searchKey,title:'Lakást keresek',listing:{type:'Lakás',maxPrice:85}};
+ const context={unavailableReason:'opposite_profile_required',active:{kind:'search',id:'own-search'},item:null};
+ const markup=publicListingMarkup(detail,{signedIn:true,context});
+ const row=markup.match(/<section class="public-listing-invitation public-listing-search-tools"[^>]*>([\s\S]*?)<\/section>/)?.[1];
+ assert.ok(row,'The search-copy and report choices belong to one row');assert.match(row,/data-action="onboarding-copy-search"/);assert.match(row,/data-action="public-listing-report"/);assert.equal((markup.match(/data-action="public-listing-report"/g)||[]).length,1);
+ for(const options of [{signedIn:false},{signedIn:true,context:null},{signedIn:true,context:{unavailableReason:'own_listing'}}])assert.doesNotMatch(publicListingMarkup(detail,options),/data-action="public-listing-report"/);
 });
 test('own listing details replace creation and profile options with their notice and exact owned actions',()=>{
  for(const kind of ['property','search']){

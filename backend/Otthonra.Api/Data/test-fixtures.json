@@ -1,5 +1,5 @@
 {
-  "version": "20261221-test-fixtures-v20",
+  "version": "20261222-test-fixtures-v21",
   "password": "OtthonraDemo2026!",
   "users": [
     {
@@ -42339,7 +42339,11 @@
       "actors": [
         "search"
       ],
-      "allowApproximate": true
+      "allowApproximate": true,
+      "minutesAgo": 7200,
+      "rejectedBy": "property",
+      "recipientSeen": true,
+      "readIncoming": true
     },
     {
       "key": "activity-seller-outgoing-1",
@@ -42348,7 +42352,11 @@
       "actors": [
         "property"
       ],
-      "allowApproximate": true
+      "allowApproximate": true,
+      "minutesAgo": 7200,
+      "rejectedBy": "search",
+      "recipientSeen": true,
+      "readIncoming": true
     },
     {
       "key": "activity-buyer-outgoing-2",
@@ -42357,7 +42365,10 @@
       "actors": [
         "search"
       ],
-      "allowApproximate": true
+      "allowApproximate": true,
+      "minutesAgo": 23040,
+      "recipientSeen": false,
+      "readIncoming": false
     },
     {
       "key": "activity-seller-outgoing-2",
@@ -42366,7 +42377,10 @@
       "actors": [
         "property"
       ],
-      "allowApproximate": true
+      "allowApproximate": true,
+      "minutesAgo": 23040,
+      "recipientSeen": false,
+      "readIncoming": false
     },
     {
       "key": "activity-buyer-outgoing-3",
@@ -42375,7 +42389,10 @@
       "actors": [
         "search"
       ],
-      "allowApproximate": true
+      "allowApproximate": true,
+      "minutesAgo": 25920,
+      "recipientSeen": true,
+      "readIncoming": true
     },
     {
       "key": "activity-seller-outgoing-3",
@@ -42384,7 +42401,10 @@
       "actors": [
         "property"
       ],
-      "allowApproximate": true
+      "allowApproximate": true,
+      "minutesAgo": 25920,
+      "recipientSeen": true,
+      "readIncoming": true
     },
     {
       "key": "activity-buyer-outgoing-4",

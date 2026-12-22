@@ -558,6 +558,21 @@ export function createDemoCatalog(batch = DEFAULT_BATCH) {
     activityScenarios.push({key:activityKey('activity-expired-'+key),property:propertyKey,search:searchKey,
       actors:[actor],allowApproximate:true,minutesAgo:daysAgo*24*60,recipientSeen,readIncoming:recipientSeen});
   }
+  // Keep the active seller's and buyer's outgoing lists useful too. These
+  // already-existing pairs target independent agent accounts, so their reply
+  // states cannot be hidden by a previous contact with another owned profile.
+  for(const [role,actor] of [['buyer','search'],['seller','property']]){
+    const cases=[
+      [1,{minutesAgo:5*1440,rejectedBy:actor==='search'?'property':'search',recipientSeen:true,readIncoming:true}],
+      [2,{minutesAgo:16*1440,recipientSeen:false,readIncoming:false}],
+      [3,{minutesAgo:18*1440,recipientSeen:true,readIncoming:true}]
+    ];
+    for(const [number,history] of cases){
+      const request=activityScenarios.find(item=>item.key===activityKey(`activity-${role}-outgoing-${number}`));
+      if(!request||blocked(byKey.get(request.property),byKey.get(request.search)))throw new Error('Outgoing state fixtures need an independent existing pair.');
+      Object.assign(request,history);
+    }
+  }
   // Every listing uses a sourced real publicly mapped address, never a fake
   // street or invented house number. The seed retains explicit SYNTHETIC
   // provenance because the listing itself is fictional; no Google calls occur.

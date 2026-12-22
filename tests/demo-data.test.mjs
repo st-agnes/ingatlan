@@ -108,7 +108,7 @@ test('canonical properties store nullable years and accuracy while searches expo
 test('activity buyer and seller have coherent seen and unseen expired requests in both their active and second profiles',()=>{
  for(const batch of [DEFAULT_BATCH,'expiry-trial']){
   const catalog=createDemoCatalog(batch),suffix=batch===DEFAULT_BATCH?'':`--${batch}`,byKey=new Map(catalog.fixtures.map(item=>[item.key,item]));
-  const expired=catalog.activityScenarios.filter(item=>(item.minutesAgo??0)>=14*24*60);
+  const allExpired=catalog.activityScenarios.filter(item=>(item.minutesAgo??0)>=14*24*60),expired=allExpired.filter(item=>item.key.startsWith('activity-expired-'));
   assert.equal(expired.length,8);assert.equal(expired.filter(item=>item.recipientSeen).length,4);
   for(const [owner,kind,keys] of [['activitybuyer','search',['activitybuyer-search-1','activitybuyer-search-2']],['activityseller','property',['activityseller-property-1','activityseller-property-2']]]){
    for(const key of keys){
@@ -118,13 +118,27 @@ test('activity buyer and seller have coherent seen and unseen expired requests i
     for(const row of rows){assert.deepEqual(row.actors,[kind==='search'?'property':'search']);assert.equal(row.readIncoming,row.recipientSeen);assert.ok(row.minutesAgo>=16*24*60&&row.minutesAgo<=24*24*60);assert.equal(byKey.get(row[kind]).owner,owner+suffix);}
    }
   }
-  const refunds=expired.filter(item=>!item.recipientSeen&&item.actors[0]==='property');
-  assert.equal(refunds.length,2,'Only unseen requests with an original positive charge receive a credit refund');
+  const refunds=allExpired.filter(item=>!item.recipientSeen&&!item.rejectedBy&&item.actors[0]==='property');
+  assert.equal(refunds.length,3,'Only unseen requests with an original positive charge receive a credit refund');
   const cost=(actor,owner)=>actor==='property'?2:catalog.users.find(user=>user.key===owner).accountType==='agent'?1:0;
   const charges=catalog.activityScenarios.flatMap(item=>item.actors.map(actor=>cost(actor,byKey.get(item[actor]).owner))).filter(value=>value>0);
-  assert.equal(charges.length,204);assert.equal(17+1+charges.length+refunds.length,224,'Starting grants, one feedback package, charges and refund receipts reconcile');
+  assert.equal(charges.length,204);assert.equal(17+1+charges.length+refunds.length,225,'Starting grants, one feedback package, charges and refund receipts reconcile');
   const initial=catalog.users.reduce((sum,user)=>sum+(user.startingCredits??100),0),feedback=catalog.feedbackScenarios.reduce((sum,item)=>sum+item.size,0);
-  assert.equal(initial-feedback-charges.reduce((sum,value)=>sum+value,0)+refunds.length*2,2517);
+  assert.equal(initial-feedback-charges.reduce((sum,value)=>sum+value,0)+refunds.length*2,2519);
+ }
+});
+
+test('active buyer and seller outgoing lists include independent rejected, seen-expired and unseen-expired requests',()=>{
+ for(const batch of [DEFAULT_BATCH,'outgoing-states-trial']){
+  const catalog=createDemoCatalog(batch),suffix=batch===DEFAULT_BATCH?'':`--${batch}`,byKey=new Map(catalog.fixtures.map(item=>[item.key,item])),matched=catalog.activityScenarios.filter(item=>item.actors.length===2);
+  for(const [role,actor] of [['buyer','search'],['seller','property']]){
+   const user=catalog.users.find(item=>item.key===`activity${role}`+suffix),rows=catalog.activityScenarios.filter(item=>item[actor]===user.active.key&&item.actors[0]===actor&&item.actors.length===1);
+   const rejected=rows.filter(item=>item.rejectedBy),expired=rows.filter(item=>(item.minutesAgo??0)>=14*1440);
+   assert.equal(rejected.length,1);assert.equal(rejected[0].rejectedBy,actor==='search'?'property':'search');assert.ok(rejected[0].recipientSeen&&rejected[0].readIncoming);assert.ok(rejected[0].minutesAgo>=2*1440);
+   assert.equal(expired.length,2);assert.deepEqual(new Set(expired.map(item=>item.recipientSeen)),new Set([false,true]));
+   assert.ok(rows.some(item=>!item.rejectedBy&&(item.minutesAgo??0)<14*1440),'Pending outgoing examples remain visible too');
+   for(const item of [...rejected,...expired])assert.ok(!matched.some(match=>match.property===item.property&&byKey.get(match.search).owner===byKey.get(item.search).owner||match.search===item.search&&byKey.get(match.property).owner===byKey.get(item.property).owner),'Historical outgoing examples must not be hidden by another-profile contact');
+  }
  }
 });
 
@@ -409,16 +423,17 @@ test('activity catalog links pending interests and message-bearing mutual pairs 
    for(const perspective of ['buyer','seller']){const result=evaluateMatch(property(home),search(request),{perspective});assert.ok(result.eligible&&result.score>=20,scenario.key);if(!scenario.allowApproximate)assert.equal(result.isExact,true);}
    assert.ok(!pairs.has(home.key+':'+request.key));pairs.add(home.key+':'+request.key);
    assert.ok(scenario.actors.length>=1&&scenario.actors.length<=2);assert.equal(new Set(scenario.actors).size,scenario.actors.length);
-   for(const actor of scenario.actors){assert.ok(['property','search'].includes(actor));decisions.push({actor,owner:actor==='property'?home.owner:request.owner});}
+   for(const actor of [...scenario.actors,...(scenario.rejectedBy?[scenario.rejectedBy]:[])]){assert.ok(['property','search'].includes(actor));decisions.push({actor,liked:actor!==scenario.rejectedBy,owner:actor==='property'?home.owner:request.owner});}
    if(scenario.actors.length===1){assert.equal(scenario.propertyMessage,undefined);assert.equal(scenario.searchMessage,undefined);}
    else{assert.ok(scenario.propertyMessage.length>0&&scenario.searchMessage.length>0);}
   }
-  assert.equal(decisions.length,276);assert.equal(catalog.activityScenarios.filter(item=>item.actors.length===1).length,260);
+  assert.equal(decisions.length,278);assert.equal(catalog.activityScenarios.filter(item=>item.actors.length===1).length,260);
   assert.equal(catalog.activityScenarios.filter(item=>item.actors.length===2).length,8);
-  for(const [key,expected] of [['activitybuyer',468],['activityseller',438],['activityagent',490]]){
+  for(const [key,expected] of [['activitybuyer',468],['activityseller',440],['activityagent',490]]){
    const user=catalog.users.find(item=>item.key===key+suffix);assert.ok(user);
-   const charges=decisions.filter(item=>item.owner===user.key).reduce((sum,item)=>sum+(item.actor==='property'?2:user.accountType==='agent'?1:0),0);
-   assert.equal(user.startingCredits-charges,expected);
+   const charges=decisions.filter(item=>item.owner===user.key&&item.liked).reduce((sum,item)=>sum+(item.actor==='property'?2:user.accountType==='agent'?1:0),0);
+   const refunds=catalog.activityScenarios.filter(item=>item.actors.length===1&&!item.rejectedBy&&!item.recipientSeen&&(item.minutesAgo??0)>=14*1440&&item.actors[0]==='property'&&byKey.get(item.property).owner===user.key).length*2;
+   assert.equal(user.startingCredits-charges+refunds,expected);
    const pending=catalog.activityScenarios.filter(item=>item.actors.length===1&&(user.active.kind==='property'?item.property:item.search)===user.active.key&&item.actors[0]!==user.active.kind&&!blocked(item)&&(item.minutesAgo??0)<14*24*60);
    assert.equal(pending.length,key==='activitybuyer'?62:61,'Each active workspace has more than one full page of unanswered interests');
    assert.equal(new Set(pending.map(item=>user.active.kind==='property'?item.search:item.property)).size,pending.length);
@@ -488,7 +503,7 @@ test('both initially active activity profiles have chats with three people and m
    const recipient=events.get(actor==='property'?search.owner:property.owner);
    recipient.total++;recipient.read+=!!scenario.readIncoming;
   }
-  if(scenario.actors.length===1&&(scenario.minutesAgo??0)>=14*24*60&&!scenario.recipientSeen){const actor=scenario.actors[0],owner=actor==='property'?property.owner:search.owner,cost=actor==='property'?2:catalog.users.find(user=>user.key===owner).accountType==='agent'?1:0;if(cost>0)events.get(owner).total++;}
+  if(scenario.actors.length===1&&!scenario.rejectedBy&&(scenario.minutesAgo??0)>=14*24*60&&!scenario.recipientSeen){const actor=scenario.actors[0],owner=actor==='property'?property.owner:search.owner,cost=actor==='property'?2:catalog.users.find(user=>user.key===owner).accountType==='agent'?1:0;if(cost>0)events.get(owner).total++;}
   if(scenario.actors.length!==2)continue;
   events.get(property.owner).total++;events.get(search.owner).total++; // One match receipt per participant.
   for(const [text,read,recipient] of [
@@ -496,8 +511,8 @@ test('both initially active activity profiles have chats with three people and m
    [scenario.searchMessage,scenario.searchMessageRead,property.owner]
   ])if(text){events.get(recipient).total++;events.get(recipient).read+=!!read;}
  }
- for(const [owner,total,unread] of [['activitybuyer',104,100],['activityseller',100,96],['activityagent',71,70]]){
+ for(const [owner,total,unread] of [['activitybuyer',104,100],['activityseller',101,97],['activityagent',71,70]]){
   const event=events.get(owner);assert.equal(event.total,total);assert.equal(event.total-event.read,unread);
  }
- assert.equal([...events.values()].reduce((sum,event)=>sum+event.total,0),327);
+ assert.equal([...events.values()].reduce((sum,event)=>sum+event.total,0),328);
 });

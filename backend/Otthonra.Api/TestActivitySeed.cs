@@ -28,6 +28,9 @@ public static class TestActivitySeed
                 || !references.TryGetValue(scenario.Search, out var searchRef) || searchRef.Kind != "search"
                 || scenario.MinutesAgo is < 0 or > 43200
                 || scenario.RecipientSeen && scenario.Actors.Length != 1
+                || scenario.RejectedBy is not null && (scenario.Actors.Length != 1
+                    || scenario.RejectedBy is not ("property" or "search") || scenario.Actors.Contains(scenario.RejectedBy)
+                    || scenario.MinutesAgo is null or < 1441)
                 || scenario.PropertyMessageRead && scenario.PropertyMessage is null
                 || scenario.SearchMessageRead && scenario.SearchMessage is null
                 || !pairs.Add((propertyRef.Id, searchRef.Id)))
@@ -49,13 +52,15 @@ public static class TestActivitySeed
             if (seller.Id == buyer.Id || !AccountTypes.CanInteract(seller.AccountType, buyer.AccountType) || !permittedScore)
                 throw new InvalidOperationException("An activity fixture needs a permitted exact pair or an explicitly enabled, same-location partial pair scoring at least 20 in both perspectives.");
             var at = now.AddMinutes(-(scenario.MinutesAgo ?? 0)).AddMilliseconds(keys.Count * 10);
-            foreach (var kind in scenario.Actors)
+            foreach (var kind in scenario.RejectedBy is null ? scenario.Actors : scenario.Actors.Append(scenario.RejectedBy))
             {
+                var liked = kind != scenario.RejectedBy;
+                var decidedAt = liked ? at : at.AddDays(1).AddSeconds(1);
                 var actor = kind == "property" ? seller : buyer;
                 // Every prepared decision represents a listing the actor actually
                 // saw. Seed that history too, using the same per-person identity
                 // as production impressions, rather than fabricating a rate.
-                var viewedAt = at.AddMilliseconds(-1);
+                var viewedAt = decidedAt.AddMilliseconds(-1);
                 if (kind == "search")
                 {
                     var key = (property.Id, buyer.Id);
@@ -74,21 +79,21 @@ public static class TestActivitySeed
                             SearchRequestId = search.Id, ViewerUserId = seller.Id, PropertyId = property.Id, CreatedAt = viewedAt
                         };
                 }
-                var cost = AccountTypes.LikeCost(actor.AccountType, kind);
+                var cost = liked ? AccountTypes.LikeCost(actor.AccountType, kind) : 0;
                 if (actor.Credits < cost) throw new InvalidOperationException("Insufficient activity fixture credits.");
                 var decision = new Decision {
                     Id = TestDataSeed.StableId($"activity-decision:{scenario.Key}:{kind}"),
                     PropertyId = property.Id, SearchRequestId = search.Id,
-                    ActorKind = kind, ActorUserId = actor.Id, Liked = true, Charged = cost, CreatedAt = at
+                    ActorKind = kind, ActorUserId = actor.Id, Liked = liked, Charged = cost, CreatedAt = decidedAt
                 };
-                if (scenario.RecipientSeen) decision.RecipientSeenAt = at.AddDays(1);
+                if (liked && (scenario.RecipientSeen || scenario.RejectedBy is not null)) decision.RecipientSeenAt = at.AddDays(1);
                 decisions.Add(decision); actor.Credits -= cost;
                 if (cost > 0) credits.Add(new CreditEntry {
                     Id = TestDataSeed.StableId($"activity-charge:{scenario.Key}:{kind}"), UserId = actor.Id,
                     Amount = -cost, DecisionId = decision.Id, Description = "Előkészített tesztérdeklődés", CreatedAt = at
                 });
-                Add(ActivityNotifications.IncomingLike(decision, property, search, actorGivenName: actor.FirstName), scenario.ReadIncoming);
-                if (scenario.Actors.Length == 1 && LikeRefundPolicy.IsDue(decision, now, null))
+                if (liked) Add(ActivityNotifications.IncomingLike(decision, property, search, actorGivenName: actor.FirstName), scenario.ReadIncoming);
+                if (liked && scenario.Actors.Length == 1 && scenario.RejectedBy is null && LikeRefundPolicy.IsDue(decision, now, null))
                 {
                     var refundedAt = LikeRefundPolicy.Deadline(decision);
                     decision.RefundedAt = refundedAt; actor.Credits = checked(actor.Credits + cost);
@@ -146,7 +151,7 @@ public static class TestActivitySeed
 
 public sealed record TestActivityScenario(string Key, string Property, string Search, string[] Actors,
     string? PropertyMessage = null, string? SearchMessage = null, bool ReadIncoming = false, bool AllowApproximate = false,
-    bool PropertyMessageRead = false, bool SearchMessageRead = false, int? MinutesAgo = null, bool RecipientSeen = false);
+    bool PropertyMessageRead = false, bool SearchMessageRead = false, int? MinutesAgo = null, bool RecipientSeen = false, string? RejectedBy = null);
 public sealed record TestActivityPlan(Decision[] Decisions, Match[] Matches, Message[] Messages, UserNotification[] Notifications)
 {
     public PropertyImpression[] PropertyImpressions { get; init; } = [];

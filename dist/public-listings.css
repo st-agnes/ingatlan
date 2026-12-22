@@ -165,3 +165,8 @@ body:has(.modal) .public-listing-decision-dock{visibility:hidden;pointer-events:
 .public-listing-match-score>.match-score-value{font-size:26px;font-weight:800;line-height:1.05;margin:0}
 .public-listing-match-score>.match-score-label{font-size:10.5px;font-weight:600;line-height:1.15;margin:0}
 @media(max-width:720px){.public-listing-match-score>.match-score-value{font-size:20px}.public-listing-match-score>.match-score-label{font-size:9px}}
+
+.public-listing-invitation.public-listing-search-tools{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:12px 20px}
+.public-listing-search-tools>.public-listing-actions{flex:0 1 auto;width:auto;margin:0}
+.public-listing-search-tools>.public-listing-report-tools{flex:none;margin:0}
+.public-listing-search-tools .report-button{white-space:nowrap}
