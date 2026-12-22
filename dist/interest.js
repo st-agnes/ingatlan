@@ -28,19 +28,20 @@ export function interestIconMarkup(className = '') {
 /** One shared two-choice presentation for discovery, listing pages and incoming interests. */
 export function decisionDockMarkup({className='',passAction='pass',likeAction='like',data={},passData={},likeData={},
   passClass='',likeClass='',disabled=false,passDisabled=disabled,likeDisabled=disabled,decision=null,cost=0,
-  message='',messageClass='',label='Döntés a hirdetésről',passLabel=null,likeLabel=null,incomingRequest=null}={}) {
+  message='',messageClass='',label='Döntés a hirdetésről',passLabel=null,likeLabel=null,incomingRequest=null,advanceAfterPass=false}={}) {
   const selected=['liked','passed'].includes(decision)?decision:null,terminal=!!selected;
   const request=!terminal&&incomingRequest?.action?incomingRequest:null;
-  const passCaption=passLabel??(request?'Köszönöm, nem,\nlássuk a következőt!':'Nem az igazi,\nlássuk a következőt!');
+  const passCaption=passLabel??(advanceAfterPass?(request?'Köszönöm, nem,\nlássuk a következőt!':'Nem az igazi,\nlássuk a következőt!'):(request?'Köszönöm, nem':'Nem az igazi'));
   const likeCaption=likeLabel??(request?'Elfogadom, vegyük fel\na kapcsolatot!':'Vegyük fel\na kapcsolatot!');
   const charge=Number.isFinite(Number(cost))?Math.max(0,Number(cost)):0;
   const attributes=values=>Object.entries(values).filter(([key])=>/^[a-z][a-z0-9-]*$/.test(key))
     .map(([key,value])=>` data-${key}="${escapeAttribute(value)}"`).join('');
   const caption=value=>escapeAttribute(value).replace(/\n/g,'<br>\n');
   const accessibleCaption=value=>String(value).replace(/\s+/g,' ').trim();
-  const credit=charge?` <span class="decision-credit-cost" role="img" aria-label="${charge} kredit"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle class="decision-credit-rim" cx="12" cy="12" r="7.6"/><text x="12" y="15.5" text-anchor="middle">${charge}</text></svg></span>`:'';
+  const credit=charge?` <span class="decision-credit-cost" role="img" aria-label="${charge} kredit"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle class="decision-credit-rim" cx="12" cy="12" r="7.6"/><text x="12" y="12" dominant-baseline="central" text-anchor="middle">${charge}</text></svg></span>`:'';
   const button=(liked,action,extra,extraClass,unavailable)=>`<button type="button" class="decision${liked?' like':''}${extraClass?' '+escapeAttribute(extraClass):''}${selected===(liked?'liked':'passed')?' is-selected':''}" data-action="${escapeAttribute(action)}"${attributes({...data,...extra})} aria-label="${escapeAttribute(liked?accessibleCaption(likeCaption)+(charge?', '+charge+' kredit':''):accessibleCaption(passCaption))}" aria-pressed="${selected===(liked?'liked':'passed')}"${unavailable||terminal?' disabled':''}>${liked?interestIconMarkup():'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg>'}</button>`;
-  const requestTab=request?`<button type="button" class="decision-incoming-request" data-action="${escapeAttribute(request.action)}"${attributes(request.data||{})} aria-haspopup="dialog"${disabled?' disabled':''}>Fel szeretné venni veled a kapcsolatot. Elfogadod?</button>`:'';
+  const senderName=String(request?.senderName||'Hirdető').trim()||'Hirdető';
+  const requestTab=request?`<button type="button" class="decision-incoming-request" data-action="${escapeAttribute(request.action)}"${attributes(request.data||{})} aria-haspopup="dialog" aria-label="${escapeAttribute(senderName)} fel szeretné venni veled a kapcsolatot. Elfogadod?"${disabled?' disabled':''}><span class="decision-incoming-first-line"><span class="decision-incoming-sender" title="${escapeAttribute(senderName)}">${escapeAttribute(senderName)}</span><span>fel szeretné venni</span></span><span class="decision-incoming-second-line">veled a kapcsolatot. Elfogadod?</span></button>`:'';
   return `<div class="decision-dock${className?' '+escapeAttribute(className):''}${request?' has-incoming-request':''}" role="group" aria-label="${escapeAttribute(label)}"${selected?` data-decision="${selected}"`:''}>${requestTab}${message?`<p class="decision-dock-message${messageClass?' '+escapeAttribute(messageClass):''}" role="status">${escapeAttribute(message)}</p>`:''}<div class="card-actions">${button(false,passAction,passData,passClass,passDisabled)}${button(true,likeAction,likeData,likeClass,likeDisabled)}</div><div class="decision-labels"><span class="decision-pass-caption"><span class="decision-caption-text">${caption(passCaption)}</span>${selected==='passed'?'<small class="decision-choice-mark">Ezt választottad</small>':''}</span><span class="decision-like-caption"><span class="decision-caption-text">${caption(likeCaption)}${credit}</span>${selected==='liked'?'<small class="decision-choice-mark">Ezt választottad</small>':''}</span></div></div>`;
 }
 

@@ -276,25 +276,35 @@ test('interest presentation combines phone and message and preserves the request
 });
 test('shared decision docks always offer the same two choices and escape listing metadata',()=>{
  const markup=decisionDockMarkup({likeAction:'incoming-like',passAction:'incoming-pass',data:{id:'unsafe" onclick="bad',kind:'search','invalid"':'ignored'},cost:2,decision:'passed',message:'<untrusted>'});
- assert.equal((markup.match(/<button\b/g)||[]).length,2);assert.equal((markup.match(/ disabled>/g)||[]).length,2);assert.doesNotMatch(markup,/decision-headings|>Tetszik</);assert.match(markup,/decision-pass-caption[^>]*><span class="decision-caption-text">Nem az igazi,<br>\s*lássuk a következőt!<\/span>/);
+ assert.equal((markup.match(/<button\b/g)||[]).length,2);assert.equal((markup.match(/ disabled>/g)||[]).length,2);assert.doesNotMatch(markup,/decision-headings|>Tetszik</);assert.match(markup,/decision-pass-caption[^>]*><span class="decision-caption-text">Nem az igazi<\/span>/);
  assert.match(markup,/decision is-selected[^>]*data-action="incoming-pass"[^>]*aria-pressed="true"/);assert.match(markup,/data-part="phone"/);assert.match(markup,/data-part="message"/);
  assert.match(markup,/data-id="unsafe&quot; onclick=&quot;bad"/);assert.doesNotMatch(markup,/data-invalid|<untrusted>|Részletek/);assert.match(markup,/&lt;untrusted&gt;/);
 });
-test('decision captions keep two deliberate lines and inline dynamic coins without another cost row',()=>{
+test('advancing decision captions keep two deliberate lines and inline dynamic coins without another cost row',()=>{
  for(const cost of [0,1,2]){
-  const markup=decisionDockMarkup({cost});assert.match(markup,/decision-caption-text">Nem az igazi,<br>\s*lássuk a következőt!/);assert.match(markup,/decision-caption-text">Vegyük fel<br>\s*a kapcsolatot!/);
+  const markup=decisionDockMarkup({cost,advanceAfterPass:true});assert.match(markup,/decision-caption-text">Nem az igazi,<br>\s*lássuk a következőt!/);assert.match(markup,/decision-caption-text">Vegyük fel<br>\s*a kapcsolatot!/);
   assert.equal((markup.match(/class="decision-credit-cost"/g)||[]).length,cost?1:0);if(cost){assert.match(markup,new RegExp('aria-label="'+cost+' kredit"'));assert.match(markup,new RegExp('<text[^>]*>'+cost+'<\\/text>'));}assert.doesNotMatch(markup,/<small>\s*\d+ kredit<\/small>/);
  }
  const custom=decisionDockMarkup({passLabel:'Köszönöm, nem',likeLabel:'Elfogadom',cost:2});assert.match(custom,/decision-caption-text">Köszönöm, nem<\/span>/);assert.match(custom,/decision-caption-text">Elfogadom/);assert.doesNotMatch(custom,/lássuk a következőt|vegyük fel|Vegyük fel/,'An explicit request popup retains its short reply captions');
+});
+test('only discovery-returning detail decisions promise another recommendation',()=>{
+ for(const returnPage of [undefined,'discover','incoming','outgoing','matches','messages','landing'])for(const pending of [false,true]){
+  const context={...activeContext,item:{...activeContext.item,...(pending?{likedYou:true,incomingDecisionId:'request-one',ownerFirstName:'Anna'}:{})}};
+  const markup=publicListingMarkup(property,{signedIn:true,context,returnPage});
+  const caption=markup.match(/class="decision-pass-caption"[^>]*><span class="decision-caption-text">([\s\S]*?)<\/span>/)?.[1];assert.ok(caption);
+  const short=pending?'Köszönöm, nem':'Nem az igazi';
+  assert.equal(caption,returnPage==='discover'?short+',<br>\nlássuk a következőt!':short,`${returnPage??'direct'} / pending=${pending}`);
+ }
+ const card=decisionDockMarkup({passAction:'incoming-pass',likeAction:'incoming-like'});assert.match(card,/decision-caption-text">Nem az igazi<\/span>/);assert.doesNotMatch(card,/lássuk a következőt/,'Incoming cards remain in their current list');
 });
 test('only actionable pending listing requests get the dock tab, retaining two existing decision actions',()=>{
  const pending={likedYou:true,incomingDecisionId:'incoming-one',kind:'property',id:'property-id'};
  for(const [changes,expected]of [[{},true],[{likedYou:false},false],[{incomingDecisionId:null},false],[{myDecision:'passed'},false],[{matchId:'matched'},false],[{isExpired:true},false]]){
   const context={...activeContext,item:{...activeContext.item,...pending,...changes}},markup=publicListingMarkup(property,{signedIn:true,context});assert.equal(markup.includes('class="decision-incoming-request"'),expected,JSON.stringify(changes));assert.doesNotMatch(markup,/id="public-listing-incoming-interest-region"/,'The public listing has no separate top request banner');
-  if(expected){assert.match(markup,/data-request-context="listing"/);assert.match(markup,/Fel szeretné venni veled a kapcsolatot\. Elfogadod\?/);assert.match(markup,/Köszönöm, nem,<br>\s*lássuk a következőt!/);assert.match(markup,/Elfogadom, vegyük fel<br>\s*a kapcsolatot!/);}
+  if(expected){assert.match(markup,/data-request-context="listing"/);assert.match(markup,/fel szeretné venni veled a kapcsolatot/);assert.match(markup,/decision-caption-text">Köszönöm, nem<\/span>/);assert.match(markup,/Elfogadom, vegyük fel<br>\s*a kapcsolatot!/);}
  }
  for(const terminal of [{myDecision:'passed'},{myDecision:'liked'},{matchId:'already-matched'}])assert.doesNotMatch(publicListingMarkup(property,{signedIn:true,context:{...activeContext,...terminal,item:{...activeContext.item,...pending}}}),/class="decision-incoming-request"/);
- const dangerous=decisionDockMarkup({incomingRequest:{action:'incoming-request-info',data:{'request-context':'listing',kind:'property',id:'unsafe" onclick="evil'}}});assert.match(dangerous,/data-id="unsafe&quot; onclick=&quot;evil"/);const tab=dangerous.match(/<button[^>]*class="decision-incoming-request"[^>]*>/)?.[0]||'';assert.ok(tab);assert.ok(![...tab.matchAll(/\s([\w-]+)="[^"]*"/g)].some(([,name])=>name==='onclick'),'Escaped request IDs cannot introduce a second HTML attribute');
+ const dangerous=decisionDockMarkup({incomingRequest:{action:'incoming-request-info',senderName:'Anna <script> & "név"',data:{'request-context':'listing',kind:'property',id:'unsafe" onclick="evil'}}});assert.match(dangerous,/class="decision-incoming-sender"[^>]*>Anna &lt;script&gt; &amp; &quot;név&quot;<\/span>/);assert.match(dangerous,/aria-label="Anna &lt;script&gt; &amp; &quot;név&quot; fel szeretné venni/);assert.doesNotMatch(dangerous,/<script>/);assert.match(dangerous,/data-id="unsafe&quot; onclick=&quot;evil"/);const tab=dangerous.match(/<button[^>]*class="decision-incoming-request"[^>]*>/)?.[0]||'';assert.ok(tab);assert.ok(![...tab.matchAll(/\s([\w-]+)="[^"]*"/g)].some(([,name])=>name==='onclick'),'Escaped request IDs cannot introduce a second HTML attribute');
 });
 test('signed-in missing or wrong-kind active profiles offer selecting or creating the opposite kind',()=>{
  for(const context of [{unavailableReason:'no_active_profile',active:null,item:null},{unavailableReason:'opposite_profile_required',active:{kind:'property',title:'Másik ingatlan'},item:null}]){

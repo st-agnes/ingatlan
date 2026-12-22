@@ -34,6 +34,9 @@ async function verifyWorkspace(browser,viewport){
    // Keep the report candidate independent of the existing match owned by u2:
    // another property of an already connected owner must no longer appear.
    fixture.users.push({...fixture.users.find(user=>user.id==='u2'),id:'unconnected-agent'});fixture.properties.find(item=>item.id==='p2').ownerId='unconnected-agent';
+   // The outgoing account-label scenario needs an unanswered request. The
+   // p1 interest below becomes a match and must disappear from outgoing.
+   fixture.decisions.push({id:'broker-pending-outgoing',actorKind:'search',actorId:'own-s1',actorUserId:'me',propertyId:'p6',searchId:'own-s1',liked:true,createdAt:new Date().toISOString(),charged:0});
    fixture.credits=1;fixture.reports=[];localStorage.setItem(STORAGE_KEY,JSON.stringify(fixture));});
   await go(page);
   assert.equal((await current(page)).user.accountType,'agent');assert.equal((await current(page)).credits,1);
@@ -63,7 +66,7 @@ async function verifyWorkspace(browser,viewport){
   await go(page,'properties');assert.equal(await page.locator('.entity-grid .account-badge').count(),0,'Own listings do not need account type badges');assert.equal(await page.locator('.entity-grid [data-action="report-account"]').count(),0,'Own listings cannot be reported');
   await go(page,'searches');assert.equal(await page.locator('.entity-grid .account-badge').count(),0,'Own searches do not need account type badges');
   await go(page,'matches');await expectBadge(page.locator('.match-card .agent-badge').first());
-  await go(page,'outgoing');assert.match(await page.locator('#outgoing-grid .private-badge').first().getAttribute('aria-label'),/Magánszemély/);
+  await go(page,'outgoing');const pendingOutgoing=page.locator('#outgoing-grid .outgoing-card[data-id="p6"]');await pendingOutgoing.waitFor();assert.match(await pendingOutgoing.locator('.private-badge').getAttribute('aria-label'),/Magánszemély/);assert.equal(await page.locator('.outgoing-card[data-id="p1"]').count(),0,'The accepted p1 request belongs only to matches');
   await go(page,'settings');assert.match(await page.locator('#app').innerText(),/Ingatlanközvetítő/);
   await page.evaluate(async()=>{const {model}=await import('/model.js');model.activate('property','own-p1');});await go(page);await decisionCaption(page,2);
   candidate=await first(page);assert.equal(candidate.kind,'search');assert.equal(candidate.ownerAccountType,'private');assert.match(await page.locator('#candidate .private-badge').getAttribute('aria-label'),/Magánszemély/);

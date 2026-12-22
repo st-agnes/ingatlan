@@ -89,11 +89,11 @@ if(mode==='--verify'){
  // Sent history is a bounded active-profile list, not the full workspace
  // decision history. Opening either list cannot debit or reveal contacts.
  const sentB1=await api('/outgoing-likes',{token:tokens.b1});
- assert.deepEqual(sentB1.active,{kind:'property',id:entities.b1.p.id});assert.equal(sentB1.total,2);
+ assert.deepEqual(sentB1.active,{kind:'property',id:entities.b1.p.id});assert.equal(sentB1.total,2);assert.equal(sentB1.sort,'status');
  for(const row of sentB1.items){
   assert.equal(row.myDecision,'liked');assert.equal(row.replyDecision,null);assert.equal(row.matchId,null);
   assert.equal(row.likedYou,false);assert.equal(row.sentAt,row.likedAt);assert.ok(row.outgoingDecisionId);
-  assert.equal(row.charged,2);assert.equal(row.refundedAt,null);
+  assert.equal(row.charged,2);assert.equal(row.refundedAt,null);assert.equal(row.recipientSeenAt,null);assert.equal(row.rejectedAt,null);assert.equal(row.status,'pending');
   assert.equal(Date.parse(row.expiresAt)-Date.parse(row.sentAt),14*24*60*60*1000);
   assert.equal(row.property.address,'');assert.ok(row.matchDetails.length>=5);
   for(const entity of [row.property,row.searchRequest])for(const field of ['phone','email','contact','ownerName'])assert.equal(Object.hasOwn(entity,field),false);
@@ -102,7 +102,10 @@ if(mode==='--verify'){
  const sentSecond=await api('/outgoing-likes?limit=1&cursor='+encodeURIComponent(sentFirst.nextCursor),{token:tokens.b1});
  assert.equal(sentSecond.items.length,1);assert.equal(sentSecond.hasMore,false);assert.equal(sentSecond.snapshotAt,sentFirst.snapshotAt);
  assert.notEqual(sentSecond.items[0].outgoingDecisionId,sentFirst.items[0].outgoingDecisionId);
- for(const query of ['offset=-1','limit=0','limit=101','cursor=invalid'])await api('/outgoing-likes?'+query,{token:tokens.b1,status:400});
+ const sentDate=await api('/outgoing-likes?sort=date&limit=1',{token:tokens.b1});assert.equal(sentDate.sort,'date');
+ await api('/outgoing-likes?sort=date&cursor='+encodeURIComponent(sentFirst.nextCursor),{token:tokens.b1,status:409});
+ await api('/outgoing-likes?sort=status&cursor='+encodeURIComponent(sentDate.nextCursor),{token:tokens.b1,status:409});
+ for(const query of ['offset=-1','limit=0','limit=101','cursor=invalid','sort=invalid'])await api('/outgoing-likes?'+query,{token:tokens.b1,status:400});
  await active(tokens.b1,'search',entities.b1.s.id);
  assert.equal((await api('/outgoing-likes',{token:tokens.b1})).total,0);
  await api('/outgoing-likes?cursor='+encodeURIComponent(sentFirst.nextCursor),{token:tokens.b1,status:409});
@@ -126,16 +129,20 @@ if(mode==='--verify'){
  }finally{await api('/searches/'+entities.a1.s.id,{token:tokens.a1,method:'PUT',body:{...search,title:entities.a1.s.title}});}
  await pendingBadge(tokens.a1,1);await pendingBadge(tokens.b2,2);
  assert.equal((await api('/me',{token:tokens.a1})).credits,beforeAgentView.credits);assert.deepEqual(await api('/credits/ledger',{token:tokens.a1}),beforeLedger,'Viewing incoming likes is free');
+ const seenReceipt=await api('/incoming-likes/seen',{token:tokens.a1,method:'POST',body:{kind:'search',id:entities.a1.s.id,decisionIds:[incomingA.items[0].incomingDecisionId]}});
+ const seenSent=(await api('/outgoing-likes',{token:tokens.b1})).items.find(row=>row.searchRequestId===entities.a1.s.id);
+ assert.equal(seenSent.recipientSeenAt,seenReceipt.items[0].seenAt);assert.equal(seenSent.status,'pending');
  const matchA=await decision(tokens.a1,entities.b1.p,entities.a1.s);assert.equal(matchA.charged,1);assert.ok(matchA.matchId);
  const matchedA=await api('/incoming-likes',{token:tokens.a1});assert.equal(matchedA.total,0);assert.deepEqual(matchedA.items,[]);assert.equal(matchedA.hasMore,false);assert.ok((await api('/matches',{token:tokens.a1})).some(row=>row.id===matchA.matchId));
- const acceptedSent=(await api('/outgoing-likes',{token:tokens.b1})).items.find(row=>row.searchRequestId===entities.a1.s.id);
- assert.equal(acceptedSent.replyDecision,'liked');assert.equal(acceptedSent.matchId,matchA.matchId);
+ const afterAcceptedSent=await api('/outgoing-likes?limit=1',{token:tokens.b1});
+ assert.equal(afterAcceptedSent.total,1);assert.equal(afterAcceptedSent.hasMore,false);
+ assert.equal(afterAcceptedSent.items.some(row=>row.searchRequestId===entities.a1.s.id),false,'Accepted requests leave outgoing before counts and pagination');
  assert.equal((await api('/listings/property/'+entities.b1.p.publicListingKey+'/context',{token:tokens.a1})).item.likedYou,false,
   'An answered request must not keep the pending-request banner.');
  await pendingBadge(tokens.a1,0);
  await decision(tokens.b2,entities.a2.p,entities.b2.s,false);
  const rejectedSent=(await api('/outgoing-likes',{token:tokens.a2})).items.find(row=>row.searchRequestId===entities.b2.s.id);
- assert.equal(rejectedSent.replyDecision,'passed');assert.equal(rejectedSent.matchId,null);
+ assert.equal(rejectedSent.replyDecision,'passed');assert.equal(rejectedSent.matchId,null);assert.equal(rejectedSent.status,'rejected');assert.ok(Number.isFinite(Date.parse(rejectedSent.rejectedAt)));
  const afterPass=await api('/incoming-likes',{token:tokens.b2});assert.equal(afterPass.total,1);assert.deepEqual(afterPass.items.map(row=>row.propertyId),[entities.b1.p.id]);privatePage(afterPass);
  await pendingBadge(tokens.b2,1);
  const matchB=await decision(tokens.b2,entities.b1.p,entities.b2.s);assert.equal(matchB.charged,0);assert.ok(matchB.matchId);
@@ -145,7 +152,10 @@ if(mode==='--verify'){
  // b1 offers, while retaining real passed/matched rows in that same inbox.
  const pagingSearch=await api('/searches',{token:tokens.b2,method:'POST',body:{...search,title:'Lapozható, önálló kapcsolatfelvételi próba'},status:201});entities.b2.pagingSearch=pagingSearch;
  await active(tokens.b2,'search',pagingSearch.id);
- await decision(tokens.a2,entities.a2.p,pagingSearch);await decision(tokens.b2,entities.a2.p,pagingSearch,false);
+ await decision(tokens.a2,entities.a2.p,pagingSearch);
+ const mixedSent=await api('/outgoing-likes?limit=1',{token:tokens.a2});assert.equal(mixedSent.total,2);assert.equal(mixedSent.items[0].searchRequestId,pagingSearch.id);assert.equal(mixedSent.items[0].status,'pending');
+ const rejectedPage=await api('/outgoing-likes?limit=1&cursor='+encodeURIComponent(mixedSent.nextCursor),{token:tokens.a2});assert.equal(rejectedPage.items[0].status,'rejected');assert.equal(rejectedPage.items[0].searchRequestId,entities.b2.s.id);
+ await decision(tokens.b2,entities.a2.p,pagingSearch,false);
  const pagingMatchedHome=await api('/properties',{token:tokens.a1,method:'POST',body:{...property,title:'Lapozási próbában már párosított ajánlat'},status:201});
  await active(tokens.a1,'property',pagingMatchedHome.id);await decision(tokens.a1,pagingMatchedHome,pagingSearch);assert.ok((await decision(tokens.b2,pagingMatchedHome,pagingSearch)).matchId);
  const extras=[];for(let index=0;index<3;index++){const row=await api('/properties',{token:tokens.b1,method:'POST',body:{...property,title:'Később nem illeszkedő ajánlat '+index},status:201});extras.push(row);await active(tokens.b1,'property',row.id);await decision(tokens.b1,row,pagingSearch);}const extra=extras[0];
