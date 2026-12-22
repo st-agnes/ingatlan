@@ -17,6 +17,9 @@ const wizardPhoto={name:'wizard-backtracking.png',mimeType:'image/png',buffer:Bu
 const labels={property:['Helyszín','Ingatlan típusa','Ár és méret','Ingatlanjellemzők','Felszereltség','Képek és leírás'],search:['Helyszín','Ingatlan típusa','Ár és méret','Ingatlanjellemzők','Kényelem és felszereltség','További elképzelések']};
 let visit=0;
 
+async function assertNativeRequired(page,id){
+ await page.waitForFunction(id=>{const input=document.getElementById(id);return input===document.activeElement&&!input.validity.valid&&input.validationMessage.trim().length>5;},id);const input=page.locator('#'+id);assert.equal(await page.locator('#'+id+'-validation-error').count(),0,'A normal input uses its original native feedback without an inline copy');assert.equal(await input.getAttribute('aria-invalid'),'true');await input.scrollIntoViewIfNeeded();assert.equal(await input.evaluate(input=>{const box=input.getBoundingClientRect();return document.elementFromPoint(box.left+box.width/2,box.top+box.height/2)===input;}),true,'The invalid native input remains directly editable');
+}
 async function fresh(page,kind='search',long=false){
  await page.goto(`${origin}/?wizard-dock=${++visit}#discover`,{waitUntil:'domcontentloaded'});await page.locator('#workspace-active-profile').waitFor();
  await page.evaluate(async({kind,long})=>{
@@ -112,7 +115,7 @@ async function createWizard(page,interact,kind,viewport){
   await page.locator('#f-price').fill('95.5');await page.locator('#f-area').fill('86.5');await page.locator('#f-wholeRooms').fill('3');await page.locator('#f-halfRooms').fill('1');
   await interact(page.locator('#editor-next'));await verifyProgress(page,kind,2);
   assert.equal(await page.locator('#f-lotArea').evaluate(element=>element.validity.valueMissing),true,'House plot is required on the size screen');
-  await assertRequiredFeedback(page,'f-lotArea-validation-error',{focus:'f-lotArea'});
+  await assertNativeRequired(page,'f-lotArea');
   await page.locator('#f-lotArea').fill('520.5');
  }else{
   await page.locator('#f-minPrice').fill('');await page.locator('#f-maxPrice').fill('105.5');await page.locator('#f-minArea').fill('65');await page.locator('#f-maxArea').fill('');await fillRoomBound(page,'minRooms','3',interact);await fillRoomBound(page,'maxRooms','',interact);
@@ -181,7 +184,7 @@ async function createWizard(page,interact,kind,viewport){
  const priceField=kind==='property'?'#f-price':'#f-maxPrice';await editorStep(page,2,interact);const originalPrice=await page.locator(priceField).inputValue();await page.locator(priceField).fill('');
  await editorStep(page,0,interact);await interact(page.locator('#editor-save-top'));await verifyProgress(page,kind,2);
  assert.equal(await page.locator(priceField).evaluate(element=>element.validity.valueMissing),true);assert.deepEqual(coreState(await state(page)),coreState(after),'Top Save must not write while a required field in another topic is invalid');
- await assertRequiredFeedback(page,priceField.slice(1)+'-validation-error',{focus:priceField.slice(1)});
+ await assertNativeRequired(page,priceField.slice(1));
  await page.locator(priceField).fill(originalPrice);await editorStep(page,5,interact);await page.locator('#f-description').fill(description+' szerkesztve');
  await editorStep(page,2,interact);await page.locator(kind==='property'?'#f-area':'#f-minArea').fill('88.5');await editorStep(page,3,interact);await interact(page.locator('#editor-save-top'));await page.locator('#entity-form').waitFor({state:'detached'});
  const edited=await state(page),editedItem=edited[kind==='property'?'properties':'searches'].find(item=>item.id===saved.id);assert.equal(edited[kind==='property'?'properties':'searches'].length,after[kind==='property'?'properties':'searches'].length);assert.equal(editedItem.description,description+' szerkesztve');assert.equal(editedItem[kind==='property'?'area':'minArea'],88.5);
