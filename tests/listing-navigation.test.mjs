@@ -387,6 +387,16 @@ test('a refreshed expired or answered request removes its old detail tab without
   h.api.view.context={...pending,...(state==='answered'?{myDecision:'passed'}:{}),item:{...item,...(state==='expired'?{isExpired:true}:{myDecision:'passed'})}};h.api.patchPublicIncomingInterest(h.api.view);assert.doesNotMatch(markup,/decision-incoming-request|Elfogadom, vegyük fel|Köszönöm, nem,/);assert.match(markup,/Nem az igazi,<br>\s*lássuk a következőt!/);assert.deepEqual(h.calls.decisions,[]);assert.equal(h.calls.credits,0);assert.deepEqual(h.calls.profiles,[]);
  }
 });
+test('late request updates preserve origin-specific pass captions instead of inventing a next recommendation',()=>{
+ for(const returnPage of [null,'discover','incoming','outgoing','matches','messages']){
+  const item={...pair,likedYou:true,incomingDecisionId:'request-one',ownerFirstName:'Anna'},pending={...context,item},h=harness();
+  h.ctx.history.state=returnPage?createListingNavigationState('/#'+returnPage,'property',key,{page:returnPage}):null;h.setView({context:pending});
+  let markup=listingDecisionMarkup(pending,{kind:'property',returnPage});const dock={get outerHTML(){return markup;},set outerHTML(value){markup=value;},querySelector:selector=>selector==='.decision-incoming-request'&&markup.includes('class="decision-incoming-request"')?{}:null},query=h.ctx.document.querySelector;h.ctx.document.querySelector=selector=>selector==='.public-listing-decision-dock'?dock:query(selector);
+  h.api.view.context={...pending,item:{...item,isExpired:true}};h.api.patchPublicIncomingInterest(h.api.view);
+  const caption=markup.match(/class="decision-pass-caption"[^>]*><span class="decision-caption-text">([\s\S]*?)<\/span>/)?.[1];
+  assert.equal(caption,returnPage==='discover'?'Nem az igazi,<br>\nlássuk a következőt!':'Nem az igazi',returnPage??'direct');assert.deepEqual(h.calls.decisions,[]);
+ }
+});
 test('a late authorized connection keeps a cross-profile exclusion blocked without extra own-profile copy',async()=>{
  const blocked={...context,canDecide:false,unavailableReason:'already_connected'},pending=deferred(),author={outerHTML:''},dock={outerHTML:'',querySelector:()=>null},notice={innerHTML:''},stateOptions=[],h=harness({getListingContext:async()=>blocked});
  const original=h.ctx.document.getElementById;h.ctx.document.getElementById=id=>id==='public-listing-author'?author:id==='public-listing-connection-context'?notice:original(id);

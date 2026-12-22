@@ -568,19 +568,23 @@ export class ApiModel {
   }
   async outgoingRequests(options={}) {
     requireCurrentRead(options.signal);
-    const {offset,limit}=normalizeIncomingPagination(options);
-    const cursor=requestedPageCursor(options.cursor),query=new URLSearchParams({offset:String(offset),limit:String(limit)});if(cursor)query.set('cursor',cursor);
+    const {offset,limit}=normalizeIncomingPagination(options),sort=options.sort??'status';
+    if(!['status','date'].includes(sort))throw new Error('Válassz érvényes rendezést.');
+    const cursor=requestedPageCursor(options.cursor),query=new URLSearchParams({offset:String(offset),limit:String(limit),sort});if(cursor)query.set('cursor',cursor);
     const response=await this.call('/outgoing-likes?'+query,'GET',undefined,{signal:options.signal});
     requireCurrentRead(options.signal);
+    if(response?.sort!=null&&response.sort!==sort)throw new Error('A kérelmek rendezése időközben megváltozott.');
     const raw=response?.active,active=raw&&['property','search'].includes(raw.kind)&&raw.id!=null?{kind:raw.kind,id:String(raw.id)}:null;
     const validDate=value=>typeof value==='string'&&Number.isFinite(Date.parse(value))?value:null;
     const items=active?rows(response).map(item=>({...candidateFromApi(item,active.kind),likedYou:false,
       sentAt:validDate(item.sentAt??item.likedAt),likedAt:validDate(item.sentAt??item.likedAt),
       outgoingDecisionId:typeof item.outgoingDecisionId==='string'?item.outgoingDecisionId:null,
+      recipientSeenAt:validDate(item.recipientSeenAt),rejectedAt:validDate(item.rejectedAt),
+      status:['pending','rejected','expired'].includes(item.status)?item.status:item.replyDecision==='passed'?'rejected':item.isExpired?'expired':'pending',
       myDecision:'liked',replyDecision:['liked','passed'].includes(item.replyDecision)?item.replyDecision:null,
       charged:Number.isSafeInteger(item.charged)&&item.charged>=0?item.charged:0,refundedAt:validDate(item.refundedAt),
       matchId:typeof item.matchId==='string'?item.matchId:null,compatible:item.compatible!==false})):[];
-    return {active,items,total:Number(response?.total??items.length),offset:Number(response?.offset??offset),limit:Number(response?.limit??limit),hasMore:!!response?.hasMore,...pageSnapshotFromApi(response)};
+    return {active,items,sort,total:Number(response?.total??items.length),offset:Number(response?.offset??offset),limit:Number(response?.limit??limit),hasMore:!!response?.hasMore,...pageSnapshotFromApi(response)};
   }
   async markIncomingLikesSeen(kind,id,decisionIds,{signal}={}) {
     if(!['property','search'].includes(kind)||typeof id!=='string'||!id.trim()||!Array.isArray(decisionIds)||decisionIds.length>500||decisionIds.some(value=>typeof value!=='string'||!value.trim()))throw new Error('Legfeljebb 500 megjelenített kapcsolatfelvételi kérelmet jelölhetsz megtekintettnek.');
