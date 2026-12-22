@@ -123,8 +123,8 @@ export async function setEnergyRating(page, value, interact, {search = false} = 
 /** The seller's year is a discrete range; unknown and the 1950-or-earlier sentinel are not exact years. */
 export async function setConstructionYear(page, value, interact, {exact = false} = {}) {
   const input = await editorField(page, '#f-constructionYear', interact), slider = page.locator('#f-constructionYear-slider');
-  const year = value == null || value === '' ? null : Number(value), index = year == null ? 0 : year - 1949;
-  const currentYear = new Date().getUTCFullYear(), maximum = currentYear - 1949;
+  const year = value == null || value === '' ? null : Number(value), index = year == null ? 0 : year === 1950 ? 5 : year - 1940;
+  const currentYear = new Date().getUTCFullYear(), maximum = currentYear - 1940;
   assert.ok(year == null || Number.isInteger(year) && year >= 1950 && year <= currentYear);
   assert.equal(await slider.getAttribute('type'), 'range');assert.equal(await slider.getAttribute('min'), '0');assert.equal(await slider.getAttribute('max'), String(maximum));
   await slider.focus();await slider.press(index <= maximum / 2 ? 'Home' : 'End');
@@ -160,6 +160,13 @@ export async function assertConstructionYearSlider(page, interact) {
   for(let i=0;i<rectangles.length;i++){assert.ok(rectangles[i].right>rectangles[i].left&&rectangles[i].bottom>rectangles[i].top,'Every requested tick label is visible');for(let j=i+1;j<rectangles.length;j++)assert.ok(Math.min(rectangles[i].right,rectangles[j].right)-Math.max(rectangles[i].left,rectangles[j].left)<=1||Math.min(rectangles[i].bottom,rectangles[j].bottom)-Math.max(rectangles[i].top,rectangles[j].top)<=1,'Decade and current-year labels do not overlap');}
 
   assert.equal(await page.locator('#constructionYear-value').evaluate(element => getComputedStyle(element).textAlign), 'center');
+  const slider=page.locator('#f-constructionYear-slider');await slider.focus();await slider.press('Home');
+  for(let index=1;index<=10;index++){
+    await slider.press('ArrowRight');assert.equal(await slider.inputValue(),String(index),'Every early-year point keeps its native slider position');assert.equal(await input.inputValue(),'1950');assert.equal(await page.locator('#constructionYear-value').innerText(),'1950 vagy az előtti');assert.equal(await page.locator('#f-constructionYearExact').isDisabled(),true);
+  }
+  await slider.press('ArrowRight');assert.equal(await input.inputValue(),'1951');assert.equal(await page.locator('#f-constructionYearExact').isDisabled(),false);
+  assert.deepEqual(await slider.evaluate(element=>({style:getComputedStyle(element).outlineStyle,color:getComputedStyle(element).outlineColor})),{style:'solid',color:'rgb(82, 118, 91)'},'Keyboard year selection retains a clear green focus indication');
+  await press(page,slider,interact);assert.equal(await slider.evaluate(element=>getComputedStyle(element).outlineStyle),'none','Pointer year selection does not draw a frame around the slider');
   for (const [year, exact] of [[null,false],[1950,false],[currentYear - 5,false],[currentYear - 5,true],[currentYear,false]]) await setConstructionYear(page, year, interact, {exact});
   await setConstructionYear(page, saved, interact, {exact: precise});
 }

@@ -59,7 +59,7 @@ class Element {
   if(markup.startsWith('<textarea'))this.value=decodeHtmlValue(markup.match(/^[^>]*>([\s\S]*?)<\/textarea>/)?.[1]||'');
   this.checked=/\schecked(?:\s|>)/.test(markup);this.disabled=/\sdisabled(?:\s|>)/.test(markup);this.hidden=/\shidden(?:\s|>)/.test(markup);
   this.style={setProperty(name,value){this[name]=String(value);},removeProperty(name){delete this[name];}};this.handlers={};this.scrollHeight=500;this.scrollTop=0;this.validationMessage='';this.reportedValidity=0;
-  this.classList={toggle:(name,on)=>{const classes=new Set(this.className.split(' ').filter(Boolean));if(on??!classes.has(name))classes.add(name);else classes.delete(name);this.className=[...classes].join(' ');},remove:name=>this.classList.toggle(name,false),add:name=>this.classList.toggle(name,true),contains:name=>this.className.split(' ').includes(name)};
+  this.classList={toggle:(name,on)=>{const classes=new Set(this.className.split(' ').filter(Boolean));if(on??!classes.has(name))classes.add(name);else classes.delete(name);this.className=[...classes].join(' ');},remove:(...names)=>names.forEach(name=>this.classList.toggle(name,false)),add:(...names)=>names.forEach(name=>this.classList.toggle(name,true)),contains:name=>this.className.split(' ').includes(name)};
  }
  set value(value){this._value=String(value??'');}
  get value(){return this._value;}
@@ -70,6 +70,7 @@ class Element {
   const attributes={...element.attributes,id:element.id,...(element.className?{class:element.className}:{})},tag=element.tagName.toLowerCase(),markup='<'+tag+Object.entries(attributes).map(([name,value])=>' '+name+'="'+String(value).replaceAll('&','&amp;').replaceAll('"','&quot;')+'"').join('')+'>'+element.innerHTML+'</'+tag+'>';
   this.insertAdjacentHTML('beforeend',markup);this.doc.elements.set(element.id,element);return element;
  }
+ remove(){this.doc.removeElement(this.id);}
  addEventListener(type,handler){const prior=this.handlers[type];this.handlers[type]=prior?event=>{prior(event);return handler(event);}:handler;}
  dispatchEvent(event){event.target??=this;if(!event.documentCaptureDispatched){event.documentCaptureDispatched=true;for(const listener of this.doc.listeners.get(event.type)||[])if(listener.capture)listener.handler(event);}event.currentTarget=this;this.handlers[event.type]?.(event);if(event.bubbles&&!event.propagationStopped)this.parentElement?.dispatchEvent?.(event);return !event.defaultPrevented;}
  querySelectorAll(selector){return this.doc.selectWithin(this,selector);}
@@ -117,6 +118,7 @@ class Element {
  reportValidity(){this.reportedValidity++;const valid=this.checkValidity();if(!valid&&!this.lastInvalidEvent?.defaultPrevented&&this.offsetParent!==null&&this.doc.activeElement!==this)this.focus();return valid;}
 
  focus(){this.doc.activeElement=this;this.doc.focusEvents.push(this.id);}
+ blur(){if(this.doc.activeElement===this)this.doc.activeElement=null;}
  get offsetParent(){if(this.type==='hidden')return null;for(let node=this;node;node=node.parentElement)if(node.hidden||node.classList?.contains('hidden')||node.style?.display==='none')return null;return this.doc.getElementById('modal-root');}
  scrollIntoView(){}
  get parentElement(){return this.doc.parentOf(this.id);}
@@ -157,6 +159,7 @@ class Document {
   return this.cachedHtml;
  }
  replaceContents(id,value){for(const rootId of ['app','modal-root']){const root=this.elements.get(rootId),html=root._innerHTML,opening=[...html.matchAll(/<([a-z][\w-]*)\b[^>]*>/gi)].find(match=>match[0].includes(` id="${id}"`)||match[0].includes(` id='${id}'`));if(!opening)continue;const start=opening.index+opening[0].length,tag=opening[1].toLowerCase();let depth=1,end=start;for(const token of html.slice(start).matchAll(new RegExp(`</?${tag}\\b[^>]*>`,'gi'))){depth+=token[0].startsWith('</')?-1:1;if(depth===0){end=start+token.index;break;}}const old=html.slice(start,end);for(const match of old.matchAll(/\sid=["']([^"']+)["']/g))this.elements.delete(match[1]);root._innerHTML=html.slice(0,start)+value+html.slice(end);return;}}
+ removeElement(id){for(const rootId of ['app','modal-root']){const root=this.elements.get(rootId),html=root._innerHTML,opening=[...html.matchAll(/<([a-z][\w-]*)\b[^>]*>/gi)].find(match=>match[0].includes(` id="${id}"`)||match[0].includes(` id='${id}'`));if(!opening)continue;const start=opening.index+opening[0].length,tag=opening[1].toLowerCase();let depth=1,end=start;for(const token of html.slice(start).matchAll(new RegExp(`</?${tag}\\b[^>]*>`,'gi'))){depth+=token[0].startsWith('</')?-1:1;if(!depth){end=start+token.index+token[0].length;break;}}for(const match of html.slice(opening.index,end).matchAll(/\sid=["']([^"']+)["']/g))this.elements.delete(match[1]);root._innerHTML=html.slice(0,opening.index)+html.slice(end);return;}this.elements.delete(id);}
  getElementById(id){if(this.elements.has(id))return this.elements.get(id);const markup=this.html.match(new RegExp(`<[^>]*\\sid=["']${id}["'][^>]*>`))?.[0];if(!markup)return null;const full=markup.startsWith('<select')||markup.startsWith('<textarea')?this.html.match(new RegExp(`<${markup.startsWith('<select')?'select':'textarea'}[^>]*\\sid=["']${id}["'][^>]*>[\\s\\S]*?</${markup.startsWith('<select')?'select':'textarea'}>`))?.[0]||markup:markup;const element=new Element(id,this,full);this.elements.set(id,element);return element;}
  contains(node){return node?.doc===this;}
  querySelectorAll(selector){return this.selectWithin(this,selector);}
@@ -349,7 +352,7 @@ function chooseRadio(t,name,value){
 }
 function chooseEnergy(t,name,value){const slider=t.document.getElementById('f-'+name+'-slider');assert.ok(slider);slider.value=String(energyRatingHelpers.energySliderIndex(value));formInputEvent(t,slider,'input');}
 function chooseConstructionYear(t,value,exact=false){
- const year=value==null||value===''?null:Number(value),slider=t.document.getElementById('f-constructionYear-slider');assert.ok(slider,'The seller year is a real range control');slider.value=String(year==null?0:year-1949);formInputEvent(t,slider,'input');
+ const year=value==null||value===''?null:Number(value),slider=t.document.getElementById('f-constructionYear-slider');assert.ok(slider,'The seller year is a real range control');slider.value=String(year==null?0:year===1950?5:year-1940);formInputEvent(t,slider,'input');
  const precision=t.document.getElementById('f-constructionYearExact');assert.ok(precision);if(year>1950&&precision.checked!==exact){precision.checked=exact;formInputEvent(t,precision);}
  assert.equal(t.document.getElementById('f-constructionYear').value,year==null?'':String(year));return slider;
 }
@@ -836,6 +839,18 @@ test('mutual interest confirmation uses contact artwork, exact product copy and 
 });
 
 test('matched conversation accepts a message through the chat form',async()=>{const t=await setup();await t.click({action:'open-chat',id:'m1'});const form=t.document.getElementById('chat-form');form.values={message:'Vasárnap délután megfelel a megtekintés?'};form.handlers.submit({preventDefault(){},currentTarget:form});await settle();assert.equal(t.model.matches().find(m=>m.id==='m1').messages.at(-1).text,'Vasárnap délután megfelel a megtekintés?');assert.match(t.document.getElementById('app').innerHTML,/Vasárnap délután megfelel/);});
+test('a successful chat send dismisses unchanged input focus and exposes working contact choices above the history',async()=>{
+ const t=await setup();await t.click({action:'open-chat',id:'m1'});const form=t.document.getElementById('chat-form'),input=t.document.getElementById('chat-message-input'),match=t.model.matches({activeOnly:true}).find(row=>row.id==='m1');
+ const intro=t.document.getElementById('app').innerHTML.match(/<div class="chat-start">([\s\S]*?)<\/strong>/)?.[0]||'';assert.match(intro,/class="chat-start-contact-actions"/);assert.ok(intro.includes('href="tel:'+phoneNumberHelpers.normalizeHungarianPhone(match.partner.phone)+'"'));assert.ok(intro.includes('href="mailto:'+match.partner.email+'"'));assert.match(intro,/<strong>Kölcsönös az érdeklődés!<\/strong>/);
+ input.value='Új üzenet, amit küldés után látni szeretnék';form.values={message:input.value};input.focus();const before=t.document.focusEvents.length;
+ await form.handlers.submit({preventDefault(){},currentTarget:form});await settle();assert.equal(input.value,'');assert.notEqual(t.document.activeElement,input);assert.equal(t.document.focusEvents.length,before,'A successful send never reopens the input keyboard');assert.ok(t.document.getElementById('chat-messages').innerHTML.includes('Új üzenet, amit küldés után látni szeretnék'));
+});
+test('a rejected chat send retains the typed message and existing input focus',async()=>{
+ const local=createModel({getItem:()=>null,setItem:()=>{}}),snapshot=local.getState(),match=local.matches({activeOnly:true})[0];
+ const t=await setup({hosted:true,authenticated:true,hash:'#messages/chat/'+match.id,apiOverrides:{getState:()=>snapshot,matches:()=>[match],sendMessage:()=>{throw new Error('Az üzenetet most nem sikerült elküldeni.');}}}),form=t.document.getElementById('chat-form'),input=t.document.getElementById('chat-message-input');
+ input.value='Sikertelen küldés után is megmarad';form.values={message:input.value};input.focus();await form.handlers.submit({preventDefault(){},currentTarget:form});await settle();assert.equal(input.value,'Sikertelen küldés után is megmarad');assert.equal(t.document.activeElement,input);assert.equal(t.document.getElementById('chat-form'),form);
+});
+
 test('messages list contains only real exchanges, sorted by actual latest message with numeric unread counts',async()=>{
  const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState(),base=local.matches({activeOnly:true}),at='2026-12-12T10:00:00Z';let reads=0;
  const rows=[{...base[0],messages:[{id:'later-z',senderId:base[0].partner.id,text:'Legfrissebb kapott',createdAt:at,readAt:null},{id:'older',senderId:snapshot.user.id,text:'Régebbi küldött',createdAt:'2026-12-11T10:00:00Z'}],unread:7},{...base[1],messages:[{id:'later-a',senderId:snapshot.user.id,text:'Új küldött',createdAt:at}],unread:0},{...base[2],messages:[],unread:0}];
@@ -1372,7 +1387,7 @@ test('new seller listings require condition and applicable floors while optional
  for(const name of ['constructionYear','floor','buildingFloors','balcony','insulated','airConditioning','solarPanels','privateGarden','condition','building','view','ceilingHeight','heatingType']){
   const control=t.document.getElementById('f-'+name);assert.ok(control,`${name} canonical control must be present`);assert.equal(control.type,'hidden');assert.equal(control.value,'');
  }
- const yearSlider=t.document.getElementById('f-constructionYear-slider');assert.equal(yearSlider.type,'range');assert.equal(yearSlider.getAttribute('min'),'0');assert.equal(yearSlider.getAttribute('max'),String(new Date().getUTCFullYear()-1949));assert.equal(t.document.getElementById('f-constructionYearExact').checked,false);assert.equal(t.document.getElementById('f-constructionAge'),null);assert.match(html,/Nem adom meg \/ fogalmam sincs/);
+ const yearSlider=t.document.getElementById('f-constructionYear-slider');assert.equal(yearSlider.type,'range');assert.equal(yearSlider.getAttribute('min'),'0');assert.equal(yearSlider.getAttribute('max'),String(new Date().getUTCFullYear()-1940));assert.equal(t.document.getElementById('f-constructionYearExact').checked,false);assert.equal(t.document.getElementById('f-constructionAge'),null);assert.match(html,/Nem adom meg \/ fogalmam sincs/);
  const heaters=t.document.getElementById('entity-form').querySelectorAll('button').filter(button=>button.dataset.attributeName==='heatingType');assert.deepEqual(heaters.map(button=>button.dataset.attributeValue),[...propertyAttributes.HEATING_OPTIONS]);assert.equal(t.document.getElementById('f-secondaryHeatingType'),null);assert.ok(html.includes('Nincs fűtés'));assert.equal((html.match(/name="parkingTypes"/g)||[]).length,propertyAttributes.PARKING_OPTIONS.length);
  await chooseLocation(t,'city:Solymár');
  await submitEntity(t,{street:testStreetName(t),houseNumber:'12/A',title:'Kötelező és opcionális jellemzők',type:'Lakás',price:'82',area:'64',wholeRooms:'3',halfRooms:'0',floor:'',buildingFloors:'',condition:'',building:'',constructionAge:'',view:'',ceilingHeight:'',insulated:'',airConditioning:'',solarPanels:'',images:''});await settle();
@@ -1384,6 +1399,17 @@ test('new seller listings require condition and applicable floors while optional
  const saved=t.model.getState().properties.find(item=>item.title==='Kötelező és opcionális jellemzők');assert.ok(saved);assert.equal(saved.condition,'Átlagos');assert.equal(saved.floor,0);assert.equal(saved.buildingFloors,0);
  for(const name of ['balcony','insulated','airConditioning','solarPanels'])assert.equal(saved[name],null,name);
  for(const name of ['building','view','ceilingHeight'])assert.equal(saved[name],'',name);assert.equal(saved.constructionYear,null);assert.equal(saved.constructionYearExact,false);
+});
+
+test('the early construction-year range has ten distinct positions with one canonical value',async()=>{
+ const t=await setup({initialRaw:configuredCriteriaRaw('property')});t.ui.openEditor('property','own-p1');await advanceEditor(t,3);
+ const slider=t.document.getElementById('f-constructionYear-slider'),input=t.document.getElementById('f-constructionYear'),exact=t.document.getElementById('f-constructionYearExact'),now=new Date().getUTCFullYear();
+ for(let index=1;index<=10;index++){
+  slider.value=String(index);formInputEvent(t,slider,'input');formInputEvent(t,slider,'change');assert.equal(input.value,'1950');assert.equal(slider.value,String(index),'Dragging across the broader early-year region must not snap the thumb back');assert.equal(t.document.getElementById('constructionYear-value').textContent,'1950 vagy az előtti');assert.equal(exact.checked,false);assert.equal(exact.disabled,true);
+ }
+ slider.value='0';formInputEvent(t,slider,'input');assert.equal(input.value,'');assert.equal(t.document.getElementById('constructionYear-value').textContent,'Nem adom meg / fogalmam sincs');
+ slider.value='11';formInputEvent(t,slider,'input');assert.equal(input.value,'1951');assert.equal(exact.disabled,false);assert.equal(t.document.getElementById('constructionYear-value').textContent,'1951 körüli');
+ slider.value=slider.getAttribute('max');formInputEvent(t,slider,'input');assert.equal(input.value,String(now));assert.equal(t.document.getElementById('constructionYear-value').textContent,`${now} körüli`);exact.checked=true;formInputEvent(t,exact);assert.equal(t.document.getElementById('constructionYear-value').textContent,String(now));
 });
 
 test('year precision, cycling amenities and financed lift-compatible searches survive real form saves',async()=>{
@@ -2024,7 +2050,7 @@ test('profile deletion tells users it cannot be restored while preserving existi
  const t=await setup();await t.click({page:'properties'});await t.click({action:'delete',kind:'property',id:'own-p1'});const html=t.document.getElementById('modal-root').innerHTML;assert.match(html,/Törlöd ezt a profilt\?/);assert.match(html,/nem állítható vissza/);assert.match(html,/korábbi párosítások és beszélgetések megmaradnak/);assert.doesNotMatch(html,/Archivál|archivál/);assert.match(html,/>Törlés<\/button>/);const before=t.model.matches().map(item=>item.id);await t.click({action:'confirm-delete',kind:'property',id:'own-p1'});assert.equal(t.model.getState().properties.find(item=>item.id==='own-p1').archived,true);assert.doesNotMatch(t.document.getElementById('app').innerHTML,/data-action="edit" data-kind="property" data-id="own-p1"/);assert.deepEqual(t.model.matches().map(item=>item.id),before);assert.match(t.document.getElementById('toast').textContent,/töröltük/);
 });
 test('refund ledger and saved paid interest show the credited amount without hiding the original like',async()=>{
- const state=createModel({getItem:()=>null,setItem:()=>{}}).getState();state.decisions=[{id:'refunded',actorKind:'search',actorId:'own-s1',propertyId:'p1',searchId:'own-s1',liked:true,charged:1,createdAt:'2026-10-01T00:00:00Z',refundedAt:'2026-10-15T00:00:00Z',property:{id:'p1',ownerId:'u1',ownerAccountType:'private',title:'Visszatérített otthon',city:'Budapest',price:70,area:60,rooms:2,images:[]}}];state.matches=[];state.ledger=[{id:'refund-ledger',kind:'like_refund',amount:1,description:'Kreditvisszatérítés: 14 napig nem érkezett válasz.',createdAt:'2026-10-15T00:00:00Z'}];const t=await setup({hosted:true,authenticated:true,apiOverrides:{getState:async()=>state,matches:async()=>[],outgoingRequests:async()=>({active:state.active,items:[{...state.decisions[0].property,kind:'property',pair:{propertyId:'p1',searchId:'own-s1'},score:100,isExact:true,myDecision:'liked',outgoingDecisionId:'refunded',sentAt:state.decisions[0].createdAt,likedAt:state.decisions[0].createdAt,refundedAt:state.decisions[0].refundedAt,refundedCredits:1,charged:1}],total:1,hasMore:false,likeCost:0})}});await t.click({action:'tab',tab:'liked'});let html=t.document.getElementById('app').innerHTML;assert.match(html,/Kredit visszatérítve/);assert.match(html,/\+1 kredit visszatérítve/);assert.match(html,/Visszatérített otthon/);await t.click({page:'credits'});html=t.document.getElementById('app').innerHTML;assert.match(html,/14 nap után visszatérítve/);assert.match(html,/\+1 kredit/);
+ const state=createModel({getItem:()=>null,setItem:()=>{}}).getState();state.decisions=[{id:'refunded',actorKind:'search',actorId:'own-s1',propertyId:'p1',searchId:'own-s1',liked:true,charged:1,createdAt:'2026-10-01T00:00:00Z',refundedAt:'2026-10-15T00:00:00Z',property:{id:'p1',ownerId:'u1',ownerAccountType:'private',title:'Visszatérített otthon',city:'Budapest',price:70,area:60,rooms:2,images:[]}}];state.matches=[];state.ledger=[{id:'refund-ledger',kind:'like_refund',amount:1,description:'Kreditvisszatérítés: 14 napig nem érkezett válasz.',createdAt:'2026-10-15T00:00:00Z'}];const t=await setup({hosted:true,authenticated:true,apiOverrides:{getState:async()=>state,matches:async()=>[],outgoingRequests:async()=>({active:state.active,items:[{...state.decisions[0].property,kind:'property',pair:{propertyId:'p1',searchId:'own-s1'},score:100,isExact:true,myDecision:'liked',outgoingDecisionId:'refunded',sentAt:state.decisions[0].createdAt,likedAt:state.decisions[0].createdAt,refundedAt:state.decisions[0].refundedAt,refundedCredits:1,charged:1}],total:1,hasMore:false,likeCost:0})}});await t.click({action:'tab',tab:'liked'});let html=t.document.getElementById('app').innerHTML;assert.match(html,/Lejárt: <time datetime="2026-10-15T00:00:00.000Z">/);assert.match(html,/\+1 kredit visszatérítve/);assert.match(html,/Visszatérített otthon/);await t.click({page:'credits'});html=t.document.getElementById('app').innerHTML;assert.match(html,/14 nap után visszatérítve/);assert.match(html,/\+1 kredit/);
 });
 
 test('public and authentication routes cannot act on a hidden paid discovery candidate',async()=>{
@@ -4747,7 +4773,7 @@ test('outgoing status groups show seen/rejected dates and keep each sending labe
  const local=createModel({getItem:()=>null,setItem:()=>{}}),baseline=local.getState(),candidate=local.feed()[0],at=new Date(Date.now()-3*86400000).toISOString();
  const items=[{...candidate,id:'waiting',title:'Visszajelzésre vár',sentAt:at,likedAt:at,recipientSeenAt:at,status:'pending',myDecision:'liked'},{...candidate,id:'rejected',title:'Elutasított otthon',sentAt:at,likedAt:at,recipientSeenAt:at,rejectedAt:at,replyDecision:'passed',status:'rejected',myDecision:'liked'},{...candidate,id:'expired',title:'Lejárt otthon',sentAt:at,likedAt:at,expiresAt:at,status:'expired',isExpired:true,myDecision:'liked'}];
  const t=await setup({hosted:true,authenticated:true,apiOverrides:{getState:async()=>baseline,outgoingRequests:async()=>({active:baseline.active,items,total:3,hasMore:false,sort:'status'})}});await t.click({page:'outgoing'});
- const html=t.document.getElementById('app').innerHTML;assert.match(html,/Akiknek kapcsolatfelvételi kérelmet küldtél\./);assert.match(html,/Látta 3 napja/);assert.match(html,/Elutasítva <time/);assert.match(html,/Elutasított kérelmek/);assert.match(html,/Lejárt kérelmek/);assert.equal((html.match(/class="outgoing-sent-footer"/g)||[]).length,3);assert.equal((html.match(/Látta /g)||[]).length,1,'A rejected request replaces the seen label');assert.ok(html.indexOf('data-id="waiting"')<html.indexOf('data-id="rejected"'));assert.ok(html.indexOf('data-id="rejected"')<html.indexOf('data-id="expired"'));
+ const html=t.document.getElementById('app').innerHTML;assert.match(html,/Akiknek kapcsolatfelvételi kérelmet küldtél\./);assert.match(html,/Látta 3 napja/);assert.match(html,/Elutasítva <time/);assert.match(html,/Elutasított kérelmek/);assert.match(html,/Lejárt kérelmek/);assert.ok(html.includes('Lejárt: <time datetime="'+at+'">'),'Expired requests show the actual expiration date in their corner label');assert.equal((html.match(/class="outgoing-sent-footer"/g)||[]).length,3);assert.equal((html.match(/Látta /g)||[]).length,1,'A rejected request replaces the seen label');assert.ok(html.indexOf('data-id="waiting"')<html.indexOf('data-id="rejected"'));assert.ok(html.indexOf('data-id="rejected"')<html.indexOf('data-id="expired"'));
 });
 
 test('outgoing sort changes issue only one bounded outgoing read and date grouping has no empty months',async()=>{
@@ -4773,4 +4799,32 @@ test('outgoing date continuation appends into existing months without duplicate 
  const local=createModel({getItem:()=>null,setItem:()=>{}}),baseline=local.getState(),candidate=local.feed()[0],reads=[];
  const make=(id,sentAt)=>({...candidate,id,outgoingDecisionId:'sent-'+id,title:id,sentAt,status:'pending'});
  const t=await setup({hosted:true,authenticated:true,apiOverrides:{getState:async()=>baseline,outgoingRequests:async options=>{reads.push(options);return options.sort==='date'?{active:baseline.active,items:options.cursor?[make('dec-second','2026-12-18T10:00:00Z'),make('oct-first','2026-10-19T10:00:00Z')]:[make('dec-first','2026-12-19T10:00:00Z')],total:3,limit:1,hasMore:!options.cursor,nextCursor:options.cursor?null:'next-date',sort:'date'}:{active:baseline.active,items:[],total:0,hasMore:false,sort:'status'};}}});await t.click({page:'outgoing'});const select=t.document.getElementById('outgoing-sort');select.value='date';await select.handlers.change({currentTarget:select});await t.click({action:'activity-page-retry',activityPage:'outgoing'});await settle();assert.equal(reads.at(-1).sort,'date');assert.equal(reads.at(-1).cursor,'next-date');const html=t.document.getElementById('app').innerHTML;assert.equal((html.match(/outgoing-month-section/g)||[]).length,2);assert.equal((html.match(/id="outgoing-section-2026-12"/g)||[]).length,1);assert.equal((html.match(/class="[^"]*outgoing-card/g)||[]).length,3);assert.ok(html.indexOf('data-id="dec-first"')<html.indexOf('data-id="dec-second"'));assert.ok(html.indexOf('data-id="dec-second"')<html.indexOf('data-id="oct-first"'));
+});
+
+test('confirmed credit changes survive header remounts while initial and same-balance profile reads stay silent',async()=>{
+ const local=createModel({getItem:()=>null,setItem(){}});let snapshot=local.getState(),reads=0;
+ const t=await setup({hosted:true,authenticated:true,captureTimers:true,apiOverrides:{getState:()=>{reads++;return structuredClone(snapshot);}}});
+ assert.equal(t.document.getElementById('workspace-credit-feedback'),null,'The initial account balance is not a transaction');
+ const before=t.ui.getModelState().credits,scope=t.ui.captureDecisionScope(t.ui.getRecommendations()[0]),beforeReads=reads;snapshot.credits=before-2;
+ assert.equal(t.ui.applyFinancialReceipt({credits:snapshot.credits},scope),true);assert.equal(reads,beforeReads,'Animating a confirmed debit never fetches the account');
+ const control=t.document.getElementById('workspace-credit-balance'),first=t.document.getElementById('workspace-credit-feedback'),sequence=control.dataset.creditChange;
+ assert.ok(control.classList.contains('is-credit-debit'));assert.equal(first.textContent,'-2 kredit');assert.equal(t.document.getElementById('workspace-credit-amount').textContent,String(snapshot.credits));
+ await t.ui.render();const replacement=t.document.getElementById('workspace-credit-balance');assert.notEqual(replacement,control,'Discovery can replace its whole header after the decision');assert.equal(replacement.dataset.creditChange,sequence,'The same transaction resumes rather than restarting');assert.equal(t.document.getElementById('workspace-credit-feedback').textContent,'-2 kredit');
+ t.timers.findLast(timer=>timer.delay===2800).callback();assert.equal(t.document.getElementById('workspace-credit-feedback'),null);
+ snapshot.active={kind:'search',id:snapshot.searches.find(row=>row.id!==snapshot.active.id).id};await t.ui.render();assert.equal(t.document.getElementById('workspace-credit-feedback'),null,'Selecting a different profile does not invent an account-wide charge');
+ snapshot.credits-=1;snapshot.active={kind:'property',id:snapshot.properties[0].id};await t.ui.render();assert.equal(t.document.getElementById('workspace-credit-feedback').textContent,'-1 kredit','A real delta still appears when a different profile becomes active in the same response');
+});
+
+test('credit grants show their signed amount and logout retires both the feedback and late receipt',async()=>{
+ const t=await setup({hosted:true,authenticated:true,captureTimers:true}),scope=t.ui.captureDecisionScope(t.ui.getRecommendations()[0]),before=t.ui.getModelState().credits;
+ await t.click({action:'confirm-test-credits',amount:'20'});assert.equal(t.ui.getModelState().credits,before+20);assert.equal(t.document.getElementById('workspace-credit-feedback').textContent,'+20 kredit');assert.ok(t.document.getElementById('workspace-credit-balance').classList.contains('is-credit-addition'));
+ await t.click({action:'disconnect'});assert.equal(t.document.getElementById('workspace-credit-feedback'),null);assert.equal(t.document.getElementById('workspace-credit-balance'),null);assert.equal(t.ui.applyFinancialReceipt({credits:before-2},scope),false,'A receipt from the signed-out account cannot animate the public header');t.runTimers();assert.equal(t.document.getElementById('workspace-credit-feedback'),null);
+});
+
+test('returning to a public page after a paid action keeps the confirmed balance above an older landing snapshot',async()=>{
+ const local=createModel({getItem:()=>null,setItem(){}});let snapshot=local.getState(),hold=false,release;
+ const t=await setup({hosted:true,authenticated:true,hash:'#landing',captureTimers:true,apiOverrides:{getState:async()=>{if(hold)await new Promise(resolve=>{release=resolve;});return structuredClone(snapshot);}}});await settle();
+ await t.click({page:'discover'});const before=t.ui.getModelState().credits,scope=t.ui.captureDecisionScope(t.ui.getRecommendations()[0]);snapshot.credits=before-2;assert.equal(t.ui.applyFinancialReceipt({credits:snapshot.credits},scope),true);
+ hold=true;const returning=t.click({action:'landing'});await settle();assert.equal(t.document.getElementById('workspace-credit-balance').getAttribute('aria-label'),`${snapshot.credits} kredit – egyenleg`,'The old public snapshot cannot restore a pre-charge balance while its normal read is pending');assert.equal(t.document.getElementById('workspace-credit-feedback').textContent,'-2 kredit');
+ hold=false;release();await returning;await settle();assert.equal(t.document.getElementById('workspace-credit-feedback').textContent,'-2 kredit','The normal landing refresh must not invent a compensating credit grant');
 });

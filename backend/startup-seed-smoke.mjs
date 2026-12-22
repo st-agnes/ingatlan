@@ -22,7 +22,7 @@ if(mode==='--production'){assert.equal(health.deployment,'production');assert.eq
 else{assert.equal(health.deployment,'test');assert.equal(health.testDataVersion,version);}
 const agent=DEMO_USERS.find(user=>user.accountType==='agent'),scenario=FEEDBACK_TEST_SCENARIO,scenarioKeys=new Set([scenario.seller,scenario.buyer]);
 const quarterAccountKeys=new Set(['reka','bence','julia','marton']);
-const activityExpected={activitybuyer:{credits:468,decisions:43,matches:5,ledger:17,notifications:104,unread:100,incoming:64,timely:62},activityseller:{credits:438,decisions:31,matches:4,ledger:32,notifications:100,unread:96,incoming:63,timely:61},activityagent:{credits:490,decisions:7,matches:1,ledger:8,notifications:71,unread:70,incoming:61,timely:61}};
+const activityExpected={activitybuyer:{credits:468,decisions:43,matches:5,ledger:17,notifications:104,unread:100,incoming:64,timely:62},activityseller:{credits:440,decisions:31,matches:4,ledger:33,notifications:101,unread:97,incoming:63,timely:61},activityagent:{credits:490,decisions:7,matches:1,ledger:8,notifications:71,unread:70,incoming:61,timely:61}};
 const secondaryInboxes={activitybuyer:[['search','activitybuyer-search-2',4],['search','activitybuyer-seller-search-1',2]],
  activityseller:[['property','activityseller-property-2',4],['property','activityseller-buyer-property-10',3]],activityagent:[['search','activityagent-search-2',5]]};
 const accounts=[...DEMO_USERS.slice(0,3),agent,...DEMO_USERS.filter(user=>scenarioKeys.has(user.key)||quarterAccountKeys.has(user.key)||Object.hasOwn(activityExpected,user.key))];
@@ -36,8 +36,9 @@ function expectedAccount(user){
    if(catalog(kind==='property'?source.property:source.search).owner!==user.key)continue;
    const cost=kind==='property'?2:user.accountType==='agent'?1:0;
    decisions++;totalCharged+=cost;if(cost>0)charges++;
-   if(cost>0&&source.actors.length===1&&(source.minutesAgo??0)>=14*1440&&!source.recipientSeen){refunds++;totalRefunded+=cost;}
+   if(cost>0&&source.actors.length===1&&!source.rejectedBy&&(source.minutesAgo??0)>=14*1440&&!source.recipientSeen){refunds++;totalRefunded+=cost;}
   }
+  if(source.rejectedBy&&catalog(source.rejectedBy==='property'?source.property:source.search).owner===user.key)decisions++;
   if(source.actors.length===2&&[catalog(source.property).owner,catalog(source.search).owner].includes(user.key))matches++;
  }
  const trialCharge=user.key===scenario.seller?10:0;
@@ -231,6 +232,13 @@ async function seededActivity(f,rows){
   assert.equal(notices.total,expected.notifications);assert.equal(notices.items.length,expected.notifications);assert.equal(notices.unreadCount,expected.unread);assert.equal(row.profile.unreadNotificationCount,expected.unread);assert.equal(notices.newCount,expected.notifications);assert.equal(row.profile.newNotificationCount,expected.notifications);
   assert.equal(notices.items.filter(item=>item.readAt).length,expected.notifications-expected.unread,'Fixture event reads preserve independent unread counters');
   if(key!=='activityagent'){
+   const sent=await api('/outgoing-likes?limit=50',{token});assert.deepEqual(sent.active,row.entities.active);assert.equal(sent.hasMore,false);
+   const rejected=sent.items.filter(item=>item.status==='rejected'),expired=sent.items.filter(item=>item.status==='expired');
+   assert.equal(rejected.length,1);assert.equal(rejected[0].replyDecision,'passed');assert.ok(rejected[0].recipientSeenAt&&rejected[0].rejectedAt);
+   assert.equal(Date.parse(rejected[0].rejectedAt)-Date.parse(rejected[0].recipientSeenAt),1000);
+   assert.equal(expired.length,2);assert.equal(expired.filter(item=>item.recipientSeenAt).length,1);assert.ok(expired.every(item=>item.isExpired&&Date.parse(item.expiresAt)<=Date.now()));
+   assert.ok(sent.items.some(item=>item.status==='pending'));assert.ok(sent.items.every(item=>!item.matchId&&item.replyDecision!=='liked'));
+   if(key==='activityseller')assert.equal(expired.filter(item=>item.refundedAt).length,1);else assert.ok(expired.every(item=>!item.refundedAt));
    const active=row.matches.filter(item=>(row.entities.active.kind==='search'?item.searchRequest.id:item.property.id)===row.entities.active.id);
    assert.equal(active.length,3,'The initially active profile has several ready conversations');
    assert.equal(new Set(active.map(item=>item.contact.id)).size,3,'Active conversations involve different people');
