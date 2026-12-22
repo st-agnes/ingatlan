@@ -32,7 +32,7 @@ async function verifyWorkspace(browser,viewport){
   await go(page);
   assert.equal((await current(page)).user.accountType,'agent');assert.equal((await current(page)).credits,1);
   let candidate=await first(page);assert.equal(candidate.id,'p1');assert.equal(candidate.ownerAccountType,'private');
-  assert.match(await page.locator('.decision-like-caption').innerText(),/Vegyük fel a kapcsolatot!\s+1 kredit/);assert.equal(await page.locator('.discovery-decision-dock .card-actions>button').count(),2);assert.equal(await page.locator('.discovery-decision-dock [data-action="details"]').count(),0);
+  assert.equal(await page.locator('.decision-like-caption .decision-credit-cost').getAttribute('aria-label'),'1 kredit');assert.equal(await page.locator('.decision-like-caption small').count(),0,'The paid action uses an inline coin without an extra credit line');assert.equal(await page.locator('.discovery-decision-dock .card-actions>button').count(),2);assert.equal(await page.locator('.discovery-decision-dock [data-action="details"]').count(),0);
   assert.equal(await page.locator('#candidate .agent-badge').count(),0,'A private owner must not inherit the current agent actor badge');
   assert.match(await page.locator('#candidate .private-badge').getAttribute('aria-label'),/Magánszemély/);
   assert.equal(await page.evaluate(async()=> (await import('/model.js')).model.feed().every(item=>item.ownerAccountType==='private')),true,'Agent searches must exclude all agent counterparties');
