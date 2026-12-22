@@ -388,7 +388,7 @@ test('a refreshed expired or answered request removes its old detail tab without
  }
 });
 test('a late authorized connection keeps a cross-profile exclusion blocked without extra own-profile copy',async()=>{
- const blocked={...context,canDecide:false,unavailableReason:'already_connected'},pending=deferred(),author={outerHTML:''},dock={outerHTML:''},notice={innerHTML:''},stateOptions=[],h=harness({getListingContext:async()=>blocked});
+ const blocked={...context,canDecide:false,unavailableReason:'already_connected'},pending=deferred(),author={outerHTML:''},dock={outerHTML:'',querySelector:()=>null},notice={innerHTML:''},stateOptions=[],h=harness({getListingContext:async()=>blocked});
  const original=h.ctx.document.getElementById;h.ctx.document.getElementById=id=>id==='public-listing-author'?author:id==='public-listing-connection-context'?notice:original(id);
  const query=h.ctx.document.querySelector;h.ctx.document.querySelector=selector=>selector==='.public-listing-decision-dock'?(dock.outerHTML?dock:null):selector==='.public-listing-page>.landing-footer'?{insertAdjacentHTML(position,markup){assert.equal(position,'beforebegin');dock.outerHTML=markup;}}:query(selector);
  h.ctx.model.getListingConnection=async()=>pending.promise;h.ctx.model.getState=async options=>{stateOptions.push(options);return {user:{id:'viewer'},active:{kind:'search',id:'active-search'}};};
@@ -414,7 +414,7 @@ test('contact action reuses an in-flight authorized lookup and fences navigation
  }
 });
 test('a disconnected optional lookup leaves existing decision controls untouched',async()=>{
- const h=harness(),dock={outerHTML:'Unchanged decision controls'},query=h.ctx.document.querySelector;
+ const h=harness(),dock={outerHTML:'Unchanged decision controls',querySelector:()=>null},query=h.ctx.document.querySelector;
  h.ctx.document.querySelector=selector=>selector==='.public-listing-decision-dock'?dock:query(selector);h.ctx.model.getListingConnection=async()=>({connected:false});
  await h.api.publicListingPage();await settleConnection();assert.equal(dock.outerHTML,'Unchanged decision controls');assert.equal(h.api.view.connection,null);
 });
