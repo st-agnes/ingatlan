@@ -112,9 +112,9 @@ class Element {
   if(this.tagName==='FORM'){let valid=true;for(const element of this.elements)if(!element.checkValidity())valid=false;return valid;}
   if(!this.willValidate)return true;
   if(this.validity.valid)return true;
-  this.dispatchEvent({type:'invalid',bubbles:false,defaultPrevented:false,preventDefault(){this.defaultPrevented=true;}});return false;
+  const event={type:'invalid',bubbles:false,defaultPrevented:false,preventDefault(){this.defaultPrevented=true;}};this.lastInvalidEvent=event;this.dispatchEvent(event);return false;
  }
- reportValidity(){this.reportedValidity++;return this.checkValidity();}
+ reportValidity(){this.reportedValidity++;const valid=this.checkValidity();if(!valid&&!this.lastInvalidEvent?.defaultPrevented&&this.offsetParent!==null&&this.doc.activeElement!==this)this.focus();return valid;}
 
  focus(){this.doc.activeElement=this;this.doc.focusEvents.push(this.id);}
  get offsetParent(){if(this.type==='hidden')return null;for(let node=this;node;node=node.parentElement)if(node.hidden||node.classList?.contains('hidden')||node.style?.display==='none')return null;return this.doc.getElementById('modal-root');}
@@ -398,7 +398,7 @@ test('native form errors use informal Hungarian and corrected values release onl
  const t=await setup({hosted:true}),app=t.document.getElementById('app');
  app.innerHTML='<form id="native-form"><input id="native-email" type="email" required><input id="native-password" type="password" minlength="6" required><input id="native-count" type="number" min="2" max="10" step="2"><input id="native-pattern" pattern="[A-Z]{2}"><input id="native-web" type="url"><button id="native-submit" type="submit">Mentés</button></form>';
  const email=t.document.getElementById('native-email'),password=t.document.getElementById('native-password'),count=t.document.getElementById('native-count'),pattern=t.document.getElementById('native-pattern'),web=t.document.getElementById('native-web');
- assert.equal(t.ui.reportInformalValidity(email),false);assert.equal(email.validationMessage,'Add meg az e-mail-címedet.');
+ assert.equal(t.ui.reportInformalValidity(email),false);assert.equal(email.validationMessage,'Add meg az e-mail-címedet.');assert.equal(email.lastInvalidEvent.defaultPrevented,false,'Ordinary controls retain the original native validation bubble');assert.equal(t.document.getElementById('native-email-validation-error'),null,'A native input never gets a second inline presenter');
  email.value='hibás-cím';formInputEvent(t,email,'input');assert.equal(email.validationMessage,'');assert.equal(t.ui.checkInformalValidity(email),false);assert.equal(email.validationMessage,'Adj meg egy érvényes e-mail-címet.');
  email.value='anna@example.hu';assert.equal(t.ui.checkInformalValidity(email),true,'Programmatic validation clears the owned stale error before reevaluating');assert.equal(email.validationMessage,'');
  password.value='rövid';formInputEvent(t,password,'input');assert.equal(t.ui.reportInformalValidity(password),false);assert.equal(password.validationMessage,'Legalább 6 karaktert adj meg.');password.value='hosszabb';formInputEvent(t,password,'input');assert.equal(password.checkValidity(),true);
@@ -2495,7 +2495,7 @@ test('search editor exposes named stages, validates the current topic and retain
  for(const label of ['Helyszín','Ingatlan típusa','Ár és méret','Ingatlanjellemzők','Kényelem és felszereltség','További elképzelések'])assert.ok(html.includes(label),label);
  assert.equal(editorStep(t),0);assert.equal(t.document.getElementById('editor-back').hidden,true);
  await editorAction(t,'editor-next');assert.equal(editorStep(t),0);assert.equal(t.document.activeElement.id,'location-input');
- assert.ok(t.document.getElementById('location-input').reportedValidity>0);assert.equal(saved.length,0);
+ assert.equal(t.document.getElementById('location-input').reportedValidity,0,'The explicit location presenter never opens a duplicate browser bubble');assert.equal(t.document.getElementById('location-error').hidden,false);assert.equal(saved.length,0);
  await chooseLocation(t,'city:Debrecen');await chooseLocation(t,'city:Hajdúszoboszló');
  await editorAction(t,'editor-next');assert.equal(editorStep(t),1);
  assert.equal(t.document.getElementById('editor-step-button-1').getAttribute('aria-current'),'step');
@@ -2560,7 +2560,7 @@ test('wizard range errors stay in the price and size topic and future-step click
  const t=await setup();t.ui.openEditor('search');
  await editorAction(t,'editor-step-button-5');assert.equal(editorStep(t),0,'A future topic cannot bypass missing required earlier details');assert.equal(t.document.activeElement.id,'location-input');
  await chooseLocation(t,'city:Debrecen');await editorAction(t,'editor-next');chooseEditorType(t,'Lakás');assert.equal(editorStep(t),2);
- t.document.getElementById('f-minPrice').value='100';t.document.getElementById('f-maxPrice').value='80';await editorAction(t,'editor-next');assert.equal(editorStep(t),2);assert.ok(t.document.activeElement.validationMessage);
+ t.document.getElementById('f-minPrice').value='100';t.document.getElementById('f-maxPrice').value='80';await editorAction(t,'editor-next');assert.equal(editorStep(t),2);const maximum=t.document.getElementById('f-maxPrice');assert.equal(t.document.activeElement,maximum);assert.match(maximum.validationMessage,/nem lehet kisebb/);assert.ok(maximum.reportedValidity>0);assert.equal(maximum.lastInvalidEvent.defaultPrevented,false);assert.equal(t.document.getElementById('f-maxPrice-validation-error'),null,'An invalid bound has its native bubble without an inline copy');
  t.document.getElementById('f-minPrice').value='';t.document.getElementById('f-minArea').value='40';await editorAction(t,'editor-next');assert.equal(editorStep(t),3);
  await editorAction(t,'editor-back');assert.equal(editorStep(t),2);assert.equal(t.document.getElementById('f-maxPrice').value,'80');
 });
@@ -3807,7 +3807,7 @@ test('top and bottom wizard actions share validation, preserve manual type choic
    for(const suffix of ['', '-top']){assert.equal(t.document.getElementById('editor-back'+suffix).hidden,step===0);assert.equal(t.document.getElementById('editor-next'+suffix).hidden,step===5);assert.equal(t.document.getElementById('editor-save'+suffix).hidden,step!==5);assert.equal(t.document.getElementById('editor-save'+suffix).type,'submit');}
    if(step===1){selectEditorType(t,'Lakás');assert.equal(editorStep(t),1);}
    if(step===3&&kind==='property')fillRequiredSellerAttributes(t);
-   if(step===2){const required=t.document.getElementById(kind==='property'?'f-price':'f-maxPrice');required.value='';await editorAction(t,'editor-next-top');assert.equal(editorStep(t),2);assert.equal(t.document.activeElement.id,required.id);const error=t.document.getElementById(required.id+'-validation-error');assert.ok(error);assert.equal(error.hidden,false);assert.equal(error.getAttribute('role'),'alert');assert.ok(error.classList.contains('editor-field-error'));assert.ok(error.textContent.trim());assert.equal(required.getAttribute('aria-invalid'),'true');assert.ok((required.getAttribute('aria-describedby')||'').includes(error.id));setEditorValues(t,kind==='property'?{price:'85',area:'65',wholeRooms:'2',halfRooms:'1'}:{maxPrice:'90',minArea:'40',minRooms:'2',maxRooms:''});}
+   if(step===2){const required=t.document.getElementById(kind==='property'?'f-price':'f-maxPrice');required.value='';await editorAction(t,'editor-next-top');assert.equal(editorStep(t),2);assert.equal(t.document.activeElement.id,required.id);assert.equal(t.document.getElementById(required.id+'-validation-error'),null,'Normal inputs keep native feedback without an inline copy');assert.ok(required.validationMessage.trim());assert.ok(required.reportedValidity>0);assert.equal(required.lastInvalidEvent.defaultPrevented,false);assert.equal(required.getAttribute('aria-invalid'),'true');setEditorValues(t,kind==='property'?{price:'85',area:'65',wholeRooms:'2',halfRooms:'1'}:{maxPrice:'90',minArea:'40',minRooms:'2',maxRooms:''});}
    assert.equal(calls.length,0,'Neither topic navigation nor validation may save the entity');
    if(step<5)await editorAction(t,step%2?'editor-next':'editor-next-top');
   }

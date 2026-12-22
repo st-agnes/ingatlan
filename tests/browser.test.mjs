@@ -196,6 +196,34 @@ async function verifyViewport(browser, viewport) {
   }
 }
 
+async function verifyNativeBounds(browser,viewport){
+ const context=await browser.newContext({viewport:{width:viewport.width,height:viewport.height},hasTouch:viewport.touch,reducedMotion:'reduce'});await mockMapTiles(context);await context.route('https://fonts.googleapis.com/**',route=>route.abort());await context.route('https://fonts.gstatic.com/**',route=>route.abort());
+ const page=await context.newPage();page.setDefaultTimeout(6000);const interact=locator=>viewport.touch?locator.tap():locator.click(),errors=[];page.on('pageerror',error=>errors.push(error.message));
+ try{
+  await page.goto(origin+'/#searches',{waitUntil:'domcontentloaded'});await page.locator('[data-action="edit"][data-kind="search"]').first().click();await page.locator('#entity-form').waitFor();await editorField(page,'#f-maxPrice',interact);
+  await page.evaluate(()=>{globalThis.inlineInvalidEvents=[];document.addEventListener('invalid',event=>globalThis.inlineInvalidEvents.push({id:event.target.id,prevented:event.defaultPrevented}),true);});
+  const pairGeometry=()=>page.evaluate(()=>{
+   const rect=node=>{const box=node.getBoundingClientRect();return {left:box.left,right:box.right,top:box.top,bottom:box.bottom,width:box.width};},rows=[['f-minPrice','f-maxPrice'],['f-minArea','f-maxArea']].map(ids=>ids.map(id=>({id,input:rect(document.getElementById(id)),label:rect(document.querySelector('label[for="'+id+'"]'))})));
+   return {rows,overflow:document.documentElement.scrollWidth>innerWidth+1,hide:rect(document.querySelector('.budget-hide-choice')),maximum:rect(document.getElementById('f-maxPrice')),required:!!document.querySelector('label[for="f-maxPrice"] .required-marker')};
+  });
+  const geometry=await pairGeometry();assert.equal(geometry.overflow,false);assert.equal(geometry.required,true,'The shortened maximum caption keeps its required marker');
+  for(const [minimum,maximum]of geometry.rows){assert.ok(Math.abs(minimum.input.top-maximum.input.top)<=1,'Each minimum/maximum pair stays aligned in one row even on mobile');assert.ok(maximum.input.left>=minimum.input.right+4,'The paired fields do not overlap');assert.ok(minimum.input.width>=100&&maximum.input.width>=100,'Both bounds remain usable for typing');}
+  for(const [id,label]of [['minPrice','Minimum (millió Ft)'],['maxPrice','Maximum (millió Ft)'],['minArea','Minimum (m²)'],['maxArea','Maximum (m²)']])assert.ok((await page.locator('label[for="f-'+id+'"]').innerText()).includes(label),'Each short bound caption retains its unit');
+  assert.ok(geometry.hide.left>=geometry.maximum.left&&geometry.hide.right<=geometry.maximum.right+1,'Hiding stays inside the maximum-price field column');
+  const maximum=page.locator('#f-maxPrice');await maximum.fill('');await interact(page.locator('#editor-next'));assert.equal(await page.locator('#entity-form').getAttribute('data-editor-current-step'),'2');
+  const assertNativeError=async(id,message)=>{
+   const input=page.locator('#'+id);assert.match(await input.evaluate(input=>input.validationMessage),message);assert.equal(await page.locator('#'+id+'-validation-error').count(),0,'Native controls do not also create a duplicate inline error');assert.equal(await page.locator('#editor-step-2 .editor-field-error:visible').count(),0,'The native bubble is the only feedback for a normal input');
+   await input.scrollIntoViewIfNeeded();assert.equal(await input.evaluate(input=>{const box=input.getBoundingClientRect();return document.elementFromPoint(box.left+box.width/2,box.top+box.height/2)===input;}),true,'The invalid field stays directly clickable');
+  };
+  await assertNativeError('f-maxPrice',/maximum árat/);assert.ok(await page.evaluate(()=>inlineInvalidEvents.some(event=>event.id==='f-maxPrice')&&inlineInvalidEvents.every(event=>!event.prevented)),'Native validation remains enabled without a second inline message');
+  await maximum.fill('90');assert.equal(await maximum.evaluate(input=>input.validationMessage),'','Correcting a required field releases its native validation error');assert.equal(await maximum.inputValue(),'90');
+  await page.locator('#f-minPrice').fill('100');await interact(page.locator('#editor-next'));await assertNativeError('f-maxPrice',/nem lehet kisebb/);await maximum.fill('110');assert.equal(await maximum.evaluate(input=>input.validationMessage),'');
+  await page.locator('#f-minPrice').fill('');await page.locator('#f-hideMaxPrice').check();const publicMaximum=page.locator('#f-publicMaxPrice');assert.equal(await publicMaximum.evaluate(input=>input.required),true);const privateBox=await maximum.boundingBox(),publicBox=await publicMaximum.boundingBox();assert.ok(publicBox.y>=privateBox.y+privateBox.height,'The optional displayed budget occupies its next row');await publicMaximum.fill('');await interact(page.locator('#editor-next'));await assertNativeError('f-publicMaxPrice',/megjelenített maximum/);await page.locator('#f-hideMaxPrice').uncheck();assert.equal(await page.locator('#public-max-price-field').isVisible(),false);assert.equal(await publicMaximum.isDisabled(),true);
+  await page.locator('#f-minArea').fill('60');await page.locator('#f-maxArea').fill('50');await interact(page.locator('#editor-next'));await assertNativeError('f-maxArea',/nem lehet kisebb/);await page.locator('#f-maxArea').fill('70');assert.equal(await page.locator('#f-maxArea').evaluate(input=>input.validationMessage),'');assert.equal((await pairGeometry()).overflow,false);assert.deepEqual(errors,[]);
+  console.log(`Native bounds ${viewport.name}: aligned price/area pairs, short labels and units, required markers, hidden public budget, one native error without an inline duplicate and editable corrections passed.`);
+ }catch(error){await mkdir(screenshots,{recursive:true});await page.screenshot({path:resolve(screenshots,`inline-bounds-${viewport.name}-failure.png`),fullPage:true}).catch(()=>{});throw error;}finally{await context.close();}
+}
+
 const browser = await chromium.launch({ headless: true });
 let failures = 0;
 try {
@@ -207,6 +235,7 @@ try {
       console.error(`Browser ${viewport.name} failed: ${error.stack || error}`);
     }
   }
+  for(const viewport of [{name:'narrow',width:320,height:844,touch:true},...viewports])try{await verifyNativeBounds(browser,viewport);}catch(error){failures++;console.error(`Native bounds ${viewport.name}: ${error.stack||error}`);}
 } finally {
   await browser.close();
 }
