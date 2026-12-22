@@ -18,6 +18,7 @@ test('each audience has readable public content and a direct no-auth wizard entr
     assert.doesNotMatch(html,/<script|googletagmanager|google-analytics|doubleclick|gtag\(/i,'Campaign content must not activate tracking or advertising');
     assert.match(html,/kölcsönös (?:az )?érdeklődés/i);
   }
+  assert.match(campaignPage('seller'),/data-discovery-when-signed-in="true"/,'The general seller campaign CTA can route an existing account to discovery');
   assert.equal(campaignAudience('/eladoknak/extra'),null);
   assert.throws(()=>campaignPage('unknown'));
 });

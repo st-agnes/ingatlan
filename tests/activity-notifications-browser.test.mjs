@@ -77,9 +77,19 @@ async function fixture(browser,viewport){
   const nativeFetch=globalThis.fetch.bind(globalThis);
   globalThis.fetch=(input,options={})=>{
    const url=new URL(typeof input==='string'||input instanceof URL?String(input):input.url,location.href),method=String(options.method||input?.method||'GET').toUpperCase();
-   if(url.pathname!=='/api/incoming-likes/seen'||method!=='POST')return nativeFetch(input,options);
-   let painted=false;try{const ids=JSON.parse(options.body).decisionIds,root=document.querySelector('.modal')||document,visible=new Set([...root.querySelectorAll('[data-incoming-decision-id]')].filter(element=>element.offsetParent!==null&&element.getClientRects().length>0).map(element=>element.dataset.incomingDecisionId));painted=Array.isArray(ids)&&ids.length>0&&ids.every(id=>typeof id==='string'&&visible.has(id));}catch{}
-   const headers=new Headers(options.headers||input?.headers);headers.set('x-fixture-painted-incoming-receipt',painted?'yes':'no');return nativeFetch(input,{...options,headers});
+   const incoming=url.pathname==='/api/incoming-likes/seen',matches=url.pathname==='/api/matches/seen';
+   if((!incoming&&!matches)||method!=='POST')return nativeFetch(input,options);
+   const headers=new Headers(options.headers||input?.headers),root=document.querySelector('.modal')||document;
+   if(matches){
+    // Capture before the synchronous fetch: the intercepted request can reach
+    // its route handler after a legitimate navigation has retired these cards.
+    const matchIds=[...root.querySelectorAll('[data-seen-match-id]')].filter(element=>element.offsetParent!==null&&element.getClientRects().length>0).map(element=>element.dataset.seenMatchId);
+    headers.set('x-fixture-painted-match-receipt',JSON.stringify({matchIds,visibility:document.visibilityState,hidden:document.hidden}));
+   }else{
+    let painted=false;try{const ids=JSON.parse(options.body).decisionIds,visible=new Set([...root.querySelectorAll('[data-incoming-decision-id]')].filter(element=>element.offsetParent!==null&&element.getClientRects().length>0).map(element=>element.dataset.incomingDecisionId));painted=Array.isArray(ids)&&ids.length>0&&ids.every(id=>typeof id==='string'&&visible.has(id));}catch{}
+    headers.set('x-fixture-painted-incoming-receipt',painted?'yes':'no');
+   }
+   return nativeFetch(input,{...options,headers});
   };
  });
  await context.route('https://fonts.googleapis.com/**',route=>route.abort());await context.route('https://fonts.gstatic.com/**',route=>route.abort());
@@ -132,9 +142,9 @@ async function fixture(browser,viewport){
   }
   if(path==='/matches/seen'&&method==='POST'){
    const body=request.postDataJSON();assert.deepEqual(Object.keys(body),['matchIds']);assert.ok(Array.isArray(body.matchIds)&&body.matchIds.length>0&&body.matchIds.length<=500);assert.equal(new Set(body.matchIds).size,body.matchIds.length);
-   const painted=await paintSnapshot();if(!painted)return;
-   assert.ok(body.matchIds.every(id=>painted.matchIds.includes(id)),'Every acknowledged match must have a visible rendered card, conversation or mutual-interest dialog');
-   assert.equal(painted.visibility,'visible');server.seenReads.push([...body.matchIds]);
+   const painted=JSON.parse(request.headers()['x-fixture-painted-match-receipt']||'null');
+   assert.ok(painted&&Array.isArray(painted.matchIds)&&body.matchIds.every(id=>typeof id==='string'&&painted.matchIds.includes(id)),'Every acknowledged match must have a visible rendered card, conversation or mutual-interest dialog at dispatch');
+   assert.equal(painted.visibility,'visible');assert.equal(painted.hidden,false);server.seenReads.push([...body.matchIds]);
    const pending=server.seenGate;if(pending)await pending.promise;
    const items=body.matchIds.map(id=>server.matches.find(item=>item.id===id)).filter(Boolean);for(const item of items)item.seenAt??=tick();
    return json({items:items.map(item=>({id:item.id,seenAt:item.seenAt}))});

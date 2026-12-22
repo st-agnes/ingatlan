@@ -19,7 +19,7 @@ export function campaignBenefits(audience){return pageFor(audience).benefits.map
 export function campaignAudience(pathname=''){return /^\/eladoknak\/?$/.test(pathname)?'seller':/^\/otthonkeresoknek\/?$/.test(pathname)?'buyer':null;}
 export function campaignPage(audience){
  const p=pageFor(audience),seller=audience==='seller';
- const action=(label,className)=>`<a class="${className}" href="/#onboarding?kind=${p.kind}" data-action="onboarding-start" data-kind="${p.kind}">${label} ${arrow}</a>`;
+ const action=(label,className)=>`<a class="${className}" href="/#onboarding?kind=${p.kind}" data-action="onboarding-start" data-kind="${p.kind}"${seller&&label===p.cta?' data-discovery-when-signed-in="true"':''}>${label} ${arrow}</a>`;
  const cta=(label=p.cta)=>action(label,'btn btn-orange campaign-primary');
  const benefits=(extra='')=>`<section class="campaign-benefits${extra}" aria-label="Miért lakáspiac.com?">${p.benefits.map(([name,title,copy])=>`<article><span class="campaign-benefit-icon">${icon(name)}</span><h2>${title}</h2><p>${copy}</p></article>`).join('')}</section>`;
  const steps=`<ol>${p.steps.map(([title,copy],i)=>`<li><span>${i+1}</span><div><h3>${title}</h3><p>${copy}</p></div></li>`).join('')}</ol>`;

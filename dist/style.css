@@ -314,9 +314,9 @@ form label[for],.entity-wizard .location-search-controls>label{font-size:14px}
 .landing-main .landing-location-layout{display:block}
 .landing-main .landing-text-search{margin-bottom:18px}
 .landing-location-search:has(.landing-search-row){display:block;max-width:none}
-.landing-search-row{display:flex;align-items:stretch;gap:8px;min-width:0}
+.landing-search-row{display:flex;align-items:flex-start;gap:8px;min-width:0}
 .landing-search-row>.location-input-wrap{flex:1;min-width:0}
-.landing-search-row>.btn{flex:none;white-space:nowrap;justify-content:center;padding-left:15px;padding-right:15px}
+.landing-search-row>.btn{flex:none;min-height:44px;white-space:nowrap;justify-content:center;padding-left:15px;padding-right:15px}
 .landing-search-row #landing-open-map{border-color:#c7d5bd;color:#3c5738;background:#f1f5eb}
 .landing-search-row #landing-open-map:hover{background:#e4ecd9}
 .landing-search-row #landing-open-map:focus-visible{outline:3px solid #6c8b59;outline-offset:2px}
@@ -333,7 +333,6 @@ form label[for],.entity-wizard .location-search-controls>label{font-size:14px}
 .landing-map-page .location-map{display:flex;flex-direction:column;height:100%;min-height:360px;margin:0}
 .landing-map-page .location-map .location-map-canvas{flex:1;min-height:220px;height:auto}
 .landing-map-page .location-map-heading{flex:none}
-.landing-map-page .location-search-controls .location-selection-list{max-height:var(--location-list-height,none)}
 .landing-map-page .landing-search-row>.btn{padding-left:13px;padding-right:13px}
 
 @media(max-width:767px){
@@ -413,24 +412,14 @@ form label[for],.entity-wizard .location-search-controls>label{font-size:14px}
 #candidate .listing-location-link:focus-visible{outline:3px solid #cc996d;outline-offset:3px;border-radius:4px}
 @media(max-width:720px){#candidate .listing-location-link{font-size:15px}}
 @media(min-width:768px){.landing-main .landing-text-search{margin-bottom:24px}}
-.landing-header:has(#landing-active-profile){height:auto;min-height:76px;padding-top:8px;padding-bottom:8px}
 .landing-header .brand{flex-shrink:0}
-.landing-header nav:has(#landing-active-profile){flex:0 1 500px;min-width:0}
-#landing-active-profile{width:100%;min-width:0}
-.landing-active-profile{display:flex;align-items:center;gap:10px;padding:8px 10px;margin:0;border:1px solid #d9e3d4;border-radius:10px;background:#edf2e9;color:var(--ink);min-width:0}
-.landing-active-profile-icon{display:flex;align-items:center;justify-content:center;flex:0 0 34px;height:34px;border-radius:9px;background:#fff;color:var(--green)}
-.landing-active-profile-icon svg{width:20px;height:20px}
-.landing-active-profile-copy{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1}
-.landing-active-profile-copy small{font-size:10px;color:#65765f}
-.landing-active-profile-copy strong{font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.landing-active-profile-copy>span{font-size:11px;color:#687760;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.landing-active-profile>.btn{flex-shrink:0;white-space:nowrap}
-.landing-active-profile-status{font-size:12px;color:#65765f;justify-content:space-between}
-.landing-active-profile-status>span{min-width:0;line-height:1.5}
+.landing-header nav .landing-session-avatar{display:inline-flex;align-items:center;justify-content:center;flex:none;width:42px;height:42px;min-width:42px;padding:0;border:1px solid #d5ab8e;border-radius:50%;background:#dfb694;color:#fff;font-size:15px;font-weight:650;line-height:1;text-decoration:none;overflow:hidden}
+.landing-session-avatar>svg{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:1.6}
+.landing-session-avatar:hover{box-shadow:0 0 0 3px #dfb69433}.landing-session-avatar:focus-visible{outline:3px solid #6c8b59;outline-offset:3px}
 #landing-final-action{flex-shrink:0}
 #landing-footer-session{margin-left:auto;font-size:11px}
 #landing-footer-session>a{color:var(--green);font-weight:600}
-@media(max-width:720px){.landing-header:has(#landing-active-profile){min-height:68px}.landing-active-profile{padding:7px 8px;gap:8px}.landing-active-profile-icon{display:none}.landing-active-profile-copy small{font-size:9px}.landing-active-profile-copy strong{font-size:12px}.landing-active-profile-copy>span{display:none}.landing-active-profile-status{font-size:10px}#landing-discover svg:last-child{display:none}#landing-final-action{width:100%}#landing-final-action .btn{width:100%;max-width:none}}
+@media(max-width:720px){.landing-header nav .landing-session-avatar{width:38px;height:38px;min-width:38px;font-size:14px}#landing-final-action{width:100%}#landing-final-action .btn{width:100%;max-width:none}}
 .aside>.section-label{font-size:11px;letter-spacing:1.1px;line-height:1.5}
 .aside>.section-label button{font-size:12px;letter-spacing:normal}
 .search-summary .summary-top h3{font-size:16px;line-height:1.5;overflow-wrap:anywhere}
@@ -647,6 +636,19 @@ form label[for],.entity-wizard .location-search-controls>label{font-size:14px}
 .adaptive-location-chips.is-overflowing.is-expanded>.location-selection-list{display:flex}
 .adaptive-location-chips.is-measuring>.location-selection-list{display:flex!important;position:absolute!important;left:0;right:0;top:0;width:100%;flex-wrap:nowrap!important;visibility:hidden!important;pointer-events:none;max-height:none!important;height:auto;overflow:hidden!important;padding:0!important;border:0!important;border-radius:0;background:transparent;box-shadow:none!important}
 .adaptive-location-chips.is-measuring .location-chip{flex:0 0 auto;max-width:none!important}.adaptive-location-chips.is-measuring .location-chip-label{overflow:visible!important}
+/* Selected search locations and the query wrap inside one field of fixed width. */
+.location-picker .multi-location-field{display:flex;flex-wrap:wrap;align-items:center;gap:5px;width:100%;max-width:100%;min-width:0;min-height:44px;padding:5px;border:1px solid #cfd8c9;border-radius:8px;background:#fff;cursor:text}
+.location-picker .multi-location-field:focus-within{border-color:#71896c;box-shadow:0 0 0 2px #71896c1c}
+.location-picker .multi-location-field:has(>input[aria-invalid="true"]){border-color:#b44e3a;box-shadow:0 0 0 1px #b44e3a30}
+.multi-location-field>.location-field-chips,.multi-location-field .location-selection-list{display:contents;max-height:none;overflow:visible;padding:0;margin:0}
+.multi-location-field .location-chip{flex:0 1 auto;min-width:0;max-width:100%;padding:2px 3px 2px 8px;gap:4px;font-size:12px;line-height:1.4}
+.multi-location-field .location-chip-label{min-width:0;overflow-wrap:anywhere;white-space:normal}
+.multi-location-field .location-chip button{flex:none;width:28px;height:28px;padding:6px;cursor:pointer}
+.multi-location-field .location-chip svg{width:14px;height:14px}.multi-location-field .location-kind-badge{font-size:8px;margin-left:4px}
+.location-picker .multi-location-field>input[type="search"]{flex:1 1 11rem;min-width:min(100%,11rem);max-width:100%;width:auto;height:32px;min-height:32px;margin:0;padding:5px 7px;border:0;border-radius:0;box-shadow:none;background:transparent;font-size:16px;outline:none}
+#entity-form .multi-location-field>input[aria-invalid="true"]{border:0;box-shadow:none}
+.multi-location-field>.location-suggestions{top:calc(100% + 5px)}
+@media(max-width:767px){.landing-search-row #landing-open-map{flex-direction:column;gap:2px;min-width:42px;padding:5px 7px;font-size:10px;line-height:1.1}.landing-search-row #landing-open-map>svg{width:18px;height:18px}.landing-search-row #landing-open-map>span{display:block;font-size:10px;line-height:1.1}}
 @media(min-width:768px){.landing-main .landing-text-search{width:min(840px,calc(100% - 48px));margin-left:auto;margin-right:auto}.campaign-buyer .buyer-campaign-search{width:min(840px,calc(100% - 32px));margin-left:auto;margin-right:auto}.campaign-buyer .buyer-campaign-search .landing-location-search{width:100%;max-width:none}}
 
 /* Messages belong to the active profile; only the counterpart needs a summary. */

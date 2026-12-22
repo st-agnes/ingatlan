@@ -174,18 +174,20 @@ async function verify(browser,viewport){
     assert.equal(await page.locator('.campaign-hero .campaign-benefits article').count(),6);
     const field=page.locator('#landing-location-input'),search=page.locator('#landing-search-form'),titleBox=await page.locator('#campaign-title').boundingBox(),fieldBox=await field.boundingBox();
     assert.ok(titleBox&&fieldBox&&fieldBox.y>titleBox.y,'The buyer location search follows the campaign headline');
-    const chips=page.locator('#landing-location-chips');assert.equal(await chips.evaluate(element=>element.getBoundingClientRect().height),0,'An empty selection reserves no extra row');
+    const chips=page.locator('#landing-location-chips');assert.equal(await chips.locator('[data-remove-location]').count(),0);assert.ok(await field.evaluate(input=>input.parentElement.getBoundingClientRect().height<=Math.max(44,input.getBoundingClientRect().height+12)+1),'An empty field reserves only its editable query row');
     await interact(search.locator('[type="submit"]'));assert.equal(new URL(page.url()).pathname,path);assert.match(await page.locator('#landing-location-error').innerText(),/helyszín/iu);
     await field.fill('Debrecen');await interact(page.locator('#landing-location-options [data-location-id="'+city.id+'"]').first());
-    const toggle=page.locator('#landing-location-chips-toggle'),remove=id=>page.locator('#landing-location-chips [data-remove-location="'+id+'"]');
-    assert.equal(await toggle.isVisible(),false);assert.equal(await remove(city.id).isVisible(),true,'A single place can be removed directly');
+    const remove=id=>page.locator('#landing-location-chips [data-remove-location="'+id+'"]');
+    assert.equal(await chips.locator('[data-location-selection-toggle]').count(),0);assert.equal(await remove(city.id).isVisible(),true,'A single place can be removed directly inside the field');
     await interact(remove(city.id));assert.equal((await chips.innerText()).trim(),'');
-    for(const place of campaignPlaces){await field.fill(place.label);await interact(page.locator('#landing-location-options [data-location-id="'+place.id+'"]').first());if(place.id===campaignPlaces[1].id){assert.equal(await toggle.isVisible(),false,'Two short places remain directly removable');await page.screenshot({path:resolve('.local/browser-tests/screenshots',`campaign-search-inline-places-${viewport.name}.png`)});}}
-    await page.waitForFunction(()=>document.querySelector('#landing-location-chips')?.classList.contains('is-overflowing'));
-    assert.equal(await toggle.isVisible(),true);assert.equal(await remove(city.id).isVisible(),false);await interact(toggle);
-    assert.equal(await remove(city.id).isVisible(),true);assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+    for(const place of campaignPlaces){await field.fill(place.label);await interact(page.locator('#landing-location-options [data-location-id="'+place.id+'"]').first());if(place.id===campaignPlaces[1].id){assert.equal(await remove(city.id).isVisible(),true,'Two short places remain directly removable');await page.screenshot({path:resolve('.local/browser-tests/screenshots',`campaign-search-inline-places-${viewport.name}.png`)});}}
+    assert.equal(await chips.locator('[data-remove-location]').count(),campaignPlaces.length);
+    assert.equal(await chips.locator('[data-location-selection-toggle]').count(),0,'All selections stay in the field without a disclosure');
+    const geometry=await field.evaluate(input=>{const box=input.parentElement.getBoundingClientRect();return {width:box.width,height:box.height,inputWidth:input.getBoundingClientRect().width,contained:[...input.parentElement.querySelectorAll('.location-chip')].every(chip=>{const rect=chip.getBoundingClientRect();return rect.left>=box.left-1&&rect.right<=box.right+1&&rect.bottom<=box.bottom+1;})};});
+    assert.ok(geometry.contained&&geometry.height>44,'Many choices wrap into more rows inside the field');
+    assert.equal(await remove(city.id).isVisible(),true);
     for(const place of campaignPlaces.slice(1).reverse())await interact(remove(place.id));
-    assert.equal(await toggle.isVisible(),false);assert.equal(await remove(city.id).isVisible(),true,'Removing places returns to the direct inline list');
+    assert.equal(await remove(city.id).isVisible(),true,'Removing places keeps the remaining choice directly editable');
     await interact(page.locator('#landing-open-map'));await page.locator('#map-search-page').waitFor();
     assert.equal(new URL(page.url()).searchParams.get('utm_campaign'),'audience-test');assert.match(await page.locator('#landing-location-chips').innerText(),/Debrecen/);
     await page.goBack();await page.locator('#buyer-campaign-search #landing-location-input').waitFor();assert.equal(new URL(page.url()).pathname,path);
