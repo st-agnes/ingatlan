@@ -19,7 +19,7 @@ export function matchScoreMarkup(value){
 
 export function matchScoreTitle(value,ownKind='search'){
  const score=value!==null&&value!==undefined&&value!==''&&Number.isFinite(Number(value))?Math.max(0,Math.min(100,Math.round(Number(value)))):null;
- if(ownKind==='property')return score===null?'Az ingatlanod egyezése ezzel a kereséssel':`Az ingatlanod ${score}%-ban felel meg ennek a keresésnek`;
+ if(ownKind==='property')return score===null?'Az ingatlanod egyezése ezzel a kereséssel':score===100?'Az ingatlanod 100%-ban megfelel ennek a keresésnek.':`Az ingatlanod ${score}%-ban felel meg ennek a keresésnek`;
  return score===null?'Egyezés a keresési feltételeiddel':`${score}% egyezés a keresési feltételeiddel`;
 }
 
