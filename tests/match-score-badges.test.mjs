@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {matchScoreMarkup,matchScoreClass} from '../dist/matching-presentation.js';
+import {matchScoreMarkup,matchScoreClass,matchScoreTitle} from '../dist/matching-presentation.js';
 import {listingContextMarkup,listingProfileOptionsMarkup} from '../dist/public-listings.js';
 import {listingEntryCardMarkup,listingEntryComparisonMarkup} from '../dist/listing-entry.js';
 
@@ -33,4 +33,13 @@ test('entry comparison headings remain neutral while score badges retain their p
  const markup=listingEntryComparisonMarkup({score:80,matchDetails:[]},'property');
  assert.match(markup,/<h2 id="listing-entry-comparison-title">80% egyezés a keresési feltételeiddel<\/h2>/);
  assert.doesNotMatch(markup,/<h2[^>]+match-score/);
+});
+
+test('a complete seller match uses natural complete-match wording across shared comparisons',()=>{
+ assert.equal(matchScoreTitle(100,'property'),'Az ingatlanod 100%-ban megfelel ennek a keresésnek.');
+ assert.equal(matchScoreTitle(73,'property'),'Az ingatlanod 73%-ban felel meg ennek a keresésnek');
+ assert.equal(matchScoreTitle(100,'search'),'100% egyezés a keresési feltételeiddel');
+ assert.equal(matchScoreTitle(null,'property'),'Az ingatlanod egyezése ezzel a kereséssel');
+ const complete=listingEntryComparisonMarkup({score:100,matchDetails:[]},'search');
+ assert.match(complete,/<h2 id="listing-entry-comparison-title">Az ingatlanod 100%-ban megfelel ennek a keresésnek\.<\/h2>/);
 });
