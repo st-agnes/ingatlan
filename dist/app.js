@@ -2024,7 +2024,7 @@ function paintHeaderCreditFeedback({promote=false}={}){
  }
  // A manual popover is nonmodal and never takes focus. Its top layer also keeps
  // this short receipt above a native gallery dialog; older browsers use z-index.
- if(promote){try{feedback.hidePopover?.();}catch{}try{feedback.showPopover?.();}catch{}}
+ if(promote){feedback.style?.setProperty?.('--credit-change-elapsed',`-${Math.max(0,Date.now()-change.at)}ms`);try{feedback.hidePopover?.();}catch{}try{feedback.showPopover?.();}catch{}}
 }
 function paintHeaderCreditBalance(){
  const snapshot=workspaceCacheCurrent()?state:landingSessionState(),control=document.getElementById('workspace-credit-balance');
