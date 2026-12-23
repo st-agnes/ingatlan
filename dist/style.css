@@ -1246,7 +1246,7 @@ button.public-author-name:focus-visible{outline:3px solid #cc996d;outline-offset
 
 /* The wordmark keeps the homepage's anchor without normalizing other header controls. */
 :root{--brand-header-height:76px;--brand-header-padding:40px;--brand-header-size:29px;--brand-flow-height:33px}
-.brand.site-brand{position:absolute;left:calc(max(0px,(100% - 1280px)/2) + var(--brand-header-padding));top:calc(var(--brand-header-height)/2);transform:translateY(-50%);z-index:21;width:max-content;padding:0;gap:9px;font-size:var(--brand-header-size);letter-spacing:-1.7px}
+.brand.site-brand{position:absolute;left:calc(max(0px,(100vw - 1280px)/2) + var(--brand-header-padding));top:calc(var(--brand-header-height)/2);transform:translateY(-50%);z-index:21;width:max-content;padding:0;gap:9px;font-size:var(--brand-header-size);letter-spacing:-1.7px}
 .brand.site-brand .brand-mark,.brand.site-brand .brand-mark svg{display:block;width:33px;height:37px}
 .brand.site-brand .brand-mark svg{height:36px}
 .landing-header>.site-brand+nav,.landing-map-header>.site-brand+button{margin-left:auto}
