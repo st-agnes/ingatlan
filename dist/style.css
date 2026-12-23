@@ -725,9 +725,9 @@ body:has(.discovery-full-width){--discovery-aside:0px}
 /* Header notifications are an independent layer: the underlying form stays mounted. */
 .notification-popup-backdrop{position:fixed;inset:0;z-index:2200;pointer-events:none}
 .notification-popup-panel{position:absolute;top:var(--notification-popup-top,72px);right:var(--notification-popup-right,12px);width:min(720px,calc(100vw - 24px));max-height:calc(100dvh - var(--notification-popup-top,72px) - 12px);overflow-y:auto;overscroll-behavior:contain;pointer-events:auto;border:1px solid var(--line);border-radius:14px;background:var(--bg);box-shadow:0 14px 45px #12240d30;padding:30px}
-.notification-popup-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:16px}.notification-popup-heading h2{margin:0;font-size:23px}.notification-popup-heading .icon-button{flex:none;background:transparent;border:0}.notification-popup-status{font-size:16px;padding:24px 0}.notification-popup-error{display:block}.notification-popup-error p{margin:0 0 14px}
+.notification-popup-status{font-size:16px;padding:24px 0}.notification-popup-error{display:block}.notification-popup-error p{margin:0 0 14px}
 .notification-popup-panel .notification-card{padding:16px;grid-template-columns:36px minmax(0,1fr) auto;gap:12px}.notification-popup-panel .notification-title h2{font-size:16px}.notification-popup-panel .notification-copy p{font-size:14px}.notification-popup-panel .notification-actions{flex-wrap:wrap}.notification-popup-panel .notification-read{min-height:40px}
-@media(max-width:600px){.notification-popup-panel{padding:20px;right:12px;border-radius:14px}.notification-popup-panel .notification-card{grid-template-columns:28px minmax(0,1fr);padding:13px 10px}.notification-popup-panel .refund-amount{grid-column:2}.notification-popup-panel .notification-event-icon{width:28px;height:28px}.notification-popup-panel .notification-summary{font-size:14px}}
+@media(max-width:600px){.notification-popup-panel{padding:20px;right:12px;border-radius:14px}.notification-popup-panel .notification-card{grid-template-columns:28px minmax(0,1fr);padding:13px 10px}.notification-popup-panel .refund-amount{grid-column:2}.notification-popup-panel .notification-event-icon{width:28px;height:28px}}
 
 /* Incoming requests and mutual connections use one compact listing-card layout. */
 .connection-card .connection-card-top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 10px;min-width:0;margin-bottom:12px}
@@ -1244,24 +1244,22 @@ button.public-author-name:focus-visible{outline:3px solid #cc996d;outline-offset
 @media(prefers-reduced-motion:reduce){.workspace-credit-feedback{animation:none!important;transform:none!important;opacity:1}}
 .onboarding-topline>.workspace-credit-balance{margin-left:auto;font-size:11px;text-decoration:none}
 
-/* The wordmark keeps the homepage's anchor without normalizing other header controls. */
-:root{--brand-header-height:76px;--brand-header-padding:40px;--brand-header-size:29px;--brand-flow-height:33px}
-.brand.site-brand{position:absolute;left:calc(max(0px,(100vw - 1280px)/2) + var(--brand-header-padding));top:calc(var(--brand-header-height)/2);transform:translateY(-50%);z-index:21;width:max-content;padding:0;gap:9px;font-size:var(--brand-header-size);letter-spacing:-1.7px}
-.brand.site-brand .brand-mark,.brand.site-brand .brand-mark svg{display:block;width:33px;height:37px}
-.brand.site-brand .brand-mark svg{height:36px}
+/* Shared initial geometry; the mobile wordmark stays in its original drawer. */
+:root{--site-brand-left:15px;--site-brand-top:20px;--site-brand-font:23px;--site-brand-width:178px;--brand-flow-height:33px}
+.brand.site-brand{position:absolute;left:var(--site-brand-left);top:var(--site-brand-top);z-index:21;width:max-content;max-width:var(--site-brand-width);padding:0;gap:6px;font-family:Manrope,sans-serif;font-size:var(--site-brand-font);line-height:1.25;letter-spacing:-1.7px;transform:none;white-space:nowrap}
+.brand.site-brand .brand-mark,.brand.site-brand .brand-mark svg{display:block;width:calc(var(--site-brand-font) + 4px);height:calc(var(--site-brand-font) + 4px)}
 .landing-header>.site-brand+nav,.landing-map-header>.site-brand+button{margin-left:auto}
-.sidebar>.brand-caption{margin-top:38px}
 .auth-main:has(>.site-brand)::before,.onboarding-main:has(>.site-brand)::before{content:'';display:block;height:var(--brand-flow-height)}
-@media(max-width:1150px){:root{--brand-header-padding:28px;--brand-header-size:27px;--brand-flow-height:31px}}
+.landing-map-page{position:relative}
+.sidebar .workspace-menu-brand{display:none}
+.workspace-brand-spacer{height:calc(var(--site-brand-font) * 1.25);flex:none}
 @media(max-width:720px){
- :root{--brand-header-height:68px;--brand-header-padding:20px;--brand-header-size:clamp(18px,5vw,24px)}
- .brand.site-brand{gap:6px}
  .brand.site-brand .brand-mark{display:none}
- /* The existing mobile row reserves space for the wordmark; controls keep their size. */
- .topbar{grid-template-columns:minmax(0,1fr) 34px auto;padding-top:19px}
- .topbar>.breadcrumb{visibility:hidden;grid-column:1;grid-row:1}
- .topbar>.mobile-menu{grid-column:2;grid-row:1}
- .topbar>.topbar-right{grid-column:3;grid-row:1}
+ .workspace-desktop-brand{display:none!important}
+ .sidebar .workspace-menu-brand{position:static;display:flex;left:auto;top:auto;margin-left:0;max-width:100%}
+ .sidebar .workspace-brand-spacer{display:none}
 }
-@media(max-width:360px){:root{--brand-header-padding:15px}}
-@media(min-width:1281px){.topbar>.breadcrumb{padding-left:calc((100vw - 1280px)/2)}}
+@media(max-width:360px){
+ .landing-header{height:auto;min-height:68px;padding-top:12px;padding-bottom:12px}
+ .landing-header>nav{max-width:calc(100vw - var(--site-brand-left) - var(--site-brand-width) - 15px);flex-wrap:wrap;justify-content:flex-end;gap:6px 8px}
+}
