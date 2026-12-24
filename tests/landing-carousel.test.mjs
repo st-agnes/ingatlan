@@ -45,7 +45,7 @@ test('initial markup keeps the active source first and keyboard/gesture navigati
  const html=landingCarouselMarkup('property',items(0,20),value=>`<article>${value.title}</article>`);
  assert.equal((html.match(/class="landing-carousel-item/g)||[]).length,5);
  assert.match(html,new RegExp(`class="landing-carousel-item is-current is-full" data-carousel-key="${item(0).sourceKey}" data-carousel-offset="0"`));
- assert.match(html,/aria-roledescription="körhinta"/);assert.match(html,/lapozás húzással vagy a billentyűzet nyilaival/);assert.doesNotMatch(html,/data-carousel-step|data-carousel-pause|landing-carousel-control/);
+ assert.match(html,/aria-roledescription="körhinta"/);assert.equal((html.match(/data-carousel-drag-band/g)||[]).length,1);assert.match(html,/<button type="button" class="landing-carousel-drag-band" data-carousel-drag-band aria-label="Következő hirdetés, húzással is lapozhatsz"><\/button>/);assert.match(html,/lapozás húzással vagy a billentyűzet nyilaival/);assert.doesNotMatch(html,/data-carousel-step|data-carousel-pause|landing-carousel-control/);
  assert.match(landingCarouselMarkup('search',[{sourceKey:'" onclick="bad',title:'<unsafe>'}],()=>'<article>safe</article>'),/data-carousel-key="&quot; onclick=&quot;bad"/);
  assert.doesNotMatch(html,/data-action="onboarding-start"/,'Only supplied card renderers create domain actions');
 });
