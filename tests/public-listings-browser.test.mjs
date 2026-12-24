@@ -104,9 +104,9 @@ async function verify(browser,viewport){
  const interact=locator=>viewport.touch?locator.tap():locator.click();
  const detail=async(kind,sourceKey)=>{await page.goto(`${origin}/#listing/${kind}/${sourceKey}`,{waitUntil:'domcontentloaded'});await page.locator('#public-listing').waitFor();};
  try{
-  await page.goto(`${origin}/#landing`,{waitUntil:'domcontentloaded'});await page.waitForFunction(()=>document.querySelector('#landing-region')?.value==='HU321'&&document.querySelector('#landing-results')?.getAttribute('aria-busy')==='false');
-  assert.equal(await page.locator('.landing-search-card').count(),16);assert.equal(await page.locator('.landing-property-card').count(),16);
-  assert.equal(await page.locator('#landing-demands-title').innerText(),'Jelenleg ingatlant keresnek');assert.equal(await page.locator('#landing-properties-title').innerText(),'Eladó ingatlanok');
+  await page.goto(`${origin}/#landing`,{waitUntil:'domcontentloaded'});await page.waitForFunction(()=>document.querySelector('#landing-showcase')?.dataset.region==='HU321'&&document.querySelector('#landing-results')?.getAttribute('aria-busy')==='false');
+  const count=viewport.width<=720?4:await page.locator('#landing-search-cards').evaluate(strip=>Math.max(1,Math.floor((strip.clientWidth+10)/168)));assert.equal(await page.locator('.landing-search-card').count(),count);assert.equal(await page.locator('.landing-property-card').count(),count);
+  assert.equal(await page.locator('#landing-demands-title,#landing-properties-title,#landing-region').count(),0);
   assert.equal(await page.locator('.landing-location-source,.location-source,.street-source,.landing-buyer-hook,.landing-hero-actions [data-intent="search"]').count(),0);
   await assertCompactCardGeometry(page);
 
@@ -131,7 +131,7 @@ async function verify(browser,viewport){
   assert.doesNotMatch(text,/Titkos közterület|12\/A|PRIVATE|private-owner@|47\.53312345|21\.62112345/,'A hidden address and internal metadata must never appear on a public detail page');
   await assertPrivateAuthor(page,interact,{name:'Anna'});
   assert.deepEqual(await page.locator('.public-listing-gallery img').evaluateAll(nodes=>nodes.map(node=>node.src)),images,'The complete safe photo collection is visible without registration');assert.equal(await page.locator('img[src^="javascript:"]').count(),0);
-  await assertContextualBack(page);await interact(page.locator('[data-action="public-listing-back"]'));await page.locator('#landing-region').waitFor();assert.equal(page.url(),before,'The listing returns to its actual landing origin');await page.goForward();await page.locator('#public-listing').waitFor();await assertContextualBack(page);
+  await assertContextualBack(page);await interact(page.locator('[data-action="public-listing-back"]'));await page.locator('#landing-search-form').waitFor();assert.equal(page.url(),before,'The listing returns to its actual landing origin');await page.goForward();await page.locator('#public-listing').waitFor();await assertContextualBack(page);
   await page.screenshot({path:resolve('.local/browser-tests/screenshots',`public-listings-property-${viewport.name}.png`)});
   await startNewSourceDraft(page,interact,page.locator('#public-listing .public-listing-actions [data-action="onboarding-start"]').first());
   let draft=await loadDraft(page);assert.equal(draft.kind,'search');assert.deepEqual(draft.origin,{kind:'property',key:propertyKey});assert.equal(Number(draft.data.maxPrice),55);assert.equal(Number(draft.data.minArea),50);assert.equal(Number(draft.data.minRooms),2);assert.doesNotMatch(JSON.stringify(draft),/PRIVATE|ownerId|private-owner@|Titkos közterület/);

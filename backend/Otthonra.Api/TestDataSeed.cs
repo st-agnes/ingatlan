@@ -263,7 +263,8 @@ public static class TestDataSeed
         return parentFirst;
     }
 
-    public static async Task<bool> RunAsync(AppDb db, DeploymentSettings deployment, string? revision, CancellationToken cancellationToken = default)
+    public static async Task<bool> RunAsync(AppDb db, DeploymentSettings deployment, string? revision, CancellationToken cancellationToken = default,
+        Func<DateTime, CancellationToken, Task>? resetPhotos = null)
     {
         // This check deliberately precedes catalog loading, opening connections,
         // or issuing any SQL. The flag alone must never authorize a production reset.
@@ -284,12 +285,18 @@ public static class TestDataSeed
             // deleted by fixture reset. Older revisions therefore cannot wipe
             // a newer revision's sessions when a tagged instance starts again.
             await Execute(db, connection, "CREATE TABLE IF NOT EXISTS `__OtthonraTestSeeds` (`RevisionId` varchar(200) NOT NULL PRIMARY KEY, `Version` varchar(80) NOT NULL, `AppliedAt` datetime(6) NOT NULL) ENGINE=InnoDB", cancellationToken);
+            // A native singleton survives the disposable graph and records only
+            // the latest reset. Old revisions can never sweep newer uploads.
+            await Execute(db, connection, "CREATE TABLE IF NOT EXISTS `__OtthonraTestPhotoCleanup` (`Id` tinyint NOT NULL PRIMARY KEY, `RevisionId` varchar(200) NOT NULL, `Before` datetime(6) NOT NULL, `CompletedAt` datetime(6) NULL) ENGINE=InnoDB", cancellationToken);
             var resetPending = Convert.ToInt32(await Scalar(db, connection,
                 "SELECT COUNT(*) FROM `__OtthonraSchemaVersions` WHERE `Version`=@version", cancellationToken,
                 ("version", SchemaUpgrade.DisposableResetPendingVersion))) > 0;
             if (!resetPending && Convert.ToInt32(await Scalar(db, connection,
                     "SELECT COUNT(*) FROM `__OtthonraTestSeeds` WHERE `RevisionId` = @revision", cancellationToken, ("revision", revisionKey))) > 0)
+            {
+                await CompletePhotoCleanupAsync(db, connection, revisionKey, resetPhotos, cancellationToken);
                 return false;
+            }
             var plan = BuildPlan(catalog); // Validation precedes DELETE.
             await AssignSyntheticMembershipAsync(db, plan.Properties, cancellationToken);
             var tables = DeletionOrder(db.Model);
@@ -298,6 +305,11 @@ public static class TestDataSeed
             // Staged/public R2 objects outlive SQL rows. Retain only opaque IDs
             // in a native queue before the authorized TEST reset removes owners.
             await Execute(db, connection, "INSERT INTO `__PropertyPhotoGarbage` (`AssetId`,`CreatedAt`) SELECT `Id`,UTC_TIMESTAMP(6) FROM `PropertyPhotoAssets` ON DUPLICATE KEY UPDATE `Generation`=`Generation`+1,`CreatedAt`=VALUES(`CreatedAt`)", cancellationToken);
+            var cleanupRequired = resetPhotos is not null || Convert.ToInt32(await Scalar(db, connection,
+                "SELECT EXISTS(SELECT 1 FROM `__PropertyPhotoGarbage` LIMIT 1)", cancellationToken)) != 0;
+            await Execute(db, connection, "INSERT INTO `__OtthonraTestPhotoCleanup` (`Id`,`RevisionId`,`Before`,`CompletedAt`) VALUES (1,@revision,UTC_TIMESTAMP(6),"
+                + (cleanupRequired ? "NULL" : "UTC_TIMESTAMP(6)")
+                + ") ON DUPLICATE KEY UPDATE `RevisionId`=VALUES(`RevisionId`),`Before`=VALUES(`Before`),`CompletedAt`=VALUES(`CompletedAt`)", cancellationToken, ("revision", revisionKey));
             // The singleton coordinates concurrent publication, not application
             // data. Preserve it across the explicitly authorized TEST reset.
             foreach (var table in tables.Where(table => table != "PropertyDuplicateMutex"))
@@ -322,6 +334,10 @@ public static class TestDataSeed
                 ("version", SchemaUpgrade.DisposableResetPendingVersion));
             await transaction.CommitAsync(cancellationToken);
             db.ChangeTracker.Clear();
+            // Remote work occurs after SQL commit and outside its transaction,
+            // but under the same reset lock. Failure leaves a durable pending
+            // marker; retry does not reseed or publish a deployment receipt.
+            await CompletePhotoCleanupAsync(db, connection, revisionKey, resetPhotos, cancellationToken);
             return true;
         }
         finally
@@ -332,6 +348,20 @@ public static class TestDataSeed
             }
             finally { if (openedHere) await db.Database.CloseConnectionAsync(); }
         }
+    }
+
+    private static async Task CompletePhotoCleanupAsync(AppDb db, DbConnection connection, string revision,
+        Func<DateTime, CancellationToken, Task>? resetPhotos, CancellationToken cancellationToken)
+    {
+        var value = await Scalar(db, connection,
+            "SELECT `Before` FROM `__OtthonraTestPhotoCleanup` WHERE `Id`=1 AND `RevisionId`=@revision AND `CompletedAt` IS NULL",
+            cancellationToken, ("revision", revision));
+        if (value is not DateTime before) return;
+        if (resetPhotos is null) throw new InvalidOperationException("The pending TEST photo cleanup requires its configured storage connection.");
+        await resetPhotos(DateTime.SpecifyKind(before, DateTimeKind.Utc), cancellationToken);
+        await Execute(db, connection,
+            "UPDATE `__OtthonraTestPhotoCleanup` SET `CompletedAt`=UTC_TIMESTAMP(6) WHERE `Id`=1 AND `RevisionId`=@revision AND `CompletedAt` IS NULL",
+            cancellationToken, ("revision", revision));
     }
 
     private static DbCommand Command(AppDb db, DbConnection connection, string sql, params (string Name, string Value)[] parameters)

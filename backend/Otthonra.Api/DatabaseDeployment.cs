@@ -54,7 +54,8 @@ public static class DatabaseDeployment
 
     public static async Task<DatabaseInitializationReceipt> InitializeAsync(string connectionString, DatabaseDeploymentSettings settings,
         DeploymentSettings deployment, bool development, CancellationToken cancellationToken = default,
-        Func<AppDb, CancellationToken, Task>? preparePhotoFingerprints = null)
+        Func<AppDb, CancellationToken, Task>? preparePhotoFingerprints = null,
+        Func<DateTime, CancellationToken, Task>? resetTestPhotos = null)
     {
         ValidateSettings(settings);
         if (settings.DeploymentName != deployment.Name || settings.SeedTestFixtures && (!deployment.IsTest || deployment.Name != "test")
@@ -105,7 +106,7 @@ public static class DatabaseDeployment
                 await NeighborhoodData.InitializeAsync(db, cancellationToken);
                 await MatchingGeography.InitializeAsync(db, cancellationToken);
                 await StreetData.InitializeAsync(db, cancellationToken);
-                if (settings.SeedTestFixtures) await TestDataSeed.RunAsync(db, deployment, settings.DeploymentId, cancellationToken);
+                if (settings.SeedTestFixtures) await TestDataSeed.RunAsync(db, deployment, settings.DeploymentId, cancellationToken, resetTestPhotos);
                 else if (settings.SeedDemo) await Seed.Run(db);
                 await ActivityNotificationBackfill.RunAsync(db, settings.DeploymentId, cancellationToken);
                 if (preparePhotoFingerprints is not null) await preparePhotoFingerprints(db, cancellationToken);

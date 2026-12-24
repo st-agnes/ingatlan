@@ -41,7 +41,9 @@ if (args.Contains("--initialize-database", StringComparer.Ordinal))
                     initializationHost.Services.GetRequiredService<R2PhotoStorage>(),
                     initializationHost.Services.GetRequiredService<PropertyImageProcessor>(), ct))
                     await db.Set<PropertyDuplicateBackfill>().ExecuteDeleteAsync(ct);
-            });
+            }, resetTestPhotos: imageSettings.Enabled
+                ? (before, ct) => initializationHost.Services.GetRequiredService<R2PhotoStorage>().DeleteTestDeploymentPhotosAsync(target, before, ct)
+                : null);
         Console.WriteLine("Database deployment initialization completed.");
     }
     catch (Exception error)
@@ -140,7 +142,10 @@ if (databaseDeployment is null && builder.Configuration.GetValue<bool>("Database
     await StreetData.InitializeAsync(db);
     if (deployment.IsTest && builder.Configuration.GetValue<bool>("Database:SeedTestFixtures"))
     {
-        await TestDataSeed.RunAsync(db, deployment, builder.Configuration["K_REVISION"]);
+        await TestDataSeed.RunAsync(db, deployment, builder.Configuration["K_REVISION"], resetPhotos:
+            app.Services.GetRequiredService<PropertyImageSettings>().Enabled
+                ? (before, ct) => app.Services.GetRequiredService<R2PhotoStorage>().DeleteTestDeploymentPhotosAsync(deployment, before, ct)
+                : null);
         testDataVersion = TestDataSeed.CatalogVersion;
     }
     else if (development && builder.Configuration.GetValue<bool>("Database:SeedDemo")) await Seed.Run(db);

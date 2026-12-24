@@ -138,7 +138,8 @@ function artifacts(){
   +"(SELECT CONCAT(SourceSha256,':',ReclassifiedAt) FROM __OtthonraNeighborhoodMembership WHERE Id=1),"
   +"(SELECT CONCAT(DatasetVersion,':',PolicyVersion,':',ReclassifiedAt) FROM __OtthonraStreetAssociation WHERE Id=1),"
   +"(SELECT CONCAT(Version,':',AreaCount,':',MemberCount,':',ImportedAt,':',PointsVersion) FROM __OtthonraMatchingGeography WHERE Id=1),"
-  +"(SELECT GROUP_CONCAT(CONCAT(Version,':',AppliedAt) ORDER BY Version) FROM __OtthonraNotificationBackfills)");
+  +"(SELECT GROUP_CONCAT(CONCAT(Version,':',AppliedAt) ORDER BY Version) FROM __OtthonraNotificationBackfills),"
+  +"(SELECT CONCAT(RevisionId,':',`Before`,':',IFNULL(CompletedAt,'pending')) FROM __OtthonraTestPhotoCleanup WHERE Id=1)");
 }
 function requiredPropertyStorage(){
  assert.equal(query("SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND CONSTRAINT_TYPE='CHECK' AND CONSTRAINT_NAME IN ('CK_Properties_RequiredCondition','CK_Properties_FloorMetadata')"),'2','Fresh and upgraded SQL schemas must enforce the same mandatory seller attributes.');
@@ -280,6 +281,8 @@ try{
  derivedNeighborhoodStorage();
  assert.equal(query("SELECT COUNT(*) FROM __OtthonraDeploymentInitializations WHERE DeploymentId='ci-deployment-a'"),'1');
  assert.equal(query("SELECT COUNT(*) FROM __OtthonraTestSeeds WHERE RevisionId='ci-deployment-a'"),'1');
+ assert.equal(query("SELECT CONCAT(RevisionId,':',CompletedAt IS NOT NULL) FROM __OtthonraTestPhotoCleanup WHERE Id=1"),'ci-deployment-a:1',
+  'An empty R2-disabled test deployment can complete without any storage connection.');
  assert.equal(query('SELECT COUNT(*) FROM Users'),String(catalog.users.length));
  changeSentinel('ci initialization preservation sentinel',777);
  const aReceipt=receipts(),aArtifacts=artifacts();
@@ -336,6 +339,25 @@ try{
  }finally{query(`UPDATE __OtthonraStreetAssociation SET PolicyVersion='${associationPolicy}' WHERE Id=1`);}
  assert.equal(receipts(),aReceipt);assert.equal(artifacts(),aArtifacts);
 
+ // A reset must retain known remote cleanup work even if storage is disabled.
+ // No network is contacted: this intentionally orphaned opaque ID has no real
+ // object, and the separately mocked storage tests exercise provider replies.
+ const garbageId=randomUUID();
+ query(`INSERT INTO __PropertyPhotoGarbage (AssetId,CreatedAt) VALUES ('${garbageId}',UTC_TIMESTAMP(6))`);
+ await initialize(settings('ci-deployment-b',1000),{success:false});
+ assert.equal(query("SELECT COUNT(*) FROM __OtthonraDeploymentInitializations WHERE DeploymentId='ci-deployment-b'"),'0',
+  'Missing R2 access cannot publish a successful deployment receipt when known photos await deletion.');
+ assert.equal(query("SELECT COUNT(*) FROM __OtthonraTestSeeds WHERE RevisionId='ci-deployment-b'"),'1',
+  'The SQL reset has committed before resumable remote housekeeping begins.');
+ assert.equal(query("SELECT CONCAT(RevisionId,':',CompletedAt IS NULL) FROM __OtthonraTestPhotoCleanup WHERE Id=1"),'ci-deployment-b:1');
+ const pendingArtifacts=artifacts();
+ await initialize(settings('ci-deployment-b',1000),{success:false});
+ assert.equal(artifacts(),pendingArtifacts,'Retry without storage must preserve the reset and its pending cutoff instead of reseeding.');
+ assert.equal(query(`SELECT COUNT(*) FROM __PropertyPhotoGarbage WHERE AssetId='${garbageId}'`),'1','A failed sweep cannot lose its object receipt.');
+ // Acknowledge this deliberately nonexistent remote object in the disposable
+ // fixture. The real callback/lock/retry completion path is tested against
+ // MySQL in PropertyPhotosTests; no cloud endpoint is opened by this smoke.
+ query(`DELETE FROM __PropertyPhotoGarbage WHERE AssetId='${garbageId}'; UPDATE __OtthonraTestPhotoCleanup SET CompletedAt=UTC_TIMESTAMP(6) WHERE Id=1 AND RevisionId='ci-deployment-b'`);
  await initialize(settings('ci-deployment-b',1000));
  const anna=catalog.users.find(user=>user.email==='anna@otthonra.local');
  assert.equal(sentinel(),`${[anna.lastName,anna.firstName].filter(Boolean).join(' ')}\t${anna.startingCredits??100}`,'A new deployment must restore the fixtures even when the catalog version is unchanged.');
