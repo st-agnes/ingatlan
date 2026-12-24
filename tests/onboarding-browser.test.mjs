@@ -104,7 +104,7 @@ async function activeSourceControl(page,viewport,control){
   if(viewport.touch)await page.touchscreen.tap(point.x,point.y);else await page.mouse.click(point.x,point.y);
   await page.locator(`#landing-${source.kind}-cards .landing-carousel-item.is-current[data-carousel-key="${source.key}"]`).waitFor();
  }
- return card.locator(source.action?`[data-action="${source.action}"]`:`a[href="${source.href}"]`);
+ return card.locator(source.action?`[data-action="${source.action}"]`:`a.landing-title-link[href="${source.href}"]`);
 }
 async function startSourceDraft(page,viewport,control){
  await interact(viewport,await activeSourceControl(page,viewport,control));await page.locator('.listing-entry-dialog').waitFor();
