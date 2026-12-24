@@ -49,15 +49,16 @@
 }
 /* Wide home: two vertical listing rails frame a compact, centered search. */
 @media(min-width:1024px){
- .landing-home .landing-compact-showcase{grid-template-columns:minmax(210px,1fr) minmax(280px,1.15fr) minmax(210px,1fr);grid-template-areas:"demands focus properties";gap:18px;align-items:center;margin-top:8px}
+ .landing-home .landing-compact-showcase{--landing-rail-height:clamp(412px,calc(100dvh - 180px),650px);grid-template-columns:minmax(210px,1fr) minmax(280px,1.15fr) minmax(210px,1fr);grid-template-areas:"demands focus properties";gap:18px;align-items:center;margin-top:8px}
  .landing-home .landing-compact-showcase>.landing-demands{grid-column:auto;grid-area:demands}
  .landing-home .landing-compact-showcase>.landing-properties{grid-column:auto;grid-area:properties}
- .landing-home .landing-compact-showcase>.landing-search-focus{grid-area:focus;align-self:center;justify-self:center;width:100%;max-width:400px;padding:18px 14px}
- .landing-home .landing-search-focus .landing-search-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
- .landing-home .landing-search-focus .landing-search-row>.location-input-wrap{grid-column:1/-1;width:100%}
+ .landing-home .landing-compact-showcase>.landing-search-focus{grid-area:focus;align-self:start;justify-self:center;width:100%;max-width:400px;padding:18px 14px;margin-top:calc((var(--landing-rail-height) - 100px)/2)}
+ /* Anchor suggestions to the picker, below both control rows and validation. */
+ .landing-home .landing-search-focus .landing-search-row{position:static;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+ .landing-home .landing-search-focus .landing-search-row>.location-input-wrap{position:static;grid-column:1/-1;width:100%}
  .landing-home .landing-search-focus .landing-search-row>.btn{width:100%;min-width:0;padding-left:9px;padding-right:9px}
  .landing-home .landing-search-focus .landing-recent-search{margin-top:12px;min-width:0;max-width:100%}
- .landing-home .landing-compact-showcase .landing-carousel-window{height:clamp(412px,calc(100dvh - 180px),650px);touch-action:pan-x}
+ .landing-home .landing-compact-showcase .landing-carousel-window{height:var(--landing-rail-height);touch-action:pan-x}
  .landing-home .landing-compact-showcase .landing-carousel-item{top:50%;transform:translateX(-50%) translateY(calc(-50% + var(--carousel-y,0px))) scale(var(--carousel-scale,1))}
 }
 @media(prefers-reduced-motion:reduce){.landing-carousel-item{transition:none}}
