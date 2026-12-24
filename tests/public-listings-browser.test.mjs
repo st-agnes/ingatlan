@@ -105,7 +105,7 @@ async function verify(browser,viewport){
  const detail=async(kind,sourceKey)=>{await page.goto(`${origin}/#listing/${kind}/${sourceKey}`,{waitUntil:'domcontentloaded'});await page.locator('#public-listing').waitFor();};
  try{
   await page.goto(`${origin}/#landing`,{waitUntil:'domcontentloaded'});await page.waitForFunction(()=>document.querySelector('#landing-showcase')?.dataset.region==='HU321'&&document.querySelector('#landing-results')?.getAttribute('aria-busy')==='false');
-  const count=viewport.width<=720?4:await page.locator('#landing-search-cards').evaluate(strip=>Math.max(1,Math.floor((strip.clientWidth+10)/168)));assert.equal(await page.locator('.landing-search-card').count(),count);assert.equal(await page.locator('.landing-property-card').count(),count);
+  const count=viewport.width<=720?3:await page.locator('#landing-search-cards').evaluate(strip=>Math.max(1,Math.floor((strip.clientWidth+10)/168)));assert.equal(await page.locator('.landing-search-card').count(),count);assert.equal(await page.locator('.landing-property-card').count(),count);
   assert.equal(await page.locator('#landing-demands-title,#landing-properties-title,#landing-region').count(),0);
   assert.equal(await page.locator('.landing-location-source,.location-source,.street-source,.landing-buyer-hook,.landing-hero-actions [data-intent="search"]').count(),0);
   await assertCompactCardGeometry(page);
