@@ -960,7 +960,9 @@ async function openListingEntry(targetKind,key,{source=null}={}){
  const sourceKind=targetKind==='property'?'search':targetKind==='search'?'property':null;
  if(!sourceKind||!originFromListing(sourceKind,key))return false;
  const selected=source||entrySource(sourceKind,key);if(!selected){toast('Ez a hirdetés már nem érhető el. Frissítsd az oldalt.',true);return false;}
- cleanupPublicEditor();openModal(listingEntryMarkup({sourceKind,signedIn:!!model,loading:!!model}),true);
+ // This chooser overlays the current public page. Its carousel and location
+ // picker stay mounted; only a chosen navigation destination cleans them up.
+ openModal(listingEntryMarkup({sourceKind,signedIn:!!model,loading:!!model}),true);
  const gate={sourceKind,key,targetKind,source:selected,model,session:onboardingSessionKey(),route:routeLocation.hash,modal:document.querySelector('.modal'),summary:null,page:null,all:false,comparison:null,query:'',queryText:'',queryTimer:null,requestVersion:0,controller:null,loading:false,error:'',busy:false};
  listingEntryGate=gate;gate.modal.classList.add('listing-entry-dialog');gate.modal.setAttribute('aria-labelledby','listing-entry-title');
  const cleanup=modalCleanup;modalCleanup=()=>{cleanup?.();gate.controller?.abort();clearTimeout(gate.queryTimer);if(listingEntryGate===gate)listingEntryGate=null;};

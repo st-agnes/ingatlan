@@ -1943,6 +1943,22 @@ test('homepage carousels keep search and draft DOM stable and dispose on navigat
  t.document.visibilityState='hidden';const paused=t.document.getElementById('landing-search-cards').innerHTML;assert.equal(carousel.advance(),false);assert.equal(t.document.getElementById('landing-search-cards').innerHTML,paused);t.document.visibilityState='visible';
  await t.click({action:'auth-mode',mode:'login'});assert.equal(carousel.destroyed,true);assert.equal(carousel.config.isCurrent(),false);assert.equal(carousel.advance(),false);assert.ok(t.document.getElementById('hosted-auth-form'));assert.equal(t.landingCalls.length,requests);
 });
+test('listing entry overlays preserve live homepage carousels and picker bindings until actual navigation',async context=>{
+ for(const authenticated of [false,true])await context.test(authenticated?'signed in':'anonymous',async()=>{
+  const fixture=landingFixture();for(const [collection,kind]of [['searches','search'],['properties','property']])fixture[collection]=Array.from({length:8},(_,index)=>({...fixture[collection][0],key:collection+index,sourceKey:publicSourceKey(kind,String(index+1)),title:'Egyedi hirdetés '+index}));
+  const t=await setup({hosted:true,authenticated,hash:'#landing',...(authenticated?{regionStorage:{'otthonra.api':'test-session'}}:{}),fetchLanding:async()=>fixture}),input=t.document.getElementById('landing-location-input'),form=t.document.getElementById('landing-search-form'),controllers=t.carouselMounts.filter(value=>!value.destroyed),search=controllers.find(value=>value.config.kind==='search'),property=controllers.find(value=>value.config.kind==='property');
+  assert.ok(search&&property);assert.equal(search.advance(),true);input.value='Folytatom a keresést';input.handlers.input();input.focus();
+  const current=search.getState().current.sourceKey,index=search.getState().index,markup=t.document.getElementById('landing-search-cards').innerHTML,requests=t.landingCalls.length,bindings=t.document.listeners.get('pointerdown').map(listener=>listener.handler);
+  await t.click({action:'onboarding-start',kind:'property',source:current});await settle();
+  assert.ok(t.document.querySelector('.modal')?.classList.contains('listing-entry-dialog'));
+  assert.equal(search.destroyed,false,'Opening a source-choice overlay must not destroy its still-mounted carousel');assert.equal(property.destroyed,false);assert.equal(search.config.isCurrent(),true);assert.equal(search.config.canAutoAdvance(),false,'The mounted carousel is paused while its overlay is open');
+  assert.equal(t.document.getElementById('landing-location-input'),input);assert.equal(t.document.getElementById('landing-search-form'),form);assert.deepEqual(t.document.listeners.get('pointerdown').map(listener=>listener.handler),bindings,'The same background picker listeners remain installed');
+  await t.click({action:'close'});await settle();
+  assert.equal(t.document.querySelector('.modal'),null);assert.equal(search.config.canAutoAdvance(),true,'Closing the overlay permits automatic playback again');assert.equal(search.getState().index,index);assert.equal(search.getState().current.sourceKey,current);assert.equal(t.document.getElementById('landing-search-cards').innerHTML,markup);assert.equal(input.value,'Folytatom a keresést');assert.equal(t.carouselMounts.length,controllers.length,'The original carousel instances resume without rebuilding their buffers');assert.equal(t.landingCalls.length,requests);assert.equal(t.landingBatchCalls.length,0);
+  assert.equal(search.advance(),true,'Manual navigation remains available after dismissal');assert.equal(property.advance(),true);assert.equal(t.document.getElementById('landing-search-form'),form);assert.equal(input.value,'Folytatom a keresést');
+  await t.click({action:'auth-mode',mode:'login'});assert.ok(controllers.every(controller=>controller.destroyed),'Actual navigation still disposes every background carousel');assert.equal(search.config.isCurrent(),false);assert.equal(search.advance(),false);
+ });
+});
 test('mobile carousels handle short catalogues independently and fence retired sessions',async()=>{
  const fixture=landingFixture();fixture.searches=Array.from({length:8},(_,index)=>({...fixture.searches[0],sourceKey:'search-'+index}));
  const t=await setup({hosted:true,mobile:true,hash:'#landing',fetchLanding:async()=>fixture}),search=t.document.getElementById('landing-search-cards'),property=t.document.getElementById('landing-property-cards');

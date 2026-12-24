@@ -74,24 +74,25 @@ export function createLandingCarouselLoader({buffer,loadNextBatch,onUpdate=()=>{
 }
 
 /** Fit an entire foreground row and at least half of each flanking preview. */
-export function calculateLandingCarouselLayout(width,count=LANDING_CAROUSEL_BUFFER_LIMIT){
- const available=Math.max(1,Number(width)||320),total=Math.max(0,Math.trunc(Number(count))||0),previewScale=.82,gap=12,inset=2;
- const capacity=available<660?1:Math.max(1,Math.min(7,Math.floor((available-previewScale*220+gap-inset*2)/(220+gap))));
- const fullCount=Math.min(capacity,Math.max(1,total-2)),cardWidth=Math.min(260,Math.max(1,(available-inset*2-(fullCount-1)*gap)/(fullCount+previewScale))),step=cardWidth+gap;
- const first=-Math.floor((fullCount-1)/2),last=Math.ceil((fullCount-1)/2),center=(first+last)/2,groupWidth=fullCount*cardWidth+(fullCount-1)*gap;
- return {width:available,cardWidth,step,gap,previewScale,fullCount:total?fullCount:0,first,last,center,groupWidth};
+export function calculateLandingCarouselLayout(width,count=LANDING_CAROUSEL_BUFFER_LIMIT,{orientation='horizontal',height=430}={}){
+ const available=Math.max(1,Number(width)||320),total=Math.max(0,Math.trunc(Number(count))||0),previewScale=.82,gap=12,inset=2,vertical=orientation==='vertical';
+ const axisSize=vertical?Math.max(1,Number(height)||430):available,cardHeight=224;
+ const capacity=vertical?Math.max(1,Math.min(7,Math.floor((axisSize-previewScale*cardHeight+gap-inset*2)/(cardHeight+gap)))):available<660?1:Math.max(1,Math.min(7,Math.floor((available-previewScale*220+gap-inset*2)/(220+gap))));
+ const fullCount=Math.min(capacity,Math.max(1,total-2)),cardWidth=vertical?Math.min(260,Math.max(1,available-12)):Math.min(260,Math.max(1,(available-inset*2-(fullCount-1)*gap)/(fullCount+previewScale))),cardExtent=vertical?cardHeight:cardWidth,step=cardExtent+gap;
+ const first=-Math.floor((fullCount-1)/2),last=Math.ceil((fullCount-1)/2),center=(first+last)/2,groupExtent=fullCount*cardExtent+(fullCount-1)*gap;
+ return {orientation:vertical?'vertical':'horizontal',width:available,axisSize,cardWidth,cardHeight,cardExtent,step,gap,previewScale,fullCount:total?fullCount:0,first,last,center,groupWidth:vertical?cardWidth:groupExtent,groupExtent};
 }
 
 /** Continuous geometry makes a preview grow as it is pulled into the row. */
 export function landingCarouselSlot(layout,offset){
- const {first,last,center,step,cardWidth,groupWidth,previewScale}=layout;
+ const {first,last,center,step,cardExtent,groupExtent,previewScale}=layout;
  const at=slot=>{
-  if(slot>=first&&slot<=last)return {x:(slot-center)*step,scale:1,opacity:1,depth:2};
-  const right=slot>last,distance=right?slot-last:first-slot;
-  return {x:(right?1:-1)*(groupWidth/2+(distance-1)*cardWidth*previewScale),scale:distance===1?previewScale:.68,opacity:distance===1?.7:0,depth:distance===1?1:0};
+  if(slot>=first&&slot<=last)return {position:(slot-center)*step,scale:1,opacity:1,depth:2};
+  const after=slot>last,distance=after?slot-last:first-slot;
+  return {position:(after?1:-1)*(groupExtent/2+(distance-1)*cardExtent*previewScale),scale:distance===1?previewScale:.68,opacity:distance===1?.7:0,depth:distance===1?1:0};
  };
- const lower=Math.floor(offset),fraction=offset-lower,a=at(lower),b=at(lower+1),mix=field=>a[field]+(b[field]-a[field])*fraction;
- return {x:mix('x'),scale:mix('scale'),opacity:mix('opacity'),depth:mix('depth')};
+ const lower=Math.floor(offset),fraction=offset-lower,a=at(lower),b=at(lower+1),mix=field=>a[field]+(b[field]-a[field])*fraction,position=mix('position');
+ return {x:layout.orientation==='vertical'?0:position,y:layout.orientation==='vertical'?position:0,position,scale:mix('scale'),opacity:mix('opacity'),depth:mix('depth')};
 }
 function itemMarkup({item,offset},renderItem){const current=offset===0;return `<div class="landing-carousel-item${current?' is-current is-full':''}" data-carousel-key="${escape(keyOf(item))}" data-carousel-offset="${offset}" role="group" aria-roledescription="dia" aria-label="${escape(item.title||'Hirdetés')}"${current?' aria-current="true"':' aria-hidden="true"'}>${renderItem(item)}</div>`;}
 export function landingCarouselMarkup(kind,items=[],renderItem=item=>escape(item?.title||'')){
@@ -104,18 +105,21 @@ export function mountLandingCarousel(host,{kind='property',items=[],renderItem,l
  let root=host.matches?.('.landing-carousel')?host:host.querySelector?.('.landing-carousel');
  if(!root){host.innerHTML=landingCarouselMarkup(kind,items,renderItem);root=host.querySelector('.landing-carousel');}
  const viewport=root.querySelector('.landing-carousel-window'),track=root.querySelector('.landing-carousel-track'),status=root.querySelector('.landing-carousel-status'),buffer=new LandingCarouselBuffer(items);
- const document=root.ownerDocument,window=document.defaultView,media=window.matchMedia?.('(prefers-reduced-motion: reduce)');
- let disposed=false,pageActive=true,pointer=null,dragging=false,suppressClickUntil=0,dragProgress=0,layout=calculateLandingCarouselLayout(viewport.clientWidth||root.clientWidth||320,buffer.items.length);
+ const document=root.ownerDocument,window=document.defaultView,media=window.matchMedia?.('(prefers-reduced-motion: reduce)'),wide=window.matchMedia?.('(min-width: 1024px)');
+ const readLayout=()=>calculateLandingCarouselLayout(viewport.clientWidth||root.clientWidth||320,buffer.items.length,{orientation:wide?.matches&&root.closest('.landing-home')?'vertical':'horizontal',height:viewport.clientHeight||430});
+ let disposed=false,pageActive=true,pointer=null,dragging=false,suppressClickUntil=0,dragProgress=0,layout=readLayout();
  const removers=[];
  const listen=(target,type,handler,options)=>{target?.addEventListener?.(type,handler,options);removers.push(()=>target?.removeEventListener?.(type,handler,options));};
  const active=()=>!disposed&&isCurrent()&&pageActive&&root.isConnected&&document.visibilityState!=='hidden';
  const announce=(text,error=false)=>{if(status){status.textContent=text;status.classList.toggle('is-error',error);}};
  const updateBuffer=()=>onBufferChange(buffer.items.slice());
- const position=(element,offset)=>{const slot=landingCarouselSlot(layout,offset);element.style.setProperty('--carousel-x',`${slot.x}px`);element.style.setProperty('--carousel-scale',String(slot.scale));element.style.setProperty('--carousel-opacity',String(slot.opacity));element.style.zIndex=String(Math.round(slot.depth*10));};
+ const position=(element,offset)=>{const slot=landingCarouselSlot(layout,offset);element.style.setProperty('--carousel-x',`${slot.x}px`);element.style.setProperty('--carousel-y',`${slot.y}px`);element.style.setProperty('--carousel-scale',String(slot.scale));element.style.setProperty('--carousel-opacity',String(slot.opacity));element.style.zIndex=String(Math.round(slot.depth*10));};
  const paint=(shift=0)=>{
   if(disposed)return;
-  layout=calculateLandingCarouselLayout(viewport.clientWidth||root.clientWidth||320,buffer.items.length);
-  root.style.setProperty('--landing-carousel-card-width',`${layout.cardWidth}px`);root.dataset.carouselFullCount=String(layout.fullCount);root.dataset.carouselMotion=media?.matches?'reduced':'normal';
+  const nextLayout=readLayout();
+  if(pointer&&nextLayout.orientation!==layout.orientation)resetPointer();
+  layout=nextLayout;
+  root.style.setProperty('--landing-carousel-card-width',`${layout.cardWidth}px`);root.dataset.carouselOrientation=layout.orientation;root.dataset.carouselFullCount=String(layout.fullCount);root.dataset.carouselMotion=media?.matches?'reduced':'normal';
   const old=new Map([...track.children].map(element=>[element.dataset.carouselKey,element])),windowItems=buffer.window(layout.fullCount),wanted=new Set(windowItems.map(({item})=>keyOf(item))),prepared=[];
   for(const [key,element]of old)if(!wanted.has(key))element.remove();
   for(const value of windowItems){
@@ -123,7 +127,7 @@ export function mountLandingCarousel(host,{kind='property',items=[],renderItem,l
    if(!element){const template=document.createElement('template');template.innerHTML=itemMarkup(value,renderItem);element=template.content.firstElementChild;element.classList.add('is-positioning');position(element,offset+shift-dragProgress);track.append(element);prepared.push(element);}
    else if(shift&&Math.abs(Number(element.dataset.carouselOffset)-offset)>1){element.classList.add('is-positioning');position(element,offset+shift-dragProgress);element.style.setProperty('--carousel-opacity','0');prepared.push(element);}
    element.dataset.carouselOffset=String(offset);element.classList.toggle('is-current',current);element.classList.toggle('is-full',full);
-   if(offset===layout.first-1)element.dataset.carouselPreview='left';else if(offset===layout.last+1)element.dataset.carouselPreview='right';else delete element.dataset.carouselPreview;
+   if(offset===layout.first-1)element.dataset.carouselPreview=layout.orientation==='vertical'?'top':'left';else if(offset===layout.last+1)element.dataset.carouselPreview=layout.orientation==='vertical'?'bottom':'right';else delete element.dataset.carouselPreview;
    if(current)element.setAttribute('aria-current','true');else element.removeAttribute('aria-current');
    if(full)element.removeAttribute('aria-hidden');else element.setAttribute('aria-hidden','true');
    for(const control of element.querySelectorAll('a,button,input,[tabindex]')){if(!full){if(!control.hasAttribute('data-carousel-tabindex'))control.dataset.carouselTabindex=control.getAttribute('tabindex')??'';control.setAttribute('tabindex','-1');}else if(control.hasAttribute('data-carousel-tabindex')){const original=control.dataset.carouselTabindex;if(original==='')control.removeAttribute('tabindex');else control.setAttribute('tabindex',original);delete control.dataset.carouselTabindex;}}
@@ -149,14 +153,16 @@ export function mountLandingCarousel(host,{kind='property',items=[],renderItem,l
  const measure=()=>{if(!disposed)paint();};
  const observer=typeof window.ResizeObserver==='function'?new window.ResizeObserver(measure):null;observer?.observe(viewport);listen(window,'resize',measure);
  const resetPointer=()=>{const old=pointer;pointer=null;dragging=false;dragProgress=0;root.classList.remove('is-dragging');if(old&&viewport.hasPointerCapture?.(old.id))viewport.releasePointerCapture(old.id);playback.release();};
- listen(viewport,'pointerdown',event=>{if(event.button!==0||pointer)return;pointer={id:event.pointerId,x:event.clientX,y:event.clientY,lastX:event.clientX,started:clock.now()};playback.interact(true);});
+ listen(viewport,'pointerdown',event=>{if(event.button!==0||pointer)return;pointer={id:event.pointerId,x:event.clientX,y:event.clientY,orientation:layout.orientation,started:clock.now()};playback.interact(true);});
  listen(viewport,'pointermove',event=>{
-  if(!pointer||event.pointerId!==pointer.id)return;const dx=event.clientX-pointer.x,dy=event.clientY-pointer.y;
-  if(!dragging&&Math.abs(dy)>12&&Math.abs(dy)>Math.abs(dx)){resetPointer();paint();return;}
-  if(!dragging&&Math.abs(dx)>7&&Math.abs(dx)>Math.abs(dy)*1.1){dragging=true;root.classList.add('is-dragging');viewport.setPointerCapture?.(event.pointerId);}
-  if(dragging){event.preventDefault();pointer.lastX=event.clientX;dragProgress=Math.max(-1,Math.min(1,-dx/layout.step));for(const element of track.children)position(element,Number(element.dataset.carouselOffset)-dragProgress);}
+  if(!pointer||event.pointerId!==pointer.id)return;
+  if(pointer.orientation!==layout.orientation){resetPointer();paint();return;}
+  const dx=event.clientX-pointer.x,dy=event.clientY-pointer.y,along=layout.orientation==='vertical'?dy:dx,across=layout.orientation==='vertical'?dx:dy;
+  if(!dragging&&Math.abs(across)>12&&Math.abs(across)>Math.abs(along)){resetPointer();paint();return;}
+  if(!dragging&&Math.abs(along)>7&&Math.abs(along)>Math.abs(across)*1.1){dragging=true;root.classList.add('is-dragging');viewport.setPointerCapture?.(event.pointerId);}
+  if(dragging){event.preventDefault();dragProgress=Math.max(-1,Math.min(1,-along/layout.step));for(const element of track.children)position(element,Number(element.dataset.carouselOffset)-dragProgress);}
  },{passive:false});
- const finishPointer=event=>{if(!pointer||event.pointerId!==pointer.id)return;const dx=event.clientX-pointer.x,elapsed=Math.max(1,clock.now()-pointer.started),shouldMove=dragging&&(Math.abs(dx)>Math.max(28,Math.min(65,(viewport.clientWidth||320)*.18))||Math.abs(dx)/elapsed>.45);if(dragging)suppressClickUntil=clock.now()+400;resetPointer();if(!shouldMove||!advance(dx<0?1:-1))paint();};
+ const finishPointer=event=>{if(!pointer||event.pointerId!==pointer.id)return;if(pointer.orientation!==readLayout().orientation){resetPointer();paint();return;}const delta=pointer.orientation==='vertical'?event.clientY-pointer.y:event.clientX-pointer.x,elapsed=Math.max(1,clock.now()-pointer.started),shouldMove=dragging&&(Math.abs(delta)>Math.max(28,Math.min(65,layout.axisSize*.18))||Math.abs(delta)/elapsed>.45);if(dragging)suppressClickUntil=clock.now()+400;resetPointer();if(!shouldMove||!advance(delta<0?1:-1))paint();};
  // A touch first captures on the inner link; its bubbling loss during transfer
  // to the viewport does not cancel the user's ongoing swipe.
  listen(viewport,'pointerup',finishPointer);listen(viewport,'pointercancel',()=>{resetPointer();paint();});listen(viewport,'lostpointercapture',event=>{if(pointer&&event.target===viewport&&event.pointerId===pointer.id){resetPointer();paint();}});listen(viewport,'dragstart',event=>event.preventDefault());
@@ -164,10 +170,10 @@ export function mountLandingCarousel(host,{kind='property',items=[],renderItem,l
   if(clock.now()<suppressClickUntil){event.preventDefault();event.stopPropagation();return;}
   const card=event.target.closest?.('.landing-carousel-item');if(card&&!card.classList.contains('is-full')){event.preventDefault();event.stopPropagation();const offset=Number(card.dataset.carouselOffset);advance(offset<layout.first?-1:1);}
  },true);
- listen(root,'keydown',event=>{if(event.altKey||event.metaKey||event.ctrlKey||!['ArrowLeft','ArrowRight'].includes(event.key))return;event.preventDefault();advance(event.key==='ArrowRight'?1:-1);});
+ listen(root,'keydown',event=>{const keys=layout.orientation==='vertical'?['ArrowUp','ArrowDown']:['ArrowLeft','ArrowRight'];if(event.altKey||event.metaKey||event.ctrlKey||!keys.includes(event.key))return;event.preventDefault();advance(event.key===keys[1]?1:-1);});
  listen(root,'wheel',()=>playback.interact(),{passive:true});listen(root,'focusin',()=>playback.interact());listen(root,'focusout',()=>playback.release());
  const visibility=()=>{playback.cancel();if(!active()){if(pointer){resetPointer();paint();}loader.abort();}else{measure();maybeLoad();playback.schedule();}};
- listen(document,'visibilitychange',visibility);listen(window,'pagehide',()=>{pageActive=false;visibility();});listen(window,'pageshow',()=>{pageActive=true;visibility();});listen(media,'change',()=>{paint();playback.schedule();});
+ listen(document,'visibilitychange',visibility);listen(window,'pagehide',()=>{pageActive=false;visibility();});listen(window,'pageshow',()=>{pageActive=true;visibility();});listen(media,'change',()=>{paint();playback.schedule();});listen(wide,'change',measure);
  paint();maybeLoad();playback.schedule();
- return {findItem:key=>buffer.find(key),advance,getState:()=>({items:buffer.items.slice(),current:buffer.current,index:buffer.index,loading:loader.loading,hasMore:loader.hasMore,paused:playback.paused,visible:active(),fullCount:layout.fullCount}),destroy(){if(disposed)return;disposed=true;playback.destroy();loader.destroy();observer?.disconnect();for(const remove of removers)remove();pointer=null;root.classList.remove('is-dragging');}};
+ return {findItem:key=>buffer.find(key),advance,getState:()=>({items:buffer.items.slice(),current:buffer.current,index:buffer.index,loading:loader.loading,hasMore:loader.hasMore,paused:playback.paused,visible:active(),fullCount:layout.fullCount,orientation:layout.orientation}),destroy(){if(disposed)return;disposed=true;playback.destroy();loader.destroy();observer?.disconnect();for(const remove of removers)remove();pointer=null;root.classList.remove('is-dragging');}};
 }
