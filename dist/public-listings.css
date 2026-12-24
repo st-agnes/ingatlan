@@ -62,8 +62,6 @@
 .landing-showcase .compact-listing-card .landing-card-cta{margin-top:auto;flex:none}
 .landing-showcase .compact-listing-card .landing-card-cta:focus-visible{outline:3px solid #304c38;outline-offset:2px}
 .landing-showcase .landing-property-card.compact-listing-card{--listing-accent:#8b9f7c;border-color:var(--listing-accent)}
-.landing-showcase .landing-property-card .landing-card-cta{background:var(--listing-accent);border-color:var(--listing-accent);color:#203326;box-shadow:0 2px 5px #5268451c}
-.landing-showcase .landing-property-card .landing-card-cta:hover{background:#7f946f;border-color:#7f946f}
 
 /* The chosen profile follows all advertisement content, separate from decisions. */
 .public-listing-main>.public-listing-context{margin:32px 0 0;text-align:left}
@@ -179,7 +177,7 @@ body:has(.modal) .public-listing-decision-dock{visibility:hidden;pointer-events:
 .landing-home .landing-compact-showcase .landing-teaser-strip{display:grid;grid-template-columns:repeat(var(--landing-teaser-columns,3),minmax(0,1fr));grid-auto-rows:224px;gap:10px;opacity:1;transition:opacity 180ms ease}
 .landing-home .landing-teaser-strip.is-changing{opacity:0;pointer-events:none}
 .landing-home .landing-compact-showcase .compact-listing-card{height:224px;min-height:224px;background:#fff;box-shadow:0 3px 9px #253c2510}
-.landing-home .landing-compact-showcase .compact-listing-card .landing-property-image{height:48px;flex:none}
+.landing-home .landing-compact-showcase .compact-listing-card .landing-property-image{height:86px;flex:none}
 .landing-home .landing-compact-showcase .compact-listing-card .landing-property-body{padding:7px 9px 0}
 .landing-home .landing-compact-showcase .landing-search-card.compact-listing-card{padding:8px 8px 0}
 .landing-home .landing-compact-showcase .compact-listing-card h3.landing-ad-title{font-size:12px;line-height:1.35;min-height:2.7em;max-height:2.7em;-webkit-line-clamp:2;margin:5px 0 4px}
@@ -210,7 +208,7 @@ body:has(.modal) .public-listing-decision-dock{visibility:hidden;pointer-events:
  .landing-home .landing-compact-showcase .landing-teaser-strip{grid-template-columns:repeat(var(--landing-teaser-columns,2),minmax(0,1fr));grid-auto-rows:192px;gap:6px}
  .landing-home .landing-compact-showcase .compact-listing-card{height:192px;min-height:192px;border-radius:9px}
  .landing-home .landing-compact-showcase .landing-search-card.compact-listing-card{padding:3px 5px 0}
- .landing-home .landing-compact-showcase .compact-listing-card .landing-property-image{height:48px;border-radius:8px 8px 0 0}
+ .landing-home .landing-compact-showcase .compact-listing-card .landing-property-image{height:88px;border-radius:8px 8px 0 0}
  .landing-home .landing-compact-showcase .compact-listing-card .landing-property-image>span{font-size:6px;line-height:1;padding:2px 3px;right:3px;bottom:2px}
  .landing-home .landing-compact-showcase .compact-listing-card .landing-property-body{padding:4px 5px 0}
  .landing-home .landing-compact-showcase .compact-listing-card .landing-card-top{min-height:22px;height:22px;margin:0;padding:0}

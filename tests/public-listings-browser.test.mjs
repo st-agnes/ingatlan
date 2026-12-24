@@ -70,10 +70,10 @@ async function mockPublicDocuments(context){
 const loadDraft=page=>page.evaluate(async()=>(await import('/onboarding.js')).loadDraft());
 async function assertCompactCardGeometry(page){
  const cards=await page.locator('.landing-showcase .compact-listing-card').evaluateAll(elements=>elements.map(element=>{
-  const box=element.getBoundingClientRect(),cta=element.querySelector('.landing-card-cta').getBoundingClientRect(),owner=element.querySelector('.listing-card-owner'),name=owner.querySelector('.owner-first-name'),button=owner.querySelector('.account-type-icon'),svg=button.querySelector('svg'),pill=owner.getBoundingClientRect(),nameBox=name.getBoundingClientRect(),buttonBox=button.getBoundingClientRect(),glyph=svg.getBoundingClientRect();
-  return {ctaInside:cta.top>=box.top-1&&cta.bottom<=box.bottom+1,iconInside:glyph.left>=buttonBox.left&&glyph.right<=buttonBox.right&&glyph.top>=buttonBox.top&&glyph.bottom<=buttonBox.bottom,nameCentered:Math.abs((nameBox.top+nameBox.bottom-pill.top-pill.bottom)/2)<=2,iconCentered:Math.abs((buttonBox.top+buttonBox.bottom-pill.top-pill.bottom)/2)<=2,pill:getComputedStyle(owner).backgroundColor};
+  const box=element.getBoundingClientRect(),cta=element.querySelector('.landing-card-cta')?.getBoundingClientRect(),property=element.classList.contains('landing-property-card'),owner=element.querySelector('.listing-card-owner'),name=owner.querySelector('.owner-first-name'),button=owner.querySelector('.account-type-icon'),svg=button.querySelector('svg'),pill=owner.getBoundingClientRect(),nameBox=name.getBoundingClientRect(),buttonBox=button.getBoundingClientRect(),glyph=svg.getBoundingClientRect();
+  return {property,hasCta:!!cta,ctaInside:!cta||cta.top>=box.top-1&&cta.bottom<=box.bottom+1,iconInside:glyph.left>=buttonBox.left&&glyph.right<=buttonBox.right&&glyph.top>=buttonBox.top&&glyph.bottom<=buttonBox.bottom,nameCentered:Math.abs((nameBox.top+nameBox.bottom-pill.top-pill.bottom)/2)<=2,iconCentered:Math.abs((buttonBox.top+buttonBox.bottom-pill.top-pill.bottom)/2)<=2,pill:getComputedStyle(owner).backgroundColor};
  }));
- assert.ok(cards.length>0);assert.ok(cards.every(card=>card.ctaInside),'Every card CTA stays within its compact card, including tablet campaigns');
+ assert.ok(cards.length>0);assert.ok(cards.every(card=>card.property?!card.hasCta:card.hasCta),'Only search teaser cards include a separate creation action');assert.ok(cards.every(card=>card.ctaInside),'Every remaining card CTA stays within its compact card, including tablet campaigns');
  assert.ok(cards.every(card=>card.iconInside),'Private and agent SVG icons fit inside their circular controls');
  assert.ok(cards.every(card=>card.nameCentered&&card.iconCentered),'Advertiser name and icon are vertically centered in the same pill');
  assert.ok(cards.every(card=>!['transparent','rgba(0, 0, 0, 0)'].includes(card.pill)),'Search and property advertisers share the rounded pill');
@@ -81,6 +81,18 @@ async function assertCompactCardGeometry(page){
 async function startNewSourceDraft(page,interact,control){
  await interact(control);await page.locator('.listing-entry-dialog').waitFor();
  await interact(page.locator('[data-action="listing-entry-new"]'));await page.locator('#entity-form').waitFor();
+}
+async function openSourceEntryFromLanding(page,interact,sourceKind,sourceKey){
+ await page.goto(origin+'/#landing',{waitUntil:'domcontentloaded'});await page.locator(`.landing-${sourceKind}-card`).first().waitFor();const returnUrl=page.url();
+ if(sourceKind==='property'){
+  // The removed property teaser action is still available on anonymous detail
+  // pages. Preserve signed-in chooser coverage through its real login-return
+  // intent, followed by the remaining visible title link.
+  assert.equal(await page.locator('.landing-property-card [data-action="onboarding-start"]').count(),0);
+  await page.evaluate(async({sourceKind,sourceKey})=>{const entry=await import('/listing-entry.js');entry.saveListingEntryIntent(entry.createListingEntryIntent(sourceKind,sourceKey,'search'));},{sourceKind,sourceKey});
+  await interact(page.locator('.landing-property-card .landing-title-link').first());
+ }else await interact(page.locator('.landing-search-card [data-action="onboarding-start"]').first());
+ await page.locator('.listing-entry-dialog').waitFor();return returnUrl;
 }
 async function verify(browser,viewport){
  const context=await browser.newContext({viewport:{width:viewport.width,height:viewport.height},hasTouch:viewport.touch,reducedMotion:'reduce'});
@@ -530,8 +542,8 @@ async function verifySignedIn(browser,viewport){
   for(const sourceKind of ['property','search']){
    const ownKind=sourceKind==='property'?'search':'property',sourceKey=sourceKind==='property'?propertyKey:searchKey,owned=(ownKind==='search'?ownSearches:ownProperties).filter(item=>!item.archived),active=owned[0],second=owned[1],best=owned.at(-1);
    for(const profile of owned)server.entryScores.set(profile.id,40);server.entryScores.set(active.id,50);server.entryScores.set(second.id,90);server.entryScores.set(best.id,95);server.active={kind:ownKind,id:active.id};
-   const openEntry=async()=>{await page.goto(origin+'/#landing',{waitUntil:'domcontentloaded'});await page.locator(`.landing-${sourceKind}-card`).first().waitFor();await interact(page.locator(`.landing-${sourceKind}-card [data-action="onboarding-start"]`).first());await page.locator('.listing-entry-dialog [data-action="listing-entry-select"]').first().waitFor();};
-   await openEntry();const before={active:{...server.active},activations:server.activations.length,decisions:server.decisions.length,creations:server.creations.length,url:page.url()};
+   let entryOrigin;const openEntry=async()=>{entryOrigin=await openSourceEntryFromLanding(page,interact,sourceKind,sourceKey);await page.locator('.listing-entry-dialog [data-action="listing-entry-select"]').first().waitFor();};
+   await openEntry();const before={active:{...server.active},activations:server.activations.length,decisions:server.decisions.length,creations:server.creations.length,url:entryOrigin};
    assert.equal((await page.locator('#listing-entry-title').innerText()).trim(),sourceKind==='property'?'Melyik keresésedhez felelhet meg ez az ingatlan?':'Melyik ingatlanod lehet megfelelő ehhez a kereséshez?');
    assert.deepEqual(await page.locator('.listing-entry-card').evaluateAll(nodes=>nodes.map(node=>node.dataset.entryProfile)),[...new Set([active.id,best.id,second.id])],'Show the relevant active profile and at most two strictly better global alternatives');
    assert.match(await page.locator(`[data-entry-profile="${active.id}"]`).innerText(),/Aktív profil/);assert.equal(await page.locator('#entity-form').count(),0);
@@ -550,10 +562,10 @@ async function verifySignedIn(browser,viewport){
    await assertContextualBack(page);await interact(page.locator('[data-action="public-listing-back"]'));await page.locator('#landing-search-form').waitFor();assert.equal(page.url(),before.url,'A chosen existing profile still returns to the actual CTA origin');
    await openEntry();assert.deepEqual(await page.locator('.listing-entry-card').evaluateAll(nodes=>nodes.map(node=>node.dataset.entryProfile)),[best.id],'Equal and worse scores never pad out the compact alternatives');
    await interact(page.locator('[data-action="listing-entry-new"]'));await page.locator('#entity-form').waitFor();assert.equal(await page.locator('#f-type').inputValue(),'Lakás');assert.equal(server.creations.length,before.creations,'New opens the existing prefilled wizard without saving or reconnecting');assert.equal(new URL(page.url()).hash,'#onboarding');
-   registerConnection(sourceKind+':'+sourceKey,connectedProfile(sourceKind,matchIds[sourceKind]));await page.goto(origin+'/#landing',{waitUntil:'domcontentloaded'});await page.locator(`.landing-${sourceKind}-card`).first().waitFor();await interact(page.locator(`.landing-${sourceKind}-card [data-action="onboarding-start"]`).first());await page.locator('[data-action="listing-entry-view"]').waitFor();
+   registerConnection(sourceKind+':'+sourceKey,connectedProfile(sourceKind,matchIds[sourceKind]));await openSourceEntryFromLanding(page,interact,sourceKind,sourceKey);await page.locator('[data-action="listing-entry-view"]').waitFor();
    assert.equal((await page.locator('#listing-entry-title').innerText()).trim(),'Már felvettétek a kapcsolatot');assert.equal(await page.locator('[data-action="listing-entry-select"],[data-action="listing-entry-new"]').count(),0);
    const connectedActive={...server.active},connectedActivations=server.activations.length;await interact(page.locator('[data-action="listing-entry-view"]'));await page.locator('#public-listing').waitFor();assert.deepEqual(listingRoute(page),{kind:sourceKind,key:sourceKey});assert.deepEqual(server.active,connectedActive);assert.equal(server.activations.length,connectedActivations,'Viewing an existing connection does not activate a different own profile');
-   server.connections.clear();server.ownListing=true;await page.goto(origin+'/#landing',{waitUntil:'domcontentloaded'});await page.locator(`.landing-${sourceKind}-card`).first().waitFor();await interact(page.locator(`.landing-${sourceKind}-card [data-action="onboarding-start"]`).first());await page.locator('.listing-entry-dialog').getByText('Ez a saját hirdetésed.',{exact:true}).waitFor();assert.match(await page.locator('.listing-entry-dialog').innerText(),/Ez a saját hirdetésed/);assert.equal(await page.locator('[data-action="listing-entry-select"],[data-action="listing-entry-new"]').count(),0);await page.keyboard.press('Escape');server.ownListing=false;
+   server.connections.clear();server.ownListing=true;await openSourceEntryFromLanding(page,interact,sourceKind,sourceKey);await page.locator('.listing-entry-dialog').getByText('Ez a saját hirdetésed.',{exact:true}).waitFor();assert.match(await page.locator('.listing-entry-dialog').innerText(),/Ez a saját hirdetésed/);assert.equal(await page.locator('[data-action="listing-entry-select"],[data-action="listing-entry-new"]').count(),0);await page.keyboard.press('Escape');server.ownListing=false;
   }
   // Detail interest offers the best owned profile before any activation, debit or decision.
   for(const sourceKind of ['property','search']){
