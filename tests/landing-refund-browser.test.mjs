@@ -35,30 +35,31 @@ async function assertLandingCarousel(page,kind){
    if(active.some(animation=>animation.playState==='paused'||!Number.isFinite(animation.effect?.getComputedTiming().endTime)))break;
    await Promise.allSettled(active.map(animation=>animation.finished));
   }
-  const box=element=>{const rect=element.getBoundingClientRect();return {left:rect.left,right:rect.right,top:rect.top,bottom:rect.bottom,width:rect.width,height:rect.height,center:rect.left+rect.width/2};};
-  return {animationPasses,pendingAnimations:animations().map(animation=>({playState:animation.playState,pending:animation.pending,currentTime:animation.currentTime,endTime:animation.effect?.getComputedTiming().endTime})),window:box(carousel.querySelector('.landing-carousel-window')),fullCount:Number(carousel.dataset.carouselFullCount),controls:carousel.querySelectorAll('[data-carousel-step],[data-carousel-pause]').length,items:[...carousel.querySelectorAll('.landing-carousel-item')].map(item=>({...box(item),offset:Number(item.dataset.carouselOffset),key:item.dataset.carouselKey,current:item.classList.contains('is-current'),full:item.classList.contains('is-full'),preview:item.dataset.carouselPreview,z:Number(getComputedStyle(item).zIndex),hidden:item.getAttribute('aria-hidden')==='true',tabStops:[...item.querySelectorAll('a,button')].map(control=>control.getAttribute('tabindex'))}))};
+  const box=element=>{const rect=element.getBoundingClientRect();return {left:rect.left,right:rect.right,top:rect.top,bottom:rect.bottom,width:rect.width,height:rect.height,center:rect.left+rect.width/2,centerY:rect.top+rect.height/2};};
+  return {animationPasses,pendingAnimations:animations().map(animation=>({playState:animation.playState,pending:animation.pending,currentTime:animation.currentTime,endTime:animation.effect?.getComputedTiming().endTime})),window:box(carousel.querySelector('.landing-carousel-window')),orientation:carousel.dataset.carouselOrientation||'horizontal',fullCount:Number(carousel.dataset.carouselFullCount),controls:carousel.querySelectorAll('[data-carousel-step],[data-carousel-pause]').length,items:[...carousel.querySelectorAll('.landing-carousel-item')].map(item=>({...box(item),offset:Number(item.dataset.carouselOffset),key:item.dataset.carouselKey,current:item.classList.contains('is-current'),full:item.classList.contains('is-full'),preview:item.dataset.carouselPreview,z:Number(getComputedStyle(item).zIndex),hidden:item.getAttribute('aria-hidden')==='true',tabStops:[...item.querySelectorAll('a,button')].map(control=>control.getAttribute('tabindex'))}))};
  });
  const details=`${kind} carousel: ${JSON.stringify(geometry)}`;
  assert.equal(geometry.pendingAnimations.length,0,`Carousel geometry is measured after native transitions settle; ${details}`);
  assert.ok(geometry.items.length>=3&&geometry.items.length<=LANDING_CAROUSEL_WINDOW_LIMIT,`A long feed mounts only a bounded set of neighboring cards; ${details}`);assert.equal(new Set(geometry.items.map(item=>item.key)).size,geometry.items.length,`Mounted neighbors never duplicate a source listing; ${details}`);
  assert.equal(geometry.controls,0,'The carousel has no visible previous/next or pause controls');
- const active=geometry.items.find(item=>item.current),full=geometry.items.filter(item=>item.full).sort((a,b)=>a.left-b.left),previous=geometry.items.find(item=>item.preview==='left'),next=geometry.items.find(item=>item.preview==='right');
+ const vertical=geometry.orientation==='vertical',start=vertical?'top':'left',end=vertical?'bottom':'right',size=vertical?'height':'width',center=vertical?'centerY':'center';
+ const active=geometry.items.find(item=>item.current),full=geometry.items.filter(item=>item.full).sort((a,b)=>a[start]-b[start]),previous=geometry.items.find(item=>item.preview===(vertical?'top':'left')),next=geometry.items.find(item=>item.preview===(vertical?'bottom':'right'));
  assert.equal(geometry.items.filter(item=>item.current).length,1,`Each carousel retains one source anchor; ${details}`);assert.equal(active.offset,0);assert.ok(active.full,`The source anchor is a full card; ${details}`);
  assert.equal(full.length,geometry.fullCount,`Every full card is explicitly identified; ${details}`);
- assert.ok(full.length>=1&&full.every(item=>item.left>=geometry.window.left-1&&item.right<=geometry.window.right+1),`Every full card stays completely inside the viewport; ${details}`);
- assert.ok(full.every(item=>Math.abs(item.width-active.width)<=1&&!item.hidden&&item.tabStops.some(value=>value!=='-1')),`All full cards share their size and remain directly interactive; ${details}`);
- assert.ok(Math.abs((full[0].left+full.at(-1).right)/2-geometry.window.center)<=2,`The full-card group stays centered; ${details}`);
- if(geometry.window.width<660)assert.equal(full.length,1,`Mobile keeps one full centered card; ${details}`);
- if(geometry.window.width>=740)assert.ok(full.length>1,`A wider viewport uses its room for multiple full cards; ${details}`);
+ assert.ok(full.length>=1&&full.every(item=>item.left>=geometry.window.left-1&&item.right<=geometry.window.right+1&&item.top>=geometry.window.top-1&&item.bottom<=geometry.window.bottom+1),`Every full card stays completely inside the viewport; ${details}`);
+ assert.ok(full.every(item=>Math.abs(item.width-active.width)<=1&&Math.abs(item.height-active.height)<=1&&!item.hidden&&item.tabStops.some(value=>value!=='-1')),`All full cards share their size and remain directly interactive; ${details}`);
+ assert.ok(Math.abs((full[0][start]+full.at(-1)[end])/2-geometry.window[center])<=2,`The full-card group stays centered on the carousel axis; ${details}`);
+ if(!vertical&&geometry.window.width<660)assert.equal(full.length,1,`Mobile keeps one full centered card; ${details}`);
+ if(!vertical&&geometry.window.width>=740||vertical&&geometry.window.height>=648)assert.ok(full.length>1,`A larger viewport uses its room for multiple full cards; ${details}`);
  assert.ok(previous&&next,`Both neighboring listings remain available; ${details}`);
  for(const preview of [previous,next]){
-  assert.ok(preview.width<active.width-1,`Background neighbors remain smaller than full cards; ${details}`);
-  let exposed=[[Math.max(preview.left,geometry.window.left),Math.min(preview.right,geometry.window.right)]];
-  for(const other of geometry.items.filter(item=>item!==preview&&item.z>preview.z))exposed=exposed.flatMap(([left,right])=>other.right<=left||other.left>=right?[[left,right]]:[[left,Math.min(right,other.left)],[Math.max(left,other.right),right]].filter(([a,b])=>b>a));
-  const visible=exposed.reduce((total,[left,right])=>total+Math.max(0,right-left),0);
-  assert.ok(visible>=preview.width*.5-1,`At least half of each side preview remains visible after clipping and card overlap (${visible}/${preview.width}); ${details}`);
+  assert.ok(preview[size]<active[size]-1,`Background neighbors remain smaller than full cards; ${details}`);
+  let exposed=[[Math.max(preview[start],geometry.window[start]),Math.min(preview[end],geometry.window[end])]];
+  for(const other of geometry.items.filter(item=>item!==preview&&item.z>preview.z))exposed=exposed.flatMap(([low,high])=>other[end]<=low||other[start]>=high?[[low,high]]:[[low,Math.min(high,other[start])],[Math.max(low,other[end]),high]].filter(([a,b])=>b>a));
+  const visible=exposed.reduce((total,[low,high])=>total+Math.max(0,high-low),0);
+  assert.ok(visible>=preview[size]*.5-1,`At least half of each preview remains visible after clipping and card overlap (${visible}/${preview[size]}); ${details}`);
  }
- assert.ok(previous.center<full[0].center&&next.center>full.at(-1).center,`Background previews flank the full-card group; ${details}`);
+ assert.ok(previous[center]<full[0][center]&&next[center]>full.at(-1)[center],`Background previews flank the full-card group; ${details}`);
  return geometry;
 }
 async function landingLayout(page){return await page.evaluate(()=>{
@@ -68,10 +69,17 @@ async function landingLayout(page){return await page.evaluate(()=>{
 });}
 async function assertLandingRows(page,viewport){
  const layout=await landingLayout(page);
- assert.ok(layout.properties.top>=layout.header.bottom-1&&layout.search.top>=layout.properties.bottom-1&&layout.demands.top>=layout.search.bottom-1&&layout.seller.top>=layout.demands.bottom-1,'Every platform uses property row, highlighted search, demand row, then seller call to action');
- assert.ok(Math.abs(layout.properties.left-layout.demands.left)<=1&&Math.abs(layout.properties.width-layout.demands.width)<=1,'Each colored audience container spans the same full row');
+ if(viewport.width>=1024){
+  assert.ok(layout.demands.right<=layout.search.left+1&&layout.search.right<=layout.properties.left+1,'Wide screens place search advertisements left, the location search in the middle and property advertisements right: '+JSON.stringify(layout));
+  assert.ok(Math.abs(layout.properties.top-layout.demands.top)<=2&&layout.properties.top>=layout.header.bottom-1,'Both vertical carousels begin on the same row below the header');
+  assert.ok(Math.abs(layout.properties.width-layout.demands.width)<=2,'The two colored carousel columns have equal widths');
+  assert.ok(layout.search.width<viewport.width*.5,'The middle location search stays narrower than half of the screen');
+ }else{
+  assert.ok(layout.properties.top>=layout.header.bottom-1&&layout.search.top>=layout.properties.bottom-1&&layout.demands.top>=layout.search.bottom-1&&layout.seller.top>=layout.demands.bottom-1,'Mobile and tablet retain the property row, highlighted search, demand row, then seller call to action');
+  assert.ok(Math.abs(layout.properties.left-layout.demands.left)<=1&&Math.abs(layout.properties.width-layout.demands.width)<=1,'Each horizontal audience container spans the same full row');
+ }
  assert.notEqual(layout.backgrounds[0],layout.backgrounds[1],'The two ad rows retain their distinct colored containers');
- for(const kind of ['property','search'])await assertLandingCarousel(page,kind);
+ for(const kind of ['property','search']){const geometry=await assertLandingCarousel(page,kind);assert.equal(geometry.orientation,viewport.width>=1024?'vertical':'horizontal','Carousel orientation follows the responsive layout');}
  assert.ok(layout.highlight.border>=1&&layout.highlight.shadow!=='none','The centered search has a visible border and its own emphasis');
  assert.notEqual(layout.highlight.background,layout.backgrounds[0]);assert.notEqual(layout.highlight.background,layout.backgrounds[1]);
  return layout;
@@ -96,9 +104,9 @@ async function verifyLandingFirstViewport(browser){
    await assertLandingFirstFold(page,{...viewport,...size});await fit(page.locator('body'));await fit(page.locator('#landing-showcase'));
    await screenshot(page,`landing-first-viewport-${size.width}x${size.height}.png`);
   }
-  for(const width of [660,720,1024,1440,1920]){
-   await page.setViewportSize({width,height:900});await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
-   await assertLandingRows(page,{...viewport,width,height:900});await fit(page.locator('body'));
+  for(const size of [{width:660,height:900},{width:720,height:900},{width:1024,height:768},{width:1280,height:900},{width:1920,height:1080},{width:1024,height:600},{width:1280,height:480},{width:1024,height:1100}]){
+   await page.setViewportSize(size);await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+   await assertLandingFirstFold(page,{...viewport,...size});await fit(page.locator('body'));
   }
   console.log('Responsive homepage: one mobile full card, wider full-card groups, half-visible side previews and first-screen search at 320x568, 360x640 and 390x700 passed.');
  }catch(error){await screenshot(page,'landing-first-viewport-failure.png');throw error;}finally{await context.close();}
@@ -196,12 +204,12 @@ async function verifyLanding(browser,viewport){
 }
 async function swipeCarousel(page,kind){
  const window=page.locator(`#landing-${kind}-cards .landing-carousel-window`);await window.evaluate(element=>element.scrollIntoView({block:'center',behavior:'instant'}));await page.clock.runFor(32);
- const incoming=await page.locator(`#landing-${kind}-cards [data-carousel-preview="right"]`).elementHandle(),initialScale=await incoming.evaluate(element=>new DOMMatrixReadOnly(getComputedStyle(element).transform).a);
- const box=await window.boundingBox(),session=await page.context().newCDPSession(page),y=box.y+box.height*.4,start=box.x+box.width*.72,end=box.x+box.width*.28;
+ const vertical=await window.evaluate(element=>element.closest('.landing-carousel').dataset.carouselOrientation==='vertical'),incoming=await page.locator(`#landing-${kind}-cards [data-carousel-preview="${vertical?'bottom':'right'}"]`).elementHandle(),initialScale=await incoming.evaluate(element=>new DOMMatrixReadOnly(getComputedStyle(element).transform).a);
+ const box=await window.boundingBox(),session=await page.context().newCDPSession(page),fixed=vertical?box.x+box.width*.5:box.y+box.height*.4,start=vertical?box.y+box.height*.72:box.x+box.width*.72,end=vertical?box.y+box.height*.28:box.x+box.width*.28,point=position=>vertical?{x:fixed,y:position}:{x:position,y:fixed};
  try{
-  await session.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:start,y}]});
+  await session.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point(start)]});
   for(let index=1;index<=5;index++){
-   await page.clock.runFor(16);await session.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:start+(end-start)*index/5,y}]});
+   await page.clock.runFor(16);await session.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[point(start+(end-start)*index/5)]});
    if(index===2){const drag=await incoming.evaluate(element=>({same:element.isConnected,dragging:element.closest('.landing-carousel').classList.contains('is-dragging'),scale:new DOMMatrixReadOnly(getComputedStyle(element).transform).a}));assert.ok(drag.same&&drag.dragging&&drag.scale>initialScale&&drag.scale<1,'During a touch drag the incoming card follows the finger and grows before release: '+JSON.stringify({initialScale,drag}));}
   }
   await session.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
@@ -213,7 +221,7 @@ async function swipeCarousel(page,kind){
  */
 async function assertCarouselPromotion(page,kind,trigger){
  await assertLandingCarousel(page,kind);
- const incoming=page.locator(`#landing-${kind}-cards [data-carousel-preview="right"]`),handle=await incoming.elementHandle(),key=await incoming.getAttribute('data-carousel-key'),before=await incoming.boundingBox();
+ const orientation=await page.locator(`#landing-${kind}-cards .landing-carousel`).getAttribute('data-carousel-orientation'),incoming=page.locator(`#landing-${kind}-cards [data-carousel-preview="${orientation==='vertical'?'bottom':'right'}"]`),handle=await incoming.elementHandle(),key=await incoming.getAttribute('data-carousel-key'),before=await incoming.boundingBox();
  const result=await trigger();
  const motion=await handle.evaluate(async(element,key)=>{
   const same=element.isConnected&&element.dataset.carouselKey===key,full=element.classList.contains('is-full');
@@ -234,10 +242,23 @@ async function assertCarouselPromotion(page,kind,trigger){
  await assertLandingCarousel(page,kind);
  return result;
 }
+async function assertCarouselResizeCancelsGesture(page,kind){
+ const original=page.viewportSize();
+ for(const [from,to]of [[800,1280],[1280,800]]){
+  await page.setViewportSize({width:from,height:900});await page.clock.runFor(32);await assertLandingCarousel(page,kind);
+  const viewport=page.locator(`#landing-${kind}-cards .landing-carousel-window`);await viewport.scrollIntoViewIfNeeded();const box=await viewport.boundingBox(),vertical=from>=1024,x=box.x+box.width*.5,y=box.y+box.height*.5,before=await page.locator(`#landing-${kind}-cards .landing-carousel-item.is-current`).getAttribute('data-carousel-key');
+  await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+(vertical?0:-45),y+(vertical?-45:0),{steps:3});assert.equal(await page.locator(`#landing-${kind}-cards .landing-carousel`).evaluate(element=>element.classList.contains('is-dragging')),true,'The gesture is active before crossing the orientation breakpoint');
+  await page.setViewportSize({width:to,height:900});await page.clock.runFor(32);await page.mouse.up();
+  assert.equal(await page.locator(`#landing-${kind}-cards .landing-carousel-item.is-current`).getAttribute('data-carousel-key'),before,'Releasing a drag after an orientation change never commits the old axis');assert.equal(await page.locator(`#landing-${kind}-cards .landing-carousel`).evaluate(element=>element.classList.contains('is-dragging')),false,'Resizing cancels the held gesture');
+  await viewport.evaluate(element=>element.dispatchEvent(new KeyboardEvent('keydown',{key:element.closest('.landing-carousel').dataset.carouselOrientation==='vertical'?'ArrowDown':'ArrowRight',bubbles:true})));assert.notEqual(await page.locator(`#landing-${kind}-cards .landing-carousel-item.is-current`).getAttribute('data-carousel-key'),before,'Manual navigation remains available after the cancelled drag');
+ }
+ await page.setViewportSize(original);await page.clock.runFor(32);await assertLandingCarousel(page,kind);
+ const before=await page.locator(`#landing-${kind}-cards .landing-carousel-item.is-current`).getAttribute('data-carousel-key');await swipeCarousel(page,kind);assert.notEqual(await page.locator(`#landing-${kind}-cards .landing-carousel-item.is-current`).getAttribute('data-carousel-key'),before,'A real vertical touch swipe advances the carousel after resizing');await assertLandingCarousel(page,kind);
+}
 async function verifyLandingRotation(browser){
  for(const reduced of [false,true]){
   const context=await createContext(browser,viewports[reduced?2:0]),page=await context.newPage(),errors=[],batchRequests=[];let reads=0;
-  page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(10000);await page.emulateMedia({reducedMotion:reduced?'reduce':'no-preference'});const instant=new Date('2026-12-27T12:00:00Z');await page.clock.install({time:instant});await page.clock.pauseAt(instant);
+  page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(10000);await page.emulateMedia({reducedMotion:reduced?'reduce':'no-preference'});const instant=new Date('2026-12-27T12:00:00Z');await page.clock.install({time:instant});await page.clock.pauseAt(new Date(instant.getTime()+1000));
   await context.route(`${origin}/runtime-config.js`,route=>route.fulfill({status:200,contentType:'text/javascript',body:'globalThis.OTTHONRA_CONFIG=Object.freeze({mode:"api",environment:"test"});'}));
   await context.route(`${origin}/api/public/landing**`,route=>{
    const request=route.request(),url=new URL(request.url());
@@ -249,7 +270,7 @@ async function verifyLandingRotation(browser){
   await context.route(`${origin}/api/locations?*`,route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({items:[{id:'city:Debrecen',kind:'city',city:'Debrecen',name:'Debrecen',label:'Debrecen'}]})}));
   await context.route('https://get.geojs.io/v1/ip/geo.json',route=>route.fulfill({status:200,contentType:'application/json',body:'{}'}));
   const current=kind=>page.locator(`#landing-${kind}-cards .landing-carousel-item.is-current`).getAttribute('data-carousel-key');
-  const step=async kind=>{const before=await current(kind);await page.locator(`#landing-${kind}-cards .landing-carousel-window`).evaluate(element=>element.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true})));await page.clock.runFor(20);const after=await current(kind);assert.notEqual(after,before,'Manual navigation advances to the neighboring listing');return after;};
+  const step=async kind=>{const before=await current(kind);await page.locator(`#landing-${kind}-cards .landing-carousel-window`).evaluate(element=>element.dispatchEvent(new KeyboardEvent('keydown',{key:element.closest('.landing-carousel').dataset.carouselOrientation==='vertical'?'ArrowDown':'ArrowRight',bubbles:true})));await page.clock.runFor(20);const after=await current(kind);assert.notEqual(after,before,'Manual navigation advances to the neighboring listing');return after;};
   try{
    await page.goto(origin+'/#landing',{waitUntil:'domcontentloaded'});await currentCard(page,'search').waitFor();await page.clock.runFor(350);await assertLandingCarousel(page,'search');await assertLandingCarousel(page,'property');
    const input=page.locator('#landing-location-input');await input.fill('Debrecen');await page.clock.runFor(250);await page.locator('#landing-location-options [data-location-id="city:Debrecen"]').evaluate(element=>element.click());await input.fill('Következő helyszín');
@@ -275,11 +296,41 @@ async function verifyLandingRotation(browser){
     await page.clock.runFor(350);await assertLandingCarousel(page,'search');await assertLandingCarousel(page,'property');assert.ok(batchRequests.length>=2&&batchRequests.length<=4,'Two streams fetch bounded batches rather than refetching on every move');
     for(const kind of ['search','property']){const requests=batchRequests.filter(request=>request.kind===kind);assert.ok(requests.length>=1&&requests.length<=2);assert.equal(requests[0].cursor,null);if(requests.length===2)assert.equal(requests[1].cursor,`next-${kind}`);}
     assert.ok(batchRequests.every(request=>request.limit==='24'&&!request.authorization),'Carousel batches stay bounded and anonymous');
+    await assertCarouselResizeCancelsGesture(page,'search');
    }
    const requestsBeforeLeave={reads,batches:batchRequests.length};await page.locator('.landing-header [data-mode="login"]').evaluate(button=>button.click());await page.locator('#hosted-auth-form').waitFor();const auth=await page.locator('#hosted-auth-form').elementHandle();await page.clock.runFor(60000);assert.equal(await auth.evaluate(element=>element===document.getElementById('hosted-auth-form')),true);assert.equal(await page.locator('#landing-showcase').count(),0);assert.deepEqual({reads,batches:batchRequests.length},requestsBeforeLeave,'Leaving the landing retires playback and incremental loads without replacing the new route');assert.deepEqual(errors,[]);
   }catch(error){await page.clock.resume();await screenshot(page,`landing-carousel-${reduced?'touch-reduced':'auto'}-failure.png`);throw error;}finally{await context.close();}
  }
  console.log('Landing carousel: half-visible neighbors, responsive full-card groups, native automatic/manual scale promotion, real touch swipe, five-second playback, ten-second manual pause, hidden/reduced-motion suspension, incremental distinct listings and bounded DOM/requests passed.');
+}
+async function verifyLandingEntryResume(browser){
+ for(const signedIn of [false,true]){
+  const context=await createContext(browser,signedIn?viewports[2]:viewports[0]),page=await context.newPage();let reads=0;
+  page.setDefaultTimeout(10000);await page.emulateMedia({reducedMotion:'no-preference'});const instant=new Date('2026-12-27T12:00:00Z');await page.clock.install({time:instant});await page.clock.pauseAt(new Date(instant.getTime()+1000));
+  await context.route(`${origin}/runtime-config.js`,route=>route.fulfill({contentType:'text/javascript',body:`globalThis.OTTHONRA_CONFIG=Object.freeze({mode:"${signedIn?'demo':'api'}",environment:"${signedIn?'local':'test'}"});`}));
+  await context.route(`${origin}/api/public/landing**`,route=>{reads++;return route.fulfill({contentType:'application/json',body:JSON.stringify(landingFixture())});});
+  await context.route(`${origin}/api/locations?*`,route=>route.fulfill({contentType:'application/json',body:JSON.stringify({items:[{id:'city:Debrecen',kind:'city',city:'Debrecen',name:'Debrecen',label:'Debrecen'}]})}));
+  await context.route('https://get.geojs.io/v1/ip/geo.json',route=>route.fulfill({contentType:'application/json',body:'{}'}));
+  try{
+   await page.goto(origin+'/#landing',{waitUntil:'domcontentloaded'});await currentCard(page,'search').waitFor();await page.clock.runFor(40);assert.equal(await page.locator('.landing-header #landing-discover').count(),signedIn?1:0);
+   const input=page.locator('#landing-location-input'),inputNode=await input.elementHandle(),formNode=await page.locator('#landing-search-form').elementHandle(),roots=await page.locator('.landing-carousel').elementHandles(),current=()=>page.locator('#landing-search-cards .landing-carousel-item.is-current').getAttribute('data-carousel-key');
+   for(const dismissal of ['button','backdrop']){
+    await assertLandingCarousel(page,'search');const before=await current(),keys=await page.locator('#landing-search-cards .landing-carousel-item').evaluateAll(items=>items.map(item=>item.dataset.carouselKey)),requests=reads;
+    await currentCard(page,'search').locator('[data-action="onboarding-start"]').click();await page.locator('.listing-entry-dialog').waitFor();await page.clock.runFor(20000);
+    assert.equal(await current(),before,'Autoplay pauses under the entry chooser');
+    if(dismissal==='button')await page.locator('.listing-entry-dialog .modal-close').click();else await page.locator('#modal-backdrop').evaluate(element=>element.click());
+    await page.locator('.listing-entry-dialog').waitFor({state:'detached'});assert.equal(new URL(page.url()).hash,'#landing');assert.equal(await current(),before);
+    assert.deepEqual(await page.locator('#landing-search-cards .landing-carousel-item').evaluateAll(items=>items.map(item=>item.dataset.carouselKey)),keys,'Closing the chooser preserves the loaded window');
+    for(const root of roots)assert.ok(await root.evaluate(element=>element.isConnected&&element===document.querySelector(`[data-carousel-kind="${element.dataset.carouselKind}"]`)),'Both original carousel nodes survive');
+    assert.equal(await inputNode.evaluate(element=>element===document.getElementById('landing-location-input')),true);assert.equal(await formNode.evaluate(element=>element===document.getElementById('landing-search-form')),true);assert.equal(reads,requests,'Opening and closing the chooser triggers no landing or batch reread');
+    const manualAt=await page.evaluate(()=>Date.now());await page.locator('#landing-search-cards .landing-carousel-window').evaluate(element=>element.dispatchEvent(new KeyboardEvent('keydown',{key:element.closest('.landing-carousel').dataset.carouselOrientation==='vertical'?'ArrowDown':'ArrowRight',bubbles:true})));
+    const manual=await current();assert.notEqual(manual,before,'Manual navigation remains wired after chooser dismissal');
+    const selectedCity=page.locator('#landing-location-chips [data-remove-location="city:Debrecen"]');if(await selectedCity.count())await selectedCity.evaluate(element=>element.click());await input.fill('Debrecen');await page.clock.runFor(250);await page.locator('#landing-location-options [data-location-id="city:Debrecen"]').evaluate(element=>element.click());assert.equal(await page.locator('#landing-location-chips [data-remove-location="city:Debrecen"]').count(),1,'The preserved location picker remains interactive');await input.fill('Megmaradó szerkesztés');
+    const elapsed=await page.evaluate(()=>Date.now())-manualAt;await page.clock.runFor(9999-elapsed);assert.equal(await current(),manual,'Manual navigation still postpones autoplay for ten seconds');await page.clock.runFor(1);const resumed=await current();assert.notEqual(resumed,manual,'Autoplay resumes after chooser dismissal');await page.clock.runFor(4999);assert.equal(await current(),resumed);await page.clock.runFor(1);assert.notEqual(await current(),resumed,'The five-second playback interval continues');assert.equal(await input.inputValue(),'Megmaradó szerkesztés');
+   }
+   console.log(`Landing entry ${signedIn?'signed-in mobile':'guest desktop'}: close button/backdrop preserve nodes, loaded cards, picker listeners, manual movement and ten/five-second playback without extra feed requests passed.`);
+  }catch(error){await page.clock.resume();await screenshot(page,`landing-entry-resume-${signedIn?'signed-in':'guest'}-failure.png`);throw error;}finally{await context.close();}
+ }
 }
 async function verifySignedInLanding(browser,viewport){
  const context=await createContext(browser,viewport),page=await context.newPage(),errors=[];let landingBrand;
@@ -401,5 +452,5 @@ async function verifyRefundAndReport(browser,viewport){
 }
 const browser=await chromium.launch({headless:true});
 let failures=0;
-try{try{await verifyLandingFirstViewport(browser);}catch(error){failures++;console.error(`verifyLandingFirstViewport: ${error.stack||error}`);}try{await verifyLandingRotation(browser);}catch(error){failures++;console.error(`verifyLandingRotation: ${error.stack||error}`);}for(const viewport of viewports){for(const verify of [verifyLanding,verifySignedInLanding,verifyRefundAndReport]){try{await verify(browser,viewport);}catch(error){failures++;console.error(`${verify.name} ${viewport.name}: ${error.stack||error}`);}}}}finally{await browser.close();}
+try{try{await verifyLandingFirstViewport(browser);}catch(error){failures++;console.error(`verifyLandingFirstViewport: ${error.stack||error}`);}try{await verifyLandingEntryResume(browser);}catch(error){failures++;console.error(`verifyLandingEntryResume: ${error.stack||error}`);}try{await verifyLandingRotation(browser);}catch(error){failures++;console.error(`verifyLandingRotation: ${error.stack||error}`);}for(const viewport of viewports){for(const verify of [verifyLanding,verifySignedInLanding,verifyRefundAndReport]){try{await verify(browser,viewport);}catch(error){failures++;console.error(`${verify.name} ${viewport.name}: ${error.stack||error}`);}}}}finally{await browser.close();}
 if(failures)process.exitCode=1;

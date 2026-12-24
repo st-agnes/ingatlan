@@ -125,3 +125,22 @@ test('small catalogues never fabricate duplicate cards and larger rows keep ever
  }
  const buffer=new LandingCarouselBuffer(items(0,60));buffer.move(40);const visible=new Set(buffer.window(7).map(({item})=>item.sourceKey));buffer.append(items(60,24));assert.deepEqual(new Set(buffer.window(7).map(({item})=>item.sourceKey)),visible,'A batch never retires a foreground or adjacent preview card');
 });
+
+
+test('vertical rails fit complete cards with half-visible top and bottom previews',()=>{
+ for(const width of [210,240,280,320,400])for(const height of [412,430,480,600,650]){
+  const layout=calculateLandingCarouselLayout(width,60,{orientation:'vertical',height}),top=landingCarouselSlot(layout,layout.first-1),bottom=landingCarouselSlot(layout,layout.last+1),half=layout.cardHeight*layout.previewScale/2;
+  assert.equal(layout.orientation,'vertical');assert.equal(layout.axisSize,height);assert.equal(layout.cardHeight,224);assert.ok(layout.cardWidth<=width);
+  assert.equal(layout.fullCount,height>=648?2:1);assert.ok(layout.groupExtent+2*half<=height);
+  assert.equal(top.x,0);assert.equal(bottom.x,0);assert.ok(top.y-half>=-height/2);assert.ok(bottom.y+half<=height/2);
+  assert.ok(-layout.groupExtent/2-(top.y-half)>=half-1e-8);assert.ok(bottom.y+half-layout.groupExtent/2>=half-1e-8);
+  for(let offset=layout.first;offset<=layout.last;offset++){const slot=landingCarouselSlot(layout,offset);assert.equal(slot.scale,1);assert.equal(slot.opacity,1);assert.equal(slot.x,0);assert.ok(slot.y-layout.cardHeight/2>=-height/2);assert.ok(slot.y+layout.cardHeight/2<=height/2);}
+  const buffer=new LandingCarouselBuffer(items(0,60));assert.equal(buffer.window(layout.fullCount).length,layout.fullCount+4);
+ }
+});
+
+test('vertical preview promotion follows the vertical axis continuously without lateral movement',()=>{
+ const layout=calculateLandingCarouselLayout(280,60,{orientation:'vertical',height:650}),offset=layout.last+1,start=landingCarouselSlot(layout,offset),middle=landingCarouselSlot(layout,offset-.5),end=landingCarouselSlot(layout,offset-1);
+ assert.equal(start.x,0);assert.equal(middle.x,0);assert.equal(end.x,0);assert.ok(start.y>middle.y&&middle.y>end.y);assert.equal(start.scale,.82);assert.ok(Math.abs(middle.scale-.91)<1e-10);assert.equal(end.scale,1);
+ for(let count=0;count<=12;count++){const buffer=new LandingCarouselBuffer(items(0,count)),fit=calculateLandingCarouselLayout(240,count,{orientation:'vertical',height:650});assert.equal(new Set(buffer.window(fit.fullCount).map(({item})=>item.sourceKey)).size,buffer.window(fit.fullCount).length);}
+});

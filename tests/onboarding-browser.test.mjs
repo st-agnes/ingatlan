@@ -96,8 +96,8 @@ async function activeSourceControl(page,viewport,control){
  if(!await card.evaluate(element=>element.classList.contains('is-full'))){
   await page.locator(`#landing-${source.kind}-cards .landing-carousel-window`).scrollIntoViewIfNeeded();
   const point=await card.evaluate(element=>{
-   const card=element.getBoundingClientRect(),carousel=element.closest('.landing-carousel'),window=carousel.querySelector('.landing-carousel-window').getBoundingClientRect(),full=[...carousel.querySelectorAll('.landing-carousel-item.is-full')].map(item=>item.getBoundingClientRect()),active={left:Math.min(...full.map(item=>item.left)),right:Math.max(...full.map(item=>item.right))},offset=Number(element.dataset.carouselOffset);
-   const left=Math.max(card.left,window.left,offset>0?active.right+1:-Infinity),right=Math.min(card.right,window.right,offset<0?active.left-1:Infinity),top=Math.max(card.top,window.top),bottom=Math.min(card.bottom,window.bottom);
+   const card=element.getBoundingClientRect(),carousel=element.closest('.landing-carousel'),window=carousel.querySelector('.landing-carousel-window').getBoundingClientRect(),full=[...carousel.querySelectorAll('.landing-carousel-item.is-full')].map(item=>item.getBoundingClientRect()),active={left:Math.min(...full.map(item=>item.left)),right:Math.max(...full.map(item=>item.right)),top:Math.min(...full.map(item=>item.top)),bottom:Math.max(...full.map(item=>item.bottom))},offset=Number(element.dataset.carouselOffset),vertical=carousel.dataset.carouselOrientation==='vertical';
+   const left=Math.max(card.left,window.left,!vertical&&offset>0?active.right+1:-Infinity),right=Math.min(card.right,window.right,!vertical&&offset<0?active.left-1:Infinity),top=Math.max(card.top,window.top,vertical&&offset>0?active.bottom+1:-Infinity),bottom=Math.min(card.bottom,window.bottom,vertical&&offset<0?active.top-1:Infinity);
    return {x:(left+right)/2,y:(top+bottom)/2,width:right-left,height:bottom-top};
   });
   assert.ok(point.width>1&&point.height>1,'The neighboring source card has a visible, clickable preview');
