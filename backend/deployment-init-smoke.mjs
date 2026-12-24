@@ -344,20 +344,36 @@ try{
  // object, and the separately mocked storage tests exercise provider replies.
  const garbageId=randomUUID();
  query(`INSERT INTO __PropertyPhotoGarbage (AssetId,CreatedAt) VALUES ('${garbageId}',UTC_TIMESTAMP(6))`);
- await initialize(settings('ci-deployment-b',1000),{success:false});
- assert.equal(query("SELECT COUNT(*) FROM __OtthonraDeploymentInitializations WHERE DeploymentId='ci-deployment-b'"),'0',
+ const earlierPhotoReset=settings('ci-deployment-photo-earlier',500);
+ await initialize(earlierPhotoReset,{success:false});
+ assert.equal(query("SELECT COUNT(*) FROM __OtthonraDeploymentInitializations WHERE DeploymentId='ci-deployment-photo-earlier'"),'0',
   'Missing R2 access cannot publish a successful deployment receipt when known photos await deletion.');
- assert.equal(query("SELECT COUNT(*) FROM __OtthonraTestSeeds WHERE RevisionId='ci-deployment-b'"),'1',
+ assert.equal(query("SELECT COUNT(*) FROM __OtthonraTestSeeds WHERE RevisionId='ci-deployment-photo-earlier'"),'1',
   'The SQL reset has committed before resumable remote housekeeping begins.');
- assert.equal(query("SELECT CONCAT(RevisionId,':',CompletedAt IS NULL) FROM __OtthonraTestPhotoCleanup WHERE Id=1"),'ci-deployment-b:1');
+ assert.equal(query("SELECT CONCAT(RevisionId,':',CompletedAt IS NULL) FROM __OtthonraTestPhotoCleanup WHERE Id=1"),'ci-deployment-photo-earlier:1');
  const pendingArtifacts=artifacts();
- await initialize(settings('ci-deployment-b',1000),{success:false});
+ await initialize(earlierPhotoReset,{success:false});
  assert.equal(artifacts(),pendingArtifacts,'Retry without storage must preserve the reset and its pending cutoff instead of reseeding.');
  assert.equal(query(`SELECT COUNT(*) FROM __PropertyPhotoGarbage WHERE AssetId='${garbageId}'`),'1','A failed sweep cannot lose its object receipt.');
+ // A former prefix sweep may have failed while only SQL-less orphan objects
+ // remained. Removing this nonexistent fixture ID reconstructs that state:
+ // disabling R2 in a NEW revision must inherit the earlier pending obligation.
+ query(`DELETE FROM __PropertyPhotoGarbage WHERE AssetId='${garbageId}'`);
+ await initialize(settings('ci-deployment-b',1000),{success:false});
+ assert.equal(query("SELECT CONCAT(RevisionId,':',CompletedAt IS NULL) FROM __OtthonraTestPhotoCleanup WHERE Id=1"),'ci-deployment-b:1',
+  'A new disabled-storage reset cannot erase an earlier pending prefix sweep even without SQL photo rows.');
+ const newerPendingArtifacts=artifacts();
+ await initialize(earlierPhotoReset,{success:false});
+ assert.equal(query("SELECT COUNT(*) FROM __OtthonraDeploymentInitializations WHERE DeploymentId='ci-deployment-photo-earlier'"),'0',
+  'An older unfinished deployment cannot publish a receipt against a newer reset.');
+ assert.equal(artifacts(),newerPendingArtifacts,'The older retry must leave the latest pending cutoff intact.');
  // Acknowledge this deliberately nonexistent remote object in the disposable
  // fixture. The real callback/lock/retry completion path is tested against
  // MySQL in PropertyPhotosTests; no cloud endpoint is opened by this smoke.
- query(`DELETE FROM __PropertyPhotoGarbage WHERE AssetId='${garbageId}'; UPDATE __OtthonraTestPhotoCleanup SET CompletedAt=UTC_TIMESTAMP(6) WHERE Id=1 AND RevisionId='ci-deployment-b'`);
+ query("UPDATE __OtthonraTestPhotoCleanup SET CompletedAt=UTC_TIMESTAMP(6) WHERE Id=1 AND RevisionId='ci-deployment-b'");
+ await initialize(earlierPhotoReset,{success:false});
+ assert.equal(query("SELECT COUNT(*) FROM __OtthonraDeploymentInitializations WHERE DeploymentId='ci-deployment-photo-earlier'"),'0',
+  'Completing the newer cleanup cannot turn an older unfinished deployment into the current reset.');
  await initialize(settings('ci-deployment-b',1000));
  const anna=catalog.users.find(user=>user.email==='anna@otthonra.local');
  assert.equal(sentinel(),`${[anna.lastName,anna.firstName].filter(Boolean).join(' ')}\t${anna.startingCredits??100}`,'A new deployment must restore the fixtures even when the catalog version is unchanged.');

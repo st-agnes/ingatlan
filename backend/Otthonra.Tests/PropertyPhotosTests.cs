@@ -264,15 +264,19 @@ public sealed class PropertyPhotosTests
         await db.Database.ExecuteSqlRawAsync("CREATE TABLE IF NOT EXISTS `__OtthonraSchemaVersions` (`Version` varchar(80) NOT NULL PRIMARY KEY, `AppliedAt` datetime(6) NOT NULL)", ct);
         await db.Database.ExecuteSqlRawAsync("CREATE TABLE IF NOT EXISTS `__OtthonraTestSeeds` (`RevisionId` varchar(200) NOT NULL PRIMARY KEY, `Version` varchar(80) NOT NULL, `AppliedAt` datetime(6) NOT NULL) ENGINE=InnoDB", ct);
         await db.Database.ExecuteSqlRawAsync("CREATE TABLE IF NOT EXISTS `__OtthonraTestPhotoCleanup` (`Id` tinyint NOT NULL PRIMARY KEY, `RevisionId` varchar(200) NOT NULL, `Before` datetime(6) NOT NULL, `CompletedAt` datetime(6) NULL) ENGINE=InnoDB", ct);
+        // A reused disposable database may already have a valid latest-reset
+        // marker. Keep its exact timestamps in a connection-local snapshot.
+        await db.Database.OpenConnectionAsync(ct);
+        await db.Database.ExecuteSqlRawAsync("CREATE TEMPORARY TABLE `CiPhotoCleanupSnapshot` AS SELECT * FROM `__OtthonraTestPhotoCleanup` WHERE `Id`=1", ct);
         var revision = "ci-photo-" + Guid.NewGuid().ToString("N"); var old = revision + "-old";
         var before = new DateTime(2026, 12, 14, 12, 0, 0, DateTimeKind.Utc);
         var sentinel = new User { Email = "reset-photo-" + Guid.NewGuid().ToString("N") + "@example.test", FirstName = "Megőrzendő", Credits = 71 };
-        db.Users.Add(sentinel); await db.SaveChangesAsync(ct);
-        await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO `__OtthonraTestSeeds` (`RevisionId`,`Version`,`AppliedAt`) VALUES ({revision},{TestDataSeed.CatalogVersion},{before}),({old},{TestDataSeed.CatalogVersion},{before})", ct);
-        await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO `__OtthonraTestPhotoCleanup` (`Id`,`RevisionId`,`Before`,`CompletedAt`) VALUES (1,{revision},{before},NULL) ON DUPLICATE KEY UPDATE `RevisionId`=VALUES(`RevisionId`),`Before`=VALUES(`Before`),`CompletedAt`=NULL", ct);
         var deployment = new DeploymentSettings("test", true, false);
         try
         {
+            db.Users.Add(sentinel); await db.SaveChangesAsync(ct);
+            await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO `__OtthonraTestSeeds` (`RevisionId`,`Version`,`AppliedAt`) VALUES ({revision},{TestDataSeed.CatalogVersion},{before}),({old},{TestDataSeed.CatalogVersion},{before})", ct);
+            await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO `__OtthonraTestPhotoCleanup` (`Id`,`RevisionId`,`Before`,`CompletedAt`) VALUES (1,{revision},{before},NULL) ON DUPLICATE KEY UPDATE `RevisionId`=VALUES(`RevisionId`),`Before`=VALUES(`Before`),`CompletedAt`=NULL", ct);
             // Reconstruct the durable boundary after a successful SQL reset and
             // a failed remote sweep. Retry must resume rather than reset again.
             await Assert.ThrowsAsync<ApiException>(() => TestDataSeed.RunAsync(db, deployment, revision, ct,
@@ -303,6 +307,8 @@ public sealed class PropertyPhotosTests
         finally
         {
             await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM `__OtthonraTestPhotoCleanup` WHERE `RevisionId`={revision}", ct);
+            await db.Database.ExecuteSqlRawAsync("INSERT IGNORE INTO `__OtthonraTestPhotoCleanup` SELECT * FROM `CiPhotoCleanupSnapshot`", ct);
+            await db.Database.ExecuteSqlRawAsync("DROP TEMPORARY TABLE `CiPhotoCleanupSnapshot`", ct);
             await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM `__OtthonraTestSeeds` WHERE `RevisionId`={revision} OR `RevisionId`={old}", ct);
             await db.Users.Where(user => user.Id == sentinel.Id).ExecuteDeleteAsync(ct);
         }

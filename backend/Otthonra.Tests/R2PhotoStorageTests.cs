@@ -187,6 +187,8 @@ public class R2PhotoStorageTests
         var first = requests.Items[0];
         Assert.Equal("GET", first.Method);
         Assert.Equal("?encoding-type=url&list-type=2&max-keys=1000&prefix=property-photos%2F", first.Uri.Query);
+        // Independent AWS SigV4 vector for the canonical, URL-encoded list query.
+        Assert.EndsWith("Signature=f2261c4dbb02bae7ad72dbdeb017f804c9430241c67db7dd4bae89110d910b1a", first.Authorization);
         Assert.StartsWith("?continuation-token=cursor%2B%2F%3D%25&", requests.Items[2].Uri.Query);
         Assert.NotEqual(first.Authorization, requests.Items[2].Authorization); // query is part of the signature
         var deleted = new List<string>();

@@ -306,7 +306,7 @@ public static class TestDataSeed
             // in a native queue before the authorized TEST reset removes owners.
             await Execute(db, connection, "INSERT INTO `__PropertyPhotoGarbage` (`AssetId`,`CreatedAt`) SELECT `Id`,UTC_TIMESTAMP(6) FROM `PropertyPhotoAssets` ON DUPLICATE KEY UPDATE `Generation`=`Generation`+1,`CreatedAt`=VALUES(`CreatedAt`)", cancellationToken);
             var cleanupRequired = resetPhotos is not null || Convert.ToInt32(await Scalar(db, connection,
-                "SELECT EXISTS(SELECT 1 FROM `__PropertyPhotoGarbage` LIMIT 1)", cancellationToken)) != 0;
+                "SELECT EXISTS(SELECT 1 FROM `__PropertyPhotoGarbage` LIMIT 1) OR EXISTS(SELECT 1 FROM `__OtthonraTestPhotoCleanup` WHERE `Id`=1 AND `CompletedAt` IS NULL)", cancellationToken)) != 0;
             await Execute(db, connection, "INSERT INTO `__OtthonraTestPhotoCleanup` (`Id`,`RevisionId`,`Before`,`CompletedAt`) VALUES (1,@revision,UTC_TIMESTAMP(6),"
                 + (cleanupRequired ? "NULL" : "UTC_TIMESTAMP(6)")
                 + ") ON DUPLICATE KEY UPDATE `RevisionId`=VALUES(`RevisionId`),`Before`=VALUES(`Before`),`CompletedAt`=VALUES(`CompletedAt`)", cancellationToken, ("revision", revisionKey));
