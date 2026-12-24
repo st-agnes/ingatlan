@@ -24,14 +24,25 @@ async function screenshot(page,name){await mkdir(screenshots,{recursive:true});a
 async function fit(locator){const sizes=await locator.evaluate(element=>({width:element.clientWidth,scrollWidth:element.scrollWidth}));assert.ok(sizes.scrollWidth<=sizes.width+1,`Content must fit (${sizes.scrollWidth}/${sizes.width})`);}
 const currentCard=(page,kind)=>page.locator(`#landing-${kind}-cards .landing-carousel-item.is-current .landing-${kind}-card`);
 async function assertLandingCarousel(page,kind){
- const geometry=await page.locator(`#landing-${kind}-cards .landing-carousel`).evaluate(carousel=>{
+ const geometry=await page.locator(`#landing-${kind}-cards .landing-carousel`).evaluate(async carousel=>{
+  // The fake page clock drives playback timers, not the native compositor.
+  // A response may replace a transition while we wait, so inspect it again.
+  const animations=()=>[...carousel.querySelectorAll('.landing-carousel-item')].flatMap(item=>item.getAnimations()).filter(animation=>animation.playState!=='finished'&&animation.playState!=='idle');
+  let animationPasses=0;
+  for(;animationPasses<6;animationPasses++){
+   const active=animations();if(!active.length)break;
+   if(active.some(animation=>animation.playState==='paused'||!Number.isFinite(animation.effect?.getComputedTiming().endTime)))break;
+   await Promise.allSettled(active.map(animation=>animation.finished));
+  }
   const box=element=>{const rect=element.getBoundingClientRect();return {left:rect.left,right:rect.right,top:rect.top,bottom:rect.bottom,width:rect.width,height:rect.height,center:rect.left+rect.width/2};};
-  return {window:box(carousel.querySelector('.landing-carousel-window')),items:[...carousel.querySelectorAll('.landing-carousel-item')].map(item=>({...box(item),offset:Number(item.dataset.carouselOffset),key:item.dataset.carouselKey,current:item.classList.contains('is-current')}))};
+  return {animationPasses,pendingAnimations:animations().map(animation=>({playState:animation.playState,pending:animation.pending,currentTime:animation.currentTime,endTime:animation.effect?.getComputedTiming().endTime})),window:box(carousel.querySelector('.landing-carousel-window')),items:[...carousel.querySelectorAll('.landing-carousel-item')].map(item=>({...box(item),offset:Number(item.dataset.carouselOffset),key:item.dataset.carouselKey,current:item.classList.contains('is-current')}))};
  });
- assert.ok(geometry.items.length>=3&&geometry.items.length<=5,'A long feed mounts only a bounded set of neighboring cards');assert.equal(new Set(geometry.items.map(item=>item.key)).size,geometry.items.length,'Mounted neighbors never duplicate a source listing');
+ const details=`${kind} carousel: ${JSON.stringify(geometry)}`;
+ assert.equal(geometry.pendingAnimations.length,0,`Carousel geometry is measured after native transitions settle; ${details}`);
+ assert.ok(geometry.items.length>=3&&geometry.items.length<=5,`A long feed mounts only a bounded set of neighboring cards; ${details}`);assert.equal(new Set(geometry.items.map(item=>item.key)).size,geometry.items.length,`Mounted neighbors never duplicate a source listing; ${details}`);
  const active=geometry.items.find(item=>item.current),previous=geometry.items.find(item=>item.offset===-1),next=geometry.items.find(item=>item.offset===1);
- assert.equal(geometry.items.filter(item=>item.current).length,1,'Each carousel has one active card');assert.equal(active.offset,0);assert.ok(active.left>=geometry.window.left-1&&active.right<=geometry.window.right+1,'The active card is fully visible');assert.ok(Math.abs(active.center-geometry.window.center)<=2,'The active card stays centered');
- assert.ok(previous&&next,'Both neighboring listings remain available');assert.ok(previous.center<active.center&&next.center>active.center,'Previous and next cards sit on opposite sides');assert.ok(previous.width<active.width-1&&next.width<active.width-1,'Background neighbors are visibly smaller than the active card');assert.ok(previous.right>geometry.window.left+1&&previous.left<active.left&&next.left<geometry.window.right-1&&next.right>active.right,'Both sides expose a preview of the neighboring card');
+ assert.equal(geometry.items.filter(item=>item.current).length,1,`Each carousel has one active card; ${details}`);assert.equal(active.offset,0);assert.ok(active.left>=geometry.window.left-1&&active.right<=geometry.window.right+1,`The active card is fully visible; ${details}`);assert.ok(Math.abs(active.center-geometry.window.center)<=2,`The active card stays centered; ${details}`);
+ assert.ok(previous&&next,`Both neighboring listings remain available; ${details}`);assert.ok(previous.center<active.center&&next.center>active.center,`Previous and next cards sit on opposite sides; ${details}`);assert.ok(previous.width<active.width-1&&next.width<active.width-1,`Background neighbors are visibly smaller than the active card; ${details}`);assert.ok(previous.right>geometry.window.left+1&&previous.left<active.left&&next.left<geometry.window.right-1&&next.right>active.right,`Both sides expose a preview of the neighboring card; ${details}`);
  return geometry;
 }
 async function landingLayout(page){return await page.evaluate(()=>{
@@ -200,7 +211,8 @@ async function verifyLandingRotation(browser){
    }
    assert.equal(await mounted.evaluate(element=>element===document.getElementById('landing-location-input')),true);assert.equal(await form.evaluate(element=>element===document.getElementById('landing-search-form')),true);assert.equal(await input.inputValue(),'Következő helyszín');if(!reduced)assert.equal(await input.evaluate(element=>element===document.activeElement),true,'Playback preserves location input focus');assert.equal(await page.locator('#landing-location-chips [data-remove-location="city:Debrecen"]').count(),1);assert.equal(await page.evaluate(()=>JSON.stringify(localStorage)),storage);assert.equal(reads,calls,'Carousel movement never refetches or redraws the main landing response');assert.equal(batchRequests.length,0,'Nearby carousel moves use the initial buffer without API requests');
    const transitions=await page.locator('#landing-search-cards .landing-carousel-item.is-current').evaluate(element=>getComputedStyle(element).transitionDuration.split(',').map(value=>parseFloat(value)));assert.ok(transitions.every(value=>reduced?value===0:value>0),'Reduced motion disables movement transitions; ordinary playback remains animated');assert.equal(await page.locator('#landing-search-cards[inert],#landing-search-cards[aria-hidden]').count(),0,'The carousel keeps its active listing interactive');
-   if(reduced){const manual=await current('search');await page.clock.runFor(15000);assert.equal(await current('search'),manual,'Manual touch navigation does not enable automatic playback under reduced motion');await page.emulateMedia({reducedMotion:'no-preference'});await input.focus();await page.clock.runFor(10000);assert.notEqual(await current('search'),manual,'Restoring normal motion allows automatic playback again');}
+   // Apply the native media-query change before advancing virtual deadlines.
+   if(reduced){const manual=await current('search');await page.clock.runFor(15000);assert.equal(await current('search'),manual,'Manual touch navigation does not enable automatic playback under reduced motion');await page.emulateMedia({reducedMotion:'no-preference'});await page.locator('#landing-search-cards [data-carousel-pause]').waitFor({state:'visible'});await input.focus();await page.clock.runFor(10000);assert.notEqual(await current('search'),manual,'Restoring normal motion allows automatic playback again');}
    else{
     for(const kind of ['search','property']){
      const visited=new Set([await current(kind)]);for(let index=0;index<30;index++){visited.add(await step(kind));assert.ok(await page.locator(`#landing-${kind}-cards .landing-carousel-item`).count()<=5,'Long browsing keeps at most five listing elements mounted');}
