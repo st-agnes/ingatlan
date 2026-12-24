@@ -97,7 +97,7 @@ export function landingCarouselSlot(layout,offset){
 function itemMarkup({item,offset},renderItem){const current=offset===0;return `<div class="landing-carousel-item${current?' is-current is-full':''}" data-carousel-key="${escape(keyOf(item))}" data-carousel-offset="${offset}" role="group" aria-roledescription="dia" aria-label="${escape(item.title||'Hirdetés')}"${current?' aria-current="true"':' aria-hidden="true"'}>${renderItem(item)}</div>`;}
 export function landingCarouselMarkup(kind,items=[],renderItem=item=>escape(item?.title||'')){
  const buffer=new LandingCarouselBuffer(items),label=kind==='property'?'Eladó ingatlanok':'Ingatlant keresnek';
- return `<section class="landing-carousel${buffer.items.length<2?' is-single':''}" data-carousel-kind="${escape(kind)}" role="region" aria-roledescription="körhinta" aria-label="${label}"><div class="landing-carousel-window" tabindex="0" aria-label="${label} – lapozás húzással vagy a billentyűzet nyilaival"><div class="landing-carousel-track">${buffer.window().map(item=>itemMarkup(item,renderItem)).join('')}</div></div><span class="landing-carousel-status" role="status" aria-live="polite"></span></section>`;
+ return `<section class="landing-carousel${buffer.items.length<2?' is-single':''}" data-carousel-kind="${escape(kind)}" role="region" aria-roledescription="körhinta" aria-label="${label}"><button type="button" class="landing-carousel-drag-band" data-carousel-drag-band aria-label="Következő hirdetés, húzással is lapozhatsz"></button><div class="landing-carousel-window" tabindex="0" aria-label="${label} – lapozás húzással vagy a billentyűzet nyilaival"><div class="landing-carousel-track">${buffer.window().map(item=>itemMarkup(item,renderItem)).join('')}</div></div><span class="landing-carousel-status" role="status" aria-live="polite"></span></section>`;
 }
 
 export function mountLandingCarousel(host,{kind='property',items=[],renderItem,loadNextBatch,onBufferChange=()=>{},isCurrent=()=>true,canAutoAdvance=()=>true,hasMore=true,autoDelay=LANDING_CAROUSEL_AUTO_DELAY,resumeDelay=LANDING_CAROUSEL_RESUME_DELAY,clock=defaultClock}={}){
@@ -153,25 +153,30 @@ export function mountLandingCarousel(host,{kind='property',items=[],renderItem,l
  const measure=()=>{if(!disposed)paint();};
  const observer=typeof window.ResizeObserver==='function'?new window.ResizeObserver(measure):null;observer?.observe(viewport);listen(window,'resize',measure);
  const resetPointer=()=>{const old=pointer;pointer=null;dragging=false;dragProgress=0;root.classList.remove('is-dragging');if(old&&viewport.hasPointerCapture?.(old.id))viewport.releasePointerCapture(old.id);playback.release();};
- listen(viewport,'pointerdown',event=>{if(event.button!==0||pointer)return;pointer={id:event.pointerId,x:event.clientX,y:event.clientY,orientation:layout.orientation,started:clock.now()};playback.interact(true);});
- listen(viewport,'pointermove',event=>{
+ listen(root,'pointerdown',event=>{if(event.button!==0||pointer)return;const surface=event.target.closest?.('.landing-carousel-item,[data-carousel-drag-band]'),desktopSurface=surface&&root.contains(surface)&&surface.matches('.is-full,[data-carousel-preview],[data-carousel-drag-band]');if(layout.orientation==='vertical'?!desktopSurface:!viewport.contains(event.target))return;pointer={id:event.pointerId,x:event.clientX,y:event.clientY,orientation:layout.orientation,started:clock.now()};playback.interact(true);});
+ const movePointer=event=>{
   if(!pointer||event.pointerId!==pointer.id)return;
   if(pointer.orientation!==layout.orientation){resetPointer();paint();return;}
   const dx=event.clientX-pointer.x,dy=event.clientY-pointer.y,along=layout.orientation==='vertical'?dy:dx,across=layout.orientation==='vertical'?dx:dy;
   if(!dragging&&Math.abs(across)>12&&Math.abs(across)>Math.abs(along)){resetPointer();paint();return;}
   if(!dragging&&Math.abs(along)>7&&Math.abs(along)>Math.abs(across)*1.1){dragging=true;root.classList.add('is-dragging');viewport.setPointerCapture?.(event.pointerId);}
   if(dragging){event.preventDefault();dragProgress=Math.max(-1,Math.min(1,-along/layout.step));for(const element of track.children)position(element,Number(element.dataset.carouselOffset)-dragProgress);}
- },{passive:false});
+ };
+ // A short top drag surface may leave the rail before pointer capture begins.
+ // Desktop gestures therefore follow their pointer outside the original target.
+ listen(root,'pointermove',event=>{if(pointer?.orientation==='horizontal')movePointer(event);},{passive:false});
+ listen(window,'pointermove',event=>{if(pointer?.orientation==='vertical')movePointer(event);},{passive:false});
  const finishPointer=event=>{if(!pointer||event.pointerId!==pointer.id)return;if(pointer.orientation!==readLayout().orientation){resetPointer();paint();return;}const delta=pointer.orientation==='vertical'?event.clientY-pointer.y:event.clientX-pointer.x,elapsed=Math.max(1,clock.now()-pointer.started),shouldMove=dragging&&(Math.abs(delta)>Math.max(28,Math.min(65,layout.axisSize*.18))||Math.abs(delta)/elapsed>.45);if(dragging)suppressClickUntil=clock.now()+400;resetPointer();if(!shouldMove||!advance(delta<0?1:-1))paint();};
  // A touch first captures on the inner link; its bubbling loss during transfer
  // to the viewport does not cancel the user's ongoing swipe.
- listen(viewport,'pointerup',finishPointer);listen(viewport,'pointercancel',()=>{resetPointer();paint();});listen(viewport,'lostpointercapture',event=>{if(pointer&&event.target===viewport&&event.pointerId===pointer.id){resetPointer();paint();}});listen(viewport,'dragstart',event=>event.preventDefault());
+ listen(root,'pointerup',event=>{if(pointer?.orientation==='horizontal')finishPointer(event);});listen(window,'pointerup',event=>{if(pointer?.orientation==='vertical')finishPointer(event);});const cancelPointer=()=>{resetPointer();paint();};listen(root,'pointercancel',event=>{if(pointer?.orientation==='horizontal'&&event.pointerId===pointer.id)cancelPointer();});listen(window,'pointercancel',event=>{if(pointer?.orientation==='vertical'&&event.pointerId===pointer.id)cancelPointer();});listen(root,'lostpointercapture',event=>{if(pointer&&event.target===viewport&&event.pointerId===pointer.id){resetPointer();paint();}});listen(root,'dragstart',event=>event.preventDefault());
  listen(root,'click',event=>{
   if(clock.now()<suppressClickUntil){event.preventDefault();event.stopPropagation();return;}
+  if(layout.orientation==='vertical'&&event.target.closest?.('[data-carousel-drag-band]')){event.preventDefault();event.stopPropagation();advance(1);return;}
   const card=event.target.closest?.('.landing-carousel-item');if(card&&!card.classList.contains('is-full')){event.preventDefault();event.stopPropagation();const offset=Number(card.dataset.carouselOffset);advance(offset<layout.first?-1:1);}
  },true);
  listen(root,'keydown',event=>{const keys=layout.orientation==='vertical'?['ArrowUp','ArrowDown']:['ArrowLeft','ArrowRight'];if(event.altKey||event.metaKey||event.ctrlKey||!keys.includes(event.key))return;event.preventDefault();advance(event.key===keys[1]?1:-1);});
- listen(root,'wheel',()=>playback.interact(),{passive:true});listen(root,'focusin',()=>playback.interact());listen(root,'focusout',()=>playback.release());
+ listen(root,'wheel',()=>playback.interact(),{passive:true});listen(root,'focusin',()=>playback.interact(layout.orientation==='vertical'&&!!pointer));listen(root,'focusout',()=>playback.release());
  const visibility=()=>{playback.cancel();if(!active()){if(pointer){resetPointer();paint();}loader.abort();}else{measure();maybeLoad();playback.schedule();}};
  listen(document,'visibilitychange',visibility);listen(window,'pagehide',()=>{pageActive=false;visibility();});listen(window,'pageshow',()=>{pageActive=true;visibility();});listen(media,'change',()=>{paint();playback.schedule();});listen(wide,'change',measure);
  paint();maybeLoad();playback.schedule();
