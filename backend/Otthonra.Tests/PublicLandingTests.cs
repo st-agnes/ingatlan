@@ -7,6 +7,70 @@ namespace Otthonra.Tests;
 [Collection(HostedFixturePlanCollection.Name)]
 public class PublicLandingTests
 {
+    [Fact]
+    public void CarouselCursorsAreBoundedSignedScopedAndReusableAcrossInstances()
+    {
+        const string key = "public-carousel-unit-signing-key-with-at-least-32-characters";
+        var now = new DateTime(2026, 12, 24, 12, 0, 0, DateTimeKind.Utc);
+        var cursors = new PublicLandingCursor(key);
+        var start = cursors.Read(null, "property", "HU321", now);
+        Assert.Equal("", start.After); Assert.Equal(now, start.Snapshot);
+        var sourceId = Guid.NewGuid();
+        var next = start with { After = PublicLanding.SourceKey("property", sourceId) };
+        var token = cursors.Encode(next);
+        Assert.InRange(token.Length, 1, 1024);
+        Assert.Equal(next, new PublicLandingCursor(key).Read(token, "property", "HU321", now.AddHours(1)));
+        Assert.DoesNotContain(sourceId.ToString(), token);
+        Assert.Equal(400, Assert.Throws<ApiException>(() => cursors.Read(token, "search", "HU321", now)).Status);
+        Assert.Equal(400, Assert.Throws<ApiException>(() => cursors.Read(token, "property", "HU222", now)).Status);
+        Assert.Equal(400, Assert.Throws<ApiException>(() => cursors.Read(token, "property", null, now)).Status);
+        Assert.Equal(400, Assert.Throws<ApiException>(() => cursors.Read(token, "property", "HU321", now.AddDays(2))).Status);
+        Assert.Equal(400, Assert.Throws<ApiException>(() => new PublicLandingCursor(key + "different").Read(token, "property", "HU321", now)).Status);
+        var tampered = (token[0] == 'A' ? 'B' : 'A') + token[1..];
+        Assert.Equal(400, Assert.Throws<ApiException>(() => cursors.Read(tampered, "property", "HU321", now)).Status);
+        foreach (var invalid in new[] { "", "bad", "a.b.c", new string('x', 1025) })
+            Assert.Equal(400, Assert.Throws<ApiException>(() => cursors.Read(invalid, "property", "HU321", now)).Status);
+        foreach (var invalid in new[] { next with { Version = 2 }, next with { After = "private-guid" },
+            next with { Snapshot = now.AddHours(1) }, next with { Snapshot = DateTime.SpecifyKind(now, DateTimeKind.Unspecified) } })
+            Assert.Equal(400, Assert.Throws<ApiException>(() => cursors.Read(cursors.Encode(invalid), "property", "HU321", now)).Status);
+    }
+
+    [Fact]
+    public void CarouselBatchLimitsAndKindsRejectUnboundedOrUnrelatedRequests()
+    {
+        Assert.Equal(24, PublicLandingCursor.Limit(null));
+        Assert.Equal(1, PublicLandingCursor.Limit(1)); Assert.Equal(48, PublicLandingCursor.Limit(48));
+        foreach (var limit in new[] { -1, 0, 49, int.MaxValue })
+            Assert.Equal(400, Assert.Throws<ApiException>(() => PublicLandingCursor.Limit(limit)).Status);
+        foreach (var kind in new[] { null, "", "properties", "owner" })
+            Assert.Equal(400, Assert.Throws<ApiException>(() => PublicLandingCursor.Kind(kind)).Status);
+    }
+
+    [Fact]
+    public void CarouselDiversityOrdersCompleteBatchesWithoutDroppingAnySource()
+    {
+        var properties = Enumerable.Range(0, 40).Select(index => {
+            var property = PropertyAt(index % 2 == 0 ? "city:Debrecen" : "city:Budapest");
+            property.Type = index == 0 ? "Telek" : index == 1 ? "Ház" : "Lakás";
+            property.Price += index * 2_000_000; property.Area += index;
+            return PublicLanding.PropertyTeaser(property, index % 2 == 0 ? AccountTypes.Agent : AccountTypes.Private)!.Value.Teaser;
+        }).ToArray();
+        var ordered = PublicLandingBatches.OrderProperties(properties);
+        Assert.Equal(properties.Length, ordered.Length);
+        Assert.Equal(properties.Select(item => item.SourceKey).Order(), ordered.Select(item => item.SourceKey).Order());
+        Assert.Equal(3, ordered.Take(3).Select(item => item.Type).Distinct().Count());
+        Assert.Equal(ordered.Select(item => item.SourceKey), PublicLandingBatches.OrderProperties(properties).Select(item => item.SourceKey));
+        var searches = Enumerable.Range(0, 32).Select(index => {
+            var search = SearchAt(index % 2 == 0 ? "city:Debrecen" : "city:Szeged");
+            search.Type = index == 0 ? "Telek" : index == 1 ? "Ház" : "Lakás";
+            search.MaxPrice = 30_000_000 + index * 3_000_000;
+            return PublicLanding.SearchTeaser(search, AccountTypes.Private)!.Value.Teaser;
+        }).ToArray();
+        var reordered = PublicLandingBatches.OrderSearches(searches);
+        Assert.Equal(searches.Select(item => item.SourceKey).Order(), reordered.Select(item => item.SourceKey).Order());
+        Assert.Equal(3, reordered.Take(3).Select(item => item.Type).Distinct().Count());
+    }
+
     private static SearchRequest SearchAt(params string[] ids) => new()
     {
         LocationIdsJson = JsonSerializer.Serialize(ids), Type = "Lakás", MaxPrice = 90_000_000m,

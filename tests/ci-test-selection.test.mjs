@@ -99,6 +99,10 @@ test('documentation retains static policy checks and skips heavy groups', () => 
   assert.deepEqual(plan.browserGroups, []);
 });
 
+test('homepage carousel sources and tests have explicit frontend-only ownership',()=>{
+ for(const path of ['dist/landing-carousel.js','dist/landing-carousel.css']){const plan=selected(path);assert.equal(classifyPath(path).kind,'selected');assert.deepEqual(plan.jobs,['static-checks','browser-tests']);assert.deepEqual(plan.browserGroups,['onboarding']);}
+ assert.deepEqual(selected('tests/landing-carousel.test.mjs').jobs,['static-checks']);
+});
 test('persistent message read helper has explicit shared full-validation ownership', () => {
   const path = 'backend/Otthonra.Api/ConversationMessages.cs';
   assert.deepEqual(classifyPath(path), {kind: 'full'});

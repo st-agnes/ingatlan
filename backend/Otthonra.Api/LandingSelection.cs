@@ -42,6 +42,24 @@ internal sealed record LandingCandidate<T>(Guid SourceId, T Value, LandingTraits
 /// </summary>
 internal sealed class LandingCandidatePool<T>(Random random)
 {
+    // A continuation batch keeps every eligible row. Reorder its complete
+    // bounded window by the same diversity weights, rather than sampling and
+    // accidentally skipping candidates when the keyset bookmark advances.
+    public static List<T> OrderBatch(IEnumerable<LandingCandidate<T>> rows)
+    {
+        var candidates = rows.ToList();
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        var selected = new List<T>(candidates.Count);
+        while (candidates.Count > 0)
+        {
+            var best = candidates.MaxBy(candidate => Score(candidate.Traits, counts))!;
+            selected.Add(best.Value);
+            foreach (var key in best.Traits.Keys()) counts[key] = counts.GetValueOrDefault(key) + 1;
+            candidates.Remove(best);
+        }
+        return selected;
+    }
+
     private sealed class Reservoir(int capacity)
     {
         private long seen;

@@ -89,14 +89,31 @@ async function progress(page,index){
 async function next(page,viewport,index){await interact(viewport,page.locator(index%2?'#editor-next-top':'#editor-next'));await progress(page,index);}
 async function gotoStep(page,viewport,index){await interact(viewport,page.locator(`#editor-step-button-${index}`));await progress(page,index);}
 async function assertNoSourcePrivacy(page){const saved=JSON.stringify(await draft(page));assert.doesNotMatch(saved,/PRIVATE SOURCE|A másik ember|ownerId|ownerEmail|creationRequestHash/);}
+async function activeSourceControl(page,viewport,control){
+ const source=await control.evaluate(element=>{const card=element.closest('.landing-carousel-item');return card?{key:card.dataset.carouselKey,kind:card.closest('.landing-carousel').dataset.carouselKind,action:element.dataset.action,href:element.getAttribute('href')}:null;});
+ if(!source)return control;
+ const card=page.locator(`#landing-${source.kind}-cards .landing-carousel-item[data-carousel-key="${source.key}"]`);
+ if(!await card.evaluate(element=>element.classList.contains('is-current'))){
+  await page.locator(`#landing-${source.kind}-cards .landing-carousel-window`).scrollIntoViewIfNeeded();
+  const point=await card.evaluate(element=>{
+   const card=element.getBoundingClientRect(),carousel=element.closest('.landing-carousel'),window=carousel.querySelector('.landing-carousel-window').getBoundingClientRect(),active=carousel.querySelector('.landing-carousel-item.is-current').getBoundingClientRect(),offset=Number(element.dataset.carouselOffset);
+   const left=Math.max(card.left,window.left,offset>0?active.right+1:-Infinity),right=Math.min(card.right,window.right,offset<0?active.left-1:Infinity),top=Math.max(card.top,window.top),bottom=Math.min(card.bottom,window.bottom);
+   return {x:(left+right)/2,y:(top+bottom)/2,width:right-left,height:bottom-top};
+  });
+  assert.ok(point.width>1&&point.height>1,'The neighboring source card has a visible, clickable preview');
+  if(viewport.touch)await page.touchscreen.tap(point.x,point.y);else await page.mouse.click(point.x,point.y);
+  await page.locator(`#landing-${source.kind}-cards .landing-carousel-item.is-current[data-carousel-key="${source.key}"]`).waitFor();
+ }
+ return card.locator(source.action?`[data-action="${source.action}"]`:`a[href="${source.href}"]`);
+}
 async function startSourceDraft(page,viewport,control){
- await interact(viewport,control);await page.locator('.listing-entry-dialog').waitFor();
+ await interact(viewport,await activeSourceControl(page,viewport,control));await page.locator('.listing-entry-dialog').waitFor();
  assert.equal(await page.locator('#entity-form,#hosted-auth-form').count(),0,'A source CTA first offers an existing or new profile without creating a draft');
  await interact(viewport,page.locator('[data-action="listing-entry-new"]'));
 }
 async function openPropertyDetail(page,viewport,sourceKey=propertySource){
  const title=page.locator(`.landing-property-card .landing-title-link[href="/ingatlan/${sourceKey}"]`).first();
- if(await title.count()){assert.equal(await page.locator('.landing-property-card [data-action="onboarding-start"]').count(),0,'Property previews use their detail link instead of another creation button');await interact(viewport,title);}
+ if(await title.count()){assert.equal(await page.locator('.landing-property-card [data-action="onboarding-start"]').count(),0,'Property previews use their detail link instead of another creation button');await interact(viewport,await activeSourceControl(page,viewport,title));}
  await page.locator('#public-listing').waitFor();
 }
 async function startPropertySourceDraft(page,viewport,sourceKey=propertySource){

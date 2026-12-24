@@ -14,6 +14,7 @@ public sealed record LandingSearchTeaser(string Key, string Title, string Type, 
 {
     public string Href => "#listing/search/" + SourceKey;
 }
+
 public sealed record LandingPropertyTeaser(string Key, string Title, string Type, string Location,
     decimal Price, decimal Area, int? WholeRooms, int? HalfRooms, decimal Rooms, decimal? LotArea,
     string OwnerAccountType, string OwnerFirstName = "", LandingPropertyPrefill? Prefill = null, string SourceKey = "", string Image = "")
@@ -24,12 +25,18 @@ public sealed record LandingPropertyTeaser(string Key, string Title, string Type
 }
 public sealed record PublicLandingResponse(IReadOnlyList<LandingRegion> Regions, LandingRegion? Region,
     string Scope, LandingSearchTeaser[] Searches, LandingPropertyTeaser[] Properties);
+public sealed record PublicLandingBatchResponse(string Kind, LandingRegion? Region, string Scope,
+    object[] Items, string? NextCursor, bool HasMore);
 
 public static class PublicLanding
 {
     public static IServiceCollection AddPublicLanding(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddSingleton<PublicLandingCache>();
+        services.AddSingleton(provider => new PublicLandingCursor(configuration["Jwt:Key"]
+            ?? (provider.GetRequiredService<IHostEnvironment>().IsDevelopment()
+                ? "otthonra-development-only-signing-key-change-before-production"
+                : throw new InvalidOperationException("The public listing cursor requires the configured signing key."))));
         return services;
     }
 
@@ -40,6 +47,13 @@ public static class PublicLanding
             var selected = ParseRegion(region);
             var snapshot = await cache.GetAsync(db, cancellationToken);
             return Results.Ok(snapshot.Response(selected));
+        }).AllowAnonymous();
+        endpoints.MapGet("/api/public/landing/batch", async (string? kind, string? region, string? cursor, int? limit,
+            AppDb db, PublicLandingCache cache, PublicLandingCursor cursors, CancellationToken cancellationToken) =>
+        {
+            var selected = ParseRegion(region);
+            var position = cursors.Read(cursor, PublicLandingCursor.Kind(kind), selected?.Id, DateTime.UtcNow);
+            return Results.Ok(await cache.BatchAsync(db, selected, position, PublicLandingCursor.Limit(limit), cursors, cancellationToken));
         }).AllowAnonymous();
         return endpoints;
     }
@@ -219,6 +233,93 @@ public sealed class PublicLandingCache
         WHERE p.`Archived`=0 ORDER BY p.`CreatedAt` DESC,p.`Id` DESC
         """;
 
+    // The existing unique public-key index provides an already mixed, stable
+    // stream. Limit the inner key window BEFORE joins/projections: a sparse
+    // county or many archived rows must never turn a page into a full scan.
+    public const int BatchWindowSize = 256;
+    public const int BatchMaximumScanned = 2048;
+    private static string BatchProjectionSql(string kind)
+    {
+        var (table, alias, projection) = kind == "property"
+            ? ("Properties", "p", PropertyProjectionSql) : ("SearchRequests", "s", SearchProjectionSql);
+        var boundary = projection.IndexOf($"FROM `{table}` {alias} JOIN `Users`", StringComparison.Ordinal);
+        var columns = projection["SELECT ".Length..boundary];
+        return $"""
+            SELECT page.`BatchKey`,{alias}.`Archived` AS `RowArchived`,{alias}.`CreatedAt` AS `RowCreatedAt`,
+                u.`Id` AS `HasOwner`,{columns}
+            FROM (SELECT `Id`,`PublicListingKey` AS `BatchKey`
+                FROM `{table}` FORCE INDEX (`IX_{table}_PublicListingKey`)
+                WHERE `PublicListingKey` IS NOT NULL AND `PublicListingKey`>@after
+                ORDER BY `PublicListingKey` LIMIT @take) page
+            JOIN `{table}` {alias} ON {alias}.`Id`=page.`Id`
+            LEFT JOIN `Users` u ON u.`Id`={alias}.`OwnerId`
+            ORDER BY page.`BatchKey`
+            """;
+    }
+
+    public async Task<PublicLandingBatchResponse> BatchAsync(AppDb db, LandingRegion? region,
+        PublicLandingPosition position, int limit, PublicLandingCursor cursors, CancellationToken cancellationToken)
+    {
+        var connection = db.Database.GetDbConnection();
+        var opened = connection.State != ConnectionState.Open;
+        if (opened) await db.Database.OpenConnectionAsync(cancellationToken);
+        var items = new List<object>(limit);
+        var after = position.After;
+        var scanned = 0;
+        var hasMore = true;
+        try
+        {
+            while (items.Count < limit && scanned < BatchMaximumScanned && hasMore)
+            {
+                await using var command = connection.CreateCommand();
+                command.Transaction = db.Database.CurrentTransaction?.GetDbTransaction();
+                command.CommandTimeout = 10;
+                command.CommandText = BatchProjectionSql(position.Kind);
+                var bookmark = command.CreateParameter(); bookmark.ParameterName = "@after"; bookmark.Value = after;
+                command.Parameters.Add(bookmark);
+                var take = command.CreateParameter(); take.ParameterName = "@take"; take.Value = BatchWindowSize + 1;
+                command.Parameters.Add(take);
+                await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+                var available = await reader.ReadAsync(cancellationToken);
+                var window = 0;
+                while (available && window < BatchWindowSize && items.Count < limit)
+                {
+                    // Advancing over every examined key also makes an empty
+                    // regional/invalid window resumable with constant state.
+                    after = Text(reader, "BatchKey"); window++; scanned++;
+                    if (!Flag(reader, "RowArchived") && !reader.IsDBNull(reader.GetOrdinal("HasOwner"))
+                        && reader.GetDateTime(reader.GetOrdinal("RowCreatedAt")) <= position.Snapshot)
+                    {
+                        if (position.Kind == "property")
+                        {
+                            var row = PublicLanding.PropertyTeaser(ReadProperty(reader), Text(reader, "AccountType"), ownerGivenName: Text(reader, "FirstName"));
+                            if (row is { } property && property.Teaser.SourceKey == after
+                                && (region is null || property.Regions.Contains(region.Id, StringComparer.Ordinal)))
+                                items.Add(property.Teaser with { Key = "property-" + (items.Count + 1) });
+                        }
+                        else
+                        {
+                            var row = PublicLanding.SearchTeaser(ReadSearch(reader), Text(reader, "AccountType"), ownerGivenName: Text(reader, "FirstName"));
+                            if (row is { } search && search.Teaser.SourceKey == after
+                                && (region is null || search.Regions.Contains(region.Id, StringComparer.Ordinal)))
+                                items.Add(search.Teaser with { Key = "search-" + (items.Count + 1) });
+                        }
+                    }
+                    // This is a lookahead only. Its key is deliberately not
+                    // committed to the cursor, so the next page includes it.
+                    available = await reader.ReadAsync(cancellationToken);
+                }
+                hasMore = available;
+            }
+        }
+        finally { if (opened) await db.Database.CloseConnectionAsync(); }
+        var ordered = position.Kind == "property"
+            ? PublicLandingBatches.OrderProperties(items.Cast<LandingPropertyTeaser>().ToArray()).Cast<object>().ToArray()
+            : PublicLandingBatches.OrderSearches(items.Cast<LandingSearchTeaser>().ToArray()).Cast<object>().ToArray();
+        return new(position.Kind, region, region is null ? "national" : "region", ordered,
+            hasMore ? cursors.Encode(position with { After = after }) : null, hasMore);
+    }
+
     private static async Task ReadSnapshotAsync(AppDb db, PublicLandingSnapshot snapshot, CancellationToken cancellationToken)
     {
         var connection = db.Database.GetDbConnection();
@@ -234,31 +335,7 @@ public sealed class PublicLandingCache
                 await using var reader = await command.ExecuteReaderAsync(cancellationToken);
                 while (await reader.ReadAsync(cancellationToken))
                 {
-                    // JSON_ARRAYAGG does not guarantee element order. Carry the
-                    // stored ordinal explicitly instead of relying on it or on
-                    // GROUP_CONCAT's length-limited string aggregation.
-                    using var locations = JsonDocument.Parse(Text(reader, "LocationRows"));
-                    var search = new SearchRequest {
-                        Id = reader.GetGuid(reader.GetOrdinal("Id")), City = Text(reader, "City"),
-                        DistrictsJson = Text(reader, "DistrictsJson"), Type = Text(reader, "Type"),
-                        MinPrice = Number(reader, "MinPrice"), MaxPrice = Number(reader, "MaxPrice"),
-                        MinArea = Number(reader, "MinArea"), MaxArea = Number(reader, "MaxArea"),
-                        MinRooms = Number(reader, "MinRooms"), MaxRooms = Number(reader, "MaxRooms"),
-                        ConditionsJson = Text(reader, "ConditionsJson"), BuildingsJson = Text(reader, "BuildingsJson"),
-                        ConstructionAgesJson = Text(reader, "ConstructionAgesJson"), ViewsJson = Text(reader, "ViewsJson"),
-                        CeilingHeight = Text(reader, "CeilingHeight"), FloorsJson = Text(reader, "FloorsJson"),
-                        HeatingTypesJson = Text(reader, "HeatingTypesJson"), Balcony = Flag(reader, "Balcony"),
-                        Elevator = Flag(reader, "Elevator"), ExcludeTopFloor = Flag(reader, "ExcludeTopFloor"),
-                        ExcludeGroundFloorAndBelow = Flag(reader, "ExcludeGroundFloorAndBelow"),
-                        AirConditioning = Flag(reader, "AirConditioning"), PrivateGarden = Flag(reader, "PrivateGarden"),
-                        AtticPreference = Text(reader, "AtticPreference"), HigherFloorWithElevator = Flag(reader, "HigherFloorWithElevator"), MinEnergyRating = Text(reader, "MinEnergyRating"),
-                        MoveIn = Text(reader, "MoveIn"), Financing = Text(reader, "Financing"),
-                        Title = Text(reader, "Title")
-                    };
-                    search.LocationSelections = locations.RootElement.EnumerateArray().Select(row => new SearchLocation {
-                        SearchRequestId = search.Id, LocationId = row.GetProperty("id").GetString()!,
-                        SortOrder = row.GetProperty("order").GetInt32()
-                    }).ToList();
+                    var search = ReadSearch(reader);
                     snapshot.Add(search, Text(reader, "AccountType"), ownerGivenName: Text(reader, "FirstName"));
                 }
             }
@@ -269,26 +346,58 @@ public sealed class PublicLandingCache
                 command.CommandText = PropertyProjectionSql;
                 await using var reader = await command.ExecuteReaderAsync(cancellationToken);
                 while (await reader.ReadAsync(cancellationToken))
-                    snapshot.Add(new Property {
-                        Id = reader.GetGuid(reader.GetOrdinal("Id")), City = Text(reader, "City"),
-                        District = Text(reader, "District"), LocationId = Text(reader, "LocationId"), Type = Text(reader, "Type"),
-                        Price = Number(reader, "Price")!.Value, Area = Number(reader, "Area")!.Value,
-                        Rooms = Number(reader, "Rooms")!.Value, WholeRooms = Integer(reader, "WholeRooms"),
-                        HalfRooms = Integer(reader, "HalfRooms"), LotArea = Number(reader, "LotArea"),
-                        Condition = Text(reader, "Condition"), Building = Text(reader, "Building"),
-                        ConstructionYear = Integer(reader, "ConstructionYear"), ConstructionYearExact = Flag(reader, "ConstructionYearExact"), View = Text(reader, "View"),
-                        CeilingHeight = Text(reader, "CeilingHeight"), Floor = Number(reader, "Floor"),
-                        FloorIsUpperRange = Flag(reader, "FloorIsUpperRange"), BuildingFloors = Integer(reader, "BuildingFloors"),
-                        AirConditioning = NullableFlag(reader, "AirConditioning"), PrivateGarden = NullableFlag(reader, "PrivateGarden"),
-                        HeatingType = Text(reader, "HeatingType"), Balcony = NullableFlag(reader, "Balcony"),
-                        Elevator = Flag(reader, "Elevator"), Title = Text(reader, "Title"), ImagesJson = Text(reader, "ImagesJson"), PhotoSlotsJson = Text(reader, "PhotoSlotsJson"),
-                        IsAttic = NullableFlag(reader, "IsAttic"), EnergyRating = Text(reader, "EnergyRating"),
-                        EnergyRatingScheme = Text(reader, "EnergyRatingScheme"), NeighborhoodIdsJson = Text(reader, "NeighborhoodIdsJson")
-                    }, Text(reader, "AccountType"), ownerGivenName: Text(reader, "FirstName"));
+                    snapshot.Add(ReadProperty(reader), Text(reader, "AccountType"), ownerGivenName: Text(reader, "FirstName"));
             }
         }
         finally { if (opened) await db.Database.CloseConnectionAsync(); }
     }
+
+    private static SearchRequest ReadSearch(DbDataReader reader)
+    {
+        // JSON_ARRAYAGG does not guarantee element order. Carry the
+        // stored ordinal explicitly instead of relying on it or on
+        // GROUP_CONCAT's length-limited string aggregation.
+        using var locations = JsonDocument.Parse(Text(reader, "LocationRows"));
+        var search = new SearchRequest {
+            Id = reader.GetGuid(reader.GetOrdinal("Id")), City = Text(reader, "City"),
+            DistrictsJson = Text(reader, "DistrictsJson"), Type = Text(reader, "Type"),
+            MinPrice = Number(reader, "MinPrice"), MaxPrice = Number(reader, "MaxPrice"),
+            MinArea = Number(reader, "MinArea"), MaxArea = Number(reader, "MaxArea"),
+            MinRooms = Number(reader, "MinRooms"), MaxRooms = Number(reader, "MaxRooms"),
+            ConditionsJson = Text(reader, "ConditionsJson"), BuildingsJson = Text(reader, "BuildingsJson"),
+            ConstructionAgesJson = Text(reader, "ConstructionAgesJson"), ViewsJson = Text(reader, "ViewsJson"),
+            CeilingHeight = Text(reader, "CeilingHeight"), FloorsJson = Text(reader, "FloorsJson"),
+            HeatingTypesJson = Text(reader, "HeatingTypesJson"), Balcony = Flag(reader, "Balcony"),
+            Elevator = Flag(reader, "Elevator"), ExcludeTopFloor = Flag(reader, "ExcludeTopFloor"),
+            ExcludeGroundFloorAndBelow = Flag(reader, "ExcludeGroundFloorAndBelow"),
+            AirConditioning = Flag(reader, "AirConditioning"), PrivateGarden = Flag(reader, "PrivateGarden"),
+            AtticPreference = Text(reader, "AtticPreference"), HigherFloorWithElevator = Flag(reader, "HigherFloorWithElevator"), MinEnergyRating = Text(reader, "MinEnergyRating"),
+            MoveIn = Text(reader, "MoveIn"), Financing = Text(reader, "Financing"),
+            Title = Text(reader, "Title")
+        };
+        search.LocationSelections = locations.RootElement.EnumerateArray().Select(row => new SearchLocation {
+            SearchRequestId = search.Id, LocationId = row.GetProperty("id").GetString()!,
+            SortOrder = row.GetProperty("order").GetInt32()
+        }).ToList();
+        return search;
+    }
+
+    private static Property ReadProperty(DbDataReader reader) => new Property {
+        Id = reader.GetGuid(reader.GetOrdinal("Id")), City = Text(reader, "City"),
+        District = Text(reader, "District"), LocationId = Text(reader, "LocationId"), Type = Text(reader, "Type"),
+        Price = Number(reader, "Price")!.Value, Area = Number(reader, "Area")!.Value,
+        Rooms = Number(reader, "Rooms")!.Value, WholeRooms = Integer(reader, "WholeRooms"),
+        HalfRooms = Integer(reader, "HalfRooms"), LotArea = Number(reader, "LotArea"),
+        Condition = Text(reader, "Condition"), Building = Text(reader, "Building"),
+        ConstructionYear = Integer(reader, "ConstructionYear"), ConstructionYearExact = Flag(reader, "ConstructionYearExact"), View = Text(reader, "View"),
+        CeilingHeight = Text(reader, "CeilingHeight"), Floor = Number(reader, "Floor"),
+        FloorIsUpperRange = Flag(reader, "FloorIsUpperRange"), BuildingFloors = Integer(reader, "BuildingFloors"),
+        AirConditioning = NullableFlag(reader, "AirConditioning"), PrivateGarden = NullableFlag(reader, "PrivateGarden"),
+        HeatingType = Text(reader, "HeatingType"), Balcony = NullableFlag(reader, "Balcony"),
+        Elevator = Flag(reader, "Elevator"), Title = Text(reader, "Title"), ImagesJson = Text(reader, "ImagesJson"), PhotoSlotsJson = Text(reader, "PhotoSlotsJson"),
+        IsAttic = NullableFlag(reader, "IsAttic"), EnergyRating = Text(reader, "EnergyRating"),
+        EnergyRatingScheme = Text(reader, "EnergyRatingScheme"), NeighborhoodIdsJson = Text(reader, "NeighborhoodIdsJson")
+    };
 
     private static string Text(DbDataReader reader, string name)
     {
@@ -312,4 +421,68 @@ public sealed class PublicLandingCache
     }
     private static bool Flag(DbDataReader reader, string name) => NullableFlag(reader, name) == true;
 
+}
+
+/// <summary>Stateless, signed continuation state containing public keys only.</summary>
+public sealed record PublicLandingPosition(int Version, string Kind, string Region, DateTime Snapshot, string After);
+
+public sealed class PublicLandingCursor
+{
+    private const string Purpose = "otthonra:public-landing-batch:v1:";
+    private readonly byte[] key;
+    public PublicLandingCursor(string signingKey)
+    {
+        if (signingKey.Length < 32) throw new ArgumentException("The signing key must contain at least 32 characters.", nameof(signingKey));
+        key = Encoding.UTF8.GetBytes(signingKey);
+    }
+    public static string Kind(string? kind) => kind is "property" or "search" ? kind
+        : throw new ApiException(400, "Válassz ingatlant vagy keresést a lapozáshoz.");
+    public static int Limit(int? limit) => limit is null ? 24 : limit is >= 1 and <= 48 ? limit.Value
+        : throw new ApiException(400, "Egyszerre legalább 1, legfeljebb 48 hirdetést kérhetsz.");
+    private static bool ValidKey(string value, string kind) => value.Length == kind.Length + 65
+        && value.StartsWith(kind + "-", StringComparison.Ordinal)
+        && value.AsSpan(kind.Length + 1).IndexOfAnyExcept("0123456789abcdef") < 0;
+    private static string EncodePart(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+    private static byte[] DecodePart(string value)
+    {
+        if (value.Length == 0 || value.Any(character => !char.IsAsciiLetterOrDigit(character) && character is not ('-' or '_')))
+            throw new FormatException();
+        var encoded = value.Replace('-', '+').Replace('_', '/');
+        return Convert.FromBase64String(encoded.PadRight((encoded.Length + 3) / 4 * 4, '='));
+    }
+    private byte[] Signature(string payload) => HMACSHA256.HashData(key, Encoding.UTF8.GetBytes(Purpose + payload));
+    public string Encode(PublicLandingPosition position)
+    {
+        var payload = EncodePart(JsonSerializer.SerializeToUtf8Bytes(position));
+        return payload + "." + EncodePart(Signature(payload));
+    }
+    public PublicLandingPosition Read(string? value, string kind, string? region, DateTime now)
+    {
+        kind = Kind(kind); region ??= "";
+        if (value is null) return new(1, kind, region, DateTime.SpecifyKind(now, DateTimeKind.Utc), "");
+        if (value.Length is < 1 or > 1024) throw Invalid();
+        PublicLandingPosition? position;
+        try
+        {
+            var parts = value.Split('.');
+            if (parts.Length != 2 || !CryptographicOperations.FixedTimeEquals(Signature(parts[0]), DecodePart(parts[1]))) throw Invalid();
+            position = JsonSerializer.Deserialize<PublicLandingPosition>(DecodePart(parts[0]), new JsonSerializerOptions { MaxDepth = 4 });
+        }
+        catch (Exception error) when (error is JsonException or FormatException or ArgumentException) { throw Invalid(); }
+        if (position is null || position.Version != 1 || position.Kind != kind || position.Region != region
+            || position.Snapshot.Kind != DateTimeKind.Utc || position.Snapshot > now.AddMinutes(1)
+            || position.Snapshot < now.AddDays(-1) || !ValidKey(position.After ?? "", kind)) throw Invalid();
+        return position;
+    }
+    private static ApiException Invalid() => new(400, "Érvénytelen vagy lejárt lapozási azonosító. Nyisd meg újra a hirdetéseket.");
+}
+
+public static class PublicLandingBatches
+{
+    public static LandingPropertyTeaser[] OrderProperties(IEnumerable<LandingPropertyTeaser> rows) =>
+        LandingCandidatePool<LandingPropertyTeaser>.OrderBatch(rows.Select(row => new LandingCandidate<LandingPropertyTeaser>(
+            Guid.Empty, row, LandingTraits.From(row)))).ToArray();
+    public static LandingSearchTeaser[] OrderSearches(IEnumerable<LandingSearchTeaser> rows) =>
+        LandingCandidatePool<LandingSearchTeaser>.OrderBatch(rows.Select(row => new LandingCandidate<LandingSearchTeaser>(
+            Guid.Empty, row, LandingTraits.From(row)))).ToArray();
 }

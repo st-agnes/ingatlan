@@ -1,3 +1,4 @@
+import {landingCarouselMarkup,mountLandingCarousel} from './landing-carousel.js';
 import {attachPropertyPhotoEditor,prepareStoredPropertyPhotos,commitStoredPropertyPhotos} from './property-photo-editor.js';
 import {renderPropertyPhotoCollage,safePropertyPhotoUrls,propertyPhotoThumbnail,openPropertyPhotoGallery} from './property-photo-gallery.js';
 import {photoCapacityCost} from './property-photo-policy.js';
@@ -8,7 +9,7 @@ import {matchComparisonMarkup,matchScoreTitle,matchScoreClass,matchScoreMarkup} 
 import {FEEDBACK_OPTIONS,FEEDBACK_PACKAGE_SIZES} from './feedback.js';
 import {ACCOUNT_TYPE_OPTIONS, REPORT_REASON_OPTIONS, getReportReasons, normalizeAccountType, likeCost} from './accounts.js';
 import { searchLocations, getLocation, resolveLegacyLocations, MAX_SEARCH_LOCATIONS, toggleMapLocation } from './locations.js';
-import { getModel, connectApi, disconnectApi, hostedMode, deploymentEnvironment, fetchLanding, fetchPublicListing, getListingContext, getListingProfiles, getListingEntry, getListingMap, detectLandingRegion, findPublicLocations, findPublicStreets, validatePublicPropertyAddress, API_CONFIG_KEY } from './api.js';
+import { getModel, connectApi, disconnectApi, hostedMode, deploymentEnvironment, fetchLanding, fetchLandingBatch, fetchPublicListing, getListingContext, getListingProfiles, getListingEntry, getListingMap, detectLandingRegion, findPublicLocations, findPublicStreets, validatePublicPropertyAddress, API_CONFIG_KEY } from './api.js';
 import { DRAFT_STORAGE_KEY, createDraft, updateDraft, loadDraft, saveDraft, clearDraft, prepareDraftForAuth, releaseDraftAuthEmail, bindDraft, prepareDraftSave, prefillFromTeaser, suggestEntityTitle, originFromListing, originFromSearchCopy, prefillFromSearchClone, originFromLocations, originBlank, sameDraftOrigin, isEmptySearchDraft } from './onboarding.js';
 import { CONDITION_OPTIONS, BUILDING_OPTIONS, CONSTRUCTION_AGE_OPTIONS, CONSTRUCTION_YEAR_MIN, constructionYearNow, constructionYearLabel, normalizeConstructionYear, FINANCING_OPTIONS, VIEW_OPTIONS, CEILING_HEIGHT_OPTIONS, FLOOR_OPTIONS, HEATING_OPTIONS, PARKING_OPTIONS, normalizeCondition, normalizeBuilding, normalizePropertyRooms, roomLabel } from './attributes.js';
 import { attributeCardIllustration, buildingHelp } from './attribute-card-art.js';
@@ -953,7 +954,7 @@ function paintListingEntry(gate=listingEntryGate){
  if(focused&&next){next.focus({preventScroll:true});if(selection?.every(value=>typeof value==='number'))next.setSelectionRange?.(...selection);}
 }
 function entrySource(sourceKind,key){
- return currentPublicListing?.kind===sourceKind&&currentPublicListing.sourceKey===key?currentPublicListing:(sourceKind==='property'?landingData?.properties:landingData?.searches)?.find(item=>item.sourceKey===key||item.key===key)||null;
+ return currentPublicListing?.kind===sourceKind&&currentPublicListing.sourceKey===key?currentPublicListing:landingTeaserSource(sourceKind,key);
 }
 async function openListingEntry(targetKind,key,{source=null}={}){
  const sourceKind=targetKind==='property'?'search':targetKind==='search'?'property':null;
@@ -1231,35 +1232,38 @@ function bindBuyerCampaign(){
 }
 // Only the two preloaded teaser strips rotate; typing, selection and drafts stay mounted.
 let landingShowcaseCleanup=null;
-function stopLandingShowcase(){landingShowcaseCleanup?.();landingShowcaseCleanup=null;}
-function landingTeaserBatch(items,offset,count,renderCard){
- return Array.from({length:Math.min(count,items.length)},(_,index)=>renderCard(items[(offset+index)%items.length],(offset+index)%items.length)).join('');
-}
+const landingCarouselControllers=new Map(),landingCarouselPaging=new WeakMap();
+function stopLandingShowcase(){landingShowcaseCleanup?.();landingShowcaseCleanup=null;landingCarouselControllers.clear();}
+function landingTeaserSource(kind,key){return landingCarouselControllers.get(kind)?.findItem(key)||(kind==='property'?landingData?.properties:landingData?.searches)?.find(item=>item.sourceKey===key||item.key===key)||null;}
 function bindLandingShowcase(){
  stopLandingShowcase();
- const root=document.getElementById('landing-showcase'),searchSlot=document.getElementById('landing-search-cards'),propertySlot=document.getElementById('landing-property-cards');
- if(!root||!landingData||landingLoading||landingError||!searchSlot&&!propertySlot)return;
+ const root=document.getElementById('landing-showcase');if(!root||!landingData||landingLoading||landingError)return;
  const source=landingData,owner=model,session=onboardingSessionKey(),route=routeLocation.hash;
- const strips=[{slot:searchSlot,items:source.searches||[],render:landingSearchCard},{slot:propertySlot,items:source.properties||[],render:landingPropertyCard}].filter(strip=>strip.slot&&strip.items.length).map(strip=>({...strip,offset:0,count:0}));
- let disposed=false,timer=null,fadeTimer=null,clock=0;
+ let disposed=false;
  const current=()=>!disposed&&isPublicLanding()&&routeLocation.hash===route&&model===owner&&onboardingSessionKey()===session&&landingData===source&&document.getElementById(root.id)===root;
- const clearFade=()=>{clearTimeout(fadeTimer);fadeTimer=null;for(const {slot}of strips){slot.classList.remove('is-changing');slot.removeAttribute('inert');slot.removeAttribute('aria-hidden');}};
- const cancel=()=>{clock++;clearTimeout(timer);timer=null;clearFade();};
- const canRotate=()=>strips.some(strip=>strip.items.length>strip.count);
- const paint=strip=>{strip.slot.style.setProperty('--landing-teaser-columns',String(strip.count));strip.slot.innerHTML=landingTeaserBatch(strip.items,strip.offset,strip.count,strip.render);};
- const schedule=()=>{clearTimeout(timer);timer=null;if(!current()||document.visibilityState==='hidden'||!canRotate())return;const version=++clock;timer=setTimeout(()=>{if(version!==clock||!current())return;timer=null;if(document.visibilityState==='hidden')return;if(strips.some(({slot})=>slot.contains(document.activeElement))||document.querySelector('.modal')){schedule();return;}
-  const swap=()=>{if(version!==clock||!current())return;for(const strip of strips)if(strip.items.length>strip.count){strip.offset=(strip.offset+strip.count)%strip.items.length;paint(strip);}clearFade();schedule();};
-  if(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches){swap();return;}
-  for(const strip of strips)if(strip.items.length>strip.count){strip.slot.setAttribute('inert','');strip.slot.setAttribute('aria-hidden','true');strip.slot.classList.add('is-changing');}
-  fadeTimer=setTimeout(swap,180);
- },20000);};
- const measure=()=>{if(!current())return;let changed=false;const mobile=window.matchMedia?.('(max-width:720px)').matches;for(const strip of strips){const width=strip.slot.clientWidth||strip.slot.getBoundingClientRect?.().width||0,count=Math.min(strip.items.length,mobile?2:Math.max(1,width?Math.floor((width+10)/168):2));if(count!==strip.count){strip.count=count;paint(strip);changed=true;}else strip.slot.style.setProperty('--landing-teaser-columns',String(count));}if(changed){cancel();schedule();}};
- const visibility=()=>{cancel();if(document.visibilityState!=='hidden')schedule();};
- const pageHide=()=>cancel(),pageShow=()=>{if(current())schedule();};
- const observer=typeof ResizeObserver==='function'?new ResizeObserver(measure):null;for(const {slot}of strips)observer?.observe(slot);
- window.addEventListener('resize',measure);window.addEventListener('pagehide',pageHide);window.addEventListener('pageshow',pageShow);document.addEventListener('visibilitychange',visibility);
- landingShowcaseCleanup=()=>{disposed=true;cancel();observer?.disconnect();window.removeEventListener('resize',measure);window.removeEventListener('pagehide',pageHide);window.removeEventListener('pageshow',pageShow);document.removeEventListener('visibilitychange',visibility);};
- measure();if(timer===null)schedule();
+ let paging=landingCarouselPaging.get(source);if(!paging){
+  // The initial public sample is complete below its sixteen-source cap.
+  const mayContinue=items=>new Set((items||[]).map(item=>item.sourceKey||item.key)).size>=16;
+  paging={search:null,property:null,more:{search:mayContinue(source.searches),property:mayContinue(source.properties)}};landingCarouselPaging.set(source,paging);
+ }
+ const controllers=[];
+ for(const [kind,collection,renderItem]of [['search','searches',landingSearchCard],['property','properties',landingPropertyCard]]){
+  const slot=document.getElementById('landing-'+kind+'-cards');if(!slot||!source[collection]?.length)continue;
+  const controller=mountLandingCarousel(slot,{kind,items:source[collection],renderItem,hasMore:paging.more[kind],isCurrent:current,canAutoAdvance:()=>!document.querySelector('.modal'),
+   loadNextBatch:async(signal,{restart=false}={})=>{
+    const cancelled=()=>Object.assign(new Error('A hirdetések betöltése megszakadt.'),{name:'AbortError'});
+    if(!current()||signal?.aborted||document.visibilityState==='hidden')throw cancelled();
+    const input={kind,region:source.region?.id||'',cursor:restart?null:paging[kind],limit:24,signal};let page;
+    try{page=await fetchLandingBatch(input);}catch(error){
+     if(error.status!==400||!input.cursor||!current()||signal?.aborted)throw error;
+     page=await fetchLandingBatch({...input,cursor:null});
+    }
+    if(!current()||signal?.aborted)throw cancelled();paging[kind]=page.nextCursor;paging.more[kind]=page.hasMore;
+    return {items:page.items,hasMore:page.hasMore};
+   },onBufferChange:items=>{if(current())source[collection]=items.slice(-60);}});
+  if(controller){controllers.push(controller);landingCarouselControllers.set(kind,controller);}
+ }
+ landingShowcaseCleanup=()=>{disposed=true;for(const controller of controllers)controller.destroy();};
 }
 function drawLanding(){
  if(isSellerCampaign()){paintSellerCampaignShowcase();return;}
@@ -1269,9 +1273,8 @@ function drawLanding(){
  landingPickerCleanup?.();landingPickerCleanup=null;
  document.title='lakáspiac.com · Itt a vevők is láthatók';
  const regions=landingRegions,region=regions.find(item=>item.id===landingRegion),searches=landingLoading?[]:landingData?.searches||[],properties=landingLoading?[]:landingData?.properties||[];
- const showcaseCount=2;
- const searchContent=landingError?`<div class="landing-empty" role="status"><h3>A válogatás most nem elérhető.</h3><p>${esc(landingError)}</p><button class="btn btn-outline" data-action="landing-retry">Újrapróbálom</button></div>`:!landingData||landingLoading?'<p class="landing-loading" role="status">Összegyűjtjük a kereséseket…</p>':searches.length?`<div id="landing-search-cards" class="landing-search-grid landing-teaser-strip">${searches.slice(0,showcaseCount).map(landingSearchCard).join('')}</div>`:`<div class="landing-empty"><span class="landing-search-icon">${icon('search')}</span><h3>${region?'Ebben a régióban még nincs keresés.':'Még nincs nyilvános keresés.'}</h3><p>${region?'Nézz körül az országos válogatásban.':'Mondd el elsőként, milyen otthont keresel.'}</p>${region?'<button class="btn btn-outline" data-action="landing-national">Országos válogatás</button>':`<button class="btn btn-outline" data-action="onboarding-start" data-kind="search">Létrehozom a keresésemet</button>`}</div>`;
- const propertyContent=landingLoading||!landingData?'<p class="landing-loading" role="status">Összegyűjtjük az otthonokat…</p>':properties.length?`<div id="landing-property-cards" class="landing-property-grid landing-teaser-strip">${properties.slice(0,showcaseCount).map(landingPropertyCard).join('')}</div>`:`<div class="landing-empty"><span class="landing-search-icon">${icon('home')}</span><h3>${region?'Ebben a régióban még nincs eladó ingatlan.':'Még nincs nyilvános eladó ingatlan.'}</h3>${region?'<button class="btn btn-outline" data-action="landing-national">Országos válogatás</button>':`<button class="btn btn-outline" data-action="onboarding-start" data-kind="property">Meghirdetem az ingatlanomat</button>`}</div>`;
+ const searchContent=landingError?`<div class="landing-empty" role="status"><h3>A válogatás most nem elérhető.</h3><p>${esc(landingError)}</p><button class="btn btn-outline" data-action="landing-retry">Újrapróbálom</button></div>`:!landingData||landingLoading?'<p class="landing-loading" role="status">Összegyűjtjük a kereséseket…</p>':searches.length?`<div id="landing-search-cards" class="landing-carousel-host">${landingCarouselMarkup('search',searches,landingSearchCard)}</div>`:`<div class="landing-empty"><span class="landing-search-icon">${icon('search')}</span><h3>${region?'Ebben a régióban még nincs keresés.':'Még nincs nyilvános keresés.'}</h3><p>${region?'Nézz körül az országos válogatásban.':'Mondd el elsőként, milyen otthont keresel.'}</p>${region?'<button class="btn btn-outline" data-action="landing-national">Országos válogatás</button>':`<button class="btn btn-outline" data-action="onboarding-start" data-kind="search">Létrehozom a keresésemet</button>`}</div>`;
+ const propertyContent=landingLoading||!landingData?'<p class="landing-loading" role="status">Összegyűjtjük az otthonokat…</p>':properties.length?`<div id="landing-property-cards" class="landing-carousel-host">${landingCarouselMarkup('property',properties,landingPropertyCard)}</div>`:`<div class="landing-empty"><span class="landing-search-icon">${icon('home')}</span><h3>${region?'Ebben a régióban még nincs eladó ingatlan.':'Még nincs nyilvános eladó ingatlan.'}</h3>${region?'<button class="btn btn-outline" data-action="landing-national">Országos válogatás</button>':`<button class="btn btn-outline" data-action="onboarding-start" data-kind="property">Meghirdetem az ingatlanomat</button>`}</div>`;
  document.getElementById('app').innerHTML=`<div class="landing landing-home">
  <header class="landing-header">${siteBrandMarkup()}<nav id="landing-session-nav" aria-label="Kezdőoldali navigáció">${landingSessionNavMarkup()}</nav></header>
  <main class="landing-main"><h1 class="sr-only">lakáspiac.com</h1>
@@ -1357,7 +1360,7 @@ function startOnboarding(kind,sourceKey,locations=[],{skipEntry=false,source:pro
  if(sourceKey&&!skipEntry){void openListingEntry(kind,sourceKey);return;}
  clearListingEntryIntent();pauseEntryDraftAuth(false);
  const retained=providedSource&&(providedSource.sourceKey===sourceKey||providedSource.key===sourceKey)?providedSource:null;
- const source=sourceKey?(retained||(isPublicListing()&&currentPublicListing?.sourceKey===sourceKey&&currentPublicListing.kind===(kind==='search'?'property':'search')?currentPublicListing:null)||(kind==='search'?landingData?.properties:landingData?.searches)?.find(item=>item.sourceKey===sourceKey||item.key===sourceKey)):null;
+ const source=sourceKey?(retained||(isPublicListing()&&currentPublicListing?.sourceKey===sourceKey&&currentPublicListing.kind===(kind==='search'?'property':'search')?currentPublicListing:null)||landingTeaserSource(kind==='search'?'property':'search',sourceKey)):null;
  if(sourceKey&&!source){toast('Ez a hirdetés már nem látható a válogatásban. Válassz egy másikat.',true);return;}
  cleanupPublicEditor();
  const origin=source?originFromListing(kind==='search'?'property':'search',source.sourceKey):locations.length?originFromLocations(locations):originBlank(kind);

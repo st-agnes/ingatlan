@@ -22,7 +22,7 @@ const config = Object.freeze({
 });
 const required = ['index.html','app.js','attribute-card-art.js','contact-policy.js','demo-property-addresses.js','property-address.js','phone-number.js','user-names.js','energy-rating.js','interest.js','public-listings.js','public-listings.css','style.css','api.js','model.js','matching.js','matching-presentation.js','public-profile.js','feedback.js','onboarding.js','locations.js','locations-data.js','agglomerations-data.js','neighborhoods-data.js','neighborhood-demo-points.js','street-demo-data.js','data/streets.json.gz','regions-data.js','attributes.js','accounts.js','runtime-config.js','data/settlements.json','data/agglomerations.json','THIRD-PARTY-NOTICES.txt'];
 required.push('location-map.js', 'location-map.css', 'data/map/index.json', 'data/map/hierarchy.json', 'data/map/labels.json', 'data/map/style.json', 'vendor/maplibre/maplibre-gl.mjs', 'vendor/maplibre/maplibre-gl-worker.mjs', 'vendor/maplibre/maplibre-gl.css', 'vendor/maplibre/LICENSE.txt', 'vendor/maplibre/provenance.json');
-required.push('campaign-pages.js','campaign-pages.css');
+required.push('campaign-pages.js','campaign-pages.css','landing-carousel.js','landing-carousel.css');
 required.push('listing-entry.js');
 required.push('activity-presentation.js', 'credit-pricing.js');
 required.push('property-photo-editor.js', 'property-photo-editor.css', 'property-photo-drafts.js', 'property-photo-gallery.js', 'property-photo-gallery.css', 'property-photo-policy.js');
@@ -154,7 +154,7 @@ test('frontend packaging enables the real hosted test API while preserving the s
     assert.equal(await readFile(join(output, 'public/onboarding.js'), 'utf8'), 'fixture: onboarding.js');
     assert.equal(await readFile(join(output, 'public/attribute-card-art.js'), 'utf8'), 'fixture: attribute-card-art.js');
     assert.equal(await readFile(join(output, 'public/contact-policy.js'), 'utf8'), 'fixture: contact-policy.js');
-    for (const name of ['energy-rating.js','interest.js','public-listings.js','public-listings.css']) assert.equal(await readFile(join(output, 'public', name), 'utf8'), `fixture: ${name}`);
+    for (const name of ['energy-rating.js','interest.js','public-listings.js','public-listings.css','landing-carousel.js','landing-carousel.css']) assert.equal(await readFile(join(output, 'public', name), 'utf8'), `fixture: ${name}`);
     assert.equal(await readFile(join(output, 'public/location-map.js'), 'utf8'), 'fixture: location-map.js');
     assert.equal(await readFile(join(output, 'public/data/map', mapLayerName), 'utf8'), mapLayer);
     assert.deepEqual(await readFile(join(output, 'public/vendor/maplibre/LICENSE.txt')), vendorAssets.get('vendor/maplibre/LICENSE.txt'));
@@ -208,7 +208,7 @@ test('hidden files, unknown files and symlinks are refused before replacing a pr
 });
 
 test('an incomplete frontend cannot replace a working staged release', async () => {
-  for (const missing of ['attribute-card-art.js','contact-policy.js','demo-property-addresses.js','property-address.js','phone-number.js','user-names.js','energy-rating.js','interest.js','public-listings.js','public-listings.css','locations.js','accounts.js','matching.js','matching-presentation.js','public-profile.js','feedback.js','onboarding.js','location-map.js','location-map.css','vendor/maplibre/maplibre-gl.mjs','vendor/maplibre/maplibre-gl-worker.mjs','vendor/maplibre/maplibre-gl.css','vendor/maplibre/LICENSE.txt','vendor/maplibre/provenance.json','data/map/index.json','data/map/hierarchy.json','data/map/labels.json','data/map/style.json']) await fixture(async ({source, output}) => {
+  for (const missing of ['attribute-card-art.js','contact-policy.js','demo-property-addresses.js','property-address.js','phone-number.js','user-names.js','energy-rating.js','interest.js','public-listings.js','public-listings.css','landing-carousel.js','landing-carousel.css','locations.js','accounts.js','matching.js','matching-presentation.js','public-profile.js','feedback.js','onboarding.js','location-map.js','location-map.css','vendor/maplibre/maplibre-gl.mjs','vendor/maplibre/maplibre-gl-worker.mjs','vendor/maplibre/maplibre-gl.css','vendor/maplibre/LICENSE.txt','vendor/maplibre/provenance.json','data/map/index.json','data/map/hierarchy.json','data/map/labels.json','data/map/style.json']) await fixture(async ({source, output}) => {
     await mkdir(output); await writeFile(join(output, 'sentinel'), 'previous-release');
     await rm(join(source, missing));
     await assert.rejects(prepareSite({config, source, output}), new RegExp('Missing frontend file '+missing.replaceAll('.', '\\.')));

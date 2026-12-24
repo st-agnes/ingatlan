@@ -1,0 +1,62 @@
+/* Homepage-only carousel window: campaign grids keep their ordinary card layout. */
+.landing-home .landing-compact-showcase .landing-teaser-strip:has(>.landing-carousel){display:block;grid-template-columns:none;grid-auto-rows:auto;overflow:visible}
+.landing-home .landing-compact-showcase>.landing-ad-row:has(.landing-carousel){min-height:0;padding:10px 8px}
+.landing-home .landing-compact-showcase .landing-carousel{--landing-carousel-card-width:280px;--landing-carousel-step:218px;position:relative;min-width:0;isolation:isolate}
+.landing-carousel-window{position:relative;height:238px;overflow:hidden;border-radius:10px;touch-action:pan-y;cursor:grab;outline-offset:-3px}
+.landing-carousel-window:focus-visible{outline:2px solid #52765b}
+.landing-carousel-track{position:relative;width:100%;height:100%;perspective:900px}
+.landing-carousel-item{position:absolute;top:6px;left:50%;width:var(--landing-carousel-card-width);transform:translateX(calc(-50% + var(--carousel-offset)*var(--landing-carousel-step) + var(--carousel-drag,0px))) translateY(calc((1 - var(--carousel-scale))*55px)) scale(var(--carousel-scale));transform-origin:50% 50%;opacity:var(--carousel-opacity);transition:transform 300ms cubic-bezier(.2,.7,.25,1),opacity 300ms ease;will-change:transform;user-select:none;-webkit-user-select:none}
+.landing-carousel-item:not(.is-current)>.compact-listing-card{pointer-events:none}
+.landing-carousel-item:not(.is-current){cursor:pointer}
+.landing-carousel.is-dragging .landing-carousel-window{cursor:grabbing}
+.landing-carousel.is-dragging .landing-carousel-item{transition:none}
+.landing-home .landing-compact-showcase .landing-carousel .compact-listing-card{height:224px;min-height:224px;width:100%;background:#fff;box-shadow:0 6px 16px #253c2524}
+.landing-home .landing-compact-showcase .landing-carousel .compact-listing-card .landing-property-image{height:94px}
+.landing-home .landing-compact-showcase .landing-carousel .compact-listing-card .landing-property-body{padding:7px 10px 0}
+.landing-home .landing-compact-showcase .landing-carousel .landing-search-card.compact-listing-card{padding:9px 10px 0}
+.landing-home .landing-compact-showcase .landing-carousel .compact-listing-card h3.landing-ad-title{font-size:14px;line-height:1.3;min-height:2.6em;max-height:2.6em;-webkit-line-clamp:2;margin:4px 0 3px}
+.landing-home .landing-compact-showcase .landing-carousel .landing-search-card h3.landing-ad-title{min-height:3.9em;max-height:3.9em;-webkit-line-clamp:3}
+.landing-home .landing-compact-showcase .landing-carousel .compact-listing-card .landing-card-location{height:15px;min-height:15px;max-height:15px;font-size:11px;line-height:15px;margin:0 0 2px}
+.landing-home .landing-compact-showcase .landing-carousel .compact-listing-card .landing-property-price,.landing-home .landing-compact-showcase .landing-carousel .compact-listing-card .landing-budget strong{font-size:15px;line-height:20px;min-height:20px;margin:2px 0;letter-spacing:-.25px;white-space:nowrap;display:block;-webkit-line-clamp:unset}
+.landing-home .landing-compact-showcase .landing-carousel .compact-listing-card .landing-budget{margin:2px 0;padding:0}
+.landing-home .landing-compact-showcase .landing-carousel .compact-listing-card .landing-budget small{font-size:10px;line-height:12px}
+.landing-home .landing-compact-showcase .landing-carousel .compact-listing-card .landing-search-specs,.landing-home .landing-compact-showcase .landing-carousel .compact-listing-card .landing-property-specs{font-size:11px;line-height:14px;min-height:14px;max-height:28px;margin:2px 0 3px;padding:0}
+.landing-home .landing-compact-showcase .landing-carousel .compact-listing-card .landing-search-specs{display:block;white-space:nowrap}
+.landing-home .landing-compact-showcase .landing-carousel .landing-search-specs>span{display:inline}
+.landing-home .landing-compact-showcase .landing-carousel .landing-search-specs>span+span:before{content:' · '}
+.landing-home .landing-compact-showcase .landing-carousel .compact-listing-card .landing-card-cta{font-size:12px;line-height:15px;min-height:44px;padding:7px 8px;margin-top:auto;margin-bottom:7px;gap:4px}
+.landing-home .landing-compact-showcase .landing-carousel .compact-listing-card .listing-card-owner{top:6px;right:6px;font-size:11px;min-height:25px;padding:1px 5px}
+.landing-home .landing-compact-showcase .landing-carousel .listing-card-owner .owner-first-name{max-width:108px}
+.landing-home .landing-compact-showcase .landing-carousel .compact-listing-card .landing-type{font-size:10px;line-height:12px}
+.landing-home .landing-compact-showcase .landing-carousel .landing-card-top{height:24px;min-height:24px;margin:0;padding:0}
+.landing-home .landing-compact-showcase .landing-carousel .landing-search-icon{width:24px;height:24px}
+.landing-carousel-controls{position:absolute;inset:0;min-height:0;margin:0;padding:0;pointer-events:none;z-index:15}
+.landing-carousel-control{position:absolute;top:44%;display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;min-height:30px;margin:0;padding:2px;border:1px solid #aebaa7;border-radius:50%;background:#fffffff0;color:#3c5541;font:650 13px/1 system-ui;cursor:pointer;box-shadow:0 2px 6px #253c2524;pointer-events:auto}
+.landing-carousel-control[data-carousel-step="-1"]{left:1px}
+.landing-carousel-control[data-carousel-step="1"]{right:1px}
+.landing-carousel-playback{top:auto;bottom:2px;right:3px;width:25px;height:25px;min-height:25px}
+.landing-carousel-control:hover{background:#fff;border-color:#66835f}
+.landing-carousel-control:focus-visible{outline:2px solid #52765b;outline-offset:2px}
+.landing-carousel-control>svg{width:17px;height:17px;flex:none}
+.landing-carousel-control:disabled{opacity:.35;cursor:default}
+.landing-carousel-control[hidden]{display:none}
+.landing-carousel-playback[aria-pressed=true]{background:#e8ede4}
+.landing-carousel-status{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;pointer-events:none}
+.landing-carousel-status.is-error{left:0;bottom:0;width:auto;height:auto;max-width:100%;padding:3px 5px;clip-path:none;white-space:normal;background:#ffffffed;color:#6b4035;font-size:11px;line-height:1.4;border-radius:4px}
+.landing-carousel-status:empty{display:none}
+.landing-carousel.is-single .landing-carousel-window{cursor:default}
+.landing-carousel.is-single .landing-carousel-controls{visibility:hidden}
+@media(max-width:720px){
+ .landing-home .landing-compact-showcase>.landing-ad-row:has(.landing-carousel){padding:6px 4px}
+ .landing-home .landing-compact-showcase .landing-carousel-window{height:226px}
+ .landing-home .landing-compact-showcase .landing-carousel-item{top:0}
+ .landing-home .landing-compact-showcase .landing-carousel .compact-listing-card{height:224px;min-height:224px;border-radius:10px}
+ .landing-home .landing-compact-showcase .landing-carousel .compact-listing-card .landing-property-image{height:94px;border-radius:9px 9px 0 0}
+ .landing-home .landing-compact-showcase .landing-carousel .compact-listing-card .landing-property-image>span{font-size:8px;line-height:1.2;padding:2px 4px}
+ .landing-home .landing-compact-showcase .landing-carousel .listing-card-owner .account-type-icon{width:20px;height:20px}
+ .landing-home .landing-compact-showcase .landing-carousel .listing-card-owner .account-type-icon svg{width:12px;height:12px}
+ .landing-home .landing-compact-showcase .landing-carousel .landing-search-card .landing-type{margin-right:112px}
+ .landing-home .landing-compact-showcase .landing-carousel .compact-listing-card .landing-card-cta{min-height:44px}
+ .landing-home .landing-compact-showcase .landing-demand-footer,.landing-home .landing-compact-showcase .landing-property-footer{margin:6px 0 0}
+}
+@media(prefers-reduced-motion:reduce){.landing-carousel-item{transition:none}}

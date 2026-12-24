@@ -43,6 +43,35 @@ async function publicLanding(f){
  const national=await api('/public/landing');assert.equal(national.scope,'national');assert.equal(national.region,null);
  assert.equal(national.regions.length,20);assert.equal(new Set(national.regions.map(r=>r.id)).size,20);
  assert.ok(national.searches.length>0&&national.searches.length<=16);assert.ok(national.properties.length>0&&national.properties.length<=16);
+ // The carousel extends beyond the diverse first sample through bounded,
+ // anonymous pages. Replaying a continuation never skips its lookahead row.
+ for(const kind of ['property','search']){
+  const first=await api(`/public/landing/batch?kind=${kind}&limit=7`);
+  assert.equal(first.kind,kind);assert.equal(first.scope,'national');assert.equal(first.region,null);assert.ok(first.items.length<=7);
+  const seen=new Set();let page=first;
+  for(let index=0;index<3;index++){
+   noPrivateFields({properties:kind==='property'?page.items:[],searches:kind==='search'?page.items:[]});
+   assert.ok(!JSON.stringify(page).includes(f.secret));
+   for(const item of page.items){assert.match(item.sourceKey,new RegExp(`^${kind}-[a-f0-9]{64}$`));assert.ok(!seen.has(item.sourceKey),'Keyset continuation repeated a source');seen.add(item.sourceKey);}
+   assert.equal(page.hasMore,typeof page.nextCursor==='string');
+   if(!page.hasMore)break;
+   assert.ok(page.nextCursor.length<=1024);
+   const path=`/public/landing/batch?kind=${kind}&limit=7&cursor=${encodeURIComponent(page.nextCursor)}`;
+   const next=await api(path);
+   if(index===0){const replay=await api(path);assert.deepEqual(replay.items,next.items,'The same signed page can be retried without losing sources');assert.equal(replay.hasMore,next.hasMore);await api(`/public/landing/batch?kind=${kind==='property'?'search':'property'}&cursor=${encodeURIComponent(page.nextCursor)}`,{status:400});await api(`/public/landing/batch?kind=${kind}&region=HU321&cursor=${encodeURIComponent(page.nextCursor)}`,{status:400});}
+   page=next;
+  }
+  const county=new Set();let cursor=null;
+  for(let index=0;index<16;index++){
+   const batch=await api(`/public/landing/batch?kind=${kind}&region=HU222&limit=48${cursor?'&cursor='+encodeURIComponent(cursor):''}`);
+   assert.equal(batch.region.id,'HU222');assert.equal(batch.scope,'region');
+   for(const item of batch.items){assert.ok(!county.has(item.sourceKey),'County continuation repeated a source');county.add(item.sourceKey);if(kind==='property')assert.equal(item.location,'Őriszentpéter');}
+   if(!batch.hasMore){cursor=null;break;}assert.notEqual(batch.nextCursor,cursor,'Even an empty sparse-county window must advance');cursor=batch.nextCursor;
+  }
+  assert.equal(cursor,null,'A finite regional catalogue reaches its real end');
+  assert.ok(county.size>0);
+ }
+ for(const suffix of ['kind=property&limit=49','kind=property&limit=0','kind=owner','kind=property&cursor=invalid','kind=property&region=missing'])await api('/public/landing/batch?'+suffix,{status:400});
  for(const page of [national,await api('/public/landing?region=HU222'),await api('/public/landing?region=HU321')]){
   noPrivateFields(page);const raw=JSON.stringify(page);assert.ok(!raw.includes(f.secret),'Public landing exposed a private description or address');
   for(const teaser of [...page.searches,...page.properties]){

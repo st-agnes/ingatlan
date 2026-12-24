@@ -55,7 +55,7 @@ assign([
   'tests/neighborhood-map-data.test.mjs', 'tests/street-client.test.mjs',
   'tests/street-index-performance.test.mjs', 'tests/street-search-browser.test.mjs',
   'tests/areas.test.mjs', 'tests/regions.test.mjs', 'tests/attributes.test.mjs',
-  'tests/contact-policy.test.mjs', 'tests/public-listings.test.mjs',
+  'tests/contact-policy.test.mjs', 'tests/public-listings.test.mjs', 'tests/landing-carousel.test.mjs',
   'tests/campaign-pages.test.mjs', 'tests/public-pages.test.mjs',
   'tests/listing-navigation.test.mjs', 'tests/profile-switch-progress.test.mjs', 'tests/gcp-deployment.test.mjs',
   'tests/gcp-verification.test.mjs', 'tests/gcp-ci-validation.test.mjs',
@@ -135,6 +135,8 @@ export const SOURCE_OWNERS = Object.freeze({
   // Public detail controls are used from discovery as well as anonymous landing.
   'dist/public-listings.js': ownership(['static-checks'], ['workspace', 'onboarding']),
   'dist/public-listings.css': ownership(['static-checks'], ['workspace', 'onboarding']),
+  'dist/landing-carousel.js': ownership(['static-checks'], ['onboarding']),
+  'dist/landing-carousel.css': ownership(['static-checks'], ['onboarding']),
   'dist/listing-entry.js': ownership(['static-checks'], ['workspace', 'onboarding']),
   'dist/property-photo-editor.js': ownership(['static-checks'], ['workspace','onboarding']),
   'dist/property-photo-editor.css': ownership(['static-checks'], ['workspace','onboarding']),
