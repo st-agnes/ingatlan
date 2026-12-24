@@ -1,7 +1,7 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {locations,MAX_SEARCH_LOCATIONS} from '../dist/locations.js';
-import { ApiModel, API_CONFIG_KEY, connectApi, getModel, disconnectApi, hostedMode, deploymentEnvironment, fetchLanding, fetchPublicListing, publicListingFromApi, detectLandingRegion, getListingMap, listingContextFromApi,listingProfilesFromApi,listingConnectionFromApi,listingEntryFromApi,findPublicLocations,findPublicStreets,validatePublicPropertyAddress } from '../dist/api.js';
+import { ApiModel, API_CONFIG_KEY, connectApi, getModel, disconnectApi, hostedMode, deploymentEnvironment, fetchLanding, fetchLandingBatch, fetchPublicListing, publicListingFromApi, detectLandingRegion, getListingMap, listingContextFromApi,listingProfilesFromApi,listingConnectionFromApi,listingEntryFromApi,findPublicLocations,findPublicStreets,validatePublicPropertyAddress } from '../dist/api.js';
 
 const creditsTarget={page:'credits',entityKind:null,entityId:null,propertyId:null,searchRequestId:null,matchId:null};
 // Valid seller facts shared by unrelated write-flow fixtures; required-field tests override these explicitly.
@@ -779,6 +779,24 @@ test('hosted landing retains up to sixteen public cards of both kinds',async()=>
  globalThis.OTTHONRA_CONFIG={mode:'api',environment:'test'};globalThis.location={origin:'https://dev.otthonra.hu'};globalThis.fetch=async()=>response({searches:Array.from({length:22},(_,index)=>({title:'Keresés '+index,type:'Lakás',locations:['Budapest']})),properties:Array.from({length:22},(_,index)=>({title:'Ingatlan '+index,type:'Lakás',price:50000000,area:50,rooms:2}))});const data=await fetchLanding();assert.equal(data.searches.length,16);assert.equal(data.properties.length,16);assert.equal(data.properties.at(-1).title,'Ingatlan 15');
 });
 
+test('public carousel batches are bounded, anonymous and use the same safe teaser adapters',async()=>{
+ globalThis.OTTHONRA_CONFIG={mode:'api',environment:'test'};globalThis.location={origin:'https://dev.otthonra.hu'};globalThis.localStorage={getItem:()=>{throw new Error('Public carousel must not read account storage');}};
+ const calls=[];globalThis.fetch=async(url,options)=>{calls.push({url,options});return response({kind:'property',region:{id:'HU321'},items:Array.from({length:32},(_,index)=>({sourceKey:'property-'+index.toString(16).padStart(64,'0'),title:'Világos otthon',type:'Lakás',location:'Debrecen',price:50000000,area:60,rooms:2,ownerFirstName:'Anna',ownerAccountType:'private',id:'PRIVATE-ID',email:'PRIVATE-EMAIL',address:'PRIVATE-ADDRESS'})),hasMore:true,nextCursor:'opaque-next-page'});};
+ const page=await fetchLandingBatch({kind:'property',region:'HU321'});assert.equal(page.items.length,24);assert.equal(page.items[0].price,50);assert.equal(page.hasMore,true);assert.equal(page.nextCursor,'opaque-next-page');assert.equal(JSON.stringify(page).includes('PRIVATE-'),false);assert.equal(calls[0].options.headers.Authorization,undefined);assert.equal(calls[0].url,'https://dev.otthonra.hu/api/public/landing/batch?kind=property&limit=24&region=HU321');
+ globalThis.fetch=async(url,options)=>{calls.push({url,options});return response({kind:'property',region:{id:'HU321'},items:[],hasMore:false,nextCursor:null});};
+ await fetchLandingBatch({kind:'property',region:'HU321',cursor:page.nextCursor});assert.equal(new URL(calls[1].url).searchParams.get('cursor'),'opaque-next-page');
+});
+test('public carousel batch validation rejects malformed requests and non-progressing responses',async()=>{
+ globalThis.OTTHONRA_CONFIG={mode:'api',environment:'test'};globalThis.location={origin:'https://dev.otthonra.hu'};let calls=0;globalThis.fetch=async()=>{calls++;return response({kind:'search',region:null,items:[],hasMore:true,nextCursor:'cursor'});};
+ for(const input of [{kind:'owner'},{kind:'search',region:'unknown'},{kind:'search',limit:49},{kind:'search',limit:0},{kind:'search',limit:1.5},{kind:'search',cursor:'x'.repeat(1025)},{kind:'search',cursor:'x y'}])await assert.rejects(fetchLandingBatch(input));assert.equal(calls,0);
+ const aborted=new AbortController();aborted.abort();await assert.rejects(fetchLandingBatch({kind:'search',signal:aborted.signal}),error=>error.code==='API_READ_CANCELLED');assert.equal(calls,0);
+ await assert.rejects(fetchLandingBatch({kind:'search',cursor:'cursor'}),/folytatása/);assert.equal(calls,1);
+ for(const value of [{kind:'property',region:null,hasMore:false},{kind:'search',region:{id:'HU321'},hasMore:false},{kind:'search',region:null,hasMore:true}]){globalThis.fetch=async()=>response({...value,items:[]});await assert.rejects(fetchLandingBatch({kind:'search'}));}
+});
+test('public demo carousel can page beyond its initial showcase without reading private profiles',async()=>{
+ globalThis.OTTHONRA_CONFIG={mode:'demo'};globalThis.localStorage={getItem:()=>{throw new Error('Do not inspect saved accounts');}};globalThis.fetch=async()=>{throw new Error('Demo paging is local');};
+ for(const kind of ['search','property']){const seen=new Set();let cursor=null,pages=0;do{const page=await fetchLandingBatch({kind,limit:3,cursor});assert.ok(page.items.length<=3);for(const item of page.items){assert.ok(!seen.has(item.sourceKey));seen.add(item.sourceKey);}cursor=page.nextCursor;assert.equal(page.hasMore,!!cursor);assert.ok(++pages<30);}while(cursor);assert.ok(seen.size>3);if(kind==='search')assert.ok(seen.size>16,'Demo searches are not limited to their initial sixteen-card sample');}
+});
 test('public landing errors never turn into hosted demo data and invalid regions never make a request',async()=>{
  globalThis.OTTHONRA_CONFIG={mode:'api',environment:'test'};globalThis.location={origin:'https://dev.otthonra.hu'};
  let requests=0;globalThis.fetch=async()=>{requests++;return response({message:'A szolgáltatás nem érhető el.'},503);};

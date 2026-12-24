@@ -2,7 +2,7 @@ import {MAX_PROPERTY_PHOTOS,MAX_PHOTO_UPLOAD_BYTES,normalizePhotoCapacity} from 
 import {assertDescriptionContactFree,containsContactDetails} from './contact-policy.js';
 import {normalizeUserNames,userDisplayName,publicUserFirstName} from './user-names.js';
 import {normalizeHungarianPhone} from './phone-number.js';
-import { model as demoModel, demoLanding, demoPublicListing } from './model.js';
+import { model as demoModel, demoLanding, demoLandingBatch, demoPublicListing } from './model.js';
 import {publicTitle} from './public-profile.js';
 import {FEEDBACK_OPTIONS,FEEDBACK_PACKAGE_SIZES,FEEDBACK_QUESTION,feedbackTitle} from './feedback.js';
 import { regions } from './regions-data.js';
@@ -955,13 +955,13 @@ export async function getListingMap(kind,key,{signal}={}) {
   return listingMapFromApi(kind,value);
 }
 
-function landingFromApi(value) {
+function landingFromApi(value,{limit=16}={}) {
   const region=regionById(value?.region?.id);
   const publicType=value=>['Lakás','Ház','Telek','Nyaraló','Garázs','Iroda','Üzlethelyiség','Egyéb'].includes(value)?value:'Ingatlan';
   return {
     regions:regions.map(region=>({...region})),region:clone(region),scope:region?'region':'national',
-    searches:rows(value?.searches).slice(0,16).map((item,index)=>({key:String(item.key??`search-${index+1}`),sourceKey:originFromListing('search',item.sourceKey)?.key??null,href:publicListingHref('search',item.sourceKey),title:publicTitle(item.title,'Ingatlant keresnek'),type:publicType(item.type),locations:(Array.isArray(item.locations)?item.locations:[]).filter(location=>typeof location==='string').slice(0,MAX_SEARCH_LOCATIONS),minPrice:millions(nullableNumber(item.minPrice)),maxPrice:millions(nullableNumber(item.publicMaxPrice??item.maxPrice)),minArea:nullableNumber(item.minArea),maxArea:nullableNumber(item.maxArea),minRooms:nullableNumber(item.minRooms),maxRooms:nullableNumber(item.maxRooms),ownerAccountType:normalizeAccountType(item.ownerAccountType),ownerFirstName:publicUserFirstName({firstName:item.ownerFirstName}),prefill:sanitizeTeaserPrefill('search',item.prefill,{pricesInHuf:true})})),
-    properties:rows(value?.properties).slice(0,16).map((item,index)=>({key:String(item.key??`property-${index+1}`),sourceKey:originFromListing('property',item.sourceKey)?.key??null,href:publicListingHref('property',item.sourceKey),image:publicImage(item.image),title:publicTitle(item.title,'Eladó ingatlan'),type:publicType(item.type),location:String(item.location||''),price:millions(nullableNumber(item.price)),area:nullableNumber(item.area),wholeRooms:nullableNumber(item.wholeRooms),halfRooms:nullableNumber(item.halfRooms),rooms:nullableNumber(item.rooms),lotArea:nullableNumber(item.lotArea),ownerAccountType:normalizeAccountType(item.ownerAccountType),ownerFirstName:publicUserFirstName({firstName:item.ownerFirstName}),prefill:sanitizeTeaserPrefill('property',item.prefill,{pricesInHuf:true})}))
+    searches:rows(value?.searches).slice(0,limit).map((item,index)=>({key:String(item.key??`search-${index+1}`),sourceKey:originFromListing('search',item.sourceKey)?.key??null,href:publicListingHref('search',item.sourceKey),title:publicTitle(item.title,'Ingatlant keresnek'),type:publicType(item.type),locations:(Array.isArray(item.locations)?item.locations:[]).filter(location=>typeof location==='string').slice(0,MAX_SEARCH_LOCATIONS),minPrice:millions(nullableNumber(item.minPrice)),maxPrice:millions(nullableNumber(item.publicMaxPrice??item.maxPrice)),minArea:nullableNumber(item.minArea),maxArea:nullableNumber(item.maxArea),minRooms:nullableNumber(item.minRooms),maxRooms:nullableNumber(item.maxRooms),ownerAccountType:normalizeAccountType(item.ownerAccountType),ownerFirstName:publicUserFirstName({firstName:item.ownerFirstName}),prefill:sanitizeTeaserPrefill('search',item.prefill,{pricesInHuf:true})})),
+    properties:rows(value?.properties).slice(0,limit).map((item,index)=>({key:String(item.key??`property-${index+1}`),sourceKey:originFromListing('property',item.sourceKey)?.key??null,href:publicListingHref('property',item.sourceKey),image:publicImage(item.image),title:publicTitle(item.title,'Eladó ingatlan'),type:publicType(item.type),location:String(item.location||''),price:millions(nullableNumber(item.price)),area:nullableNumber(item.area),wholeRooms:nullableNumber(item.wholeRooms),halfRooms:nullableNumber(item.halfRooms),rooms:nullableNumber(item.rooms),lotArea:nullableNumber(item.lotArea),ownerAccountType:normalizeAccountType(item.ownerAccountType),ownerFirstName:publicUserFirstName({firstName:item.ownerFirstName}),prefill:sanitizeTeaserPrefill('property',item.prefill,{pricesInHuf:true})}))
   };
 }
 export async function fetchLanding({region,signal}={}) {
@@ -970,6 +970,22 @@ export async function fetchLanding({region,signal}={}) {
   if(!hostedMode())return {regions:regions.map(region=>({...region})),...demoLanding(selected)};
   const query=selected?'?'+new URLSearchParams({region:selected.id}):'';
   return landingFromApi(await request(hostedApiBase(),null,'/public/landing'+query,'GET',undefined,{signal}));
+}
+export async function fetchLandingBatch({kind,region,cursor=null,limit=24,signal}={}){
+  if(!['property','search'].includes(kind))throw new Error('Válassz érvényes hirdetéstípust.');
+  const selected=region==null||region===''?null:regionById(region);
+  if(region!=null&&region!==''&&!selected)throw new Error('Válassz egy érvényes régiót.');
+  if(!Number.isInteger(limit)||limit<1||limit>48)throw new Error('Az adagméret 1 és 48 közötti egész szám legyen.');
+  if(cursor!=null&&(typeof cursor!=='string'||!cursor||cursor.length>1024||/[\u0000-\u0020\u007f]/.test(cursor)))throw new Error('A lapozás hivatkozása érvénytelen.');
+  requireCurrentRead(signal);
+  if(!hostedMode())return demoLandingBatch({kind,region:selected,cursor,limit});
+  const query=new URLSearchParams({kind,limit:String(limit)});if(selected)query.set('region',selected.id);if(cursor)query.set('cursor',cursor);
+  const value=await request(hostedApiBase(),null,'/public/landing/batch?'+query,'GET',undefined,{signal});
+  if(value?.kind!==kind||(selected?value?.region?.id!==selected.id:value?.region!=null)||typeof value?.hasMore!=='boolean')throw new Error('A hirdetések betöltése nem sikerült. Próbáld újra később.');
+  const nextCursor=value.hasMore?value.nextCursor:null;
+  if(value.hasMore&&(typeof nextCursor!=='string'||!nextCursor||nextCursor===cursor||nextCursor.length>1024||/[\u0000-\u0020\u007f]/.test(nextCursor)))throw new Error('A hirdetések folytatása nem érhető el.');
+  const data=landingFromApi({region:value.region,[kind==='search'?'searches':'properties']:rows(value.items)},{limit});
+  return {kind,region:data.region,scope:data.scope,items:(kind==='search'?data.searches:data.properties).filter(item=>item.sourceKey),hasMore:value.hasMore,nextCursor};
 }
 function normalizedRegionLabel(value) {
   return String(value||'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/\b(county|megye|varmegye)\b/g,'').replace(/[^a-z0-9]/g,'').replace(/^csongrad$/,'csongradcsanad');

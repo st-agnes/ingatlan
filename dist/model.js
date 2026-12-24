@@ -271,16 +271,30 @@ function demoPublicCatalog() {
 export function demoLanding(region=null,random=Math.random) {
   const {sample,searches:allSearches,properties:allProperties}=demoPublicCatalog();
   const available=!region||region.id==='HU110';
-  const ownerType=entity=>normalizeAccountType(sample.users.find(user=>user.id===entity.ownerId)?.accountType);
-  const ownerFirstName=entity=>publicUserFirstName(sample.users.find(user=>user.id===entity.ownerId));
   const scope=region?.id||'national';
   const searches=available?samplePublicDemo(allSearches,16,'search',scope,random):[];
   const properties=available?samplePublicDemo(allProperties,16,'property',scope,random):[];
+  return demoLandingTeasers(sample,region,searches,properties);
+}
+function demoLandingTeasers(sample,region,searches,properties){
+  const ownerType=entity=>normalizeAccountType(sample.users.find(user=>user.id===entity.ownerId)?.accountType);
+  const ownerFirstName=entity=>publicUserFirstName(sample.users.find(user=>user.id===entity.ownerId));
   return {
     region:clone(region),scope:region?'region':'national',
     searches:searches.map((entity,index)=>({key:`search-${index+1}`,sourceKey:demoSourceKey('search',entity.id),href:'#listing/search/'+demoSourceKey('search',entity.id),title:publicTitle(entity.title,'Ingatlant keresnek'),type:publicDemoType(entity.type),locations:entity.locations.map(location=>location.label),minPrice:entity.minPrice,maxPrice:publicMaxPrice(entity),minArea:entity.minArea,maxArea:entity.maxArea,minRooms:entity.minRooms,maxRooms:entity.maxRooms,ownerAccountType:ownerType(entity),ownerFirstName:ownerFirstName(entity),prefill:sanitizeTeaserPrefill('search',entity)})),
     properties:properties.map((entity,index)=>({key:`property-${index+1}`,sourceKey:demoSourceKey('property',entity.id),href:'#listing/property/'+demoSourceKey('property',entity.id),image:Array.isArray(entity.images)?entity.images[0]||null:null,title:publicTitle(entity.title,'Eladó ingatlan'),type:publicDemoType(entity.type),location:entity.location.label,price:entity.price,area:entity.area,wholeRooms:entity.wholeRooms??null,halfRooms:entity.halfRooms??null,rooms:entity.rooms,lotArea:entity.lotArea??null,ownerAccountType:ownerType(entity),ownerFirstName:ownerFirstName(entity),prefill:sanitizeTeaserPrefill('property',{...entity,locations:[getLocation(entity.neighborhoodIds?.[0])||entity.location]})}))
   };
+}
+
+/** Paged fictional catalogue, independent of the visitor's saved/private profiles. */
+export function demoLandingBatch({kind,region=null,cursor=null,limit=24}={}){
+  if(!['property','search'].includes(kind)||!Number.isInteger(limit)||limit<1||limit>48)throw new Error('Válassz érvényes hirdetéstípust és adagméretet.');
+  const {sample,searches,properties}=demoPublicCatalog(),available=!region||region.id==='HU110';
+  const entries=(available?(kind==='search'?searches:properties):[]).map(item=>({item,key:demoSourceKey(kind,item.id)})).sort((a,b)=>a.key.localeCompare(b.key));
+  let start=0;if(cursor!=null){const index=entries.findIndex(entry=>entry.key===cursor);if(index<0)throw new Error('A lapozás hivatkozása érvénytelen.');start=index+1;}
+  const page=entries.slice(start,start+limit),hasMore=start+page.length<entries.length;
+  const mapped=demoLandingTeasers(sample,region,kind==='search'?page.map(entry=>entry.item):[],kind==='property'?page.map(entry=>entry.item):[]);
+  return {kind,region:mapped.region,scope:mapped.scope,items:kind==='search'?mapped.searches:mapped.properties,hasMore,nextCursor:hasMore?page.at(-1).key:null};
 }
 
 /** Resolve only the fixed fictional public catalogue, never the visitor's saved private state. */

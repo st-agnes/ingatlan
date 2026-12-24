@@ -14,7 +14,7 @@ for (const file of ['location-map.js', 'location-map.css', 'data/map/index.json'
 // Old vendored assets may remain during the renderer transition, but the new
 // map cannot be published with a missing module, worker, stylesheet or licence.
 const optionalCodeFiles = new Set(['vendor/leaflet/leaflet.js', 'vendor/leaflet/leaflet.css', 'vendor/leaflet/LICENSE']);
-for (const name of ['campaign-pages.js','campaign-pages.css']) codeFiles.add(name);
+for (const name of ['campaign-pages.js','campaign-pages.css','landing-carousel.js','landing-carousel.css']) codeFiles.add(name);
 codeFiles.add('listing-entry.js');
 codeFiles.add('property-address.js');
 codeFiles.add('demo-property-addresses.js');

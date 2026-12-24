@@ -154,6 +154,7 @@ jobs:
           node tests/listing-entry.test.mjs
           node tests/activity-presentation.test.mjs
           node tests/public-listings.test.mjs
+          node tests/landing-carousel.test.mjs
           node tests/campaign-pages.test.mjs
           node tests/public-pages.test.mjs
           node tests/listing-navigation.test.mjs

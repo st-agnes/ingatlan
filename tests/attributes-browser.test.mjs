@@ -22,7 +22,8 @@ async function save(page,interact,createdSearch=false){await editorSave(page,int
 async function assertConstructionYearScaleAnchors(page){
  const geometry=await page.locator('.construction-year-scale').evaluate(scale=>{
   const box=element=>{const rect=element.getBoundingClientRect();return {left:rect.left,right:rect.right,top:rect.top,bottom:rect.bottom,center:rect.left+rect.width/2,width:rect.width};};
-  return {scale:box(scale),unknown:box(scale.querySelector('.construction-year-unknown')),unknownText:scale.querySelector('.construction-year-unknown').textContent,ticks:[...scale.querySelectorAll('span')].map(element=>({...box(element),year:Number(element.dataset.year)})),maximum:Number(document.querySelector('#f-constructionYear-slider').max)};
+  const label=element=>{const rect=box(element),marker=getComputedStyle(element,'::before');return {...rect,marker:{content:marker.content,anchor:rect.left+parseFloat(marker.left),top:rect.top+parseFloat(marker.top),height:parseFloat(marker.height),width:parseFloat(marker.width)}};};
+  return {scale:box(scale),slider:box(document.querySelector('#f-constructionYear-slider')),output:box(document.querySelector('#constructionYear-value')),unknown:label(scale.querySelector('.construction-year-unknown')),unknownText:scale.querySelector('.construction-year-unknown').textContent,ticks:[...scale.querySelectorAll('span')].map(element=>({...label(element),year:Number(element.dataset.year)})),maximum:Number(document.querySelector('#f-constructionYear-slider').max)};
  });
  assert.equal(geometry.unknownText,'Nem adom meg');assert.ok(Math.abs(geometry.unknown.left-geometry.scale.left)<1,'Unknown year is labelled at the first slider point');
  const [first,second,third]=geometry.ticks;
@@ -30,6 +31,10 @@ async function assertConstructionYearScaleAnchors(page){
  assert.ok(Math.abs((second.center-first.center)-(third.center-second.center))<1,'The first year label keeps the same decade spacing as later labels');
  for(const tick of geometry.ticks)assert.ok(Math.min(geometry.unknown.right,tick.right)-Math.max(geometry.unknown.left,tick.left)<=1||Math.min(geometry.unknown.bottom,tick.bottom)-Math.max(geometry.unknown.top,tick.top)<=1,'The unknown label does not overlap a year label');
  assert.ok(geometry.unknown.right<=geometry.scale.right+1,'The first-point caption fits the slider at every viewport');
+ const current=geometry.ticks.at(-1),labels=[{...geometry.unknown,index:0},...geometry.ticks.map(tick=>({...tick,index:tick.year-1940}))];
+ for(const label of labels){assert.notEqual(label.marker.content,'none','Every caption has a visible tick marker');assert.ok(label.marker.height>=10&&label.marker.width>0,'Every tick is a visible vertical line');assert.ok(Math.abs(label.marker.anchor-geometry.scale.left-geometry.scale.width*label.index/geometry.maximum)<1,'Each marker points to the exact native slider position');}
+ for(const label of [geometry.unknown,current]){assert.ok(label.bottom<geometry.slider.top,'Both endpoint captions sit above the slider');assert.ok(label.top>geometry.output.bottom,'Endpoint captions leave the selected-value output unobstructed');assert.ok(label.marker.top+label.marker.height>geometry.slider.top,'Upper-caption markers reach down towards the track');}
+ for(const tick of geometry.ticks.slice(0,-1)){assert.ok(tick.top>geometry.slider.bottom,'Decade captions stay below the slider');assert.ok(tick.marker.top<geometry.slider.bottom,'Lower-caption markers reach up towards the track');}
 }
 
 async function verify(browser,viewport){
