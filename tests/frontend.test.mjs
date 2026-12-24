@@ -1930,10 +1930,10 @@ test('homepage rotation changes only preloaded teasers after twenty seconds and 
  const stale=t.timers.findLast(timer=>timer.delay===20000);t.document.visibilityState='hidden';t.document.hidden=true;t.document.handlers.visibilitychange({type:'visibilitychange'});const paused=fading.innerHTML;stale.callback();assert.equal(fading.innerHTML,paused,'A hidden tab cannot change an active batch');t.document.visibilityState='visible';t.document.hidden=false;t.document.handlers.visibilitychange({type:'visibilitychange'});
  const resumed=t.timers.findLast(timer=>timer.delay===20000);assert.notEqual(resumed,stale);await t.click({action:'auth-mode',mode:'login'});resumed.callback();assert.ok(t.document.getElementById('hosted-auth-form'));assert.equal(t.document.getElementById('landing-showcase'),null);assert.equal(t.landingCalls.length,requests);
 });
-test('mobile rotation honors reduced motion and independently fills both three-card rows',async()=>{
- const fixture=landingFixture();fixture.searches=Array.from({length:8},(_,index)=>({...fixture.searches[0],sourceKey:'search-'+index}));fixture.properties=Array.from({length:2},(_,index)=>({...fixture.properties[0],sourceKey:'property-'+index}));
+test('mobile rotation honors reduced motion and independently fills both two-card rows',async()=>{
+ const fixture=landingFixture();fixture.searches=Array.from({length:8},(_,index)=>({...fixture.searches[0],sourceKey:'search-'+index}));fixture.properties=Array.from({length:1},(_,index)=>({...fixture.properties[0],sourceKey:'property-'+index}));
  const t=await setup({hosted:true,mobile:true,hash:'#landing',captureTimers:true,fetchLanding:async()=>fixture}),search=t.document.getElementById('landing-search-cards'),property=t.document.getElementById('landing-property-cards');
- assert.equal((search.innerHTML.match(/<article/g)||[]).length,3);assert.equal((property.innerHTML.match(/<article/g)||[]).length,2,'A shorter property catalogue does not reduce the three-card search row');
+ assert.equal((search.innerHTML.match(/<article/g)||[]).length,2);assert.equal((property.innerHTML.match(/<article/g)||[]).length,1,'A shorter property catalogue does not reduce the two-card search row');
  const before=search.innerHTML,properties=property.innerHTML;t.timers.findLast(timer=>timer.delay===20000).callback();assert.notEqual(search.innerHTML,before);assert.equal(property.innerHTML,properties);assert.equal(t.timers.filter(timer=>timer.delay===180).length,0,'Reduced motion swaps without animation');
  const pending=t.timers.findLast(timer=>timer.delay===20000),latest=search.innerHTML;t.regionStorage.set('otthonra.api','different-session');pending.callback();assert.equal(search.innerHTML,latest,'A retired public session cannot swap a stale batch');
 });
