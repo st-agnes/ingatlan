@@ -206,39 +206,39 @@ body:has(.modal) .public-listing-decision-dock{visibility:hidden;pointer-events:
 .landing-home .landing-seller-intro>p{font-size:15px;line-height:1.6}
 @media(max-width:720px){
  .landing-home .landing-compact-showcase{gap:12px;margin-top:6px;margin-bottom:14px}
- .landing-home .landing-compact-showcase>.landing-ad-row{min-height:200px;padding:7px;border-radius:11px}
- .landing-home .landing-compact-showcase .landing-teaser-strip{grid-template-columns:repeat(var(--landing-teaser-columns,3),minmax(0,1fr));grid-auto-rows:168px;gap:6px}
- .landing-home .landing-compact-showcase .compact-listing-card{height:168px;min-height:168px;border-radius:9px}
+ .landing-home .landing-compact-showcase>.landing-ad-row{min-height:232px;padding:7px;border-radius:11px}
+ .landing-home .landing-compact-showcase .landing-teaser-strip{grid-template-columns:repeat(var(--landing-teaser-columns,2),minmax(0,1fr));grid-auto-rows:192px;gap:6px}
+ .landing-home .landing-compact-showcase .compact-listing-card{height:192px;min-height:192px;border-radius:9px}
  .landing-home .landing-compact-showcase .landing-search-card.compact-listing-card{padding:3px 5px 0}
- .landing-home .landing-compact-showcase .compact-listing-card .landing-property-image{height:38px;border-radius:8px 8px 0 0}
+ .landing-home .landing-compact-showcase .compact-listing-card .landing-property-image{height:48px;border-radius:8px 8px 0 0}
  .landing-home .landing-compact-showcase .compact-listing-card .landing-property-image>span{font-size:6px;line-height:1;padding:2px 3px;right:3px;bottom:2px}
  .landing-home .landing-compact-showcase .compact-listing-card .landing-property-body{padding:4px 5px 0}
- .landing-home .landing-compact-showcase .compact-listing-card .landing-card-top{min-height:20px;height:20px;margin:0;padding:0}
- .landing-home .landing-compact-showcase .compact-listing-card .landing-search-icon{width:17px;height:17px;padding:1px}
- .landing-home .landing-compact-showcase .compact-listing-card .landing-search-icon svg{width:14px;height:14px}
+ .landing-home .landing-compact-showcase .compact-listing-card .landing-card-top{min-height:22px;height:22px;margin:0;padding:0}
+ .landing-home .landing-compact-showcase .compact-listing-card .landing-search-icon{width:18px;height:18px;padding:1px}
+ .landing-home .landing-compact-showcase .compact-listing-card .landing-search-icon svg{width:15px;height:15px}
  .landing-home .landing-compact-showcase .compact-listing-card .landing-type{display:none}
- .landing-home .landing-compact-showcase .compact-listing-card h3.landing-ad-title{font-size:11px;line-height:12px;min-height:24px;max-height:24px;margin:3px 0 2px}
- .landing-home .landing-compact-showcase .landing-search-card h3.landing-ad-title{min-height:36px;max-height:36px}
- .landing-home .landing-compact-showcase .compact-listing-card .landing-card-location{height:11px;min-height:11px;max-height:11px;font-size:9px;line-height:11px;gap:2px;margin:0 0 2px}
- .landing-home .landing-compact-showcase .compact-listing-card .landing-card-location svg{width:9px;height:9px}
+ .landing-home .landing-compact-showcase .compact-listing-card h3.landing-ad-title{font-size:12px;line-height:14px;min-height:28px;max-height:28px;margin:3px 0 2px}
+ .landing-home .landing-compact-showcase .landing-search-card h3.landing-ad-title{min-height:42px;max-height:42px}
+ .landing-home .landing-compact-showcase .compact-listing-card .landing-card-location{height:12px;min-height:12px;max-height:12px;font-size:10px;line-height:12px;gap:2px;margin:0 0 2px}
+ .landing-home .landing-compact-showcase .compact-listing-card .landing-card-location svg{width:10px;height:10px}
  .landing-home .landing-compact-showcase .compact-listing-card .landing-card-location>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
- .landing-home .landing-compact-showcase .compact-listing-card .landing-budget{margin:1px 0;font-size:11px;line-height:15px}
+ .landing-home .landing-compact-showcase .compact-listing-card .landing-budget{margin:1px 0;font-size:13px;line-height:16px}
  .landing-home .landing-compact-showcase .compact-listing-card .landing-budget small{font-size:7px;line-height:9px}
- .landing-home .landing-compact-showcase .compact-listing-card .landing-budget strong,.landing-home .landing-compact-showcase .compact-listing-card .landing-property-price{font-size:11px;line-height:15px;min-height:15px;letter-spacing:-.3px;margin:1px 0}
+ .landing-home .landing-compact-showcase .compact-listing-card .landing-budget strong,.landing-home .landing-compact-showcase .compact-listing-card .landing-property-price{font-size:13px;line-height:16px;min-height:16px;letter-spacing:-.3px;margin:1px 0}
  .landing-home .landing-compact-showcase .landing-search-card .landing-budget small{display:none}
- .landing-home .landing-compact-showcase .landing-search-card .landing-budget strong{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;min-height:24px;max-height:24px;line-height:12px;white-space:normal}
- .landing-home .landing-compact-showcase .compact-listing-card .landing-property-price small{font-size:8px}
- .landing-home .landing-compact-showcase .compact-listing-card .landing-search-specs,.landing-home .landing-compact-showcase .compact-listing-card .landing-property-specs{display:block;min-height:12px;max-height:12px;font-size:9px;line-height:12px;margin:1px 0 2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ .landing-home .landing-compact-showcase .landing-search-card .landing-budget strong{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;min-height:32px;max-height:32px;line-height:16px;white-space:normal}
+ .landing-home .landing-compact-showcase .compact-listing-card .landing-property-price small{font-size:9px}
+ .landing-home .landing-compact-showcase .compact-listing-card .landing-search-specs,.landing-home .landing-compact-showcase .compact-listing-card .landing-property-specs{display:block;min-height:13px;max-height:13px;font-size:10px;line-height:13px;margin:1px 0 2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
  .landing-home .landing-compact-showcase .compact-listing-card .landing-search-specs>span{display:inline}
  .landing-home .landing-compact-showcase .compact-listing-card .landing-search-specs>span+span:before{content:' · '}
- .landing-home .landing-compact-showcase .compact-listing-card .landing-card-cta{font-size:9px;line-height:11px;min-height:44px;padding:4px 3px;margin-bottom:4px;gap:2px}
+ .landing-home .landing-compact-showcase .compact-listing-card .landing-card-cta{font-size:11px;line-height:13px;min-height:44px;padding:4px 3px;margin-bottom:4px;gap:2px}
  .landing-home .landing-compact-showcase .compact-listing-card .landing-card-cta svg{width:10px;height:10px}
- .landing-home .landing-compact-showcase .compact-listing-card .listing-card-owner{top:3px;right:3px;min-height:19px;max-width:calc(100% - 24px);gap:2px;padding:1px 3px;font-size:9px}
- .landing-home .landing-compact-showcase .listing-card-owner .account-type-icon{width:16px;height:16px;padding:2px}
- .landing-home .landing-compact-showcase .listing-card-owner .account-type-icon>svg{width:11px;height:11px}
- .landing-home .landing-compact-showcase .listing-card-owner .owner-first-name{max-width:48px}
+ .landing-home .landing-compact-showcase .compact-listing-card .listing-card-owner{top:3px;right:3px;min-height:21px;max-width:calc(100% - 24px);gap:2px;padding:1px 3px;font-size:10px}
+ .landing-home .landing-compact-showcase .listing-card-owner .account-type-icon{width:18px;height:18px;padding:2px}
+ .landing-home .landing-compact-showcase .listing-card-owner .account-type-icon>svg{width:13px;height:13px}
+ .landing-home .landing-compact-showcase .listing-card-owner .owner-first-name{max-width:64px}
  .landing-home .landing-compact-showcase .landing-demand-footer,.landing-home .landing-compact-showcase .landing-property-footer{margin:5px 0 0}
- .landing-home .landing-compact-showcase .landing-text-link{font-size:10px;line-height:14px}
+ .landing-home .landing-compact-showcase .landing-text-link{font-size:11px;line-height:16px}
  .landing-home .landing-search-focus{padding:10px 8px;border-radius:12px}
  .landing-home .landing-search-focus .multi-location-field{min-height:46px}
  .landing-home .landing-search-focus .landing-search-row>.btn{min-height:46px}
