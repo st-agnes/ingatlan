@@ -1408,6 +1408,11 @@ test('new seller listings require condition and applicable floors while optional
 test('the early construction-year range has ten distinct positions with one canonical value',async()=>{
  const t=await setup({initialRaw:configuredCriteriaRaw('property')});t.ui.openEditor('property','own-p1');await advanceEditor(t,3);
  const slider=t.document.getElementById('f-constructionYear-slider'),input=t.document.getElementById('f-constructionYear'),exact=t.document.getElementById('f-constructionYearExact'),now=new Date().getUTCFullYear();
+ const scale=t.document.getElementById('app').innerHTML.match(/<div class="construction-year-scale"[^>]*>([\s\S]*?)<\/div>/)[1],maximum=Number(slider.max),ticks=[...scale.matchAll(/<span[^>]* data-year="(\d+)" data-index="(\d+)" style="left:([\d.]+)%"([^>]*)>(\d+)<\/span>/g)];
+ assert.match(scale,/^<small class="construction-year-unknown">Nem adom meg<\/small>/);assert.equal(ticks.length,Math.floor((now-1950)/10)+1+(now%10?1:0));
+ assert.equal(ticks[0][5],'1950');assert.equal(ticks[0][2],'10');assert.match(ticks[0][4],/title="1950 vagy az előtti"/);
+ for(const tick of ticks){const index=Number(tick[1])-1950+10;assert.equal(Number(tick[2]),index);assert.equal(Number(tick[3]),index/maximum*100,'Year labels stay on their actual slider positions, including the last 1950-or-earlier point');}
+ assert.equal(Number(ticks[1][2])-Number(ticks[0][2]),10,'The first year label has the same decade spacing as later labels');
  for(let index=1;index<=10;index++){
   slider.value=String(index);formInputEvent(t,slider,'input');formInputEvent(t,slider,'change');assert.equal(input.value,'1950');assert.equal(slider.value,String(index),'Dragging across the broader early-year region must not snap the thumb back');assert.equal(t.document.getElementById('constructionYear-value').textContent,'1950 vagy az előtti');assert.equal(exact.checked,false);assert.equal(exact.disabled,true);
  }

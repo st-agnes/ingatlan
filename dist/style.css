@@ -1183,7 +1183,7 @@ button.public-author-name:focus-visible{outline:3px solid #cc996d;outline-offset
 .construction-year-slider.is-pointer-focus:focus{outline:none}
 .construction-year-scale{position:relative;height:34px;margin:0 7px 12px;color:#72796e;font-size:11px;line-height:1.3}
 .construction-year-scale>span{position:absolute;top:0;transform:translateX(-50%);white-space:nowrap}
-.construction-year-scale>span:first-child{left:0!important;transform:none}
+.construction-year-unknown{position:absolute;left:0;top:15px;font-size:inherit;white-space:nowrap}
 .construction-year-scale>span.is-current-year{top:15px;transform:translateX(-100%);font-weight:650;color:#435d49}
 .construction-year-exact{display:flex;align-items:center;gap:9px;font-size:15px;cursor:pointer}
 .construction-year-exact[hidden]{display:none!important}.construction-year-exact input{width:18px;height:18px;margin:0;accent-color:var(--green)}

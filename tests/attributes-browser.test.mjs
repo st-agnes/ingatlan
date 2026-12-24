@@ -19,6 +19,18 @@ async function assertEditorPage(page){await page.locator('#onboarding-page #enti
 async function openNew(page,interact,kind){await page.goto(`${origin}/?attributes-visit=${++visit}#${kind==='search'?'searches':'properties'}`,{waitUntil:'domcontentloaded'});await interact(page.locator(`.page-heading [data-action="new"][data-kind="${kind}"]`));await assertEditorPage(page);}
 async function edit(page,interact,kind,id){await page.goto(`${origin}/?attributes-visit=${++visit}#${kind==='search'?'searches':'properties'}`,{waitUntil:'domcontentloaded'});await interact(page.locator(`[data-action="edit"][data-id="${id}"]`));await assertEditorPage(page);}
 async function save(page,interact,createdSearch=false){await editorSave(page,interact);if(createdSearch){await page.getByRole('heading',{name:'Elkészült a keresésed.',exact:true}).waitFor();await interact(page.locator('.search-created-actions [data-action="close"]'));}await page.locator('#entity-form').waitFor({state:'detached'});}
+async function assertConstructionYearScaleAnchors(page){
+ const geometry=await page.locator('.construction-year-scale').evaluate(scale=>{
+  const box=element=>{const rect=element.getBoundingClientRect();return {left:rect.left,right:rect.right,top:rect.top,bottom:rect.bottom,center:rect.left+rect.width/2,width:rect.width};};
+  return {scale:box(scale),unknown:box(scale.querySelector('.construction-year-unknown')),unknownText:scale.querySelector('.construction-year-unknown').textContent,ticks:[...scale.querySelectorAll('span')].map(element=>({...box(element),year:Number(element.dataset.year)})),maximum:Number(document.querySelector('#f-constructionYear-slider').max)};
+ });
+ assert.equal(geometry.unknownText,'Nem adom meg');assert.ok(Math.abs(geometry.unknown.left-geometry.scale.left)<1,'Unknown year is labelled at the first slider point');
+ const [first,second,third]=geometry.ticks;
+ assert.equal(first.year,1950);assert.ok(Math.abs(first.center-geometry.scale.left-geometry.scale.width*10/geometry.maximum)<1,'The 1950-or-earlier label aligns with the last point of that range');
+ assert.ok(Math.abs((second.center-first.center)-(third.center-second.center))<1,'The first year label keeps the same decade spacing as later labels');
+ for(const tick of geometry.ticks)assert.ok(Math.min(geometry.unknown.right,tick.right)-Math.max(geometry.unknown.left,tick.left)<=1||Math.min(geometry.unknown.bottom,tick.bottom)-Math.max(geometry.unknown.top,tick.top)<=1,'The unknown label does not overlap a year label');
+ assert.ok(geometry.unknown.right<=geometry.scale.right+1,'The first-point caption fits the slider at every viewport');
+}
 
 async function verify(browser,viewport){
  const context=await browser.newContext({viewport:{width:viewport.width,height:viewport.height},hasTouch:viewport.touch,reducedMotion:'reduce'});
@@ -67,7 +79,7 @@ async function verify(browser,viewport){
   await edit(page,interact,'property',property.id);
   await assertNullableAmenities(page,interact);await (await editorField(page,'#f-isAttic',interact)).check();
   for(const [name,value] of Object.entries({condition:'Új/felújított',building:'Csúsztatott zsalu',view:'Kertre néző',ceilingHeight:'3 m alatti'}))await setAttributeChoice(page,name,value,interact);
-  await assertConstructionYearSlider(page,interact);await setConstructionAge(page,'10–30 év közötti',interact);await setSellerFloor(page,'-1',interact);
+  await assertConstructionYearSlider(page,interact);await assertConstructionYearScaleAnchors(page);await setConstructionAge(page,'10–30 év közötti',interact);await setSellerFloor(page,'-1',interact);
   for(const [name,value] of Object.entries({insulated:'false',airConditioning:'true',solarPanels:'',privateGarden:'true'}))await setAttributeChoice(page,name,value,interact);
   await setBuildingFloors(page,'4',interact);
   await setAttributeChoice(page,'heatingType','Hőszivattyú',interact);assert.equal(await page.locator('#f-secondaryHeatingType').count(),0,'Retired secondary heating has no editor control');await setEnergyRating(page,'A+',interact);await (await editorField(page,'input[name="parkingTypes"][value="Udvari beálló"]')).check();await (await editorField(page,'input[name="parkingTypes"][value="Garázs"]')).check();
