@@ -464,7 +464,9 @@ test('switching the shared header updates its profile while preserving unsaved w
  assert.equal(t.document.getElementById('workspace-active-profile'),header);assert.equal(t.document.getElementById('workspace-profile-switch'),button);assert.equal(header.dataset.activeKind,'property');assert.equal(header.dataset.activeId,'own-p1');
  assert.equal(t.document.getElementById('sidebar'),sidebar);assert.equal(t.document.getElementById('matches-nav-count'),matchesBadge);assert.equal(matchesBadge.hidden,false);assert.equal(matchesBadge.textContent,'3 új');assert.equal(matchesBadge.classList.contains('is-inactive'),true);assert.equal(t.document.getElementById('matches-nav-button').getAttribute('aria-label'),'Párosítások, 3 új párosítás más profiljaidhoz');assert.equal(incomingBadge.textContent,'1 új');
  assert.equal(t.document.getElementById('workspace-profile-title').textContent,t.model.getState().properties.find(item=>item.id==='own-p1').title);assert.equal(t.document.getElementById('workspace-profile-label').textContent,'Aktív ingatlanod');
+ assert.ok(t.document.getElementById('workspace-profile-icon').innerHTML.includes('src="'+propertyPhotoGallery.propertyPhotoThumbnail(t.model.getState().properties.find(item=>item.id==='own-p1').images[0])+'"'),'Activating a demo property updates the existing header with its actual main photo');
  button.focus();t.model.activate('search','own-s2');await t.ui.render({preserve:true});assert.equal(t.document.activeElement,button,'Refreshing the header never replaces its focused switch button');assert.equal(t.document.getElementById('f-name'),name);assert.equal(name.value,'Még nem mentett saját név');assert.equal(header.dataset.activeKind,'search');assert.equal(header.dataset.activeId,'own-s2');
+ assert.doesNotMatch(t.document.getElementById('workspace-profile-icon').innerHTML,/<img\b/,'Switching to a search removes the previous property photo');
  assert.equal(t.document.getElementById('incoming-nav-count'),incomingBadge);assert.equal(incomingBadge.hidden,false);assert.equal(incomingBadge.textContent,'2 új');assert.equal(incomingBadge.classList.contains('is-inactive'),true);assert.equal(t.document.getElementById('incoming-nav-button').getAttribute('aria-label'),'Kapcsolatfelvételi kérelmek, 2 új kérelem más profiljaidhoz');assert.equal(t.document.getElementById('sidebar'),sidebar);
  t.model.activate('search','own-s1');await t.ui.changePage('messages');await t.click({action:'open-chat',id:'m1'});const chat=t.document.getElementById('chat-form');chat.values={message:'Még el nem küldött üzenet'};chat.dataset.unsaved='true';
  const chatHeader=t.document.getElementById('workspace-active-profile'),chatButton=t.document.getElementById('workspace-profile-switch');chatButton.focus();
@@ -1706,6 +1708,24 @@ test('incoming requests adapt their heading and show relevance, area and rooms w
  await t.click({page:'properties'});const insights=t.document.getElementById('app').innerHTML.match(/<button[^>]*property-insights-button[\s\S]*?<\/button>/)?.[0];assert.ok(insights);const navInsights=t.document.getElementById('app').innerHTML.match(/<button[^>]*data-page="insights"[^>]*>[\s\S]*?<\/button>/)?.[0];assert.ok(navInsights);assert.equal(insights.match(/<svg[\s\S]*?<\/svg>/)?.[0],navInsights.match(/<svg[\s\S]*?<\/svg>/)?.[0],'Owned property statistics uses the same chart icon as its menu');
 });
 
+test('owned search cards use the discovery hierarchy and preserve private criteria and management actions',async()=>{
+ const raw=accountFixture(raw=>{
+  Object.assign(raw.searches.find(item=>item.id==='own-s1'),{title:'Lakást <keresek> & kertet',description:'Csendes otthon <b>fontos</b> részletekkel.',minPrice:0,maxPrice:80,publicMaxPrice:70,minArea:0,maxArea:null,minRooms:null,maxRooms:3,balcony:false,elevator:false});
+  Object.assign(raw.searches.find(item=>item.id==='own-s2'),{description:'',minPrice:null,maxPrice:null,minArea:null,maxArea:null,minRooms:null,maxRooms:null});
+ });
+ const t=await setup({initialRaw:raw});await t.click({page:'searches'});const html=t.document.getElementById('app').innerHTML,cards=[...html.matchAll(/<article class="entity-card owned-search-card[^>]*[\s\S]*?<\/article>/g)].map(match=>match[0]);
+ assert.equal(cards.length,2);assert.match(cards[0],/owned-search-card is-active/);assert.match(cards[0],/owned-search-active/);assert.doesNotMatch(cards[1],/owned-search-active| is-active/);
+ assert.match(cards[0],/<div class="discovery-search-heading"><h3><a class="own-profile-link"[^>]*data-action="own-profile"[^>]*data-id="own-s1"/);assert.match(cards[0],/Lakást &lt;keresek&gt; &amp; kertet/);assert.match(cards[0],/<div class="price">0–80 M Ft<\/div>/,'The owner sees the actual private budget, including an explicit zero bound');assert.match(cards[0],/legalább 0 m²/);assert.match(cards[0],/legfeljebb 3 szoba/);
+ assert.match(cards[0],/Csendes otthon &lt;b&gt;fontos&lt;\/b&gt; részletekkel\./);assert.doesNotMatch(cards[0],/Csendes otthon <b>|match-score|specialization|discovery-owner/);assert.match(cards[1],/<div class="price">Nincs megkötés<\/div>/);assert.doesNotMatch(cards[1],/seller-description|undefined|null/);
+ for(const [index,id] of ['own-s1','own-s2'].entries()){
+  const card=cards[index],footer=card.slice(card.indexOf('<footer class="owned-search-actions">'));assert.match(card,/data-owned-profile-title=/);assert.ok(card.indexOf('owned-search-facts')<card.indexOf('owned-search-actions'));
+  for(const action of ['property-insights','activate-one','edit','delete'])assert.ok(footer.includes('data-action="'+action+'" data-kind="search" data-id="'+id+'"'));
+  assert.ok(footer.indexOf('property-insights-button')<footer.indexOf('entity-actions'),'Statistics and other actions occupy the two footer rows');assert.match(footer,index===0?/>Felfedezés<\/button>/:/>Aktiválás<\/button>/);
+ }
+ const owned=t.model.getState().searches.find(item=>item.id==='own-s1');assert.equal(owned.minPrice,0);assert.equal(owned.maxPrice,80);assert.equal(owned.publicMaxPrice,70);assert.equal(owned.balcony,false);assert.equal(owned.elevator,false,'Rendering never rewrites false or optional criteria');
+ await t.click({page:'properties'});const propertyHtml=t.document.getElementById('app').innerHTML;assert.doesNotMatch(propertyHtml,/owned-search-card|owned-search-actions/);assert.match(propertyHtml,/<article class="entity-card" data-owned-profile-title=/);assert.match(propertyHtml,/<div class="entity-card-image"><img/);assert.match(propertyHtml,/<div class="entity-card-content">[\s\S]*?<h3><a class="own-profile-link"/);
+});
+
 test('matched search titles remain linked in their cover without duplicating the title in the card body',async()=>{
  const raw=incomingFixture();raw.searches.find(item=>item.id==='s1').title='Keresés <biztonságosan> & társ';const t=await setup({initialRaw:raw});await t.click({action:'activate-one',kind:'property',id:'own-p1'});await t.click({page:'incoming'});await t.click({action:'incoming-like',kind:'search',id:'s1'});await t.click({action:'close'});await t.click({page:'matches'});
  const html=t.document.getElementById('app').innerHTML,card=html.match(/<article\b[^>]*class="[^"]*\bmatched-listing-card\b[^>]*>([\s\S]*?)<\/article>/)?.[1];assert.ok(card);assert.match(card,/entity-search-cover"><h3 class="connection-search-title matched-listing-title"><a class="matched-listing-link connection-search-title-link"[^>]*href="\/kereses\//);assert.match(card,/Keresés &lt;biztonságosan&gt; &amp; társ<svg/);assert.doesNotMatch(card,/KERESÉS|entity-card-content[\s\S]*?<h3|entity-card-content[\s\S]*?Keresés &lt;/);assert.match(card,/connection-quick-actions/);assert.match(card,/data-action="connection-score" data-kind="search" data-id="s1" data-match-id=/);
@@ -2289,9 +2309,9 @@ test('a late automatic partial response cannot transfer recommendations to anoth
  assert.equal(t.ui.getModelState().active.id,'own-s2');assert.equal(t.document.getElementById('candidate'),null);assert.match(t.document.getElementById('app').innerHTML,/Nincs több ajánlás egyelőre/);assert.doesNotMatch(t.document.getElementById('app').innerHTML,/approximate-accept/);
 });
 
-test('search specialization appears on seller recommendation cards and own searches',async()=>{
+test('search specialization stays on seller recommendations and is omitted from owned search cards',async()=>{
  const t=await setup();await t.click({action:'activate-one',kind:'property',id:'own-p1'});assert.match(t.document.getElementById('app').innerHTML,/class="focus-score-value">[\d,]+%<\/span><small class="focus-score-label">fókuszált keresés<\/small>/);
- await t.click({page:'searches'});assert.match(t.document.getElementById('app').innerHTML,/class="focus-score-value">[\d,]+%<\/span><small class="focus-score-label">fókuszált keresés<\/small>/);
+ await t.click({page:'searches'});assert.doesNotMatch(t.document.getElementById('app').innerHTML,/focus-score-value|focus-score-label/,'Own search cards omit the recommendation-only focus badge');
 });
 
 
@@ -4852,13 +4872,20 @@ test('returning to a public page after a paid action keeps the confirmed balance
  hold=false;release();await returning;await settle();assert.equal(t.document.getElementById('workspace-credit-feedback').dataset.delta,'-2','The normal landing refresh must not invent a compensating credit grant');
 });
 
-test('the active-property thumbnail uses a managed main upload and keeps icon fallbacks for absent or rejected images',()=>{
+test('the active-property thumbnail uses the gallery main image and keeps icon fallbacks when no safe images remain',()=>{
  const start=source.indexOf('function workspaceProfilePhoto('),end=source.indexOf('function workspaceActiveProfileMarkup(',start);
  const context=vm.createContext({...propertyPhotoGallery,icon:name=>`<svg data-icon="${name}"></svg>`,esc:value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]))});
  vm.runInContext(source.slice(start,end)+';globalThis.profileIcon=workspaceProfileIconMarkup;',context);
  const first='https://images.example.test/property-photos/'+'a'.repeat(32)+'/gallery.webp',second=first.replace('a'.repeat(32),'b'.repeat(32));
  assert.match(context.profileIcon({images:[first,second]},'property'),/src="https:\/\/images\.example\.test\/property-photos\/a{32}\/thumb\.webp"/);
- for(const images of [[],['/assets/living.jpg'],['https://example.test/teaser.jpg'],['javascript:alert(1)']])assert.equal(context.profileIcon({images},'property'),'<svg data-icon="home"></svg>');
+ assert.match(context.profileIcon({images:[second,first]},'property'),/src="https:\/\/images\.example\.test\/property-photos\/b{32}\/thumb\.webp"/,'Reordering changes the main thumbnail without preferring a particular upload');
+ assert.match(context.profileIcon({images:['/assets/living.jpg',first]},'property'),/src="\/assets\/living\.jpg"/,'The browser-demo main photo uses the same slot as an uploaded photo');
+ assert.match(context.profileIcon({images:['https://images.unsplash.com/photo-example?auto=format&fit=crop',first]},'property'),/src="https:\/\/images\.unsplash\.com\/photo-example\?auto=format&amp;fit=crop"/,'The hosted test-catalogue main photo remains safe and ordered');
+ assert.equal(context.profileIcon({images:[]},'property'),'<svg data-icon="home"></svg>');
+ for(const invalid of ['javascript:alert(1)','http://example.test/image.jpg','https://user:password@example.test/image.jpg','/assets/../private.jpg',' https://example.test/image.jpg','data:image/png;base64,invalid']){
+  assert.equal(context.profileIcon({images:[invalid]},'property'),'<svg data-icon="home"></svg>');
+  assert.match(context.profileIcon({images:[invalid,first,second]},'property'),/src="https:\/\/images\.example\.test\/property-photos\/a{32}\/thumb\.webp"/,'Invalid legacy entries follow the gallery policy while valid photo order stays unchanged');
+ }
  assert.equal(context.profileIcon({images:[first]},'search'),'<svg data-icon="search"></svg>');
  let failed;const failureContext=vm.createContext({document:{addEventListener:(type,handler,capture)=>{assert.equal(type,'error');assert.equal(capture,true);failed=handler;}}});
  vm.runInContext(source.split('\n').find(line=>line.startsWith("document.addEventListener('error',")),failureContext);

@@ -158,6 +158,15 @@ async function verifySignedInLanding(browser,viewport){
    try{const after=await desktopBrand.boundingBox(),scroll=await page.evaluate(()=>scrollY);assert.ok(scroll>=170);assert.ok(Math.abs(brand.y-after.y-scroll)<=1,'The desktop wordmark scrolls away with the page');assert.equal((await page.locator('.sidebar').boundingBox()).y,sidebar.y,'Only the wordmark changes its scrolling behavior; the navigation stays fixed');assert.equal(await desktopBrand.evaluate(element=>getComputedStyle(element).position),'absolute');}
    finally{await page.evaluate(()=>{scrollTo({top:0,behavior:'instant'});document.getElementById('brand-scroll-test-spacer')?.remove();});}
   }
+  if(viewport.width<=720){await menu.tap();await page.waitForFunction(()=>document.querySelector('.sidebar.open')?.getBoundingClientRect().left>=-1);}
+  const scrollBrand=viewport.width<=720?drawerBrand:desktopBrand,menuBrandBefore=await scrollBrand.boundingBox();
+  await page.locator('#sidebar').evaluate(sidebar=>{const spacer=document.createElement('div');spacer.id='sidebar-wordmark-scroll-spacer';spacer.style.cssText='height:700px;flex:none';sidebar.appendChild(spacer);sidebar.scrollTop=80;});
+  await page.waitForFunction(({before,mobile})=>{const sidebar=document.getElementById('sidebar'),brand=document.querySelector(mobile?'.workspace-menu-brand':'.workspace-desktop-brand');return sidebar.scrollTop>=70&&Math.abs(before-brand.getBoundingClientRect().top-sidebar.scrollTop)<=1;},{before:menuBrandBefore.y,mobile:viewport.width<=720});
+  if(viewport.width>720){
+   await page.evaluate(()=>{const spacer=document.createElement('div');spacer.id='wordmark-combined-scroll-spacer';spacer.style.height='1200px';document.body.appendChild(spacer);scrollTo({top:120,behavior:'instant'});});
+   const combined=await page.evaluate(()=>({window:scrollY,sidebar:document.getElementById('sidebar').scrollTop})),after=await scrollBrand.boundingBox();assert.ok(combined.window>=110);assert.ok(Math.abs(menuBrandBefore.y-after.y-combined.window-combined.sidebar)<=1,'Sidebar and page scrolling both move the same wordmark');
+  }
+  await page.locator('#sidebar').evaluate(sidebar=>{sidebar.scrollTop=0;document.getElementById('sidebar-wordmark-scroll-spacer')?.remove();});await page.evaluate(()=>{scrollTo({top:0,behavior:'instant'});document.getElementById('wordmark-combined-scroll-spacer')?.remove();});if(viewport.width<=720)await page.keyboard.press('Escape');
   const propertyKey=await page.evaluate(async()=>(await import('/model.js')).model.getState().properties[0].publicListingKey);
   const publicRoutes=[['/#login','#hosted-auth-form'],['/#register','#hosted-auth-form'],['/eladoknak/','.campaign-header'],['/otthonkeresoknek/','.campaign-header'],['/#listing/property/'+propertyKey,'.public-listing-header'],['/#map-search','#map-search-page'],['/?brand-editor-check#onboarding?kind=search','#entity-form']];
   for(const [route,ready]of publicRoutes){
