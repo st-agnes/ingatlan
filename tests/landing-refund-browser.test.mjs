@@ -4,6 +4,7 @@
  */
 import {mockMapTiles} from './map-browser-network.mjs';
 import assert from 'node:assert/strict';
+import {LANDING_CAROUSEL_WINDOW_LIMIT} from '../dist/landing-carousel.js';
 import {mkdir} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -35,14 +36,29 @@ async function assertLandingCarousel(page,kind){
    await Promise.allSettled(active.map(animation=>animation.finished));
   }
   const box=element=>{const rect=element.getBoundingClientRect();return {left:rect.left,right:rect.right,top:rect.top,bottom:rect.bottom,width:rect.width,height:rect.height,center:rect.left+rect.width/2};};
-  return {animationPasses,pendingAnimations:animations().map(animation=>({playState:animation.playState,pending:animation.pending,currentTime:animation.currentTime,endTime:animation.effect?.getComputedTiming().endTime})),window:box(carousel.querySelector('.landing-carousel-window')),items:[...carousel.querySelectorAll('.landing-carousel-item')].map(item=>({...box(item),offset:Number(item.dataset.carouselOffset),key:item.dataset.carouselKey,current:item.classList.contains('is-current')}))};
+  return {animationPasses,pendingAnimations:animations().map(animation=>({playState:animation.playState,pending:animation.pending,currentTime:animation.currentTime,endTime:animation.effect?.getComputedTiming().endTime})),window:box(carousel.querySelector('.landing-carousel-window')),fullCount:Number(carousel.dataset.carouselFullCount),controls:carousel.querySelectorAll('[data-carousel-step],[data-carousel-pause]').length,items:[...carousel.querySelectorAll('.landing-carousel-item')].map(item=>({...box(item),offset:Number(item.dataset.carouselOffset),key:item.dataset.carouselKey,current:item.classList.contains('is-current'),full:item.classList.contains('is-full'),preview:item.dataset.carouselPreview,z:Number(getComputedStyle(item).zIndex),hidden:item.getAttribute('aria-hidden')==='true',tabStops:[...item.querySelectorAll('a,button')].map(control=>control.getAttribute('tabindex'))}))};
  });
  const details=`${kind} carousel: ${JSON.stringify(geometry)}`;
  assert.equal(geometry.pendingAnimations.length,0,`Carousel geometry is measured after native transitions settle; ${details}`);
- assert.ok(geometry.items.length>=3&&geometry.items.length<=5,`A long feed mounts only a bounded set of neighboring cards; ${details}`);assert.equal(new Set(geometry.items.map(item=>item.key)).size,geometry.items.length,`Mounted neighbors never duplicate a source listing; ${details}`);
- const active=geometry.items.find(item=>item.current),previous=geometry.items.find(item=>item.offset===-1),next=geometry.items.find(item=>item.offset===1);
- assert.equal(geometry.items.filter(item=>item.current).length,1,`Each carousel has one active card; ${details}`);assert.equal(active.offset,0);assert.ok(active.left>=geometry.window.left-1&&active.right<=geometry.window.right+1,`The active card is fully visible; ${details}`);assert.ok(Math.abs(active.center-geometry.window.center)<=2,`The active card stays centered; ${details}`);
- assert.ok(previous&&next,`Both neighboring listings remain available; ${details}`);assert.ok(previous.center<active.center&&next.center>active.center,`Previous and next cards sit on opposite sides; ${details}`);assert.ok(previous.width<active.width-1&&next.width<active.width-1,`Background neighbors are visibly smaller than the active card; ${details}`);assert.ok(previous.right>geometry.window.left+1&&previous.left<active.left&&next.left<geometry.window.right-1&&next.right>active.right,`Both sides expose a preview of the neighboring card; ${details}`);
+ assert.ok(geometry.items.length>=3&&geometry.items.length<=LANDING_CAROUSEL_WINDOW_LIMIT,`A long feed mounts only a bounded set of neighboring cards; ${details}`);assert.equal(new Set(geometry.items.map(item=>item.key)).size,geometry.items.length,`Mounted neighbors never duplicate a source listing; ${details}`);
+ assert.equal(geometry.controls,0,'The carousel has no visible previous/next or pause controls');
+ const active=geometry.items.find(item=>item.current),full=geometry.items.filter(item=>item.full).sort((a,b)=>a.left-b.left),previous=geometry.items.find(item=>item.preview==='left'),next=geometry.items.find(item=>item.preview==='right');
+ assert.equal(geometry.items.filter(item=>item.current).length,1,`Each carousel retains one source anchor; ${details}`);assert.equal(active.offset,0);assert.ok(active.full,`The source anchor is a full card; ${details}`);
+ assert.equal(full.length,geometry.fullCount,`Every full card is explicitly identified; ${details}`);
+ assert.ok(full.length>=1&&full.every(item=>item.left>=geometry.window.left-1&&item.right<=geometry.window.right+1),`Every full card stays completely inside the viewport; ${details}`);
+ assert.ok(full.every(item=>Math.abs(item.width-active.width)<=1&&!item.hidden&&item.tabStops.some(value=>value!=='-1')),`All full cards share their size and remain directly interactive; ${details}`);
+ assert.ok(Math.abs((full[0].left+full.at(-1).right)/2-geometry.window.center)<=2,`The full-card group stays centered; ${details}`);
+ if(geometry.window.width<660)assert.equal(full.length,1,`Mobile keeps one full centered card; ${details}`);
+ if(geometry.window.width>=740)assert.ok(full.length>1,`A wider viewport uses its room for multiple full cards; ${details}`);
+ assert.ok(previous&&next,`Both neighboring listings remain available; ${details}`);
+ for(const preview of [previous,next]){
+  assert.ok(preview.width<active.width-1,`Background neighbors remain smaller than full cards; ${details}`);
+  let exposed=[[Math.max(preview.left,geometry.window.left),Math.min(preview.right,geometry.window.right)]];
+  for(const other of geometry.items.filter(item=>item!==preview&&item.z>preview.z))exposed=exposed.flatMap(([left,right])=>other.right<=left||other.left>=right?[[left,right]]:[[left,Math.min(right,other.left)],[Math.max(left,other.right),right]].filter(([a,b])=>b>a));
+  const visible=exposed.reduce((total,[left,right])=>total+Math.max(0,right-left),0);
+  assert.ok(visible>=preview.width*.5-1,`At least half of each side preview remains visible after clipping and card overlap (${visible}/${preview.width}); ${details}`);
+ }
+ assert.ok(previous.center<full[0].center&&next.center>full.at(-1).center,`Background previews flank the full-card group; ${details}`);
  return geometry;
 }
 async function landingLayout(page){return await page.evaluate(()=>{
@@ -80,7 +96,11 @@ async function verifyLandingFirstViewport(browser){
    await assertLandingFirstFold(page,{...viewport,...size});await fit(page.locator('body'));await fit(page.locator('#landing-showcase'));
    await screenshot(page,`landing-first-viewport-${size.width}x${size.height}.png`);
   }
-  console.log('Compact mobile homepage: centered carousel cards with two smaller previews and prominent first-screen search at 320x568, 360x640 and 390x700 passed.');
+  for(const width of [660,720,1024,1440,1920]){
+   await page.setViewportSize({width,height:900});await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+   await assertLandingRows(page,{...viewport,width,height:900});await fit(page.locator('body'));
+  }
+  console.log('Responsive homepage: one mobile full card, wider full-card groups, half-visible side previews and first-screen search at 320x568, 360x640 and 390x700 passed.');
  }catch(error){await screenshot(page,'landing-first-viewport-failure.png');throw error;}finally{await context.close();}
 }
 async function readyRegion(page,id){await page.waitForFunction(expected=>document.querySelector('#landing-showcase')?.dataset.region===expected&&document.querySelector('#landing-results')?.getAttribute('aria-busy')==='false',id);}
@@ -95,7 +115,7 @@ async function verifyLanding(browser,viewport){
  await context.route(`${origin}/api/public/listings/property/*`,route=>{const sourceKey=new URL(route.request().url()).pathname.split('/').at(-1),item=landingFixture().properties.find(item=>item.sourceKey===sourceKey);return route.fulfill({status:item?200:404,contentType:'application/json',body:JSON.stringify(item?{kind:'property',key:sourceKey,sourceKey,title:item.title,ownerFirstName:item.ownerFirstName,ownerAccountType:item.ownerAccountType,listing:item,prefill:item}:{})});});
  try{
   await page.goto(origin+'/',{waitUntil:'domcontentloaded'});await page.locator('.landing-search-card').first().waitFor();
-  const visibleCount=await page.locator('#landing-search-cards .landing-carousel-item').count();assert.ok(visibleCount>=3&&visibleCount<=5);assert.equal(await page.locator('.landing-search-card').count(),visibleCount);assert.equal(await page.locator('.landing-property-card').count(),visibleCount);assert.equal(await currentCard(page,'search').count(),1);assert.equal(await currentCard(page,'property').count(),1);assert.equal(await page.locator('.sidebar,#hosted-auth-form').count(),0);assert.match(await page.locator('#app').innerText(),/Ahol a jó üzlet rád talál\./);
+  const visibleCount=await page.locator('#landing-search-cards .landing-carousel-item').count();assert.ok(visibleCount>=3&&visibleCount<=LANDING_CAROUSEL_WINDOW_LIMIT);assert.equal(await page.locator('.landing-search-card').count(),visibleCount);assert.equal(await page.locator('.landing-property-card').count(),visibleCount);assert.equal(await currentCard(page,'search').count(),1);assert.equal(await currentCard(page,'property').count(),1);assert.equal(await page.locator('.sidebar,#hosted-auth-form').count(),0);assert.match(await page.locator('#app').innerText(),/Ahol a jó üzlet rád talál\./);
   const visible=await page.locator('#app').innerText();assert.equal(await page.locator('#landing-demands-title,#landing-properties-title,#landing-region').count(),0,'The main showcase has no headings or visible county picker');assert.match(await page.locator('.landing-seller-intro').innerText(),/Unod a passzív várakozást és a kéretlen telefonokat\?\s*Érd el a vevőidet egy kattintással!/);assert.doesNotMatch(visible,/Tedd közzé a keresésed és maradj inkognitóban!|Elérhetőségek csak kölcsönös érdeklődéskor/);assert.match(visible,/Fényes & csendes lakást keresünk/);assert.match(visible,/Illusztráció/);assert.match(visible,/Világos kertes otthon/);assert.equal(await currentCard(page,'search').locator('.owner-first-name').innerText(),'Anna');assert.equal(await currentCard(page,'property').locator('.owner-first-name').innerText(),'Péter');assert.equal(await page.locator('.landing-property-card .landing-type').count(),visibleCount);assert.equal(await page.locator('.landing-search-card .owner-first-name').count(),visibleCount,'Each search has a discreet named advertiser');assert.match(await currentCard(page,'search').locator('h3').innerText(),/^Fényes & csendes lakást keresünk · válogatás [0-9]+$/,'The real ad title is the main heading');assert.equal(await currentCard(page,'search').locator('.landing-ad-title>a.landing-title-link').count(),1,'The real ad title is an explicit listing link');assert.equal(await currentCard(page,'search').locator('.landing-ad-title').evaluate(element=>element.querySelectorAll('img,b,script,iframe').length),0,'User title content remains escaped inside its link');assert.doesNotMatch(visible,/hidden@example|Titkos Név|Titkos utca|secret-owner/);assert.equal(await page.locator('img[src^="https://tracker"]').count(),0);assert.equal(await page.locator('.landing a[href="https://www.geojs.io/privacy/"]').count(),1);
   assert.ok(await page.locator('.landing-properties').evaluate(element=>element.compareDocumentPosition(document.querySelector('.landing-demands'))&Node.DOCUMENT_POSITION_FOLLOWING),'Property teasers precede the search controls and demand row');
   await assertLandingFirstFold(page,viewport);
@@ -176,9 +196,43 @@ async function verifyLanding(browser,viewport){
 }
 async function swipeCarousel(page,kind){
  const window=page.locator(`#landing-${kind}-cards .landing-carousel-window`);await window.evaluate(element=>element.scrollIntoView({block:'center',behavior:'instant'}));await page.clock.runFor(32);
+ const incoming=await page.locator(`#landing-${kind}-cards [data-carousel-preview="right"]`).elementHandle(),initialScale=await incoming.evaluate(element=>new DOMMatrixReadOnly(getComputedStyle(element).transform).a);
  const box=await window.boundingBox(),session=await page.context().newCDPSession(page),y=box.y+box.height*.4,start=box.x+box.width*.72,end=box.x+box.width*.28;
- try{await session.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:start,y}]});for(let index=1;index<=5;index++){await page.clock.runFor(16);await session.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:start+(end-start)*index/5,y}]});}await session.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});}finally{await session.detach();}
+ try{
+  await session.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:start,y}]});
+  for(let index=1;index<=5;index++){
+   await page.clock.runFor(16);await session.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:start+(end-start)*index/5,y}]});
+   if(index===2){const drag=await incoming.evaluate(element=>({same:element.isConnected,dragging:element.closest('.landing-carousel').classList.contains('is-dragging'),scale:new DOMMatrixReadOnly(getComputedStyle(element).transform).a}));assert.ok(drag.same&&drag.dragging&&drag.scale>initialScale&&drag.scale<1,'During a touch drag the incoming card follows the finger and grows before release: '+JSON.stringify({initialScale,drag}));}
+  }
+  await session.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+ }finally{await session.detach();}
  await page.clock.runFor(450);
+}
+/** Sample the browser's real transform transition at fixed progress points.
+ * JavaScript playback deadlines use the fake clock; compositor time does not.
+ */
+async function assertCarouselPromotion(page,kind,trigger){
+ await assertLandingCarousel(page,kind);
+ const incoming=page.locator(`#landing-${kind}-cards [data-carousel-preview="right"]`),handle=await incoming.elementHandle(),key=await incoming.getAttribute('data-carousel-key'),before=await incoming.boundingBox();
+ const result=await trigger();
+ const motion=await handle.evaluate(async(element,key)=>{
+  const same=element.isConnected&&element.dataset.carouselKey===key,full=element.classList.contains('is-full');
+  const transition=element.getAnimations().find(animation=>animation.transitionProperty==='transform');
+  if(!transition)return {same,full,transition:false,transform:getComputedStyle(element).transform};
+  transition.pause();await transition.ready;
+  const duration=transition.effect.getComputedTiming().duration,samples=[];
+  for(const progress of [0,.25,.5,.75,1]){transition.currentTime=duration*progress;const bounds=element.getBoundingClientRect();samples.push({progress,scale:new DOMMatrixReadOnly(getComputedStyle(element).transform).a,width:bounds.width,left:bounds.left});}
+  transition.finish();
+  return {same,full,transition:true,duration,samples};
+ },key);
+ const details=`${kind} incoming-card transition: ${JSON.stringify(motion)}`;
+ assert.ok(motion.same&&motion.full,`The incoming preview reuses its DOM node as it reaches the foreground; ${details}`);
+ assert.ok(motion.transition&&motion.duration>=450,`Promotion has a visible native transform animation; ${details}`);
+ assert.ok(motion.samples[0].scale<.9&&Math.abs(motion.samples.at(-1).scale-1)<.01,`The background card grows continuously into full size; ${details}`);
+ assert.ok(Math.abs(motion.samples[0].width-before.width)<=2,`The animation starts from the preview's actual position and size without a jump; ${details}`);
+ for(let index=1;index<motion.samples.length;index++)assert.ok(motion.samples[index].scale>motion.samples[index-1].scale,`Every sampled frame grows rather than jumping or shrinking; ${details}`);
+ await assertLandingCarousel(page,kind);
+ return result;
 }
 async function verifyLandingRotation(browser){
  for(const reduced of [false,true]){
@@ -195,7 +249,7 @@ async function verifyLandingRotation(browser){
   await context.route(`${origin}/api/locations?*`,route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({items:[{id:'city:Debrecen',kind:'city',city:'Debrecen',name:'Debrecen',label:'Debrecen'}]})}));
   await context.route('https://get.geojs.io/v1/ip/geo.json',route=>route.fulfill({status:200,contentType:'application/json',body:'{}'}));
   const current=kind=>page.locator(`#landing-${kind}-cards .landing-carousel-item.is-current`).getAttribute('data-carousel-key');
-  const step=async kind=>{const before=await current(kind);await page.locator(`#landing-${kind}-cards [data-carousel-step="1"]`).evaluate(button=>button.click());await page.clock.runFor(20);const after=await current(kind);assert.notEqual(after,before,'Manual navigation advances to the neighboring listing');return after;};
+  const step=async kind=>{const before=await current(kind);await page.locator(`#landing-${kind}-cards .landing-carousel-window`).evaluate(element=>element.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true})));await page.clock.runFor(20);const after=await current(kind);assert.notEqual(after,before,'Manual navigation advances to the neighboring listing');return after;};
   try{
    await page.goto(origin+'/#landing',{waitUntil:'domcontentloaded'});await currentCard(page,'search').waitFor();await page.clock.runFor(350);await assertLandingCarousel(page,'search');await assertLandingCarousel(page,'property');
    const input=page.locator('#landing-location-input');await input.fill('Debrecen');await page.clock.runFor(250);await page.locator('#landing-location-options [data-location-id="city:Debrecen"]').evaluate(element=>element.click());await input.fill('Következő helyszín');
@@ -204,18 +258,18 @@ async function verifyLandingRotation(browser){
     await page.clock.runFor(15000);assert.equal(await current('search'),before,'Reduced motion disables automatic carousel playback');assert.equal(await input.evaluate(element=>element===document.activeElement),true,'Reduced-motion playback leaves the focused location input mounted');
     await swipeCarousel(page,'search');assert.notEqual(await current('search'),before,'A real mobile touch swipe advances the active card');assert.equal(new URL(page.url()).hash,'#landing','A swipe never follows a teaser link');await assertLandingCarousel(page,'search');
    }else{
-    await page.clock.runFor(4000);assert.equal(await current('search'),before,'Playback does not advance before five seconds');await page.clock.runFor(1350);assert.notEqual(await current('search'),before,'Playback advances after its five-second interval');
-    const manual=await step('search');await input.focus();await page.clock.runFor(9979);assert.equal(await current('search'),manual,'Manual navigation pauses automatic movement for ten seconds');await page.clock.runFor(1);assert.notEqual(await current('search'),manual,'Automatic playback resumes ten seconds after manual navigation');
+    await page.clock.runFor(4000);assert.equal(await current('search'),before,'Playback does not advance before five seconds');await assertCarouselPromotion(page,'search',()=>page.clock.runFor(1350));assert.notEqual(await current('search'),before,'Playback advances after its five-second interval');
+    const manual=await assertCarouselPromotion(page,'search',()=>step('search'));await input.focus();await page.clock.runFor(9979);assert.equal(await current('search'),manual,'Manual navigation pauses automatic movement for ten seconds');await page.clock.runFor(1);assert.notEqual(await current('search'),manual,'Automatic playback resumes ten seconds after manual navigation');
     const hidden=await current('search');await page.evaluate(()=>{globalThis.__carouselHidden=true;Object.defineProperty(document,'visibilityState',{configurable:true,get:()=>globalThis.__carouselHidden?'hidden':'visible'});Object.defineProperty(document,'hidden',{configurable:true,get:()=>globalThis.__carouselHidden});document.dispatchEvent(new Event('visibilitychange'));});await page.clock.runFor(30000);assert.equal(await current('search'),hidden,'Background tabs do not advance or accumulate carousel movements');
     await page.evaluate(()=>{globalThis.__carouselHidden=false;document.dispatchEvent(new Event('visibilitychange'));});await page.clock.runFor(4999);assert.equal(await current('search'),hidden,'Returning to a tab starts a fresh interval rather than catching up');await page.clock.runFor(1);assert.notEqual(await current('search'),hidden,'A visible tab resumes playback after five seconds');
    }
    assert.equal(await mounted.evaluate(element=>element===document.getElementById('landing-location-input')),true);assert.equal(await form.evaluate(element=>element===document.getElementById('landing-search-form')),true);assert.equal(await input.inputValue(),'Következő helyszín');if(!reduced)assert.equal(await input.evaluate(element=>element===document.activeElement),true,'Playback preserves location input focus');assert.equal(await page.locator('#landing-location-chips [data-remove-location="city:Debrecen"]').count(),1);assert.equal(await page.evaluate(()=>JSON.stringify(localStorage)),storage);assert.equal(reads,calls,'Carousel movement never refetches or redraws the main landing response');assert.equal(batchRequests.length,0,'Nearby carousel moves use the initial buffer without API requests');
    const transitions=await page.locator('#landing-search-cards .landing-carousel-item.is-current').evaluate(element=>getComputedStyle(element).transitionDuration.split(',').map(value=>parseFloat(value)));assert.ok(transitions.every(value=>reduced?value===0:value>0),'Reduced motion disables movement transitions; ordinary playback remains animated');assert.equal(await page.locator('#landing-search-cards[inert],#landing-search-cards[aria-hidden]').count(),0,'The carousel keeps its active listing interactive');
    // Apply the native media-query change before advancing virtual deadlines.
-   if(reduced){const manual=await current('search');await page.clock.runFor(15000);assert.equal(await current('search'),manual,'Manual touch navigation does not enable automatic playback under reduced motion');await page.emulateMedia({reducedMotion:'no-preference'});await page.locator('#landing-search-cards [data-carousel-pause]').waitFor({state:'visible'});await input.focus();await page.clock.runFor(10000);assert.notEqual(await current('search'),manual,'Restoring normal motion allows automatic playback again');}
+   if(reduced){const manual=await current('search');await page.clock.runFor(15000);assert.equal(await current('search'),manual,'Manual touch navigation does not enable automatic playback under reduced motion');await page.emulateMedia({reducedMotion:'no-preference'});await page.waitForFunction(()=>document.querySelector('#landing-search-cards .landing-carousel').dataset.carouselMotion==='normal');await input.focus();await page.clock.runFor(10000);assert.notEqual(await current('search'),manual,'Restoring normal motion allows automatic playback again');}
    else{
     for(const kind of ['search','property']){
-     const visited=new Set([await current(kind)]);for(let index=0;index<30;index++){visited.add(await step(kind));assert.ok(await page.locator(`#landing-${kind}-cards .landing-carousel-item`).count()<=5,'Long browsing keeps at most five listing elements mounted');}
+     const visited=new Set([await current(kind)]);for(let index=0;index<30;index++){visited.add(await step(kind));assert.ok(await page.locator(`#landing-${kind}-cards .landing-carousel-item`).count()<=LANDING_CAROUSEL_WINDOW_LIMIT,'Long browsing keeps a bounded number of listing elements mounted');}
      assert.ok([...visited].some(key=>Number.parseInt(key.split('-').at(-1),16)>16),'Browsing reaches listings beyond the initial sixteen');assert.ok(visited.size>=25,'Incremental loading provides distinct listings instead of cycling the initial set');
     }
     await page.clock.runFor(350);await assertLandingCarousel(page,'search');await assertLandingCarousel(page,'property');assert.ok(batchRequests.length>=2&&batchRequests.length<=4,'Two streams fetch bounded batches rather than refetching on every move');
@@ -225,7 +279,7 @@ async function verifyLandingRotation(browser){
    const requestsBeforeLeave={reads,batches:batchRequests.length};await page.locator('.landing-header [data-mode="login"]').evaluate(button=>button.click());await page.locator('#hosted-auth-form').waitFor();const auth=await page.locator('#hosted-auth-form').elementHandle();await page.clock.runFor(60000);assert.equal(await auth.evaluate(element=>element===document.getElementById('hosted-auth-form')),true);assert.equal(await page.locator('#landing-showcase').count(),0);assert.deepEqual({reads,batches:batchRequests.length},requestsBeforeLeave,'Leaving the landing retires playback and incremental loads without replacing the new route');assert.deepEqual(errors,[]);
   }catch(error){await page.clock.resume();await screenshot(page,`landing-carousel-${reduced?'touch-reduced':'auto'}-failure.png`);throw error;}finally{await context.close();}
  }
- console.log('Landing carousel: centered neighboring previews, real touch swipe, five-second playback, ten-second manual pause, hidden/reduced-motion suspension, incremental distinct listings and bounded DOM/requests passed.');
+ console.log('Landing carousel: half-visible neighbors, responsive full-card groups, native automatic/manual scale promotion, real touch swipe, five-second playback, ten-second manual pause, hidden/reduced-motion suspension, incremental distinct listings and bounded DOM/requests passed.');
 }
 async function verifySignedInLanding(browser,viewport){
  const context=await createContext(browser,viewport),page=await context.newPage(),errors=[];let landingBrand;

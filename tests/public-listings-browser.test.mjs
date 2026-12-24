@@ -2,6 +2,7 @@
 import {mockMapTiles} from './map-browser-network.mjs';
 import {editorField,editorStep,editorSave,choosePropertyType} from './editor-browser-helpers.mjs';
 import assert from 'node:assert/strict';
+import {LANDING_CAROUSEL_WINDOW_LIMIT} from '../dist/landing-carousel.js';
 import {mkdir,readFile} from 'node:fs/promises';
 import {parsePublicListingRoute,listingHref} from '../dist/public-listings.js';
 import {resolve} from 'node:path';
@@ -117,7 +118,7 @@ async function verify(browser,viewport){
  const detail=async(kind,sourceKey)=>{await page.goto(`${origin}/#listing/${kind}/${sourceKey}`,{waitUntil:'domcontentloaded'});await page.locator('#public-listing').waitFor();};
  try{
   await page.goto(`${origin}/#landing`,{waitUntil:'domcontentloaded'});await page.waitForFunction(()=>document.querySelector('#landing-showcase')?.dataset.region==='HU321'&&document.querySelector('#landing-results')?.getAttribute('aria-busy')==='false');
-  for(const kind of ['search','property']){const catalogue=landing('HU321')[kind==='search'?'searches':'properties'],expected=Math.min(5,new Set(catalogue.map(item=>item.sourceKey)).size);assert.equal(await page.locator(`#landing-${kind}-cards .landing-carousel-item`).count(),expected,'The carousel bounds its window and deduplicates aliases of the same public source');assert.equal(await page.locator(`#landing-${kind}-cards .landing-carousel-item.is-current`).count(),1,'One full card is selected in each carousel');}
+  for(const kind of ['search','property']){const catalogue=landing('HU321')[kind==='search'?'searches':'properties'],unique=new Set(catalogue.map(item=>item.sourceKey)).size,mounted=await page.locator(`#landing-${kind}-cards .landing-carousel-item`).count();assert.ok(mounted>=Math.min(3,unique)&&mounted<=Math.min(LANDING_CAROUSEL_WINDOW_LIMIT,unique),'The responsive carousel bounds its window and deduplicates aliases of the same public source');assert.equal(new Set(await page.locator(`#landing-${kind}-cards .landing-carousel-item`).evaluateAll(items=>items.map(item=>item.dataset.carouselKey))).size,mounted,'Every mounted card is a distinct public source');assert.equal(await page.locator(`#landing-${kind}-cards .landing-carousel-item.is-current`).count(),1,'Each carousel retains one source anchor');}
   assert.equal(await page.locator('#landing-demands-title,#landing-properties-title,#landing-region').count(),0);
   assert.equal(await page.locator('.landing-location-source,.location-source,.street-source,.landing-buyer-hook,.landing-hero-actions [data-intent="search"]').count(),0);
   await assertCompactCardGeometry(page);
