@@ -2,6 +2,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Xml.Linq;
 using Microsoft.Extensions.Configuration;
 using Otthonra.Api;
 using Xunit;
@@ -20,8 +21,9 @@ public class R2PhotoStorageTests
         public override DateTimeOffset GetUtcNow() => new(2026, 12, 14, 12, 34, 56, TimeSpan.Zero);
     }
     private sealed record Captured(string Method, Uri Uri, string Authorization, string PayloadHash, string Stamp,
-        string? ContentType, byte[] Body, string CacheControl);
-    private sealed class Requests(Func<int, HttpStatusCode>? status = null, Exception? failure = null) : HttpMessageHandler, IHttpClientFactory
+        string? ContentType, byte[] Body, string CacheControl, byte[]? ContentMd5);
+    private sealed class Requests(Func<int, HttpStatusCode>? status = null, Exception? failure = null,
+        Func<int, HttpResponseMessage>? response = null) : HttpMessageHandler, IHttpClientFactory
     {
         public List<Captured> Items { get; } = [];
         public HttpClient CreateClient(string name)
@@ -35,9 +37,9 @@ public class R2PhotoStorageTests
             Items.Add(new(request.Method.Method, request.RequestUri!, request.Headers.GetValues("Authorization").Single(),
                 request.Headers.GetValues("x-amz-content-sha256").Single(), request.Headers.GetValues("x-amz-date").Single(),
                 request.Content?.Headers.ContentType?.MediaType, request.Content is null ? [] : await request.Content.ReadAsByteArrayAsync(cancellationToken),
-                request.Headers.CacheControl?.ToString() ?? ""));
+                request.Headers.CacheControl?.ToString() ?? "", request.Content?.Headers.ContentMD5));
             if (failure is not null) throw failure;
-            return new(status?.Invoke(Items.Count) ?? HttpStatusCode.OK);
+            return response?.Invoke(Items.Count) ?? new(status?.Invoke(Items.Count) ?? HttpStatusCode.OK);
         }
     }
 
@@ -156,6 +158,102 @@ public class R2PhotoStorageTests
         using var failed = new Requests(index => index == 1 ? HttpStatusCode.InternalServerError : HttpStatusCode.NotFound);
         Assert.Equal(502, (await Assert.ThrowsAsync<ApiException>(() => new R2PhotoStorage(failed, Settings(), new Clock()).DeleteAsync(Asset))).Status);
         Assert.Equal(3, failed.Items.Count);
+    }
+
+    private static HttpResponseMessage Xml(string value) => new(HttpStatusCode.OK) { Content = new StringContent(value, Encoding.UTF8, "application/xml") };
+    private static string Page((string Key, string Modified)[] objects, string? next = null) => new XElement("ListBucketResult",
+        objects.Select(item => new XElement("Contents", new XElement("Key", Uri.EscapeDataString(item.Key)),
+            new XElement("LastModified", item.Modified))), new XElement("IsTruncated", next is null ? "false" : "true"),
+        next is null ? null : new XElement("NextContinuationToken", next)).ToString(SaveOptions.DisableFormatting);
+
+    [Fact]
+    public async Task TestResetSweepsOrphansInBoundedPagesWithSignedQueriesAndBatchIntegrityWithoutTouchingOtherObjects()
+    {
+        var old = "2026-12-13T10:00:00Z";
+        var root = "property-photos/" + Asset.ToString("N") + "/";
+        var other = "property-photos/" + Guid.NewGuid().ToString("N") + "/thumb.webp";
+        using var requests = new Requests(response: index => index switch {
+            1 => Xml(Page([(root + "gallery.webp", old), (root + "preview.jpg", old),
+                (root + "thumb.webp", "2026-12-14T12:34:56Z"), // cutoff second: protect a fresh concurrent upload
+                (root + "secret.txt", old), ("other-prefix/" + Asset.ToString("N") + "/gallery.webp", old)], "cursor+/=%")),
+            2 => Xml("<DeleteResult xmlns='http://s3.amazonaws.com/doc/2006-03-01/'/>"),
+            3 => Xml(Page([(other, old)])),
+            4 => Xml("<DeleteResult/>"),
+            _ => throw new InvalidOperationException("Unexpected request.")
+        });
+        await new R2PhotoStorage(requests, Settings(), new Clock()).DeleteTestDeploymentPhotosAsync(new("test", true, false),
+            new Clock().GetUtcNow().UtcDateTime);
+        Assert.Equal(4, requests.Items.Count);
+        var first = requests.Items[0];
+        Assert.Equal("GET", first.Method);
+        Assert.Equal("?encoding-type=url&list-type=2&max-keys=1000&prefix=property-photos%2F", first.Uri.Query);
+        // Independent AWS SigV4 vector for the canonical, URL-encoded list query.
+        Assert.EndsWith("Signature=f2261c4dbb02bae7ad72dbdeb017f804c9430241c67db7dd4bae89110d910b1a", first.Authorization);
+        Assert.StartsWith("?continuation-token=cursor%2B%2F%3D%25&", requests.Items[2].Uri.Query);
+        Assert.NotEqual(first.Authorization, requests.Items[2].Authorization); // query is part of the signature
+        var deleted = new List<string>();
+        foreach (var item in requests.Items.Where(item => item.Method == "POST"))
+        {
+            Assert.Equal("?delete=", item.Uri.Query); Assert.Equal("application/xml", item.ContentType);
+            Assert.Equal(MD5.HashData(item.Body), item.ContentMd5);
+            var document = XDocument.Parse(Encoding.UTF8.GetString(item.Body));
+            deleted.AddRange(document.Descendants().Where(element => element.Name.LocalName == "Key").Select(element => element.Value));
+        }
+        Assert.Equal(new[] { root + "gallery.webp", root + "preview.jpg", other }, deleted);
+    }
+
+    [Theory]
+    [InlineData("production", false, "photos-dev")]
+    [InlineData("production", true, "photos-dev")]
+    [InlineData("test", false, "photos-dev")]
+    [InlineData("development", false, "photos-dev")]
+    [InlineData("test", true, "photos-production")]
+    public async Task SweepRequiresBothAnExplicitTestCapabilityAndADevBucketBeforeAnyRequest(string name, bool isTest, string bucket)
+    {
+        using var requests = new Requests();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => new R2PhotoStorage(requests, Settings() with { Bucket = bucket }, new Clock())
+            .DeleteTestDeploymentPhotosAsync(new(name, isTest, false), new Clock().GetUtcNow().UtcDateTime));
+        Assert.Empty(requests.Items);
+    }
+
+    [Fact]
+    public async Task SuccessfulHttpWithAnIndividualBatchFailureDoesNotFinishTheSweep()
+    {
+        using var requests = new Requests(response: index => index == 1
+            ? Xml(Page([("property-photos/" + Asset.ToString("N") + "/gallery.webp", "2026-12-13T10:00:00Z")]))
+            : Xml("<DeleteResult><Error><Code>AccessDenied</Code><Message>private-provider-detail</Message></Error></DeleteResult>"));
+        var error = await Assert.ThrowsAsync<ApiException>(() => new R2PhotoStorage(requests, Settings(), new Clock())
+            .DeleteTestDeploymentPhotosAsync(new("test", true, false), new Clock().GetUtcNow().UtcDateTime));
+        Assert.Equal(502, error.Status); Assert.DoesNotContain("private-provider-detail", error.ToString());
+        Assert.Equal(2, requests.Items.Count);
+    }
+
+    [Theory]
+    [InlineData("<ListBucketResult><IsTruncated>true</IsTruncated></ListBucketResult>")]
+    [InlineData("<ListBucketResult><IsTruncated>invalid</IsTruncated></ListBucketResult>")]
+    [InlineData("<!DOCTYPE x [<!ENTITY x SYSTEM 'file:///private'>]><ListBucketResult>&x;</ListBucketResult>")]
+    [InlineData("<Error><Message>private-provider-detail</Message></Error>")]
+    [InlineData("not XML")]
+    public async Task InvalidOrUnsafeListingsFailClosedWithoutDeletingAnything(string body)
+    {
+        using var requests = new Requests(response: _ => Xml(body));
+        var error = await Assert.ThrowsAsync<ApiException>(() => new R2PhotoStorage(requests, Settings(), new Clock())
+            .DeleteTestDeploymentPhotosAsync(new("test", true, false), new Clock().GetUtcNow().UtcDateTime));
+        Assert.Equal(502, error.Status); Assert.Null(error.InnerException); Assert.Single(requests.Items);
+        Assert.DoesNotContain("private-provider-detail", error.ToString());
+    }
+
+    [Fact]
+    public async Task RepeatedPageTokensCannotLoopForeverAndProviderRejectionIsNotAnEmptyBucket()
+    {
+        using var repeating = new Requests(response: _ => Xml(Page([], "same-token")));
+        Assert.Equal(502, (await Assert.ThrowsAsync<ApiException>(() => new R2PhotoStorage(repeating, Settings(), new Clock())
+            .DeleteTestDeploymentPhotosAsync(new("test", true, false), new Clock().GetUtcNow().UtcDateTime))).Status);
+        Assert.Equal(2, repeating.Items.Count);
+        using var forbidden = new Requests(_ => HttpStatusCode.Forbidden);
+        Assert.Equal(503, (await Assert.ThrowsAsync<ApiException>(() => new R2PhotoStorage(forbidden, Settings(), new Clock())
+            .DeleteTestDeploymentPhotosAsync(new("test", true, false), new Clock().GetUtcNow().UtcDateTime))).Status);
+        Assert.Single(forbidden.Items);
     }
 
     [Fact]

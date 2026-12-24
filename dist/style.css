@@ -686,7 +686,7 @@ body:has(.discovery-decision-dock.has-incoming-request):not(:has(.modal)) #toast
 .landing .landing-showcase-toolbar>.landing-region{display:flex;flex-direction:column;align-items:flex-end;justify-self:end;gap:7px;width:248px;max-width:100%;margin:0}
 .landing .landing-showcase-toolbar .landing-region label{margin:0;white-space:normal;text-align:right}.landing .landing-showcase-toolbar .landing-region select{width:100%;min-width:0}
 @media(max-width:720px){.landing .landing-showcase-toolbar{grid-template-columns:minmax(0,1fr);gap:12px;margin-bottom:16px}.landing .landing-showcase-toolbar>.landing-region{width:100%}}
-.landing .landing-header .landing-register{background:#b64f30;border-color:#b64f30;color:#fff;font-weight:700;box-shadow:0 3px 10px #b75e3020}.landing .landing-header .landing-register:hover{background:#9f4026;border-color:#9f4026}
+.landing .landing-header .landing-login{background:#b64f30;border-color:#b64f30;color:#fff;font-weight:700;box-shadow:0 3px 10px #b75e3020}.landing .landing-header .landing-login:hover{background:#9f4026;border-color:#9f4026}
 .workspace-profile-title[href],.own-profile-link[href] strong,.public-listing-context-summary .own-profile-link[href],.criteria-summary-title .own-profile-link[href]{color:#35543c;text-decoration:underline;text-decoration-thickness:1.5px;text-underline-offset:3px;cursor:pointer}
 .own-profile-link[href]:focus-visible,.workspace-profile-title[href]:focus-visible{outline:2px solid #6c8b59;outline-offset:3px;border-radius:3px}
 .own-profile-link[aria-disabled=true],.workspace-profile-title[aria-disabled=true]{cursor:default}

@@ -4,6 +4,8 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Text.Json.Serialization;
+using System.Xml;
+using System.Xml.Linq;
 
 namespace Otthonra.Api;
 
@@ -116,6 +118,109 @@ public sealed class R2PhotoStorage(IHttpClientFactory clients, PropertyImageSett
         }
         if (failure is not null) throw failure;
     }
+    /// <summary>
+    /// Awaited TEST-reset housekeeping, including objects whose old SQL receipt
+    /// was already lost. Never enumerates outside the application's fixed prefix
+    /// or deletes an unknown filename. A cutoff also protects post-reset uploads.
+    /// </summary>
+    public async Task DeleteTestDeploymentPhotosAsync(DeploymentSettings deployment, DateTime before,
+        CancellationToken cancellationToken = default)
+    {
+        // A seed flag or an accidentally shared production bucket cannot grant
+        // permission to sweep storage. The normal single-asset API is unchanged.
+        if (!deployment.IsTest || deployment.Name != "test" || settings.Bucket?.EndsWith("-dev", StringComparison.Ordinal) != true
+            || before.Kind != DateTimeKind.Utc)
+            throw new InvalidOperationException("Disposable photo cleanup requires an explicit TEST deployment and a DEV bucket.");
+        EnsureConfigured();
+        string? continuation = null;
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        do
+        {
+            var parameters = new Dictionary<string, string> {
+                ["list-type"] = "2", ["max-keys"] = "1000", ["prefix"] = "property-photos/", ["encoding-type"] = "url"
+            };
+            if (continuation is not null) parameters["continuation-token"] = continuation;
+            var query = string.Join('&', parameters.OrderBy(pair => pair.Key, StringComparer.Ordinal)
+                .Select(pair => Uri.EscapeDataString(pair.Key) + "=" + Uri.EscapeDataString(pair.Value)));
+            var page = await StorageXmlAsync(HttpMethod.Get, query, null, cancellationToken);
+            if (page.Name.LocalName != "ListBucketResult") throw Failure();
+            var ns = page.Name.Namespace;
+            var contents = page.Elements(ns + "Contents").ToArray();
+            if (contents.Length > 1000) throw Failure();
+            var keys = new List<string>(contents.Length);
+            foreach (var item in contents)
+            {
+                var encoded = item.Element(ns + "Key")?.Value;
+                var modified = item.Element(ns + "LastModified")?.Value;
+                if (encoded is null || !DateTimeOffset.TryParse(modified, CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal, out var changed)) throw Failure();
+                var key = Uri.UnescapeDataString(encoded);
+                // R2 timestamps have second precision. Strictly earlier seconds
+                // avoid classifying a fresh upload in the cutoff second as old.
+                var cutoff = new DateTime(before.Ticks - before.Ticks % TimeSpan.TicksPerSecond, DateTimeKind.Utc);
+                if (changed.UtcDateTime < cutoff && Regex.IsMatch(key,
+                    @"\Aproperty-photos/[a-f0-9]{32}/(?:gallery\.webp|thumb\.webp|preview\.jpg)\z", RegexOptions.CultureInvariant))
+                    keys.Add(key);
+            }
+            var truncated = page.Element(ns + "IsTruncated")?.Value;
+            if (truncated is not ("true" or "false")) throw Failure();
+            continuation = truncated == "true" ? page.Element(ns + "NextContinuationToken")?.Value : null;
+            if (truncated == "true" && (string.IsNullOrEmpty(continuation) || continuation.Length > 4096 || !visited.Add(continuation)))
+                throw Failure();
+            if (keys.Count > 0)
+            {
+                XNamespace s3 = "http://s3.amazonaws.com/doc/2006-03-01/";
+                var body = Encoding.UTF8.GetBytes(new XElement(s3 + "Delete", keys.Distinct(StringComparer.Ordinal)
+                    .Select(key => new XElement(s3 + "Object", new XElement(s3 + "Key", key))),
+                    new XElement(s3 + "Quiet", "true")).ToString(SaveOptions.DisableFormatting));
+                var result = await StorageXmlAsync(HttpMethod.Post, "delete=", body, cancellationToken);
+                // S3 can report per-key errors in an otherwise successful HTTP
+                // 200. Leave the durable reset marker pending in that case.
+                if (result.Name.LocalName != "DeleteResult" || result.Descendants().Any(element => element.Name.LocalName == "Error"))
+                    throw Failure();
+            }
+        } while (continuation is not null);
+    }
+    private async Task<XElement> StorageXmlAsync(HttpMethod method, string query, byte[]? body, CancellationToken cancellationToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(20));
+        using var request = new HttpRequestMessage(method, settings.Endpoint!.TrimEnd('/') + "/" + settings.Bucket + "?" + query);
+        if (body is not null)
+        {
+            request.Content = new ByteArrayContent(body);
+            request.Content.Headers.ContentType = new("application/xml");
+            request.Content.Headers.ContentMD5 = MD5.HashData(body); // Required integrity header for the S3 DeleteObjects API.
+        }
+        Sign(request, body ?? [], clock.GetUtcNow());
+        try
+        {
+            using var response = await clients.CreateClient(HttpClientName).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
+                throw Unavailable();
+            if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > 4 * 1024 * 1024) throw Failure();
+            await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
+            using var bytes = new MemoryStream();
+            var buffer = new byte[16 * 1024];
+            while (true)
+            {
+                var read = await stream.ReadAsync(buffer, timeout.Token);
+                if (read == 0) break;
+                if (bytes.Length + read > 4 * 1024 * 1024) throw Failure();
+                bytes.Write(buffer, 0, read);
+            }
+            bytes.Position = 0;
+            using var xml = XmlReader.Create(bytes, new XmlReaderSettings { Async = true, DtdProcessing = DtdProcessing.Prohibit,
+                XmlResolver = null, MaxCharactersInDocument = 4 * 1024 * 1024 });
+            return (await XDocument.LoadAsync(xml, LoadOptions.None, timeout.Token)).Root ?? throw Failure();
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { throw Unavailable(); }
+        catch (OperationCanceledException) { throw new OperationCanceledException(cancellationToken); }
+        catch (Exception error) when (error is HttpRequestException or IOException or InvalidOperationException or XmlException or UriFormatException)
+        {
+            throw Failure();
+        }
+    }
     private static string Prefix(Guid id) => "property-photos/" + id.ToString("N") + "/";
     private static void ValidateId(Guid id)
     {
@@ -161,7 +266,10 @@ public sealed class R2PhotoStorage(IHttpClientFactory clients, PropertyImageSett
         request.Headers.TryAddWithoutValidation("x-amz-content-sha256", payloadHash);
         const string signed = "host;x-amz-content-sha256;x-amz-date";
         var headers = $"host:{host}\nx-amz-content-sha256:{payloadHash}\nx-amz-date:{stamp}\n";
-        var canonical = request.Method.Method + "\n" + request.RequestUri.AbsolutePath + "\n\n" + headers + "\n" + signed + "\n" + payloadHash;
+        // All query parameters are constructed and sorted by the storage client;
+        // retaining their encoded representation is required for ListObjectsV2.
+        var canonical = request.Method.Method + "\n" + request.RequestUri.AbsolutePath + "\n" + request.RequestUri.Query.TrimStart('?')
+            + "\n" + headers + "\n" + signed + "\n" + payloadHash;
         var scope = date + "/auto/s3/aws4_request";
         var toSign = "AWS4-HMAC-SHA256\n" + stamp + "\n" + scope + "\n" + Hex(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
         var key = Hmac(Encoding.UTF8.GetBytes("AWS4" + settings.SecretAccessKey), date);

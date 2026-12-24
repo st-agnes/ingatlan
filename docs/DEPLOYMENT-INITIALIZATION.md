@@ -27,6 +27,20 @@ Az inicializáló és az API ugyanazt az előre megadott telepítési azonosít�
 
 A teljes előkészítés közös adatbáziszára külön indított Job-végrehajtások között is érvényes. Egy még nem alkalmazott, az utolsó elkészült telepítésnél korábbi időpontú inicializálási kérés elutasításra kerül. Az elkészült rekordok és a tesztfeltöltések előzményei megmaradnak.
 
+## R2-képek takarítása a TEST visszaállításakor
+
+Bekapcsolt R2 mellett az új, tesztadat-visszaállítással járó TEST telepítés az előző képfeltöltéseket is eltávolítja. A SQL-reset tranzakciója az ismert képek azonosítóit a tartós `__PropertyPhotoGarbage` sorban megőrzi, és a `__OtthonraTestPhotoCleanup` táblában rögzíti az aktuális revíziót, a takarítás időhatárát és a függőben levő állapotot. Ez a két natív tábla túléli a tesztadatok törlését.
+
+Az inicializáló a tranzakció után, a visszaállítás zárolását megtartva megvárja az R2-takarítást. Legfeljebb 1000 objektumos lapokban listázza a `property-photos/` előtagot, és kötegelt kérésekkel törli a szabályos képazonosító alatti `gallery.webp`, `thumb.webp` és `preview.jpg` fájlokat. Így a korábbi visszaállítások során SQL-azonosító nélkül maradt képek is eltűnnek. Más prefix, ismeretlen fájlnév vagy a visszaállítás időhatárát követő feltöltés nem törlődik. A szolgáltató másodperc pontosságú időbélyege miatt az időhatár másodpercében készült fájlokat is megőrzi ez a kör.
+
+Ez a teljes prefixet érintő takarítás csak kifejezetten `Deployment:Environment=test`, engedélyezett tesztadat-visszaállítás és `-dev` végű tárolónév esetén hívható. Az éles telepítés nem futtatja. Ugyanannak a sikeres revíziónak az ismétlése és egy régebbi, már alkalmazott revízió indítása sem töröl újra képeket. Félbeszakított takarításnál ugyanaz a revízió az eredeti időhatárral folytatható; nem állítja vissza újra a közben létrehozott SQL-adatokat.
+
+R2-hiba, hibás válasz vagy akár HTTP 200 válaszon belüli egyedi törlési hiba esetén a függő jelölés megmarad, és **nem készül sikeres telepítési bizonylat**. Az API és a Hosting átállítása megáll. R2 nélküli, képek nélküli új teszttelepítés továbbra is működik. Ismert képek vagy korábbi törlési sor mellett az R2-hozzáférés kikapcsolása nem kerülheti meg a függő feladatot; az eredeti hozzáféréssel ismételt inicializálás folytatja. Ha nincs konfigurált R2 és ismert SQL-képsor sem, a tároló nem vizsgálható: az esetleges régi, ismeretlen maradványokat a következő R2-vel végzett új teszttelepítés gyűjti össze.
+
+A generációs törlési sort az azonnali takarítás után is megőrizzük: egy régi példányon már megkezdett feltöltés még befejezheti a PUT-kérését. A meglévő feldolgozó öt perc után újra törli az ilyen képek mindhárom változatát, és csak siker után veszi ki a sort. Emiatt nincs ötperces várakozás a deployban, és az éppen folyamatban lévő régi feltöltésből sem marad tartósan árva fájl. Új kulcs, tároló vagy cloud erőforrás nem kell; az inicializáló a meglévő, objektumolvasásra és -írásra jogosult R2-kulcsokat használja.
+
+A normál alkalmazásbeli képtörlés ettől különböző: a hirdetés mentése azonnal leveszi a képet a hirdetésről, de a feltöltés hét napos átmeneti megőrzést kap; ezután a takarító az R2-ből is törli mindhárom képváltozatot. A fizetett képhely lejáratakor a kép nyilvánosan azonnal elrejtődik, a tulajdonosnak 14 napig újravásárolható marad, majd a takarító további hét nap hozzáadása nélkül végleg eltávolítja. Hálózati hiba esetén a SQL-törlési állapot megmarad, és a következő feldolgozás újrapróbálja. A meglévő ütemezett feldolgozás miatt a fizikai törlés a határidő utáni sikeres futáskor történik.
+
 ## Meglévő Google Cloud-környezet frissítése
 
 Az új Jobot és a hozzá tartozó jogosultságot egyszer a projektet kezelő fiókkal kell előkészíteni. A normál GitHub-deploy identitása ezután csak ezt a név és tulajdonosi címkék alapján ellenőrzött Jobot módosíthatja és futtathatja. Nem kap projektszintű Job-létrehozási jogot.

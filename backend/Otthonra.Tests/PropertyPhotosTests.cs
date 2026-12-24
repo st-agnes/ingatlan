@@ -172,6 +172,49 @@ public sealed class PropertyPhotosTests
             // Simulate an old instance completing a PUT after a reset cleanup
             // finished its DELETEs but before that cleanup removes the receipt.
             await setup.Database.ExecuteSqlRawAsync("CREATE TABLE IF NOT EXISTS `__PropertyPhotoGarbage` (`AssetId` char(36) COLLATE ascii_general_ci NOT NULL PRIMARY KEY, `CreatedAt` datetime(6) NOT NULL, `Generation` bigint NOT NULL DEFAULT 0)", ct);
+            async Task Sweep()
+            {
+                using var services = new ServiceCollection().AddDbContext<AppDb>(options => options.UseMySql(connection, new MySqlServerVersion(new Version(8, 4, 0)))).BuildServiceProvider();
+                await new PropertyPhotoCleanup(services.GetRequiredService<IServiceScopeFactory>(), storage, settings, TimeProvider.System,
+                    NullLogger<PropertyPhotoCleanup>.Instance).RunAsync(ct);
+            }
+            // A saved removal retains a seven-day staging lease, then removes
+            // the actual three R2 objects before discarding their SQL receipt.
+            await using (var remove = Context(connection))
+            {
+                var user = await remove.Users.SingleAsync(u => u.Id == owner.Id, ct);
+                var row = await remove.Properties.SingleAsync(p => p.Id == property.Id, ct);
+                row.ImagesJson = JsonSerializer.Serialize(Dto.Strings(row.ImagesJson).Where(url => url != asset.Url));
+                await PropertyPhotos.BindAsync(remove, row, Input(25), user, settings, DateTime.UtcNow, ct);
+                await remove.SaveChangesAsync(ct);
+            }
+            transport.Operations.Clear(); await Sweep(); Assert.Empty(transport.Operations);
+            await using (var staged = Context(connection))
+            {
+                var unbound = await staged.PropertyPhotoAssets.SingleAsync(a => a.Id == asset.Id, ct);
+                Assert.Null(unbound.PropertyId); Assert.True(unbound.ExpiresAt > DateTime.UtcNow.AddDays(6));
+                unbound.ExpiresAt = DateTime.UtcNow.AddSeconds(-1); await staged.SaveChangesAsync(ct);
+            }
+            await Sweep();
+            Assert.Equal(3, transport.Operations.Count); Assert.All(transport.Operations, operation => Assert.StartsWith("DELETE ", operation));
+            Assert.False(await setup.PropertyPhotoAssets.AsNoTracking().AnyAsync(a => a.Id == asset.Id, ct));
+            // Expiry+14 days uses the same physical-delete path without an
+            // additional seven-day delay, including all derivative sizes.
+            var overdue = new PropertyPhotoAsset { OwnerId = owner.Id, PropertyId = property.Id, RequestId = Guid.NewGuid(),
+                Sha256 = new string('c', 64), Status = "ready", Width = 100, Height = 50 };
+            overdue.Url = storage.Urls(overdue.Id).Gallery;
+            await using (var expiry = Context(connection))
+            {
+                var row = await expiry.Properties.SingleAsync(p => p.Id == property.Id, ct);
+                row.ImagesJson = JsonSerializer.Serialize(new[] { overdue.Url });
+                PropertyPhotoTerms.Write(row, [new PaidPhotoSlot(Guid.NewGuid(), overdue.Url, DateTime.UtcNow.AddDays(-15))]);
+                expiry.PropertyPhotoAssets.Add(overdue); await expiry.SaveChangesAsync(ct);
+            }
+            transport.Operations.Clear(); await Sweep();
+            Assert.Equal(3, transport.Operations.Count);
+            Assert.All(transport.Operations, operation => Assert.Contains(overdue.Id.ToString("N"), operation));
+            Assert.False(await setup.PropertyPhotoAssets.AsNoTracking().AnyAsync(a => a.Id == overdue.Id, ct));
+            Assert.Empty(Dto.Strings((await setup.Properties.AsNoTracking().SingleAsync(p => p.Id == property.Id, ct)).ImagesJson));
             var orphan = Guid.NewGuid();
             await PropertyPhotos.QueueGarbageAsync(setup, orphan, DateTime.UtcNow.AddMinutes(-10), ct);
             transport.AfterDelete = async token => {
@@ -206,10 +249,68 @@ public sealed class PropertyPhotosTests
         {
             await using var cleanup = Context(connection);
             await cleanup.PropertyPhotoAssets.Where(a => a.OwnerId == owner.Id || a.OwnerId == foreign.Id).ExecuteDeleteAsync(ct);
+            await cleanup.UserNotifications.Where(n => n.UserId == owner.Id || n.UserId == foreign.Id).ExecuteDeleteAsync(ct);
             await cleanup.CreditEntries.Where(e => e.UserId == owner.Id).ExecuteDeleteAsync(ct);
             await cleanup.PropertyNeighborhoods.Where(n => n.PropertyId == property.Id).ExecuteDeleteAsync(ct);
             await cleanup.Properties.Where(p => p.Id == property.Id).ExecuteDeleteAsync(ct);
             await cleanup.Users.Where(u => u.Id == owner.Id || u.Id == foreign.Id).ExecuteDeleteAsync(ct);
+        }
+        await VerifyResetPhotoCleanupResumption(connection, ct);
+    }
+
+    private static async Task VerifyResetPhotoCleanupResumption(string connection, CancellationToken ct)
+    {
+        await using var db = Context(connection);
+        await db.Database.ExecuteSqlRawAsync("CREATE TABLE IF NOT EXISTS `__OtthonraSchemaVersions` (`Version` varchar(80) NOT NULL PRIMARY KEY, `AppliedAt` datetime(6) NOT NULL)", ct);
+        await db.Database.ExecuteSqlRawAsync("CREATE TABLE IF NOT EXISTS `__OtthonraTestSeeds` (`RevisionId` varchar(200) NOT NULL PRIMARY KEY, `Version` varchar(80) NOT NULL, `AppliedAt` datetime(6) NOT NULL) ENGINE=InnoDB", ct);
+        await db.Database.ExecuteSqlRawAsync("CREATE TABLE IF NOT EXISTS `__OtthonraTestPhotoCleanup` (`Id` tinyint NOT NULL PRIMARY KEY, `RevisionId` varchar(200) NOT NULL, `Before` datetime(6) NOT NULL, `CompletedAt` datetime(6) NULL) ENGINE=InnoDB", ct);
+        // A reused disposable database may already have a valid latest-reset
+        // marker. Keep its exact timestamps in a connection-local snapshot.
+        await db.Database.OpenConnectionAsync(ct);
+        await db.Database.ExecuteSqlRawAsync("CREATE TEMPORARY TABLE `CiPhotoCleanupSnapshot` AS SELECT * FROM `__OtthonraTestPhotoCleanup` WHERE `Id`=1", ct);
+        var revision = "ci-photo-" + Guid.NewGuid().ToString("N"); var old = revision + "-old";
+        var before = new DateTime(2026, 12, 14, 12, 0, 0, DateTimeKind.Utc);
+        var sentinel = new User { Email = "reset-photo-" + Guid.NewGuid().ToString("N") + "@example.test", FirstName = "Megőrzendő", Credits = 71 };
+        var deployment = new DeploymentSettings("test", true, false);
+        try
+        {
+            db.Users.Add(sentinel); await db.SaveChangesAsync(ct);
+            await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO `__OtthonraTestSeeds` (`RevisionId`,`Version`,`AppliedAt`) VALUES ({revision},{TestDataSeed.CatalogVersion},{before}),({old},{TestDataSeed.CatalogVersion},{before})", ct);
+            await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO `__OtthonraTestPhotoCleanup` (`Id`,`RevisionId`,`Before`,`CompletedAt`) VALUES (1,{revision},{before},NULL) ON DUPLICATE KEY UPDATE `RevisionId`=VALUES(`RevisionId`),`Before`=VALUES(`Before`),`CompletedAt`=NULL", ct);
+            // Reconstruct the durable boundary after a successful SQL reset and
+            // a failed remote sweep. Retry must resume rather than reset again.
+            await Assert.ThrowsAsync<ApiException>(() => TestDataSeed.RunAsync(db, deployment, revision, ct,
+                (_, _) => throw new ApiException(503, "Tesztelt R2-hiba.")));
+            Assert.Equal(1L, await db.Database.SqlQuery<long>($"SELECT COUNT(*) AS `Value` FROM `__OtthonraTestPhotoCleanup` WHERE `Id`=1 AND `CompletedAt` IS NULL").SingleAsync(ct));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => TestDataSeed.RunAsync(db, deployment, revision, ct));
+            var calls = 0;
+            async Task<bool> Retry()
+            {
+                await using var retry = Context(connection);
+                return await TestDataSeed.RunAsync(retry, deployment, revision, ct, async (cutoff, token) => {
+                    Assert.Equal(DateTimeKind.Utc, cutoff.Kind); Assert.Equal(before, cutoff);
+                    Interlocked.Increment(ref calls); await Task.Yield(); token.ThrowIfCancellationRequested();
+                });
+            }
+            Assert.All(await Task.WhenAll(Retry(), Retry()), reset => Assert.False(reset));
+            Assert.Equal(1, calls);
+            Assert.False(await TestDataSeed.RunAsync(db, deployment, revision, ct,
+                (_, _) => throw new InvalidOperationException("Completed reset must never sweep again.")));
+            // Even a pending latest marker cannot make a completed older
+            // revision sweep uploads from the current revision.
+            await db.Database.ExecuteSqlRawAsync("UPDATE `__OtthonraTestPhotoCleanup` SET `CompletedAt`=NULL WHERE `Id`=1", ct);
+            Assert.False(await TestDataSeed.RunAsync(db, deployment, old, ct,
+                (_, _) => throw new InvalidOperationException("Old reset must not sweep the current revision.")));
+            var preserved = await db.Users.AsNoTracking().SingleAsync(user => user.Id == sentinel.Id, ct);
+            Assert.Equal("Megőrzendő", preserved.FirstName); Assert.Equal(71, preserved.Credits);
+        }
+        finally
+        {
+            await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM `__OtthonraTestPhotoCleanup` WHERE `RevisionId`={revision}", ct);
+            await db.Database.ExecuteSqlRawAsync("INSERT IGNORE INTO `__OtthonraTestPhotoCleanup` SELECT * FROM `CiPhotoCleanupSnapshot`", ct);
+            await db.Database.ExecuteSqlRawAsync("DROP TEMPORARY TABLE `CiPhotoCleanupSnapshot`", ct);
+            await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM `__OtthonraTestSeeds` WHERE `RevisionId`={revision} OR `RevisionId`={old}", ct);
+            await db.Users.Where(user => user.Id == sentinel.Id).ExecuteDeleteAsync(ct);
         }
     }
 }

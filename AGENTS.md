@@ -2,6 +2,13 @@
 
 This is Otthonra, a Hungarian real-estate matching application. The backend is .NET 8 with EF Core/Pomelo and MySQL 8. The browser frontend is buildless native JavaScript/CSS in `dist/`; no npm install or frontend compilation is needed.
 
+## Current homepage and TEST photo cleanup requirements (2026-12-24)
+
+- The main public homepage has only an orange login button in its anonymous header. The login form's new-account action is orange; retain registration through the ordinary login/onboarding flows.
+- Main-homepage compact search/property showcases precede the location input, have distinct containers and no visible section titles, and show at most four cards per kind on mobile. Wider layouts fit one row per kind. Keep campaign county controls; the main homepage retains automatic/remembered county selection without a county selector.
+- Rotate only the already-loaded showcase cards every20seconds with a short transition. Never redraw the search controls or refetch the feed for a rotation. Dispose route/account listeners and timers, pause hidden pages and respect reduced motion and keyboard focus.
+- A new authorized TEST fixture reset must finish cleanup of the application's old R2 photo objects before recording successful deployment initialization. Preserve retry state and same/older revision safety, late-upload garbage receipts and unrelated bucket keys. Never apply TEST bucket cleanup to production or ordinary serving startup. Normal detached-photo staging retention and paid-photo expiry/grace cleanup remain separate lifecycle paths.
+
 The user-facing brand is `lakáspiac.com`. Keep existing Otthonra namespaces, storage/history keys, API/configuration identifiers, test-account addresses and Cloud resource names; only display copy and public metadata use the new brand. The ordinary Hungarian word “otthonra” is not a brand reference.
 
 ## Prepare and run
