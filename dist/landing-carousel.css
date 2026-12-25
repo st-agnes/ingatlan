@@ -44,9 +44,10 @@
 .landing-home .landing-properties .landing-carousel-heading{color:#456a51}
 /* Compact cards also apply to tablets; outer tablet layout is unchanged. */
 @media(max-width:1023px){
- .landing-home .landing-compact-showcase .landing-carousel-window{height:182px}
+ .landing-home .landing-compact-showcase{--landing-card-height:180px}
+ .landing-home .landing-compact-showcase .landing-carousel-window{height:calc(var(--landing-card-height) + 2px)}
  .landing-home .landing-compact-showcase .landing-carousel-item{top:0}
- .landing-home .landing-compact-showcase .landing-carousel .compact-listing-card{height:180px;min-height:180px;border-radius:10px}
+ .landing-home .landing-compact-showcase .landing-carousel .compact-listing-card{height:var(--landing-card-height);min-height:var(--landing-card-height);border-radius:10px}
  .landing-home .landing-compact-showcase .landing-carousel .compact-listing-card .landing-property-image{height:76px;border-radius:9px 9px 0 0}
  .landing-home .landing-compact-showcase .landing-carousel .landing-search-card.compact-listing-card{padding:6px 8px 10px;justify-content:space-between;gap:2px}
  .landing-home .landing-compact-showcase .landing-carousel .landing-card-top{height:22px;min-height:22px}
@@ -75,16 +76,18 @@
  .landing-home .landing-compact-showcase .landing-property-footer>.landing-text-link>svg{display:none}
 }
 @media(max-width:720px){
- /* Auto margins split spare viewport height around search. Content may still grow. */
- .landing-home .landing-compact-showcase{--landing-home-header-height:68px;display:flex;flex-direction:column;gap:24px;min-height:calc(100svh - var(--landing-home-header-height) - 12px)}
- .landing-home .landing-compact-showcase>.landing-demands{order:1}
- .landing-home .landing-compact-showcase>.landing-search-focus{order:2;margin-block:auto;flex:none}
- .landing-home .landing-compact-showcase>.landing-properties{order:3}
- .landing-home .landing-compact-showcase>.landing-ad-row{display:flex;flex-direction:column;flex:none;align-self:stretch}
+ /* Keep gaps independent of picker growth: new place chips grow downward.
+    Rail height uses the same card, heading, padding and footer metrics below. */
+ .landing-home .landing-compact-showcase{--landing-header-height:68px;--landing-footer-lines:2;--landing-rail-padding:14px;--landing-footer-gap:12px;--landing-search-base-height:70px;--landing-rail-height:calc(var(--landing-card-height) + 2px + 10px + 8px + var(--landing-rail-padding) + var(--landing-footer-gap) + var(--landing-footer-lines)*13px*1.45);grid-template-rows:1fr auto 1fr;gap:max(24px,calc((100svh - var(--landing-header-height) - 12px - 2*var(--landing-rail-height) - var(--landing-search-base-height))/2))}
+ .landing-home .landing-compact-showcase>.landing-demands{grid-row:1}
+ .landing-home .landing-compact-showcase>.landing-search-focus{grid-row:2}
+ .landing-home .landing-compact-showcase>.landing-properties{grid-row:3}
+ .landing-home .landing-compact-showcase>.landing-ad-row{display:flex;flex-direction:column;align-self:stretch}
+ .landing-home .landing-compact-showcase .landing-carousel-heading{line-height:10px}
  .landing-home .landing-mobile-only{display:inline}
  .landing-home .landing-carousel-heading>.landing-desktop-only{display:none}
  .landing-home .landing-compact-showcase>.landing-ad-row:has(.landing-carousel){padding:6px 4px}
- .landing-home .landing-compact-showcase .landing-demand-footer,.landing-home .landing-compact-showcase .landing-property-footer{margin:12px 0 0;min-height:2lh;font-size:13px;line-height:1.45;display:flex;align-items:center;justify-content:center}
+ .landing-home .landing-compact-showcase .landing-demand-footer,.landing-home .landing-compact-showcase .landing-property-footer{margin:var(--landing-footer-gap) 0 0;min-height:calc(var(--landing-footer-lines)*1lh);flex:1;font-size:13px;line-height:1.45;display:flex;align-items:center;justify-content:center}
  .landing-home .landing-compact-showcase .landing-demand-footer{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:18px;margin-left:10px;margin-right:10px}
  .landing-home .landing-compact-showcase .landing-demand-footer:after{display:none;content:none}
  .landing-home .landing-compact-showcase .landing-demand-footer>.landing-text-link,.landing-home .landing-compact-showcase .landing-property-footer>.landing-text-link{display:inline-flex;padding:0;font-size:inherit;line-height:inherit;text-decoration:underline;text-underline-offset:3px;white-space:normal;justify-content:center;text-align:center}
@@ -93,17 +96,14 @@
 }
 /* Narrower footer links need a third line; reserve it on both audience rails. */
 @media(max-width:389px){
- .landing-home .landing-compact-showcase .landing-demand-footer,.landing-home .landing-compact-showcase .landing-property-footer{min-height:3lh}
+ .landing-home .landing-compact-showcase{--landing-footer-lines:3}
 }
 /* Short phones retain usable cards and the search in the first fold. */
 @media(max-width:360px) and (max-height:620px){
- .landing-home .landing-compact-showcase{gap:8px}
+ .landing-home .landing-compact-showcase{--landing-card-height:178px;--landing-rail-padding:10px;--landing-footer-gap:10px;--landing-search-base-height:64px;gap:8px}
  .landing-home .landing-compact-showcase .landing-carousel .compact-listing-card .landing-card-cta{max-width:calc(100% - 12px)}
- .landing-home .landing-compact-showcase .landing-carousel-window{height:180px}
- .landing-home .landing-compact-showcase .landing-carousel .compact-listing-card{height:178px;min-height:178px}
  .landing-home .landing-compact-showcase>.landing-ad-row:has(.landing-carousel){padding:4px}
  .landing-home .landing-compact-showcase>.landing-search-focus{padding-top:4px}
- .landing-home .landing-compact-showcase .landing-demand-footer,.landing-home .landing-compact-showcase .landing-property-footer{margin-top:10px;min-height:3lh}
  .landing-home .landing-compact-showcase .landing-demand-footer{grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:6px;margin-left:8px;margin-right:8px}
 }
 /* Wide home: two vertical listing rails frame a compact, centered search. */
