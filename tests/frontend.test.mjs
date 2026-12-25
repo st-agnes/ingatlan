@@ -335,7 +335,7 @@ function chooseOptionalCard(t,name,value){
  if(cycle){for(let count=0;count<3&&input.value!==desired;count++)cycle.handlers.click({target:cycle,currentTarget:cycle,preventDefault(){}});assert.equal(input.value,desired);return;}
  if(!buttons.length){const radio=t.document.getElementById('entity-form').querySelectorAll('input').find(control=>control.type==='radio'&&control.name===name);if(radio){chooseRadio(t,name,desired);return;}input.value=desired;formInputEvent(t,input);return;}
  if(name==='floor'||name==='buildingFloors'){
-  const choice=desired!==''&&Number(desired)>10?'other':desired;
+  const choice=desired!==''&&Number(desired)>8?'other':desired;
   const button=buttons.find(button=>button.dataset.buildingNumberValue===choice);
   const selected=buttons.find(button=>button.getAttribute('aria-pressed')==='true');
   if(!desired){if(selected)selected.handlers.click({target:selected,currentTarget:selected,preventDefault(){}});return;}
@@ -1400,7 +1400,7 @@ test('new seller listings require condition and applicable floors while optional
  for(const name of ['constructionYear','floor','buildingFloors','balcony','insulated','airConditioning','solarPanels','privateGarden','condition','building','view','ceilingHeight','heatingType']){
   const control=t.document.getElementById('f-'+name);assert.ok(control,`${name} canonical control must be present`);assert.equal(control.type,'hidden');assert.equal(control.value,'');
  }
- const yearSlider=t.document.getElementById('f-constructionYear-slider');assert.equal(yearSlider.type,'range');assert.equal(yearSlider.getAttribute('min'),'0');assert.equal(yearSlider.getAttribute('max'),String(new Date().getUTCFullYear()-1940));assert.equal(t.document.getElementById('f-constructionYearExact').checked,false);assert.equal(t.document.getElementById('f-constructionAge'),null);assert.match(html,/Nem adom meg \/ fogalmam sincs/);
+ const yearSlider=t.document.getElementById('f-constructionYear-slider');assert.equal(yearSlider.type,'range');assert.equal(yearSlider.getAttribute('min'),'0');assert.equal(yearSlider.getAttribute('max'),String(new Date().getUTCFullYear()-1940));assert.equal(t.document.getElementById('f-constructionYearExact').checked,false);assert.equal(t.document.getElementById('f-constructionAge'),null);assert.equal(t.document.getElementById('constructionYear-value').textContent,'Nincs megadva');
  const heaters=t.document.getElementById('entity-form').querySelectorAll('button').filter(button=>button.dataset.attributeName==='heatingType');assert.deepEqual(heaters.map(button=>button.dataset.attributeValue),[...propertyAttributes.HEATING_OPTIONS]);assert.equal(t.document.getElementById('f-secondaryHeatingType'),null);assert.ok(html.includes('Nincs fűtés'));assert.equal((html.match(/name="parkingTypes"/g)||[]).length,propertyAttributes.PARKING_OPTIONS.length);
  await chooseLocation(t,'city:Solymár');
  await submitEntity(t,{street:testStreetName(t),houseNumber:'12/A',title:'Kötelező és opcionális jellemzők',type:'Lakás',price:'82',area:'64',wholeRooms:'3',halfRooms:'0',floor:'',buildingFloors:'',condition:'',building:'',constructionAge:'',view:'',ceilingHeight:'',insulated:'',airConditioning:'',solarPanels:'',images:''});await settle();
@@ -1418,14 +1418,14 @@ test('the early construction-year range has ten distinct positions with one cano
  const t=await setup({initialRaw:configuredCriteriaRaw('property')});t.ui.openEditor('property','own-p1');await advanceEditor(t,3);
  const slider=t.document.getElementById('f-constructionYear-slider'),input=t.document.getElementById('f-constructionYear'),exact=t.document.getElementById('f-constructionYearExact'),now=new Date().getUTCFullYear();
  const scale=t.document.getElementById('app').innerHTML.match(/<div class="construction-year-scale"[^>]*>([\s\S]*?)<\/div>/)[1],maximum=Number(slider.max),ticks=[...scale.matchAll(/<span[^>]* data-year="(\d+)" data-index="(\d+)" style="left:([\d.]+)%"([^>]*)>(\d+)<\/span>/g)];
- assert.match(scale,/^<small class="construction-year-unknown">Nem adom meg<\/small>/);assert.equal(ticks.length,Math.floor((now-1950)/10)+1+(now%10?1:0));
+ assert.match(scale,/^<small class="construction-year-unknown">Nincs megadva<\/small>/);assert.equal(ticks.length,Math.floor((now-1950)/10)+1+(now%10?1:0));
  assert.equal(ticks[0][5],'1950');assert.equal(ticks[0][2],'10');assert.match(ticks[0][4],/title="1950 vagy az előtti"/);
  for(const tick of ticks){const index=Number(tick[1])-1950+10;assert.equal(Number(tick[2]),index);assert.equal(Number(tick[3]),index/maximum*100,'Year labels stay on their actual slider positions, including the last 1950-or-earlier point');}
  assert.equal(Number(ticks[1][2])-Number(ticks[0][2]),10,'The first year label has the same decade spacing as later labels');
  for(let index=1;index<=10;index++){
   slider.value=String(index);formInputEvent(t,slider,'input');formInputEvent(t,slider,'change');assert.equal(input.value,'1950');assert.equal(slider.value,String(index),'Dragging across the broader early-year region must not snap the thumb back');assert.equal(t.document.getElementById('constructionYear-value').textContent,'1950 vagy az előtti');assert.equal(exact.checked,false);assert.equal(exact.disabled,true);
  }
- slider.value='0';formInputEvent(t,slider,'input');assert.equal(input.value,'');assert.equal(t.document.getElementById('constructionYear-value').textContent,'Nem adom meg / fogalmam sincs');
+ slider.value='0';formInputEvent(t,slider,'input');assert.equal(input.value,'');assert.equal(t.document.getElementById('constructionYear-value').textContent,'Nincs megadva');
  slider.value='11';formInputEvent(t,slider,'input');assert.equal(input.value,'1951');assert.equal(exact.disabled,false);assert.equal(t.document.getElementById('constructionYear-value').textContent,'1951 körüli');
  slider.value=slider.getAttribute('max');formInputEvent(t,slider,'input');assert.equal(input.value,String(now));assert.equal(t.document.getElementById('constructionYear-value').textContent,`${now} körüli`);exact.checked=true;formInputEvent(t,exact);assert.equal(t.document.getElementById('constructionYear-value').textContent,String(now));
 });
@@ -1434,7 +1434,7 @@ test('year precision, cycling amenities and financed lift-compatible searches su
  const t=await setup({initialRaw:configuredCriteriaRaw('property')}),year=new Date().getUTCFullYear()-7;t.ui.openEditor('property','own-p1');await advanceEditor(t,3);
  chooseConstructionYear(t,year);assert.equal(t.document.getElementById('constructionYear-value').textContent,`${year} körüli`);chooseConstructionYear(t,year,true);assert.equal(t.document.getElementById('constructionYear-value').textContent,String(year));
  chooseConstructionYear(t,1950);assert.equal(t.document.getElementById('constructionYear-exact-field').hidden,true);assert.equal(t.document.getElementById('f-constructionYearExact').checked,false);assert.equal(t.document.getElementById('constructionYear-value').textContent,'1950 vagy az előtti');
- chooseConstructionYear(t,null);assert.equal(t.document.getElementById('constructionYear-value').textContent,'Nem adom meg / fogalmam sincs');chooseConstructionYear(t,year,true);
+ chooseConstructionYear(t,null);assert.equal(t.document.getElementById('constructionYear-value').textContent,'Nincs megadva');chooseConstructionYear(t,year,true);
  await advanceEditor(t,4);for(const name of ['balcony','airConditioning','privateGarden','insulated','solarPanels'])for(const value of [null,true,false,null]){chooseOptionalCard(t,name,value);assert.equal(t.document.getElementById('f-'+name).value,value==null?'':String(value));}
  chooseOptionalCard(t,'airConditioning',true);await editorAction(t,'editor-back');assert.equal(t.document.getElementById('f-constructionYear').value,String(year));assert.equal(t.document.getElementById('f-constructionYearExact').checked,true);await advanceEditor(t,5);submitEditor(t);await settle();
  const property=t.model.getState().properties.find(row=>row.id==='own-p1');assert.equal(property.constructionYear,year);assert.equal(property.constructionYearExact,true);assert.equal(property.airConditioning,true);assert.equal(property.balcony,null);
@@ -3841,11 +3841,11 @@ test('floor exclusions, raised ground floors and legacy exact upper floors survi
  const raw=configuredCriteriaRaw('property');Object.assign(raw.properties.find(item=>item.id==='own-p1'),{floor:12,buildingFloors:12,floorIsUpperRange:false});
  const t=await setup({initialRaw:raw});t.ui.openEditor('property','own-p1');const form=t.document.getElementById('entity-form');
  const floor=t.document.getElementById('f-floor'),floorCards=t.document.getElementById('entity-form').querySelectorAll('button').filter(button=>button.dataset.buildingNumber==='floor');
- assert.equal(floor.type,'hidden');assert.deepEqual(floorCards.map(button=>button.dataset.buildingNumberValue),['-1','0','0.5','1','2','3','4','5','6','7','8','9','10','other']);
+ assert.equal(floor.type,'hidden');assert.deepEqual(floorCards.map(button=>button.dataset.buildingNumberValue),['-1','0','0.5','1','2','3','4','5','6','7','8','other']);
  assert.equal(floor.value,'12','An existing exact upper floor remains available through the Other control');assert.equal(t.document.getElementById('f-floorOther').value,'12');
- const buildingFloors=t.document.getElementById('f-buildingFloors'),buildingOther=t.document.getElementById('f-buildingFloorsOther');assert.equal(buildingFloors.type,'hidden');assert.equal(buildingOther.type,'number');assert.equal(buildingOther.getAttribute('min'),'11');assert.equal(buildingOther.getAttribute('max'),'200');assert.equal(buildingOther.step,'1');assert.equal(buildingOther.required,true);
+ const buildingFloors=t.document.getElementById('f-buildingFloors'),buildingOther=t.document.getElementById('f-buildingFloorsOther');assert.equal(buildingFloors.type,'hidden');assert.equal(buildingOther.type,'number');assert.equal(buildingOther.getAttribute('min'),'9');assert.equal(buildingOther.getAttribute('max'),'200');assert.equal(buildingOther.step,'1');assert.equal(buildingOther.required,true);
  await advanceEditor(t,5);submitEditor(t);await settle();let property=t.model.getState().properties.find(item=>item.id==='own-p1');assert.equal(property.floor,12);assert.equal(property.floorIsUpperRange,false);assert.equal(property.buildingFloors,12,'Opening and saving an old profile must preserve the exact floor used for top-floor checks');
- t.ui.openEditor('property','own-p1');await advanceEditor(t,3);chooseOptionalCard(t,'floor',9);await advanceEditor(t,5);submitEditor(t);await settle();property=t.model.getState().properties.find(item=>item.id==='own-p1');assert.equal(property.floor,9);assert.equal(property.floorIsUpperRange,false,'Selecting the numbered card means the exact ninth floor');
+ t.ui.openEditor('property','own-p1');await advanceEditor(t,3);chooseOptionalCard(t,'floor',9);await advanceEditor(t,5);submitEditor(t);await settle();property=t.model.getState().properties.find(item=>item.id==='own-p1');assert.equal(property.floor,9);assert.equal(property.floorIsUpperRange,false,'The Other control preserves the exact ninth floor');
  t.ui.openEditor('property','own-p1');await advanceEditor(t,3);chooseOptionalCard(t,'floor',.5);chooseOptionalCard(t,'buildingFloors',0);await advanceEditor(t,4);chooseOptionalCard(t,'privateGarden',false);assert.equal(t.document.getElementById('f-sharedGarden'),null);
  await advanceEditor(t,5);submitEditor(t);await settle();property=t.model.getState().properties.find(item=>item.id==='own-p1');assert.equal(property.floor,.5);assert.equal(property.floorIsUpperRange,false);assert.equal(property.buildingFloors,0);assert.equal(property.privateGarden,false);assert.equal(Object.hasOwn(property,'sharedGarden'),false);
  t.ui.openEditor('property','own-p1');assert.equal(t.document.getElementById('f-floor').value,'0.5');assert.equal(t.document.getElementById('f-buildingFloors').value,'0');assert.equal(t.document.getElementById('f-privateGarden').value,'false');
@@ -3855,6 +3855,14 @@ test('floor exclusions, raised ground floors and legacy exact upper floors survi
  t.ui.openEditor('search','own-s1');for(const id of ['f-excludeTopFloor','f-excludeGroundFloorAndBelow','f-airConditioning','f-privateGarden']){assert.equal(t.document.getElementById(id).checked,true);changeChoice(t,t.document.getElementById(id),false);}
  await advanceEditor(t,5);submitEditor(t);await settle();search=t.model.getState().searches.find(item=>item.id==='own-s1');for(const key of ['excludeTopFloor','excludeGroundFloorAndBelow','airConditioning','privateGarden'])assert.equal(search[key],false,key);assert.equal(Object.hasOwn(search,'sharedGarden'),false);
  assert.notEqual(t.document.getElementById('entity-form'),form);
+ for(const [value,stale] of [[9,''],[10,'12']]){
+  const draft=onboardingHelpers.createDraft('property',{type:'Lakás',floor:value,buildingFloors:value},{editor:{floorOther:stale,buildingFloorsOther:stale}});
+  const resumed=await setup({hash:'#onboarding',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)}});
+  for(const name of ['floor','buildingFloors']){
+   assert.equal(resumed.document.getElementById('f-'+name).value,String(value));
+   assert.equal(resumed.document.getElementById('f-'+name+'Other').value,String(value),'A formerly numbered draft value must survive unused Other metadata');
+  }
+ }
 });
 
 test('garden controls apply only to flats while air conditioning remains available on other search types',async()=>{
@@ -4131,7 +4139,7 @@ test('seller illustrated amenities cycle through yes, no and unspecified on actu
  const t=await setup({initialRaw:configuredCriteriaRaw('property')});t.ui.openEditor('property','own-p1');await advanceEditor(t,4);
  const names=['balcony','airConditioning','privateGarden','insulated','solarPanels'];
  for(const name of names){const input=t.document.getElementById('f-'+name),radios=t.document.getElementById('entity-form').querySelectorAll('input').filter(control=>control.type==='radio'&&control.name===name);assert.equal(input.type,'hidden');assert.equal(input.name,name);assert.deepEqual(radios,[]);for(const value of ['true','false','']){chooseOptionalCard(t,name,value);assert.equal(input.value,value);assert.equal(t.document.getElementById('amenity-cycle-'+name).dataset.state,value||'unknown');}}
- await advanceEditor(t,5);submitEditor(t);await settle();let property=t.model.getState().properties.find(item=>item.id==='own-p1');for(const name of names)assert.equal(property[name],null,`${name} remains unspecified after selecting Nem adom meg`);
+ await advanceEditor(t,5);submitEditor(t);await settle();let property=t.model.getState().properties.find(item=>item.id==='own-p1');for(const name of names)assert.equal(property[name],null,`${name} remains unspecified after selecting Nincs megadva`);
  t.ui.openEditor('property','own-p1');await advanceEditor(t,4);for(const [index,name] of names.entries())chooseOptionalCard(t,name,index%2?'false':'true');await advanceEditor(t,5);submitEditor(t);await settle();property=t.model.getState().properties.find(item=>item.id==='own-p1');for(const [index,name] of names.entries())assert.equal(property[name],index%2===0,`${name} preserves its explicit illustrated state`);
 });
 

@@ -318,7 +318,7 @@ test('construction years distinguish unknown, pre-1950, approximate and exact va
   const year=constructionYearNow();assert.equal(CONSTRUCTION_YEAR_MIN,1950);
   assert.deepEqual(FINANCING_OPTIONS,['Önerő','Főként önerő','Hitel']);
   assert.deepEqual(normalizeConstructionYear({}),{constructionYear:null,constructionYearExact:false});
-  assert.equal(constructionYearLabel({constructionYear:null}),'Nem adom meg / fogalmam sincs');
+  assert.equal(constructionYearLabel({constructionYear:null}),'Nincs megadva');
   assert.equal(constructionYearLabel({constructionYear:1950}),'1950 vagy az előtti');
   assert.equal(constructionYearLabel({constructionYear:1987}),'1987 körüli');
   assert.equal(constructionYearLabel({constructionYear:1987,constructionYearExact:true}),'1987');

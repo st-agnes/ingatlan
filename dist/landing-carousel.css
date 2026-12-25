@@ -37,13 +37,17 @@
 .landing-carousel-status.is-error{left:0;bottom:0;width:auto;height:auto;max-width:100%;padding:3px 5px;clip-path:none;white-space:normal;background:#ffffffed;color:#6b4035;font-size:11px;line-height:1.4;border-radius:4px}
 .landing-carousel-status:empty{display:none}
 .landing-carousel.is-single .landing-carousel-window{cursor:default}
-.landing-home .landing-desktop-only,.landing-home .landing-mobile-only,.landing-home .landing-carousel-heading,.landing-home .landing-carousel-extra-link,.landing-carousel-drag-band{display:none}
+.landing-home .landing-desktop-only,.landing-home .landing-mobile-only,.landing-home .landing-carousel-extra-link,.landing-carousel-drag-band{display:none}
+.landing-home .landing-compact-showcase .landing-carousel-heading{display:block;font-family:inherit;line-height:normal;margin:0 0 8px;text-align:center}
+.landing-home .landing-carousel-heading>.landing-desktop-only{display:block}
+.landing-home .landing-demands .landing-carousel-heading{color:#8f5b35}
+.landing-home .landing-properties .landing-carousel-heading{color:#456a51}
 @media(max-width:720px){
  .landing-home .landing-compact-showcase>.landing-demands{grid-row:1}
  .landing-home .landing-compact-showcase>.landing-search-focus{grid-row:2}
  .landing-home .landing-compact-showcase>.landing-properties{grid-row:3}
  .landing-home .landing-mobile-only{display:inline}
- .landing-home .landing-compact-showcase .landing-carousel-heading{display:block;font-size:14px;line-height:20px;font-weight:650;letter-spacing:0;margin:0 0 5px;text-align:center}
+ .landing-home .landing-carousel-heading>.landing-desktop-only{display:none}
  .landing-home .landing-compact-showcase>.landing-ad-row:has(.landing-carousel){padding:6px 4px}
  .landing-home .landing-compact-showcase .landing-carousel-window{height:200px}
  .landing-home .landing-compact-showcase .landing-carousel-item{top:0}
@@ -72,7 +76,6 @@
 @media(max-width:360px) and (max-height:620px){
  .landing-home .landing-compact-showcase{gap:4px}
  .landing-home .landing-compact-showcase>.landing-ad-row:has(.landing-carousel){padding:4px}
- .landing-home .landing-compact-showcase .landing-carousel-heading{margin-bottom:0}
  .landing-home .landing-compact-showcase .landing-carousel-window{height:188px}
  .landing-home .landing-compact-showcase .landing-carousel .compact-listing-card{height:186px;min-height:186px}
  .landing-home .landing-compact-showcase>.landing-search-focus{padding-top:4px}
@@ -88,7 +91,6 @@
  .landing-home .landing-compact-showcase>.landing-demands{grid-column:auto;grid-area:demands}
  .landing-home .landing-compact-showcase>.landing-properties{grid-column:auto;grid-area:properties}
  .landing-home .landing-desktop-only{display:block}
- .landing-home .landing-compact-showcase .landing-carousel-heading{display:block;font-size:15px;line-height:21px;font-weight:650;letter-spacing:0;margin:0 0 6px;text-align:center}
  .landing-home .landing-compact-showcase .landing-demand-footer{position:relative;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);align-items:start;gap:18px;margin-top:9px}
  .landing-home .landing-compact-showcase .landing-demand-footer:after{content:'';position:absolute;left:54%;top:3px;bottom:3px;width:1px;background:#d9c6af;pointer-events:none}
  .landing-home .landing-compact-showcase .landing-demand-footer>.landing-text-link,.landing-home .landing-compact-showcase .landing-property-footer>.landing-text-link{display:inline-flex;font-size:13px;line-height:1.45;text-decoration:underline;text-underline-offset:3px;white-space:normal;justify-content:center;text-align:center}

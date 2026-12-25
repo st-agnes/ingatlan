@@ -37,7 +37,7 @@ export function constructionAgeForProperty(value = {}, year = constructionYearNo
 }
 export function constructionYearLabel(value = {}) {
   const {constructionYear:year,constructionYearExact:exact}=normalizeConstructionYear(value);
-  return year == null ? 'Nem adom meg / fogalmam sincs' : year === CONSTRUCTION_YEAR_MIN ? '1950 vagy az előtti' : exact ? String(year) : `${year} körüli`;
+  return year == null ? 'Nincs megadva' : year === CONSTRUCTION_YEAR_MIN ? '1950 vagy az előtti' : exact ? String(year) : `${year} körüli`;
 }
 export const VIEW_OPTIONS = Object.freeze(['Kertre néző','Utcai','Udvari','Panorámás']);
 export const HEATING_OPTIONS = Object.freeze(['Gázkazán / cirkó','Gázkonvektor','Távfűtés','Házközponti fűtés','Hőszivattyú','Fűtő klíma','Elektromos fűtés','Fa- / vegyes tüzelésű kazán','Pelletkazán','Kályha / cserépkályha','Kandalló','Egyéb','Nincs fűtés']);

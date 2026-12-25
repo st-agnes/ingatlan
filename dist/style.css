@@ -1298,3 +1298,5 @@ button.public-author-name:focus-visible{outline:3px solid #cc996d;outline-offset
 @media(min-width:1024px){
  .landing-home .landing-header,.landing-home .landing-main{max-width:none;padding-left:var(--site-brand-left);padding-right:var(--site-brand-left)}
 }
+
+.entity-wizard .editor-header>.editor-intro-note{grid-column:1/-1;margin:0}
