@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import vm from 'node:vm';
+import {isLandProperty} from '../dist/land-attributes.js';
 
 const source=await fs.readFile(new URL('../dist/app.js',import.meta.url),'utf8');
 const lifecycle=source.slice(source.indexOf('let activeProfileProgress='),source.indexOf('function cancelWorkspaceRead('));
@@ -80,7 +81,7 @@ function harness(initial=snapshot()){
  const ctx=vm.createContext({model:{activate:async(kind,id)=>{calls.push({kind,id});return {kind,id};}},state:initial,session:'session-a',landingSessionSnapshot:null,pendingOnboardingCreated:null,pendingOnboardingEntity:null,listingProfilePicker:null,publicListingView:null,activityPagingCancellations:0,cancelActivityPaging:()=>{ctx.activityPagingCancellations++;},
   Date:{now:()=>now},setTimeout:(callback,delay)=>{const id=++serial;timers.set(id,{callback,due:now+delay,delay});return id;},clearTimeout:id=>timers.delete(id),
   onboardingSessionKey:()=>ctx.session,sameActive:(a,b)=>(!a?.id&&!b?.id)||(a?.kind===b?.kind&&a?.id===b?.id),
-  document,window:{matchMedia:()=>({matches:false})},esc,icon:name=>`<svg data-icon="${name}" aria-hidden="true"></svg>`,num:value=>new Intl.NumberFormat('hu-HU',{maximumFractionDigits:1}).format(value||0),photo:entity=>entity?.images?.[0]||'/assets/living.jpg',rangeLabel:(min,max,unit)=>`${min??''}${min!==null&&min!==undefined&&max!==null&&max!==undefined?'–':''}${max??''} ${unit}`,roomLabel:item=>`${item.rooms??item.fullRooms??0} szoba`,locationLabel:entity=>entity?.city||entity?.location||entity?.locations?.join(', ')||'',entityLocations:entity=>(entity?.locations||[]).map(label=>({label})),locationSummary:entity=>esc(entity?.city||entity?.location||entity?.locations?.join(', ')||'')
+  isLandProperty,document,window:{matchMedia:()=>({matches:false})},esc,icon:name=>`<svg data-icon="${name}" aria-hidden="true"></svg>`,num:value=>new Intl.NumberFormat('hu-HU',{maximumFractionDigits:1}).format(value||0),photo:entity=>entity?.images?.[0]||'/assets/living.jpg',rangeLabel:(min,max,unit)=>`${min??''}${min!==null&&min!==undefined&&max!==null&&max!==undefined?'–':''}${max??''} ${unit}`,roomLabel:item=>`${item.rooms??item.fullRooms??0} szoba`,locationLabel:entity=>entity?.city||entity?.location||entity?.locations?.join(', ')||'',entityLocations:entity=>(entity?.locations||[]).map(label=>({label})),locationSummary:entity=>esc(entity?.city||entity?.location||entity?.locations?.join(', ')||'')
  });
  vm.runInContext(lifecycle+';globalThis.progressTest={activateProfile,observeActiveProfile,clearActiveProfileProgress,syncActiveProfileProgressSession,get current(){return activeProfileProgress;},get observation(){return activeProfileObservation;}};',ctx);
  const api=ctx.progressTest;api.observeActiveProfile(initial);

@@ -41,7 +41,7 @@ async function checkLand({buyer,seller,baseProperty,searchBody}){
   assert.equal(search.airConditioning,false);assert.equal(search.privateGarden,false);assert.equal(search.moveIn,'');
   await call('/me/active',{token:buyer,method:'PUT',body:{kind:'search',id:search.id}});
   const feed=await call('/feed',{token:buyer});const card=feed.items.find(item=>item.propertyId===land.id);
-  assert.ok(card,'Selected land conditions must use the SQL discovery path');assert.equal(card.score,100);
+  assert.ok(card,'Selected land conditions must use the SQL discovery path');assert.equal(card.compatibilityScore,100);
   for(const field of landPropertyFields)assert.deepEqual(card.property[field],land[field],`Feed lost ${field}`);
   await call('/me/active',{token:seller,method:'PUT',body:{kind:'property',id:land.id}});
   const sellerFeed=await call('/feed',{token:seller});

@@ -176,7 +176,7 @@ async function fresh(f){
   row.entities.properties.forEach(canonicalNeighborhoods);
   for(const property of row.entities.properties){
    if(property.type==='Telek'){
-    assert.equal(property.condition,'');assert.equal(property.rooms,0);assert.equal(property.wholeRooms,null);assert.equal(property.halfRooms,null);assert.equal(property.lotArea,null);
+    assert.equal(property.condition,'');assert.equal(property.rooms,0);assert.equal(property.wholeRooms,null);assert.equal(property.halfRooms,null);assert.equal(property.lotArea,null);assert.equal(property.floor,null);assert.equal(property.buildingFloors,null);
     const expected=DEMO_FIXTURES.find(item=>item.kind==='property'&&item.owner===user.key&&item.input.title===property.title)?.input;assert.ok(expected);
     for(const field of ['landType','landPosition','landZone','maxBuildability','maxBuildingHeight','landElectricity','landWater','landGas','landSewer'])assert.deepEqual(property[field],expected[field]);
    }else assert.ok(['Felújítandó','Átlagos','Jó','Új/felújított'].includes(property.condition),'Every residential seller fixture has its required canonical condition');
@@ -187,8 +187,8 @@ async function fresh(f){
    if(['Lakás','Üzlethelyiség'].includes(property.type)){
     assert.ok(property.floor!==null&&Number.isFinite(property.floor),'A floor-bearing fixture has a known floor');
     assert.ok(Number.isInteger(property.buildingFloors)&&property.buildingFloors>=0,'A floor-bearing fixture has a known building floor count');
-   }else if(['Ház','Telek'].includes(property.type)){
-    assert.equal(property.floor,null);assert.equal(property.buildingFloors,null,'House and land fixtures must not retain inapplicable apartment floor fields');
+   }else if(property.type==='Ház'){
+    assert.equal(property.floor,null);assert.equal(property.buildingFloors,null,'House fixtures must not retain inapplicable apartment floor fields');
    }
   }
   assert.equal(row.entities.searchRequests.length,DEMO_FIXTURES.filter(item=>item.owner===user.key&&item.kind==='search').length);

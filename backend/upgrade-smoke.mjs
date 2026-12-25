@@ -82,7 +82,7 @@ for(const oldProperty of sellerEntities.properties) {
  if(['Lakás','Üzlethelyiség'].includes(oldProperty.type)){
   assert.ok(oldProperty.floor!==null&&Number.isFinite(oldProperty.floor),'The authorized TEST upgrade must complete missing floors before enforcing the required metadata');
   assert.ok(Number.isInteger(oldProperty.buildingFloors)&&(oldProperty.buildingFloors>=Math.max(0,Math.ceil(oldProperty.floor))||oldProperty.floor===0.5&&oldProperty.buildingFloors===0),'The completed top floor must contain the retained property floor');
- }else if(['Ház','Telek'].includes(oldProperty.type)){
+ }else if(oldProperty.type==='Ház'){
   assert.equal(oldProperty.floor,null);assert.equal(oldProperty.buildingFloors,null);
  }
  const halfSteps=oldProperty.rooms*2;
