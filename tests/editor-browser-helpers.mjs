@@ -95,13 +95,16 @@ export async function fillRequiredSellerAttributes(page, interact, {condition = 
 
 async function setFloorCards(page, name, value, interact) {
   const input = await editorField(page, '#f-' + name, interact), target = value == null ? '' : String(value), before = await input.inputValue();
-  if (before === target) return input;
-  const choice = Number(target) > 10 ? 'other' : target || (Number(before) > 10 ? 'other' : before);
-  const card = page.locator(`.building-floor-row[data-building-number="${name}"][data-building-number-value="${choice}"]`);
-  if (!(Number(target) > 10 && Number(before) > 10)) await press(page, card, interact);
-  if (target && Number(target) > 10) await page.locator('#f-' + name + 'Other').fill(target);
+  const mode = await page.locator('#' + name + '-group').getAttribute('data-choice-mode');
+  if (before === target && mode !== 'legacy-upper') return input;
+  const choice = Number(target) > 8 ? 'other' : target;
+  const card = target
+    ? page.locator(`.building-floor-row[data-building-number="${name}"][data-building-number-value="${choice}"]`)
+    : page.locator(`[data-building-number="${name}"][aria-pressed="true"]`);
+  if (!target || await card.getAttribute('aria-pressed') !== 'true') await press(page, card, interact);
+  if (target && Number(target) > 8) await page.locator('#f-' + name + 'Other').fill(target);
   assert.equal(await input.inputValue(), target);
-  if (target && Number(target) > 10) await assertRequiredFieldLabels(page);
+  if (target && Number(target) > 8) await assertRequiredFieldLabels(page);
   return input;
 }
 
@@ -137,7 +140,7 @@ export async function setConstructionYear(page, value, interact, {exact = false}
     assert.equal((await page.locator('#constructionYear-value').innerText()).trim(), exact ? String(year) : `${year} körüli`);
   } else {
     assert.equal(await precision.isVisible(), false);assert.equal(await precision.isChecked(), false);
-    assert.equal((await page.locator('#constructionYear-value').innerText()).trim(), year == null ? 'Nem adom meg / fogalmam sincs' : '1950 vagy az előtti');
+    assert.equal((await page.locator('#constructionYear-value').innerText()).trim(), year == null ? 'Nincs megadva' : '1950 vagy az előtti');
   }
   return input;
 }
@@ -240,7 +243,7 @@ export async function assertNullableAmenities(page, interact) {
     assert.equal(await input.getAttribute('type'), 'hidden');assert.equal(await card.count(), 1);
     assert.equal(await page.locator(`input[type="radio"][name="${name}"]`).count(), 0);
     await setAttributeChoice(page, name, '', interact);
-    for (const [value, text] of [['true','Van'],['false','Nincs'],['','Nem adom meg']]) {
+    for (const [value, text] of [['true','Van'],['false','Nincs'],['','Nincs megadva']]) {
       await press(page, card, interact);assert.equal(await input.inputValue(), value);assert.equal((await page.locator(`#${name}-state`).innerText()).trim(), text);
       const state = await page.locator(`#${name}-state`).evaluate(element => ({background:getComputedStyle(element).backgroundColor,icon:element.querySelector('svg')?getComputedStyle(element.querySelector('svg')).color:null}));
       if(value===''){assert.notEqual(state.background,'rgb(255, 255, 255)');assert.equal(state.icon,null);}else{assert.equal(state.background,'rgb(255, 255, 255)');const channels=(state.icon?.match(/\d+/g)||[]).slice(0,3).map(Number);assert.equal(channels.length,3);assert.ok(value==='true'?channels[1]>channels[0]&&channels[1]>channels[2]:channels[0]>channels[1]&&channels[0]>channels[2],'The present/absent icon has its green/red state color');}
@@ -273,8 +276,8 @@ export async function assertBuildingSelectors(page, interact) {
   const floorBefore = await page.locator('#f-floor').inputValue(), heightBefore = await page.locator('#f-buildingFloors').inputValue();
   const rows = name => page.locator(`.building-floor-row[data-building-number="${name}"]`);
   const values = name => rows(name).evaluateAll(buttons => buttons.map(button => button.dataset.buildingNumberValue));
-  assert.deepEqual((await values('floor')).sort(), ['-1', '0', '0.5', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'other'].sort());
-  assert.deepEqual((await values('buildingFloors')).sort(), ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'other'].sort());
+  assert.deepEqual((await values('floor')).sort(), ['-1', '0', '0.5', '1', '2', '3', '4', '5', '6', '7', '8', 'other'].sort());
+  assert.deepEqual((await values('buildingFloors')).sort(), ['0', '1', '2', '3', '4', '5', '6', '7', '8', 'other'].sort());
   assert.equal(await page.locator('.building-selector-height .building-stack').evaluate(element=>getComputedStyle(element).borderLeftStyle),'dashed','Building height uses a dashed outline');
   assert.equal(await page.locator('.building-selector-floor .building-stack').evaluate(element=>getComputedStyle(element).borderLeftStyle),'solid','The exact floor is drawn within a solid building');
   assert.equal(await page.locator('.building-selector-height .building-stack').evaluate(element=>getComputedStyle(element).borderBottomStyle),'solid','Only the sides and upper outline are dashed');
