@@ -5,11 +5,15 @@ import {CONDITION_OPTIONS,BUILDING_OPTIONS,CONSTRUCTION_AGE_OPTIONS,VIEW_OPTIONS
   FLOOR_OPTIONS,normalizeCondition,normalizeBuilding,normalizeHeating,normalizeSearchAttributes,constructionAgeForProperty} from './attributes.js';
 
 import {energyIndex,knownEnergyRating} from './energy-rating.js';
+import {LAND_TYPE_OPTIONS,LAND_POSITION_OPTIONS,LAND_ZONE_OPTIONS,LAND_UTILITY_OPTIONS,landUtilityLabel} from './land-attributes.js';
+
+const landZones=LAND_ZONE_OPTIONS.map(option=>option.value).filter(Boolean);
+const landUtilities=LAND_UTILITY_OPTIONS.map(option=>option.value).filter(Boolean);
 
 const FOCUS_WEIGHTS=Object.freeze({maxPrice:32,minRooms:22,minArea:16,condition:10,floor:7,elevator:5,balcony:4,
-  building:3,heatingType:2.5,minEnergyRating:3,constructionAge:2,ceilingHeight:1.5,maxArea:1.25,maxRooms:1,minPrice:.75,view:.5,airConditioning:3,privateGarden:3});
+  building:3,heatingType:2.5,minEnergyRating:3,constructionAge:2,ceilingHeight:1.5,maxArea:1.25,maxRooms:1,minPrice:.75,view:.5,airConditioning:3,privateGarden:3,landType:22,landPosition:7,landZone:10,minBuildability:16,minBuildingHeight:3,landElectricity:3,landWater:3,landGas:3,landSewer:3});
 export const MATCH_WEIGHTS=Object.freeze({maxPrice:1.2,minRooms:1.1,minArea:1,condition:.36,floor:.25,elevator:.09,balcony:.04,
-  building:.0225,heatingType:.0169,minEnergyRating:.04,constructionAge:.0144,ceilingHeight:.01,maxArea:.16,maxRooms:.16,minPrice:.09,view:.01,airConditioning:.04,privateGarden:.04,location:1.5});
+  building:.0225,heatingType:.0169,minEnergyRating:.04,constructionAge:.0144,ceilingHeight:.01,maxArea:.16,maxRooms:.16,minPrice:.09,view:.01,airConditioning:.04,privateGarden:.04,location:1.5,landType:.64,landPosition:.25,landZone:.36,minBuildability:.49,minBuildingHeight:.09,landElectricity:.04,landWater:.04,landGas:.04,landSewer:.04});
 export const LOCATION_DISTANCE_SCALE_KM=20;
 const norm=value=>String(value??'').normalize('NFD').replace(/\p{M}/gu,'').trim().toUpperCase();
 const clamp=value=>Math.min(1,Math.max(0,value));
@@ -47,10 +51,17 @@ export function prepareSearch(input={}, {perspective='buyer'}={}) {
   }
   for(const id of districtIds)if(cities.has(getLocation(id).city))districtIds.delete(id);
   const type=norm(search.type);
-  const prepared={[compiledMarker]:true,search,cities,districtIds,neighborhoodIds,streetIds,locationLabels:chosen.map(location=>location.label),type,house:type==='HAZ',flat:type==='LAKAS',
+  const prepared={[compiledMarker]:true,search,cities,districtIds,neighborhoodIds,streetIds,locationLabels:chosen.map(location=>location.label),type,house:type==='HAZ',flat:type==='LAKAS',land:type==='TELEK',
     hasNonStreetLocations:cities.size>0||districtIds.size>0||neighborhoodIds.size>0,
     conditions:new Set(search.conditions.map(normalizeCondition)),buildings:new Set(search.buildings.map(normalizeBuilding)),
-    heating:new Set(search.heatingTypes),ages:new Set(search.constructionAges),views:new Set(search.views),floors:search.floors};
+    heating:new Set(search.heatingTypes),ages:new Set(search.constructionAges),views:new Set(search.views),floors:search.floors,
+    landTypes:new Set((search.landTypes||[]).map(value=>canon(value,LAND_TYPE_OPTIONS))),
+    landPositions:new Set((search.landPositions||[]).map(value=>canon(value,LAND_POSITION_OPTIONS))),
+    landZones:new Set((search.landZones||[]).map(value=>canon(value,landZones))),
+    landElectricity:new Set((search.landElectricityOptions||[]).map(value=>canon(value,landUtilities))),
+    landWater:new Set((search.landWaterOptions||[]).map(value=>canon(value,landUtilities))),
+    landGas:new Set((search.landGasOptions||[]).map(value=>canon(value,landUtilities))),
+    landSewer:new Set((search.landSewerOptions||[]).map(value=>canon(value,landUtilities)))};
   prepared.conditionMinimum=prepared.conditions.size?Math.min(...[...prepared.conditions].map(conditionIndex)):null;
   prepared.specificity=specificityOf(prepared);
   return prepared;
@@ -94,7 +105,7 @@ export function evaluateMatch(property,input,{includeReasons=true,perspective='b
   const exactLocation=exactLocationMatch(p,q);
   const knownDistance=typeof locationDistanceKm==='number'&&Number.isFinite(locationDistanceKm)&&locationDistanceKm>=0;
   if(!p||p.archived||s.archived||p.ownerId===s.ownerId||!place||(!exactLocation&&(!q.hasNonStreetLocations||!knownDistance))
-      ||q.type&&norm(p.type)!==q.type||!Number.isFinite(Number(p.price))||!Number.isFinite(Number(p.area))||!Number.isFinite(roomTotal(p)))
+      ||q.type&&norm(p.type)!==q.type||!Number.isFinite(Number(p.price))||!Number.isFinite(Number(p.area))||!q.land&&!Number.isFinite(roomTotal(p)))
     return {eligible:false,isExact:false,score:0,reasons:[],matchDetails:p&&includeReasons?explainMatch(p,q,place,exactLocation,locationDistanceKm):[]};
   let distanceSquared=0;const differences=[];
   function add(key,active,penalty,label){if(!active)return;const amount=Math.max(0,penalty);distanceSquared+=MATCH_WEIGHTS[key]*amount*amount;if(amount>0)differences.push(label);}
@@ -103,36 +114,45 @@ export function evaluateMatch(property,input,{includeReasons=true,perspective='b
     distanceSquared+=MATCH_WEIGHTS.location*distance*distance;
     differences.push('Helyszín');
   }
-  for(const [field,minimum,maximum,minLabel,maxLabel] of [['price','minPrice','maxPrice','Minimumár','Maximumár'],['rooms','minRooms','maxRooms','Minimum szobaszám','Maximum szobaszám'],['area','minArea','maxArea','Minimum alapterület','Maximum alapterület']]){
+  for(const [field,minimum,maximum,minLabel,maxLabel] of [['price','minPrice','maxPrice','Minimumár','Maximumár'],...(q.land?[]:[['rooms','minRooms','maxRooms','Minimum szobaszám','Maximum szobaszám']]),['area','minArea','maxArea',q.land?'Minimum telekterület':'Minimum alapterület',q.land?'Maximum telekterület':'Maximum alapterület']]){
     const value=field==='rooms'?roomTotal(p):Number(p[field]);
     add(minimum,s[minimum]!=null&&Number(s[minimum])>0,(Number(s[minimum])-value)/(Number(s[minimum])>0?Number(s[minimum]):1),minLabel);
     add(maximum,s[maximum]!=null,Number(s[maximum])>0?(value-Number(s[maximum]))/Number(s[maximum]):value>Number(s[maximum])?1:0,maxLabel);
   }
-  const actualCondition=conditionIndex(p.condition);
-  add('condition',q.conditions.size,actualCondition<0||q.conditionMinimum<0?1:(q.conditionMinimum-actualCondition)/3,'Állapot');
-  const floor=!knownFloor(p)?null:Number(p.floor);
-  let floorLoss=q.floors.length?(floor==null?1:Math.min(...q.floors.map(wanted=>wanted===8&&floor>=8?0:Math.abs(wanted-floor)))/5):s.atticPreference==='only'?1:0;
-  if(s.higherFloorWithElevator&&p.elevator===true&&q.floors.length&&floor!=null&&floor>Math.max(...q.floors))floorLoss=0;
-  if(s.atticPreference==='only')floorLoss=Math.min(floorLoss,p.isAttic===true?0:1);
-  if(s.excludeTopFloor&&!belowTopFloor(p))floorLoss=Math.max(floorLoss,1);
-  if(s.excludeGroundFloorAndBelow&&!aboveGroundFloor(p))floorLoss=Math.max(floorLoss,1);
-  if(s.atticPreference==='exclude'&&p.isAttic!==false)floorLoss=Math.max(floorLoss,1);
-  add('floor',!q.house&&(q.floors.length||s.excludeTopFloor||s.excludeGroundFloorAndBelow||s.atticPreference),floorLoss,'Emelet');
-  add('elevator',!q.house&&s.elevator,p.elevator?0:1,'Lift');
-  add('balcony',!q.house&&s.balcony,p.balcony?0:1,'Erkély');
-  add('airConditioning',s.airConditioning,p.airConditioning===true?0:1,'Légkondi');
-  add('privateGarden',q.flat&&s.privateGarden,p.privateGarden===true?0:1,'Saját kert');
-  add('building',q.buildings.size,categoryLoss(normalizeBuilding(p.building),q.buildings,BUILDING_OPTIONS),'Falazat');
-  add('heatingType',q.heating.size,categoryLoss(normalizeHeating(p.heatingType),q.heating,HEATING_OPTIONS),'Fűtés típusa');
-  const energyMinimum=energyIndex(s.minEnergyRating),energyActual=knownEnergyRating(p);
-  add('minEnergyRating',energyMinimum>=0,energyActual<0?1:(energyMinimum-energyActual)/11,'Minimum energetikai besorolás');
-  const age=CONSTRUCTION_AGE_OPTIONS.indexOf(canon(constructionAgeForProperty(p),CONSTRUCTION_AGE_OPTIONS));
-  add('constructionAge',q.ages.size,age<0?1:Math.min(...[...q.ages].map(value=>Math.abs(CONSTRUCTION_AGE_OPTIONS.indexOf(value)-age)))/4,'Építési kor');
-  add('ceilingHeight',!!s.ceilingHeight,known(canon(p.ceilingHeight,CEILING_HEIGHT_OPTIONS),CEILING_HEIGHT_OPTIONS)&&canon(p.ceilingHeight,CEILING_HEIGHT_OPTIONS)===s.ceilingHeight?0:1,'Belmagasság');
-  add('view',q.views.size,categoryLoss(canon(p.view,VIEW_OPTIONS),q.views,VIEW_OPTIONS),'Kilátás');
+  if(q.land){
+    for(const [key,selected,options,label] of [['landType',q.landTypes,LAND_TYPE_OPTIONS,'Telek típusa'],['landPosition',q.landPositions,LAND_POSITION_OPTIONS,'Fekvés'],['landZone',q.landZones,landZones,'Övezeti besorolás']])
+      add(key,selected.size,categoryLoss(canon(p[key],options),selected,options),label);
+    for(const [key,field,label] of [['minBuildability','maxBuildability','Beépíthetőség'],['minBuildingHeight','maxBuildingHeight','Építménymagasság']])
+      add(key,s[key]!=null,p[field]==null||!Number.isFinite(Number(p[field]))?1:Number(s[key])>0?(Number(s[key])-Number(p[field]))/Number(s[key]):0,label);
+    for(const [key,selected,label] of [['landElectricity',q.landElectricity,'Villany'],['landWater',q.landWater,'Víz'],['landGas',q.landGas,'Gáz'],['landSewer',q.landSewer,'Csatorna']])
+      add(key,selected.size,categoryLoss(canon(p[key],landUtilities),selected,landUtilities),label);
+  }else{
+    const actualCondition=conditionIndex(p.condition);
+    add('condition',q.conditions.size,actualCondition<0||q.conditionMinimum<0?1:(q.conditionMinimum-actualCondition)/3,'Állapot');
+    const floor=!knownFloor(p)?null:Number(p.floor);
+    let floorLoss=q.floors.length?(floor==null?1:Math.min(...q.floors.map(wanted=>wanted===8&&floor>=8?0:Math.abs(wanted-floor)))/5):s.atticPreference==='only'?1:0;
+    if(s.higherFloorWithElevator&&p.elevator===true&&q.floors.length&&floor!=null&&floor>Math.max(...q.floors))floorLoss=0;
+    if(s.atticPreference==='only')floorLoss=Math.min(floorLoss,p.isAttic===true?0:1);
+    if(s.excludeTopFloor&&!belowTopFloor(p))floorLoss=Math.max(floorLoss,1);
+    if(s.excludeGroundFloorAndBelow&&!aboveGroundFloor(p))floorLoss=Math.max(floorLoss,1);
+    if(s.atticPreference==='exclude'&&p.isAttic!==false)floorLoss=Math.max(floorLoss,1);
+    add('floor',!q.house&&(q.floors.length||s.excludeTopFloor||s.excludeGroundFloorAndBelow||s.atticPreference),floorLoss,'Emelet');
+    add('elevator',!q.house&&s.elevator,p.elevator?0:1,'Lift');
+    add('balcony',!q.house&&s.balcony,p.balcony?0:1,'Erkély');
+    add('airConditioning',s.airConditioning,p.airConditioning===true?0:1,'Légkondi');
+    add('privateGarden',q.flat&&s.privateGarden,p.privateGarden===true?0:1,'Saját kert');
+    add('building',q.buildings.size,categoryLoss(normalizeBuilding(p.building),q.buildings,BUILDING_OPTIONS),'Falazat');
+    add('heatingType',q.heating.size,categoryLoss(normalizeHeating(p.heatingType),q.heating,HEATING_OPTIONS),'Fűtés típusa');
+    const energyMinimum=energyIndex(s.minEnergyRating),energyActual=knownEnergyRating(p);
+    add('minEnergyRating',energyMinimum>=0,energyActual<0?1:(energyMinimum-energyActual)/11,'Minimum energetikai besorolás');
+    const age=CONSTRUCTION_AGE_OPTIONS.indexOf(canon(constructionAgeForProperty(p),CONSTRUCTION_AGE_OPTIONS));
+    add('constructionAge',q.ages.size,age<0?1:Math.min(...[...q.ages].map(value=>Math.abs(CONSTRUCTION_AGE_OPTIONS.indexOf(value)-age)))/4,'Építési kor');
+    add('ceilingHeight',!!s.ceilingHeight,known(canon(p.ceilingHeight,CEILING_HEIGHT_OPTIONS),CEILING_HEIGHT_OPTIONS)&&canon(p.ceilingHeight,CEILING_HEIGHT_OPTIONS)===s.ceilingHeight?0:1,'Belmagasság');
+    add('view',q.views.size,categoryLoss(canon(p.view,VIEW_OPTIONS),q.views,VIEW_OPTIONS),'Kilátás');
+  }
   const isExact=differences.length===0;
   const score=isExact?100:Math.min(99,Math.max(0,Math.round(100*Math.exp(-Math.sqrt(distanceSquared)))));
-  return {eligible:true,isExact,score,reasons:!includeReasons?[]:isExact?['Megfelelő elhelyezkedés','A megadott árkereten belül','Megfelelő alapterület és szobaszám']:differences.map(label=>`${label}: eltérés a kereséstől`),
+  return {eligible:true,isExact,score,reasons:!includeReasons?[]:isExact?['Megfelelő elhelyezkedés','A megadott árkereten belül',q.land?'Megfelelő telekterület és telekjellemzők':'Megfelelő alapterület és szobaszám']:differences.map(label=>`${label}: eltérés a kereséstől`),
     distanceSquared,locationDistanceKm:exactLocation?0:locationDistanceKm,
     matchDetails:includeReasons?explainMatch(p,q,place,exactLocation,locationDistanceKm):[]};
 }
@@ -165,6 +185,25 @@ function explainMatch(p,q,place,exactLocation,locationDistanceKm){
   add('location','Helyszín',q.locationLabels.join(' vagy '),actualLocation,exactLocation);
   if(q.type)add('type','Ingatlantípus',s.type,p.type||'Nincs megadva',norm(p.type)===q.type);
   bounds('price','Ár',Number(p.price),s.minPrice,s.maxPrice,'M Ft');
+  if(q.land){
+    bounds('area','Telekterület',Number(p.area),s.minArea,s.maxArea,'m²');
+    for(const [key,selected,options,label] of [['landType',q.landTypes,LAND_TYPE_OPTIONS,'Telek típusa'],['landPosition',q.landPositions,LAND_POSITION_OPTIONS,'Fekvés'],['landZone',q.landZones,landZones,'Övezeti besorolás']]){
+      if(!selected.size)continue;
+      const actual=canon(p[key],options),expected=options.filter(value=>selected.has(value));
+      add(key,label,expected.length?expected.join(' vagy '):'Ismeretlen feltétel',options.includes(actual)?actual:'Nincs megadva',options.includes(actual)&&selected.has(actual));
+    }
+    for(const [key,field,label,unit] of [['minBuildability','maxBuildability','Beépíthetőség','%'],['minBuildingHeight','maxBuildingHeight','Építménymagasság','m']]){
+      if(s[key]==null)continue;
+      const known=p[field]!=null&&Number.isFinite(Number(p[field]));
+      add(key,label,`legalább ${detailNumber(s[key])} ${unit}`,known?`${detailNumber(p[field])} ${unit}`:'Nincs megadva',known&&Number(p[field])>=Number(s[key]));
+    }
+    for(const [key,selected,label] of [['landElectricity',q.landElectricity,'Villany'],['landWater',q.landWater,'Víz'],['landGas',q.landGas,'Gáz'],['landSewer',q.landSewer,'Csatorna']]){
+      if(!selected.size)continue;
+      const actual=canon(p[key],landUtilities),expected=landUtilities.filter(value=>selected.has(value));
+      add(key,label,expected.length?expected.map(landUtilityLabel).join(' vagy '):'Ismeretlen feltétel',landUtilities.includes(actual)?landUtilityLabel(actual):'Nincs megadva',landUtilities.includes(actual)&&selected.has(actual));
+    }
+    return details;
+  }
   bounds('rooms','Szobaszám',roomTotal(p),s.minRooms,s.maxRooms,'szoba');
   bounds('area','Alapterület',Number(p.area),s.minArea,s.maxArea,'m²');
   if(q.conditions.size){
@@ -201,9 +240,15 @@ function explainMatch(p,q,place,exactLocation,locationDistanceKm){
   return details;
 }
 
-/** Positive quality adjustment is capped at 25%; living size and price dominate. */
+/** Positive quality adjustment is capped at 25%; size and price dominate. */
 export function valueForMoney(p={}){
   const area=Number(p.area),price=Number(p.price);if(!(area>0)||!(price>0))return 0;
+  if(norm(p.type)==='TELEK'){
+    const utility=value=>value==='plot'?.02:value==='street'?.005:0;
+    const quality=clamp(Number(p.maxBuildability||0)/100)*.1+clamp(Number(p.maxBuildingHeight||0)/12)*.02
+      +utility(p.landElectricity)+utility(p.landWater)+utility(p.landGas)+utility(p.landSewer);
+    return area/price*(1+Math.min(.25,quality));
+  }
   const house=norm(p.type)==='HAZ',plot=house?Math.max(0,Number(p.lotArea)||0):0;
   let quality=Math.max(0,conditionIndex(p.condition))/3*.05;
   const building=normalizeBuilding(p.building);
@@ -229,12 +274,19 @@ function specificityOf(q){
   const coverage=q.cities.size+q.districtIds.size/23+q.neighborhoodIds.size/100+q.streetIds.size/10000;
   selected+=coverage>0?8/(1+Math.log2(1+coverage)):0;
   function add(weight,strength){total+=weight;selected+=weight*clamp(strength);}
-  for(const [minimum,maximum] of [['minPrice','maxPrice'],['minArea','maxArea'],['minRooms','maxRooms']]){
+  for(const [minimum,maximum] of [['minPrice','maxPrice'],['minArea','maxArea'],...(q.land?[]:[['minRooms','maxRooms']])]){
     const min=s[minimum]!=null&&Number(s[minimum])>0,max=s[maximum]!=null;
     const strength=min&&max?.5+.5*clamp(Number(s[maximum])>0?Number(s[minimum])/Number(s[maximum]):1):.5;
     add(FOCUS_WEIGHTS[minimum],min?strength:0);add(FOCUS_WEIGHTS[maximum],max?strength:0);
   }
   const category=(count,choices)=>count?1/Math.sqrt(Math.min(count,choices)):0;
+  if(q.land){
+    for(const [key,choices,options] of [['landType',q.landTypes,LAND_TYPE_OPTIONS],['landPosition',q.landPositions,LAND_POSITION_OPTIONS],['landZone',q.landZones,landZones],['landElectricity',q.landElectricity,landUtilities],['landWater',q.landWater,landUtilities],['landGas',q.landGas,landUtilities],['landSewer',q.landSewer,landUtilities]])
+      add(FOCUS_WEIGHTS[key],category(choices.size,options.length));
+    add(FOCUS_WEIGHTS.minBuildability,s.minBuildability!=null?.5+.5*clamp(Number(s.minBuildability)/100):0);
+    add(FOCUS_WEIGHTS.minBuildingHeight,s.minBuildingHeight!=null?.5+.5*clamp(Number(s.minBuildingHeight)/20):0);
+    return Math.max(0,Math.min(100,Math.round(100*selected/total)));
+  }
   add(FOCUS_WEIGHTS.condition,q.conditionMinimum==null?0:(q.conditionMinimum+1)/4);
   add(FOCUS_WEIGHTS.building,category(q.buildings.size,BUILDING_OPTIONS.length));
   add(FOCUS_WEIGHTS.heatingType,category(q.heating.size,HEATING_OPTIONS.length));

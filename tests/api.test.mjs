@@ -1482,23 +1482,13 @@ test('required seller facts block ordinary API writes while a frozen old receipt
  const replay=JSON.parse(calls.at(-1).body);assert.equal(replay.condition,'');assert.equal(replay.floor,null);assert.equal(replay.buildingFloors,null);
 });
 
-test('frozen plot creations retain historical floor wire values while ordinary plot saves clear irrelevant metadata',async()=>{
+test('land creations and updates share canonical facts without historical residential clauses',async()=>{
  const calls=routes({'/api/properties':options=>response({id:ids.property,...JSON.parse(options.body)},201)});
- const creationRequestId='1252f520-aefe-4a9c-b1b6-932ef64fe38a';
- const old={...exactAddress,title:'Korábban elmentett telek',locationId:'city:Debrecen',type:'Telek',price:40,area:500,rooms:1,
-   floor:'9',buildingFloors:'12',floorIsUpperRange:'true',isAttic:'true'};
- await adapter().saveEntity('property',old,undefined,{creationRequestId});
- const replay=JSON.parse(calls.at(-1).body);
- assert.deepEqual([replay.floor,replay.buildingFloors,replay.floorIsUpperRange,replay.isAttic],[9,12,true,true],
-   'The server must receive the original typed fields so an accepted old creation receipt retains its request hash');
- assert.equal(replay.creationRequestId,creationRequestId);
- await adapter().saveEntity('property',old);
- const ordinary=JSON.parse(calls.at(-1).body);
- assert.deepEqual([ordinary.floor,ordinary.buildingFloors,ordinary.floorIsUpperRange,ordinary.isAttic],[null,null,false,null]);
- const before=calls.length;
- await assert.rejects(adapter().saveEntity('property',{...old,floor:'invalid'},undefined,{creationRequestId}),/emelet|magasföldszint/);
- await assert.rejects(adapter().saveEntity('property',{...old,buildingFloors:8},undefined,{creationRequestId}),/magasabb/);
- assert.equal(calls.length,before,'Frozen relay still validates the historical field types and floor consistency');
+ const value={...exactAddress,title:'Önálló telek',locationId:'city:Debrecen',type:'Telek',price:40,area:500,rooms:3,condition:'invalid',floor:'invalid',buildingFloors:8,wholeRooms:-1,landType:'Lakóövezeti telek',landPosition:'Belterület',landZone:'Lke',maxBuildability:30,maxBuildingHeight:7.5,landElectricity:'plot',landWater:'street',landGas:'none'};
+ const saved=await adapter().saveEntity('property',value);const body=JSON.parse(calls.at(-1).body);
+ for(const field of ['landType','landPosition','landZone','maxBuildability','maxBuildingHeight','landElectricity','landWater','landGas'])assert.equal(saved[field],value[field],field);
+ assert.deepEqual([body.rooms,body.wholeRooms,body.halfRooms,body.condition,body.floor,body.buildingFloors,body.lotArea],[0,null,null,'',null,null,null]);
+ const count=calls.length;await assert.rejects(adapter().saveEntity('property',{...value,landElectricity:'available'}),/telekadat/);assert.equal(calls.length,count);
 });
 
 test('message reads send only explicit deduplicated IDs and preserve per-message timestamps',async()=>{
@@ -1687,4 +1677,14 @@ test('construction year writes use canonical values and frozen category requests
  const search=await adapter().saveEntity('search',searchData);assert.equal(JSON.parse(calls[3].body).higherFloorWithElevator,true);assert.equal(search.higherFloorWithElevator,true);
  await adapter().saveEntity('search',{...searchData,type:'Ház'});assert.equal(JSON.parse(calls[4].body).higherFloorWithElevator,false);
  const {higherFloorWithElevator,...legacySearch}=searchData;await adapter().saveEntity('search',legacySearch,undefined,{creationRequestId:key});assert.equal(Object.hasOwn(JSON.parse(calls[5].body),'higherFloorWithElevator'),false);
+});
+
+test('land search requests and safe public detail keep every land criterion and discard residential constraints',async()=>{
+ const calls=routes({'/api/searches':options=>response({id:ids.search,...JSON.parse(options.body)},201)});
+ const data={title:'Telket keresek',type:'Telek',locationIds:['city:Debrecen'],maxPrice:70,minArea:600,landTypes:['Lakóövezeti telek','Egyéb telek'],landPositions:['Belterület'],landZones:['Lke'],minBuildability:0,minBuildingHeight:6,landElectricityOptions:['plot','street'],landWaterOptions:['plot'],landGasOptions:['none'],landSewerOptions:[],minRooms:4,conditions:['invalid'],floors:['invalid'],balcony:true,elevator:true};
+ const saved=await adapter().saveEntity('search',data),body=JSON.parse(calls.at(-1).body);
+ for(const field of ['landTypes','landPositions','landZones','minBuildability','minBuildingHeight','landElectricityOptions','landWaterOptions','landGasOptions','landSewerOptions'])assert.deepEqual(saved[field],data[field],field);
+ assert.deepEqual([body.minRooms,body.conditions,body.floors,body.balcony,body.elevator],[null,[],[],false,false]);
+ const detail=publicListingFromApi('search','search-'+'a'.repeat(64),{kind:'search',sourceKey:'search-'+'a'.repeat(64),listing:{...body,title:'Telket keresek',ownerId:'secret',phone:'secret'}});
+ assert.deepEqual(detail.listing.landTypes,data.landTypes);assert.equal(detail.listing.minBuildability,0);assert.equal(Object.hasOwn(detail.listing,'phone'),false);
 });

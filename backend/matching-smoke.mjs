@@ -3,7 +3,7 @@ import {withTestAddress} from './smoke-address.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {assertNoContactData} from './smoke-privacy.mjs';
-import {evaluateMatch} from '../dist/matching.js';
+import {evaluateMatch,valueForMoney,searchSpecificity} from '../dist/matching.js';
 
 const origin = new URL(process.argv[2] || 'http://127.0.0.1:3000');
 if (process.env.CI !== 'true' || origin.protocol !== 'http:'
@@ -257,7 +257,8 @@ assert.equal((await feed(seller,true)).items.length,0);
 
 // The compact reverse-location index must follow edits atomically, retain a
 // search only once when both its city and its area match, and preserve links
-// across an ordinary title-only update. This type has no baseline fixtures.
+// across an ordinary title-only update. Seeded land searches may also appear;
+// count this specific pair so unrelated candidates cannot mask a duplicate.
 const mappingHome = await property('Location-index holiday property', {
   type:'Telek',city:'Solymár',locationId:'city:Solymár'
 });
@@ -267,27 +268,32 @@ const mappingTown = 'Budakeszi';
 const mappingBody = {...searchBase,type:'Telek',title:'Location-index holiday search',
   city:mappingTown,locationIds:[`city:${mappingTown}`]};
 const mappingSearch = await search(mappingBody.title,mappingBody,secondBuyer);
+function mappedCard(page){
+  const rows=page.items.filter(item=>searchId(item)===mappingSearch.id);
+  assert.equal(rows.length,1,'The reverse index must return the target search exactly once');
+  return rows[0];
+}
 await activate(seller,'property',mappingHome.id);
 const initialMapping=await feed(seller);assert.equal(initialMapping.stage,'approximate');assert.equal(initialMapping.requiresApproximateConsent,false);
-assert.equal(initialMapping.items.length,1);assert.equal(searchId(initialMapping.items[0]),mappingSearch.id);
-assert.equal(initialMapping.items[0].isExact,false,'A search outside the property location is partial, not an exact reverse-index result');
-assert.ok(score(initialMapping.items[0])>=20&&score(initialMapping.items[0])<100,
+const initialMapped=mappedCard(initialMapping);
+assert.equal(initialMapped.isExact,false,'A search outside the property location is partial, not an exact reverse-index result');
+assert.ok(score(initialMapped)>=20&&score(initialMapped)<100,
   'The reverse-index fixture must retain an eligible partial result before its location edit');
 async function editMapping(locationIds,title=mappingBody.title){
   await api('/searches/'+mappingSearch.id,{token:secondBuyer.token,method:'PUT',body:{...mappingBody,locationIds,title}});
 }
 async function oneMappedSearch(){
   const page=await feed(seller,true);
-  assert.equal(page.items.length,1,'Overlapping selected locations must not duplicate a search');
-  assert.equal(searchId(page.items[0]),mappingSearch.id);assert.equal(score(page.items[0]),100);
+  const card=mappedCard(page);
+  assert.equal(page.stage,'exact');assert.equal(card.isExact,true);assert.equal(score(card),100);
 }
 await editMapping(['area:Budapest','city:Solymár']);
 await oneMappedSearch();
 await editMapping([`city:${mappingTown}`]);
 const remapped=await feed(seller,true);
-assert.equal(remapped.items.length,1);assert.equal(searchId(remapped.items[0]),mappingSearch.id);
-assert.equal(remapped.items[0].isExact,false,'Editing locations must remove the previous exact reverse-index match');
-assert.ok(score(remapped.items[0])>=20&&score(remapped.items[0])<100,
+const remappedCard=mappedCard(remapped);
+assert.equal(remappedCard.isExact,false,'Editing locations must remove the previous exact reverse-index match');
+assert.ok(score(remappedCard)>=20&&score(remappedCard)<100,
   'Removing the exact selection must preserve the eligible nearby partial, not silently empty the result');
 const mappedLocations=['city:Solymár','city:Tiszafüred'];
 await editMapping(mappedLocations);
@@ -297,16 +303,31 @@ await oneMappedSearch();
 
 // A severe size failure must keep exactly the same score after adding several
 // satisfied criteria. This runs through MySQL ranking, not just the pure engines.
-const severeHome=await property('Severe size distance regression',{type:'Telek',area:50,price:80_000_000,rooms:3});
+const severeFacts={type:'Telek',area:50,price:80_000_000,rooms:0,
+  landType:'Erdőterület',landPosition:'Zártkert',landZone:'Üü',maxBuildability:30,maxBuildingHeight:6,
+  landElectricity:'plot',landWater:'street',landGas:'none',landSewer:'plot'};
+const severeHome=await property('Severe size distance regression',severeFacts);
 const severeBody={...searchBase,type:'Telek',title:'Severe size distance search',minArea:250,maxPrice:null,minRooms:null};
 const severeSearch=await search(severeBody.title,severeBody);
 await activate(buyer,'search',severeSearch.id);
+// Existing land listings can meet this broad search. Exhaust their exact phase
+// for this disposable pair set before inspecting the intended partial result.
+for(let page=0;page<20;page++){
+  const existing=await feed(buyer);
+  if(existing.stage!=='exact')break;
+  assert.ok(page<19,'The size regression must exhaust the seeded exact land matches');
+  for(const item of existing.items)await decide(buyer,{id:item.propertyId},severeSearch,false);
+}
 const sizeOnly=(await feed(buyer,true)).items.find(item=>propertyId(item)===severeHome.id);
 assert.ok(sizeOnly);assert.equal(sizeOnly.isExact,false);assert.equal(score(sizeOnly),45);
-await api('/searches/'+severeSearch.id,{token:buyer.token,method:'PUT',body:{...severeBody,maxPrice:100_000_000,minRooms:1,conditions:['Jó'],buildings:['Tégla']}});
+await api('/searches/'+severeSearch.id,{token:buyer.token,method:'PUT',body:{...severeBody,maxPrice:100_000_000,
+  landTypes:[severeFacts.landType],landPositions:[severeFacts.landPosition],landZones:[severeFacts.landZone],
+  minBuildability:severeFacts.maxBuildability,minBuildingHeight:severeFacts.maxBuildingHeight,
+  landElectricityOptions:[severeFacts.landElectricity],landWaterOptions:[severeFacts.landWater],
+  landGasOptions:[severeFacts.landGas],landSewerOptions:[severeFacts.landSewer]}});
 const moreSatisfied=(await feed(buyer,true)).items.find(item=>propertyId(item)===severeHome.id);
 assert.ok(moreSatisfied);assert.equal(score(moreSatisfied),45,
-  'Satisfied price, rooms, condition and wall constraints cannot dilute an80% size shortage');
+  'Satisfied price and land criteria cannot dilute an80% size shortage');
 
 // A visible canonical street outside the chosen town must remain available as
 // a geographic partial; the street identity is mandatory on every saved property.
@@ -421,4 +442,72 @@ assert.equal(score(sellerThresholdPage.items.find(item=>searchId(item)===thresho
 assert.equal(sellerThresholdPage.items.some(item=>[sellerThreshold19.id,sellerThresholdZero.id].includes(searchId(item))),false);
 assert.ok(sellerThresholdPage.items.every(item=>score(item)>=20));
 
-console.log(`Matching API smoke passed: exact 100% and >50-candidate exhaustion, relevance20 floor and availability, active-profile match scope with account-wide conversations, value/specialization ordering, nearby location partials and hard type filters, automatic exact-first partial continuation, graded distances, privacy, mutual matches, exactly-once billing and indexed location edits/overlaps. ${feedTimes.length} real feed reads; maximum observed ${Math.round(Math.max(...feedTimes))} ms.`);
+// Land has separate facts and shares the bounded SQL ranking projections.
+const landFacts={type:'Telek',price:40_000_000,area:800000,rooms:0,landType:'Erdőterület',landPosition:'Zártkert',landZone:'Üü',
+  maxBuildability:40,maxBuildingHeight:6,landElectricity:'plot',landWater:'street',landGas:'none',landSewer:'plot'};
+const landExact=await property('Land exact matching and SQL value parity',landFacts);
+const landPartial=await property('Land minimum and utility shortfalls',{...landFacts,maxBuildability:20,landElectricity:'none'});
+const landUnknown=await property('Land unknown utility is distinct from none',{...landFacts,landGas:''});
+const landHeightShortfall=await property('Land height minimum shortfall',{...landFacts,maxBuildingHeight:3});
+const landZeroCapacity=await property('Land known zero planning capacities',{...landFacts,maxBuildability:0,maxBuildingHeight:0});
+const landUnknownCapacity=await property('Land unknown planning capacities',{...landFacts,maxBuildability:null,maxBuildingHeight:null});
+const landCriteria={
+  type:'Telek',minRooms:20,conditions:['Új/felújított'],floors:[11],minEnergyRating:'A+++',
+  maxPrice:50_000_000,minArea:800000,maxArea:800000,
+  landTypes:['Erdőterület','Egyéb telek'],landPositions:['Zártkert'],landZones:['Üü','Mk'],
+  minBuildability:40,minBuildingHeight:6,landElectricityOptions:['plot','street'],landWaterOptions:['street'],
+  landGasOptions:['none'],landSewerOptions:['plot']
+};
+const landSearch=await search('Land full criteria and SQL focus parity',landCriteria);
+assert.equal(landExact.rooms,0);assert.equal(landExact.lotArea,null);
+assert.equal(landSearch.minRooms,null);assert.deepEqual(landSearch.conditions,[]);
+await activate(buyer,'search',landSearch.id);
+const landExactPage=await feed(buyer),landExactCard=landExactPage.items.find(item=>propertyId(item)===landExact.id);
+assert.ok(landExactCard);assert.equal(landExactPage.stage,'exact');assert.equal(score(landExactCard),100);
+assert.equal(landExactCard.matchDetails.some(row=>['rooms','condition','floor','minEnergyRating'].includes(row.key)),false);
+assert.equal(landExactCard.matchDetails.find(row=>row.key==='area').label,'Telekterület');
+assert.ok(Math.abs(landExactCard.valueForMoney-valueForMoney({...landExactCard.property,price:landExactCard.property.price/1_000_000}))<1e-6);
+assert.equal(landExactCard.searchSpecificity,searchSpecificity(landExactCard.searchRequest));
+await activate(seller,'property',landExact.id);
+const landSellerCard=(await feed(seller)).items.find(item=>searchId(item)===landSearch.id);
+assert.ok(landSellerCard);assert.equal(score(landSellerCard),100);
+assert.equal(landSellerCard.searchSpecificity,searchSpecificity(landSellerCard.searchRequest,{perspective:'seller'}));
+await decide(buyer,landExact,landSearch,false);
+const landPartialPage=await feed(buyer);
+assert.equal(landPartialPage.stage,'approximate');
+for(const [candidate,expectedScore] of [[landPartial,67],[landUnknown,82],[landHeightShortfall,86],[landZeroCapacity,47],[landUnknownCapacity,47]]){
+  const card=landPartialPage.items.find(item=>propertyId(item)===candidate.id);
+  assert.ok(card,'Each land mismatch must survive complete-pool SQL ranking');assert.equal(card.isExact,false);
+  assert.equal(score(card),expectedScore);
+  assert.equal(score(card),evaluateMatch(card.property,card.searchRequest).score);
+}
+const unknownCard=landPartialPage.items.find(item=>propertyId(item)===landUnknown.id);
+assert.deepEqual(unknownCard.matchDetails.find(row=>row.key==='landGas'),{key:'landGas',label:'Gáz',expected:'Nincs',actual:'Nincs megadva',matches:false});
+const heightCard=landPartialPage.items.find(item=>propertyId(item)===landHeightShortfall.id);
+assert.deepEqual(heightCard.matchDetails.find(row=>row.key==='minBuildingHeight'),{key:'minBuildingHeight',label:'Építménymagasság',expected:'legalább 6 m',actual:'3 m',matches:false});
+
+// Zero is a known capacity, while a missing fact cannot prove even a zero
+// minimum. Exercise both SQL exact filtering and partial distance, not just DTOs.
+const landZeroSearch=await search('Land zero minimums distinguish unknown capacities',{
+  ...landCriteria,minBuildability:0,minBuildingHeight:0
+});
+assert.equal(landZeroSearch.minBuildability,0);assert.equal(landZeroSearch.minBuildingHeight,0);
+await activate(buyer,'search',landZeroSearch.id);
+const landZeroExactPage=await feed(buyer),zeroCard=landZeroExactPage.items.find(item=>propertyId(item)===landZeroCapacity.id);
+assert.equal(landZeroExactPage.stage,'exact');assert.ok(zeroCard);assert.equal(score(zeroCard),100);
+assert.equal(landZeroExactPage.items.some(item=>propertyId(item)===landUnknownCapacity.id),false);
+for(const key of ['minBuildability','minBuildingHeight']){
+  const detail=zeroCard.matchDetails.find(row=>row.key===key);
+  assert.ok(detail);assert.equal(detail.matches,true);assert.match(detail.actual,/^0 /);
+}
+for(const item of landZeroExactPage.items)await decide(buyer,{id:item.propertyId},landZeroSearch,false);
+const landZeroPartialPage=await feed(buyer),unknownCapacityCard=landZeroPartialPage.items.find(item=>propertyId(item)===landUnknownCapacity.id);
+assert.equal(landZeroPartialPage.stage,'approximate');assert.ok(unknownCapacityCard);
+assert.equal(unknownCapacityCard.isExact,false);assert.equal(score(unknownCapacityCard),47);
+for(const key of ['minBuildability','minBuildingHeight']){
+  const detail=unknownCapacityCard.matchDetails.find(row=>row.key===key);
+  assert.ok(detail);assert.equal(detail.matches,false);assert.equal(detail.actual,'Nincs megadva');
+  assert.match(detail.expected,/^legalább 0 /);
+}
+
+console.log(`Matching API smoke passed: exact 100% and >50-candidate exhaustion, land criteria/value/focus SQL parity, relevance20 floor and availability, active-profile match scope with account-wide conversations, value/specialization ordering, nearby location partials and hard type filters, automatic exact-first partial continuation, graded distances, privacy, mutual matches, exactly-once billing and indexed location edits/overlaps. ${feedTimes.length} real feed reads; maximum observed ${Math.round(Math.max(...feedTimes))} ms.`);

@@ -1,3 +1,4 @@
+import {LAND_PROPERTY_FIELDS,LAND_SEARCH_FIELDS,isLandProperty,normalizePropertyLand,normalizeSearchLand} from './land-attributes.js';
 import {MAX_PROPERTY_PHOTOS,normalizePhotoCapacity} from './property-photo-policy.js';
 import {assertDescriptionContactFree} from './contact-policy.js';
 import {normalizeUserNames,userDisplayName,publicUserFirstName} from './user-names.js';
@@ -191,6 +192,14 @@ function seed(now) {
     search('s4','u4','Közelebb a családhoz',{districts:['XI.','XXII.'],minPrice:55,maxPrice:78,minArea:50,maxArea:80,buyerName:'Réka',elevator:true,financing:'Önerő'}),
     search('incompatible-s1','u5','Tágas családi ház',{type:'Ház',districts:['II.'],maxPrice:150,minArea:100,maxArea:200,minRooms:4,maxRooms:7})
   ];
+  properties.push(
+    normalizePropertyLand(property('land-p1','u3','Építési telek csendes budai környezetben','II.','Pasarét',45,780,0,0,{type:'Telek',landType:'Lakóövezeti telek',landPosition:'Belterület',landZone:'Lke',maxBuildability:30,maxBuildingHeight:7.5,landElectricity:'plot',landWater:'plot',landGas:'street',landSewer:'street',images:[],description:'Kitalált demótelek: 780 m² terület, megadott övezet és közműállapot.'})),
+    normalizePropertyLand(property('land-p2','u1','Tágas telek szabad tervekkel','II.','Pasarét',39,920,0,0,{type:'Telek',landType:'Egyéb telek',landPosition:'Zártkert',landZone:'Mk',maxBuildability:5,maxBuildingHeight:4.5,landElectricity:'street',landWater:'none',landGas:'none',landSewer:'none',images:[],description:'Kitalált demótelek: 920 m² telekterület, a közművek részletesen megadva.'}))
+  );
+  searches.push(
+    normalizeSearchLand(search('land-s1','u3','Budai telket keresek',{type:'Telek',districts:['II.'],minPrice:null,maxPrice:55,minArea:600,maxArea:1600,landTypes:[],landPositions:['Belterület','Zártkert'],landElectricityOptions:['plot','street'],description:'Budán keresek telket önálló építési vagy kerti terveimhez.'})),
+    normalizeSearchLand(search('land-s2','u1','Lakóövezeti építési telek érdekel',{type:'Telek',districts:['II.'],minPrice:null,maxPrice:60,minArea:600,maxArea:1400,landTypes:['Lakóövezeti telek'],landZones:['Lke'],minBuildability:25,minBuildingHeight:6,landWaterOptions:['plot'],description:'Építési telket keresek legalább 25% beépíthetőséggel.'}))
+  );
   const decisions = [
     {id:'seed-prelike',actorKind:'property',actorId:'p1',propertyId:'p1',searchId:'own-s1',liked:true,createdAt:time},
     {id:'seed-buyer-prelike',actorKind:'search',actorId:'s1',propertyId:'own-p1',searchId:'s1',liked:true,createdAt:time}
@@ -206,7 +215,7 @@ function seed(now) {
 
 // Public preview history is in memory only and never touches the saved workspace.
 const publicDemoSelections=new Map();
-const publicDemoType=type=>['Lakás','Ház'].includes(type)?type:'Ingatlan';
+const publicDemoType=type=>['Lakás','Ház','Telek','Nyaraló','Garázs','Iroda','Üzlethelyiség','Egyéb'].includes(type)?type:'Ingatlan';
 const publicDemoBucket=(value,limits)=>{if(value==null)return 'open';const index=limits.findIndex(limit=>Number(value)<limit);return index<0?limits.length:index;};
 // Only fictional browser-demo IDs reach this deterministic identity helper.
 // Hosted source identities are SHA256-derived by the backend, never generated from browser input.
@@ -304,7 +313,7 @@ export function demoPublicListing(kind,key) {
   if(!entity)throw new Error('A hirdetés nem érhető el.');
   const owner=sample.users.find(user=>user.id===entity.ownerId),title=publicTitle(entity.title,kind==='property'?'Eladó ingatlan':'Ingatlant keresnek');
   const ownerFirstName=publicUserFirstName(owner),ownerAccountType=normalizeAccountType(owner?.accountType);
-  const fields=kind==='property'?['type','description','price','area','rooms','wholeRooms','halfRooms','lotArea','floor','floorIsUpperRange','buildingFloors','isAttic','condition','building','constructionYear','constructionYearExact','constructionAge','view','ceilingHeight','heatingType','insulated','energyRating','energyRatingScheme','airConditioning','solarPanels','parkingTypes','parkingType','balcony','elevator','privateGarden','hideStreet','hideHouseNumber','images']:['type','description','minPrice','maxPrice','minArea','maxArea','minRooms','maxRooms','conditions','buildings','constructionAges','views','ceilingHeight','floors','heatingTypes','atticPreference','minEnergyRating','excludeTopFloor','higherFloorWithElevator','excludeGroundFloorAndBelow','airConditioning','privateGarden','balcony','elevator','moveIn','financing'];
+  const fields=kind==='property'?['type','description','price','area','rooms','wholeRooms','halfRooms','lotArea','floor','floorIsUpperRange','buildingFloors','isAttic','condition','building','constructionYear','constructionYearExact','constructionAge','view','ceilingHeight','heatingType','insulated','energyRating','energyRatingScheme','airConditioning','solarPanels','parkingTypes','parkingType','balcony','elevator','privateGarden','hideStreet','hideHouseNumber','images',...LAND_PROPERTY_FIELDS]:['type','description','minPrice','maxPrice','minArea','maxArea','minRooms','maxRooms','conditions','buildings','constructionAges','views','ceilingHeight','floors','heatingTypes','atticPreference','minEnergyRating','excludeTopFloor','higherFloorWithElevator','excludeGroundFloorAndBelow','airConditioning','privateGarden','balcony','elevator','moveIn','financing',...LAND_SEARCH_FIELDS];
   const normalized=kind==='property'?normalizePropertyAttributes(entity):{...normalizeSearchAttributes(entity),maxPrice:publicMaxPrice(entity)};
   const listing={title,...Object.fromEntries(fields.filter(field=>Object.hasOwn(normalized,field)).map(field=>[field,clone(normalized[field])]))};
   if(kind==='property'){
@@ -1147,7 +1156,7 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
         Object.assign(entity,kind==='property'?normalizePropertyAttributes(entity,{strict:true,previous:existing}):normalizeSearchAttributes(entity,{strict:true}));
         delete entity.secondaryHeatingType; delete entity.sharedGarden;
         if(kind==='property'){
-          for(const field of ['price','area','rooms']){entity[field]=numeric(entity[field],NaN);if(!Number.isFinite(entity[field])||entity[field]<=0||(field==='rooms'&&entity[field]>1000))throw new Error('Az ár, az alapterület és a szobaszám legyen pozitív szám.');}
+          for(const field of ['price','area',...(isLandProperty(entity)?[]:['rooms'])]){entity[field]=numeric(entity[field],NaN);if(!Number.isFinite(entity[field])||entity[field]<=0||(field==='rooms'&&entity[field]>1000))throw new Error(isLandProperty(entity)?'Az ár és a telekterület legyen pozitív szám.':'Az ár, az alapterület és a szobaszám legyen pozitív szám.');}
           entity.district=String(entity.district||'').trim();entity.neighborhood=String(entity.neighborhood||'');
           if(entity.type==='Ház'&&(!Number.isFinite(entity.lotArea)||entity.lotArea<=0||entity.lotArea>10000000))throw new Error('A telekméret pozitív szám legyen.');
           entity.images=Array.isArray(entity.images)?entity.images.filter(u=>typeof u==='string'&&/^(https?:\/\/|\/assets\/|data:image\/(png|jpe?g|webp|gif);base64,)/i.test(u)):[];

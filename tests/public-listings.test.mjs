@@ -478,3 +478,18 @@ test('detail relevance and all own-profile choices share the compatibility palet
   }
  }
 });
+
+test('land listings show planning limits and utilities without residential facts',()=>{
+ const land={...property,listing:{...property.listing,type:'Telek',area:1200,rooms:0,wholeRooms:null,halfRooms:null,landType:'Lakóövezeti telek',landPosition:'Belterület',landZone:'Lke',maxBuildability:0,maxBuildingHeight:6.5,landElectricity:'plot',landWater:'street',landGas:'none',landSewer:''}};
+ const markup=publicListingMarkup(land);
+ for(const value of ['Lakóövezeti telek','Belterület','Lke','0%','6,5 m','Telken belül','Utcában'])assert.ok(markup.includes(value),value);
+ assert.doesNotMatch(markup,/<dt>(?:Szobák|Állapot|Emelet|Falazat|Fűtés típusa|Lift|Erkély)<\/dt>/);
+ assert.doesNotMatch(publicPropertyCard({...land.listing,sourceKey:key}),/szoba/);
+});
+test('land search pages expose minimum planning criteria and no room bounds',()=>{
+ const listing={type:'Telek',title:'Építési telket keresek',locations:['Debrecen'],maxPrice:40,minArea:600,maxArea:1500,minRooms:3,maxRooms:5,landTypes:['Lakóövezeti telek'],landPositions:['Belterület'],landZones:['Lke'],minBuildability:30,minBuildingHeight:6,landElectricityOptions:['plot','street'],landWaterOptions:['plot']};
+ const markup=publicListingMarkup({kind:'search',key:searchKey,sourceKey:searchKey,title:listing.title,ownerFirstName:'Anna',listing});
+ for(const value of ['Minimum beépíthetőség','30%','Minimum épületmagasság','6 m','Lke'])assert.ok(markup.includes(value),value);
+ assert.doesNotMatch(markup,/<dt>(?:Szobaszám|Állapot|Emelet|Falazat|Fűtés típusa|Lift|Költözés)<\/dt>/);
+ assert.doesNotMatch(publicSearchCard({...listing,key:searchKey,sourceKey:searchKey}),/szoba/);
+});

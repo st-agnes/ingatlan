@@ -13,7 +13,7 @@ if os.environ.get('CI') != 'true' or len(sys.argv) not in (2, 3) or not re.fullm
 
 def query(sql):
     result = subprocess.run(['docker', 'exec', '--env', 'MYSQL_PWD=ci-only-password', sys.argv[1],
-                             'mysql', '--user=otthonra', '--batch', '--skip-column-names',
+                             'mysql', '--default-character-set=utf8mb4', '--user=otthonra', '--batch', '--skip-column-names',
                              'otthonra_ci', '--execute', sql], capture_output=True, text=True)
     if result.returncode:
         raise SystemExit('The disposable onboarding database assertion failed; SQL and credentials were not printed.')
@@ -27,11 +27,45 @@ for table in ['Properties', 'SearchRequests']:
     assert index == ['0\tOwnerId,CreationRequestId'], 'Owner-scoped retry uniqueness must be enforced by MySQL.'
 assert query("SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='20261118-idempotent-entity-creation'") == ['1']
 assert query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND COLUMN_NAME='Neighborhood'") == ['0'], 'Property neighborhood names must derive from canonical memberships, without a stored text column.'
+assert query("SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='20261226-land-property-profiles'") == ['1']
+assert query("SELECT CONSTRAINT_NAME FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_NAME IN ('CK_Properties_LandAttributes','CK_SearchRequests_LandAttributes') ORDER BY CONSTRAINT_NAME") == ['CK_Properties_LandAttributes', 'CK_SearchRequests_LandAttributes']
+for table, fields in [('Properties', ['MaxBuildability', 'MaxBuildingHeight']), ('SearchRequests', ['MinBuildability', 'MinBuildingHeight'])]:
+    actual = query(f"SELECT COLUMN_NAME,NUMERIC_PRECISION,NUMERIC_SCALE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='{table}' AND COLUMN_NAME IN ('{fields[0]}','{fields[1]}') ORDER BY COLUMN_NAME")
+    assert actual == [fields[0] + '\t5\t2', fields[1] + '\t6\t2'], 'Land numeric storage must match the validated API bounds.'
 if len(sys.argv) == 3:
     for table in ['Properties', 'SearchRequests']:
         assert query(f"SELECT COUNT(*) FROM {table}")[0] != '0', 'The legacy upgrade must retain existing entities.'
         assert query(f"SELECT COUNT(*) FROM {table} WHERE CreationRequestId IS NOT NULL OR CreationRequestHash IS NOT NULL") == ['0'], 'Existing entities must keep nullable creation receipts.'
-    print('Legacy onboarding upgrade: existing entities retained, nullable receipt columns and unique owner indexes added exactly once.')
+    fixture_path = Path(os.environ.get('OTTHONRA_UPGRADE_FIXTURE', '.local/schema-upgrade-fixture.json'))
+    fixture = json.loads(fixture_path.read_text(encoding='utf-8'))
+    assert all(field in fixture for field in ('landPropertyId', 'landSearchId', 'propertyId')), 'The upgrade fixture must record explicit land profile IDs before the schema downgrade.'
+    try:
+        land_property_id, land_search_id, residential_property_id = [str(uuid.UUID(fixture[field])) for field in ('landPropertyId', 'landSearchId', 'propertyId')]
+    except (ValueError, TypeError, AttributeError):
+        raise AssertionError('The upgrade fixture contains an invalid profile identity.') from None
+
+    def clean_land(table, profile_id, cleared):
+        counts = query(f"SELECT COUNT(*),COALESCE(SUM(CASE WHEN Type='Telek' THEN 1 ELSE 0 END),0),COALESCE(SUM(CASE WHEN {cleared} THEN 1 ELSE 0 END),0) FROM {table} WHERE Id='{profile_id}'")
+        assert len(counts) == 1, 'Land upgrade verification must return one aggregate row.'
+        found, land, clean = map(int, counts[0].split('\t'))
+        assert (found, land, clean) == (1, 1, 1), f'{table} land upgrade invariant failed: found={found}, land={land}, cleared={clean}; expected all counts to equal 1.'
+
+    clean_land('Properties', land_property_id, "Rooms=0 AND WholeRooms IS NULL AND HalfRooms IS NULL AND LotArea IS NULL AND `Condition`='' AND Building='' AND Balcony IS NULL AND Elevator=0 AND Floor IS NULL AND BuildingFloors IS NULL")
+    clean_land('SearchRequests', land_search_id, "MinRooms IS NULL AND MaxRooms IS NULL AND Balcony=0 AND Elevator=0 AND MoveIn=''")
+    def rejected(table, assignment, predicate):
+        result = subprocess.run(['docker', 'exec', '--env', 'MYSQL_PWD=ci-only-password', sys.argv[1],
+                                 'mysql', '--default-character-set=utf8mb4', '--user=otthonra', '--batch', '--skip-column-names', 'otthonra_ci', '--execute',
+                                 f"START TRANSACTION; UPDATE {table} SET {assignment} WHERE {predicate} LIMIT 1; ROLLBACK;"], capture_output=True, text=True)
+        assert result.returncode != 0, 'MySQL must reject invalid land data independently of API validation.'
+        assert '3819' in result.stderr or '1048' in result.stderr, 'A land write must fail its CHECK or NOT NULL constraint.'
+
+    for assignment in ["LandWater='available'", "LandType='unknown'", "LandZone='unknown'", 'MaxBuildability=101', 'MaxBuildingHeight=-1', 'Rooms=1']:
+        rejected('Properties', assignment, f"Id='{land_property_id}'")
+    rejected('Properties', "LandWater='plot'", f"Id='{residential_property_id}'")
+    for assignment in ["LandWaterOptionsJson='[\"available\"]'", "LandWaterOptionsJson='[[\"plot\"]]'", "LandWaterOptionsJson='[1]'", "LandWaterOptionsJson='{}'", "LandWaterOptionsJson='[\"plot\",\"plot\"]'", 'LandWaterOptionsJson=NULL', 'MinBuildability=101', 'MinBuildingHeight=-1', 'MinRooms=1']:
+        rejected('SearchRequests', assignment, f"Id='{land_search_id}'")
+    query(f"START TRANSACTION; UPDATE Properties SET MaxBuildability=0,MaxBuildingHeight=0,LandWater='plot' WHERE Id='{land_property_id}'; UPDATE SearchRequests SET MinBuildability=0,MinBuildingHeight=0,LandWaterOptionsJson='[\"plot\",\"street\"]' WHERE Id='{land_search_id}'; ROLLBACK;")
+    print('Legacy onboarding upgrade: existing entities retained, nullable receipts, unique owner indexes and clean land metadata verified.')
     raise SystemExit(0)
 
 fixture = json.loads(Path('.local/onboarding-fixture.json').read_text())

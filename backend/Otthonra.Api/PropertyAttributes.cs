@@ -96,6 +96,7 @@ public static class PropertyAttributes
 
     public static bool Compatible(Property property, SearchRequest search)
     {
+        if (LandAttributes.IsLand(search.Type)) return LandAttributes.Compatible(property, search);
         var conditions = Dto.Strings(search.ConditionsJson).Select(NormalizeCondition).ToArray();
         var buildings = Dto.Strings(search.BuildingsJson).Select(NormalizeBuilding).ToArray();
         var floors = Floors(search.FloorsJson);

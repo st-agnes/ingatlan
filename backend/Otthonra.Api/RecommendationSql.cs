@@ -83,6 +83,7 @@ public static class RecommendationSql
         var maxPrice = sellerPerspective ? "COALESCE(s.`PublicMaxPrice`,s.`MaxPrice`)" : "s.`MaxPrice`";
         var house = Equal("s.`Type`", "Ház");
         var flat = Equal("s.`Type`", "Lakás");
+        var land = Equal("s.`Type`", "Telek");
         var floorKnown = "(p.`Floor` IS NOT NULL AND p.`Floor` BETWEEN -5 AND 200 AND (p.`Floor`=0.5 OR MOD(p.`Floor`,1)=0))";
         var top = "(CASE WHEN p.`Floor`=0.5 AND p.`BuildingFloors`=0 THEN 0.5 ELSE p.`BuildingFloors` END)";
         var belowTop = $"({floorKnown} AND NOT p.`FloorIsUpperRange` AND p.`BuildingFloors` BETWEEN 0 AND 200 AND p.`Floor`<{top})";
@@ -120,6 +121,23 @@ public static class RecommendationSql
             ("CeilingLoss",MatchingRanking.CeilingWeight,$"CASE WHEN TRIM(s.`CeilingHeight`)='' THEN 0 WHEN {Canonical("p.`CeilingHeight`",PropertyAttributes.CeilingHeights)}<>'' AND {Canonical("p.`CeilingHeight`",PropertyAttributes.CeilingHeights)}={Canonical("s.`CeilingHeight`",PropertyAttributes.CeilingHeights)} THEN 0 ELSE 1 END"),
             ("ViewLoss",MatchingRanking.ViewWeight,CategoryLoss("p.`View`","s.`ViewsJson`",PropertyAttributes.Views))
         };
+        // Old rows may retain residential criteria after their type changed.
+        // Telek uses its own criteria even before those rows are normalized.
+        for (var index = 0; index < terms.Count; index++)
+        {
+            var term = terms[index];
+            if (term.Alias is not ("MinPriceLoss" or "MaxPriceLoss" or "MinAreaLoss" or "MaxAreaLoss"))
+                terms[index] = (term.Alias, term.Weight, $"CASE WHEN {land} THEN 0 ELSE ({term.Loss}) END");
+        }
+        void LandTerm(string alias, decimal weight, string loss) => terms.Add((alias, weight, $"CASE WHEN {land} THEN ({loss}) ELSE 0 END"));
+        LandTerm("LandTypeLoss", MatchingRanking.LandTypeWeight, CategoryLoss("p.`LandType`", "s.`LandTypesJson`", LandAttributes.Types));
+        LandTerm("LandPositionLoss", MatchingRanking.LandPositionWeight, CategoryLoss("p.`LandPosition`", "s.`LandPositionsJson`", LandAttributes.Positions));
+        LandTerm("LandZoneLoss", MatchingRanking.LandZoneWeight, CategoryLoss("p.`LandZone`", "s.`LandZonesJson`", LandAttributes.Zones));
+        LandTerm("BuildabilityLoss", MatchingRanking.BuildabilityWeight, LandMinimum("p.`MaxBuildability`", "s.`MinBuildability`"));
+        LandTerm("BuildingHeightLoss", MatchingRanking.BuildingHeightWeight, LandMinimum("p.`MaxBuildingHeight`", "s.`MinBuildingHeight`"));
+        foreach (var utility in new[] { "Electricity", "Water", "Gas", "Sewer" })
+            LandTerm("Land" + utility + "Loss", MatchingRanking.LandUtilityWeight,
+                CategoryLoss("p.`Land" + utility + "`", "s.`Land" + utility + "OptionsJson`", LandAttributes.UtilityOptions));
         var q = string.Join(" + ", terms.Select(term => $"{Number(term.Weight)}*POW({term.Alias},2)"));
         if (!exact) q += $" + {Number(MatchingRanking.LocationWeight)}*POW(LocationDistanceKm/{MatchingRanking.LocationDistanceScaleKm.ToString("R",CultureInfo.InvariantCulture)},2)";
         var actorKind = buyer ? "search" : "property";
@@ -129,7 +147,7 @@ public static class RecommendationSql
         // Availability needs the real geographic loss too: treating a distant
         // target as zero would offer partial discovery when every score is <20.
         var geo = exact ? "0.0" : $"CASE WHEN {exactLocation} THEN 0.0 ELSE {geography} END";
-        var specificity = buyer ? "@specificity" : SpecificitySql(maxPrice, house, flat, conditionMin);
+        var specificity = buyer ? "@specificity" : SpecificitySql(maxPrice, house, flat, land, conditionMin);
         var extraLocationGate = exact ? $"AND {exactLocation}" : "";
         var activeGate = buyer ? "s.`Id`=@activeId" : "p.`Id`=@activeId";
         var selectedColumns = $"p.`Id` AS PropertyId,s.`Id` AS SearchRequestId,{exactLocation} AS ExactLocation,{geo} AS LocationDistanceKm,EXISTS(SELECT 1 FROM `Decisions` incoming WHERE incoming.`PropertyId`=p.`Id` AND incoming.`SearchRequestId`=s.`Id` AND incoming.`ActorKind`='{opposite}' AND incoming.`Liked` AND incoming.`ActorUserId`={oppositeOwner}) AS LikedYou,{ValueForMoneySql()} AS ValueForMoney,{specificity} AS Specificity";
@@ -511,6 +529,7 @@ public static class RecommendationSql
     private static string Literal(string value)=>"_utf8mb4'"+value.Replace("'","''")+"'";
     private static string Equal(string expression,string value)=>$"TRIM({expression}) COLLATE utf8mb4_0900_ai_ci={Literal(value)} COLLATE utf8mb4_0900_ai_ci";
     private static string Minimum(string value,string minimum)=>$"CASE WHEN {minimum}>0 THEN GREATEST(0,({minimum}-{value})/{minimum}) ELSE 0 END";
+    private static string LandMinimum(string value,string minimum)=>$"CASE WHEN {minimum} IS NULL THEN 0 WHEN {value} IS NULL THEN 1 WHEN {minimum}>0 THEN GREATEST(0,({minimum}-{value})/{minimum}) ELSE 0 END";
     private static string Maximum(string value,string maximum)=>$"CASE WHEN {maximum} IS NULL THEN 0 WHEN {maximum}>0 THEN GREATEST(0,({value}-{maximum})/{maximum}) WHEN {value}>{maximum} THEN 1 ELSE 0 END";
     private static string Items(string json)=>$"JSON_TABLE(COALESCE({json},'[]'),'$[*]' COLUMNS (`Value` VARCHAR(200) PATH '$'))";
     private static string Count(string json,string kind="")
@@ -525,7 +544,11 @@ public static class RecommendationSql
             :json.Contains("BuildingsJson",StringComparison.Ordinal)?PropertyAttributes.Buildings
             :json.Contains("HeatingTypesJson",StringComparison.Ordinal)?PropertyAttributes.HeatingTypes
             :json.Contains("ConstructionAgesJson",StringComparison.Ordinal)?PropertyAttributes.ConstructionAges
-            :json.Contains("ViewsJson",StringComparison.Ordinal)?PropertyAttributes.Views:null;
+            :json.Contains("ViewsJson",StringComparison.Ordinal)?PropertyAttributes.Views
+            :json.Contains("LandTypesJson",StringComparison.Ordinal)?LandAttributes.Types
+            :json.Contains("LandPositionsJson",StringComparison.Ordinal)?LandAttributes.Positions
+            :json.Contains("LandZonesJson",StringComparison.Ordinal)?LandAttributes.Zones
+            :json.Contains("OptionsJson",StringComparison.Ordinal) && json.Contains("Land",StringComparison.Ordinal)?LandAttributes.UtilityOptions:null;
         if(options is null)return $"COALESCE(JSON_LENGTH({json}),0)";
         var normalization=ReferenceEquals(options,PropertyAttributes.Conditions)?"Condition"
             :ReferenceEquals(options,PropertyAttributes.HeatingTypes)?"Heating":"";
@@ -600,7 +623,7 @@ public static class RecommendationSql
         return values.Distinct(StringComparer.Ordinal).ToArray();
     }
 
-    private static string SpecificitySql(string maximum,string house,string flat,string conditionMinimum)
+    private static string SpecificitySql(string maximum,string house,string flat,string land,string conditionMinimum)
     {
         var cityCount="(SELECT COUNT(DISTINCT m.`AreaId`) FROM `SearchLocations` x JOIN `MatchingLocationMembers` m ON m.`SelectionId`=x.`LocationId` COLLATE utf8mb4_bin WHERE x.`SearchRequestId`=s.`Id` AND m.`AreaId` LIKE 'city:%')";
         var budapest="EXISTS(SELECT 1 FROM `SearchLocations` x JOIN `MatchingLocationMembers` m ON m.`SelectionId`=x.`LocationId` COLLATE utf8mb4_bin WHERE x.`SearchRequestId`=s.`Id` AND m.`AreaId`='city:Budapest')";
@@ -615,35 +638,46 @@ public static class RecommendationSql
             selected.Add($"CASE WHEN {applicable} THEN {weight}*LEAST(1,GREATEST(0,{strength})) ELSE 0 END");
             total.Add($"CASE WHEN {applicable} THEN {weight} ELSE 0 END");
         }
-        void Bounds(string minimum,string max,string minKey,string maxKey)
+        void Bounds(string minimum,string max,string minKey,string maxKey,string applicable="1")
         {
             var strength=$"CASE WHEN {minimum}>0 AND {max} IS NOT NULL THEN 0.5+0.5*LEAST(1,GREATEST(0,CASE WHEN {max}>0 THEN {minimum}/{max} ELSE 1 END)) ELSE 0.5 END";
-            Add(minKey,$"CASE WHEN {minimum}>0 THEN {strength} ELSE 0 END");
-            Add(maxKey,$"CASE WHEN {max} IS NOT NULL THEN {strength} ELSE 0 END");
+            Add(minKey,$"CASE WHEN {minimum}>0 THEN {strength} ELSE 0 END",applicable);
+            Add(maxKey,$"CASE WHEN {max} IS NOT NULL THEN {strength} ELSE 0 END",applicable);
         }
         string Category(string json,int options)=>$"CASE WHEN {Count(json)}>0 THEN 1.0/SQRT(LEAST({Count(json)},{options})) ELSE 0 END";
         Bounds("s.`MinPrice`",maximum,"minPrice","maxPrice");
         Bounds("s.`MinArea`","s.`MaxArea`","minArea","maxArea");
-        Bounds("s.`MinRooms`","s.`MaxRooms`","minRooms","maxRooms");
-        Add("condition",$"CASE WHEN {conditionMinimum}>=0 THEN ({conditionMinimum}+1)/4.0 ELSE 0 END");
-        Add("building",Category("s.`BuildingsJson`",PropertyAttributes.Buildings.Length));
-        Add("heatingType",Category("s.`HeatingTypesJson`",PropertyAttributes.HeatingTypes.Length));
+        Bounds("s.`MinRooms`","s.`MaxRooms`","minRooms","maxRooms","NOT "+land);
+        Add("condition",$"CASE WHEN {conditionMinimum}>=0 THEN ({conditionMinimum}+1)/4.0 ELSE 0 END","NOT "+land);
+        Add("building",Category("s.`BuildingsJson`",PropertyAttributes.Buildings.Length),"NOT "+land);
+        Add("heatingType",Category("s.`HeatingTypesJson`",PropertyAttributes.HeatingTypes.Length),"NOT "+land);
         var energy=Rank("s.`MinEnergyRating`",PropertyAttributes.EnergyRatings,binary:true);
-        Add("minEnergyRating",$"CASE WHEN {energy}>=0 THEN ({energy}+1)/12.0 ELSE 0 END");
-        Add("constructionAge",Category("s.`ConstructionAgesJson`",PropertyAttributes.ConstructionAges.Length));
-        Add("view",Category("s.`ViewsJson`",PropertyAttributes.Views.Length));
-        Add("ceilingHeight","CASE WHEN TRIM(s.`CeilingHeight`)<>'' THEN 1 ELSE 0 END");
-        Add("airConditioning","s.`AirConditioning`");
-        Add("privateGarden","s.`PrivateGarden`",flat);
-        Add("floor",$"GREATEST({Category("s.`FloorsJson`",11)},CASE WHEN s.`ExcludeTopFloor` OR s.`ExcludeGroundFloorAndBelow` OR s.`AtticPreference`<>'' THEN 1 ELSE 0 END)","NOT "+house);
-        Add("elevator","s.`Elevator`","NOT "+house);
-        Add("balcony","s.`Balcony`","NOT "+house);
+        Add("minEnergyRating",$"CASE WHEN {energy}>=0 THEN ({energy}+1)/12.0 ELSE 0 END","NOT "+land);
+        Add("constructionAge",Category("s.`ConstructionAgesJson`",PropertyAttributes.ConstructionAges.Length),"NOT "+land);
+        Add("view",Category("s.`ViewsJson`",PropertyAttributes.Views.Length),"NOT "+land);
+        Add("ceilingHeight","CASE WHEN TRIM(s.`CeilingHeight`)<>'' THEN 1 ELSE 0 END","NOT "+land);
+        Add("airConditioning","s.`AirConditioning`","NOT "+land);
+        Add("privateGarden","s.`PrivateGarden`",flat+" AND NOT "+land);
+        Add("floor",$"GREATEST({Category("s.`FloorsJson`",11)},CASE WHEN s.`ExcludeTopFloor` OR s.`ExcludeGroundFloorAndBelow` OR s.`AtticPreference`<>'' THEN 1 ELSE 0 END)","NOT "+house+" AND NOT "+land);
+        Add("elevator","s.`Elevator`","NOT "+house+" AND NOT "+land);
+        Add("balcony","s.`Balcony`","NOT "+house+" AND NOT "+land);
+        Add("landType",Category("s.`LandTypesJson`",LandAttributes.Types.Length),land);
+        Add("landPosition",Category("s.`LandPositionsJson`",LandAttributes.Positions.Length),land);
+        Add("landZone",Category("s.`LandZonesJson`",LandAttributes.Zones.Length),land);
+        Add("minBuildability","CASE WHEN s.`MinBuildability` IS NOT NULL THEN 0.5+0.5*LEAST(1,GREATEST(0,s.`MinBuildability`/100.0)) ELSE 0 END",land);
+        Add("minBuildingHeight","CASE WHEN s.`MinBuildingHeight` IS NOT NULL THEN 0.5+0.5*LEAST(1,GREATEST(0,s.`MinBuildingHeight`/20.0)) ELSE 0 END",land);
+        foreach (var utility in new[] { "Electricity", "Water", "Gas", "Sewer" })
+            Add("land" + utility,Category("s.`Land" + utility + "OptionsJson`",LandAttributes.UtilityOptions.Length),land);
         return $"LEAST(100,GREATEST(0,ROUND(CAST(100.0*({string.Join("+",selected)})/({string.Join("+",total)}) AS DECIMAL(30,12)),0)))";
     }
 
     private static string ValueForMoneySql()
     {
         var house=Equal("p.`Type`","Ház");var flat=Equal("p.`Type`","Lakás");
+        var land=Equal("p.`Type`","Telek");
+        var landQuality="LEAST(1,GREATEST(0,COALESCE(p.`MaxBuildability`,0)/100.0))*0.1+LEAST(1,GREATEST(0,COALESCE(p.`MaxBuildingHeight`,0)/12.0))*0.02+"
+            +string.Join("+",new[]{"Electricity","Water","Gas","Sewer"}.Select(utility=>
+                $"CASE p.`Land{utility}` WHEN 'plot' THEN 0.02 WHEN 'street' THEN 0.005 ELSE 0 END"));
         var condition=Rank("p.`Condition`",PropertyAttributes.Conditions,"Condition");
         var building=Canonical("p.`Building`",PropertyAttributes.Buildings);
         var age=ConstructionYears.RankSql();
@@ -672,6 +706,6 @@ public static class RecommendationSql
             $"CASE WHEN NOT {house} AND p.`Elevator`=1 THEN 0.01 ELSE 0 END",
             "LEAST(1,GREATEST(0,p.`Rooms`)/(p.`Area`/25.0))*0.005"
         };
-        return $"CASE WHEN p.`Area`<=0 OR p.`Price`<=0 THEN 0 ELSE (p.`Area`+CASE WHEN {house} THEN 0.04*LEAST(GREATEST(0,COALESCE(p.`LotArea`,0)),5*p.`Area`) ELSE 0 END)/(p.`Price`/1000000.0)*(1+LEAST(0.25,{string.Join("+",quality)})) END";
+        return $"CASE WHEN p.`Area`<=0 OR p.`Price`<=0 THEN 0 WHEN {land} THEN p.`Area`/(p.`Price`/1000000.0)*(1+LEAST(0.25,{landQuality})) ELSE (p.`Area`+CASE WHEN {house} THEN 0.04*LEAST(GREATEST(0,COALESCE(p.`LotArea`,0)),5*p.`Area`) ELSE 0 END)/(p.`Price`/1000000.0)*(1+LEAST(0.25,{string.Join("+",quality)})) END";
     }
 }

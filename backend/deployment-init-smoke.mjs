@@ -143,7 +143,7 @@ function artifacts(){
 }
 function requiredPropertyStorage(){
  assert.equal(query("SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND CONSTRAINT_TYPE='CHECK' AND CONSTRAINT_NAME IN ('CK_Properties_RequiredCondition','CK_Properties_FloorMetadata')"),'2','Fresh and upgraded SQL schemas must enforce the same mandatory seller attributes.');
- assert.equal(query("SELECT COUNT(*) FROM Properties WHERE `Condition` IS NULL OR BINARY `Condition` NOT IN ('Felújítandó','Átlagos','Jó','Új/felújított') OR (Type IN ('Lakás','Üzlethelyiség') AND (Floor IS NULL OR BuildingFloors IS NULL)) OR (Type IN ('Ház','Telek') AND (Floor IS NOT NULL OR BuildingFloors IS NOT NULL))"),'0','Deployment initialization must leave every seller row valid for its property type.');
+ assert.equal(query("SELECT COUNT(*) FROM Properties WHERE `Condition` IS NULL OR (Type='Telek' AND `Condition`<>'') OR (Type<>'Telek' AND BINARY `Condition` NOT IN ('Felújítandó','Átlagos','Jó','Új/felújított')) OR (Type IN ('Lakás','Üzlethelyiség') AND (Floor IS NULL OR BuildingFloors IS NULL)) OR (Type IN ('Ház','Telek') AND (Floor IS NOT NULL OR BuildingFloors IS NOT NULL))"),'0','Deployment initialization must leave every seller row valid for its property type.');
  if(requiredPropertyWritesChecked)return;
  const id=query("SELECT Id FROM Properties WHERE Type='Lakás' ORDER BY Id LIMIT 1");
  assert.match(id,/^[a-f0-9-]{36}$/i,'The fixture must provide an apartment for actual SQL constraint checks.');
@@ -167,10 +167,14 @@ function requiredPropertyStorage(){
  }
  // Both success and failure close an uncommitted connection or explicitly roll
  // back. These probes cannot alter the prepared matching/activity scenarios.
- for(const type of ['Ház','Telek']){
-  query(`START TRANSACTION; UPDATE Properties SET Type='${type}',Floor=NULL,BuildingFloors=NULL,FloorIsUpperRange=FALSE WHERE Id='${id}'; ROLLBACK;`);
-  assert.equal(snapshot(),before,'Valid inapplicable floor values must be accepted without changing the fixture.');
- }
+ query(`START TRANSACTION; UPDATE Properties SET Type='Ház',Floor=NULL,BuildingFloors=NULL,FloorIsUpperRange=FALSE WHERE Id='${id}'; ROLLBACK;`);
+ assert.equal(snapshot(),before,'Valid house floor values must be accepted without changing the fixture.');
+ const landId=query("SELECT Id FROM Properties WHERE Type='Telek' ORDER BY Id LIMIT 1");
+ assert.match(landId,/^[a-f0-9-]{36}$/i,'The fixture must provide a canonical land row for land-specific floor checks.');
+ const landSnapshot=()=>query(`SELECT JSON_OBJECT('type',Type,'condition',\`Condition\`,'rooms',Rooms,'floor',Floor,'height',BuildingFloors,'upper',FloorIsUpperRange) FROM Properties WHERE Id='${landId}'`);
+ const landBefore=landSnapshot();
+ query(`START TRANSACTION; UPDATE Properties SET Floor=NULL,BuildingFloors=NULL,FloorIsUpperRange=FALSE WHERE Id='${landId}'; ROLLBACK;`);
+ assert.equal(landSnapshot(),landBefore,'Canonical land must accept inapplicable floor values without changing its other cleared residential facts.');
  requiredPropertyWritesChecked=true;
 }
 function derivedNeighborhoodStorage(){
@@ -188,7 +192,7 @@ function constructionYearStorage(){
  assert.equal(query(`SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='${constructionYearVersion}'`),'1');
  assert.equal(query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='SearchRequests' AND COLUMN_NAME='HigherFloorWithElevator' AND IS_NULLABLE='NO'"),'1');
  if(constructionYearWritesChecked)return;
- const id=query('SELECT Id FROM Properties ORDER BY Id LIMIT 1');assert.match(id,/^[a-f0-9-]{36}$/i);
+ const id=query("SELECT Id FROM Properties WHERE Type='Lakás' ORDER BY Id LIMIT 1");assert.match(id,/^[a-f0-9-]{36}$/i);
  const snapshot=()=>query(`SELECT COALESCE(ConstructionYear,'NULL'),ConstructionYearExact,COALESCE(CreationRequestId,'NULL'),COALESCE(CreationRequestHash,'NULL') FROM Properties WHERE Id='${id}'`);
  const before=snapshot();
  for(const values of ['ConstructionYear=1949,ConstructionYearExact=0','ConstructionYear=NULL,ConstructionYearExact=1','ConstructionYear=1950,ConstructionYearExact=1','ConstructionYear=2000,ConstructionYearExact=2']){
@@ -205,7 +209,7 @@ function wholeSearchRoomStorage(){
  assert.equal(query(`SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='${wholeSearchRoomsVersion}'`),'1','Serving requires the completed whole-room schema receipt.');
  assert.equal(query('SELECT COUNT(*) FROM SearchRequests WHERE (MinRooms IS NOT NULL AND (MinRooms<1 OR MOD(MinRooms,1)<>0)) OR (MaxRooms IS NOT NULL AND (MaxRooms<1 OR MOD(MaxRooms,1)<>0)) OR MinRooms>MaxRooms'),'0');
  if(wholeSearchWritesChecked)return;
- const id=query('SELECT Id FROM SearchRequests ORDER BY Id LIMIT 1');assert.match(id,/^[a-f0-9-]{36}$/i);
+ const id=query("SELECT Id FROM SearchRequests WHERE Type='Lakás' ORDER BY Id LIMIT 1");assert.match(id,/^[a-f0-9-]{36}$/i);
  const snapshot=()=>query(`SELECT COALESCE(MinRooms,'NULL'),COALESCE(MaxRooms,'NULL'),COALESCE(CreationRequestId,'NULL'),COALESCE(CreationRequestHash,'NULL') FROM SearchRequests WHERE Id='${id}'`);
  const before=snapshot();
  for(const changes of ['MinRooms=0,MaxRooms=NULL','MinRooms=2.5,MaxRooms=NULL','MinRooms=NULL,MaxRooms=2.5','MinRooms=4,MaxRooms=3']){

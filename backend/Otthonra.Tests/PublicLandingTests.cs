@@ -180,9 +180,11 @@ public class PublicLandingTests
         property.GeocodingProvider = secret; property.GeocodingPlaceId = secret; property.GeocodingQuality = secret;
         property.Condition = secret; property.Building = secret; property.ConstructionAge = secret; property.View = secret;
         property.CeilingHeight = secret; property.HeatingType = secret;
+        property.LandType = property.LandPosition = property.LandZone = property.LandElectricity = property.LandWater = property.LandGas = property.LandSewer = secret;
         property.ParkingType = secret; property.EnergyRating = secret; property.NeighborhoodIdsJson = JsonSerializer.Serialize(new[] { secret });
         search.ConditionsJson = JsonSerializer.Serialize(new[] { secret }); search.CeilingHeight = secret;
         search.BuildingsJson = search.ConstructionAgesJson = search.ViewsJson = search.HeatingTypesJson = search.ConditionsJson;
+        search.LandTypesJson = search.LandPositionsJson = search.LandZonesJson = search.LandElectricityOptionsJson = search.LandWaterOptionsJson = search.LandGasOptionsJson = search.LandSewerOptionsJson = search.ConditionsJson;
         property.WholeRooms = 2; property.HalfRooms = 1; property.Type = secret;
         var snapshot = new PublicLandingSnapshot(); snapshot.Add(search, secret, secret); snapshot.Add(property, AccountTypes.Agent, secret);
         var response = snapshot.Response(null);
@@ -197,9 +199,9 @@ public class PublicLandingTests
             s.EnumerateObject().Select(value => value.Name).Order(StringComparer.Ordinal).ToArray());
         Assert.Equal(new[] { "area", "halfRooms", "href", "image", "key", "location", "lotArea", "ownerAccountType", "ownerFirstName", "prefill", "price", "rooms", "sourceKey", "title", "type", "wholeRooms" },
             p.EnumerateObject().Select(value => value.Name).Order(StringComparer.Ordinal).ToArray());
-        Assert.Equal(new[] { "airConditioning", "atticPreference", "balcony", "buildings", "ceilingHeight", "conditions", "constructionAges", "elevator", "excludeGroundFloorAndBelow", "excludeTopFloor", "financing", "floors", "heatingTypes", "higherFloorWithElevator", "locations", "maxArea", "maxPrice", "maxRooms", "minArea", "minEnergyRating", "minPrice", "minRooms", "moveIn", "privateGarden", "type", "views" },
+        Assert.Equal(new[] { "airConditioning", "atticPreference", "balcony", "buildings", "ceilingHeight", "conditions", "constructionAges", "elevator", "excludeGroundFloorAndBelow", "excludeTopFloor", "financing", "floors", "heatingTypes", "higherFloorWithElevator", "landElectricityOptions", "landGasOptions", "landPositions", "landSewerOptions", "landTypes", "landWaterOptions", "landZones", "locations", "maxArea", "maxPrice", "maxRooms", "minArea", "minBuildability", "minBuildingHeight", "minEnergyRating", "minPrice", "minRooms", "moveIn", "privateGarden", "type", "views" },
             s.GetProperty("prefill").EnumerateObject().Select(value => value.Name).Order(StringComparer.Ordinal).ToArray());
-        Assert.Equal(new[] { "airConditioning", "area", "balcony", "building", "buildingFloors", "ceilingHeight", "condition", "constructionAge", "constructionYear", "constructionYearExact", "elevator", "energyRating", "energyRatingScheme", "floor", "floorIsUpperRange", "halfRooms", "heatingType", "isAttic", "locations", "lotArea", "price", "privateGarden", "rooms", "type", "view", "wholeRooms" },
+        Assert.Equal(new[] { "airConditioning", "area", "balcony", "building", "buildingFloors", "ceilingHeight", "condition", "constructionAge", "constructionYear", "constructionYearExact", "elevator", "energyRating", "energyRatingScheme", "floor", "floorIsUpperRange", "halfRooms", "heatingType", "isAttic", "landElectricity", "landGas", "landPosition", "landSewer", "landType", "landWater", "landZone", "locations", "lotArea", "maxBuildability", "maxBuildingHeight", "price", "privateGarden", "rooms", "type", "view", "wholeRooms" },
             p.GetProperty("prefill").EnumerateObject().Select(value => value.Name).Order(StringComparer.Ordinal).ToArray());
         Assert.DoesNotContain("47.5123456789", json); Assert.DoesNotContain("19.123456789", json);
         Assert.Equal("Ingatlant keres", response.Searches[0].Title);

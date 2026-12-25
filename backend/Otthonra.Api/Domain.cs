@@ -69,15 +69,16 @@ public static class Rules
         var location = LocationCatalog.ResolvePropertyInput(i.LocationId, i.City, i.District);
         p.LocationId = location.Id; p.City = location.City; p.District = location.District ?? "";
         var house = Normalize(p.Type) == "HAZ";
+        var land = LandAttributes.IsLand(p.Type);
         var excludesFloor = RequiredPropertyAttributes.ExcludesFloor(p.Type);
         RequiredPropertyAttributes.ValidateFloor(i);
         var explicitRoomCounts = i.WholeRooms.HasValue || i.HalfRooms.HasValue;
         var wholeRooms = i.WholeRooms ?? 0;
         var halfRooms = i.HalfRooms ?? 0;
         var rooms = explicitRoomCounts ? (decimal)wholeRooms + halfRooms / 2m : i.Rooms;
-        if (i.Price <= 0 || i.Price > 1_000_000_000_000m || i.Area <= 0 || i.Area > 1_000_000 || rooms <= 0 || rooms > 1000
+        if (i.Price <= 0 || i.Price > 1_000_000_000_000m || i.Area <= 0 || i.Area > (land ? 100_000_000 : 1_000_000) || !land && (rooms <= 0 || rooms > 1000
             || wholeRooms < 0 || wholeRooms > 1000 || halfRooms < 0 || halfRooms > 1000
-            || i.Rooms < 0 || explicitRoomCounts && i.Rooms > 0 && i.Rooms != rooms
+            || i.Rooms < 0 || explicitRoomCounts && i.Rooms > 0 && i.Rooms != rooms)
             || !excludesFloor && (i.Floor.HasValue && !PropertyAttributes.KnownFloor(i.Floor) || (i.Floor < -1 && i.Floor != p.Floor)
                 || i.BuildingFloors < 0 || i.BuildingFloors > 200
                 || i.Floor > i.BuildingFloors && !(i.Floor == .5m && i.BuildingFloors == 0)
@@ -128,7 +129,9 @@ public static class Rules
             p.LocationId = exact.Id; p.District = exact.District!;
         }
         p.Description = ContactTextPolicy.ValidateDescription(i.Description);
-        PropertyAttributes.Apply(p, i); p.Balcony = house ? null : i.Balcony; p.Elevator = !house && i.Elevator; p.Archived = i.Archived;
+        if (land) LandAttributes.Apply(p, i);
+        else { LandAttributes.Clear(p); PropertyAttributes.Apply(p, i); p.Balcony = house ? null : i.Balcony; p.Elevator = !house && i.Elevator; }
+        p.Archived = i.Archived;
         var images = i.Images ?? [];
         var photoCapacity = PropertyPhotoCapacity.Maximum;
         if (images.Length > photoCapacity || images.Distinct(StringComparer.Ordinal).Count() != images.Length
@@ -140,9 +143,11 @@ public static class Rules
     public static void Apply(SearchRequest s, SearchInput i)
     {
         s.Title = Required(PublicText(i.Title, 150), "megnevezés", 150); s.Type = Required(PublicText(i.Type, 50), "ingatlantípus", 50);
-        Range(i.MinPrice, i.MaxPrice, "ár"); Range(i.MinArea, i.MaxArea, "alapterület"); SearchRoomBounds.Validate(i.MinRooms, i.MaxRooms);
+        var land = LandAttributes.IsLand(s.Type);
+        Range(i.MinPrice, i.MaxPrice, "ár"); Range(i.MinArea, i.MaxArea, "alapterület");
+        if (!land) SearchRoomBounds.Validate(i.MinRooms, i.MaxRooms);
         SearchBudgets.Validate(i.MinPrice, i.MaxPrice, i.PublicMaxPrice);
-        s.MinPrice = i.MinPrice; s.MaxPrice = i.MaxPrice; s.MinArea = i.MinArea; s.MaxArea = i.MaxArea; s.MinRooms = i.MinRooms; s.MaxRooms = i.MaxRooms;
+        s.MinPrice = i.MinPrice; s.MaxPrice = i.MaxPrice; s.MinArea = i.MinArea; s.MaxArea = i.MaxArea; s.MinRooms = land ? null : i.MinRooms; s.MaxRooms = land ? null : i.MaxRooms;
         s.PublicMaxPrice = i.PublicMaxPrice;
         var districts = i.Districts ?? [];
         if (districts.Length > 50 || districts.Any(x => x is null || x.Length > 50)) throw new ApiException(400, "Érvénytelen kerületlista.");
@@ -151,7 +156,7 @@ public static class Rules
         s.City = locations[0].City;
         var sameCity = locations.Where(x => x.City == s.City).ToArray();
         s.DistrictsJson = System.Text.Json.JsonSerializer.Serialize(sameCity.Any(x => x.District is null) ? Array.Empty<string>() : sameCity.Select(x => x.District!).Distinct());
-        PropertyAttributes.Apply(s, i);
+        if (!land) { LandAttributes.Clear(s); PropertyAttributes.Apply(s, i); }
         var house = Normalize(s.Type) == "HAZ";
         var flat = Normalize(s.Type) == "LAKAS";
         s.ExcludeTopFloor = !house && i.ExcludeTopFloor;
@@ -159,6 +164,7 @@ public static class Rules
         s.AirConditioning = i.AirConditioning;
         s.PrivateGarden = flat && i.PrivateGarden;
         s.Description = ContactTextPolicy.ValidateDescription(i.Description); s.MoveIn = PublicText(i.MoveIn, 100); s.Financing = PublicText(i.Financing, 255); s.Balcony = Normalize(s.Type) != "HAZ" && i.Balcony; s.Elevator = Normalize(s.Type) != "HAZ" && i.Elevator; s.Archived = i.Archived;
+        if (land) LandAttributes.Apply(s, i);
     }
 }
 /// <summary>Search bounds are whole rooms; a property's half-room composition remains independent.</summary>

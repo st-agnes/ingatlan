@@ -70,11 +70,19 @@ assert.equal(property.halfRooms,0,'A legacy integer room total derives no half r
 assert.equal(Object.hasOwn(property,'secondaryHeatingType'),false,'Retired heating metadata must not return in the upgraded schema');
 for(const oldProperty of sellerEntities.properties) {
  assert.equal(oldProperty.ownerAccountType,'private');
+ if(oldProperty.type==='Telek'){
+  assert.equal(oldProperty.rooms,0);assert.equal(oldProperty.wholeRooms,null);assert.equal(oldProperty.halfRooms,null);assert.equal(oldProperty.lotArea,null);
+  assert.equal(oldProperty.condition,'');assert.equal(oldProperty.building,'');assert.equal(oldProperty.floor,null);assert.equal(oldProperty.buildingFloors,null);
+  assert.equal(oldProperty.balcony,null);assert.equal(oldProperty.elevator,false);assert.equal(oldProperty.constructionYear,null);
+  for(const field of ['landType','landPosition','landZone','landElectricity','landWater','landGas','landSewer'])assert.equal(oldProperty[field],'');
+  assert.equal(oldProperty.maxBuildability,null);assert.equal(oldProperty.maxBuildingHeight,null);
+  continue;
+ }
  assert.ok(['Felújítandó','Átlagos','Jó','Új/felújított'].includes(oldProperty.condition),'The old-schema upgrade must canonicalize the required seller condition');
  if(['Lakás','Üzlethelyiség'].includes(oldProperty.type)){
   assert.ok(oldProperty.floor!==null&&Number.isFinite(oldProperty.floor),'The authorized TEST upgrade must complete missing floors before enforcing the required metadata');
   assert.ok(Number.isInteger(oldProperty.buildingFloors)&&(oldProperty.buildingFloors>=Math.max(0,Math.ceil(oldProperty.floor))||oldProperty.floor===0.5&&oldProperty.buildingFloors===0),'The completed top floor must contain the retained property floor');
- }else if(['Ház','Telek'].includes(oldProperty.type)){
+ }else if(oldProperty.type==='Ház'){
   assert.equal(oldProperty.floor,null);assert.equal(oldProperty.buildingFloors,null);
  }
  const halfSteps=oldProperty.rooms*2;
@@ -89,6 +97,11 @@ for(const oldProperty of sellerEntities.properties) {
  const legacyParking=typeof oldProperty.parkingType==='string'?oldProperty.parkingType.trim():'';
  assert.deepEqual(oldProperty.parkingTypes,legacyParking?[legacyParking]:[],'Legacy parking text remains one selection, or no selection when unset');
 }
+const oldLandSearch=buyerEntities.searchRequests.find(item=>item.id===fixture.landSearchId);
+assert.ok(oldLandSearch);assert.equal(oldLandSearch.minRooms,null);assert.equal(oldLandSearch.maxRooms,null);
+assert.equal(oldLandSearch.balcony,false);assert.equal(oldLandSearch.elevator,false);assert.equal(oldLandSearch.moveIn,'');
+for(const field of ['conditions','buildings','constructionAges','views','floors','heatingTypes','landTypes','landPositions','landZones','landElectricityOptions','landWaterOptions','landGasOptions','landSewerOptions'])assert.deepEqual(oldLandSearch[field],[]);
+assert.equal(oldLandSearch.minBuildability,null);assert.equal(oldLandSearch.minBuildingHeight,null);
 const search=buyerEntities.searchRequests.find(item=>item.id===fixture.searchId);
 assert.ok(search);assert.equal(search.ownerAccountType,'private');assert.deepEqual(search.locationIds,['district:Budapest:13']);
 assert.equal(search.minPrice,null);assert.equal(search.maxArea,null);assert.equal(search.maxRooms,null);

@@ -9,12 +9,17 @@ public sealed record LandingSearchPrefill(Location[] Locations, string Type, dec
     string[] Buildings, string[] ConstructionAges, string[] Views, string CeilingHeight, decimal[] Floors,
     string[] HeatingTypes, bool Balcony, bool Elevator, bool ExcludeTopFloor = false,
     bool ExcludeGroundFloorAndBelow = false, bool AirConditioning = false, bool PrivateGarden = false,
-    string AtticPreference = "", string MinEnergyRating = "", bool HigherFloorWithElevator = false, string MoveIn = "", string Financing = "");
+    string AtticPreference = "", string MinEnergyRating = "", bool HigherFloorWithElevator = false, string MoveIn = "", string Financing = "",
+    string[]? LandTypes = null, string[]? LandPositions = null, string[]? LandZones = null,
+    decimal? MinBuildability = null, decimal? MinBuildingHeight = null,
+    string[]? LandElectricityOptions = null, string[]? LandWaterOptions = null, string[]? LandGasOptions = null, string[]? LandSewerOptions = null);
 public sealed record LandingPropertyPrefill(Location[] Locations, string Type, decimal Price, decimal Area, decimal Rooms,
     int? WholeRooms, int? HalfRooms, decimal? LotArea, string Condition, string Building, string ConstructionAge,
     string View, string CeilingHeight, decimal? Floor, string HeatingType, bool? Balcony, bool Elevator,
     int? BuildingFloors = null, bool? AirConditioning = null, bool? PrivateGarden = null, bool FloorIsUpperRange = false,
-    bool? IsAttic = null, string EnergyRating = "", string EnergyRatingScheme = "", int? ConstructionYear = null, bool ConstructionYearExact = false);
+    bool? IsAttic = null, string EnergyRating = "", string EnergyRatingScheme = "", int? ConstructionYear = null, bool ConstructionYearExact = false,
+    string LandType = "", string LandPosition = "", string LandZone = "", decimal? MaxBuildability = null, decimal? MaxBuildingHeight = null,
+    string LandElectricity = "", string LandWater = "", string LandGas = "", string LandSewer = "");
 
 internal static class LandingPrefill
 {
@@ -71,7 +76,10 @@ internal static class LandingPrefill
             type == "Lakás" && search.PrivateGarden,
             house || search.AtticPreference is not ("only" or "exclude") ? "" : search.AtticPreference,
             PropertyAttributes.EnergyRatings.Contains(search.MinEnergyRating) ? search.MinEnergyRating : "", !house && search.HigherFloorWithElevator,
-            Rules.PublicText(search.MoveIn, 100), Rules.PublicText(search.Financing, 255));
+            Rules.PublicText(search.MoveIn, 100), Rules.PublicText(search.Financing, 255),
+            Choices(search.LandTypesJson, LandAttributes.Types), Choices(search.LandPositionsJson, LandAttributes.Positions), Choices(search.LandZonesJson, LandAttributes.Zones),
+            Bound(search.MinBuildability), Bound(search.MinBuildingHeight), Choices(search.LandElectricityOptionsJson, LandAttributes.UtilityOptions),
+            Choices(search.LandWaterOptionsJson, LandAttributes.UtilityOptions), Choices(search.LandGasOptionsJson, LandAttributes.UtilityOptions), Choices(search.LandSewerOptionsJson, LandAttributes.UtilityOptions));
     }
 
     public static LandingPropertyPrefill Property(Property property, Location location)
@@ -90,7 +98,10 @@ internal static class LandingPrefill
             !house && property.BuildingFloors is >= 0 and <= 200 ? property.BuildingFloors : null,
             property.AirConditioning, type == "Lakás" ? property.PrivateGarden : null, !house && property.FloorIsUpperRange && property.Floor == 9m,
             house ? null : property.IsAttic, property.EnergyRatingScheme == "2023" && PropertyAttributes.EnergyRatings.Contains(property.EnergyRating) ? property.EnergyRating : "",
-            property.EnergyRatingScheme == "2023" && PropertyAttributes.EnergyRatings.Contains(property.EnergyRating) ? "2023" : "", property.ConstructionYear, property.ConstructionYearExact);
+            property.EnergyRatingScheme == "2023" && PropertyAttributes.EnergyRatings.Contains(property.EnergyRating) ? "2023" : "", property.ConstructionYear, property.ConstructionYearExact,
+            Choice(property.LandType, LandAttributes.Types), Choice(property.LandPosition, LandAttributes.Positions), Choice(property.LandZone, LandAttributes.Zones),
+            Bound(property.MaxBuildability), Bound(property.MaxBuildingHeight), Choice(property.LandElectricity, LandAttributes.UtilityOptions),
+            Choice(property.LandWater, LandAttributes.UtilityOptions), Choice(property.LandGas, LandAttributes.UtilityOptions), Choice(property.LandSewer, LandAttributes.UtilityOptions));
     }
 
     private static Location PropertyLocation(Property property, Location fallback)
@@ -126,7 +137,8 @@ internal static class LandingPrefill
     public static LandingSearchPrefill? Clone(LandingSearchPrefill? seed) => seed is null ? null : seed with {
         Locations = CloneLocations(seed.Locations), Conditions = seed.Conditions.ToArray(), Buildings = seed.Buildings.ToArray(),
         ConstructionAges = seed.ConstructionAges.ToArray(), Views = seed.Views.ToArray(), Floors = seed.Floors.ToArray(),
-        HeatingTypes = seed.HeatingTypes.ToArray()
+        HeatingTypes = seed.HeatingTypes.ToArray(), LandTypes = seed.LandTypes?.ToArray(), LandPositions = seed.LandPositions?.ToArray(), LandZones = seed.LandZones?.ToArray(),
+        LandElectricityOptions = seed.LandElectricityOptions?.ToArray(), LandWaterOptions = seed.LandWaterOptions?.ToArray(), LandGasOptions = seed.LandGasOptions?.ToArray(), LandSewerOptions = seed.LandSewerOptions?.ToArray()
     };
     public static LandingPropertyPrefill? Clone(LandingPropertyPrefill? seed) => seed is null ? null : seed with {
         Locations = CloneLocations(seed.Locations)

@@ -47,6 +47,121 @@ public class SchemaAndInputTests
         false, false, "Rugalmas", "Saját megtakarítás");
 
     [Fact]
+    public void LandUsesAreaAndOptionalLandFactsWhileClearingEveryResidentialValue()
+    {
+        var property = new Property();
+        Rules.Apply(property, ValidPropertyInput() with { Type = "Telek", Area = 1200, Rooms = 0,
+            WholeRooms = 5, HalfRooms = 2, LotArea = 45, Floor = 8, BuildingFloors = 10,
+            Condition = "nem lakóingatlan", ConstructionYear = 2020, ConstructionYearExact = true,
+            Insulated = true, SolarPanels = true, ParkingTypes = ["Garázs"], IsAttic = true,
+            LandType = "Lakóövezeti telek", LandPosition = "Belterület", LandZone = "Lke",
+            MaxBuildability = 0, MaxBuildingHeight = 7.5m, LandElectricity = "plot", LandWater = "street", LandGas = "none" });
+        Assert.Equal(1200, property.Area); Assert.Null(property.LotArea);
+        Assert.Equal(0, property.Rooms); Assert.Null(property.WholeRooms); Assert.Null(property.HalfRooms);
+        Assert.Null(property.Floor); Assert.Null(property.BuildingFloors); Assert.Null(property.IsAttic);
+        Assert.Equal("", property.Condition); Assert.Equal("", property.Building); Assert.Null(property.ConstructionYear);
+        Assert.False(property.ConstructionYearExact); Assert.Equal("", property.HeatingType);
+        Assert.Null(property.Insulated); Assert.Null(property.SolarPanels); Assert.Null(property.AirConditioning);
+        Assert.Null(property.Balcony); Assert.False(property.Elevator); Assert.Equal("[]", property.ParkingTypesJson);
+        Assert.Equal("Lakóövezeti telek", property.LandType); Assert.Equal("Belterület", property.LandPosition);
+        Assert.Equal(0, property.MaxBuildability); Assert.Equal(7.5m, property.MaxBuildingHeight);
+        var empty = new Property(); Rules.Apply(empty, ValidPropertyInput() with { Type = "Telek", Rooms = 0, Condition = null });
+        Assert.Equal("", empty.LandType); Assert.Null(empty.MaxBuildability); Assert.Equal("", empty.LandWater);
+        Rules.Apply(empty, ValidPropertyInput() with { Type = "Telek", Rooms = 0, MaxBuildability = 0, MaxBuildingHeight = 0 });
+        Assert.Equal(0, empty.MaxBuildability); Assert.Equal(0, empty.MaxBuildingHeight);
+        Rules.Apply(property, ValidPropertyInput() with { LandType = "nincs ilyen", MaxBuildability = -1 });
+        Assert.Equal("", property.LandType); Assert.Null(property.MaxBuildability); Assert.Equal(3, property.Rooms);
+    }
+
+    [Fact]
+    public void LandSearchClearsResidentialConditionsAndRetainsMinimumsAndUtilityAlternatives()
+    {
+        var search = new SearchRequest();
+        Rules.Apply(search, ValidSearchInput() with { Type = "Telek", MinRooms = -5, MaxRooms = .5m,
+            Conditions = ["ismeretlen"], Floors = [99], AtticPreference = "invalid", Balcony = true,
+            Elevator = true, AirConditioning = true, PrivateGarden = true, HigherFloorWithElevator = true,
+            LandTypes = ["Ipari telek", "Erdőterület"], LandPositions = ["Külterület"], LandZones = ["Gip"],
+            MinBuildability = 25.5m, MinBuildingHeight = 0, LandElectricityOptions = ["plot", "street"] });
+        Assert.Null(search.MinRooms); Assert.Null(search.MaxRooms); Assert.Equal("[]", search.ConditionsJson);
+        Assert.Equal("[]", search.FloorsJson); Assert.Equal("", search.AtticPreference); Assert.Equal("", search.MoveIn);
+        Assert.False(search.Balcony); Assert.False(search.Elevator); Assert.False(search.AirConditioning); Assert.False(search.PrivateGarden);
+        Assert.False(search.HigherFloorWithElevator); Assert.Equal(25.5m, search.MinBuildability); Assert.Equal(0, search.MinBuildingHeight);
+        Assert.Equal(new[] { "Ipari telek", "Erdőterület" }, Dto.Strings(search.LandTypesJson));
+        Assert.Equal(new[] { "plot", "street" }, Dto.Strings(search.LandElectricityOptionsJson));
+        Rules.Apply(search, ValidSearchInput() with { Type = "Telek", MinBuildability = 0, MinBuildingHeight = 0 });
+        Assert.Equal(0, search.MinBuildability); Assert.Equal(0, search.MinBuildingHeight);
+        Rules.Apply(search, ValidSearchInput() with { Type = "Telek" });
+        Assert.Null(search.MinBuildability); Assert.Null(search.MinBuildingHeight);
+        Rules.Apply(search, ValidSearchInput() with { LandTypes = ["unknown"], MinBuildability = -1 });
+        Assert.Equal("[]", search.LandTypesJson); Assert.Null(search.MinBuildability); Assert.Equal(2, search.MinRooms);
+    }
+
+    [Fact]
+    public void LandChoicesAndNumericBoundsRejectUnknownAndRemovedValues()
+    {
+        var input = ValidPropertyInput() with { Type = "Telek", Rooms = 0, Condition = null };
+        foreach (var invalid in new[] { input with { LandType = "unknown" }, input with { LandPosition = "unknown" },
+            input with { LandZone = "unknown" }, input with { LandElectricity = "available" }, input with { LandWater = "unknown" },
+            input with { LandGas = "available" }, input with { LandSewer = "unknown" }, input with { MaxBuildability = -1 },
+            input with { MaxBuildability = 100.01m }, input with { MaxBuildability = 5.555m }, input with { MaxBuildingHeight = -1 },
+            input with { MaxBuildingHeight = 10000 } })
+            Assert.Equal(400, Assert.Throws<ApiException>(() => Rules.Apply(new Property(), invalid)).Status);
+        foreach (var value in new[] { 0m, 100m })
+        {
+            var property = new Property(); Rules.Apply(property, input with { MaxBuildability = value });
+            Assert.Equal(value, property.MaxBuildability);
+        }
+        Assert.Throws<ApiException>(() => Rules.Apply(new SearchRequest(), ValidSearchInput() with { Type = "Telek", LandWaterOptions = ["available"] }));
+        Assert.Throws<ApiException>(() => Rules.Apply(new SearchRequest(), ValidSearchInput() with { Type = "Telek", MinBuildability = 101 }));
+        Assert.Throws<ApiException>(() => Rules.Apply(new SearchRequest(), ValidSearchInput() with { Type = "Telek", MinBuildingHeight = -1 }));
+    }
+
+    [Fact]
+    public void LandSchemaChecksAndInternalValidationCoverEveryStoredChoiceAndBound()
+    {
+        using var db = new AppDb(new DbContextOptionsBuilder<AppDb>().UseMySql(
+            "Server=localhost;Database=model_only;User=test;Password=test", new MySqlServerVersion(new Version(8, 4, 0))).Options);
+        var sql = db.Database.GenerateCreateScript();
+        Assert.Contains(LandAttributes.PropertyConstraint, sql); Assert.Contains(LandAttributes.SearchConstraint, sql);
+        Assert.Contains("JSON_SCHEMA_VALID", sql); Assert.Contains("uniqueItems", sql);
+        Assert.Contains("`MaxBuildability` decimal(5,2) NULL", sql); Assert.Contains("`MaxBuildingHeight` decimal(6,2) NULL", sql);
+        Assert.Contains("`MinBuildability` decimal(5,2) NULL", sql); Assert.Contains("`MinBuildingHeight` decimal(6,2) NULL", sql);
+        Assert.DoesNotContain("available", LandAttributes.SearchSql);
+        db.SearchRequests.Add(new SearchRequest { Type = "Telek", MinRooms = -1, LandWaterOptionsJson = "[\"available\"]" });
+        Assert.Equal(400, Assert.Throws<ApiException>(() => db.SaveChanges()).Status);
+        Assert.Null(db.SearchRequests.Local.Single().MinRooms);
+        Assert.Equal(System.Data.ConnectionState.Closed, db.Database.GetDbConnection().State);
+    }
+
+    [Fact]
+    public void LandFieldsRoundTripThroughPublicDtosPrefillsAndCreationReceipts()
+    {
+        var input = ValidPropertyInput() with { Type = "Telek", Rooms = 0, Condition = null,
+            LandType = "Ipari telek", LandZone = "Gip", MaxBuildability = 45, MaxBuildingHeight = 12.5m, LandWater = "plot" };
+        var property = new Property(); Rules.Apply(property, input);
+        var dto = JsonSerializer.SerializeToElement(Dto.Property(property), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.Equal("Ipari telek", dto.GetProperty("landType").GetString()); Assert.Equal(45, dto.GetProperty("maxBuildability").GetDecimal());
+        var prefill = Assert.IsType<LandingPropertyPrefill>(PublicListings.Property(property, AccountTypes.Private)!.Prefill);
+        Assert.Equal("Gip", prefill.LandZone); Assert.Equal(12.5m, prefill.MaxBuildingHeight); Assert.Equal("plot", prefill.LandWater);
+        var detail = PublicListings.Property(property, AccountTypes.Private)!;
+        var publicListing = JsonSerializer.SerializeToElement(detail.Listing);
+        Assert.Equal("plot", publicListing.GetProperty("landWater").GetString());
+        var html = System.Net.WebUtility.HtmlDecode(PublicSeo.Page(detail, new SeoSettings(new Uri("https://example.com"), false)));
+        Assert.Contains("<dt>Telekméret</dt><dd>68 m²</dd>", html);
+        Assert.Contains("<dt>Maximális beépíthetőség</dt><dd>45%</dd>", html);
+        Assert.Contains("<dt>Víz</dt><dd>Telken belül</dd>", html);
+        Assert.DoesNotContain("<dt>Szobák</dt>", html); Assert.DoesNotContain("<dt>Lift</dt>", html);
+        var searchInput = ValidSearchInput() with { Type = "Telek", LandZones = ["Gip"], MinBuildability = 30, LandWaterOptions = ["plot", "street"] };
+        var search = new SearchRequest(); Rules.Apply(search, searchInput);
+        var searchDto = JsonSerializer.SerializeToElement(Dto.Search(search), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.Equal("Gip", searchDto.GetProperty("landZones")[0].GetString()); Assert.Equal(30, searchDto.GetProperty("minBuildability").GetDecimal());
+        var searchPrefill = Assert.IsType<LandingSearchPrefill>(PublicListings.Search(search, AccountTypes.Private)!.Prefill);
+        Assert.Equal(new[] { "plot", "street" }, searchPrefill.LandWaterOptions);
+        Assert.NotEqual(EntityCreation.RequestHash(input), EntityCreation.RequestHash(input with { MaxBuildability = 46 }));
+        Assert.NotEqual(EntityCreation.RequestHash(searchInput), EntityCreation.RequestHash(searchInput with { MinBuildability = 31 }));
+    }
+
+    [Fact]
     public void SearchRoomBoundsAcceptOnlyNullablePositiveIntegersInOrder()
     {
         foreach (var (min, max) in new (decimal? Min, decimal? Max)[] {

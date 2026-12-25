@@ -360,6 +360,11 @@ public class MatchingRankingTests
             if (rawSearch.TryGetProperty("constructionAges", out var ages)) search.ConstructionAgesJson = ages.GetRawText();
             if (rawSearch.TryGetProperty("views", out var views)) search.ViewsJson = views.GetRawText();
             if (rawSearch.TryGetProperty("floors", out var floors)) search.FloorsJson = floors.GetRawText();
+            foreach (var (field, propertyName) in new[] {
+                ("landTypes", "LandTypesJson"), ("landPositions", "LandPositionsJson"), ("landZones", "LandZonesJson"),
+                ("landElectricityOptions", "LandElectricityOptionsJson"), ("landWaterOptions", "LandWaterOptionsJson"),
+                ("landGasOptions", "LandGasOptionsJson"), ("landSewerOptions", "LandSewerOptionsJson") })
+                if (rawSearch.TryGetProperty(field, out var choices)) typeof(SearchRequest).GetProperty(propertyName)!.SetValue(search, choices.GetRawText());
             var sellerPerspective = item.TryGetProperty("perspective", out var perspective) && perspective.GetString() == "seller";
             var locationDistanceKm = item.TryGetProperty("locationDistanceKm", out var distance) ? distance.GetDouble() : (double?)null;
             var result = MatchingRanking.Evaluate(property, MatchingRanking.Prepare(search, sellerPerspective), locationDistanceKm: locationDistanceKm);
@@ -375,6 +380,61 @@ public class MatchingRankingTests
             if (item.TryGetProperty("matchDetails", out var details))
                 Assert.Equal(details.Deserialize<MatchCriterion[]>(options)!, result.MatchDetails);
         }
+    }
+
+    [Fact]
+    public void LandMatchingExplainsOnlyLandFactsAndEverySelectedCriterionMustHold()
+    {
+        var p = Home(); p.Type = "Telek"; p.Area = 800; p.Rooms = 0;
+        p.LandType = "Lakóövezeti telek"; p.LandPosition = "Belterület"; p.LandZone = "Lke";
+        p.MaxBuildability = 30; p.MaxBuildingHeight = 6;
+        p.LandElectricity = "plot"; p.LandWater = "street"; p.LandGas = "none"; p.LandSewer = "plot";
+        var q = Wanted(); q.Type = "Telek"; q.MinArea = 700; q.MaxArea = 1000;
+        q.LandTypesJson = "[\"Lakóövezeti telek\",\"Üdülőövezeti telek\"]";
+        q.LandPositionsJson = "[\"Belterület\"]"; q.LandZonesJson = "[\"Lke\",\"Lf\"]";
+        q.MinBuildability = 30; q.MinBuildingHeight = 6;
+        q.LandElectricityOptionsJson = "[\"plot\",\"street\"]"; q.LandWaterOptionsJson = "[\"street\"]";
+        q.LandGasOptionsJson = "[\"none\"]"; q.LandSewerOptionsJson = "[\"plot\"]";
+        q.MinRooms = 20; q.FloorsJson = "[11]"; q.ConditionsJson = "[\"Új/felújított\"]";
+        q.HeatingTypesJson = "[\"Hőszivattyú\"]"; q.MinEnergyRating = "A+++";
+        var result = Match(p, q);
+        Assert.Equal(100, result.Score); Assert.True(result.IsExact);
+        Assert.All(result.MatchDetails, row => Assert.True(row.Matches));
+        Assert.Equal(new[] { "location", "type", "area", "landType", "landPosition", "landZone", "minBuildability", "minBuildingHeight", "landElectricity", "landWater", "landGas", "landSewer" }, result.MatchDetails.Select(row => row.Key));
+        Assert.Equal("Telekterület", result.MatchDetails.Single(row => row.Key == "area").Label);
+        Assert.Equal("Telken belül vagy Utcában", result.MatchDetails.Single(row => row.Key == "landElectricity").Expected);
+        Assert.Equal("legalább 30 %", result.MatchDetails.Single(row => row.Key == "minBuildability").Expected);
+        foreach (var field in new[] { "LandType", "LandPosition", "LandZone", "MaxBuildability", "MaxBuildingHeight", "LandElectricity", "LandWater", "LandGas", "LandSewer" })
+        {
+            var member = typeof(Property).GetProperty(field)!; var saved = member.GetValue(p);
+            member.SetValue(p, field.StartsWith("Max", StringComparison.Ordinal) ? null : "");
+            Assert.False(Match(p, q).IsExact); member.SetValue(p, saved);
+        }
+        p.LandWater = "plot"; Assert.False(Match(p, q).IsExact); p.LandWater = "street";
+        p.MaxBuildability = 80; p.MaxBuildingHeight = 12; Assert.True(Match(p, q).IsExact);
+        Assert.Empty(MatchingRanking.Evaluate(p, MatchingRanking.Prepare(q), includeReasons: false).MatchDetails);
+    }
+
+    [Fact]
+    public void LandFocusAndValueIgnoreResidentialFactsAndRewardLandCapacityAndUtilities()
+    {
+        var p = Home(); p.Type = "Telek"; p.Area = 800; p.Price = 40_000_000; p.Rooms = 0;
+        var q = Wanted(); q.Type = "Telek"; var broad = MatchingRanking.Specificity(q);
+        q.MinRooms = 10; q.ConditionsJson = "[\"Új/felújított\"]"; q.FloorsJson = "[2]";
+        q.AirConditioning = true; q.HeatingTypesJson = "[\"Hőszivattyú\"]";
+        Assert.Equal(broad, MatchingRanking.Specificity(q));
+        q.LandTypesJson = "[\"Lakóövezeti telek\"]"; q.MinBuildability = 30; q.LandElectricityOptionsJson = "[\"plot\"]";
+        var focused = MatchingRanking.Specificity(q); Assert.True(focused > broad);
+        q.MinBuildability = 60; Assert.True(MatchingRanking.Specificity(q) > focused); q.MinBuildability = 30;
+        q.LandTypesJson = "[\"Lakóövezeti telek\",\"Ipari telek\"]"; Assert.True(MatchingRanking.Specificity(q) < focused);
+        Assert.Equal(20m, MatchingRanking.ValueForMoney(p));
+        p.Rooms = 10; p.LotArea = 50000; p.Condition = "Új/felújított"; p.Building = "Passzívház";
+        p.EnergyRating = "A+++"; p.HeatingType = "Hőszivattyú"; p.Floor = 2; p.Elevator = true; p.Balcony = p.SolarPanels = true;
+        Assert.Equal(20m, MatchingRanking.ValueForMoney(p));
+        p.LandElectricity = "street"; var street = MatchingRanking.ValueForMoney(p);
+        p.LandElectricity = "plot"; Assert.True(MatchingRanking.ValueForMoney(p) > street);
+        p.MaxBuildability = 100; p.MaxBuildingHeight = 12; p.LandWater = p.LandGas = p.LandSewer = "plot";
+        Assert.Equal(24m, MatchingRanking.ValueForMoney(p));
     }
 
     private static T Merge<T>(T original, JsonElement patch, JsonSerializerOptions options)

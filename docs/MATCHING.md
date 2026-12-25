@@ -28,6 +28,25 @@ Az ár, szobaszám és alapterület eltérése a megfelelő keresési határhoz 
 
 Az ár és a minimum alapterület súlya közel van egymáshoz. Az eredeti, különálló ár-érték és 0–100-as keresésfókusz-mutató szemantikája megmaradt. Ezek nem adják hozzá magukat a megfelelési százalékhoz.
 
+## Telek
+
+Teleknél a terület az `area`, a keresési határok a `minArea` és `maxArea`; nincs külön hozzáadott `lotArea`. A szobaszám, állapot, épületkora, falazat, fűtés, energetika, emelet, lift, erkély és a többi lakóingatlan-jellemző sem a megfelelési százalékban, sem a keresésfókuszban, sem az ár-értékben nem számít. Az ár és helyszín meglévő szabályai, köztük a privát/publikus keret, változatlanul érvényesek.
+
+| Telekfeltétel | Távolságsúly |
+|---|---:|
+| Telek típusa | 0,64 |
+| Minimum beépíthetőség | 0,49 |
+| Építési övezet | 0,36 |
+| Fekvés | 0,25 |
+| Minimum építménymagasság | 0,09 |
+| Villany, víz, gáz, csatorna | egyenként 0,04 |
+
+A típus, fekvés, övezet és minden közmű egy külön VAGY-lista; a különböző mezők között ÉS kapcsolat van. A közműstátuszok: `plot` (telken belül), `street` (utcában), `none` (nincs). Ezek egymástól különálló tények; az üres, ismeretlen érték nem egyezik a `none` értékkel. Megadott kategória sikertelenségekor az eltérés 1. A beépíthetőség és építménymagasság keresési értékei minimumok: ismert eladói maximum esetén `d = max(0, (minimum − maximum) / minimum)`. Nulla minimumot az ismert nulla is teljesít; ismeretlen maximum esetén az eltérés mindig 1.
+
+A telekkeresés fókuszában a meglévő ár- és területsúlyok mellett a típus 22, beépíthetőség 16, övezet 10, fekvés 7, építménymagasság és közművenként 3 a súly. A kategóriák szűkítése a választások számának négyzetgyökével arányos, mint a lakóingatlanoknál. A minimumok erőssége `0,5 + 0,5 × clamp(minimum / skála, 0, 1)`, 100%-os beépíthetőségi és 20 méteres magassági skálával.
+
+A telek ár-értéke `terület / millió forintos ár × (1 + min(0,25, minőségi korrekció))`. A korrekció beépíthetőségből legfeljebb 10%, magasságból 12 méterig legfeljebb 2%, közművenként telken belüli helyzetnél 2%, utcai helyzetnél 0,5%. Az ismeretlen és hiányzó közmű nem ad korrekciót. E képlet C#-, MySQL- és böngészős változata azonos.
+
 ## Helyszín
 
 A kiválasztott helyek között VAGY kapcsolat van. A pontosan megfelelő helyszín eltérése nulla. Más helyszínű ingatlan esetén a legközelebbi kiválasztott **terület eredeti poligonjától** mért geodéziai távolság számít, 20 km-es skálával: `d = távolság_km / 20`. A városon/városrészen belüli eltérés nulla; nem a középponttól mérünk. A városkörnyék a tagtelepülések területeit jelenti.

@@ -1,3 +1,4 @@
+import {LAND_TYPE_OPTIONS,LAND_POSITION_OPTIONS,LAND_ZONE_OPTIONS} from '../dist/land-attributes.js';
 /** Fictional hosted-test catalog compatibility and non-destructive batch identities. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -44,23 +45,23 @@ test('default catalog includes seventeen accounts, four agents, a feedback trial
  const catalog=createDemoCatalog();
  assert.equal(DEFAULT_BATCH,'alap');assert.deepEqual(DEMO_USERS,catalog.users);assert.deepEqual(DEMO_FIXTURES,catalog.fixtures);
  assert.equal(catalog.users.length,17);assert.equal(catalog.users.filter(user=>user.accountType==='agent').length,4);
- assert.equal(kind(catalog,'property').length,481);assert.equal(kind(catalog,'search').length,499);
+ assert.equal(kind(catalog,'property').length,515);assert.equal(kind(catalog,'search').length,533);
  assert.equal(new Set(catalog.users.map(user=>user.email)).size,catalog.users.length);
  assert.equal(new Set(catalog.users.map(user=>user.key)).size,catalog.users.length);
  assert.equal(new Set(catalog.fixtures.map(fixture=>fixture.key)).size,catalog.fixtures.length);
  assert.equal(new Set(catalog.fixtures.map(fixture=>fixture.input.title)).size,catalog.fixtures.length,'Natural titles remain individually identifiable, including for the optional idempotent importer');
  for(const user of catalog.users){
   const own=catalog.fixtures.filter(fixture=>fixture.owner===user.key);
-  if(isScenarioUser(user))assert.equal(own.length,1,'Each feedback test account has one unambiguous role');
+  if(isScenarioUser(user))assert.equal(own.filter(item=>item.input.type!=='Telek').length,1,'Each feedback test account has one unambiguous role');
   else{assert.ok(own.some(fixture=>fixture.kind==='property'));assert.ok(own.some(fixture=>fixture.kind==='search'));}
   assert.ok(own.some(fixture=>fixture.key===user.active.key&&fixture.kind===user.active.kind));
   if(isActivityUser(user)){
    const counts={activitybuyer:[14,15],activityseller:[14,2],activityagent:[2,2]}[user.key];
-   assert.equal(own.filter(item=>item.kind==='property').length,counts[0]);assert.equal(own.filter(item=>item.kind==='search').length,counts[1]);
+   assert.equal(own.filter(item=>item.kind==='property').length,counts[0]+2);assert.equal(own.filter(item=>item.kind==='search').length,counts[1]+2);
    assert.equal(user.startingCredits,500,'Long incoming-interest scenarios have an explicit test-only credit allocation');
   }
   if(!oldUsers.includes(user.key)&&!isScenarioUser(user)&&!isActivityUser(user)){
-   assert.equal(own.filter(fixture=>!fixture.key.startsWith('regional-')&&!fixture.key.startsWith('activity')).length,24,'Keep the existing matching inventory while adding diverse activity counterparties');
+   assert.equal(own.filter(fixture=>!fixture.key.startsWith('regional-')&&!fixture.key.startsWith('activity')&&!fixture.key.startsWith('land-')).length,24,'Keep the existing matching inventory while adding diverse activity counterparties');
    assert.ok(own.length>=76,'Distribute the added regional examples across the existing accounts');
   }
   if(user.accountType==='agent')assert.equal(user.active.kind,'search','Agent accounts must open directly into the 1-credit search flow');
@@ -261,12 +262,12 @@ test('all fixture locations, categories, room compositions and house requirement
    assert.equal(Object.hasOwn(input,'neighborhoodIds'),false,'Fixture membership must come from MySQL polygon checks');
    assert.ok(isPropertyLocation(getLocation(input.locationId)),fixture.key);
    const normalized=normalizePropertyAttributes(input,{strict:true});
-   assert.ok(CONDITION_OPTIONS.includes(input.condition),fixture.key+' requires a canonical condition');
+   if(input.type==='Telek')assert.equal(input.condition,'');else assert.ok(CONDITION_OPTIONS.includes(input.condition),fixture.key+' requires a canonical condition');
    if(['Lakás','Üzlethelyiség'].includes(input.type)){
     assert.ok(Number.isInteger(input.floor)||input.floor===0.5,fixture.key+' requires a precise floor');
     assert.ok(Number.isInteger(input.buildingFloors)&&input.buildingFloors>=Math.max(0,Math.ceil(input.floor)),fixture.key+' requires a consistent building floor count');
    }else{assert.equal(input.floor,null);assert.equal(input.buildingFloors,null);}
-   assert.equal(normalized.rooms,input.rooms);assert.ok(input.price>0);assert.ok(input.area>0);assert.ok(input.rooms>0);
+   assert.equal(normalized.rooms,input.rooms);assert.ok(input.price>0);assert.ok(input.area>0);assert.ok(input.type==='Telek'?input.rooms===0:input.rooms>0);
    assert.ok(input.images.every(url=>new URL(url).protocol==='https:'));
    if(input.type==='Ház'){assert.ok(input.lotArea>0);assert.equal(input.floor,null);assert.equal(input.balcony,false);assert.equal(input.elevator,false);}
    else assert.equal(input.lotArea,null);
@@ -313,9 +314,10 @@ test('the shipped catalog includes two exact street choices and a mixed street-t
 test('named batches have new account and fixture identities while keeping the original three accounts untouched',()=>{
  const original=createDemoCatalog(), next=createDemoCatalog('november-uj');
  assert.deepEqual(next.users.slice(0,3),original.users.slice(0,3));assert.deepEqual(next.fixtures.slice(0,10),original.fixtures.slice(0,10));
- const oldEmails=new Set(original.users.slice(3).map(user=>user.email)),oldKeys=new Set(original.fixtures.slice(10).map(fixture=>fixture.key));
+ const oldEmails=new Set(original.users.slice(3).map(user=>user.email)),oldKeys=new Set(original.fixtures.slice(10).filter(fixture=>!oldUsers.includes(fixture.owner)).map(fixture=>fixture.key));
  assert.ok(next.users.slice(3).every(user=>!oldEmails.has(user.email)&&user.email.includes('+november-uj@')));
  assert.ok(next.fixtures.slice(10).every(fixture=>!oldKeys.has(fixture.key)));
+ for(const row of next.fixtures.filter(fixture=>fixture.input.type==='Telek'&&oldUsers.includes(fixture.owner)))assert.deepEqual(row,original.fixtures.find(fixture=>fixture.key===row.key),'Original accounts keep their existing land samples across optional named batches');
  const nextScenario=next.feedbackScenarios[0];
  assert.equal(next.feedbackScenarios.length,1);assert.equal(nextScenario.size,10);
  for(const [key,ownerKey] of [[nextScenario.property,nextScenario.seller],[nextScenario.search,nextScenario.buyer]]){
@@ -515,4 +517,17 @@ test('both initially active activity profiles have chats with three people and m
   const event=events.get(owner);assert.equal(event.total,total);assert.equal(event.total-event.read,unread);
  }
  assert.equal([...events.values()].reduce((sum,event)=>sum+event.total,0),328);
+});
+
+test('every TEST user has varied land sale and search examples with truthful titles and independent land data',()=>{
+ for(const batch of [DEFAULT_BATCH,'land-trial']){
+  const catalog=createDemoCatalog(batch),land=catalog.fixtures.filter(item=>item.input.type==='Telek');assert.equal(land.length,68);
+  for(const user of catalog.users){const own=land.filter(item=>item.owner===user.key);assert.equal(own.filter(item=>item.kind==='property').length,2,user.key);assert.equal(own.filter(item=>item.kind==='search').length,2,user.key);for(const request of own.filter(item=>item.kind==='search'))assert.ok(land.some(home=>home.kind==='property'&&canPair(catalog,home,request)&&isCompatible(property(home),search(request))),user.key+' needs a compatible foreign land seller');}
+  for(const home of land.filter(item=>item.kind==='property'))assert.ok(land.some(request=>request.kind==='search'&&canPair(catalog,home,request)&&isCompatible(property(home),search(request))),home.key+' needs a compatible foreign land search');
+  const properties=land.filter(item=>item.kind==='property').map(item=>item.input),searches=land.filter(item=>item.kind==='search').map(item=>item.input);
+  assert.deepEqual(new Set(properties.map(input=>input.landType)),new Set(LAND_TYPE_OPTIONS));assert.deepEqual(new Set(properties.map(input=>input.landPosition)),new Set(LAND_POSITION_OPTIONS));assert.deepEqual(new Set(properties.map(input=>input.landZone)),new Set(LAND_ZONE_OPTIONS.map(option=>option.value)));
+  for(const field of ['landElectricity','landWater','landGas','landSewer'])assert.deepEqual(new Set(properties.map(input=>input[field])),new Set(['','plot','street','none']),field);
+  for(const input of properties){assert.deepEqual([input.rooms,input.wholeRooms,input.halfRooms,input.condition,input.floor,input.buildingFloors,input.heatingType,input.lotArea],[0,null,null,'',null,null,'',null]);assert.doesNotMatch(input.title,/szob[aá]|otthon|lakás|nyaraló|\bház\b/i);assert.ok(input.area>=600);}
+  for(const input of searches){assert.deepEqual([input.minRooms,input.maxRooms,input.conditions,input.buildings,input.floors,input.heatingTypes,input.balcony,input.elevator],[null,null,[],[],[],[],false,false]);assert.doesNotMatch(input.title,/szob[aá]|otthon|lakás|nyaraló|\bház\b/i);}
+ }
 });

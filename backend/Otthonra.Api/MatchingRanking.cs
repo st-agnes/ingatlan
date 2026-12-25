@@ -25,6 +25,14 @@ public sealed class CompiledSearch
     public int Specificity { get; internal set; }
     internal bool House => NormalizedType == "HAZ";
     internal bool Flat => NormalizedType == "LAKAS";
+    internal bool Land => NormalizedType == "TELEK";
+    internal HashSet<string> LandTypes { get; }
+    internal HashSet<string> LandPositions { get; }
+    internal HashSet<string> LandZones { get; }
+    internal HashSet<string> LandElectricity { get; }
+    internal HashSet<string> LandWater { get; }
+    internal HashSet<string> LandGas { get; }
+    internal HashSet<string> LandSewer { get; }
     internal HashSet<string> Conditions { get; }
     internal HashSet<string> Buildings { get; }
     internal HashSet<string> Heating { get; }
@@ -42,6 +50,10 @@ public sealed class CompiledSearch
             City = input.City, DistrictsJson = input.DistrictsJson, LocationIdsJson = input.LocationIdsJson,
             MinPrice = input.MinPrice, MaxPrice = sellerPerspective ? SearchBudgets.PublicMaximum(input) : input.MaxPrice,
             MinArea = input.MinArea, MaxArea = input.MaxArea,
+            LandTypesJson = input.LandTypesJson, LandPositionsJson = input.LandPositionsJson, LandZonesJson = input.LandZonesJson,
+            MinBuildability = input.MinBuildability, MinBuildingHeight = input.MinBuildingHeight,
+            LandElectricityOptionsJson = input.LandElectricityOptionsJson, LandWaterOptionsJson = input.LandWaterOptionsJson,
+            LandGasOptionsJson = input.LandGasOptionsJson, LandSewerOptionsJson = input.LandSewerOptionsJson,
             MinRooms = input.MinRooms, MaxRooms = input.MaxRooms, Balcony = input.Balcony, Elevator = input.Elevator,
             CeilingHeight = MatchingRanking.Canonical(input.CeilingHeight, PropertyAttributes.CeilingHeights), ConditionsJson = input.ConditionsJson, BuildingsJson = input.BuildingsJson,
             ConstructionAgesJson = input.ConstructionAgesJson, ViewsJson = input.ViewsJson,
@@ -60,6 +72,15 @@ public sealed class CompiledSearch
         Ages = Dto.Strings(input.ConstructionAgesJson).Select(value => MatchingRanking.Canonical(value, PropertyAttributes.ConstructionAges)).ToHashSet(StringComparer.Ordinal);
         Views = Dto.Strings(input.ViewsJson).Select(value => MatchingRanking.Canonical(value, PropertyAttributes.Views)).ToHashSet(StringComparer.Ordinal);
         Floors = PropertyAttributes.Floors(input.FloorsJson);
+        HashSet<string> LandChoices(string json, string[] options) => Dto.Strings(json)
+            .Select(value => MatchingRanking.Canonical(value, options)).ToHashSet(StringComparer.Ordinal);
+        LandTypes = LandChoices(input.LandTypesJson, LandAttributes.Types);
+        LandPositions = LandChoices(input.LandPositionsJson, LandAttributes.Positions);
+        LandZones = LandChoices(input.LandZonesJson, LandAttributes.Zones);
+        LandElectricity = LandChoices(input.LandElectricityOptionsJson, LandAttributes.UtilityOptions);
+        LandWater = LandChoices(input.LandWaterOptionsJson, LandAttributes.UtilityOptions);
+        LandGas = LandChoices(input.LandGasOptionsJson, LandAttributes.UtilityOptions);
+        LandSewer = LandChoices(input.LandSewerOptionsJson, LandAttributes.UtilityOptions);
         ConditionMinimum = Conditions.Count == 0 ? null : Conditions.Min(value => Array.IndexOf(PropertyAttributes.Conditions, value));
     }
 }
@@ -73,6 +94,8 @@ public static class MatchingRanking
         BuildingWeight = .0225m, HeatingWeight = .0169m, AgeWeight = .0144m, CeilingWeight = .01m,
         MaxAreaWeight = .16m, MaxRoomsWeight = .16m, MinPriceWeight = .09m, ViewWeight = .01m,
         AirConditioningWeight = .04m, PrivateGardenWeight = .04m, EnergyWeight = .04m, LocationWeight = 1.5m;
+    public const decimal LandTypeWeight = .64m, LandPositionWeight = .25m, LandZoneWeight = .36m,
+        BuildabilityWeight = .49m, BuildingHeightWeight = .09m, LandUtilityWeight = .04m;
     public const double LocationDistanceScaleKm = 20d;
 
     // Search focus measures narrowness rather than compatibility. Keep its
@@ -82,7 +105,9 @@ public static class MatchingRanking
         ["floor"] = 7m, ["elevator"] = 5m, ["balcony"] = 4m, ["building"] = 3m,
         ["heatingType"] = 2.5m, ["constructionAge"] = 2m, ["ceilingHeight"] = 1.5m, ["maxArea"] = 1.25m,
         ["maxRooms"] = 1m, ["minPrice"] = .75m, ["view"] = .5m,
-        ["airConditioning"] = 3m, ["privateGarden"] = 3m, ["minEnergyRating"] = 3m
+        ["airConditioning"] = 3m, ["privateGarden"] = 3m, ["minEnergyRating"] = 3m,
+        ["landType"] = 22m, ["landPosition"] = 7m, ["landZone"] = 10m, ["minBuildability"] = 16m,
+        ["minBuildingHeight"] = 3m, ["landElectricity"] = 3m, ["landWater"] = 3m, ["landGas"] = 3m, ["landSewer"] = 3m
     };
     private static readonly Lazy<Dictionary<string, string[]>> AreaMembers = new(() => {
         using var stream = typeof(LocationCatalog).Assembly.GetManifestResourceStream("Otthonra.Api.Agglomerations.json")
@@ -211,38 +236,60 @@ public static class MatchingRanking
             Add(criterionWeight, maximum.HasValue, maximum is > 0 ? (value - maximum.Value) / maximum.Value : value > (maximum ?? 0) ? 1m : 0m, label);
         Minimum(property.Price, s.MinPrice, MinPriceWeight, "Minimumár");
         Maximum(property.Price, s.MaxPrice, MaxPriceWeight, "Maximumár");
-        Minimum(property.Rooms, s.MinRooms, MinRoomsWeight, "Minimum szobaszám");
-        Maximum(property.Rooms, s.MaxRooms, MaxRoomsWeight, "Maximum szobaszám");
-        Minimum(property.Area, s.MinArea, MinAreaWeight, "Minimum alapterület");
-        Maximum(property.Area, s.MaxArea, MaxAreaWeight, "Maximum alapterület");
-        var condition = ConditionIndex(property.Condition);
-        Add(ConditionWeight, search.Conditions.Count > 0, condition < 0 || search.ConditionMinimum < 0 ? 1m
-            : ((search.ConditionMinimum ?? 0) - condition) / 3m, "Állapot");
-        var floorLoss = search.Floors.Length == 0 ? (s.AtticPreference == "only" ? 1m : 0m) : KnownFloor(property)
-            ? search.Floors.Min(wanted => wanted == 8m && property.Floor!.Value >= 8m ? 0m : Math.Abs(wanted - property.Floor!.Value) / 5m) : 1m;
-        if (PropertyAttributes.HigherFloorSatisfied(property, search.Floors, s.HigherFloorWithElevator)) floorLoss = 0m;
-        if (s.AtticPreference == "only") floorLoss = Math.Min(floorLoss, property.IsAttic == true ? 0m : 1m);
-        if (s.ExcludeTopFloor && !BelowTopFloor(property)) floorLoss = Math.Max(floorLoss, 1m);
-        if (s.ExcludeGroundFloorAndBelow && !AboveGroundFloor(property)) floorLoss = Math.Max(floorLoss, 1m);
-        if (s.AtticPreference == "exclude" && !PropertyAttributes.AtticSatisfied(property, "exclude")) floorLoss = Math.Max(floorLoss, 1m);
-        Add(FloorWeight, !search.House && (search.Floors.Length > 0 || s.ExcludeTopFloor || s.ExcludeGroundFloorAndBelow || s.AtticPreference.Length > 0), floorLoss, "Emelet");
-        Add(ElevatorWeight, !search.House && s.Elevator, property.Elevator ? 0 : 1, "Lift");
-        Add(BalconyWeight, !search.House && s.Balcony, property.Balcony == true ? 0 : 1, "Erkély");
-        Add(AirConditioningWeight, s.AirConditioning, property.AirConditioning == true ? 0 : 1, "Légkondi");
-        Add(PrivateGardenWeight, search.Flat && s.PrivateGarden, property.PrivateGarden == true ? 0 : 1, "Saját kert");
-        Add(BuildingWeight, search.Buildings.Count > 0, CategoryLoss(Canonical(property.Building, PropertyAttributes.Buildings), search.Buildings, PropertyAttributes.Buildings), "Falazat");
-        Add(HeatingWeight, search.Heating.Count > 0, CategoryLoss(PropertyAttributes.NormalizeHeating(property.HeatingType), search.Heating, PropertyAttributes.HeatingTypes), "Fűtés típusa");
-        Add(EnergyWeight, s.MinEnergyRating.Length > 0, EnergyCertificates.Loss(property, s.MinEnergyRating), "Minimum energetikai besorolás");
-        var age = Array.IndexOf(PropertyAttributes.ConstructionAges, Canonical(property.ConstructionAge, PropertyAttributes.ConstructionAges));
-        var ageLoss = age < 0 || search.Ages.Count == 0 ? 1m : search.Ages.Min(value => Math.Abs(Array.IndexOf(PropertyAttributes.ConstructionAges, value) - age) / 4m);
-        Add(AgeWeight, search.Ages.Count > 0, ageLoss, "Építési kor");
-        var ceiling = Canonical(property.CeilingHeight, PropertyAttributes.CeilingHeights);
-        Add(CeilingWeight, !string.IsNullOrEmpty(s.CeilingHeight), PropertyAttributes.CeilingHeights.Contains(ceiling) && ceiling == s.CeilingHeight ? 0 : 1, "Belmagasság");
-        Add(ViewWeight, search.Views.Count > 0, CategoryLoss(Canonical(property.View, PropertyAttributes.Views), search.Views, PropertyAttributes.Views), "Kilátás");
+        if (!search.Land)
+        {
+            Minimum(property.Rooms, s.MinRooms, MinRoomsWeight, "Minimum szobaszám");
+            Maximum(property.Rooms, s.MaxRooms, MaxRoomsWeight, "Maximum szobaszám");
+        }
+        Minimum(property.Area, s.MinArea, MinAreaWeight, search.Land ? "Minimum telekterület" : "Minimum alapterület");
+        Maximum(property.Area, s.MaxArea, MaxAreaWeight, search.Land ? "Maximum telekterület" : "Maximum alapterület");
+        if (search.Land)
+        {
+            void Category(string actual, HashSet<string> selected, string[] options, decimal weight, string label) =>
+                Add(weight, selected.Count > 0, CategoryLoss(Canonical(actual, options), selected, options), label);
+            void LandMinimum(decimal? actual, decimal? minimum, decimal weight, string label) =>
+                Add(weight, minimum.HasValue, !actual.HasValue ? 1m : minimum is > 0 ? (minimum.Value - actual.Value) / minimum.Value : 0m, label);
+            Category(property.LandType, search.LandTypes, LandAttributes.Types, LandTypeWeight, "Telek típusa");
+            Category(property.LandPosition, search.LandPositions, LandAttributes.Positions, LandPositionWeight, "Fekvés");
+            Category(property.LandZone, search.LandZones, LandAttributes.Zones, LandZoneWeight, "Övezeti besorolás");
+            LandMinimum(property.MaxBuildability, s.MinBuildability, BuildabilityWeight, "Beépíthetőség");
+            LandMinimum(property.MaxBuildingHeight, s.MinBuildingHeight, BuildingHeightWeight, "Építménymagasság");
+            Category(property.LandElectricity, search.LandElectricity, LandAttributes.UtilityOptions, LandUtilityWeight, "Villany");
+            Category(property.LandWater, search.LandWater, LandAttributes.UtilityOptions, LandUtilityWeight, "Víz");
+            Category(property.LandGas, search.LandGas, LandAttributes.UtilityOptions, LandUtilityWeight, "Gáz");
+            Category(property.LandSewer, search.LandSewer, LandAttributes.UtilityOptions, LandUtilityWeight, "Csatorna");
+        }
+        else
+        {
+            var condition = ConditionIndex(property.Condition);
+            Add(ConditionWeight, search.Conditions.Count > 0, condition < 0 || search.ConditionMinimum < 0 ? 1m
+                : ((search.ConditionMinimum ?? 0) - condition) / 3m, "Állapot");
+            var floorLoss = search.Floors.Length == 0 ? (s.AtticPreference == "only" ? 1m : 0m) : KnownFloor(property)
+                ? search.Floors.Min(wanted => wanted == 8m && property.Floor!.Value >= 8m ? 0m : Math.Abs(wanted - property.Floor!.Value) / 5m) : 1m;
+            if (PropertyAttributes.HigherFloorSatisfied(property, search.Floors, s.HigherFloorWithElevator)) floorLoss = 0m;
+            if (s.AtticPreference == "only") floorLoss = Math.Min(floorLoss, property.IsAttic == true ? 0m : 1m);
+            if (s.ExcludeTopFloor && !BelowTopFloor(property)) floorLoss = Math.Max(floorLoss, 1m);
+            if (s.ExcludeGroundFloorAndBelow && !AboveGroundFloor(property)) floorLoss = Math.Max(floorLoss, 1m);
+            if (s.AtticPreference == "exclude" && !PropertyAttributes.AtticSatisfied(property, "exclude")) floorLoss = Math.Max(floorLoss, 1m);
+            Add(FloorWeight, !search.House && (search.Floors.Length > 0 || s.ExcludeTopFloor || s.ExcludeGroundFloorAndBelow || s.AtticPreference.Length > 0), floorLoss, "Emelet");
+            Add(ElevatorWeight, !search.House && s.Elevator, property.Elevator ? 0 : 1, "Lift");
+            Add(BalconyWeight, !search.House && s.Balcony, property.Balcony == true ? 0 : 1, "Erkély");
+            Add(AirConditioningWeight, s.AirConditioning, property.AirConditioning == true ? 0 : 1, "Légkondi");
+            Add(PrivateGardenWeight, search.Flat && s.PrivateGarden, property.PrivateGarden == true ? 0 : 1, "Saját kert");
+            Add(BuildingWeight, search.Buildings.Count > 0, CategoryLoss(Canonical(property.Building, PropertyAttributes.Buildings), search.Buildings, PropertyAttributes.Buildings), "Falazat");
+            Add(HeatingWeight, search.Heating.Count > 0, CategoryLoss(PropertyAttributes.NormalizeHeating(property.HeatingType), search.Heating, PropertyAttributes.HeatingTypes), "Fűtés típusa");
+            Add(EnergyWeight, s.MinEnergyRating.Length > 0, EnergyCertificates.Loss(property, s.MinEnergyRating), "Minimum energetikai besorolás");
+            var age = Array.IndexOf(PropertyAttributes.ConstructionAges, Canonical(property.ConstructionAge, PropertyAttributes.ConstructionAges));
+            var ageLoss = age < 0 || search.Ages.Count == 0 ? 1m : search.Ages.Min(value => Math.Abs(Array.IndexOf(PropertyAttributes.ConstructionAges, value) - age) / 4m);
+            Add(AgeWeight, search.Ages.Count > 0, ageLoss, "Építési kor");
+            var ceiling = Canonical(property.CeilingHeight, PropertyAttributes.CeilingHeights);
+            Add(CeilingWeight, !string.IsNullOrEmpty(s.CeilingHeight), PropertyAttributes.CeilingHeights.Contains(ceiling) && ceiling == s.CeilingHeight ? 0 : 1, "Belmagasság");
+            Add(ViewWeight, search.Views.Count > 0, CategoryLoss(Canonical(property.View, PropertyAttributes.Views), search.Views, PropertyAttributes.Views), "Kilátás");
+        }
         var exact = !different;
         var score = exact ? 100 : ScoreFromDistanceSquared(distanceSquared);
         return new(true, exact, score, !includeReasons ? [] : exact
-            ? ["Megfelelő elhelyezkedés", "A megadott árkereten belül", "Megfelelő alapterület és szobaszám"] : differences!.ToArray()) {
+            ? ["Megfelelő elhelyezkedés", "A megadott árkereten belül", search.Land ? "Megfelelő telekterület és telekjellemzők" : "Megfelelő alapterület és szobaszám"] : differences!.ToArray()) {
                 DistanceSquared = distanceSquared,
                 LocationDistanceKm = exactLocation ? 0d : locationDistanceKm,
                 MatchDetails = includeReasons ? Explain(property, search, exactLocation, locationDistanceKm) : []
@@ -295,6 +342,36 @@ public static class MatchingRanking
         if (q.NormalizedType.Length > 0) Add("type", "Ingatlantípus", s.Type, p.Type,
             Rules.Normalize(p.Type) == q.NormalizedType);
         Bounds("price", "Ár", p.Price / 1_000_000m, s.MinPrice / 1_000_000m, s.MaxPrice / 1_000_000m, "M Ft");
+        if (q.Land)
+        {
+            Bounds("area", "Telekterület", p.Area, s.MinArea, s.MaxArea, "m²");
+            void LandCategory(string key, string label, string actual, HashSet<string> selected, string[] options, bool utility = false)
+            {
+                if (selected.Count == 0) return;
+                string Label(string value) => utility ? LandAttributes.UtilityLabel(value) : value;
+                var expected = options.Where(selected.Contains).Select(Label).ToArray();
+                var canonical = Canonical(actual, options);
+                Add(key, label, expected.Length > 0 ? string.Join(" vagy ", expected) : "Ismeretlen feltétel",
+                    options.Contains(canonical) && canonical.Length > 0 ? Label(canonical) : "Nincs megadva",
+                    options.Contains(canonical) && canonical.Length > 0 && selected.Contains(canonical));
+            }
+            void LandMinimum(string key, string label, decimal? actual, decimal? minimum, string unit)
+            {
+                if (!minimum.HasValue) return;
+                Add(key, label, "legalább " + Number(minimum.Value) + " " + unit,
+                    actual.HasValue ? Number(actual.Value) + " " + unit : "Nincs megadva", actual.HasValue && actual >= minimum);
+            }
+            LandCategory("landType", "Telek típusa", p.LandType, q.LandTypes, LandAttributes.Types);
+            LandCategory("landPosition", "Fekvés", p.LandPosition, q.LandPositions, LandAttributes.Positions);
+            LandCategory("landZone", "Övezeti besorolás", p.LandZone, q.LandZones, LandAttributes.Zones);
+            LandMinimum("minBuildability", "Beépíthetőség", p.MaxBuildability, s.MinBuildability, "%");
+            LandMinimum("minBuildingHeight", "Építménymagasság", p.MaxBuildingHeight, s.MinBuildingHeight, "m");
+            LandCategory("landElectricity", "Villany", p.LandElectricity, q.LandElectricity, LandAttributes.UtilityOptions, true);
+            LandCategory("landWater", "Víz", p.LandWater, q.LandWater, LandAttributes.UtilityOptions, true);
+            LandCategory("landGas", "Gáz", p.LandGas, q.LandGas, LandAttributes.UtilityOptions, true);
+            LandCategory("landSewer", "Csatorna", p.LandSewer, q.LandSewer, LandAttributes.UtilityOptions, true);
+            return details.ToArray();
+        }
         Bounds("rooms", "Szobaszám", p.Rooms, s.MinRooms, s.MaxRooms, "szoba");
         Bounds("area", "Alapterület", p.Area, s.MinArea, s.MaxArea, "m²");
         if (q.Conditions.Count > 0)
@@ -345,6 +422,14 @@ public static class MatchingRanking
     {
         var p = property;
         if (p.Area <= 0 || p.Price <= 0) return 0;
+        if (LandAttributes.IsLand(p.Type))
+        {
+            decimal Utility(string value) => value == "plot" ? .02m : value == "street" ? .005m : 0m;
+            var landQuality = Unit((p.MaxBuildability ?? 0m) / 100m) * .1m
+                + Unit((p.MaxBuildingHeight ?? 0m) / 12m) * .02m
+                + Utility(p.LandElectricity) + Utility(p.LandWater) + Utility(p.LandGas) + Utility(p.LandSewer);
+            return p.Area / (p.Price / 1_000_000m) * (1m + Math.Min(.25m, landQuality));
+        }
         var house = Rules.Normalize(p.Type) == "HAZ";
         decimal quality = Math.Max(0, ConditionIndex(p.Condition)) / 3m * .05m;
         var building = Canonical(p.Building, PropertyAttributes.Buildings);
@@ -393,6 +478,19 @@ public static class MatchingRanking
         static decimal Category(int count, int options) => count == 0 ? 0m : (decimal)(1d / Math.Sqrt(Math.Min(count, options)));
         Bounds(s.MinPrice, s.MaxPrice, FocusWeights["minPrice"], FocusWeights["maxPrice"]);
         Bounds(s.MinArea, s.MaxArea, FocusWeights["minArea"], FocusWeights["maxArea"]);
+        if (search.Land)
+        {
+            Add(FocusWeights["landType"], Category(search.LandTypes.Count, LandAttributes.Types.Length));
+            Add(FocusWeights["landPosition"], Category(search.LandPositions.Count, LandAttributes.Positions.Length));
+            Add(FocusWeights["landZone"], Category(search.LandZones.Count, LandAttributes.Zones.Length));
+            Add(FocusWeights["minBuildability"], s.MinBuildability.HasValue ? .5m + .5m * Unit(s.MinBuildability.Value / 100m) : 0m);
+            Add(FocusWeights["minBuildingHeight"], s.MinBuildingHeight.HasValue ? .5m + .5m * Unit(s.MinBuildingHeight.Value / 20m) : 0m);
+            Add(FocusWeights["landElectricity"], Category(search.LandElectricity.Count, LandAttributes.UtilityOptions.Length));
+            Add(FocusWeights["landWater"], Category(search.LandWater.Count, LandAttributes.UtilityOptions.Length));
+            Add(FocusWeights["landGas"], Category(search.LandGas.Count, LandAttributes.UtilityOptions.Length));
+            Add(FocusWeights["landSewer"], Category(search.LandSewer.Count, LandAttributes.UtilityOptions.Length));
+            return Math.Clamp((int)Math.Round(100m * selected / total, MidpointRounding.AwayFromZero), 0, 100);
+        }
         Bounds(s.MinRooms, s.MaxRooms, FocusWeights["minRooms"], FocusWeights["maxRooms"]);
         Add(FocusWeights["condition"], search.ConditionMinimum.HasValue ? (search.ConditionMinimum.Value + 1m) / 4m : 0m);
         Add(FocusWeights["building"], Category(search.Buildings.Count, PropertyAttributes.Buildings.Length));

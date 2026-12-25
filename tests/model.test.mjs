@@ -11,7 +11,7 @@ const setup=()=>createModel(store(),()=>new Date('2026-10-31T12:00:00Z').toISOSt
 test('feed respects every explicit search limit and excludes own or previously judged properties',()=>{
  const m=setup(),s=m.getState(),q=s.searches.find(q=>q.id===s.active.id);
  assert.equal(m.feed()[0].id,'p1');
- for(const p of m.feed())assert.equal(isCompatible(p,q),true);
+ for(const p of m.feed())assert.equal(isCompatible({...p,ownerId:'another'},q),true);
  assert.equal(m.feed().some(p=>p.id.startsWith('incompatible')||p.ownerId==='me'),false);
  const first=m.feed()[0];m.decide(first,false);assert.equal(m.feed().some(p=>p.id===first.id),false);
  assert.throws(()=>m.decide(first,true),/már döntöttél/);
@@ -752,7 +752,7 @@ const publicFingerprint=items=>items.map(({key,sourceKey,...item})=>JSON.stringi
 test('public demo previews cover different budgets, sizes, room counts and districts without touching saved profiles',()=>{
  const storage=store(),m=createModel(storage,()=>REFUND_START);m.activate('property','own-p1');const before=JSON.stringify(m.getState()),saved=storage.getItem(STORAGE_KEY);
  const preview=demoLanding(null,()=>0);assert.equal(preview.searches.length,16);assert.equal(preview.properties.length,16);
- for(const items of [preview.searches,preview.properties])assert.equal(new Set(items.map(item=>item.type)).size,2,'Both apartments and houses should be represented');
+ for(const items of [preview.searches,preview.properties])assert.equal(new Set(items.map(item=>item.type)).size,3,'Apartments, houses and land should be represented');
  assert.ok(Math.min(...preview.properties.map(item=>item.price))<=50);assert.ok(Math.max(...preview.properties.map(item=>item.price))>=120);
  assert.ok(Math.min(...preview.properties.map(item=>item.area))<=40);assert.ok(Math.max(...preview.properties.map(item=>item.area))>=100);
  assert.ok(new Set(preview.properties.map(item=>item.rooms)).size>=3);assert.ok(new Set(preview.properties.map(item=>item.location)).size>=3);
@@ -1485,4 +1485,13 @@ test('built-in demo properties use source-backed complete addresses and the matc
   assert.deepEqual(property.neighborhoodIds,source.neighborhoodIds);
   assert.doesNotMatch(address.street+' '+address.houseNumber,/99999|fiktív|OTTHONRA TEST/i);
  }
+});
+
+test('demo land profiles save, reload, edit and switch type without residential requirements or stale land facts',()=>{
+ const memory=store(),m=createModel(memory),data={...exactAddress,title:'Közműves építési telek',locationId:'city:Debrecen',type:'Telek',price:25,area:850,landType:'Lakóövezeti telek',landPosition:'Belterület',landZone:'Lke',maxBuildability:30,maxBuildingHeight:7.5,landElectricity:'plot',landWater:'street',landGas:'none',rooms:-1,condition:'invalid',floor:'invalid'};
+ const p=m.saveEntity('property',data);assert.deepEqual([p.rooms,p.wholeRooms,p.halfRooms,p.condition,p.floor,p.lotArea],[0,null,null,'',null,null]);
+ const loaded=createModel(memory).getState().properties.find(item=>item.id===p.id);assert.equal(loaded.landType,data.landType);assert.equal(loaded.maxBuildability,30);
+ const q=m.saveEntity('search',{title:'Telket keresek',type:'Telek',locationIds:['city:Debrecen'],maxPrice:40,minArea:700,landTypes:[data.landType],landElectricityOptions:['plot','street'],minBuildability:25,minBuildingHeight:6,minRooms:4,conditions:['invalid'],floors:['invalid']});assert.equal(isCompatible({...p,ownerId:'another'},q),true);assert.equal(q.minRooms,null);assert.deepEqual(q.conditions,[]);
+ const changed=m.saveEntity('property',{...exactAddress,...p,type:'Lakás',rooms:2,wholeRooms:2,halfRooms:0,condition:'Jó',floor:1,buildingFloors:3,street:'Fiktív teszt utca',houseNumber:'12',postalCode:'1234'},p.id);assert.equal(changed.landType,'');assert.equal(changed.maxBuildability,null);
+ assert.ok(m.getState().searches.some(item=>item.type==='Telek'));assert.ok(demoLanding().properties.some(item=>item.type==='Telek'));
 });

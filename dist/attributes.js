@@ -1,3 +1,5 @@
+import {isLandProperty,normalizePropertyLand,normalizeSearchLand,landAttributesCompatible} from './land-attributes.js';
+export {LAND_TYPE_OPTIONS,LAND_POSITION_OPTIONS,LAND_ZONE_OPTIONS,LAND_UTILITY_OPTIONS} from './land-attributes.js';
 import {energyCode,energyIndex,meetsEnergyMinimum} from './energy-rating.js';
 /** Shared optional property data and search filters. Values are the API's Hungarian labels. */
 export const CONDITION_OPTIONS = Object.freeze(['Felújítandó','Átlagos','Jó','Új/felújított']);
@@ -166,13 +168,12 @@ function activeAttributes(value) {
 }
 /** Normalize without mutating the entity; unknown old labels survive reads. */
 export function normalizePropertyAttributes(value = {}, {strict = false, previous, allowLegacyUnknown = false, replayingCreation = false} = {}) {
-  value=activeAttributes(value);
+  value=normalizePropertyLand(activeAttributes(value),{strict});
+  if(isLandProperty(value)){const hideStreet=nullableBoolean(value.hideStreet,strict)!==false;return {...value,hideStreet,hideHouseNumber:hideStreet||nullableBoolean(value.hideHouseNumber,strict)!==false};}
   const legacyOptions = field => ({strict,allowUnknown:allowLegacyUnknown || (!!previous && text(value[field]) === text(previous[field]))});
   const parkingTypes = parkingSelections(value,{strict,previous,allowLegacyUnknown});
   const type=normalized(value.type),house = type === 'haz', apartment = type === 'lakas';
-  // Frozen creations must relay the old typed request to its existing receipt.
-  // Old plot forms retained these fields; ordinary plot writes clear them.
-  const irrelevantFloors=house||type==='telek'&&!replayingCreation,requiredFloors=apartment||type==='uzlethelyiseg';
+  const irrelevantFloors=house,requiredFloors=apartment||type==='uzlethelyiseg';
   const floor = strict && irrelevantFloors ? null : floorNumber(value.floor,strict,allowLegacyUnknown || (!!previous && value.floor != null && Number(value.floor) === Number(previous.floor)));
   const buildingFloors = irrelevantFloors ? null : buildingFloorNumber(value.buildingFloors,strict);
   const upperRange = !irrelevantFloors && nullableBoolean(value.floorIsUpperRange,strict) === true;
@@ -220,7 +221,8 @@ export function normalizeSearchRoomBound(value, {strict = false} = {}) {
   return value;
 }
 export function normalizeSearchAttributes(value = {}, {strict = false} = {}) {
-  value=activeAttributes(value);
+  value=normalizeSearchLand(activeAttributes(value),{strict});
+  if(isLandProperty(value))return value;
   const legacy = (plural,singular) => Object.hasOwn(value,plural) ? value[plural] : value[singular] && !['barmilyen','mindegy','osszes'].includes(normalized(value[singular])) ? [value[singular]] : [];
   const floors = (strict && value.type === 'Ház') || value.floors == null || value.floors === '' ? [] : value.floors;
   if (strict && !Array.isArray(floors)) throw new Error('Az emeleteket listaként add meg.');
@@ -256,6 +258,7 @@ export function normalizeSearchAttributes(value = {}, {strict = false} = {}) {
 /** OR within a list, AND between attributes; missing seller data never satisfies a filter. */
 export function attributesCompatible(property, search) {
   const p = normalizePropertyAttributes(property), s = normalizeSearchAttributes(search);
+  if(isLandProperty(s))return landAttributesCompatible(p,s);
   for (const [propertyField, searchField, options] of [
     ['condition','conditions',CONDITION_OPTIONS],['building','buildings',BUILDING_OPTIONS],
     ['constructionAge','constructionAges',CONSTRUCTION_AGE_OPTIONS],['view','views',VIEW_OPTIONS],

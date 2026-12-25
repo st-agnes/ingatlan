@@ -1308,5 +1308,585 @@
       "elevator": true
     },
     "score": 74
+  },
+  {
+    "name": "land-exact-or-choices-and-minimums",
+    "property": {
+      "type": "Telek",
+      "area": 800,
+      "price": 40,
+      "rooms": 0,
+      "landType": "Lakóövezeti telek",
+      "landPosition": "Belterület",
+      "landZone": "Lke",
+      "maxBuildability": 35,
+      "maxBuildingHeight": 7,
+      "landElectricity": "plot",
+      "landWater": "street",
+      "landGas": "none",
+      "landSewer": "plot"
+    },
+    "search": {
+      "type": "Telek",
+      "maxPrice": 50,
+      "minArea": 700,
+      "maxArea": 1000,
+      "landTypes": [
+        "Lakóövezeti telek",
+        "Üdülőövezeti telek"
+      ],
+      "landPositions": [
+        "Külterület",
+        "Belterület"
+      ],
+      "landZones": [
+        "Lke",
+        "Lf"
+      ],
+      "minBuildability": 30,
+      "minBuildingHeight": 6,
+      "landElectricityOptions": [
+        "plot"
+      ],
+      "landWaterOptions": [
+        "street",
+        "plot"
+      ],
+      "landGasOptions": [
+        "none"
+      ],
+      "landSewerOptions": [
+        "plot"
+      ]
+    },
+    "eligible": true,
+    "score": 100,
+    "valueForMoney": 21.8333333333333,
+    "specificity": 67,
+    "matchDetails": [
+      {
+        "key": "location",
+        "label": "Helyszín",
+        "expected": "Debrecen",
+        "actual": "Debrecen",
+        "matches": true
+      },
+      {
+        "key": "type",
+        "label": "Ingatlantípus",
+        "expected": "Telek",
+        "actual": "Telek",
+        "matches": true
+      },
+      {
+        "key": "price",
+        "label": "Ár",
+        "expected": "legfeljebb 50 M Ft",
+        "actual": "40 M Ft",
+        "matches": true
+      },
+      {
+        "key": "area",
+        "label": "Telekterület",
+        "expected": "700–1000 m²",
+        "actual": "800 m²",
+        "matches": true
+      },
+      {
+        "key": "landType",
+        "label": "Telek típusa",
+        "expected": "Lakóövezeti telek vagy Üdülőövezeti telek",
+        "actual": "Lakóövezeti telek",
+        "matches": true
+      },
+      {
+        "key": "landPosition",
+        "label": "Fekvés",
+        "expected": "Külterület vagy Belterület",
+        "actual": "Belterület",
+        "matches": true
+      },
+      {
+        "key": "landZone",
+        "label": "Övezeti besorolás",
+        "expected": "Lke vagy Lf",
+        "actual": "Lke",
+        "matches": true
+      },
+      {
+        "key": "minBuildability",
+        "label": "Beépíthetőség",
+        "expected": "legalább 30 %",
+        "actual": "35 %",
+        "matches": true
+      },
+      {
+        "key": "minBuildingHeight",
+        "label": "Építménymagasság",
+        "expected": "legalább 6 m",
+        "actual": "7 m",
+        "matches": true
+      },
+      {
+        "key": "landElectricity",
+        "label": "Villany",
+        "expected": "Telken belül",
+        "actual": "Telken belül",
+        "matches": true
+      },
+      {
+        "key": "landWater",
+        "label": "Víz",
+        "expected": "Telken belül vagy Utcában",
+        "actual": "Utcában",
+        "matches": true
+      },
+      {
+        "key": "landGas",
+        "label": "Gáz",
+        "expected": "Nincs",
+        "actual": "Nincs",
+        "matches": true
+      },
+      {
+        "key": "landSewer",
+        "label": "Csatorna",
+        "expected": "Telken belül",
+        "actual": "Telken belül",
+        "matches": true
+      }
+    ]
+  },
+  {
+    "name": "land-unknown-subtype",
+    "property": {
+      "type": "Telek",
+      "area": 800,
+      "price": 40,
+      "rooms": 0
+    },
+    "search": {
+      "type": "Telek",
+      "landTypes": [
+        "Lakóövezeti telek"
+      ]
+    },
+    "eligible": true,
+    "score": 45,
+    "specificity": 20
+  },
+  {
+    "name": "land-zone-mismatch",
+    "property": {
+      "type": "Telek",
+      "area": 800,
+      "price": 40,
+      "rooms": 0,
+      "landZone": "Lf"
+    },
+    "search": {
+      "type": "Telek",
+      "landZones": [
+        "Lke"
+      ]
+    },
+    "eligible": true,
+    "score": 55,
+    "specificity": 11
+  },
+  {
+    "name": "land-position-mismatch",
+    "property": {
+      "type": "Telek",
+      "area": 800,
+      "price": 40,
+      "rooms": 0,
+      "landPosition": "Külterület"
+    },
+    "search": {
+      "type": "Telek",
+      "landPositions": [
+        "Belterület"
+      ]
+    },
+    "eligible": true,
+    "score": 61,
+    "specificity": 9
+  },
+  {
+    "name": "land-buildability-relative-shortfall",
+    "property": {
+      "type": "Telek",
+      "area": 800,
+      "price": 40,
+      "rooms": 0,
+      "maxBuildability": 20
+    },
+    "search": {
+      "type": "Telek",
+      "minBuildability": 40
+    },
+    "eligible": true,
+    "score": 70,
+    "specificity": 12
+  },
+  {
+    "name": "land-unknown-buildability-even-zero-minimum",
+    "property": {
+      "type": "Telek",
+      "area": 800,
+      "price": 40,
+      "rooms": 0
+    },
+    "search": {
+      "type": "Telek",
+      "minBuildability": 0
+    },
+    "eligible": true,
+    "score": 50,
+    "specificity": 9,
+    "matchDetails": [
+      {
+        "key": "location",
+        "label": "Helyszín",
+        "expected": "Debrecen",
+        "actual": "Debrecen",
+        "matches": true
+      },
+      {
+        "key": "type",
+        "label": "Ingatlantípus",
+        "expected": "Telek",
+        "actual": "Telek",
+        "matches": true
+      },
+      {
+        "key": "minBuildability",
+        "label": "Beépíthetőség",
+        "expected": "legalább 0 %",
+        "actual": "Nincs megadva",
+        "matches": false
+      }
+    ]
+  },
+  {
+    "name": "land-known-zero-buildability-meets-zero-minimum",
+    "property": {
+      "type": "Telek",
+      "area": 800,
+      "price": 40,
+      "rooms": 0,
+      "maxBuildability": 0
+    },
+    "search": {
+      "type": "Telek",
+      "minBuildability": 0
+    },
+    "eligible": true,
+    "score": 100,
+    "specificity": 9
+  },
+  {
+    "name": "land-height-relative-shortfall",
+    "property": {
+      "type": "Telek",
+      "area": 800,
+      "price": 40,
+      "rooms": 0,
+      "maxBuildingHeight": 3
+    },
+    "search": {
+      "type": "Telek",
+      "minBuildingHeight": 6
+    },
+    "eligible": true,
+    "score": 86,
+    "specificity": 5
+  },
+  {
+    "name": "land-utility-statuses-are-distinct",
+    "property": {
+      "type": "Telek",
+      "area": 800,
+      "price": 40,
+      "rooms": 0,
+      "landElectricity": "plot"
+    },
+    "search": {
+      "type": "Telek",
+      "landElectricityOptions": [
+        "street"
+      ]
+    },
+    "eligible": true,
+    "score": 82,
+    "specificity": 5,
+    "matchDetails": [
+      {
+        "key": "location",
+        "label": "Helyszín",
+        "expected": "Debrecen",
+        "actual": "Debrecen",
+        "matches": true
+      },
+      {
+        "key": "type",
+        "label": "Ingatlantípus",
+        "expected": "Telek",
+        "actual": "Telek",
+        "matches": true
+      },
+      {
+        "key": "landElectricity",
+        "label": "Villany",
+        "expected": "Utcában",
+        "actual": "Telken belül",
+        "matches": false
+      }
+    ]
+  },
+  {
+    "name": "land-unknown-utility-is-not-none",
+    "property": {
+      "type": "Telek",
+      "area": 800,
+      "price": 40,
+      "rooms": 0
+    },
+    "search": {
+      "type": "Telek",
+      "landGasOptions": [
+        "none"
+      ]
+    },
+    "eligible": true,
+    "score": 82,
+    "specificity": 5
+  },
+  {
+    "name": "land-utilities-or-selections",
+    "property": {
+      "type": "Telek",
+      "area": 800,
+      "price": 40,
+      "rooms": 0,
+      "landElectricity": "plot",
+      "landWater": "street",
+      "landGas": "none",
+      "landSewer": "none"
+    },
+    "search": {
+      "type": "Telek",
+      "landElectricityOptions": [
+        "plot",
+        "street"
+      ],
+      "landWaterOptions": [
+        "street",
+        "none"
+      ],
+      "landGasOptions": [
+        "none",
+        "plot"
+      ],
+      "landSewerOptions": [
+        "none"
+      ]
+    },
+    "eligible": true,
+    "score": 100,
+    "specificity": 10
+  },
+  {
+    "name": "land-four-unknown-utilities",
+    "property": {
+      "type": "Telek",
+      "area": 800,
+      "price": 40,
+      "rooms": 0
+    },
+    "search": {
+      "type": "Telek",
+      "landElectricityOptions": [
+        "plot"
+      ],
+      "landWaterOptions": [
+        "plot"
+      ],
+      "landGasOptions": [
+        "plot"
+      ],
+      "landSewerOptions": [
+        "plot"
+      ]
+    },
+    "eligible": true,
+    "score": 67,
+    "specificity": 13
+  },
+  {
+    "name": "land-ignores-residential-criteria-and-quality",
+    "property": {
+      "type": "Telek",
+      "area": 800,
+      "price": 40,
+      "rooms": 5,
+      "lotArea": 5000,
+      "condition": "Új/felújított",
+      "building": "Passzívház",
+      "floor": 2,
+      "balcony": true,
+      "elevator": true,
+      "insulated": true,
+      "airConditioning": true,
+      "solarPanels": true,
+      "energyRating": "A+++",
+      "energyRatingScheme": "2023",
+      "privateGarden": true,
+      "heatingType": "Hőszivattyú",
+      "constructionAge": "10 évnél fiatalabb",
+      "ceilingHeight": "3 m feletti",
+      "view": "Panorámás",
+      "parkingTypes": [
+        "Garázs"
+      ]
+    },
+    "search": {
+      "type": "Telek",
+      "minRooms": 10,
+      "maxRooms": 1,
+      "conditions": [
+        "Új/felújított"
+      ],
+      "buildings": [
+        "Panel"
+      ],
+      "floors": [
+        11
+      ],
+      "balcony": true,
+      "elevator": true,
+      "excludeTopFloor": true,
+      "excludeGroundFloorAndBelow": true,
+      "airConditioning": true,
+      "privateGarden": true,
+      "atticPreference": "only",
+      "minEnergyRating": "A+++",
+      "constructionAges": [
+        "10 évnél fiatalabb"
+      ],
+      "ceilingHeight": "3 m feletti",
+      "views": [
+        "Kertre néző"
+      ],
+      "heatingTypes": [
+        "Hőszivattyú"
+      ]
+    },
+    "eligible": true,
+    "score": 100,
+    "valueForMoney": 20,
+    "specificity": 3
+  },
+  {
+    "name": "land-seller-uses-public-budget",
+    "property": {
+      "type": "Telek",
+      "area": 800,
+      "price": 75,
+      "rooms": 0
+    },
+    "search": {
+      "type": "Telek",
+      "maxPrice": 80,
+      "publicMaxPrice": 70
+    },
+    "eligible": true,
+    "score": 92,
+    "perspective": "seller",
+    "specificity": 16
+  },
+  {
+    "name": "land-nearby-location",
+    "property": {
+      "type": "Telek",
+      "area": 800,
+      "price": 40,
+      "rooms": 0,
+      "locationId": "city:Szeged",
+      "city": "Szeged"
+    },
+    "search": {
+      "type": "Telek"
+    },
+    "eligible": true,
+    "score": 74,
+    "locationDistanceKm": 5,
+    "specificity": 3
+  },
+  {
+    "name": "land-buildability-shortfall-not-diluted",
+    "property": {
+      "type": "Telek",
+      "area": 800,
+      "price": 40,
+      "rooms": 0,
+      "maxBuildability": 20,
+      "landType": "Lakóövezeti telek",
+      "landPosition": "Belterület",
+      "landZone": "Lke",
+      "maxBuildingHeight": 7,
+      "landElectricity": "plot",
+      "landWater": "plot",
+      "landGas": "plot",
+      "landSewer": "plot"
+    },
+    "search": {
+      "type": "Telek",
+      "maxPrice": 50,
+      "minArea": 700,
+      "maxArea": 1000,
+      "landTypes": [
+        "Lakóövezeti telek"
+      ],
+      "landPositions": [
+        "Belterület"
+      ],
+      "landZones": [
+        "Lke"
+      ],
+      "minBuildability": 40,
+      "minBuildingHeight": 6,
+      "landElectricityOptions": [
+        "plot"
+      ],
+      "landWaterOptions": [
+        "plot"
+      ],
+      "landGasOptions": [
+        "plot"
+      ],
+      "landSewerOptions": [
+        "plot"
+      ]
+    },
+    "eligible": true,
+    "score": 70,
+    "specificity": 77
+  },
+  {
+    "name": "nonland-ignores-land-criteria",
+    "property": {},
+    "search": {
+      "landTypes": [
+        "Ipari telek"
+      ],
+      "minBuildability": 100,
+      "landElectricityOptions": [
+        "plot"
+      ]
+    },
+    "eligible": true,
+    "score": 100
   }
 ]

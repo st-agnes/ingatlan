@@ -212,6 +212,8 @@ public sealed class PublicLandingCache
             s.`BuildingsJson`,s.`ConstructionAgesJson`,s.`ViewsJson`,s.`CeilingHeight`,
             s.`FloorsJson`,s.`HeatingTypesJson`,s.`Balcony`,s.`Elevator`,
             s.`ExcludeTopFloor`,s.`ExcludeGroundFloorAndBelow`,s.`AirConditioning`,
+            s.`LandTypesJson`,s.`LandPositionsJson`,s.`LandZonesJson`,s.`MinBuildability`,s.`MinBuildingHeight`,
+            s.`LandElectricityOptionsJson`,s.`LandWaterOptionsJson`,s.`LandGasOptionsJson`,s.`LandSewerOptionsJson`,
             s.`PrivateGarden`,s.`AtticPreference`,s.`HigherFloorWithElevator`,s.`MinEnergyRating`,s.`MoveIn`,s.`Financing`,s.`Title`,
             u.`FirstName`,u.`AccountType`,
             COALESCE((SELECT JSON_ARRAYAGG(JSON_OBJECT('id',l.`LocationId`,'order',l.`SortOrder`))
@@ -226,6 +228,8 @@ public sealed class PublicLandingCache
             p.`ConstructionYear`,p.`ConstructionYearExact`,p.`View`,p.`CeilingHeight`,p.`Floor`,p.`FloorIsUpperRange`,
             p.`BuildingFloors`,p.`AirConditioning`,p.`PrivateGarden`,p.`HeatingType`,
             p.`Balcony`,p.`Elevator`,p.`Title`,p.`ImagesJson`,p.`PhotoSlotsJson`,p.`IsAttic`,
+            p.`LandType`,p.`LandPosition`,p.`LandZone`,p.`MaxBuildability`,p.`MaxBuildingHeight`,
+            p.`LandElectricity`,p.`LandWater`,p.`LandGas`,p.`LandSewer`,
             p.`EnergyRating`,p.`EnergyRatingScheme`,u.`FirstName`,u.`AccountType`,
             COALESCE((SELECT JSON_ARRAYAGG(n.`NeighborhoodId`) FROM `PropertyNeighborhoods` n
                 WHERE n.`PropertyId`=p.`Id`),JSON_ARRAY()) AS `NeighborhoodIdsJson`
@@ -364,6 +368,10 @@ public sealed class PublicLandingCache
             MinPrice = Number(reader, "MinPrice"), MaxPrice = Number(reader, "MaxPrice"),
             MinArea = Number(reader, "MinArea"), MaxArea = Number(reader, "MaxArea"),
             MinRooms = Number(reader, "MinRooms"), MaxRooms = Number(reader, "MaxRooms"),
+            LandTypesJson = Text(reader, "LandTypesJson"), LandPositionsJson = Text(reader, "LandPositionsJson"), LandZonesJson = Text(reader, "LandZonesJson"),
+            MinBuildability = Number(reader, "MinBuildability"), MinBuildingHeight = Number(reader, "MinBuildingHeight"),
+            LandElectricityOptionsJson = Text(reader, "LandElectricityOptionsJson"), LandWaterOptionsJson = Text(reader, "LandWaterOptionsJson"),
+            LandGasOptionsJson = Text(reader, "LandGasOptionsJson"), LandSewerOptionsJson = Text(reader, "LandSewerOptionsJson"),
             ConditionsJson = Text(reader, "ConditionsJson"), BuildingsJson = Text(reader, "BuildingsJson"),
             ConstructionAgesJson = Text(reader, "ConstructionAgesJson"), ViewsJson = Text(reader, "ViewsJson"),
             CeilingHeight = Text(reader, "CeilingHeight"), FloorsJson = Text(reader, "FloorsJson"),
@@ -388,6 +396,9 @@ public sealed class PublicLandingCache
         Price = Number(reader, "Price")!.Value, Area = Number(reader, "Area")!.Value,
         Rooms = Number(reader, "Rooms")!.Value, WholeRooms = Integer(reader, "WholeRooms"),
         HalfRooms = Integer(reader, "HalfRooms"), LotArea = Number(reader, "LotArea"),
+        LandType = Text(reader, "LandType"), LandPosition = Text(reader, "LandPosition"), LandZone = Text(reader, "LandZone"),
+        MaxBuildability = Number(reader, "MaxBuildability"), MaxBuildingHeight = Number(reader, "MaxBuildingHeight"),
+        LandElectricity = Text(reader, "LandElectricity"), LandWater = Text(reader, "LandWater"), LandGas = Text(reader, "LandGas"), LandSewer = Text(reader, "LandSewer"),
         Condition = Text(reader, "Condition"), Building = Text(reader, "Building"),
         ConstructionYear = Integer(reader, "ConstructionYear"), ConstructionYearExact = Flag(reader, "ConstructionYearExact"), View = Text(reader, "View"),
         CeilingHeight = Text(reader, "CeilingHeight"), Floor = Number(reader, "Floor"),
