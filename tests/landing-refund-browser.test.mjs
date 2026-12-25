@@ -75,7 +75,7 @@ async function assertLandingRows(page,viewport){
  const compact=viewport.width<=720,withEntryLinks=compact||viewport.width>=1024;
  assert.equal(await heading.isVisible(),true,'The demand heading appears at every viewport');assert.equal(await seller.isVisible(),withEntryLinks,'The seller entry appears on mobile and desktop while tablet retains its footer');assert.equal(await buyer.isVisible(),true);
  if(withEntryLinks){
-  assert.equal(await heading.innerText(),(compact?'Ingatlant keresnek':'Jelenleg ingatlant keresnek').toUpperCase());const links=await page.locator('.landing-demand-footer .landing-text-link').evaluateAll(elements=>elements.map(element=>{const box=element.getBoundingClientRect(),style=getComputedStyle(element);return{left:box.left,right:box.right,top:box.top,font:parseFloat(style.fontSize),decoration:style.textDecorationLine};}));assert.equal(links.length,2);assert.ok(links[0].right<=links[1].left&&Math.abs(links[0].top-links[1].top)<=1,'The new seller action is left of the existing buyer action on one footer row');assert.ok(links.every(link=>link.font>=13&&link.decoration.includes('underline')),'Both footer actions are matching underlined links');
+  assert.equal(await heading.innerText(),(compact?'Ingatlant keresnek':'Jelenleg ingatlant keresnek').toUpperCase());const links=await page.locator('.landing-demand-footer .landing-text-link').evaluateAll(elements=>elements.map(element=>{const box=element.getBoundingClientRect(),style=getComputedStyle(element);return{left:box.left,right:box.right,top:box.top,centerY:(box.top+box.bottom)/2,font:parseFloat(style.fontSize),decoration:style.textDecorationLine};}));assert.equal(links.length,2);assert.ok(links[0].right<=links[1].left&&Math.abs((compact?links[0].centerY:links[0].top)-(compact?links[1].centerY:links[1].top))<=1,'The seller action stays left of the buyer action, vertically centered in the compact footer');assert.ok(links.every(link=>link.font>=13&&link.decoration.includes('underline')),'Both footer actions are matching underlined links');
  }
  if(viewport.width>=1024){
   assert.ok(layout.demands.right<=layout.search.left+1&&layout.search.right<=layout.properties.left+1,'Wide screens place search advertisements left, the location search in the middle and property advertisements right: '+JSON.stringify(layout));
@@ -93,11 +93,28 @@ async function assertLandingRows(page,viewport){
  assert.notEqual(layout.highlight.background,layout.backgrounds[0]);assert.notEqual(layout.highlight.background,layout.backgrounds[1]);
  return layout;
 }
+async function assertCompactLandingCards(page,viewport){
+ const cards=await page.locator('.landing-carousel-item.is-current .compact-listing-card').evaluateAll(elements=>elements.map(card=>{
+  const box=element=>{const r=element.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height,centerY:(r.top+r.bottom)/2};};
+  const location=card.querySelector('.landing-card-location'),pin=location.querySelector('svg'),style=getComputedStyle(location),iconStyle=getComputedStyle(pin);
+  const rows=['.landing-ad-title','.landing-card-location','.landing-budget,.landing-property-price','.landing-search-specs,.landing-property-specs'].map(selector=>box(card.querySelector(selector)));
+  return {kind:card.classList.contains('landing-search-card')?'search':'property',font:parseFloat(style.fontSize),location:box(location),pin:box(pin),pinMargin:parseFloat(iconStyle.marginTop),gaps:rows.slice(1).map((row,index)=>row.top-rows[index].bottom)};
+ }));
+ assert.equal(cards.length,2);
+ for(const card of cards){
+  assert.ok(card.font>=11&&card.pin.width>=12,'Mobile and tablet locations use a larger readable label and icon: '+JSON.stringify(card));
+  assert.ok(Math.abs(card.location.centerY-card.pin.centerY)<=1&&card.pinMargin===0,'The place icon is vertically centered beside its text without a legacy top offset: '+JSON.stringify(card));
+  assert.ok(Math.min(...card.gaps)>=-1&&Math.max(...card.gaps)-Math.min(...card.gaps)<=2,'Text rows use evenly distributed gaps without overlapping: '+JSON.stringify(card));
+ }
+ const arrows=await page.locator(viewport.width<=720?'.landing-demand-footer>.landing-text-link>svg,.landing-property-footer>.landing-text-link>svg,.landing-search-card .landing-card-cta>svg':'.landing-search-card .landing-card-cta>svg').evaluateAll(elements=>elements.every(element=>getComputedStyle(element).display==='none'));
+ assert.ok(arrows,'The compact footer links and centered search-card action omit their arrows');
+}
 async function assertLandingFirstFold(page,viewport){
  const layout=await assertLandingRows(page,viewport);
  assert.equal(layout.scrollY,0,'The homepage starts at the top without automatic scrolling');
  for(const control of layout.controls)assert.ok(control.left>=0&&control.right<=viewport.width+1&&control.top>=0&&control.bottom<=viewport.height-1,'The input and both search/map buttons are visible immediately: '+JSON.stringify({viewport,control}));
  assert.ok(Math.abs(layout.search.left+layout.search.width/2-viewport.width/2)<=2,'The search panel is horizontally centered');
+ if(viewport.width===390&&viewport.height===844||viewport.width===375&&viewport.height===812){assert.ok(layout.properties.bottom<=viewport.height+1,'Both complete carousel frames fit in the approved mobile viewport');assert.ok(Math.abs(layout.demands.height-layout.properties.height)<=1.5,'Both audience frames have equal heights');assert.ok(Math.abs(layout.search.top-layout.demands.bottom-(layout.properties.top-layout.search.bottom))<=1.5,'The remaining mobile height is shared equally above and below the highlighted search');}
  const middle=(layout.form.top+layout.form.bottom)/2;
  assert.ok(middle>=viewport.height*.25&&middle<=viewport.height*.68,'The prominent search sits in the middle part of the initial screen: '+JSON.stringify({viewport,middle}));
 }
@@ -108,7 +125,7 @@ async function verifyLandingFirstViewport(browser){
  await context.route('https://get.geojs.io/v1/ip/geo.json',route=>route.fulfill({contentType:'application/json',body:'{}'}));
  try{
   await page.goto(origin+'/#landing',{waitUntil:'domcontentloaded'});await page.locator('#landing-property-cards .landing-property-card').first().waitFor();
-  for(const size of [{width:320,height:568},{width:360,height:640},{width:390,height:700}]){
+  for(const size of [{width:320,height:568},{width:360,height:640},{width:375,height:812},{width:390,height:700}]){
    await page.setViewportSize(size);await page.locator('#landing-property-cards .landing-carousel-item.is-current').waitFor();await page.locator('#landing-search-cards .landing-carousel-item.is-current').waitFor();await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
    await assertLandingFirstFold(page,{...viewport,...size});await fit(page.locator('body'));await fit(page.locator('#landing-showcase'));
    await screenshot(page,`landing-first-viewport-${size.width}x${size.height}.png`);
@@ -117,7 +134,7 @@ async function verifyLandingFirstViewport(browser){
    await page.setViewportSize(size);await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
    await assertLandingFirstFold(page,{...viewport,...size});await fit(page.locator('body'));
   }
-  console.log('Responsive homepage: one mobile full card, wider full-card groups, half-visible side previews and first-screen search at 320x568, 360x640 and 390x700 passed.');
+  console.log('Responsive homepage: one mobile full card, wider full-card groups, half-visible side previews and first-screen search at 320x568, 360x640, 375x812 and 390x700 passed.');
  }catch(error){await screenshot(page,'landing-first-viewport-failure.png');throw error;}finally{await context.close();}
 }
 async function readyRegion(page,id){await page.waitForFunction(expected=>document.querySelector('#landing-showcase')?.dataset.region===expected&&document.querySelector('#landing-results')?.getAttribute('aria-busy')==='false',id);}
@@ -149,16 +166,17 @@ async function verifyLanding(browser,viewport){
   assert.equal(cardSizes.length,2);assert.ok(cardSizes.every(box=>Math.abs(box.width-cardSizes[0].width)<=1.5&&Math.abs(box.height-cardSizes[0].height)<=1.5),'Search and property cards have the same width and height across both sections and every row');
   assert.ok(cardSizes.every(box=>box.height<=240),'The homepage keeps readable cards compact enough for one row, especially on mobile');
   const cardOverflow=await page.locator('.landing-carousel-item.is-current .landing-search-card,.landing-carousel-item.is-current .landing-property-card').evaluateAll(items=>items.map(item=>{
-   const card=item.getBoundingClientRect(),button=item.querySelector('.landing-card-cta')?.getBoundingClientRect(),specs=item.querySelector('.landing-search-specs,.landing-property-specs').getBoundingClientRect(),title=item.querySelector('.landing-ad-title').getBoundingClientRect(),place=item.querySelector('.landing-card-location').getBoundingClientRect();
+   const card=item.getBoundingClientRect(),cta=item.querySelector('.landing-card-cta'),button=cta?.getBoundingClientRect(),after=cta&&getComputedStyle(cta,'::after'),targetHeight=button?button.height+(after.content!=='none'?Math.max(0,-parseFloat(after.top)||0)+Math.max(0,-parseFloat(after.bottom)||0):0):null,specs=item.querySelector('.landing-search-specs,.landing-property-specs').getBoundingClientRect(),title=item.querySelector('.landing-ad-title').getBoundingClientRect(),place=item.querySelector('.landing-card-location').getBoundingClientRect();
    const priceElement=item.querySelector('.landing-property-price,.landing-budget strong'),price=priceElement.getBoundingClientRect(),priceStyle=getComputedStyle(priceElement),text=document.createRange();text.selectNodeContents(priceElement);const glyph=text.getBoundingClientRect();
    const digits=[...priceElement.textContent.matchAll(/\d/g)],numeric=document.createRange(),walker=document.createTreeWalker(priceElement,NodeFilter.SHOW_TEXT);let offset=0,node,started=false,ended=false;
    while(digits.length&&(node=walker.nextNode())){const end=offset+node.textContent.length;if(!started&&digits[0].index<end){numeric.setStart(node,digits[0].index-offset);started=true;}const last=digits.at(-1).index+1;if(started&&last<=end){numeric.setEnd(node,last-offset);ended=true;break;}offset=end;}
    const priceDigits=started&&ended&&[...numeric.getClientRects()].every(rect=>rect.left>=price.left-1&&rect.right<=price.right+1&&rect.top>=price.top-2&&rect.bottom<=price.bottom+2);
-   return {inside:(button?.bottom??specs.bottom)<=card.bottom+1&&title.top>=card.top-1,clear:title.bottom<=place.top+1&&place.bottom<=price.top+1&&price.bottom<=specs.top+1&&(!button||specs.bottom<=button.top+1),priceLine:price.height>=parseFloat(priceStyle.lineHeight)-1,priceGlyph:glyph.height>=parseFloat(priceStyle.fontSize)*.75&&glyph.top>=price.top-2&&glyph.bottom<=price.bottom+2,priceDigits,priceContentFit:priceElement.scrollHeight<=priceElement.clientHeight+1&&priceElement.scrollWidth<=priceElement.clientWidth+1,priceClamp:priceStyle.webkitLineClamp!=='2'||price.height>=parseFloat(priceStyle.lineHeight)*2-1,titleVisible:title.height>0&&title.width>0,buttonHeight:button?.height??null,geometry:{kind:item.classList.contains('landing-search-card')?'search':'property',cardBottom:card.bottom,buttonTop:button?.top,buttonBottom:button?.bottom,titleBottom:title.bottom,placeTop:place.top,placeBottom:place.bottom,priceTop:price.top,priceBottom:price.bottom,specsTop:specs.top,specsBottom:specs.bottom}};
+   return {inside:(button?.bottom??specs.bottom)<=card.bottom+1&&title.top>=card.top-1,clear:title.bottom<=place.top+1&&place.bottom<=price.top+1&&price.bottom<=specs.top+1&&(!button||specs.bottom<=button.top+1),priceLine:price.height>=parseFloat(priceStyle.lineHeight)-1,priceGlyph:glyph.height>=parseFloat(priceStyle.fontSize)*.75&&glyph.top>=price.top-2&&glyph.bottom<=price.bottom+2,priceDigits,priceContentFit:priceElement.scrollHeight<=priceElement.clientHeight+1&&priceElement.scrollWidth<=priceElement.clientWidth+1,priceClamp:priceStyle.webkitLineClamp!=='2'||price.height>=parseFloat(priceStyle.lineHeight)*2-1,titleVisible:title.height>0&&title.width>0,buttonHeight:button?.height??null,targetHeight,geometry:{kind:item.classList.contains('landing-search-card')?'search':'property',cardBottom:card.bottom,buttonTop:button?.top,buttonBottom:button?.bottom,titleBottom:title.bottom,placeTop:place.top,placeBottom:place.bottom,priceTop:price.top,priceBottom:price.bottom,specsTop:specs.top,specsBottom:specs.bottom}};
   }));
   assert.ok(cardOverflow.every(item=>item.inside&&item.clear&&item.titleVisible),'The compact footprint keeps titles, prices, specifications and CTAs visible in order without overlap: '+JSON.stringify(cardOverflow.filter(item=>!item.inside||!item.clear||!item.titleVisible).map(item=>item.geometry)));
   assert.ok(cardOverflow.every(item=>item.priceLine&&item.priceGlyph&&item.priceDigits&&item.priceContentFit&&item.priceClamp),'Every price/budget keeps its numeric amount visible horizontally and vertically inside its smaller card');
-  assert.ok(cardOverflow.filter(item=>item.buttonHeight!==null).every(item=>item.buttonHeight>=(viewport.name==='mobile'?44:40)-1),'Creation actions retain their intended usable target height');
+  assert.ok(cardOverflow.filter(item=>item.buttonHeight!==null).every(item=>viewport.width<1024?item.buttonHeight>=29&&item.buttonHeight<=36&&item.targetHeight>=43:item.buttonHeight>=39),'Compact actions keep their smaller visible button and a separate 44px touch target; desktop actions retain their ordinary size');
+  if(viewport.width<1024){assert.ok(cardSizes.every(box=>Math.abs(box.height-180)<=1),'Mobile and tablet share the approved compact card height');await assertCompactLandingCards(page,viewport);}
   assert.equal(await currentCard(page,'search').locator('.landing-ad-title').evaluate(element=>getComputedStyle(element).webkitLineClamp),'3','Search titles can use three lines inside the compact card');
   for(const selector of ['.landing-search-specs','.landing-property-specs'])assert.ok(await page.locator('.landing-carousel-item.is-current '+selector).evaluate(element=>parseFloat(getComputedStyle(element).fontSize))>=10,'Basic facts use the newly available mobile card width for readable text');
   const benefitLayout=await page.locator('.landing-benefit-groups li').evaluateAll(items=>items.map(item=>{const icon=item.querySelector('.landing-benefit-icon').getBoundingClientRect(),copy=item.querySelector('.landing-benefit-copy').getBoundingClientRect(),title=item.querySelector('strong').getBoundingClientRect();return icon.right<=copy.left&&Math.abs(icon.top-title.top)<=5;}));assert.equal(benefitLayout.length,10);assert.ok(benefitLayout.every(Boolean),'Campaign benefit icons sit beside their aligned text on the homepage');
