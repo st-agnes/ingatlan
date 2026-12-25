@@ -1,4 +1,5 @@
 /* Homepage-only carousel window: campaign grids keep their ordinary card layout. */
+.landing-home .landing-compact-showcase{--landing-card-height:224px}
 .landing-home .landing-compact-showcase .landing-teaser-strip:has(>.landing-carousel){display:block;grid-template-columns:none;grid-auto-rows:auto;overflow:visible}
 .landing-home .landing-compact-showcase>.landing-ad-row:has(.landing-carousel){min-height:0;padding:10px 8px}
 .landing-home .landing-compact-showcase .landing-carousel{--landing-carousel-card-width:180px;position:relative;min-width:0;isolation:isolate}
@@ -10,7 +11,7 @@
 .landing-carousel-item:not(.is-full){cursor:pointer}
 .landing-carousel.is-dragging .landing-carousel-window{cursor:grabbing}
 .landing-carousel.is-dragging .landing-carousel-item,.landing-carousel-item.is-positioning{transition:none}
-.landing-home .landing-compact-showcase .landing-carousel .compact-listing-card{height:224px;min-height:224px;width:100%;background:#fff;box-shadow:0 6px 16px #253c2524}
+.landing-home .landing-compact-showcase .landing-carousel .compact-listing-card{height:var(--landing-card-height);min-height:var(--landing-card-height);width:100%;background:#fff;box-shadow:0 6px 16px #253c2524}
 .landing-home .landing-compact-showcase .landing-carousel .compact-listing-card .landing-property-image{height:94px}
 .landing-home .landing-compact-showcase .landing-carousel .compact-listing-card .landing-property-body{padding:7px 10px 0}
 .landing-home .landing-compact-showcase .landing-carousel .landing-search-card.compact-listing-card{padding:9px 10px 0}
@@ -42,8 +43,8 @@
 .landing-home .landing-carousel-heading>.landing-desktop-only{display:block}
 .landing-home .landing-demands .landing-carousel-heading{color:#8f5b35}
 .landing-home .landing-properties .landing-carousel-heading{color:#456a51}
-/* Compact cards also apply to tablets; outer tablet layout is unchanged. */
-@media(max-width:1023px){
+/* Card styling follows touch tablets too, independently of the wide rail layout. */
+@media(max-width:1023px), (hover:none) and (pointer:coarse){
  .landing-home .landing-compact-showcase{--landing-card-height:180px}
  .landing-home .landing-compact-showcase .landing-carousel-window{height:calc(var(--landing-card-height) + 2px)}
  .landing-home .landing-compact-showcase .landing-carousel-item{top:0}

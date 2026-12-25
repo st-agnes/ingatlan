@@ -74,9 +74,10 @@ export function createLandingCarouselLoader({buffer,loadNextBatch,onUpdate=()=>{
 }
 
 /** Fit an entire foreground row and at least half of each flanking preview. */
-export function calculateLandingCarouselLayout(width,count=LANDING_CAROUSEL_BUFFER_LIMIT,{orientation='horizontal',height=430}={}){
+export function calculateLandingCarouselLayout(width,count=LANDING_CAROUSEL_BUFFER_LIMIT,{orientation='horizontal',height=430,cardHeight=224}={}){
  const available=Math.max(1,Number(width)||320),total=Math.max(0,Math.trunc(Number(count))||0),previewScale=.82,gap=12,inset=2,vertical=orientation==='vertical';
- const axisSize=vertical?Math.max(1,Number(height)||430):available,cardHeight=224;
+ cardHeight=Math.max(1,Number(cardHeight)||224);
+ const axisSize=vertical?Math.max(1,Number(height)||430):available;
  const capacity=vertical?Math.max(1,Math.min(7,Math.floor((axisSize-previewScale*cardHeight+gap-inset*2)/(cardHeight+gap)))):available<660?1:Math.max(1,Math.min(7,Math.floor((available-previewScale*220+gap-inset*2)/(220+gap))));
  const fullCount=Math.min(capacity,Math.max(1,total-2)),cardWidth=vertical?Math.min(260,Math.max(1,available-12)):Math.min(260,Math.max(1,(available-inset*2-(fullCount-1)*gap)/(fullCount+previewScale))),cardExtent=vertical?cardHeight:cardWidth,step=cardExtent+gap;
  const first=-Math.floor((fullCount-1)/2),last=Math.ceil((fullCount-1)/2),center=(first+last)/2,groupExtent=fullCount*cardExtent+(fullCount-1)*gap;
@@ -106,7 +107,7 @@ export function mountLandingCarousel(host,{kind='property',items=[],renderItem,l
  if(!root){host.innerHTML=landingCarouselMarkup(kind,items,renderItem);root=host.querySelector('.landing-carousel');}
  const viewport=root.querySelector('.landing-carousel-window'),track=root.querySelector('.landing-carousel-track'),status=root.querySelector('.landing-carousel-status'),buffer=new LandingCarouselBuffer(items);
  const document=root.ownerDocument,window=document.defaultView,media=window.matchMedia?.('(prefers-reduced-motion: reduce)'),wide=window.matchMedia?.('(min-width: 1024px)');
- const readLayout=()=>calculateLandingCarouselLayout(viewport.clientWidth||root.clientWidth||320,buffer.items.length,{orientation:wide?.matches&&root.closest('.landing-home')?'vertical':'horizontal',height:viewport.clientHeight||430});
+ const readLayout=()=>calculateLandingCarouselLayout(viewport.clientWidth||root.clientWidth||320,buffer.items.length,{orientation:wide?.matches&&root.closest('.landing-home')?'vertical':'horizontal',height:viewport.clientHeight||430,cardHeight:parseFloat(window.getComputedStyle(root).getPropertyValue('--landing-card-height'))||224});
  let disposed=false,pageActive=true,pointer=null,dragging=false,suppressClickUntil=0,dragProgress=0,layout=readLayout();
  const removers=[];
  const listen=(target,type,handler,options)=>{target?.addEventListener?.(type,handler,options);removers.push(()=>target?.removeEventListener?.(type,handler,options));};
