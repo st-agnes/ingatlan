@@ -27,6 +27,9 @@
 .landing-home .landing-compact-showcase .landing-carousel .compact-listing-card .landing-card-cta{font-size:12px;line-height:15px;min-height:44px;padding:7px 8px;margin-top:auto;margin-bottom:7px;gap:4px}
 .landing-home .landing-compact-showcase .landing-carousel .compact-listing-card .listing-card-owner{top:6px;right:6px;font-size:11px;min-height:25px;padding:1px 5px}
 .landing-home .landing-compact-showcase .landing-carousel .listing-card-owner .owner-first-name{max-width:108px}
+.landing-home .landing-compact-showcase .landing-carousel .listing-card-owner{align-items:center}
+.landing-home .landing-compact-showcase .landing-carousel .listing-card-owner .public-author-name{line-height:1;padding:0;min-height:0}
+.landing-home .landing-compact-showcase .landing-carousel .listing-card-owner .public-author-name>svg{display:none}
 .landing-home .landing-compact-showcase .landing-carousel .compact-listing-card .landing-type{font-size:10px;line-height:12px}
 .landing-home .landing-compact-showcase .landing-carousel .landing-card-top{height:24px;min-height:24px;margin:0;padding:0}
 .landing-home .landing-compact-showcase .landing-carousel .landing-search-icon{width:24px;height:24px}
@@ -56,10 +59,10 @@
  .landing-home .landing-compact-showcase>.landing-demands{grid-column:auto;grid-area:demands}
  .landing-home .landing-compact-showcase>.landing-properties{grid-column:auto;grid-area:properties}
  .landing-home .landing-desktop-only{display:block}
- .landing-home .landing-compact-showcase .landing-carousel-heading{font-size:14px;line-height:20px;font-weight:650;letter-spacing:0;margin:0 0 6px;text-align:center}
+ .landing-home .landing-compact-showcase .landing-carousel-heading{font-size:15px;line-height:21px;font-weight:650;letter-spacing:0;margin:0 0 6px;text-align:center}
  .landing-home .landing-compact-showcase .landing-demand-footer{position:relative;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);align-items:start;gap:18px;margin-top:9px}
  .landing-home .landing-compact-showcase .landing-demand-footer:after{content:'';position:absolute;left:54%;top:3px;bottom:3px;width:1px;background:#d9c6af;pointer-events:none}
- .landing-home .landing-compact-showcase .landing-demand-footer>.landing-text-link{display:inline-flex;font-size:13px;line-height:1.45;text-decoration:underline;text-underline-offset:3px;white-space:normal;justify-content:center;text-align:center}
+ .landing-home .landing-compact-showcase .landing-demand-footer>.landing-text-link,.landing-home .landing-compact-showcase .landing-property-footer>.landing-text-link{display:inline-flex;font-size:13px;line-height:1.45;text-decoration:underline;text-underline-offset:3px;white-space:normal;justify-content:center;text-align:center}
  .landing-home .landing-compact-showcase .landing-property-footer{margin-top:auto;padding-top:9px}
  .landing-home .landing-compact-showcase .landing-carousel{overflow-anchor:none}
  .landing-home .landing-compact-showcase .landing-carousel-drag-band{display:block;position:absolute;top:-18px;left:50%;width:var(--landing-carousel-card-width);height:18px;min-height:0;padding:0;margin:0;border:0;border-radius:4px;background:transparent;box-shadow:none;transform:translateX(-50%);z-index:25;touch-action:pan-x;cursor:grab;user-select:none;-webkit-user-select:none}
@@ -67,7 +70,7 @@
  .landing-home .landing-compact-showcase .landing-carousel-item{touch-action:pan-x;cursor:grab}
  .landing-home .landing-compact-showcase .landing-carousel.is-dragging .landing-carousel-window,.landing-home .landing-compact-showcase .landing-carousel.is-dragging .landing-carousel-item,.landing-home .landing-compact-showcase .landing-carousel.is-dragging .landing-carousel-drag-band{cursor:grabbing}
  .landing-home .landing-compact-showcase .landing-carousel-item:not(.is-full):not([data-carousel-preview]){pointer-events:none}
- .landing-home .landing-compact-showcase>.landing-search-focus{grid-area:focus;align-self:start;justify-self:center;width:100%;max-width:400px;padding:18px 14px;margin-top:calc((var(--landing-rail-height) - 100px)/2)}
+ .landing-home .landing-compact-showcase>.landing-search-focus{grid-area:focus;align-self:start;justify-self:center;width:100%;max-width:520px;padding:18px 14px;margin-top:calc((var(--landing-rail-height) - 100px)/2)}
  /* Anchor suggestions to the picker, below both control rows and validation. */
  .landing-home .landing-search-focus .landing-search-row{position:static;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
  .landing-home .landing-search-focus .landing-search-row>.location-input-wrap{position:static;grid-column:1/-1;width:100%}
