@@ -13,7 +13,7 @@ if os.environ.get('CI') != 'true' or len(sys.argv) not in (2, 3) or not re.fullm
 
 def query(sql):
     result = subprocess.run(['docker', 'exec', '--env', 'MYSQL_PWD=ci-only-password', sys.argv[1],
-                             'mysql', '--user=otthonra', '--batch', '--skip-column-names',
+                             'mysql', '--default-character-set=utf8mb4', '--user=otthonra', '--batch', '--skip-column-names',
                              'otthonra_ci', '--execute', sql], capture_output=True, text=True)
     if result.returncode:
         raise SystemExit('The disposable onboarding database assertion failed; SQL and credentials were not printed.')
@@ -36,21 +36,35 @@ if len(sys.argv) == 3:
     for table in ['Properties', 'SearchRequests']:
         assert query(f"SELECT COUNT(*) FROM {table}")[0] != '0', 'The legacy upgrade must retain existing entities.'
         assert query(f"SELECT COUNT(*) FROM {table} WHERE CreationRequestId IS NOT NULL OR CreationRequestHash IS NOT NULL") == ['0'], 'Existing entities must keep nullable creation receipts.'
-    assert query("SELECT COUNT(*) FROM Properties WHERE Title='Smoke telek' AND Rooms=0 AND WholeRooms IS NULL AND HalfRooms IS NULL AND LotArea IS NULL AND `Condition`='' AND Building='' AND Balcony IS NULL AND Elevator=0 AND Floor IS NULL AND BuildingFloors IS NULL") == ['1'], 'The deployment upgrade must clear legacy residential land metadata.'
-    assert query("SELECT COUNT(*) FROM SearchRequests WHERE Title='Smoke telekkeresés' AND MinRooms IS NULL AND MaxRooms IS NULL AND Balcony=0 AND Elevator=0 AND MoveIn=''") == ['1']
+    fixture_path = Path(os.environ.get('OTTHONRA_UPGRADE_FIXTURE', '.local/schema-upgrade-fixture.json'))
+    fixture = json.loads(fixture_path.read_text(encoding='utf-8'))
+    assert all(field in fixture for field in ('landPropertyId', 'landSearchId', 'propertyId')), 'The upgrade fixture must record explicit land profile IDs before the schema downgrade.'
+    try:
+        land_property_id, land_search_id, residential_property_id = [str(uuid.UUID(fixture[field])) for field in ('landPropertyId', 'landSearchId', 'propertyId')]
+    except (ValueError, TypeError, AttributeError):
+        raise AssertionError('The upgrade fixture contains an invalid profile identity.') from None
+
+    def clean_land(table, profile_id, cleared):
+        counts = query(f"SELECT COUNT(*),COALESCE(SUM(CASE WHEN Type='Telek' THEN 1 ELSE 0 END),0),COALESCE(SUM(CASE WHEN {cleared} THEN 1 ELSE 0 END),0) FROM {table} WHERE Id='{profile_id}'")
+        assert len(counts) == 1, 'Land upgrade verification must return one aggregate row.'
+        found, land, clean = map(int, counts[0].split('\t'))
+        assert (found, land, clean) == (1, 1, 1), f'{table} land upgrade invariant failed: found={found}, land={land}, cleared={clean}; expected all counts to equal 1.'
+
+    clean_land('Properties', land_property_id, "Rooms=0 AND WholeRooms IS NULL AND HalfRooms IS NULL AND LotArea IS NULL AND `Condition`='' AND Building='' AND Balcony IS NULL AND Elevator=0 AND Floor IS NULL AND BuildingFloors IS NULL")
+    clean_land('SearchRequests', land_search_id, "MinRooms IS NULL AND MaxRooms IS NULL AND Balcony=0 AND Elevator=0 AND MoveIn=''")
     def rejected(table, assignment, predicate):
         result = subprocess.run(['docker', 'exec', '--env', 'MYSQL_PWD=ci-only-password', sys.argv[1],
-                                 'mysql', '--user=otthonra', '--batch', '--skip-column-names', 'otthonra_ci', '--execute',
+                                 'mysql', '--default-character-set=utf8mb4', '--user=otthonra', '--batch', '--skip-column-names', 'otthonra_ci', '--execute',
                                  f"START TRANSACTION; UPDATE {table} SET {assignment} WHERE {predicate} LIMIT 1; ROLLBACK;"], capture_output=True, text=True)
         assert result.returncode != 0, 'MySQL must reject invalid land data independently of API validation.'
         assert '3819' in result.stderr or '1048' in result.stderr, 'A land write must fail its CHECK or NOT NULL constraint.'
 
     for assignment in ["LandWater='available'", "LandType='unknown'", "LandZone='unknown'", 'MaxBuildability=101', 'MaxBuildingHeight=-1', 'Rooms=1']:
-        rejected('Properties', assignment, "Title='Smoke telek'")
-    rejected('Properties', "LandWater='plot'", "Type='Lakás'")
+        rejected('Properties', assignment, f"Id='{land_property_id}'")
+    rejected('Properties', "LandWater='plot'", f"Id='{residential_property_id}'")
     for assignment in ["LandWaterOptionsJson='[\"available\"]'", "LandWaterOptionsJson='[[\"plot\"]]'", "LandWaterOptionsJson='[1]'", "LandWaterOptionsJson='{}'", "LandWaterOptionsJson='[\"plot\",\"plot\"]'", 'LandWaterOptionsJson=NULL', 'MinBuildability=101', 'MinBuildingHeight=-1', 'MinRooms=1']:
-        rejected('SearchRequests', assignment, "Title='Smoke telekkeresés'")
-    query("START TRANSACTION; UPDATE Properties SET MaxBuildability=0,MaxBuildingHeight=0,LandWater='plot' WHERE Title='Smoke telek'; UPDATE SearchRequests SET MinBuildability=0,MinBuildingHeight=0,LandWaterOptionsJson='[\"plot\",\"street\"]' WHERE Title='Smoke telekkeresés'; ROLLBACK;")
+        rejected('SearchRequests', assignment, f"Id='{land_search_id}'")
+    query(f"START TRANSACTION; UPDATE Properties SET MaxBuildability=0,MaxBuildingHeight=0,LandWater='plot' WHERE Id='{land_property_id}'; UPDATE SearchRequests SET MinBuildability=0,MinBuildingHeight=0,LandWaterOptionsJson='[\"plot\",\"street\"]' WHERE Id='{land_search_id}'; ROLLBACK;")
     print('Legacy onboarding upgrade: existing entities retained, nullable receipts, unique owner indexes and clean land metadata verified.')
     raise SystemExit(0)
 

@@ -97,7 +97,7 @@ for(const oldProperty of sellerEntities.properties) {
  const legacyParking=typeof oldProperty.parkingType==='string'?oldProperty.parkingType.trim():'';
  assert.deepEqual(oldProperty.parkingTypes,legacyParking?[legacyParking]:[],'Legacy parking text remains one selection, or no selection when unset');
 }
-const oldLandSearch=buyerEntities.searchRequests.find(item=>item.title==='Smoke telekkeresés');
+const oldLandSearch=buyerEntities.searchRequests.find(item=>item.id===fixture.landSearchId);
 assert.ok(oldLandSearch);assert.equal(oldLandSearch.minRooms,null);assert.equal(oldLandSearch.maxRooms,null);
 assert.equal(oldLandSearch.balcony,false);assert.equal(oldLandSearch.elevator,false);assert.equal(oldLandSearch.moveIn,'');
 for(const field of ['conditions','buildings','constructionAges','views','floors','heatingTypes','landTypes','landPositions','landZones','landElectricityOptions','landWaterOptions','landGasOptions','landSewerOptions'])assert.deepEqual(oldLandSearch[field],[]);
