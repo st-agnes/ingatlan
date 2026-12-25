@@ -81,6 +81,8 @@ async function assertLandingRows(page,viewport){
   assert.ok(layout.demands.right<=layout.search.left+1&&layout.search.right<=layout.properties.left+1,'Wide screens place search advertisements left, the location search in the middle and property advertisements right: '+JSON.stringify(layout));
   assert.ok(Math.abs(layout.properties.top-layout.demands.top)<=2&&layout.properties.top>=layout.header.bottom-1,'Both vertical carousels begin on the same row below the header');
   assert.ok(Math.abs(layout.properties.width-layout.demands.width)<=2,'The two colored carousel columns have equal widths');
+  assert.ok(Math.max(layout.properties.width,layout.demands.width)<=281,'Wide colored carousel panels stay within the narrower 280px rail cap');
+  assert.ok(layout.search.width>=Math.max(layout.properties.width,layout.demands.width)*1.2-1,'The reclaimed horizontal space gives the middle search more room than either listing rail');
   assert.ok(layout.search.width<viewport.width*.5,'The middle location search stays narrower than half of the screen');
  }else{
   if(compact)assert.ok(layout.demands.top>=layout.header.bottom-1&&layout.search.top>=layout.demands.bottom-1&&layout.properties.top>=layout.search.bottom-1&&layout.seller.top>=layout.properties.bottom-1,'Mobile shows the demand carousel, highlighted search, property carousel, then seller invitation');
@@ -88,7 +90,7 @@ async function assertLandingRows(page,viewport){
   assert.ok(Math.abs(layout.properties.left-layout.demands.left)<=1&&Math.abs(layout.properties.width-layout.demands.width)<=1,'Each horizontal audience container spans the same full row');
  }
  assert.notEqual(layout.backgrounds[0],layout.backgrounds[1],'The two ad rows retain their distinct colored containers');
- for(const kind of ['property','search']){const geometry=await assertLandingCarousel(page,kind);assert.equal(geometry.orientation,viewport.width>=1024?'vertical':'horizontal','Carousel orientation follows the responsive layout');assert.equal(await page.locator(`#landing-${kind}-cards [data-carousel-drag-band]`).isVisible(),viewport.width>=1024,'The added drag band stays hidden on mobile and tablet');}
+ for(const kind of ['property','search']){const geometry=await assertLandingCarousel(page,kind);assert.equal(geometry.orientation,viewport.width>=1024?'vertical':'horizontal','Carousel orientation follows the responsive layout');assert.equal(await page.locator(`#landing-${kind}-cards [data-carousel-drag-band]`).isVisible(),viewport.width>=1024,'The added drag band stays hidden on mobile and tablet');if(viewport.width>=1024){const card=geometry.items.find(item=>item.current);assert.ok(geometry.window.height<=591&&geometry.window.height>=card.height*1.82-1,'The shorter vertical window stays within 590px while fitting a full card and two half-visible neighbors: '+JSON.stringify({window:geometry.window.height,card:card.height}));}}
  assert.ok(layout.highlight.border>=1&&layout.highlight.shadow!=='none','The centered search has a visible border and its own emphasis');
  assert.notEqual(layout.highlight.background,layout.backgrounds[0]);assert.notEqual(layout.highlight.background,layout.backgrounds[1]);
  return layout;
