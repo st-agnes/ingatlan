@@ -109,8 +109,9 @@
 }
 /* Wide home: two vertical listing rails frame a compact, centered search. */
 @media(min-width:1024px){
- /* Browser chrome may resize dvh while scrolling; keep the desktop rails stable. */
- .landing-home .landing-compact-showcase{--landing-rail-height:clamp(412px,calc(100svh - 180px),650px);grid-template-columns:minmax(210px,1fr) minmax(280px,1.15fr) minmax(210px,1fr);grid-template-areas:"demands focus properties";gap:18px;align-items:center;margin-top:8px}
+ /* Stable viewport height; reserve one full card and half of each preview.
+    Cap the side columns so extra horizontal space belongs to the search. */
+ .landing-home .landing-compact-showcase{--landing-rail-height:clamp(calc(var(--landing-card-height)*1.82 + 4px),calc(100svh - 220px),590px);grid-template-columns:minmax(210px,280px) minmax(320px,1fr) minmax(210px,280px);grid-template-areas:"demands focus properties";gap:18px;align-items:center;margin-top:8px}
  .landing-home .landing-compact-showcase>.landing-ad-row{align-self:stretch;display:flex;flex-direction:column}
  .landing-home .landing-compact-showcase>.landing-demands{grid-column:auto;grid-area:demands}
  .landing-home .landing-compact-showcase>.landing-properties{grid-column:auto;grid-area:properties}
