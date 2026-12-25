@@ -422,18 +422,22 @@ assert.equal(sellerThresholdPage.items.some(item=>[sellerThreshold19.id,sellerTh
 assert.ok(sellerThresholdPage.items.every(item=>score(item)>=20));
 
 // Land has separate facts and shares the bounded SQL ranking projections.
-const landFacts={type:'Telek',area:800000,rooms:0,landType:'Erdőterület',landPosition:'Zártkert',landZone:'Üü',
+const landFacts={type:'Telek',price:40_000_000,area:800000,rooms:0,landType:'Erdőterület',landPosition:'Zártkert',landZone:'Üü',
   maxBuildability:40,maxBuildingHeight:6,landElectricity:'plot',landWater:'street',landGas:'none',landSewer:'plot'};
 const landExact=await property('Land exact matching and SQL value parity',landFacts);
 const landPartial=await property('Land minimum and utility shortfalls',{...landFacts,maxBuildability:20,landElectricity:'none'});
 const landUnknown=await property('Land unknown utility is distinct from none',{...landFacts,landGas:''});
-const landSearch=await search('Land full criteria and SQL focus parity',{
+const landHeightShortfall=await property('Land height minimum shortfall',{...landFacts,maxBuildingHeight:3});
+const landZeroCapacity=await property('Land known zero planning capacities',{...landFacts,maxBuildability:0,maxBuildingHeight:0});
+const landUnknownCapacity=await property('Land unknown planning capacities',{...landFacts,maxBuildability:null,maxBuildingHeight:null});
+const landCriteria={
   type:'Telek',minRooms:20,conditions:['Új/felújított'],floors:[11],minEnergyRating:'A+++',
   maxPrice:50_000_000,minArea:800000,maxArea:800000,
   landTypes:['Erdőterület','Egyéb telek'],landPositions:['Zártkert'],landZones:['Üü','Mk'],
   minBuildability:40,minBuildingHeight:6,landElectricityOptions:['plot','street'],landWaterOptions:['street'],
   landGasOptions:['none'],landSewerOptions:['plot']
-});
+};
+const landSearch=await search('Land full criteria and SQL focus parity',landCriteria);
 assert.equal(landExact.rooms,0);assert.equal(landExact.lotArea,null);
 assert.equal(landSearch.minRooms,null);assert.deepEqual(landSearch.conditions,[]);
 await activate(buyer,'search',landSearch.id);
@@ -450,12 +454,39 @@ assert.equal(landSellerCard.searchSpecificity,searchSpecificity(landSellerCard.s
 await decide(buyer,landExact,landSearch,false);
 const landPartialPage=await feed(buyer);
 assert.equal(landPartialPage.stage,'approximate');
-for(const candidate of [landPartial,landUnknown]){
+for(const [candidate,expectedScore] of [[landPartial,67],[landUnknown,82],[landHeightShortfall,86],[landZeroCapacity,47],[landUnknownCapacity,47]]){
   const card=landPartialPage.items.find(item=>propertyId(item)===candidate.id);
   assert.ok(card,'Each land mismatch must survive complete-pool SQL ranking');assert.equal(card.isExact,false);
+  assert.equal(score(card),expectedScore);
   assert.equal(score(card),evaluateMatch(card.property,card.searchRequest).score);
 }
 const unknownCard=landPartialPage.items.find(item=>propertyId(item)===landUnknown.id);
 assert.deepEqual(unknownCard.matchDetails.find(row=>row.key==='landGas'),{key:'landGas',label:'Gáz',expected:'Nincs',actual:'Nincs megadva',matches:false});
+const heightCard=landPartialPage.items.find(item=>propertyId(item)===landHeightShortfall.id);
+assert.deepEqual(heightCard.matchDetails.find(row=>row.key==='minBuildingHeight'),{key:'minBuildingHeight',label:'Építménymagasság',expected:'legalább 6 m',actual:'3 m',matches:false});
+
+// Zero is a known capacity, while a missing fact cannot prove even a zero
+// minimum. Exercise both SQL exact filtering and partial distance, not just DTOs.
+const landZeroSearch=await search('Land zero minimums distinguish unknown capacities',{
+  ...landCriteria,minBuildability:0,minBuildingHeight:0
+});
+assert.equal(landZeroSearch.minBuildability,0);assert.equal(landZeroSearch.minBuildingHeight,0);
+await activate(buyer,'search',landZeroSearch.id);
+const landZeroExactPage=await feed(buyer),zeroCard=landZeroExactPage.items.find(item=>propertyId(item)===landZeroCapacity.id);
+assert.equal(landZeroExactPage.stage,'exact');assert.ok(zeroCard);assert.equal(score(zeroCard),100);
+assert.equal(landZeroExactPage.items.some(item=>propertyId(item)===landUnknownCapacity.id),false);
+for(const key of ['minBuildability','minBuildingHeight']){
+  const detail=zeroCard.matchDetails.find(row=>row.key===key);
+  assert.ok(detail);assert.equal(detail.matches,true);assert.match(detail.actual,/^0 /);
+}
+for(const item of landZeroExactPage.items)await decide(buyer,{id:item.propertyId},landZeroSearch,false);
+const landZeroPartialPage=await feed(buyer),unknownCapacityCard=landZeroPartialPage.items.find(item=>propertyId(item)===landUnknownCapacity.id);
+assert.equal(landZeroPartialPage.stage,'approximate');assert.ok(unknownCapacityCard);
+assert.equal(unknownCapacityCard.isExact,false);assert.equal(score(unknownCapacityCard),47);
+for(const key of ['minBuildability','minBuildingHeight']){
+  const detail=unknownCapacityCard.matchDetails.find(row=>row.key===key);
+  assert.ok(detail);assert.equal(detail.matches,false);assert.equal(detail.actual,'Nincs megadva');
+  assert.match(detail.expected,/^legalább 0 /);
+}
 
 console.log(`Matching API smoke passed: exact 100% and >50-candidate exhaustion, land criteria/value/focus SQL parity, relevance20 floor and availability, active-profile match scope with account-wide conversations, value/specialization ordering, nearby location partials and hard type filters, automatic exact-first partial continuation, graded distances, privacy, mutual matches, exactly-once billing and indexed location edits/overlaps. ${feedTimes.length} real feed reads; maximum observed ${Math.round(Math.max(...feedTimes))} ms.`);

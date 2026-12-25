@@ -37,7 +37,9 @@ async function verifyProgress(page,kind,index){
  // Observe the completed topic transition rather than assuming it is synchronous.
  await page.locator(`#editor-step-${index}`).waitFor({state:'visible'});
  const buttons=page.locator('.editor-progress [data-action="editor-step"]');assert.equal(await buttons.count(),6);
- for(let step=0;step<6;step++)assert.equal(await buttons.nth(step).getAttribute('aria-label'),labels[kind][step],`Step ${step+1} must retain its complete accessible topic name`);
+ const topicLabels=[...labels[kind]];
+ if(await page.locator('#f-type').inputValue()==='Telek')topicLabels[4]='Közművek';
+ for(let step=0;step<6;step++)assert.equal(await buttons.nth(step).getAttribute('aria-label'),topicLabels[step],`Step ${step+1} must retain its complete accessible topic name`);
  assert.equal(await page.locator(`#editor-step-button-${index}`).getAttribute('aria-current'),'step');
  assert.equal(await page.locator('.editor-step:visible').count(),1,'Only one topic is displayed at a time');
  assert.equal(await page.locator(`#editor-step-${index}`).isVisible(),true);await assertEditorNavigation(page);
