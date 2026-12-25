@@ -128,10 +128,11 @@ test('small catalogues never fabricate duplicate cards and larger rows keep ever
 
 
 test('vertical rails fit complete cards with half-visible top and bottom previews',()=>{
- for(const width of [210,240,280,320,400])for(const height of [412,430,480,600,650]){
-  const layout=calculateLandingCarouselLayout(width,60,{orientation:'vertical',height}),top=landingCarouselSlot(layout,layout.first-1),bottom=landingCarouselSlot(layout,layout.last+1),half=layout.cardHeight*layout.previewScale/2;
-  assert.equal(layout.orientation,'vertical');assert.equal(layout.axisSize,height);assert.equal(layout.cardHeight,224);assert.ok(layout.cardWidth<=width);
-  assert.equal(layout.fullCount,height>=648?2:1);assert.ok(layout.groupExtent+2*half<=height);
+ assert.equal(calculateLandingCarouselLayout(280,60,{orientation:'vertical',height:650}).cardHeight,224,'Pointer desktops retain the default card height when no responsive override is supplied');
+ for(const cardHeight of [224,180])for(const width of [210,240,280,320,400])for(const height of [412,430,480,523,524,600,648,650]){
+  const layout=calculateLandingCarouselLayout(width,60,{orientation:'vertical',height,cardHeight}),top=landingCarouselSlot(layout,layout.first-1),bottom=landingCarouselSlot(layout,layout.last+1),half=layout.cardHeight*layout.previewScale/2;
+  assert.equal(layout.orientation,'vertical');assert.equal(layout.axisSize,height);assert.equal(layout.cardHeight,cardHeight);assert.ok(layout.cardWidth<=width);
+  assert.equal(layout.fullCount,height>=(cardHeight===180?524:648)?2:1,'Both responsive card heights fill the rail while preserving half-visible previews');assert.ok(layout.groupExtent+2*half<=height);
   assert.equal(top.x,0);assert.equal(bottom.x,0);assert.ok(top.y-half>=-height/2);assert.ok(bottom.y+half<=height/2);
   assert.ok(-layout.groupExtent/2-(top.y-half)>=half-1e-8);assert.ok(bottom.y+half-layout.groupExtent/2>=half-1e-8);
   for(let offset=layout.first;offset<=layout.last;offset++){const slot=landingCarouselSlot(layout,offset);assert.equal(slot.scale,1);assert.equal(slot.opacity,1);assert.equal(slot.x,0);assert.ok(slot.y-layout.cardHeight/2>=-height/2);assert.ok(slot.y+layout.cardHeight/2<=height/2);}

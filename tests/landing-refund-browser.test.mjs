@@ -21,7 +21,7 @@ function landingFixture(regionId,generation=0){
  return {regions:regionOptions,region,scope:region?'region':'national',searches:empty?[]:Array.from({length:16},(_,index)=>({key:`search-${index}`,sourceKey:canonicalSourceKey('search',index),title:index===0?`Fényes & csendes lakást keresünk · válogatás ${generation}`:'Otthont keresnek',type:'Lakás',ownerFirstName:'Anna',locations:[regionId==='HU321'?'Debrecen':'Budapest XIII. kerület'],minPrice:null,maxPrice:90000000+index*1000000,minArea:50,maxArea:null,minRooms:2,maxRooms:null,ownerAccountType:index%2?'agent':'private',description:'hidden@example.hu',ownerName:'Titkos Név',ownerId:'secret-owner'})),properties:empty?[]:Array.from({length:16},(_,index)=>({key:`property-${index}`,sourceKey:canonicalSourceKey('property',index),title:index%2?'Világos kertes otthon tágas terekkel és több generáció számára is kényelmes elrendezéssel':'Világos kertes otthon',ownerFirstName:'Péter',type:index%2?'Ház':'Lakás',location:regionId==='HU321'?'Debrecen':'Budapest',price:82000000+(index+generation)*1000000,area:60,wholeRooms:2,halfRooms:1,rooms:2.5,lotArea:index%2?620:null,ownerAccountType:index%2?'private':'agent',address:'Titkos utca 42.',images:['https://tracker.invalid/image.jpg'],ownerEmail:'hidden@example.hu'}))};
 }
 async function createContext(browser,viewport){const context=await browser.newContext({viewport:{width:viewport.width,height:viewport.height},hasTouch:viewport.touch,reducedMotion:'reduce'});await mockMapTiles(context);await context.route('https://fonts.googleapis.com/**',route=>route.abort());await context.route('https://fonts.gstatic.com/**',route=>route.abort());return context;}
-async function screenshot(page,name){await mkdir(screenshots,{recursive:true});await page.screenshot({path:resolve(screenshots,name),fullPage:true}).catch(()=>{});}
+async function screenshot(page,name,{fullPage=true}={}){await mkdir(screenshots,{recursive:true});await page.screenshot({path:resolve(screenshots,name),fullPage}).catch(()=>{});}
 async function fit(locator){const sizes=await locator.evaluate(element=>({width:element.clientWidth,scrollWidth:element.scrollWidth}));assert.ok(sizes.scrollWidth<=sizes.width+1,`Content must fit (${sizes.scrollWidth}/${sizes.width})`);}
 const currentCard=(page,kind)=>page.locator(`#landing-${kind}-cards .landing-carousel-item.is-current .landing-${kind}-card`);
 async function assertLandingCarousel(page,kind){
@@ -98,10 +98,11 @@ async function assertCompactLandingCards(page,viewport){
   const box=element=>{const r=element.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height,centerY:(r.top+r.bottom)/2};};
   const location=card.querySelector('.landing-card-location'),pin=location.querySelector('svg'),style=getComputedStyle(location),iconStyle=getComputedStyle(pin);
   const rows=['.landing-ad-title','.landing-card-location','.landing-budget,.landing-property-price','.landing-search-specs,.landing-property-specs'].map(selector=>box(card.querySelector(selector)));
-  return {kind:card.classList.contains('landing-search-card')?'search':'property',font:parseFloat(style.fontSize),location:box(location),pin:box(pin),pinMargin:parseFloat(iconStyle.marginTop),gaps:rows.slice(1).map((row,index)=>row.top-rows[index].bottom)};
+  return {kind:card.classList.contains('landing-search-card')?'search':'property',height:box(card).height,font:parseFloat(style.fontSize),location:box(location),pin:box(pin),pinMargin:parseFloat(iconStyle.marginTop),gaps:rows.slice(1).map((row,index)=>row.top-rows[index].bottom)};
  }));
  assert.equal(cards.length,2);
  for(const card of cards){
+  assert.ok(Math.abs(card.height-180)<=1,'Compact card geometry follows its mobile/tablet size, including wide touch screens: '+JSON.stringify(card));
   assert.ok(card.font>=11&&card.pin.width>=12,'Mobile and tablet locations use a larger readable label and icon: '+JSON.stringify(card));
   assert.ok(Math.abs(card.location.centerY-card.pin.centerY)<=1&&card.pinMargin===0,'The place icon is vertically centered beside its text without a legacy top offset: '+JSON.stringify(card));
   assert.ok(Math.min(...card.gaps)>=-1&&Math.max(...card.gaps)-Math.min(...card.gaps)<=2,'Text rows use evenly distributed gaps without overlapping: '+JSON.stringify(card));
@@ -128,11 +129,14 @@ async function verifyLandingFirstViewport(browser){
   for(const size of [{width:320,height:568},{width:360,height:640},{width:375,height:812},{width:390,height:700}]){
    await page.setViewportSize(size);await page.locator('#landing-property-cards .landing-carousel-item.is-current').waitFor();await page.locator('#landing-search-cards .landing-carousel-item.is-current').waitFor();await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
    await assertLandingFirstFold(page,{...viewport,...size});await fit(page.locator('body'));await fit(page.locator('#landing-showcase'));
-   await screenshot(page,`landing-first-viewport-${size.width}x${size.height}.png`);
+   if(size.width===320)assert.ok(await page.locator('.landing-carousel-item.is-current .compact-listing-card').evaluateAll(cards=>cards.every(card=>Math.abs(card.getBoundingClientRect().height-178)<=1)),'The short handset keeps its existing 178px cards');
+   // Full-page capture can reset Chromium touch emulation while resizing.
+   await screenshot(page,`landing-first-viewport-${size.width}x${size.height}.png`,{fullPage:false});
   }
   for(const size of [{width:660,height:900},{width:720,height:900},{width:721,height:900},{width:1024,height:768},{width:1280,height:900},{width:1920,height:1080},{width:1024,height:600},{width:1280,height:480},{width:1024,height:1100}]){
    await page.setViewportSize(size);await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
    await assertLandingFirstFold(page,{...viewport,...size});await fit(page.locator('body'));
+   if(size.width===1024||size.width===1280)await assertCompactLandingCards(page,{...viewport,...size});
   }
   console.log('Responsive homepage: one mobile full card, wider full-card groups, half-visible side previews and first-screen search at 320x568, 360x640, 375x812 and 390x700 passed.');
  }catch(error){await screenshot(page,'landing-first-viewport-failure.png');throw error;}finally{await context.close();}
@@ -175,8 +179,10 @@ async function verifyLanding(browser,viewport){
   }));
   assert.ok(cardOverflow.every(item=>item.inside&&item.clear&&item.titleVisible),'The compact footprint keeps titles, prices, specifications and CTAs visible in order without overlap: '+JSON.stringify(cardOverflow.filter(item=>!item.inside||!item.clear||!item.titleVisible).map(item=>item.geometry)));
   assert.ok(cardOverflow.every(item=>item.priceLine&&item.priceGlyph&&item.priceDigits&&item.priceContentFit&&item.priceClamp),'Every price/budget keeps its numeric amount visible horizontally and vertically inside its smaller card');
-  assert.ok(cardOverflow.filter(item=>item.buttonHeight!==null).every(item=>viewport.width<1024?item.buttonHeight>=29&&item.buttonHeight<=36&&item.targetHeight>=43:item.buttonHeight>=39),'Compact actions keep their smaller visible button and a separate 44px touch target; desktop actions retain their ordinary size');
-  if(viewport.width<1024){assert.ok(cardSizes.every(box=>Math.abs(box.height-180)<=1),'Mobile and tablet share the approved compact card height');await assertCompactLandingCards(page,viewport);}
+  const compactCards=await page.evaluate(()=>matchMedia('(max-width:1023px), (hover:none) and (pointer:coarse)').matches);
+  assert.ok(cardOverflow.filter(item=>item.buttonHeight!==null).every(item=>compactCards?item.buttonHeight>=29&&item.buttonHeight<=36&&item.targetHeight>=43:item.buttonHeight>=39),'Compact actions keep their smaller visible button and a separate 44px touch target; desktop actions retain their ordinary size');
+  if(compactCards)await assertCompactLandingCards(page,viewport);
+  else assert.ok(cardSizes.every(box=>Math.abs(box.height-224)<=1),'A wide pointer desktop retains its original 224px cards');
   assert.equal(await currentCard(page,'search').locator('.landing-ad-title').evaluate(element=>getComputedStyle(element).webkitLineClamp),'3','Search titles can use three lines inside the compact card');
   for(const selector of ['.landing-search-specs','.landing-property-specs'])assert.ok(await page.locator('.landing-carousel-item.is-current '+selector).evaluate(element=>parseFloat(getComputedStyle(element).fontSize))>=10,'Basic facts use the newly available mobile card width for readable text');
   const benefitLayout=await page.locator('.landing-benefit-groups li').evaluateAll(items=>items.map(item=>{const icon=item.querySelector('.landing-benefit-icon').getBoundingClientRect(),copy=item.querySelector('.landing-benefit-copy').getBoundingClientRect(),title=item.querySelector('strong').getBoundingClientRect();return icon.right<=copy.left&&Math.abs(icon.top-title.top)<=5;}));assert.equal(benefitLayout.length,10);assert.ok(benefitLayout.every(Boolean),'Campaign benefit icons sit beside their aligned text on the homepage');
