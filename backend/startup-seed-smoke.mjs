@@ -75,8 +75,8 @@ async function seededLanding(){
  const searchKeys=['href','key','sourceKey','title','type','locations','minPrice','maxPrice','minArea','maxArea','minRooms','maxRooms','ownerAccountType','ownerFirstName','prefill'].sort();
  const propertyKeys=['href','image','key','sourceKey','title','type','location','price','area','wholeRooms','halfRooms','rooms','lotArea','ownerAccountType','ownerFirstName','prefill'].sort();
  const prefillKeys={
-  search:['locations','type','minPrice','maxPrice','minArea','maxArea','minRooms','maxRooms','conditions','buildings','constructionAges','views','ceilingHeight','floors','heatingTypes','balcony','elevator','excludeTopFloor','excludeGroundFloorAndBelow','airConditioning','privateGarden','atticPreference','minEnergyRating','higherFloorWithElevator','moveIn','financing'].sort(),
-  property:['locations','type','price','area','rooms','wholeRooms','halfRooms','lotArea','condition','building','constructionAge','view','ceilingHeight','floor','heatingType','balcony','elevator','buildingFloors','floorIsUpperRange','airConditioning','privateGarden','isAttic','energyRating','energyRatingScheme','constructionYear','constructionYearExact'].sort()
+  search:['locations','type','minPrice','maxPrice','minArea','maxArea','minRooms','maxRooms','conditions','buildings','constructionAges','views','ceilingHeight','floors','heatingTypes','balcony','elevator','excludeTopFloor','excludeGroundFloorAndBelow','airConditioning','privateGarden','atticPreference','minEnergyRating','higherFloorWithElevator','moveIn','financing','landTypes','landPositions','landZones','minBuildability','minBuildingHeight','landElectricityOptions','landWaterOptions','landGasOptions','landSewerOptions'].sort(),
+  property:['locations','type','price','area','rooms','wholeRooms','halfRooms','lotArea','condition','building','constructionAge','view','ceilingHeight','floor','heatingType','balcony','elevator','buildingFloors','floorIsUpperRange','airConditioning','privateGarden','isAttic','energyRating','energyRatingScheme','constructionYear','constructionYearExact','landType','landPosition','landZone','maxBuildability','maxBuildingHeight','landElectricity','landWater','landGas','landSewer'].sort()
  };
  const energyRatings=['I','H','G','F','E','D','C','B','A','A+','A++','A+++'];
  const sampleSignature=rows=>rows.map(({key,sourceKey,href,...visible})=>JSON.stringify(visible)).sort().join('\n');
@@ -94,7 +94,7 @@ async function seededLanding(){
   assert.equal(page.searches.length,16,`${region.id}: the shipped catalog needs sixteen search previews`);
   assert.equal(page.properties.length,Math.min(16,propertyCounts.get(region.id)||0),`${region.id}: show up to sixteen property previews from the shipped county catalog`);
   for(const [kind,items,keys] of [['search',page.searches,searchKeys],['property',page.properties,propertyKeys]]){
-   const types=new Set(items.map(row=>row.type));assert.ok(types.has('Ház')&&types.has('Lakás'),`${region.id}: ${kind} previews must include houses and apartments`);assert.ok([...types].every(type=>['Ház','Lakás','Nyaraló'].includes(type)));
+   const types=new Set(items.map(row=>row.type));assert.ok(types.has('Ház')&&types.has('Lakás'),`${region.id}: ${kind} previews must include houses and apartments`);assert.ok([...types].every(type=>['Ház','Lakás','Nyaraló','Telek'].includes(type)));
    for(const [index,row] of items.entries()){
     assert.deepEqual(Object.keys(row).sort(),keys,'Public fixtures must expose only safe teaser fields');
     assert.deepEqual(Object.keys(row.prefill).sort(),prefillKeys[kind],'Nested onboarding seeds must retain their explicit public allowlist');
@@ -175,7 +175,11 @@ async function fresh(f){
   assert.equal(row.entities.properties.length,DEMO_FIXTURES.filter(item=>item.owner===user.key&&item.kind==='property').length);
   row.entities.properties.forEach(canonicalNeighborhoods);
   for(const property of row.entities.properties){
-   assert.ok(['Felújítandó','Átlagos','Jó','Új/felújított'].includes(property.condition),'Every embedded seller fixture has its required canonical condition');
+   if(property.type==='Telek'){
+    assert.equal(property.condition,'');assert.equal(property.rooms,0);assert.equal(property.wholeRooms,null);assert.equal(property.halfRooms,null);assert.equal(property.lotArea,null);
+    const expected=DEMO_FIXTURES.find(item=>item.kind==='property'&&item.owner===user.key&&item.input.title===property.title)?.input;assert.ok(expected);
+    for(const field of ['landType','landPosition','landZone','maxBuildability','maxBuildingHeight','landElectricity','landWater','landGas','landSewer'])assert.deepEqual(property[field],expected[field]);
+   }else assert.ok(['Felújítandó','Átlagos','Jó','Új/felújított'].includes(property.condition),'Every residential seller fixture has its required canonical condition');
    assert.equal(typeof property.constructionYearExact,'boolean');
    if(property.constructionYear===null)assert.equal(property.constructionYearExact,false);
    else{assert.ok(Number.isInteger(property.constructionYear)&&property.constructionYear>=1950&&property.constructionYear<=new Date().getUTCFullYear());if(property.constructionYear===1950)assert.equal(property.constructionYearExact,false);}
@@ -188,6 +192,12 @@ async function fresh(f){
    }
   }
   assert.equal(row.entities.searchRequests.length,DEMO_FIXTURES.filter(item=>item.owner===user.key&&item.kind==='search').length);
+  for(const search of row.entities.searchRequests.filter(item=>item.type==='Telek')){
+   const expected=DEMO_FIXTURES.find(item=>item.kind==='search'&&item.owner===user.key&&item.input.title===search.title)?.input;assert.ok(expected);
+   assert.equal(search.minRooms,null);assert.equal(search.maxRooms,null);
+   for(const field of ['conditions','buildings','constructionAges','views','floors','heatingTypes'])assert.deepEqual(search[field],[]);
+   for(const field of ['landTypes','landPositions','landZones','minBuildability','minBuildingHeight','landElectricityOptions','landWaterOptions','landGasOptions','landSewerOptions'])assert.deepEqual(search[field],expected[field]);
+  }
   assert.equal(row.entities.decisions.length,expected.decisions);assert.equal(row.matches.length,expected.matches);assert.deepEqual(row.entities.reportedOwnerIds,[]);
   if(activity)for(const field of ['credits','decisions','matches','ledger'])assert.equal(expected[field],activity[field],'The canonical graph agrees with its fixed activity-account contract');
   assert.equal(row.ledger.length,expected.ledger);assert.equal(row.ledger.reduce((sum,item)=>sum+item.amount,0),balance);

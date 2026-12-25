@@ -3,7 +3,7 @@ import {withTestAddress} from './smoke-address.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {assertNoContactData} from './smoke-privacy.mjs';
-import {evaluateMatch} from '../dist/matching.js';
+import {evaluateMatch,valueForMoney,searchSpecificity} from '../dist/matching.js';
 
 const origin = new URL(process.argv[2] || 'http://127.0.0.1:3000');
 if (process.env.CI !== 'true' || origin.protocol !== 'http:'
@@ -421,4 +421,41 @@ assert.equal(score(sellerThresholdPage.items.find(item=>searchId(item)===thresho
 assert.equal(sellerThresholdPage.items.some(item=>[sellerThreshold19.id,sellerThresholdZero.id].includes(searchId(item))),false);
 assert.ok(sellerThresholdPage.items.every(item=>score(item)>=20));
 
-console.log(`Matching API smoke passed: exact 100% and >50-candidate exhaustion, relevance20 floor and availability, active-profile match scope with account-wide conversations, value/specialization ordering, nearby location partials and hard type filters, automatic exact-first partial continuation, graded distances, privacy, mutual matches, exactly-once billing and indexed location edits/overlaps. ${feedTimes.length} real feed reads; maximum observed ${Math.round(Math.max(...feedTimes))} ms.`);
+// Land has separate facts and shares the bounded SQL ranking projections.
+const landFacts={type:'Telek',area:800000,rooms:0,landType:'Erdőterület',landPosition:'Zártkert',landZone:'Üü',
+  maxBuildability:40,maxBuildingHeight:6,landElectricity:'plot',landWater:'street',landGas:'none',landSewer:'plot'};
+const landExact=await property('Land exact matching and SQL value parity',landFacts);
+const landPartial=await property('Land minimum and utility shortfalls',{...landFacts,maxBuildability:20,landElectricity:'none'});
+const landUnknown=await property('Land unknown utility is distinct from none',{...landFacts,landGas:''});
+const landSearch=await search('Land full criteria and SQL focus parity',{
+  type:'Telek',minRooms:20,conditions:['Új/felújított'],floors:[11],minEnergyRating:'A+++',
+  maxPrice:50_000_000,minArea:800000,maxArea:800000,
+  landTypes:['Erdőterület','Egyéb telek'],landPositions:['Zártkert'],landZones:['Üü','Mk'],
+  minBuildability:40,minBuildingHeight:6,landElectricityOptions:['plot','street'],landWaterOptions:['street'],
+  landGasOptions:['none'],landSewerOptions:['plot']
+});
+assert.equal(landExact.rooms,0);assert.equal(landExact.lotArea,null);
+assert.equal(landSearch.minRooms,null);assert.deepEqual(landSearch.conditions,[]);
+await activate(buyer,'search',landSearch.id);
+const landExactPage=await feed(buyer),landExactCard=landExactPage.items.find(item=>propertyId(item)===landExact.id);
+assert.ok(landExactCard);assert.equal(landExactPage.stage,'exact');assert.equal(score(landExactCard),100);
+assert.equal(landExactCard.matchDetails.some(row=>['rooms','condition','floor','minEnergyRating'].includes(row.key)),false);
+assert.equal(landExactCard.matchDetails.find(row=>row.key==='area').label,'Telekterület');
+assert.ok(Math.abs(landExactCard.valueForMoney-valueForMoney({...landExactCard.property,price:landExactCard.property.price/1_000_000}))<1e-6);
+assert.equal(landExactCard.searchSpecificity,searchSpecificity(landExactCard.searchRequest));
+await activate(seller,'property',landExact.id);
+const landSellerCard=(await feed(seller)).items.find(item=>searchId(item)===landSearch.id);
+assert.ok(landSellerCard);assert.equal(score(landSellerCard),100);
+assert.equal(landSellerCard.searchSpecificity,searchSpecificity(landSellerCard.searchRequest,{perspective:'seller'}));
+await decide(buyer,landExact,landSearch,false);
+const landPartialPage=await feed(buyer);
+assert.equal(landPartialPage.stage,'approximate');
+for(const candidate of [landPartial,landUnknown]){
+  const card=landPartialPage.items.find(item=>propertyId(item)===candidate.id);
+  assert.ok(card,'Each land mismatch must survive complete-pool SQL ranking');assert.equal(card.isExact,false);
+  assert.equal(score(card),evaluateMatch(card.property,card.searchRequest).score);
+}
+const unknownCard=landPartialPage.items.find(item=>propertyId(item)===landUnknown.id);
+assert.deepEqual(unknownCard.matchDetails.find(row=>row.key==='landGas'),{key:'landGas',label:'Gáz',expected:'Nincs',actual:'Nincs megadva',matches:false});
+
+console.log(`Matching API smoke passed: exact 100% and >50-candidate exhaustion, land criteria/value/focus SQL parity, relevance20 floor and availability, active-profile match scope with account-wide conversations, value/specialization ordering, nearby location partials and hard type filters, automatic exact-first partial continuation, graded distances, privacy, mutual matches, exactly-once billing and indexed location edits/overlaps. ${feedTimes.length} real feed reads; maximum observed ${Math.round(Math.max(...feedTimes))} ms.`);

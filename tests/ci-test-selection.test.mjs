@@ -140,7 +140,7 @@ test('shared contracts, backend, catalogues, generators and configuration fail c
 test('all reviewed browser implementations stay in their layer including the HTTP adapter and generated browser data', () => {
   for (const path of [
     'dist/model.js', 'dist/api.js', 'dist/matching.js', 'dist/onboarding.js',
-    'dist/locations.js', 'dist/attributes.js', 'dist/accounts.js', 'dist/public-profile.js',
+    'dist/locations.js', 'dist/attributes.js', 'dist/land-attributes.js', 'dist/accounts.js', 'dist/public-profile.js',
     'dist/contact-policy.js', 'dist/energy-rating.js', 'dist/feedback.js',
     'dist/phone-number.js', 'dist/user-names.js',
     'dist/locations-data.js', 'dist/regions-data.js', 'dist/agglomerations-data.js',

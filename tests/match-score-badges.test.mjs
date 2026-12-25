@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {matchScoreMarkup,matchScoreClass,matchScoreTitle} from '../dist/matching-presentation.js';
+import {matchScoreMarkup,matchScoreClass,matchScoreTitle,matchComparisonMarkup} from '../dist/matching-presentation.js';
 import {listingContextMarkup,listingProfileOptionsMarkup} from '../dist/public-listings.js';
 import {listingEntryCardMarkup,listingEntryComparisonMarkup} from '../dist/listing-entry.js';
 
@@ -42,4 +42,12 @@ test('a complete seller match uses natural complete-match wording across shared 
  assert.equal(matchScoreTitle(null,'property'),'Az ingatlanod egyezése ezzel a kereséssel');
  const complete=listingEntryComparisonMarkup({score:100,matchDetails:[]},'search');
  assert.match(complete,/<h2 id="listing-entry-comparison-title">Az ingatlanod 100%-ban megfelel ennek a keresésnek\.<\/h2>/);
+});
+
+
+test('land relevance uses plot area without changing the housing area label',()=>{
+ for(const [label,expected] of [['Telekterület','Megfelelő telekterület'],['Alapterület','Megfelelő alapterület']]){
+  const markup=matchComparisonMarkup({matchDetails:[{key:'area',label,expected:'500 m²',actual:'600 m²',matches:true}]});
+  assert.ok(markup.includes(expected));
+ }
 });

@@ -1,3 +1,4 @@
+import {LAND_TYPE_OPTIONS,LAND_POSITION_OPTIONS,LAND_ZONE_OPTIONS,LAND_UTILITY_OPTIONS,landDetailEntries} from '../dist/land-attributes.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -211,7 +212,7 @@ test('search amenities retain a private garden and ignore the retired shared gar
   const property=normalizePropertyAttributes({type,privateGarden:true,sharedGarden:false});
   assert.deepEqual([property.privateGarden,property.sharedGarden],[null,undefined]);
   const search=normalizeSearchAttributes({type,privateGarden:true,sharedGarden:true,airConditioning:true,excludeTopFloor:true,excludeGroundFloorAndBelow:true});
-  assert.deepEqual([search.privateGarden,search.sharedGarden],[false,undefined]);assert.equal(search.airConditioning,true);
+  assert.deepEqual([search.privateGarden,search.sharedGarden],[false,undefined]);assert.equal(search.airConditioning,type!=='Telek');
   if(type==='Ház')assert.deepEqual([search.excludeTopFloor,search.excludeGroundFloorAndBelow],[false,false]);
  }
 });
@@ -352,4 +353,32 @@ test('higher floors with a lift extend only selected numeric floors and preserve
   assert.equal(attributesCompatible({type:'Lakás',floor:5,isAttic:true,elevator:true},{...wanted,atticPreference:'exclude'}),false);
   assert.equal(attributesCompatible({type:'Lakás',floor:null,elevator:false},{higherFloorWithElevator:true}),true,'An unselected floor range stays unrestricted');
   assert.equal(normalizeSearchAttributes({type:'Ház',floors:[1],higherFloorWithElevator:true},{strict:true}).higherFloorWithElevator,false);
+});
+
+test('land writes carry canonical optional facts and clear every residential attribute before validation',()=>{
+ const p=normalizePropertyAttributes({type:'Telek',landType:'Lakóövezeti telek',landPosition:'Belterület',landZone:'Lke',maxBuildability:'0',maxBuildingHeight:'7.5',landElectricity:'plot',landWater:'street',landGas:'none',rooms:-3,wholeRooms:5,halfRooms:2,condition:'invalid',floor:'invalid',buildingFloors:-4,constructionYear:1500,heatingType:'invalid',parkingTypes:['invalid'],elevator:true,balcony:true,lotArea:900},{strict:true});
+ assert.deepEqual([p.rooms,p.wholeRooms,p.halfRooms,p.lotArea,p.condition,p.floor,p.buildingFloors,p.heatingType,p.elevator],[0,null,null,null,'',null,null,'',false]);
+ assert.deepEqual([p.maxBuildability,p.maxBuildingHeight,p.landElectricity],[0,7.5,'plot']);
+ assert.equal(LAND_TYPE_OPTIONS.length,7);assert.equal(LAND_POSITION_OPTIONS.length,3);assert.equal(LAND_ZONE_OPTIONS.length,11);
+ assert.deepEqual(LAND_UTILITY_OPTIONS.map(option=>option.value),['','plot','street','none']);
+ for(const field of ['maxBuildability','maxBuildingHeight'])for(const invalid of [-1,true,'bad',Infinity,0.001])assert.throws(()=>normalizePropertyAttributes({type:'Telek',[field]:invalid},{strict:true}));
+ assert.throws(()=>normalizePropertyAttributes({type:'Telek',maxBuildability:101},{strict:true}));
+ assert.equal(normalizePropertyAttributes({type:'Telek',maxBuildingHeight:9999.99},{strict:true}).maxBuildingHeight,9999.99);assert.throws(()=>normalizePropertyAttributes({type:'Telek',maxBuildingHeight:10000},{strict:true}));assert.equal(normalizePropertyAttributes({type:'Telek',maxBuildability:30.01},{strict:true}).maxBuildability,30.01);
+ for(const field of ['minBuildability','minBuildingHeight'])assert.throws(()=>normalizeSearchAttributes({type:'Telek',[field]:0.001},{strict:true}));assert.equal(normalizeSearchAttributes({type:'Telek',minBuildingHeight:9999.99},{strict:true}).minBuildingHeight,9999.99);assert.throws(()=>normalizeSearchAttributes({type:'Telek',minBuildingHeight:10000},{strict:true}));
+ assert.throws(()=>normalizePropertyAttributes({type:'Telek',landElectricity:'available'},{strict:true}));
+ for(const changes of [{landType:'unknown'},{landZone:'lke'},{landPosition:'unknown'},{landWater:'unknown'}])assert.throws(()=>normalizePropertyAttributes({type:'Telek',...changes},{strict:true}));
+ const home=normalizePropertyAttributes(completeProperty({landType:'Lakóövezeti telek',maxBuildability:35,landWater:'plot'}),{strict:true});assert.deepEqual([home.landType,home.maxBuildability,home.landWater],['',null,'']);
+ assert.ok(landDetailEntries(p).some(([label,value])=>label==='Maximális beépíthetőség'&&value==='0%'));
+ assert.ok(landDetailEntries(p).some(([label,value])=>label==='Építési övezet'&&value==='Kertvárosias lakóterület (Lke)'));
+});
+test('land searches use independent OR categories, numeric minimums and explicit known utility facts',()=>{
+ const p={type:'Telek',landType:'Lakóövezeti telek',landPosition:'Belterület',landZone:'Lke',maxBuildability:30,maxBuildingHeight:7.5,landElectricity:'plot',landWater:'street',landGas:'none'};
+ const s=normalizeSearchAttributes({type:'Telek',landTypes:['Lakóövezeti telek','Egyéb telek'],landPositions:['Belterület'],landZones:['Lke'],minBuildability:30,minBuildingHeight:7.5,landElectricityOptions:['plot','street'],landWaterOptions:['street'],landGasOptions:['none'],minRooms:-3,conditions:['invalid'],floors:['invalid'],airConditioning:true},{strict:true});
+ assert.deepEqual([s.minRooms,s.conditions,s.floors,s.airConditioning],[null,[],[],false]);assert.equal(attributesCompatible(p,s),true);
+ for(const [field,value] of [['landPosition','Külterület'],['landZone','Gip'],['maxBuildability',29.9],['maxBuildingHeight',7.4],['landElectricity',''],['landGas','plot']])assert.equal(attributesCompatible({...p,[field]:value},s),false,field);
+ assert.equal(attributesCompatible({...p,maxBuildability:null},{type:'Telek',minBuildability:0}),false);
+ assert.equal(attributesCompatible({...p,maxBuildability:0},{type:'Telek',minBuildability:0}),true);
+ assert.throws(()=>normalizeSearchAttributes({type:'Telek',landTypes:'Lakóövezeti telek'},{strict:true}),/listaként/);
+ assert.throws(()=>normalizeSearchAttributes({type:'Telek',landWaterOptions:['available']},{strict:true}));
+ const home=normalizeSearchAttributes({type:'Lakás',landTypes:['Egyéb telek'],minBuildability:30});assert.deepEqual([home.landTypes,home.minBuildability],[[],null]);
 });

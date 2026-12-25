@@ -8,6 +8,7 @@ import {streetDemoData} from '../dist/street-demo-data.js';
 import {createModel,demoPublicListing} from '../dist/model.js';
 import {searchLocations,getLocation,resolveLegacyLocations,locations,MAX_SEARCH_LOCATIONS,toggleMapLocation} from '../dist/locations.js';
 import * as propertyAttributes from '../dist/attributes.js';
+import * as landAttributes from '../dist/land-attributes.js';
 import * as attributeCardArt from '../dist/attribute-card-art.js';
 import * as accountHelpers from '../dist/accounts.js';
 import * as feedbackHelpers from '../dist/feedback.js';
@@ -51,7 +52,7 @@ class Element {
  constructor(id,doc,markup='') {
   this.id=id;this.doc=doc;this.markup=markup;this._innerHTML='';this.textContent='';
   this.tagName=(markup.match(/^<([a-z][\w-]*)/i)?.[1]||'div').toUpperCase();
-  this.attributes=Object.fromEntries([...markup.split('>')[0].matchAll(/([\w-]+)="([^"]*)"/g)].map(match=>[match[1],decodeHtmlValue(match[2])]));
+  this.attributes=Object.fromEntries([...markup.split('>')[0].replace(/^<[a-z][\w-]*/i,'').matchAll(/([\w-]+)(?:=(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)].map(match=>[match[1],decodeHtmlValue(match[2]??match[3]??match[4]??'')]));
   this.dataset=new Proxy(Object.fromEntries(Object.entries(this.attributes).filter(([name])=>name.startsWith('data-')).map(([name,value])=>[name.slice(5).replace(/-([a-z])/g,(_match,letter)=>letter.toUpperCase()),value])),{set:(target,key,value)=>{target[key]=String(value);this.attributes['data-'+String(key).replace(/[A-Z]/g,letter=>'-'+letter.toLowerCase())]=String(value);return true;}});
   this.className=this.attributes.class||'';this.value=this.attributes.value||'';this.name=this.attributes.name||'';this.step=this.attributes.step||'';this.type=this.attributes.type||'';
   this.required=/\srequired(?:\s|>)/.test(markup);this.validity={badInput:false};
@@ -64,7 +65,7 @@ class Element {
  }
  set value(value){this._value=String(value??'');}
  get value(){return this._value;}
- set innerHTML(value){this.doc.retirePublicMatchSurfaces(this.id);const previous=this._innerHTML;this._innerHTML=value;this.innerHTMLWasAssigned=true;if(['app','modal-root'].includes(this.id)||this.bodyChild){for(const match of previous.matchAll(/\sid=["']([^"']+)["']/g))if(!['app','modal-root','toast'].includes(match[1]))this.doc.elements.delete(match[1]);}else this.doc.replaceContents(this.id,value);if(this.id==='modal-root'){const markup=value.match(/<[^>]*class="modal(?:\s[^"]*)?"[^>]*>/)?.[0];this.doc.currentModal=markup?new Element('__modal-'+(++this.doc.modalSerial),this.doc,markup):null;if(this.doc.currentModal)this.doc.currentModal.isModal=true;}}
+ set innerHTML(value){if(this.id==='app')for(const key of this.doc.elements.keys())if(key.startsWith('fixture-attribute-topic-'))this.doc.elements.delete(key);this.doc.retirePublicMatchSurfaces(this.id);const previous=this._innerHTML;this._innerHTML=value;this.innerHTMLWasAssigned=true;if(['app','modal-root'].includes(this.id)||this.bodyChild){for(const match of previous.matchAll(/\sid=["']([^"']+)["']/g))if(!['app','modal-root','toast'].includes(match[1]))this.doc.elements.delete(match[1]);}else this.doc.replaceContents(this.id,value);if(this.id==='modal-root'){const markup=value.match(/<[^>]*class="modal(?:\s[^"]*)?"[^>]*>/)?.[0];this.doc.currentModal=markup?new Element('__modal-'+(++this.doc.modalSerial),this.doc,markup):null;if(this.doc.currentModal)this.doc.currentModal.isModal=true;}}
  get innerHTML(){return this._innerHTML;}
  insertAdjacentHTML(position,value){assert.ok(['afterbegin','beforeend'].includes(position));for(const id of ['app','modal-root']){const root=this.doc.elements.get(id),html=root._innerHTML,opening=[...html.matchAll(/<([a-z][\w-]*)\b[^>]*>/gi)].find(match=>match[0].includes(` id="${this.id}"`));if(opening){let at=opening.index+opening[0].length;if(position==='beforeend'){const tag=opening[1];let depth=1;for(const token of html.slice(at).matchAll(new RegExp(`</?${tag}\\b[^>]*>`,'gi'))){depth+=token[0].startsWith('</')?-1:1;if(!depth){at+=token.index;break;}}}root._innerHTML=html.slice(0,at)+value+html.slice(at);return;}}}
  appendChild(element){
@@ -155,21 +156,25 @@ class Document {
   // Repeated selectors share immutable markup. Compare current root strings
   // so nested innerHTML and direct _innerHTML writes also invalidate the cache.
   if(this.cachedHtml===undefined||this.cachedAppHtml!==app||this.cachedModalHtml!==modal||this.cachedProgressHtml!==progress){
-   this.cachedAppHtml=app;this.cachedModalHtml=modal;this.cachedProgressHtml=progress;this.cachedHtml=[app,modal,progress?`<div id="active-profile-progress">${progress}</div>`:''].join('');
+   this.cachedAppHtml=app;this.cachedModalHtml=modal;this.cachedProgressHtml=progress;
+   // Give anonymous attribute-topic wrappers stable fixture identities so the
+   // ordinary selector/ancestor machinery can mirror their real DOM state.
+   let anonymousAttributes=0;this.cachedHtml=[app,modal,progress?`<div id="active-profile-progress">${progress}</div>`:''].join('').replace(/<([a-z][\w-]*)([^>]*)>/gi,(markup,tag,attributes)=>{const tracked=/\bdata-(?:residential|land)-fields\b/.test(attributes)||/\bclass="[^"]*\beditor-step-label\b[^"]*"/.test(attributes);return !tracked||/\sid=/.test(attributes)?markup:`<${tag} id="fixture-attribute-topic-${++anonymousAttributes}"${attributes}>`;});
   }
   return this.cachedHtml;
  }
  replaceContents(id,value){for(const rootId of ['app','modal-root']){const root=this.elements.get(rootId),html=root._innerHTML,opening=[...html.matchAll(/<([a-z][\w-]*)\b[^>]*>/gi)].find(match=>match[0].includes(` id="${id}"`)||match[0].includes(` id='${id}'`));if(!opening)continue;const start=opening.index+opening[0].length,tag=opening[1].toLowerCase();let depth=1,end=start;for(const token of html.slice(start).matchAll(new RegExp(`</?${tag}\\b[^>]*>`,'gi'))){depth+=token[0].startsWith('</')?-1:1;if(depth===0){end=start+token.index;break;}}const old=html.slice(start,end);for(const match of old.matchAll(/\sid=["']([^"']+)["']/g))this.elements.delete(match[1]);root._innerHTML=html.slice(0,start)+value+html.slice(end);return;}}
  removeElement(id){for(const rootId of ['app','modal-root']){const root=this.elements.get(rootId),html=root._innerHTML,opening=[...html.matchAll(/<([a-z][\w-]*)\b[^>]*>/gi)].find(match=>match[0].includes(` id="${id}"`)||match[0].includes(` id='${id}'`));if(!opening)continue;const start=opening.index+opening[0].length,tag=opening[1].toLowerCase();let depth=1,end=start;for(const token of html.slice(start).matchAll(new RegExp(`</?${tag}\\b[^>]*>`,'gi'))){depth+=token[0].startsWith('</')?-1:1;if(!depth){end=start+token.index+token[0].length;break;}}for(const match of html.slice(opening.index,end).matchAll(/\sid=["']([^"']+)["']/g))this.elements.delete(match[1]);root._innerHTML=html.slice(0,opening.index)+html.slice(end);return;}this.elements.delete(id);}
- getElementById(id){if(this.elements.has(id))return this.elements.get(id);const markup=this.html.match(new RegExp(`<[^>]*\\sid=["']${id}["'][^>]*>`))?.[0];if(!markup)return null;const full=markup.startsWith('<select')||markup.startsWith('<textarea')?this.html.match(new RegExp(`<${markup.startsWith('<select')?'select':'textarea'}[^>]*\\sid=["']${id}["'][^>]*>[\\s\\S]*?</${markup.startsWith('<select')?'select':'textarea'}>`))?.[0]||markup:markup;const element=new Element(id,this,full);this.elements.set(id,element);return element;}
+ indexedEntries(){const markup=this.html;if(this.indexedMarkup!==markup){this.indexedMarkup=markup;this.indexedElements=[...markup.matchAll(/<([a-z][\w-]*)\b[^>]*\sid="([^"]+)"[^>]*>/gi)];this.indexedOpenings=new Map(this.indexedElements.map(match=>[match[2],match[0]]));}return this.indexedElements;}
+ getElementById(id){if(this.elements.has(id))return this.elements.get(id);this.indexedEntries();const markup=this.indexedOpenings.get(id);if(!markup)return null;const full=markup.startsWith('<select')||markup.startsWith('<textarea')?this.html.match(new RegExp(`<${markup.startsWith('<select')?'select':'textarea'}[^>]*\\sid=["']${id}["'][^>]*>[\\s\\S]*?</${markup.startsWith('<select')?'select':'textarea'}>`))?.[0]||markup:markup;const element=new Element(id,this,full);this.elements.set(id,element);return element;}
  contains(node){return node?.doc===this;}
  querySelectorAll(selector){return this.selectWithin(this,selector);}
  querySelector(selector){if(selector==='.public-listing-mutual-dock'||selector==='#public-listing-connection-context .public-listing-other-connection')return this.publicMatchSurface(selector);if(selector==='.modal')return this.currentModal;if(selector.startsWith('.modal '))return this.currentModal?.querySelectorAll(selector)[0]||null;if(selector.startsWith('#'))return this.getElementById(selector.slice(1).split(' ')[0]);return null;}
  selectWithin(root,selector){
   const selectors=selector.split(',').map(value=>value.trim().replace(/^\.modal\s+/,'')),markup=root.isModal?this.elements.get('modal-root').innerHTML:this.html,selected=[];
-  for(const match of markup.matchAll(/<([a-z][\w-]*)\b[^>]*\sid="([^"]+)"[^>]*>/gi)){
-   const element=this.getElementById(match[2]);if(!element||!root.isModal&&!root.contains(element))continue;
-   if(selectors.some(value=>{const tag=value.match(/^[a-z]+/)?.[0];if(tag&&tag!==match[1].toLowerCase())return false;if(value.includes(':not(.modal-close)')&&element.classList.contains('modal-close'))return false;const negative=[...value.matchAll(/:not\(([^)]+)\)/g)].map(match=>match[1]);const positive=value.replace(/:not\([^)]+\)/g,'');const leaf=positive.trim().split(/[ >]+/).at(-1);for(const [,name]of leaf.matchAll(/\.([\w-]+)/g))if(!element.classList.contains(name))return false;const attributesMatch=fragment=>[...fragment.matchAll(/\[([\w-]+)(?:="([^"]*)")?\]/g)].every(([,name,expected])=>{const actual=element.getAttribute(name);return actual!==null&&(expected===undefined||actual===expected);});if(!attributesMatch(positive))return false;for(const fragment of negative){if(fragment.startsWith('.')&&element.classList.contains(fragment.slice(1)))return false;if(fragment.startsWith('[')&&attributesMatch(fragment))return false;}return true;}))selected.push(element);
+  for(const match of root.isModal?markup.matchAll(/<([a-z][\w-]*)\b[^>]*\sid="([^"]+)"[^>]*>/gi):this.indexedEntries()){
+   const element=this.getElementById(match[2]);if(!element)continue;
+   if(selectors.some(value=>{const tag=value.match(/^[a-z]+/)?.[0];if(tag&&tag!==match[1].toLowerCase())return false;if(value.includes(':not(.modal-close)')&&element.classList.contains('modal-close'))return false;const negative=[...value.matchAll(/:not\(([^)]+)\)/g)].map(match=>match[1]);const positive=value.replace(/:not\([^)]+\)/g,'');const leaf=positive.trim().split(/[ >]+/).at(-1);for(const [,name]of leaf.matchAll(/\.([\w-]+)/g))if(!element.classList.contains(name))return false;const attributesMatch=fragment=>[...fragment.matchAll(/\[([\w-]+)(?:="([^"]*)")?\]/g)].every(([,name,expected])=>{const actual=element.getAttribute(name);return actual!==null&&(expected===undefined||actual===expected);});if(!attributesMatch(positive))return false;for(const fragment of negative){if(fragment.startsWith('.')&&element.classList.contains(fragment.slice(1)))return false;if(fragment.startsWith('[')&&attributesMatch(fragment))return false;}return true;}))if(root.isModal||root.contains(element))selected.push(element);
   }
   if(selectors.includes('[data-seen-match-id]')&&this.html.includes('id="public-listing"'))for(const selector of ['.public-listing-mutual-dock','#public-listing-connection-context .public-listing-other-connection']){const element=this.publicMatchSurface(selector);if(element?.getAttribute('data-seen-match-id')!==null&&element&&(root===this||root.contains(element))&&!selected.includes(element))selected.push(element);}
   if(selectors.includes('[data-incoming-decision-id]')){
@@ -204,6 +209,7 @@ class Document {
  listenerCount(type){return(this.listeners.get(type)||[]).length;}
 }
 test('DOM fixture markup stays fresh across root, nested and direct mutations while live fields remain current',()=>{
+ const anonymousTopics=new Document();anonymousTopics.getElementById('app').innerHTML='<form id="topic-form"><div data-residential-fields><input id="residential-field" name="rooms"></div><div data-land-fields><input id="land-field" name="landZone"></div></form>';const residential=anonymousTopics.getElementById('topic-form').querySelector('[data-residential-fields]');assert.ok(residential);assert.equal(residential.querySelector('input').id,'residential-field');residential.hidden=true;assert.equal(anonymousTopics.getElementById('residential-field').offsetParent,null);anonymousTopics.getElementById('app').innerHTML='<form id="topic-form"><div data-residential-fields><input id="residential-field" name="rooms"></div></form>';assert.equal(anonymousTopics.getElementById('topic-form').querySelector('[data-residential-fields]').hidden,false,'Replacing a form retires anonymous topic state');
  const attributesOnly=new Document();attributesOnly.getElementById('app').innerHTML='<section id="container" data-id="profile"><button data-id="profile"><span id="nested">Profil</span></button></section>';assert.equal(attributesOnly.getElementById('profile'),null,'A data-id attribute cannot create a DOM identity or parent cycle');assert.equal(attributesOnly.getElementById('nested').parentElement.id,'container');
  const doc=new Document(),app=doc.getElementById('app'),modal=doc.getElementById('modal-root');
  assert.equal(doc.html,'');
@@ -262,7 +268,7 @@ async function setup(options={}){
   document,console,Intl,Date:options.Date||Date,Promise,URL,URLSearchParams,AbortController,Event:class{constructor(type,{bubbles=false}={}){this.type=type;this.bubbles=bubbles;this.defaultPrevented=false;}preventDefault(){this.defaultPrevented=true;}stopPropagation(){this.propagationStopped=true;}},IntersectionObserver:options.IntersectionObserver,ResizeObserver:options.ResizeObserver,visualViewport:options.visualViewport,innerWidth:options.innerWidth,innerHeight:options.innerHeight,setTimeout:(callback,delay)=>{if(options.captureTimers)timers.push({callback,delay});else if(delay===2200||delay===200)Promise.resolve().then(callback);return timers.length;},clearTimeout:()=>{},
   history,location:{get pathname(){return currentPath;},get hash(){return currentHash;},set hash(value){const next=value?(value.startsWith('#')?value:'#'+value):'';if(next===currentHash)return;currentHash=next;historyEntries.splice(++historyIndex);historyEntries.push({hash:currentHash,pathname:currentPath,search:currentSearch,state:null});if(options.dispatchHashChanges)Promise.resolve().then(()=>windowEvents.hashchange?.());},get search(){return currentSearch;},origin:'https://test.example'},window:{history,scrollTo:()=>{},matchMedia:()=>({matches:!!options.mobile}),dispatchEvent:event=>windowEvents[event.type]?.(event),addEventListener:(type,handler)=>{const listeners=windowListeners.get(type)||[];listeners.push(handler);windowListeners.set(type,listeners);windowEvents[type]=event=>{const pending=[...(windowListeners.get(type)||[])].map(callback=>callback(event)).filter(value=>value?.then);return pending.length?Promise.all(pending):undefined;};},removeEventListener:(type,handler)=>{windowListeners.set(type,(windowListeners.get(type)||[]).filter(listener=>listener!==handler));}},
   OTTHONRA_CONFIG:options.hosted?{mode:'api',environment:options.environment||'test'}:{mode:'demo',environment:'local'},
-  canonicalRegions,searchLocations,getLocation,resolveLegacyLocations,MAX_SEARCH_LOCATIONS,toggleMapLocation,...propertyAttributes,...attributeCardArt,...accountHelpers,...feedbackHelpers,...contactPolicy,...energyRatingHelpers,...publicListingHelpers,...campaignHelpers,...interestHelpers,...matchingPresentationHelpers,...userNameHelpers,...phoneNumberHelpers,...Object.fromEntries(Object.entries(onboardingHelpers).filter(([name])=>!['loadDraft','saveDraft','clearDraft'].includes(name))),
+  canonicalRegions,searchLocations,getLocation,resolveLegacyLocations,MAX_SEARCH_LOCATIONS,toggleMapLocation,...propertyAttributes,...landAttributes,...attributeCardArt,...accountHelpers,...feedbackHelpers,...contactPolicy,...energyRatingHelpers,...publicListingHelpers,...campaignHelpers,...interestHelpers,...matchingPresentationHelpers,...userNameHelpers,...phoneNumberHelpers,...Object.fromEntries(Object.entries(onboardingHelpers).filter(([name])=>!['loadDraft','saveDraft','clearDraft'].includes(name))),
   ...propertyPhotoGallery,...propertyPhotoPolicy,...creditPricing,
   // File/IndexedDB behavior belongs to property-photo-browser. This fixture
   // retains legacy image serialization without pretending to implement files.
@@ -293,7 +299,7 @@ async function setup(options={}){
   localStorage:{getItem:key=>regionStorage.get(key)||null,setItem:(key,value)=>regionStorage.set(key,value),removeItem:key=>regionStorage.delete(key)},
   disconnectApi:()=>{disconnected.push(true);selected=options.hosted?null:demoModel;return selected;},
   connectApi:async(...args)=>{connected.push(args);if(options.connectApi)await options.connectApi(...args);selected=apiModel;return apiModel;},
-  FormData:class {constructor(form){this.values=form.values===undefined?mountedFormValues(document,form):Array.isArray(form.values)?form.values:Object.entries(form.values||{});}get(k){return this.values.find(([key])=>key===k)?.[1]}has(k){return this.values.some(([key])=>key===k)}[Symbol.iterator](){return this.values[Symbol.iterator]()}}
+  FormData:class {constructor(form){this.values=form.values===undefined?mountedFormValues(document,form):Array.isArray(form.values)?form.values:Object.entries(form.values||{});}get(k){return this.values.find(([key])=>key===k)?.[1]}getAll(k){return this.values.filter(([key])=>key===k).map(([_key,value])=>value)}has(k){return this.values.some(([key])=>key===k)}[Symbol.iterator](){return this.values[Symbol.iterator]()}}
  });
  const body=source.replace(/^import[^\n]+\n/gm,'').replaceAll("import('./location-map.js')",options.mockMaps?'Promise.resolve({createLocationMap: __createLocationMap})':"import('./location-map.js')");
  options.onDocument?.(document,windowEvents);
@@ -1464,12 +1470,13 @@ test('search checkboxes serialize several choices per category and can all be cl
  assert.equal(saved.ceilingHeight,'');
 });
 
-test('seller condition is required for every type while numbered floors apply only to flats and business premises',async()=>{
+test('seller condition is required for residential types while land omits residential facts and numbered floors apply to flats and business premises',async()=>{
  for(const type of ['Lakás','Üzlethelyiség','Ház','Telek']){
   const t=await setup({initialRaw:configuredCriteriaRaw('property')});t.ui.openEditor('property','own-p1');await editorAction(t,'editor-step-button-1');chooseEditorType(t,type);
   if(type==='Ház')t.document.getElementById('f-lotArea').value='650';await advanceEditor(t,3);
   const applicable=['Lakás','Üzlethelyiség'].includes(type);
   for(const name of ['floor','buildingFloors']){assert.equal(t.document.getElementById('f-'+name).disabled,!applicable);assert.equal(t.document.getElementById('required-f-'+name).hidden,!applicable);}
+  if(type==='Telek'){assert.equal(t.document.getElementById('f-condition').disabled,true);await editorAction(t,'editor-next');assert.equal(editorStep(t),4);continue;}
   chooseOptionalCard(t,'condition',null);await editorAction(t,'editor-next');assert.equal(editorStep(t),3);assert.equal(t.document.getElementById('condition-validation-error').hidden,false);
   chooseOptionalCard(t,'condition','Jó');await editorAction(t,'editor-next');assert.equal(editorStep(t),4);
  }
@@ -3865,14 +3872,14 @@ test('floor exclusions, raised ground floors and legacy exact upper floors survi
  }
 });
 
-test('garden controls apply only to flats while air conditioning remains available on other search types',async()=>{
+test('garden controls apply only to flats while land disables residential comfort criteria',async()=>{
  for(const kind of ['property','search'])for(const type of ['Lakás','Ház','Telek','Üzlethelyiség']){
   const t=await setup();t.ui.openEditor(kind,kind==='property'?'own-p1':'own-s1');
   if(kind==='property')t.document.getElementById('f-privateGarden').value='true';else changeChoice(t,t.document.getElementById('f-privateGarden'),true);assert.equal(t.document.getElementById('f-sharedGarden'),null);
   await editorAction(t,'editor-step-button-1');chooseEditorType(t,type);if(kind==='property'&&type==='Ház')t.document.getElementById('f-lotArea').value='650';await advanceEditor(t,4);
   const applicable=type==='Lakás',group=t.document.getElementById('entity-gardens');assert.equal(group.offsetParent!==null,applicable);
   assert.equal(t.document.getElementById('f-privateGarden').disabled,!applicable);
-  if(kind==='search')assert.equal(t.document.getElementById('f-airConditioning').disabled,false);
+  if(kind==='search')assert.equal(t.document.getElementById('f-airConditioning').disabled,type==='Telek');
   if(type==='Ház'){await advanceEditor(t,5);submitEditor(t);await settle();const saved=t.model.getState()[kind==='property'?'properties':'searches'].find(item=>item.id===(kind==='property'?'own-p1':'own-s1'));assert.equal(saved.privateGarden,kind==='property'?null:false,'Hidden flat-specific intent cannot leak into a saved house');assert.equal(Object.hasOwn(saved,'sharedGarden'),false);}
  }
 });

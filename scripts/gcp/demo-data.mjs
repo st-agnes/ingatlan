@@ -1,4 +1,5 @@
 /** Public, fictional fixtures for the explicitly identified Google Cloud test site. */
+import {normalizePropertyLand,normalizeSearchLand,LAND_TYPE_OPTIONS,LAND_POSITION_OPTIONS,LAND_ZONE_OPTIONS} from '../../dist/land-attributes.js';
 import {normalizeCondition} from '../../dist/attributes.js';
 import {readFileSync} from 'node:fs';
 
@@ -573,6 +574,54 @@ export function createDemoCatalog(batch = DEFAULT_BATCH) {
       Object.assign(request,history);
     }
   }
+  // Every TEST account can try selling and searching land without changing its
+  // active profile, prepared activity, credits or stable earlier fixture IDs.
+  const landLocations=[...new Map(DEMO_PUBLIC_ADDRESSES.filter(address=>!address.scenario).map(address=>[address.locationId,address])).values()];
+  for(const [ownerIndex,user] of users.entries()){
+    const legacyOwner=LEGACY_USERS.some(original=>original.key===user.key),landKeySuffix=legacyOwner?'':keySuffix,landTitleSuffix=legacyOwner?'':titleSuffix;
+    for(let index=0;index<2;index++){
+      const slot=ownerIndex*2+index,address=landLocations[slot%landLocations.length],area=[640,1180,2750,5400,12400,28000][slot%6];
+      const landType=LAND_TYPE_OPTIONS[slot%LAND_TYPE_OPTIONS.length],landPosition=LAND_POSITION_OPTIONS[slot%LAND_POSITION_OPTIONS.length],landZone=LAND_ZONE_OPTIONS[slot%LAND_ZONE_OPTIONS.length].value;
+      const status=offset=>['plot','street','none',''][Math.floor(slot/2+offset)%4];
+      const maxBuildability=[30,40,0,null,15,60,80,5][slot%8],maxBuildingHeight=[4.5,7.5,0,null,12,16,6,9.5][slot%8];
+      const key=`land-${user.key.replace(keySuffix,'')}-${index+1}${landKeySuffix}`;
+      const property=normalizePropertyLand({...copy(propertyDefaults),type:'Telek',city:address.city,district:address.district||'',locationId:address.locationId,
+        title:`${address.city}: ${area} m² ${landType.toLocaleLowerCase('hu')}${landTitleSuffix}`,price:[8,14,25,39,68,95][slot%6]*1_000_000,area,
+        landType,landPosition,landZone,maxBuildability,maxBuildingHeight,landElectricity:status(0),landWater:status(1),landGas:status(2),landSewer:status(3),images:[],
+        description:fictional+`${area} m²-es ${landType.toLocaleLowerCase('hu')}. A feltüntetett övezet, beépíthetőség és közműállapot kizárólag kitalált tesztpélda; a forráscím nem valódi eladó telket jelöl.`});
+      delete property.constructionAge;
+      fixtures.push({key:key+'-property',owner:user.key,kind:'property',input:property});
+      fixtures.push({key:key+'-search',owner:user.key,kind:'search',input:normalizeSearchLand({...copy(searchDefaults),type:'Telek',city:address.city,locationIds:[address.locationId],
+        title:`${address.city}: ${landType.toLocaleLowerCase('hu')} érdekel ${Math.round(area*.8)} m²-től${landTitleSuffix}`,
+        minArea:Math.round(area*.8),maxArea:index?area*2:null,maxPrice:property.price+10_000_000,
+        landTypes:index?[landType,LAND_TYPE_OPTIONS[(slot+1)%LAND_TYPE_OPTIONS.length]]:[landType],landPositions:[landPosition],landZones:index?[]:[landZone],
+        minBuildability:index?null:maxBuildability,minBuildingHeight:index?null:maxBuildingHeight,
+        landElectricityOptions:property.landElectricity?[property.landElectricity]:[],landWaterOptions:index?['plot','street']:[],landGasOptions:[],landSewerOptions:property.landSewer?[property.landSewer]:[],
+        description:fictional+'Telekkeresés önálló terület-, övezeti és közműigényekkel; lakóingatlanra vonatkozó szoba- vagy épületfeltételek nélkül.'})});
+    }
+  }
+  const landProperties=fixtures.filter(item=>item.kind==='property'&&item.input.type==='Telek');
+  const accountTypes=new Map(users.map(user=>[user.key,user.accountType]));
+  const landSearches=fixtures.filter(item=>item.kind==='search'&&item.input.type==='Telek'),propertyToSearch=Array(landProperties.length).fill(-1);
+  const assignLandSearch=(searchIndex,visited)=>{
+    const request=landSearches[searchIndex];
+    for(let offset=0;offset<landProperties.length;offset++){
+      const targetIndex=(searchIndex+2+offset)%landProperties.length,property=landProperties[targetIndex];
+      if(visited.has(targetIndex)||property.owner===request.owner||accountTypes.get(property.owner)==='agent'&&accountTypes.get(request.owner)==='agent')continue;
+      visited.add(targetIndex);
+      if(propertyToSearch[targetIndex]===-1||assignLandSearch(propertyToSearch[targetIndex],visited)){propertyToSearch[targetIndex]=searchIndex;return true;}
+    }
+    return false;
+  };
+  for(let index=0;index<landSearches.length;index++)if(!assignLandSearch(index,new Set()))throw new Error('Every fictional land listing needs a compatible foreign counterpart.');
+  for(const [index,item] of landSearches.entries()){
+    const target=landProperties[propertyToSearch.indexOf(index)].input;
+    Object.assign(item.input,{city:target.city,locationIds:[target.locationId],title:`${target.city}: ${target.landType.toLocaleLowerCase('hu')} ${index%2?'rugalmas feltételekkel':'megadott övezetben'}${LEGACY_USERS.some(user=>user.key===item.owner)?'':titleSuffix}`,
+      minArea:Math.round(target.area*.8),maxArea:index%2?target.area*2:null,maxPrice:target.price+10_000_000,
+      landTypes:index%2?[target.landType,LAND_TYPE_OPTIONS[(LAND_TYPE_OPTIONS.indexOf(target.landType)+1)%LAND_TYPE_OPTIONS.length]]:[target.landType],landPositions:[target.landPosition],landZones:index%2?[]:[target.landZone],
+      minBuildability:index%2?null:target.maxBuildability,minBuildingHeight:index%2?null:target.maxBuildingHeight,
+      landElectricityOptions:target.landElectricity?[target.landElectricity]:[],landWaterOptions:target.landWater?(index%2&&['plot','street'].includes(target.landWater)?['plot','street']:[target.landWater]):[],landGasOptions:[],landSewerOptions:target.landSewer?[target.landSewer]:[]});
+  }
   // Every listing uses a sourced real publicly mapped address, never a fake
   // street or invented house number. The seed retains explicit SYNTHETIC
   // provenance because the listing itself is fictional; no Google calls occur.
@@ -581,6 +630,7 @@ export function createDemoCatalog(batch = DEFAULT_BATCH) {
     const input=fixture.input;
     houseNumber++;
     Object.assign(input, fixtureAddress(input,undefined,houseNumber));
+    if(input.type==='Telek'){Object.assign(input,normalizePropertyLand(input,{strict:true}));delete input.constructionAge;continue;}
     input.condition=normalizeCondition(input.condition,{strict:true});
     if(!input.condition)throw new Error(`Missing condition in fictional property ${fixture.key}.`);
     if(['Lakás','Üzlethelyiség'].includes(input.type)){
@@ -651,6 +701,7 @@ export function createDemoCatalog(batch = DEFAULT_BATCH) {
     `julia${keySuffix}-debrecen-search-2`,`marton${keySuffix}-debrecen-search-2`]);
   for(const [index,item] of fixtures.entries()){
     if(preservedTitles.has(item.key))continue;
+    if(item.input.type==='Telek')continue;
     const p=item.input,city=p.city||'Budapest',rooms=String(p.minRooms||p.rooms||2).replace('.',','),area=p.minArea||p.area||50;
     const homeRooms=String(p.rooms).replace('.',',');
     const cap=(p.publicMaxPrice??p.maxPrice)/1_000_000;
@@ -693,8 +744,8 @@ export function createDemoCatalog(batch = DEFAULT_BATCH) {
     const p=item.input;
     if(usedTitles.has(p.title)){
       const base=titleSuffix&&p.title.endsWith(titleSuffix)?p.title.slice(0,-titleSuffix.length):p.title;
-      const details=[...(!base.includes(p.city)?[p.city]:[]),item.kind==='property'?`${p.area} m², ${String(p.rooms).replace('.',',')} szoba`:
-        `${p.minArea??'tetszőleges'} m²-től, ${String(p.minRooms??'tetszőleges').replace('.',',')} szobától`].join(' · ');
+      const details=[...(!base.includes(p.city)?[p.city]:[]),item.kind==='property'?p.type==='Telek'?`${p.area} m², ${p.landPosition}`:`${p.area} m², ${String(p.rooms).replace('.',',')} szoba`:
+        p.type==='Telek'?`${p.minArea??'tetszőleges'} m²-től, ${p.landPositions.join(' vagy ')}`:`${p.minArea??'tetszőleges'} m²-től, ${String(p.minRooms??'tetszőleges').replace('.',',')} szobától`].join(' · ');
       const makeTitle=detail=>base.slice(0,150-titleSuffix.length-detail.length-3).trimEnd()+' · '+detail+titleSuffix;
       p.title=makeTitle(details);
       if(usedTitles.has(p.title))p.title=makeTitle(details+' · '+users.find(user=>user.key===item.owner).firstName);
@@ -702,6 +753,7 @@ export function createDemoCatalog(batch = DEFAULT_BATCH) {
     }
     usedTitles.add(p.title);
   }
+  for(const item of fixtures.filter(item=>item.input.type==='Telek')){Object.assign(item.input,item.kind==='property'?normalizePropertyLand(item.input):normalizeSearchLand(item.input));if(item.kind==='property')delete item.input.constructionAge;}
   return {users, fixtures, feedbackScenarios:[{key:'feedback-first-pass' + keySuffix,seller,buyer,property:propertyKey,search:searchKey,size:10}], activityScenarios};
 }
 

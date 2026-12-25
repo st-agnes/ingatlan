@@ -162,7 +162,7 @@ export const SOURCE_OWNERS = Object.freeze({
   // parity; exercise all client consumers without starting a real API or SQL.
   ...Object.fromEntries([
     'dist/accounts.js', 'dist/agglomerations-data.js', 'dist/api.js',
-    'dist/attributes.js', 'dist/contact-policy.js', 'dist/energy-rating.js',
+    'dist/attributes.js', 'dist/land-attributes.js', 'dist/contact-policy.js', 'dist/energy-rating.js',
     'dist/feedback.js', 'dist/locations-data.js', 'dist/locations.js',
     'dist/matching.js', 'dist/model.js', 'dist/neighborhood-demo-points.js',
     'dist/neighborhoods-data.js', 'dist/onboarding.js', 'dist/phone-number.js', 'dist/property-address.js', 'dist/demo-property-addresses.js',

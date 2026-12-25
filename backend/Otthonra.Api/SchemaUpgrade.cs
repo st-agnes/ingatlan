@@ -44,6 +44,7 @@ public static class SchemaUpgrade
     public const string PropertyDuplicatesVersion = "20261218-private-property-duplicates-and-edit-limit";
     public const string WholeSearchRoomsVersion = "20261221-whole-search-room-bounds";
     public const string ConstructionYearVersion = "20261221-construction-year-and-lift-floors";
+    public const string LandProfilesVersion = "20261226-land-property-profiles";
     public const string DisposableResetPendingVersion = "20261129-location-reseed-pending";
     private static readonly (string Table, string Column, string Definition)[] Additions =
     [
@@ -51,6 +52,24 @@ public static class SchemaUpgrade
         ("Properties", "PhotoSlotsJson", "longtext NULL"),
         ("Properties", "PhotoWorkAt", "datetime(6) NULL"),
         ("Properties", "LotArea", "decimal(18,2) NULL"),
+        ("Properties", "LandType", "varchar(100) NOT NULL DEFAULT ''"),
+        ("Properties", "LandPosition", "varchar(30) NOT NULL DEFAULT ''"),
+        ("Properties", "LandZone", "varchar(30) NOT NULL DEFAULT ''"),
+        ("Properties", "LandElectricity", "varchar(30) NOT NULL DEFAULT ''"),
+        ("Properties", "LandWater", "varchar(30) NOT NULL DEFAULT ''"),
+        ("Properties", "LandGas", "varchar(30) NOT NULL DEFAULT ''"),
+        ("Properties", "LandSewer", "varchar(30) NOT NULL DEFAULT ''"),
+        ("Properties", "MaxBuildability", "decimal(5,2) NULL"),
+        ("Properties", "MaxBuildingHeight", "decimal(6,2) NULL"),
+        ("SearchRequests", "LandTypesJson", "longtext NULL"),
+        ("SearchRequests", "LandPositionsJson", "longtext NULL"),
+        ("SearchRequests", "LandZonesJson", "longtext NULL"),
+        ("SearchRequests", "LandElectricityOptionsJson", "longtext NULL"),
+        ("SearchRequests", "LandWaterOptionsJson", "longtext NULL"),
+        ("SearchRequests", "LandGasOptionsJson", "longtext NULL"),
+        ("SearchRequests", "LandSewerOptionsJson", "longtext NULL"),
+        ("SearchRequests", "MinBuildability", "decimal(5,2) NULL"),
+        ("SearchRequests", "MinBuildingHeight", "decimal(6,2) NULL"),
         ("Properties", "ConstructionYear", "int NULL"),
         ("Properties", "ConstructionYearExact", "tinyint(1) NOT NULL DEFAULT FALSE"),
         ("Properties", "View", "varchar(255) NOT NULL DEFAULT ''"),
@@ -176,12 +195,13 @@ public static class SchemaUpgrade
             if (floorType is not "decimal")
                 await Execute(connection, "ALTER TABLE `Properties` MODIFY COLUMN `Floor` decimal(4,1) NULL", cancellationToken);
             await UpgradeConstructionYears(connection, cancellationToken);
-            await UpgradeRequiredPropertyAttributes(connection, repairSyntheticPropertyAttributes, cancellationToken);
-            await UpgradeWholeSearchRooms(connection, repairSyntheticSearchRooms, cancellationToken);
             var balconyNullable = Convert.ToString(await Scalar(connection,
                 "SELECT IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Properties' AND COLUMN_NAME = 'Balcony'", cancellationToken));
             if (balconyNullable == "NO")
                 await Execute(connection, "ALTER TABLE `Properties` MODIFY COLUMN `Balcony` tinyint(1) NULL", cancellationToken);
+            await UpgradeLandProfiles(connection, repairSyntheticPropertyAttributes, cancellationToken);
+            await UpgradeRequiredPropertyAttributes(connection, repairSyntheticPropertyAttributes, cancellationToken);
+            await UpgradeWholeSearchRooms(connection, repairSyntheticSearchRooms, cancellationToken);
             await EnsureIndex(connection, "Properties", "IX_Properties_PublicListingKey",
                 "CREATE UNIQUE INDEX `IX_Properties_PublicListingKey` ON `Properties` (`PublicListingKey`)", cancellationToken);
             await EnsureIndex(connection, "SearchRequests", "IX_SearchRequests_PublicListingKey",
@@ -424,6 +444,72 @@ public static class SchemaUpgrade
             }
             finally { if (openedHere) await db.Database.CloseConnectionAsync(); }
         }
+    }
+
+    private static async Task UpgradeLandProfiles(DbConnection connection, bool repairSynthetic, CancellationToken ct)
+    {
+        if (Convert.ToInt32(await Scalar(connection,
+            "SELECT COUNT(*) FROM `__OtthonraSchemaVersions` WHERE `Version`=@version", ct,
+            ("version", LandProfilesVersion))) != 0) return;
+        // Remove the previous unconditional residential condition requirement
+        // before clearing land rows. Creation receipts and history stay immutable.
+        var oldCondition = Convert.ToInt32(await Scalar(connection,
+            "SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND CONSTRAINT_NAME=@name AND CONSTRAINT_TYPE='CHECK'",
+            ct, ("name", RequiredPropertyAttributes.ConditionConstraint))) != 0;
+        if (oldCondition) await Execute(connection, $"ALTER TABLE `Properties` DROP CHECK `{RequiredPropertyAttributes.ConditionConstraint}`", ct);
+        string? listAfter = null;
+        while (true)
+        {
+            var ids = new List<string>();
+            await using (var command = connection.CreateCommand())
+            {
+                command.CommandText = "SELECT `Id` FROM `SearchRequests` WHERE @after IS NULL OR `Id`>@after ORDER BY `Id` LIMIT 500";
+                var parameter = command.CreateParameter(); parameter.ParameterName = "@after"; parameter.Value = (object?)listAfter ?? DBNull.Value; command.Parameters.Add(parameter);
+                await using var reader = await command.ExecuteReaderAsync(ct);
+                while (await reader.ReadAsync(ct)) ids.Add(reader.GetGuid(0).ToString("D"));
+            }
+            if (ids.Count == 0) break;
+            var assignments = string.Join(',', LandAttributes.SearchListFields.Select(column => $"`{column}`=COALESCE(`{column}`,'[]')"));
+            var missing = string.Join(" OR ", LandAttributes.SearchListFields.Select(column => $"`{column}` IS NULL"));
+            await Execute(connection, $"UPDATE `SearchRequests` SET {assignments} WHERE `Id`>=@first AND `Id`<=@last AND ({missing})", ct,
+                ("first", ids[0]), ("last", ids[^1]));
+            listAfter = ids[^1];
+        }
+        var requiredLists = string.Join(',', LandAttributes.SearchListFields.Select(column => $"MODIFY COLUMN `{column}` longtext NOT NULL"));
+        await Execute(connection, $"ALTER TABLE `SearchRequests` {requiredLists}", ct);
+        foreach (var (table, assignments) in new[] {
+            ("Properties", "`Rooms`=0,`WholeRooms`=NULL,`HalfRooms`=NULL,`LotArea`=NULL,`Condition`='',`Building`='',`ConstructionYear`=NULL,`ConstructionYearExact`=0,`View`='',`CeilingHeight`='',`HeatingType`='',`Insulated`=NULL,`EnergyRating`='',`EnergyRatingScheme`='',`AirConditioning`=NULL,`SolarPanels`=NULL,`ParkingType`='',`ParkingTypesJson`='[]',`Balcony`=NULL,`Elevator`=0,`Floor`=NULL,`FloorIsUpperRange`=0,`IsAttic`=NULL,`BuildingFloors`=NULL,`PrivateGarden`=NULL"),
+            ("SearchRequests", "`MinRooms`=NULL,`MaxRooms`=NULL,`ConditionsJson`='[]',`BuildingsJson`='[]',`ConstructionAgesJson`='[]',`ViewsJson`='[]',`CeilingHeight`='',`FloorsJson`='[]',`HeatingTypesJson`='[]',`AtticPreference`='',`HigherFloorWithElevator`=0,`MinEnergyRating`='',`Balcony`=0,`Elevator`=0,`ExcludeTopFloor`=0,`ExcludeGroundFloorAndBelow`=0,`AirConditioning`=0,`PrivateGarden`=0,`MoveIn`=''" ) })
+        {
+            string? after = null;
+            while (true)
+            {
+                var ids = new List<string>();
+                await using (var command = connection.CreateCommand())
+                {
+                    command.CommandText = $"SELECT `Id` FROM `{table}` WHERE `Type` COLLATE utf8mb4_general_ci='Telek' AND (@after IS NULL OR `Id`>@after) ORDER BY `Id` LIMIT 500";
+                    var parameter = command.CreateParameter(); parameter.ParameterName = "@after"; parameter.Value = (object?)after ?? DBNull.Value; command.Parameters.Add(parameter);
+                    await using var reader = await command.ExecuteReaderAsync(ct);
+                    while (await reader.ReadAsync(ct)) ids.Add(reader.GetGuid(0).ToString("D"));
+                }
+                if (ids.Count == 0) break;
+                await Execute(connection, $"UPDATE `{table}` SET {assignments} WHERE `Type` COLLATE utf8mb4_general_ci='Telek' AND `Id`>=@first AND `Id`<=@last", ct,
+                    ("first", ids[0]), ("last", ids[^1]));
+                after = ids[^1];
+            }
+        }
+        await UpgradeRequiredPropertyAttributes(connection, repairSynthetic, ct);
+        foreach (var (table, name, expression) in new[] {
+            ("Properties", RequiredPropertyAttributes.ConditionConstraint, RequiredPropertyAttributes.ConditionSql),
+            ("Properties", LandAttributes.PropertyConstraint, LandAttributes.PropertySql),
+            ("SearchRequests", LandAttributes.SearchConstraint, LandAttributes.SearchSql) })
+        {
+            var exists = Convert.ToInt32(await Scalar(connection,
+                "SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME=@table AND CONSTRAINT_NAME=@name AND CONSTRAINT_TYPE='CHECK'",
+                ct, ("table", table), ("name", name))) != 0;
+            if (!exists) await Execute(connection, $"ALTER TABLE `{table}` ADD CONSTRAINT `{name}` CHECK ({expression})", ct);
+        }
+        await Execute(connection, "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`,`AppliedAt`) VALUES (@version,UTC_TIMESTAMP(6))", ct, ("version", LandProfilesVersion));
     }
 
     private static async Task UpgradeConstructionYears(DbConnection connection, CancellationToken ct)

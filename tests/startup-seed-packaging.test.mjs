@@ -20,8 +20,8 @@ test('the packaged backend catalog contains every canonical fictional account an
   assert.equal(packaged.activityScenarios.length,268);
   assert.equal(packaged.users.length,17);
   assert.equal(packaged.users.filter(user=>user.accountType==='agent').length,4);
-  assert.equal(packaged.fixtures.filter(item=>item.kind==='property').length,481);
-  assert.equal(packaged.fixtures.filter(item=>item.kind==='search').length,499);
+  assert.equal(packaged.fixtures.filter(item=>item.kind==='property').length,515);
+  assert.equal(packaged.fixtures.filter(item=>item.kind==='search').length,533);
   for(const fixture of packaged.fixtures.filter(item=>item.kind==='property')){
     assert.match(fixture.input.streetId,/^street:[a-f0-9]{24}$/);
     assert.ok(fixture.input.street.length>0);assert.doesNotMatch(fixture.input.street,/OTTHONRA TEST|Fiktív/i);
@@ -99,6 +99,6 @@ print(json.dumps(results))`;
  for(const [phase,rows] of Object.entries(values)){
   assert.deepEqual(Object.fromEntries(Object.entries(rows).filter(([key])=>key!=='expected')),{seed_interests:276,seed_decisions:278,seed_charges:377,seed_entries:225,seed_balance:2519,seed_notices:328});
   const changed=phase==='changed';
-  assert.deepEqual(rows.expected,{users:17,agents:4,properties:481,searches:499,decisions:changed?281:279,matches:changed?9:8,messages:changed?17:16,reports:changed?1:0,credit_entries:changed?227:226,sum_credits:changed?2516:2518,archived_properties:changed?1:0,payment_orders:0,feedback_packages:1,feedback_invitations:0,feedback_ready_buyers:1,notifications:changed?334:329,read_notifications:18});
+  assert.deepEqual(rows.expected,{users:17,agents:4,properties:515,searches:533,decisions:changed?281:279,matches:changed?9:8,messages:changed?17:16,reports:changed?1:0,credit_entries:changed?227:226,sum_credits:changed?2516:2518,archived_properties:changed?1:0,payment_orders:0,feedback_packages:1,feedback_invitations:0,feedback_ready_buyers:1,notifications:changed?334:329,read_notifications:18});
  }
 });

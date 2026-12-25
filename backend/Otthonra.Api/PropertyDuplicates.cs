@@ -34,7 +34,7 @@ public sealed class PropertyDuplicateBackfill
 
 public sealed record DuplicatePropertyFacts(Guid Id, DateTime CreatedAt, string StreetId, string HouseNumber,
     string Type, decimal Area, decimal Rooms, decimal? Floor, bool FloorIsUpperRange, decimal? LotArea,
-    string Condition, string Building, int? ConstructionYear, int? BuildingFloors, bool? IsAttic)
+    string Condition, string Building, int? ConstructionYear, int? BuildingFloors, bool? IsAttic, string LandType = "", string LandPosition = "", string LandZone = "")
 {
     public string ConstructionAge => ConstructionYears.Category(ConstructionYear);
 }
@@ -89,7 +89,7 @@ public static class PropertyDuplicates
     public static DuplicatePropertyFacts Facts(Property property) => new(property.Id, property.CreatedAt,
         property.StreetId, PropertyGeocodingAddress.NormalizeHouseNumber(property.HouseNumber), property.Type,
         property.Area, property.Rooms, property.Floor, property.FloorIsUpperRange, property.LotArea,
-        property.Condition, property.Building, property.ConstructionYear, property.BuildingFloors, property.IsAttic);
+        property.Condition, property.Building, property.ConstructionYear, property.BuildingFloors, property.IsAttic, property.LandType, property.LandPosition, property.LandZone);
 
     public static (Guid Original, Guid Duplicate) OrderedPair(DuplicatePropertyFacts left, DuplicatePropertyFacts right)
     {
@@ -154,7 +154,8 @@ public static class PropertyDuplicates
         var additional = SameKnown(left.Condition, right.Condition) + SameKnown(left.Building, right.Building)
             + SameKnown(left.ConstructionAge, right.ConstructionAge)
             + (left.BuildingFloors.HasValue && left.BuildingFloors == right.BuildingFloors ? 1 : 0)
-            + (left.IsAttic.HasValue && left.IsAttic == right.IsAttic ? 1 : 0);
+            + (left.IsAttic.HasValue && left.IsAttic == right.IsAttic ? 1 : 0)
+            + (LandAttributes.IsLand(left.Type) && sameType ? SameKnown(left.LandType, right.LandType) + SameKnown(left.LandPosition, right.LandPosition) + SameKnown(left.LandZone, right.LandZone) : 0);
         var flatOrCommercial = Rules.Normalize(left.Type) is "LAKAS" or "UZLETHELYISEG";
         var compatibleLot = !left.LotArea.HasValue || !right.LotArea.HasValue || Close(left.LotArea.Value, right.LotArea.Value, .10m);
         // An address alone identifies a building, not a flat. Same-building flats
@@ -252,7 +253,7 @@ public static class PropertyDuplicates
         .Where(property => ids.Contains(property.Id)).Select(property =>
         new DuplicatePropertyFacts(property.Id, property.CreatedAt, property.StreetId, property.HouseNumber, property.Type,
             property.Area, property.Rooms, property.Floor, property.FloorIsUpperRange, property.LotArea,
-            property.Condition, property.Building, property.ConstructionYear, property.BuildingFloors, property.IsAttic));
+            property.Condition, property.Building, property.ConstructionYear, property.BuildingFloors, property.IsAttic, property.LandType, property.LandPosition, property.LandZone));
 
     private static async Task<Dictionary<Guid, List<DuplicatePhotoFingerprint>>> PhotosAsync(AppDb db, Guid[] propertyIds, CancellationToken ct)
     {

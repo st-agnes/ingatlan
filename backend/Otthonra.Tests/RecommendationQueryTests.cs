@@ -157,4 +157,34 @@ public class RecommendationQueryTests
         Assert.Matches(@"ORDER BY\s+LikedYou DESC\s*,\s*Score DESC\s*,\s*Specificity DESC", sellerSql);
         Assert.Contains("COALESCE(s.`PublicMaxPrice`,s.`MaxPrice`)", sellerSql);
     }
+    [Fact]
+    public void LandSqlUsesLandLossesAndKeepsServerSideExactRankingBudgetAndPagination()
+    {
+        var buyer = new User { Id = Guid.NewGuid(), ActiveKind = "search" };
+        var search = new SearchRequest { OwnerId = buyer.Id, Type = "Telek", LocationIdsJson = "[\"city:Debrecen\"]",
+            LandTypesJson = "[\"Lakóövezeti telek\"]", MinBuildability = 30, MinBuildingHeight = 6,
+            LandElectricityOptionsJson = "[\"plot\",\"street\"]" };
+        var seller = new User { Id = Guid.NewGuid(), ActiveKind = "property" };
+        var property = new Property { OwnerId = seller.Id, Type = "Telek", LocationId = "city:Debrecen", City = "Debrecen" };
+        foreach (var exact in new[] { true, false })
+        foreach (var query in new[] { RecommendationSql.Build(buyer, search: search, exact: exact), RecommendationSql.Build(seller, property: property, exact: exact) })
+        {
+            foreach (var field in new[] { "LandType", "LandPosition", "LandZone", "MaxBuildability", "MaxBuildingHeight", "LandElectricity", "LandWater", "LandGas", "LandSewer" })
+                Assert.Contains("p.`" + field + "`", query.Text);
+            foreach (var loss in new[] { "LandTypeLoss", "LandPositionLoss", "LandZoneLoss", "BuildabilityLoss", "BuildingHeightLoss", "LandElectricityLoss", "LandWaterLoss", "LandGasLoss", "LandSewerLoss" })
+                Assert.Contains("POW(" + loss + ",2)", query.Text);
+            Assert.Contains("WHEN s.`MinBuildability` IS NULL THEN 0 WHEN p.`MaxBuildability` IS NULL THEN 1", query.Text);
+            Assert.Contains("THEN 0 ELSE (CASE WHEN s.`MinRooms`>0", query.Text);
+            Assert.Contains("(ExactLocation AND DistanceSquared=0)", query.Text);
+            Assert.Matches(@"FROM ranked WHERE Score>=@minimumScore ORDER BY[\s\S]*LIMIT 50", query.Text);
+            Assert.Equal(!exact, query.Text.Contains("ST_Distance(", StringComparison.Ordinal));
+            Assert.DoesNotContain("`Description`", query.Text);
+        }
+        var sellerSql = RecommendationSql.Build(seller, property: property).Text;
+        Assert.Contains("COALESCE(s.`PublicMaxPrice`,s.`MaxPrice`)", sellerSql);
+        Assert.Contains("s.`LandElectricityOptionsJson`", sellerSql);
+        Assert.Contains("COALESCE(p.`MaxBuildability`,0)/100.0", sellerSql);
+        Assert.Contains("WHEN 'plot' THEN 0.02 WHEN 'street' THEN 0.005", sellerSql);
+    }
+
 }

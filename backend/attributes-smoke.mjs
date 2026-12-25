@@ -21,6 +21,43 @@ async function call(path, {token, method='GET', body, status=200, message}={}) {
 }
 const propertyFields = ['condition','building','constructionAge','view','ceilingHeight','floor','floorIsUpperRange','buildingFloors','heatingType','insulated','energyRating','airConditioning','privateGarden','solarPanels','parkingType'];
 const searchFields = ['conditions','buildings','constructionAges','views','ceilingHeight','floors','excludeTopFloor','excludeGroundFloorAndBelow','airConditioning','privateGarden'];
+const landPropertyFields=['landType','landPosition','landZone','maxBuildability','maxBuildingHeight','landElectricity','landWater','landGas','landSewer'];
+const landSearchFields=['landTypes','landPositions','landZones','minBuildability','minBuildingHeight','landElectricityOptions','landWaterOptions','landGasOptions','landSewerOptions'];
+async function checkLand({buyer,seller,baseProperty,searchBody}){
+  const landBody={...baseProperty,title:'Telek API-próba',type:'Telek',area:1876,rooms:0,condition:'',
+    landType:'Lakóövezeti telek',landPosition:'Belterület',landZone:'Lke',maxBuildability:30,maxBuildingHeight:7.5,
+    landElectricity:'plot',landWater:'street',landGas:'none',landSewer:'plot'};
+  const land=await call('/properties',{token:seller,method:'POST',body:landBody,status:201});
+  assert.equal(land.rooms,0);assert.equal(land.wholeRooms,null);assert.equal(land.halfRooms,null);assert.equal(land.lotArea,null);
+  assert.equal(land.condition,'');assert.equal(land.floor,null);assert.equal(land.balcony,null);assert.equal(land.elevator,false);
+  const requestId=crypto.randomUUID();
+  const criteria={...searchBody,title:'Telekkeresés API-próba',type:'Telek',creationRequestId:requestId,minArea:1800,maxArea:1900,
+    landTypes:['Lakóövezeti telek','Üdülőövezeti telek'],landPositions:['Belterület'],landZones:['Lke'],minBuildability:30,minBuildingHeight:7.5,
+    landElectricityOptions:['plot','street'],landWaterOptions:['street'],landGasOptions:['none'],landSewerOptions:['plot']};
+  const search=await call('/searches',{token:buyer,method:'POST',body:criteria,status:201});
+  const replay=await call('/searches',{token:buyer,method:'POST',body:criteria});assert.equal(replay.id,search.id);
+  await call('/searches',{token:buyer,method:'POST',body:{...criteria,minBuildability:31},status:409});
+  assert.equal(search.minRooms,null);assert.equal(search.maxRooms,null);assert.deepEqual(search.conditions,[]);assert.deepEqual(search.floors,[]);
+  assert.equal(search.airConditioning,false);assert.equal(search.privateGarden,false);assert.equal(search.moveIn,'');
+  await call('/me/active',{token:buyer,method:'PUT',body:{kind:'search',id:search.id}});
+  const feed=await call('/feed',{token:buyer});const card=feed.items.find(item=>item.propertyId===land.id);
+  assert.ok(card,'Selected land conditions must use the SQL discovery path');assert.equal(card.score,100);
+  for(const field of landPropertyFields)assert.deepEqual(card.property[field],land[field],`Feed lost ${field}`);
+  await call('/me/active',{token:seller,method:'PUT',body:{kind:'property',id:land.id}});
+  const sellerFeed=await call('/feed',{token:seller});
+  const buyerCard=sellerFeed.items.find(item=>item.searchRequestId===search.id);assert.ok(buyerCard,'Land search must match from the seller perspective');
+  for(const field of landSearchFields)assert.deepEqual(buyerCard.searchRequest[field],search[field],`Seller feed lost ${field}`);
+  const details=await call(`/public/listings/property/${land.publicListingKey}`);
+  const searchDetails=await call(`/public/listings/search/${search.publicListingKey}`);
+  for(const field of landPropertyFields){assert.deepEqual(details.listing[field],land[field]);assert.deepEqual(details.prefill[field],land[field]);}
+  for(const field of landSearchFields){assert.deepEqual(searchDetails.listing[field],search[field]);assert.deepEqual(searchDetails.prefill[field],search[field]);}
+  const changed=await call('/properties/'+land.id,{token:seller,method:'PUT',body:{...landBody,maxBuildability:45}});
+  assert.equal(changed.maxBuildability,45);
+  for(const change of [{maxBuildability:101},{maxBuildingHeight:-1},{landWater:'available'},{landZone:'unknown'}])
+    await call('/properties',{token:seller,method:'POST',body:{...landBody,...change},status:400});
+  await call('/searches',{token:buyer,method:'POST',body:{...criteria,creationRequestId:crypto.randomUUID(),landWaterOptions:['available']},status:400});
+  return {property:changed,search};
+}
 async function verify(fixture) {
   const [seller,buyer] = await Promise.all([call('/me/entities',{token:fixture.seller}),call('/me/entities',{token:fixture.buyer})]);
   const property = seller.properties.find(x=>x.id === fixture.propertyId);
@@ -35,6 +72,10 @@ async function verify(fixture) {
   for(const field of ['excludeTopFloor','excludeGroundFloorAndBelow','airConditioning','privateGarden'])assert.equal(search[field],true,field+' must survive a restart');
   assert.equal(Object.hasOwn(search,'sharedGarden'),false,'The removed garden criterion must be absent');
   assert.equal(search.minRooms,3,'Whole-room search bounds must retain their exact value after a restart');
+  const land=seller.properties.find(item=>item.id===fixture.land.property.id),landSearch=buyer.searchRequests.find(item=>item.id===fixture.land.search.id);
+  assert.ok(land);assert.ok(landSearch);
+  for(const field of landPropertyFields)assert.deepEqual(land[field],fixture.land.property[field],`Land ${field} must survive a restart`);
+  for(const field of landSearchFields)assert.deepEqual(landSearch[field],fixture.land.search[field],`Land search ${field} must survive a restart`);
   await verifyFormRefinementPersistence(fixture.refinements,seller,buyer,call);
 }
 if (process.argv[3] === '--verify') {
@@ -98,8 +139,9 @@ if (process.argv[3] === '--verify') {
   assert.equal(reset.condition,'Jó');assert.equal(reset.floor,12);assert.equal(reset.buildingFloors,14,'Clearing optional metadata must retain the required floor data');
   const restored=await call('/properties/'+property.id,{token:seller,method:'PUT',body:propertyBody});
   const refinements=await checkFormRefinements({call,buyer,seller,baseProperty});
+  const land=await checkLand({buyer,seller,baseProperty,searchBody});
   await call('/me/active',{token:buyer,method:'PUT',body:{kind:'search',id:search.id}});
-  const fixture={buyer,seller,propertyId:property.id,searchId:search.id,property:restored,search,refinements};
+  const fixture={buyer,seller,propertyId:property.id,searchId:search.id,property:restored,search,refinements,land};
   await verify(fixture);
   await mkdir(dirname(fixturePath),{recursive:true});
   await writeFile(fixturePath,JSON.stringify(fixture),{mode:0o600});await chmod(fixturePath,0o600);

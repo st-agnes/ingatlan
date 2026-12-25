@@ -6,6 +6,15 @@
 -- mysql's stdin client can inherit a non-UTF-8 locale in CI. Decode Hungarian
 -- literals explicitly, otherwise the title predicate below silently matches no rows.
 SET NAMES utf8mb4;
+ALTER TABLE `Properties` DROP CHECK `CK_Properties_LandAttributes`;
+ALTER TABLE `SearchRequests` DROP CHECK `CK_SearchRequests_LandAttributes`;
+ALTER TABLE `Properties` DROP COLUMN `LandType`, DROP COLUMN `LandPosition`, DROP COLUMN `LandZone`,
+  DROP COLUMN `MaxBuildability`, DROP COLUMN `MaxBuildingHeight`, DROP COLUMN `LandElectricity`,
+  DROP COLUMN `LandWater`, DROP COLUMN `LandGas`, DROP COLUMN `LandSewer`;
+ALTER TABLE `SearchRequests` DROP COLUMN `LandTypesJson`, DROP COLUMN `LandPositionsJson`, DROP COLUMN `LandZonesJson`,
+  DROP COLUMN `MinBuildability`, DROP COLUMN `MinBuildingHeight`, DROP COLUMN `LandElectricityOptionsJson`,
+  DROP COLUMN `LandWaterOptionsJson`, DROP COLUMN `LandGasOptionsJson`, DROP COLUMN `LandSewerOptionsJson`;
+DELETE FROM `__OtthonraSchemaVersions` WHERE `Version`='20261226-land-property-profiles';
 ALTER TABLE `SearchRequests` DROP CHECK `CK_SearchRequests_WholeRoomBounds`;
 DELETE FROM `__OtthonraSchemaVersions` WHERE `Version`='20261221-whole-search-room-bounds';
 -- Restore an old fractional criterion. Disposable demo initialization must
@@ -24,6 +33,11 @@ ALTER TABLE `Properties` DROP INDEX `IX_Properties_PhotoWorkAt_Id`, DROP INDEX `
 DELETE FROM `__OtthonraSchemaVersions` WHERE `Version`='20261214-r2-property-images';
 -- Remove the current mandatory-attribute checks before restoring the old optional schema.
 ALTER TABLE `Properties` DROP CHECK `CK_Properties_RequiredCondition`, DROP CHECK `CK_Properties_FloorMetadata`;
+-- Reproduce the former residential-shaped land records, retaining IDs,
+-- geography and relationships for the land-only deployment backfill.
+UPDATE `Properties` SET `Rooms`=2.5,`WholeRooms`=2,`HalfRooms`=1,`Condition`='Jó',`Building`='Tégla',
+  `Floor`=3,`BuildingFloors`=5,`Balcony`=1,`Elevator`=1 WHERE `Type`='Telek';
+UPDATE `SearchRequests` SET `MinRooms`=2.5,`MaxRooms`=5.5,`Balcony`=1,`Elevator`=1,`MoveIn`='Azonnal' WHERE `Type`='Telek';
 -- Reproduce the initial release's genuinely unspecified seller metadata on one
 -- known row, keeping its ID, relationships, position and creation receipt.
 UPDATE `Properties` SET `Condition`='', `Floor`=NULL WHERE `Title`='Smoke lakás';

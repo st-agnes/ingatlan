@@ -562,3 +562,13 @@ test('public year seeds preserve exactness, derive search age and never invent a
  const clone=prefillFromSearchClone({prefill:{type:'Lakás',locations:[city],floors:[1,3],higherFloorWithElevator:true,financing:'Főként önerő'}});assert.equal(clone.higherFloorWithElevator,true);assert.equal(clone.financing,'Főként önerő');
  for(const [type,start]of [['Lakás','Lakást keresek'],['Ház','Házat keresek'],['Telek','Telket keresek'],['Nyaraló','Nyaralót keresek'],['Garázs','Garázst keresek'],['Iroda','Irodát keresek'],['Üzlethelyiség','Üzlethelyiséget keresek']])assert.ok(suggestEntityTitle('search',{type}).startsWith(start));
 });
+
+test('land drafts, safe teaser seeds and search copies retain all land facts and discard residential constraints',()=>{
+ const memory=store(),data={title:'Telek eladó',type:'Telek',locationId:city.id,locations:[city],price:30,area:800,landType:'Lakóövezeti telek',landPosition:'Belterület',landZone:'Lke',maxBuildability:0,maxBuildingHeight:7.5,landElectricity:'plot',landWater:'street',landGas:'none',landSewer:'',rooms:4,condition:'Jó',floor:2};
+ const draft=createDraft('property',data,{now:NOW});saveDraft(draft,memory);const restored=loadDraft(memory,{now:NOW});assert.equal(restored.data.landType,data.landType);assert.equal(restored.data.maxBuildability,0);assert.deepEqual([restored.data.rooms,restored.data.condition,restored.data.floor],[0,'',null]);
+ const safe=sanitizeTeaserPrefill('property',{...data,phone:'private',street:'private'});assert.equal(safe.landWater,'street');assert.equal(Object.hasOwn(safe,'phone'),false);
+ const request=prefillFromTeaser('search',{prefill:safe});assert.deepEqual(request.landTypes,[data.landType]);assert.equal(request.minBuildability,0);assert.equal(request.minBuildingHeight,7.5);assert.equal(request.minRooms,null);assert.deepEqual(request.conditions,[]);
+ const copy=prefillFromSearchClone({prefill:{...request,maxPrice:40,landElectricityOptions:['plot','street'],minBuildability:0}});assert.deepEqual(copy.landElectricityOptions,['plot','street']);assert.equal(copy.minBuildability,0);
+ const offer=prefillFromTeaser('property',{prefill:{...copy,minArea:800,maxArea:800}});assert.equal(offer.landType,data.landType);assert.equal(offer.landElectricity,'');assert.equal(offer.maxBuildability,null,'A requested minimum is not an authoritative seller maximum');assert.equal(offer.rooms,0);
+ const home=updateDraft(draft,{data:{type:'Lakás'}},{now:NOW});assert.equal(Object.hasOwn(home.data,'landType'),false);assert.equal(Object.hasOwn(home.data,'maxBuildability'),false);
+});

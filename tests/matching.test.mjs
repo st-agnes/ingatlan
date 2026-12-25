@@ -391,3 +391,39 @@ test('matching and value quality derive construction age from year instead of st
  assert.ok(valueForMoney(modern)>valueForMoney(old));
  assert.ok(evaluateMatch(home({constructionYear:null,constructionAge:'10 évnél fiatalabb'}),criteria).score<100);
 });
+
+test('land matching uses OR choices, minimum capacities and exact utility statuses without residential criteria',()=>{
+ const property=home({type:'Telek',area:800,price:40,rooms:0,landType:'Lakóövezeti telek',landPosition:'Belterület',landZone:'Lke',maxBuildability:30,maxBuildingHeight:6,landElectricity:'plot',landWater:'street',landGas:'none',landSewer:'plot'});
+ const search=wanted({type:'Telek',minArea:700,maxArea:1000,maxPrice:50,landTypes:['Lakóövezeti telek','Üdülőövezeti telek'],landPositions:['Belterület'],landZones:['Lke','Lf'],minBuildability:30,minBuildingHeight:6,landElectricityOptions:['plot','street'],landWaterOptions:['street'],landGasOptions:['none'],landSewerOptions:['plot'],minRooms:20,floors:[11],conditions:['Új/felújított'],heatingTypes:['Hőszivattyú'],minEnergyRating:'A+++'});
+ const result=evaluateMatch(property,search);
+ assert.equal(result.isExact,true);assert.equal(result.score,100);
+ assert.ok(result.matchDetails.every(row=>row.matches));
+ assert.deepEqual(result.matchDetails.map(row=>row.key),['location','type','price','area','landType','landPosition','landZone','minBuildability','minBuildingHeight','landElectricity','landWater','landGas','landSewer']);
+ assert.equal(result.matchDetails.find(row=>row.key==='area').label,'Telekterület');
+ assert.equal(result.matchDetails.find(row=>row.key==='landElectricity').expected,'Telken belül vagy Utcában');
+ assert.equal(result.matchDetails.find(row=>row.key==='minBuildability').expected,'legalább 30 %');
+ for(const field of ['landType','landPosition','landZone','maxBuildability','maxBuildingHeight','landElectricity','landWater','landGas','landSewer']){
+  const missing=evaluateMatch({...property,[field]:field.startsWith('max')?null:''},search);
+  assert.equal(missing.isExact,false,field);assert.ok(missing.score<100,field);
+ }
+ assert.equal(evaluateMatch({...property,landGas:''},search).matchDetails.find(row=>row.key==='landGas').actual,'Nincs megadva');
+ assert.equal(evaluateMatch({...property,landWater:'plot'},search).isExact,false,'A utility on the plot is distinct from the street choice');
+ assert.equal(evaluateMatch({...property,maxBuildability:80,maxBuildingHeight:12},search).isExact,true);
+ assert.equal(evaluateMatch(property,search,{includeReasons:false}).matchDetails.length,0);
+});
+
+test('land focus and value use land facts and freeze prepared criteria',()=>{
+ const property=home({type:'Telek',area:800,price:40,rooms:0}),broad=wanted({type:'Telek'});
+ const search={...broad,landTypes:['Lakóövezeti telek'],minBuildability:30,landElectricityOptions:['plot']};
+ assert.ok(searchSpecificity(search)>searchSpecificity(broad));
+ assert.ok(searchSpecificity({...search,minBuildability:60})>searchSpecificity(search));
+ assert.ok(searchSpecificity(search)>searchSpecificity({...search,landTypes:['Lakóövezeti telek','Ipari telek']}));
+ assert.equal(searchSpecificity({...broad,minRooms:10,conditions:['Új/felújított'],floors:[2],airConditioning:true,heatingTypes:['Hőszivattyú']}),searchSpecificity(broad));
+ assert.equal(valueForMoney(property),20);
+ assert.equal(valueForMoney({...property,rooms:10,lotArea:50000,condition:'Új/felújított',building:'Passzívház',energyRating:'A+++',heatingType:'Hőszivattyú',floor:2,elevator:true,balcony:true,solarPanels:true}),20);
+ assert.ok(valueForMoney({...property,landElectricity:'plot'})>valueForMoney({...property,landElectricity:'street'}));
+ assert.ok(valueForMoney({...property,landElectricity:'street'})>valueForMoney({...property,landElectricity:'none'}));
+ assert.equal(valueForMoney({...property,maxBuildability:100,maxBuildingHeight:12,landElectricity:'plot',landWater:'plot',landGas:'plot',landSewer:'plot'}),24);
+ const prepared=prepareSearch(search);search.landTypes.push('Ipari telek');search.minBuildability=1;search.landElectricityOptions.push('none');
+ assert.equal(evaluateMatch({...property,landType:'Ipari telek',maxBuildability:20,landElectricity:'none'},prepared).isExact,false);
+});

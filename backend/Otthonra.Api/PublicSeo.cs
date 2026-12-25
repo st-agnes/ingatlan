@@ -149,7 +149,7 @@ public static class PublicSeo
         + "<link rel=\"stylesheet\" href=\"/style.css\"><link rel=\"stylesheet\" href=\"/public-listings.css\"><link rel=\"stylesheet\" href=\"/landing-carousel.css\"><link rel=\"stylesheet\" href=\"/property-photo-gallery.css\"><link rel=\"stylesheet\" href=\"/property-photo-editor.css\"><link rel=\"stylesheet\" href=\"/campaign-pages.css\"><script src=\"/runtime-config.js\"></script><script type=\"module\" src=\"/app.js\"></script></head><body><div id=\"app\">" + body
         + "</div><div id=\"modal-root\"></div><div id=\"toast\" role=\"status\" aria-live=\"polite\"></div></body></html>";
 
-    private static string PropertyFacts(JsonElement item) => Fact("Ingatlan típusa", Text(item, "type")) + Fact("Városrész", Text(item, "neighborhood"))
+    private static string PropertyFacts(JsonElement item) => LandAttributes.IsLand(Text(item, "type")) ? LandPropertyFacts(item) : Fact("Ingatlan típusa", Text(item, "type")) + Fact("Városrész", Text(item, "neighborhood"))
         + Fact("Irányár", Number(item, "price", " Ft")) + Fact("Alapterület", Number(item, "area", " m²")) + Fact("Szobák", RoomLabel(item))
         + Fact("Telekméret", Number(item, "lotArea", " m²"))
         + Fact("Állapot", Text(item, "condition")) + Fact("Emelet", Floor(item)) + Fact("Az épület emeleteinek száma", Number(item, "buildingFloors"))
@@ -160,7 +160,7 @@ public static class PublicSeo
         + Fact("Energetikai tanúsítvány", Present(Text(item, "energyRating")) ? Text(item, "energyRating") + (Text(item, "energyRatingScheme") == "2023" ? "" : " (korábbi besorolás)") : null)
         + Fact("Parkolóhely", string.Join(", ", Strings(item, "parkingTypes")));
 
-    private static string SearchFacts(JsonElement item) => Fact("Ingatlan típusa", Text(item, "type"))
+    private static string SearchFacts(JsonElement item) => LandAttributes.IsLand(Text(item, "type")) ? LandSearchFacts(item) : Fact("Ingatlan típusa", Text(item, "type"))
         + Fact("Árkeret", Range(item, "minPrice", "maxPrice", " Ft")) + Fact("Alapterület", Range(item, "minArea", "maxArea", " m²"))
         + Fact("Szobaszám", Range(item, "minRooms", "maxRooms", " szoba")) + Fact("Állapot", string.Join(", ", Strings(item, "conditions")))
         + Fact("Emelet", SearchFloors(item)) + Fact("Földszint és szuterén kizárva", Required(item, "excludeGroundFloorAndBelow"))
@@ -171,6 +171,25 @@ public static class PublicSeo
         + Fact("Minimum energetikai besorolás", Text(item, "minEnergyRating")) + Fact("Erkély", Required(item, "balcony"))
         + Fact("Légkondi", Required(item, "airConditioning")) + Fact("Saját kert", Required(item, "privateGarden"))
         + Fact("Költözés", Text(item, "moveIn")) + Fact("Finanszírozás", Text(item, "financing"));
+
+    private static string LandPropertyFacts(JsonElement item) => Fact("Ingatlan típusa", Text(item, "type"))
+        + Fact("Irányár", Number(item, "price", " Ft")) + Fact("Telekméret", Number(item, "area", " m²"))
+        + Fact("Telek típusa", Text(item, "landType")) + Fact("Telek fekvése", Text(item, "landPosition"))
+        + Fact("Övezeti besorolás", Text(item, "landZone")) + Fact("Maximális beépíthetőség", Number(item, "maxBuildability", "%"))
+        + Fact("Maximális építménymagasság", Number(item, "maxBuildingHeight", " m"))
+        + LandUtilities(item, false);
+    private static string LandSearchFacts(JsonElement item) => Fact("Ingatlan típusa", Text(item, "type"))
+        + Fact("Árkeret", Range(item, "minPrice", "maxPrice", " Ft")) + Fact("Telekméret", Range(item, "minArea", "maxArea", " m²"))
+        + Fact("Telek típusa", string.Join(", ", Strings(item, "landTypes")))
+        + Fact("Telek fekvése", string.Join(", ", Strings(item, "landPositions")))
+        + Fact("Övezeti besorolás", string.Join(", ", Strings(item, "landZones")))
+        + Fact("Minimum beépíthetőség", Number(item, "minBuildability", "%"))
+        + Fact("Minimum építménymagasság", Number(item, "minBuildingHeight", " m"))
+        + LandUtilities(item, true) + Fact("Finanszírozás", Text(item, "financing"));
+    private static string LandUtilities(JsonElement item, bool search) => string.Concat(new[] {
+        ("Villany", "landElectricity"), ("Víz", "landWater"), ("Gáz", "landGas"), ("Csatorna", "landSewer")
+    }.Select(field => Fact(field.Item1, search ? string.Join(", ", Strings(item, field.Item2 + "Options").Select(LandAttributes.UtilityLabel))
+        : Present(Text(item, field.Item2)) ? LandAttributes.UtilityLabel(Text(item, field.Item2)) : null)));
 
     private static string Places(JsonElement item, bool property) => property ? string.Join(" · ", new[] { Text(item, "location"), Text(item, "neighborhood") }.Where(Present))
         : item.TryGetProperty("locations", out var locations) && locations.ValueKind == JsonValueKind.Array

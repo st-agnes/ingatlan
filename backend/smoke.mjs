@@ -141,6 +141,8 @@ const beforeOwnPair=await call('/me',{token:s}),beforeOwnLedger=await call('/cre
 for(const liked of [true,false])await call('/decisions',{method:'POST',token:s,body:{propertyId:property.id,searchRequestId:ownSearch.id,liked},status:400});
 assert.equal((await call('/me',{token:s})).credits,beforeOwnPair.credits);assert.deepEqual(await call('/credits/ledger',{token:s}),beforeOwnLedger);assert.ok(!(await call('/me/entities',{token:s})).decisions.some(row=>row.searchRequestId===ownSearch.id),'A forged own pair cannot store a decision');
 if(process.env.OTTHONRA_UPGRADE_FIXTURE){
+ await call('/properties',{method:'POST',token:s,status:201,body:{...propertyBody,title:'Smoke telek',type:'Telek',area:1876,rooms:0,landType:'Ipari telek',landPosition:'Belterület',landZone:'Gip',maxBuildability:45,landWater:'plot'}});
+ await call('/searches',{method:'POST',token:b,status:201,body:{...searchBody,title:'Smoke telekkeresés',type:'Telek',landTypes:['Ipari telek'],minBuildability:30,landWaterOptions:['plot']}});
  const fixturePath=resolve(process.env.OTTHONRA_UPGRADE_FIXTURE);
  const [buyerEntities,sellerEntities,buyerProfile,sellerProfile,sellerLedger]=await Promise.all([call('/me/entities',{token:b}),call('/me/entities',{token:s}),call('/me',{token:b}),call('/me',{token:s}),call('/credits/ledger',{token:s})]);
  await mkdir(dirname(fixturePath),{recursive:true});

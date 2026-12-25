@@ -27,11 +27,31 @@ for table in ['Properties', 'SearchRequests']:
     assert index == ['0\tOwnerId,CreationRequestId'], 'Owner-scoped retry uniqueness must be enforced by MySQL.'
 assert query("SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='20261118-idempotent-entity-creation'") == ['1']
 assert query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND COLUMN_NAME='Neighborhood'") == ['0'], 'Property neighborhood names must derive from canonical memberships, without a stored text column.'
+assert query("SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='20261226-land-property-profiles'") == ['1']
+assert query("SELECT CONSTRAINT_NAME FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_NAME IN ('CK_Properties_LandAttributes','CK_SearchRequests_LandAttributes') ORDER BY CONSTRAINT_NAME") == ['CK_Properties_LandAttributes', 'CK_SearchRequests_LandAttributes']
+for table, fields in [('Properties', ['MaxBuildability', 'MaxBuildingHeight']), ('SearchRequests', ['MinBuildability', 'MinBuildingHeight'])]:
+    actual = query(f"SELECT COLUMN_NAME,NUMERIC_PRECISION,NUMERIC_SCALE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='{table}' AND COLUMN_NAME IN ('{fields[0]}','{fields[1]}') ORDER BY COLUMN_NAME")
+    assert actual == [fields[0] + '\t5\t2', fields[1] + '\t6\t2'], 'Land numeric storage must match the validated API bounds.'
 if len(sys.argv) == 3:
     for table in ['Properties', 'SearchRequests']:
         assert query(f"SELECT COUNT(*) FROM {table}")[0] != '0', 'The legacy upgrade must retain existing entities.'
         assert query(f"SELECT COUNT(*) FROM {table} WHERE CreationRequestId IS NOT NULL OR CreationRequestHash IS NOT NULL") == ['0'], 'Existing entities must keep nullable creation receipts.'
-    print('Legacy onboarding upgrade: existing entities retained, nullable receipt columns and unique owner indexes added exactly once.')
+    assert query("SELECT COUNT(*) FROM Properties WHERE Title='Smoke telek' AND Rooms=0 AND WholeRooms IS NULL AND HalfRooms IS NULL AND LotArea IS NULL AND `Condition`='' AND Building='' AND Balcony IS NULL AND Elevator=0 AND Floor IS NULL AND BuildingFloors IS NULL") == ['1'], 'The deployment upgrade must clear legacy residential land metadata.'
+    assert query("SELECT COUNT(*) FROM SearchRequests WHERE Title='Smoke telekkeresés' AND MinRooms IS NULL AND MaxRooms IS NULL AND Balcony=0 AND Elevator=0 AND MoveIn=''") == ['1']
+    def rejected(table, assignment, predicate):
+        result = subprocess.run(['docker', 'exec', '--env', 'MYSQL_PWD=ci-only-password', sys.argv[1],
+                                 'mysql', '--user=otthonra', '--batch', '--skip-column-names', 'otthonra_ci', '--execute',
+                                 f"START TRANSACTION; UPDATE {table} SET {assignment} WHERE {predicate} LIMIT 1; ROLLBACK;"], capture_output=True, text=True)
+        assert result.returncode != 0, 'MySQL must reject invalid land data independently of API validation.'
+        assert '3819' in result.stderr or '1048' in result.stderr, 'A land write must fail its CHECK or NOT NULL constraint.'
+
+    for assignment in ["LandWater='available'", "LandType='unknown'", "LandZone='unknown'", 'MaxBuildability=101', 'MaxBuildingHeight=-1', 'Rooms=1']:
+        rejected('Properties', assignment, "Title='Smoke telek'")
+    rejected('Properties', "LandWater='plot'", "Type='Lakás'")
+    for assignment in ["LandWaterOptionsJson='[\"available\"]'", "LandWaterOptionsJson='[[\"plot\"]]'", "LandWaterOptionsJson='[1]'", "LandWaterOptionsJson='{}'", "LandWaterOptionsJson='[\"plot\",\"plot\"]'", 'LandWaterOptionsJson=NULL', 'MinBuildability=101', 'MinBuildingHeight=-1', 'MinRooms=1']:
+        rejected('SearchRequests', assignment, "Title='Smoke telekkeresés'")
+    query("START TRANSACTION; UPDATE Properties SET MaxBuildability=0,MaxBuildingHeight=0,LandWater='plot' WHERE Title='Smoke telek'; UPDATE SearchRequests SET MinBuildability=0,MinBuildingHeight=0,LandWaterOptionsJson='[\"plot\",\"street\"]' WHERE Title='Smoke telekkeresés'; ROLLBACK;")
+    print('Legacy onboarding upgrade: existing entities retained, nullable receipts, unique owner indexes and clean land metadata verified.')
     raise SystemExit(0)
 
 fixture = json.loads(Path('.local/onboarding-fixture.json').read_text())

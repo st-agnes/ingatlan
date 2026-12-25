@@ -378,8 +378,8 @@ test('an explicitly named batch adds new identities once and preserves all previ
   const before = JSON.stringify([...mock.users]);
   const result = await runSeed({config, fetchImpl: mock.fetchImpl, state, batch: 'november-1'});
   assert.equal(result.createdUsers, DEMO_USERS.length - 3);
-  const newOwners = new Set(createDemoCatalog('november-1').users.slice(3).map(user => user.key));
-  const added = createDemoCatalog('november-1').fixtures.filter(fixture => newOwners.has(fixture.owner));
+  const originalKeys=new Set(createDemoCatalog().fixtures.map(fixture=>fixture.key));
+  const added = createDemoCatalog('november-1').fixtures.filter(fixture => !originalKeys.has(fixture.key));
   assert.equal(result.createdProperties, added.filter(fixture => fixture.kind === 'property').length);
   assert.equal(result.createdSearches, added.filter(fixture => fixture.kind === 'search').length);
   assert.equal(JSON.stringify([...mock.users].slice(0, DEMO_USERS.length)), before);

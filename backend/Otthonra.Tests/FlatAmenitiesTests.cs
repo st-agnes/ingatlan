@@ -116,16 +116,18 @@ public class FlatAmenitiesTests
     {
         var p = new Property { PrivateGarden = true, BuildingFloors = 5 };
         var house = type == "Ház";
+        var land = type == "Telek";
         Rules.Apply(p, PropertyInput() with { Type = type, LotArea = 600, Floor = house ? -100 : 2,
             BuildingFloors = house ? 999 : 5, PrivateGarden = true, SharedGarden = true, AirConditioning = true });
-        Assert.Null(p.PrivateGarden); Assert.True(p.AirConditioning);
+        Assert.Null(p.PrivateGarden);
+        if (land) Assert.Null(p.AirConditioning); else Assert.True(p.AirConditioning);
         if (house || type == "Telek") { Assert.Null(p.Floor); Assert.Null(p.BuildingFloors); }
         else Assert.Equal(5, p.BuildingFloors);
         var q = new SearchRequest();
         Rules.Apply(q, SearchInput() with { Type = type, PrivateGarden = true, SharedGarden = true,
             ExcludeTopFloor = true, ExcludeGroundFloorAndBelow = true, AirConditioning = true });
-        Assert.False(q.PrivateGarden); Assert.True(q.AirConditioning);
-        Assert.Equal(!house, q.ExcludeTopFloor); Assert.Equal(!house, q.ExcludeGroundFloorAndBelow);
+        Assert.False(q.PrivateGarden); Assert.Equal(!land, q.AirConditioning);
+        Assert.Equal(!house && !land, q.ExcludeTopFloor); Assert.Equal(!house && !land, q.ExcludeGroundFloorAndBelow);
     }
 
     [Theory]

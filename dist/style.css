@@ -1300,3 +1300,11 @@ button.public-author-name:focus-visible{outline:3px solid #cc996d;outline-offset
 }
 
 .entity-wizard .editor-header>.editor-intro-note{grid-column:1/-1;margin:0}
+
+/* Optional land planning limits retain a distinct unspecified slider value. */
+.land-buildability-current{display:block;text-align:center;font-size:19px;font-weight:700;color:var(--ink);margin:8px 0 16px}
+[data-residential-fields][hidden],[data-land-fields][hidden]{display:none!important}
+.land-buildability-slider{width:100%;accent-color:var(--green);min-height:32px;cursor:pointer}
+.land-buildability-scale{display:flex;justify-content:space-between;font-size:11px;color:#7a8775;gap:8px;margin:6px 0 12px}
+[data-land-fields] .attribute-image-choices{grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}
+@media(max-width:720px){[data-land-fields] .attribute-image-choices{grid-template-columns:repeat(2,minmax(0,1fr))}.land-buildability-scale{font-size:10px}}

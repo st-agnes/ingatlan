@@ -5,7 +5,7 @@ public static class RequiredPropertyAttributes
 {
     public const string ConditionConstraint = "CK_Properties_RequiredCondition";
     public const string FloorConstraint = "CK_Properties_FloorMetadata";
-    public const string ConditionSql = "BINARY `Condition` IN (BINARY 'Felújítandó',BINARY 'Átlagos',BINARY 'Jó',BINARY 'Új/felújított')";
+    public const string ConditionSql = "(`Type` COLLATE utf8mb4_general_ci = 'Telek' AND `Condition`='') OR (`Type` COLLATE utf8mb4_general_ci <> 'Telek' AND BINARY `Condition` IN (BINARY 'Felújítandó',BINARY 'Átlagos',BINARY 'Jó',BINARY 'Új/felújított'))";
     public const string FloorSql = """
         (`Type` COLLATE utf8mb4_general_ci NOT IN ('Lakás','Üzlethelyiség') OR (`Floor` IS NOT NULL AND `BuildingFloors` IS NOT NULL))
         AND (`Type` COLLATE utf8mb4_general_ci NOT IN ('Ház','Telek') OR (`Floor` IS NULL AND `BuildingFloors` IS NULL AND `FloorIsUpperRange`=FALSE))
@@ -34,6 +34,7 @@ public static class RequiredPropertyAttributes
     public static (string Condition, decimal? Floor, int? Height, bool Upper) UpgradeExisting(
         string type, string previousCondition, decimal? previousFloor, int? previousHeight, bool previousUpper, bool repairSynthetic)
     {
+        if (LandAttributes.IsLand(type)) return ("", null, null, false);
         var condition = PropertyAttributes.NormalizeCondition(previousCondition);
         if (!PropertyAttributes.Conditions.Contains(condition))
         {
