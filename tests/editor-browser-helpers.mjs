@@ -108,7 +108,7 @@ export async function setBuildingFloors(page, value, interact) {
 /** Explicit valid seller setup for scenarios whose subject is unrelated to building attributes. */
 export async function fillRequiredSellerAttributes(page, interact, {condition = 'Jó', floor = '1', buildingFloors = '4'} = {}) {
   if (!await page.locator('#f-condition').inputValue()) await setAttributeChoice(page, 'condition', condition, interact);
-  if (['Lakás', 'Üzlethelyiség'].includes(await page.locator('#f-type').inputValue())) {
+  if (await page.locator('#f-type').inputValue() === 'Lakás') {
     if (!await page.locator('#f-buildingFloors').inputValue()) await setBuildingFloors(page, buildingFloors, interact);
     if (!await page.locator('#f-floor').inputValue()) await setSellerFloor(page, floor, interact);
   }

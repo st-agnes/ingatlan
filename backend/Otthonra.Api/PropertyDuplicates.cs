@@ -34,7 +34,7 @@ public sealed class PropertyDuplicateBackfill
 
 public sealed record DuplicatePropertyFacts(Guid Id, DateTime CreatedAt, string? StreetId, string HouseNumber,
     string Type, decimal Area, decimal Rooms, decimal? Floor, bool FloorIsUpperRange, decimal? LotArea,
-    string Condition, string Building, int? ConstructionYear, int? BuildingFloors, bool? IsAttic, string LandType = "", string LandPosition = "", string LandZone = "")
+    string Condition, string Building, int? ConstructionYear, int? BuildingFloors, bool? IsAttic, string LandType = "", string LandPosition = "", string LandZone = "", string CommercialType = "")
 {
     public string ConstructionAge => ConstructionYears.Category(ConstructionYear);
 }
@@ -89,7 +89,7 @@ public static class PropertyDuplicates
     public static DuplicatePropertyFacts Facts(Property property) => new(property.Id, property.CreatedAt,
         property.StreetId, property.NoPostalAddress ? "" : PropertyGeocodingAddress.NormalizeHouseNumber(property.HouseNumber), property.Type,
         property.Area, property.Rooms, property.Floor, property.FloorIsUpperRange, property.LotArea,
-        property.Condition, property.Building, property.ConstructionYear, property.BuildingFloors, property.IsAttic, property.LandType, property.LandPosition, property.LandZone);
+        property.Condition, property.Building, property.ConstructionYear, property.BuildingFloors, property.IsAttic, property.LandType, property.LandPosition, property.LandZone, property.CommercialType);
 
     public static (Guid Original, Guid Duplicate) OrderedPair(DuplicatePropertyFacts left, DuplicatePropertyFacts right)
     {
@@ -145,7 +145,7 @@ public static class PropertyDuplicates
             && left.HouseNumber == right.HouseNumber;
         var sameType = Rules.Normalize(left.Type) == Rules.Normalize(right.Type);
         var area = Close(left.Area, right.Area, .10m);
-        var rooms = sameType && Rules.Normalize(left.Type) == "TELEK"
+        var rooms = sameType && !CommercialAttributes.UsesRooms(left.Type)
             || left.Rooms > 0 && right.Rooms > 0 && Math.Abs(left.Rooms - right.Rooms) <= .5m;
         var exactFloors = left.Floor.HasValue && right.Floor.HasValue && !left.FloorIsUpperRange && !right.FloorIsUpperRange;
         var sameFloor = exactFloors && left.Floor == right.Floor;
@@ -155,6 +155,7 @@ public static class PropertyDuplicates
             + SameKnown(left.ConstructionAge, right.ConstructionAge)
             + (left.BuildingFloors.HasValue && left.BuildingFloors == right.BuildingFloors ? 1 : 0)
             + (left.IsAttic.HasValue && left.IsAttic == right.IsAttic ? 1 : 0)
+            + (CommercialAttributes.IsCommercial(left.Type) && sameType ? SameKnown(left.CommercialType, right.CommercialType) : 0)
             + (LandAttributes.IsLand(left.Type) && sameType ? SameKnown(left.LandType, right.LandType) + SameKnown(left.LandPosition, right.LandPosition) + SameKnown(left.LandZone, right.LandZone) : 0);
         var flatOrCommercial = Rules.Normalize(left.Type) is "LAKAS" or "UZLETHELYISEG";
         var compatibleLot = !left.LotArea.HasValue || !right.LotArea.HasValue || Close(left.LotArea.Value, right.LotArea.Value, .10m);
@@ -256,7 +257,7 @@ public static class PropertyDuplicates
         .Where(property => ids.Contains(property.Id)).Select(property =>
         new DuplicatePropertyFacts(property.Id, property.CreatedAt, property.StreetId, property.HouseNumber, property.Type,
             property.Area, property.Rooms, property.Floor, property.FloorIsUpperRange, property.LotArea,
-            property.Condition, property.Building, property.ConstructionYear, property.BuildingFloors, property.IsAttic, property.LandType, property.LandPosition, property.LandZone));
+            property.Condition, property.Building, property.ConstructionYear, property.BuildingFloors, property.IsAttic, property.LandType, property.LandPosition, property.LandZone, property.CommercialType));
 
     private static async Task<Dictionary<Guid, List<DuplicatePhotoFingerprint>>> PhotosAsync(AppDb db, Guid[] propertyIds, CancellationToken ct)
     {

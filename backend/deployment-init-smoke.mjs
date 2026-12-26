@@ -143,7 +143,7 @@ function artifacts(){
 }
 function requiredPropertyStorage(){
  assert.equal(query("SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND CONSTRAINT_TYPE='CHECK' AND CONSTRAINT_NAME IN ('CK_Properties_RequiredCondition','CK_Properties_FloorMetadata')"),'2','Fresh and upgraded SQL schemas must enforce the same mandatory seller attributes.');
- assert.equal(query("SELECT COUNT(*) FROM Properties WHERE `Condition` IS NULL OR (Type='Telek' AND `Condition`<>'') OR (Type<>'Telek' AND BINARY `Condition` NOT IN ('Felújítandó','Átlagos','Jó','Új/felújított')) OR (Type IN ('Lakás','Üzlethelyiség') AND (Floor IS NULL OR BuildingFloors IS NULL)) OR (Type IN ('Ház','Telek') AND (Floor IS NOT NULL OR BuildingFloors IS NOT NULL))"),'0','Deployment initialization must leave every seller row valid for its property type.');
+ assert.equal(query("SELECT COUNT(*) FROM Properties WHERE `Condition` IS NULL OR (Type='Telek' AND `Condition`<>'') OR (Type<>'Telek' AND BINARY `Condition` NOT IN ('Felújítandó','Átlagos','Jó','Új/felújított')) OR (Type='Lakás' AND (Floor IS NULL OR BuildingFloors IS NULL)) OR (Type IN ('Ház','Telek') AND (Floor IS NOT NULL OR BuildingFloors IS NOT NULL))"),'0','Deployment initialization must leave every seller row valid for its property type.');
  if(requiredPropertyWritesChecked)return;
  const id=query("SELECT Id FROM Properties WHERE Type='Lakás' ORDER BY Id LIMIT 1");
  assert.match(id,/^[a-f0-9-]{36}$/i,'The fixture must provide an apartment for actual SQL constraint checks.');
@@ -154,7 +154,6 @@ function requiredPropertyStorage(){
   ["`Condition`='Felújított'",'CK_Properties_RequiredCondition','A noncanonical condition alias'],
   ['Floor=NULL','CK_Properties_FloorMetadata','An apartment without its floor'],
   ['BuildingFloors=NULL','CK_Properties_FloorMetadata','An apartment without the building floor count'],
-  ["Type='Üzlethelyiség',Floor=NULL",'CK_Properties_FloorMetadata','A commercial listing without its floor'],
   ["Type='Ház',Floor=1,BuildingFloors=1,FloorIsUpperRange=FALSE",'CK_Properties_FloorMetadata','A house retaining inapplicable apartment floor fields']
  ]){
   let failure;
@@ -168,6 +167,7 @@ function requiredPropertyStorage(){
  // Both success and failure close an uncommitted connection or explicitly roll
  // back. These probes cannot alter the prepared matching/activity scenarios.
  query(`START TRANSACTION; UPDATE Properties SET Type='Ház',Floor=NULL,BuildingFloors=NULL,FloorIsUpperRange=FALSE WHERE Id='${id}'; ROLLBACK;`);
+ query(`START TRANSACTION; UPDATE Properties SET Type='Üzlethelyiség',Rooms=0,WholeRooms=NULL,HalfRooms=NULL,Floor=NULL,BuildingFloors=NULL,FloorIsUpperRange=FALSE WHERE Id='${id}'; ROLLBACK;`);
  assert.equal(snapshot(),before,'Valid house floor values must be accepted without changing the fixture.');
  const landId=query("SELECT Id FROM Properties WHERE Type='Telek' ORDER BY Id LIMIT 1");
  assert.match(landId,/^[a-f0-9-]{36}$/i,'The fixture must provide a canonical land row for land-specific floor checks.');

@@ -1,3 +1,4 @@
+import {COMMERCIAL_PROPERTY_FIELDS,COMMERCIAL_SEARCH_FIELDS,isCommercialProperty,hasRoomParameters,normalizePropertyCommercial,normalizeSearchCommercial} from './commercial-attributes.js';
 import {hasNoPostalAddress,validateMapPropertyAddress} from './property-address.js';
 import {LAND_PROPERTY_FIELDS,LAND_SEARCH_FIELDS,isLandProperty} from './land-attributes.js';
 import {MAX_PROPERTY_PHOTOS,MAX_PHOTO_UPLOAD_BYTES,normalizePhotoCapacity} from './property-photo-policy.js';
@@ -10,7 +11,7 @@ import {FEEDBACK_OPTIONS,FEEDBACK_PACKAGE_SIZES,FEEDBACK_QUESTION,feedbackTitle}
 import { regions } from './regions-data.js';
 import {searchSpecificity} from './matching.js';
 import { getLocation, MAX_SEARCH_LOCATIONS, resolveLegacyLocations, isPropertyLocation, registerLocations, isStreetId, streetBelongsToLocation } from './locations.js';
-import {normalizePropertyAttributes, normalizeSearchAttributes} from './attributes.js';
+import {normalizePropertyRooms,normalizePropertyAttributes, normalizeSearchAttributes} from './attributes.js';
 import {normalizeAccountType,likeCost,normalizeReportReason,normalizeListingProfilePagination,normalizeIncomingPagination,REPORT_REASON_OPTIONS} from './accounts.js';
 import {sanitizeTeaserPrefill,originFromListing,prefillFromSearchClone} from './onboarding.js';
 
@@ -176,7 +177,7 @@ function propertyFromApi(value, own = false) {
     title: value.title || '', locationId:location?.id ?? declaredId ?? '', location:clone(location), city: location?.city ?? value.city ?? '', district: location ? location.district || '' : value.district ?? '', neighborhood: value.neighborhood || '', address: own ? value.address || '' : publicAddress,hideStreet,hideHouseNumber,...(!own&&!hideStreet?{street:visibleStreet,...(!hideHouseNumber?{houseNumber:visibleNumber}:{})}:{}), description: value.description || '', createdAt: value.createdAt,
     neighborhoodIds: [...new Set((Array.isArray(value.neighborhoodIds) ? value.neighborhoodIds : []).filter(id => getLocation(id)?.kind === 'neighborhood'))],
     ...(own ? {addressDetails:privateAddressFromApi(value.addressDetails),...ownedPhotoFields(value)} : {}),
-    ...Object.fromEntries(LAND_PROPERTY_FIELDS.map(field=>[field,value[field]])),
+    ...Object.fromEntries([...LAND_PROPERTY_FIELDS,...COMMERCIAL_PROPERTY_FIELDS].map(field=>[field,value[field]])),
     type: value.type || value.propertyType || 'Lakás',
     price: millions(value.priceHuf ?? value.price), area: numeric(value.area ?? value.areaSqm ?? value.sizeSqm), rooms: numeric(value.rooms ?? value.roomCount), wholeRooms:value.wholeRooms, halfRooms:value.halfRooms,
     lotArea: numeric(value.lotArea ?? value.lotAreaSqm ?? null), floor: numeric(value.floor), floorIsUpperRange:value.floorIsUpperRange, buildingFloors:numeric(value.buildingFloors), condition: value.condition || '', building: value.building || value.buildingMaterial || '',
@@ -198,7 +199,7 @@ function searchFromApi(value,own=false) {
   const search = normalizeSearchAttributes({
     id: String(value.id), publicListingKey:originFromListing('search',value.publicListingKey)?.key??null, ownerId: String(value.ownerId ?? value.userId ?? ''), ownerAccountType:normalizeAccountType(value.ownerAccountType), ownerFirstName:publicUserFirstName({firstName:value.ownerFirstName}),
     title: value.title || '', locationIds, locations:clone(locations), city: locations[0]?.city ?? value.city ?? '', districts: locations.filter(location=>location.city===locations[0]?.city&&location.district).map(location=>location.district), description: value.description || '', moveIn: value.moveIn || '', buyerName: value.buyerName || '', financing: value.financing || '', avatar: value.avatar || '', createdAt: value.createdAt,
-    ...Object.fromEntries(LAND_SEARCH_FIELDS.map(field=>[field,value[field]])),
+    ...Object.fromEntries([...LAND_SEARCH_FIELDS,...COMMERCIAL_SEARCH_FIELDS].map(field=>[field,value[field]])),
     type: value.type || value.propertyType || 'Lakás',
     minPrice: millions(value.minPriceHuf ?? value.minPrice ?? null), maxPrice: millions(!own&&value.publicMaxPrice!=null?value.publicMaxPrice:value.maxPriceHuf ?? value.maxPrice ?? null),
     ...(own&&Object.hasOwn(value,'publicMaxPrice')?{publicMaxPrice:millions(value.publicMaxPrice)}:{}),
@@ -232,6 +233,8 @@ const inputStrings = value => Array.isArray(value) ? value.map(inputText).filter
 function propertyToApi(value, updating = false, replayingCreation = false) {
   const type = inputText(value.type) || 'Lakás';
   const attributes = normalizePropertyAttributes({...value,type},{strict:true,allowLegacyUnknown:updating,replayingCreation});
+  const legacyCommercial=isCommercialProperty(type)&&replayingCreation&&!Object.hasOwn(value,'commercialType');
+  const roomAttributes=legacyCommercial?normalizePropertyRooms({...value,type:''},{strict:true}):attributes;
   const countsSupplied = [value.wholeRooms,value.halfRooms].some(count=>count != null && String(count).trim() !== '');
   const floor = type === 'Ház' ? null : attributes.floor;
   const images = Array.isArray(value.images) ? value.images.map(inputText).filter(Boolean) : inputText(value.images).split('\n').map(inputText).filter(Boolean);
@@ -239,8 +242,8 @@ function propertyToApi(value, updating = false, replayingCreation = false) {
   if(new Set(images).size!==images.length)throw new Error('Egy fénykép csak egyszer szerepelhet.');
   const photoPurchaseCredits=value.photoPurchaseCredits==null?null:inputNumber(value.photoPurchaseCredits,'fényképek jóváhagyott kreditköltsége');
   if(photoPurchaseCredits!=null&&(!Number.isInteger(photoPurchaseCredits)||photoPurchaseCredits<0||photoPurchaseCredits>100))throw new Error('A jóváhagyott fényképköltség 0 és 100 közötti egész kredit lehet.');
-  const price = inputNumber(value.price, 'ár'), area = inputNumber(value.area, isLandProperty(type)?'telekterület':'alapterület'), rooms = inputNumber(attributes.rooms, 'szobaszám');
-  if (price <= 0 || area <= 0 || !isLandProperty(type) && (rooms <= 0 || rooms > 1000)) throw new Error(isLandProperty(type)?'Az ár és a telekterület legyen pozitív szám.':'Az ár, az alapterület és a szobaszám legyen pozitív szám.');
+  const price = inputNumber(value.price, 'ár'), area = inputNumber(value.area, isLandProperty(type)?'telekterület':'alapterület'), rooms = inputNumber(roomAttributes.rooms, 'szobaszám');
+  if (price <= 0 || area <= 0 || hasRoomParameters(type) && (rooms <= 0 || rooms > 1000)) throw new Error(isLandProperty(type)?'Az ár és a telekterület legyen pozitív szám.':hasRoomParameters(type)?'Az ár, az alapterület és a szobaszám legyen pozitív szám.':'Az ár és az alapterület legyen pozitív szám.');
   const location = entityLocations(value, 'property', true)[0];
   const lotArea = type === 'Ház' ? inputNumber(value.lotArea, 'telekméret') : null;
   if (lotArea != null && (lotArea <= 0 || lotArea > 10000000)) throw new Error('A telekméret pozitív szám legyen.');
@@ -256,8 +259,9 @@ function propertyToApi(value, updating = false, replayingCreation = false) {
   return {
     title: inputText(value.title), locationId:location.id, city:location.city, district:location.district || '', street, houseNumber, postalCode,
     ...(streetId ? {streetId} : {}),...(mapped?{noPostalAddress:true,mapLatitude:mapAddress.mapLatitude,mapLongitude:mapAddress.mapLongitude}:Object.hasOwn(value,'noPostalAddress')?{noPostalAddress:false}:{}),address:mapped?'':inputText(value.address), description: inputText(value.description),
-    type, price: Math.round(price * MILLION), area, rooms, wholeRooms:countsSupplied ? attributes.wholeRooms : null, halfRooms:countsSupplied ? attributes.halfRooms : null, lotArea, floor, floorIsUpperRange:attributes.floorIsUpperRange, buildingFloors:attributes.buildingFloors,
+    type, price: Math.round(price * MILLION), area, rooms, wholeRooms:countsSupplied?roomAttributes.wholeRooms:null, halfRooms:countsSupplied?roomAttributes.halfRooms:null, lotArea, floor, floorIsUpperRange:attributes.floorIsUpperRange, buildingFloors:attributes.buildingFloors,
     ...(isLandProperty(type)?Object.fromEntries(LAND_PROPERTY_FIELDS.map(field=>[field,attributes[field]])):{}),
+    ...((!replayingCreation||Object.hasOwn(value,'commercialType'))&&isCommercialProperty(type)?{commercialType:attributes.commercialType}:{}),
     condition:attributes.condition, building:attributes.building,
     constructionAge:!isLandProperty(type)&&replayingCreation&&!Object.hasOwn(value,'constructionYear')?inputText(value.constructionAge):null,
     ...(!replayingCreation||Object.hasOwn(value,'constructionYear')?{constructionYear:attributes.constructionYear}:{}),
@@ -280,7 +284,8 @@ function searchToApi(value,preserveOriginal=false) {
   if(publicPrice!=null&&(publicPrice<=0||publicPrice>1000000||maxPrice!=null&&publicPrice>maxPrice||minPrice!=null&&publicPrice<minPrice))throw new Error('A publikus maximumár a minimumár és a saját maximumár közé essen.');
   const locations = entityLocations(value, 'search', true);
   const minArea = inputNumber(value.minArea, 'minimum alapterület', true), maxArea = inputNumber(value.maxArea, 'maximum alapterület', true);
-  const minRooms = isLandProperty(type)?null:inputNumber(value.minRooms, 'minimum szobaszám', true), maxRooms = isLandProperty(type)?null:inputNumber(value.maxRooms, 'maximum szobaszám', true);
+  const legacyCommercial=isCommercialProperty(type)&&preserveOriginal&&!Object.hasOwn(value,'commercialTypes');
+  const minRooms = !hasRoomParameters(type)&&!legacyCommercial?null:inputNumber(value.minRooms, 'minimum szobaszám', true), maxRooms = !hasRoomParameters(type)&&!legacyCommercial?null:inputNumber(value.maxRooms, 'maximum szobaszám', true);
   for (const [min,max] of [[minPrice,maxPrice],[minArea,maxArea],[minRooms,maxRooms]]) {
     if ((min != null && min < 0) || (max != null && max <= 0) || (min != null && max != null && min > max)) throw new Error('A minimum érték nem lehet nagyobb a maximumnál; a korlátok érvényes számok legyenek.');
   }
@@ -290,6 +295,7 @@ function searchToApi(value,preserveOriginal=false) {
     ...(Object.hasOwn(value,'publicMaxPrice')?{publicMaxPrice:publicPrice==null?null:Math.round(publicPrice*MILLION)}:{}),
     minArea, maxArea, minRooms, maxRooms,
     ...(isLandProperty(type)?Object.fromEntries(LAND_SEARCH_FIELDS.map(field=>[field,attributes[field]])):{}),
+    ...((!preserveOriginal||Object.hasOwn(value,'commercialTypes'))&&isCommercialProperty(type)?{commercialTypes:attributes.commercialTypes}:{}),
     conditions:attributes.conditions, buildings:attributes.buildings, constructionAges:attributes.constructionAges,
     views:attributes.views, ceilingHeight:attributes.ceilingHeight, floors:attributes.floors, heatingTypes:attributes.heatingTypes,
     excludeTopFloor:attributes.excludeTopFloor, excludeGroundFloorAndBelow:attributes.excludeGroundFloorAndBelow,
@@ -308,7 +314,7 @@ function reportSummaries(values) {
   }
   return [...unique.values()];
 }
-const matchDetailKeys=new Set(['location','type','price','rooms','area','condition','floor','excludeTopFloor','excludeGroundFloorAndBelow','airConditioning','privateGarden','elevator','balcony','building','heatingType','atticPreference','minEnergyRating','constructionAge','ceilingHeight','view','landType','landPosition','landZone','maxBuildability','maxBuildingHeight','minBuildability','minBuildingHeight','landElectricity','landWater','landGas','landSewer']);
+const matchDetailKeys=new Set(['location','type','price','rooms','area','condition','floor','excludeTopFloor','excludeGroundFloorAndBelow','airConditioning','privateGarden','elevator','balcony','building','heatingType','atticPreference','minEnergyRating','constructionAge','ceilingHeight','view','commercialType','landType','landPosition','landZone','maxBuildability','maxBuildingHeight','minBuildability','minBuildingHeight','landElectricity','landWater','landGas','landSewer']);
 function matchDetailsFromApi(value) {
   if(!Array.isArray(value))return [];
   return value.filter(item=>item&&matchDetailKeys.has(item.key)&&typeof item.matches==='boolean'
@@ -845,7 +851,7 @@ export function publicListingFromApi(kind,key,value,{pricesInHuf=true}={}) {
     const street=hideStreet?'':inputText(source.street),houseNumber=hideHouseNumber?'':inputText(source.houseNumber);
     listing={...common,location:inputText(source.location),city:inputText(source.city),district:inputText(source.district),neighborhood:inputText(source.neighborhood),
       price:price(source.price),area:nullableNumber(source.area),rooms:nullableNumber(p.rooms),wholeRooms:nullableNumber(p.wholeRooms),halfRooms:nullableNumber(p.halfRooms),lotArea:isLandProperty(p)?null:nullableNumber(source.lotArea),
-      ...Object.fromEntries(LAND_PROPERTY_FIELDS.map(field=>[field,p[field]])),
+      ...Object.fromEntries([...LAND_PROPERTY_FIELDS,...COMMERCIAL_PROPERTY_FIELDS].map(field=>[field,p[field]])),
       floor:p.floor,floorIsUpperRange:p.floorIsUpperRange,buildingFloors:p.buildingFloors,isAttic:p.isAttic,condition:p.condition,building:p.building,constructionAge:p.constructionAge,constructionYear:p.constructionYear,constructionYearExact:p.constructionYearExact,view:p.view,ceilingHeight:p.ceilingHeight,
       heatingType:p.heatingType,insulated:p.insulated,energyRating:p.energyRating,energyRatingScheme:p.energyRatingScheme,airConditioning:p.airConditioning,solarPanels:p.solarPanels,parkingTypes:[...p.parkingTypes],parkingType:p.parkingType,
       balcony:p.balcony,elevator:p.elevator===true,privateGarden:p.privateGarden,hideStreet,hideHouseNumber,street,houseNumber,address:street?[street,houseNumber].filter(Boolean).join(' '):'',
@@ -854,7 +860,7 @@ export function publicListingFromApi(kind,key,value,{pricesInHuf=true}={}) {
     const s=normalizeSearchAttributes(source);
     const locations=Array.isArray(source.locations)?source.locations.slice(0,MAX_SEARCH_LOCATIONS):[];
     listing={...common,locations:locations.map(item=>typeof item==='string'?item:inputText(item?.label)).filter(Boolean),minPrice:price(source.minPrice),maxPrice:price(source.publicMaxPrice??source.maxPrice),minArea:nullableNumber(source.minArea),maxArea:nullableNumber(source.maxArea),minRooms:nullableNumber(s.minRooms),maxRooms:nullableNumber(s.maxRooms),
-      ...Object.fromEntries(LAND_SEARCH_FIELDS.map(field=>[field,s[field]])),
+      ...Object.fromEntries([...LAND_SEARCH_FIELDS,...COMMERCIAL_SEARCH_FIELDS].map(field=>[field,s[field]])),
       conditions:s.conditions,buildings:s.buildings,constructionAges:s.constructionAges,views:s.views,ceilingHeight:s.ceilingHeight,floors:s.floors,heatingTypes:s.heatingTypes,atticPreference:s.atticPreference,minEnergyRating:s.minEnergyRating,
       excludeTopFloor:s.excludeTopFloor,higherFloorWithElevator:s.higherFloorWithElevator,excludeGroundFloorAndBelow:s.excludeGroundFloorAndBelow,airConditioning:s.airConditioning,privateGarden:s.privateGarden,balcony:s.balcony===true,elevator:s.elevator===true,moveIn:inputText(s.moveIn),financing:inputText(source.financing)};
   }
@@ -875,12 +881,13 @@ export async function fetchPublicListing(kind,key,{signal}={}) {
 export function listingContextFromApi(kind,value={},key=null) {
   const raw=value.active,active=raw&&['property','search'].includes(raw.kind)&&typeof raw.id==='string'&&raw.id?{
     kind:raw.kind,id:raw.id,title:inputText(raw.title),type:inputText(raw.type),
+    ...(isCommercialProperty(raw)?raw.kind==='property'?{commercialType:normalizePropertyCommercial(raw).commercialType}:{commercialTypes:normalizeSearchCommercial(raw).commercialTypes}:{}),
     ...(originFromListing(raw.kind,raw.publicListingKey)?{publicListingKey:raw.publicListingKey}:{}),
     locations:(Array.isArray(raw.locations)?raw.locations:[]).map(location=>typeof location==='string'?location:inputText(location?.label)).filter(Boolean),
     locationIds:(Array.isArray(raw.locationIds)?raw.locationIds:[]).filter(id=>typeof id==='string'&&getLocation(id)),
     price:millions(nullableNumber(raw.price)),minPrice:millions(nullableNumber(raw.minPrice)),maxPrice:millions(nullableNumber(raw.maxPrice)),
-    minArea:nullableNumber(raw.minArea),maxArea:nullableNumber(raw.maxArea),minRooms:nullableNumber(raw.minRooms),maxRooms:nullableNumber(raw.maxRooms),
-    ...(raw.kind==='property'?{area:nullableNumber(raw.area),rooms:nullableNumber(raw.rooms),image:typeof raw.image==='string'&&(/^https:\/\//i.test(raw.image)||/^\/assets\/[a-z0-9._/-]+$/i.test(raw.image)&&!raw.image.split('/').includes('..'))?raw.image:null}:{})
+    minArea:nullableNumber(raw.minArea),maxArea:nullableNumber(raw.maxArea),minRooms:hasRoomParameters(raw)?nullableNumber(raw.minRooms):null,maxRooms:hasRoomParameters(raw)?nullableNumber(raw.maxRooms):null,
+    ...(raw.kind==='property'?{area:nullableNumber(raw.area),rooms:hasRoomParameters(raw)?nullableNumber(raw.rooms):0,image:typeof raw.image==='string'&&(/^https:\/\//i.test(raw.image)||/^\/assets\/[a-z0-9._/-]+$/i.test(raw.image)&&!raw.image.split('/').includes('..'))?raw.image:null}:{})
   }:null;
   const item=active&&active.kind!==kind&&value.item?candidateFromApi(value.item,active.kind):null;
   const hasPair=!!(item?.pair.propertyId&&item?.pair.searchId),myDecision=['liked','passed'].includes(value.myDecision)?value.myDecision:null;
@@ -977,8 +984,8 @@ function landingFromApi(value,{limit=16}={}) {
   const publicType=value=>['Lakás','Ház','Telek','Nyaraló','Garázs','Iroda','Üzlethelyiség','Egyéb'].includes(value)?value:'Ingatlan';
   return {
     regions:regions.map(region=>({...region})),region:clone(region),scope:region?'region':'national',
-    searches:rows(value?.searches).slice(0,limit).map((item,index)=>({key:String(item.key??`search-${index+1}`),sourceKey:originFromListing('search',item.sourceKey)?.key??null,href:publicListingHref('search',item.sourceKey),title:publicTitle(item.title,'Ingatlant keresnek'),type:publicType(item.type),locations:(Array.isArray(item.locations)?item.locations:[]).filter(location=>typeof location==='string').slice(0,MAX_SEARCH_LOCATIONS),minPrice:millions(nullableNumber(item.minPrice)),maxPrice:millions(nullableNumber(item.publicMaxPrice??item.maxPrice)),minArea:nullableNumber(item.minArea),maxArea:nullableNumber(item.maxArea),minRooms:nullableNumber(item.minRooms),maxRooms:nullableNumber(item.maxRooms),ownerAccountType:normalizeAccountType(item.ownerAccountType),ownerFirstName:publicUserFirstName({firstName:item.ownerFirstName}),prefill:sanitizeTeaserPrefill('search',item.prefill,{pricesInHuf:true})})),
-    properties:rows(value?.properties).slice(0,limit).map((item,index)=>({key:String(item.key??`property-${index+1}`),sourceKey:originFromListing('property',item.sourceKey)?.key??null,href:publicListingHref('property',item.sourceKey),image:publicImage(item.image),title:publicTitle(item.title,'Eladó ingatlan'),type:publicType(item.type),location:String(item.location||''),price:millions(nullableNumber(item.price)),area:nullableNumber(item.area),wholeRooms:nullableNumber(item.wholeRooms),halfRooms:nullableNumber(item.halfRooms),rooms:nullableNumber(item.rooms),lotArea:nullableNumber(item.lotArea),ownerAccountType:normalizeAccountType(item.ownerAccountType),ownerFirstName:publicUserFirstName({firstName:item.ownerFirstName}),prefill:sanitizeTeaserPrefill('property',item.prefill,{pricesInHuf:true})}))
+    searches:rows(value?.searches).slice(0,limit).map((item,index)=>({key:String(item.key??`search-${index+1}`),sourceKey:originFromListing('search',item.sourceKey)?.key??null,href:publicListingHref('search',item.sourceKey),title:publicTitle(item.title,'Ingatlant keresnek'),type:publicType(item.type),locations:(Array.isArray(item.locations)?item.locations:[]).filter(location=>typeof location==='string').slice(0,MAX_SEARCH_LOCATIONS),minPrice:millions(nullableNumber(item.minPrice)),maxPrice:millions(nullableNumber(item.publicMaxPrice??item.maxPrice)),minArea:nullableNumber(item.minArea),maxArea:nullableNumber(item.maxArea),minRooms:hasRoomParameters(item)?nullableNumber(item.minRooms):null,maxRooms:hasRoomParameters(item)?nullableNumber(item.maxRooms):null,ownerAccountType:normalizeAccountType(item.ownerAccountType),ownerFirstName:publicUserFirstName({firstName:item.ownerFirstName}),prefill:sanitizeTeaserPrefill('search',item.prefill,{pricesInHuf:true})})),
+    properties:rows(value?.properties).slice(0,limit).map((item,index)=>({key:String(item.key??`property-${index+1}`),sourceKey:originFromListing('property',item.sourceKey)?.key??null,href:publicListingHref('property',item.sourceKey),image:publicImage(item.image),title:publicTitle(item.title,'Eladó ingatlan'),type:publicType(item.type),location:String(item.location||''),price:millions(nullableNumber(item.price)),area:nullableNumber(item.area),wholeRooms:hasRoomParameters(item)?nullableNumber(item.wholeRooms):null,halfRooms:hasRoomParameters(item)?nullableNumber(item.halfRooms):null,rooms:hasRoomParameters(item)?nullableNumber(item.rooms):0,lotArea:nullableNumber(item.lotArea),ownerAccountType:normalizeAccountType(item.ownerAccountType),ownerFirstName:publicUserFirstName({firstName:item.ownerFirstName}),prefill:sanitizeTeaserPrefill('property',item.prefill,{pricesInHuf:true})}))
   };
 }
 export async function fetchLanding({region,signal}={}) {

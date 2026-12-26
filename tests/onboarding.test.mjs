@@ -605,3 +605,14 @@ test('land drafts, safe teaser seeds and search copies retain all land facts and
  const offer=prefillFromTeaser('property',{prefill:{...copy,minArea:800,maxArea:800}});assert.equal(offer.landType,data.landType);assert.equal(offer.landElectricity,'');assert.equal(offer.maxBuildability,null,'A requested minimum is not an authoritative seller maximum');assert.equal(offer.rooms,0);
  const home=updateDraft(draft,{data:{type:'Lakás'}},{now:NOW});assert.equal(Object.hasOwn(home.data,'landType'),false);assert.equal(Object.hasOwn(home.data,'maxBuildability'),false);
 });
+
+test('commercial drafts and safe prefills retain optional subtypes without rooms or private source data',()=>{
+ const property={type:'Üzlethelyiség',commercialType:'Utcai bejáratos',rooms:99,wholeRooms:99,halfRooms:99,locationId:city.id,locations:[city],price:40,area:65,condition:'Jó'},query=prefillFromTeaser('search',property);
+ assert.deepEqual(query.commercialTypes,['Utcai bejáratos']);assert.equal(query.minRooms,null);assert.equal(query.maxRooms,null);assert.doesNotMatch(suggestEntityTitle('search',{...query,minRooms:9}),/szoba/);
+ const source={...query,commercialTypes:['Utcai bejáratos','Egyéb'],description:'Nem klónozható',minRooms:3,maxRooms:3},clone=prefillFromSearchClone(source);assert.deepEqual(clone.commercialTypes,source.commercialTypes);assert.equal(clone.minRooms,null);assert.equal(clone.maxRooms,null);assert.equal(clone.description,undefined);
+ const scalar=prefillFromTeaser('property',{...source,commercialTypes:['Egyéb']});assert.equal(scalar.commercialType,'Egyéb');assert.deepEqual([scalar.rooms,scalar.wholeRooms,scalar.halfRooms],[0,null,null]);assert.equal(prefillFromTeaser('property',source).commercialType,'');
+ const storage=store(),draft=createDraft('property',property,{now:NOW});saveDraft(draft,storage);const restored=loadDraft(storage,{now:NOW});assert.equal(restored.data.commercialType,property.commercialType);assert.equal(restored.data.rooms,0);
+ const switched=updateDraft(restored,{data:{type:'Lakás'}},{now:NOW});assert.equal(Object.hasOwn(switched.data,'commercialType'),false);assert.equal(Object.hasOwn(switched.data,'commercialTypes'),false);
+ const oldData={title:'Korábbi üzlethelyiség',type:'Üzlethelyiség',locationId:city.id,rooms:2.5,wholeRooms:2,halfRooms:1},legacy={...createDraft('property',oldData,{now:NOW}),phase:'awaiting-auth',expectedEmail:USER.email,completedData:oldData};
+ storage.setItem(DRAFT_STORAGE_KEY,JSON.stringify(legacy));const pending=loadDraft(storage,{now:NOW});assert.deepEqual(pending.completedData,oldData);assert.equal(pending.creationRequestId,legacy.creationRequestId);assert.equal(Object.hasOwn(pending.completedData,'commercialType'),false,'Frozen pre-subtype receipts keep their original field set');
+});

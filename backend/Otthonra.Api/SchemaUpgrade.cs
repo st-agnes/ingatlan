@@ -45,6 +45,7 @@ public static class SchemaUpgrade
     public const string WholeSearchRoomsVersion = "20261221-whole-search-room-bounds";
     public const string ConstructionYearVersion = "20261221-construction-year-and-lift-floors";
     public const string LandProfilesVersion = "20261226-land-property-profiles";
+    public const string CommercialProfilesVersion = "20261227-commercial-property-profiles";
     public const string LandMapLocationVersion = "20261226-land-map-location";
     public const string DisposableResetPendingVersion = "20261129-location-reseed-pending";
     private static readonly (string Table, string Column, string Definition)[] Additions =
@@ -54,6 +55,8 @@ public static class SchemaUpgrade
         ("Properties", "PhotoSlotsJson", "longtext NULL"),
         ("Properties", "PhotoWorkAt", "datetime(6) NULL"),
         ("Properties", "LotArea", "decimal(18,2) NULL"),
+        ("Properties", "CommercialType", "varchar(100) NOT NULL DEFAULT ''"),
+        ("SearchRequests", "CommercialTypesJson", "longtext NULL"),
         ("Properties", "LandType", "varchar(100) NOT NULL DEFAULT ''"),
         ("Properties", "LandPosition", "varchar(30) NOT NULL DEFAULT ''"),
         ("Properties", "LandZone", "varchar(30) NOT NULL DEFAULT ''"),
@@ -203,6 +206,7 @@ public static class SchemaUpgrade
                 await Execute(connection, "ALTER TABLE `Properties` MODIFY COLUMN `Balcony` tinyint(1) NULL", cancellationToken);
             await UpgradeLandProfiles(connection, repairSyntheticPropertyAttributes, cancellationToken);
             await UpgradeRequiredPropertyAttributes(connection, repairSyntheticPropertyAttributes, cancellationToken);
+            await UpgradeCommercialProfiles(connection, cancellationToken);
             await UpgradeWholeSearchRooms(connection, repairSyntheticSearchRooms, cancellationToken);
             await EnsureIndex(connection, "Properties", "IX_Properties_PublicListingKey",
                 "CREATE UNIQUE INDEX `IX_Properties_PublicListingKey` ON `Properties` (`PublicListingKey`)", cancellationToken);
@@ -446,6 +450,57 @@ public static class SchemaUpgrade
             }
             finally { if (openedHere) await db.Database.CloseConnectionAsync(); }
         }
+    }
+
+    private static async Task UpgradeCommercialProfiles(DbConnection connection, CancellationToken ct)
+    {
+        if (Convert.ToInt32(await Scalar(connection,
+            "SELECT COUNT(*) FROM `__OtthonraSchemaVersions` WHERE `Version`=@version", ct,
+            ("version", CommercialProfilesVersion))) != 0) return;
+        // Drop column-dependent CHECKs before changing JSON nullability; every
+        // DDL step can safely repeat until the final version receipt exists.
+        foreach (var (table, name) in new[] {
+            ("Properties", RequiredPropertyAttributes.FloorConstraint),
+            ("Properties", CommercialAttributes.PropertyConstraint),
+            ("SearchRequests", CommercialAttributes.SearchConstraint) })
+        {
+            if (Convert.ToInt32(await Scalar(connection,
+                "SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME=@table AND CONSTRAINT_NAME=@name AND CONSTRAINT_TYPE='CHECK'",
+                ct, ("table", table), ("name", name))) != 0)
+                await Execute(connection, $"ALTER TABLE `{table}` DROP CHECK `{name}`", ct);
+        }
+        foreach (var table in new[] { "Properties", "SearchRequests" })
+        {
+            string? after = null;
+            while (true)
+            {
+                var ids = new List<string>();
+                await using (var command = connection.CreateCommand())
+                {
+                    command.CommandText = $"SELECT `Id` FROM `{table}` WHERE @after IS NULL OR `Id`>@after ORDER BY `Id` LIMIT 500";
+                    var parameter = command.CreateParameter(); parameter.ParameterName = "@after"; parameter.Value = (object?)after ?? DBNull.Value; command.Parameters.Add(parameter);
+                    await using var reader = await command.ExecuteReaderAsync(ct);
+                    while (await reader.ReadAsync(ct)) ids.Add(reader.GetGuid(0).ToString("D"));
+                }
+                if (ids.Count == 0) break;
+                var commercial = "`Type` COLLATE utf8mb4_general_ci='Üzlethelyiség'";
+                var assignments = table == "Properties"
+                    ? $"`CommercialType`=CASE WHEN {commercial} THEN `CommercialType` ELSE '' END,`Rooms`=CASE WHEN {commercial} THEN 0 ELSE `Rooms` END,`WholeRooms`=CASE WHEN {commercial} THEN NULL ELSE `WholeRooms` END,`HalfRooms`=CASE WHEN {commercial} THEN NULL ELSE `HalfRooms` END"
+                    : $"`CommercialTypesJson`=CASE WHEN {commercial} THEN COALESCE(`CommercialTypesJson`,'[]') ELSE '[]' END,`MinRooms`=CASE WHEN {commercial} THEN NULL ELSE `MinRooms` END,`MaxRooms`=CASE WHEN {commercial} THEN NULL ELSE `MaxRooms` END";
+                await Execute(connection, $"UPDATE `{table}` SET {assignments} WHERE `Id`>=@first AND `Id`<=@last", ct,
+                    ("first", ids[0]), ("last", ids[^1]));
+                after = ids[^1];
+            }
+        }
+        if (Convert.ToString(await Scalar(connection,
+            "SELECT IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='SearchRequests' AND COLUMN_NAME='CommercialTypesJson'", ct)) != "NO")
+            await Execute(connection, "ALTER TABLE `SearchRequests` MODIFY COLUMN `CommercialTypesJson` longtext NOT NULL", ct);
+        foreach (var (table, name, expression) in new[] {
+            ("Properties", RequiredPropertyAttributes.FloorConstraint, RequiredPropertyAttributes.FloorSql),
+            ("Properties", CommercialAttributes.PropertyConstraint, CommercialAttributes.PropertySql),
+            ("SearchRequests", CommercialAttributes.SearchConstraint, CommercialAttributes.SearchSql) })
+            await Execute(connection, $"ALTER TABLE `{table}` ADD CONSTRAINT `{name}` CHECK ({expression})", ct);
+        await Execute(connection, "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`,`AppliedAt`) VALUES (@version,UTC_TIMESTAMP(6))", ct, ("version", CommercialProfilesVersion));
     }
 
     private static async Task UpgradeLandProfiles(DbConnection connection, bool repairSynthetic, CancellationToken ct)

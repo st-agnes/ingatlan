@@ -75,8 +75,8 @@ async function seededLanding(){
  const searchKeys=['href','key','sourceKey','title','type','locations','minPrice','maxPrice','minArea','maxArea','minRooms','maxRooms','ownerAccountType','ownerFirstName','prefill'].sort();
  const propertyKeys=['href','image','key','sourceKey','title','type','location','price','area','wholeRooms','halfRooms','rooms','lotArea','ownerAccountType','ownerFirstName','prefill'].sort();
  const prefillKeys={
-  search:['locations','type','minPrice','maxPrice','minArea','maxArea','minRooms','maxRooms','conditions','buildings','constructionAges','views','ceilingHeight','floors','heatingTypes','balcony','elevator','excludeTopFloor','excludeGroundFloorAndBelow','airConditioning','privateGarden','atticPreference','minEnergyRating','higherFloorWithElevator','moveIn','financing','landTypes','landPositions','landZones','minBuildability','minBuildingHeight','landElectricityOptions','landWaterOptions','landGasOptions','landSewerOptions'].sort(),
-  property:['locations','type','price','area','rooms','wholeRooms','halfRooms','lotArea','condition','building','constructionAge','view','ceilingHeight','floor','heatingType','balcony','elevator','buildingFloors','floorIsUpperRange','airConditioning','privateGarden','isAttic','energyRating','energyRatingScheme','constructionYear','constructionYearExact','landType','landPosition','landZone','maxBuildability','maxBuildingHeight','landElectricity','landWater','landGas','landSewer'].sort()
+  search:['locations','type','minPrice','maxPrice','minArea','maxArea','minRooms','maxRooms','conditions','buildings','constructionAges','views','ceilingHeight','floors','heatingTypes','balcony','elevator','excludeTopFloor','excludeGroundFloorAndBelow','airConditioning','privateGarden','atticPreference','minEnergyRating','higherFloorWithElevator','moveIn','financing','commercialTypes','landTypes','landPositions','landZones','minBuildability','minBuildingHeight','landElectricityOptions','landWaterOptions','landGasOptions','landSewerOptions'].sort(),
+  property:['locations','type','price','area','rooms','wholeRooms','halfRooms','lotArea','condition','building','constructionAge','view','ceilingHeight','floor','heatingType','balcony','elevator','buildingFloors','floorIsUpperRange','airConditioning','privateGarden','isAttic','energyRating','energyRatingScheme','constructionYear','constructionYearExact','commercialType','landType','landPosition','landZone','maxBuildability','maxBuildingHeight','landElectricity','landWater','landGas','landSewer'].sort()
  };
  const energyRatings=['I','H','G','F','E','D','C','B','A','A+','A++','A+++'];
  const sampleSignature=rows=>rows.map(({key,sourceKey,href,...visible})=>JSON.stringify(visible)).sort().join('\n');
@@ -94,7 +94,7 @@ async function seededLanding(){
   assert.equal(page.searches.length,16,`${region.id}: the shipped catalog needs sixteen search previews`);
   assert.equal(page.properties.length,Math.min(16,propertyCounts.get(region.id)||0),`${region.id}: show up to sixteen property previews from the shipped county catalog`);
   for(const [kind,items,keys] of [['search',page.searches,searchKeys],['property',page.properties,propertyKeys]]){
-   const types=new Set(items.map(row=>row.type));assert.ok(types.has('Ház')&&types.has('Lakás'),`${region.id}: ${kind} previews must include houses and apartments`);assert.ok([...types].every(type=>['Ház','Lakás','Nyaraló','Telek'].includes(type)));
+   const types=new Set(items.map(row=>row.type));assert.ok(types.has('Ház')&&types.has('Lakás'),`${region.id}: ${kind} previews must include houses and apartments`);assert.ok([...types].every(type=>['Ház','Lakás','Nyaraló','Telek','Üzlethelyiség'].includes(type)));
    for(const [index,row] of items.entries()){
     assert.deepEqual(Object.keys(row).sort(),keys,'Public fixtures must expose only safe teaser fields');
     assert.deepEqual(Object.keys(row.prefill).sort(),prefillKeys[kind],'Nested onboarding seeds must retain their explicit public allowlist');
@@ -184,7 +184,7 @@ async function fresh(f){
    if(property.constructionYear===null)assert.equal(property.constructionYearExact,false);
    else{assert.ok(Number.isInteger(property.constructionYear)&&property.constructionYear>=1950&&property.constructionYear<=new Date().getUTCFullYear());if(property.constructionYear===1950)assert.equal(property.constructionYearExact,false);}
    assert.equal(property.constructionAge,constructionAgeForProperty(property),'The API derives its compatibility age category from the one stored year');
-   if(['Lakás','Üzlethelyiség'].includes(property.type)){
+   if(property.type==='Lakás'){
     assert.ok(property.floor!==null&&Number.isFinite(property.floor),'A floor-bearing fixture has a known floor');
     assert.ok(Number.isInteger(property.buildingFloors)&&property.buildingFloors>=0,'A floor-bearing fixture has a known building floor count');
    }else if(property.type==='Ház'){
@@ -192,6 +192,15 @@ async function fresh(f){
    }
   }
   assert.equal(row.entities.searchRequests.length,DEMO_FIXTURES.filter(item=>item.owner===user.key&&item.kind==='search').length);
+  for(const property of row.entities.properties.filter(item=>item.type==='Üzlethelyiség')){
+   const expected=DEMO_FIXTURES.find(item=>item.kind==='property'&&item.owner===user.key&&item.input.title===property.title)?.input;assert.ok(expected);
+   assert.equal(property.rooms,0);assert.equal(property.wholeRooms,null);assert.equal(property.halfRooms,null);
+   for(const field of ['commercialType','floor','buildingFloors'])assert.deepEqual(property[field],expected[field]);
+  }
+  for(const search of row.entities.searchRequests.filter(item=>item.type==='Üzlethelyiség')){
+   const expected=DEMO_FIXTURES.find(item=>item.kind==='search'&&item.owner===user.key&&item.input.title===search.title)?.input;assert.ok(expected);
+   assert.equal(search.minRooms,null);assert.equal(search.maxRooms,null);assert.deepEqual(search.commercialTypes,expected.commercialTypes);
+  }
   for(const search of row.entities.searchRequests.filter(item=>item.type==='Telek')){
    const expected=DEMO_FIXTURES.find(item=>item.kind==='search'&&item.owner===user.key&&item.input.title===search.title)?.input;assert.ok(expected);
    assert.equal(search.minRooms,null);assert.equal(search.maxRooms,null);

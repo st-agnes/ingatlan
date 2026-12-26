@@ -1,3 +1,4 @@
+import {hasRoomParameters,normalizePropertyCommercial,normalizeSearchCommercial,commercialAttributesCompatible} from './commercial-attributes.js';
 import {isLandProperty,normalizePropertyLand,normalizeSearchLand,landAttributesCompatible} from './land-attributes.js';
 export {LAND_TYPE_OPTIONS,LAND_POSITION_OPTIONS,LAND_ZONE_OPTIONS,LAND_UTILITY_OPTIONS} from './land-attributes.js';
 import {energyCode,energyIndex,meetsEnergyMinimum} from './energy-rating.js';
@@ -114,6 +115,7 @@ function buildingFloorNumber(value, strict) {
 }
 /** Keep explicit whole/half counts; derive them only for exact legacy half-room totals. */
 export function normalizePropertyRooms(value = {}, {strict = false, previous} = {}) {
+  if(!hasRoomParameters(value))return {...value,rooms:0,wholeRooms:null,halfRooms:null};
   const supplied = (object, field) => object[field] != null && object[field] !== '' && !(typeof object[field] === 'string' && !object[field].trim());
   if (supplied(value,'wholeRooms') || supplied(value,'halfRooms')) {
     const count = field => supplied(value,field) && typeof value[field] !== 'boolean' ? Number(value[field]) : supplied(value,field) ? NaN : 0;
@@ -138,6 +140,7 @@ export function normalizePropertyRooms(value = {}, {strict = false, previous} = 
   return {...value, rooms, wholeRooms:exactHalfTotal ? Math.floor(rooms) : null, halfRooms:exactHalfTotal ? (rooms % 1 === 0 ? 0 : 1) : null};
 }
 export function roomLabel(value) {
+  if(!hasRoomParameters(value))return '';
   const rooms = normalizePropertyRooms(value);
   if (rooms.wholeRooms == null || rooms.halfRooms == null) return `${Number(rooms.rooms).toLocaleString('hu-HU')} szoba`;
   if (!rooms.halfRooms) return `${rooms.wholeRooms} szoba`;
@@ -168,12 +171,12 @@ function activeAttributes(value) {
 }
 /** Normalize without mutating the entity; unknown old labels survive reads. */
 export function normalizePropertyAttributes(value = {}, {strict = false, previous, allowLegacyUnknown = false, replayingCreation = false} = {}) {
-  value=normalizePropertyLand(activeAttributes(value),{strict});
+  value=normalizePropertyCommercial(normalizePropertyLand(activeAttributes(value),{strict}),{strict});
   if(isLandProperty(value)){const hideStreet=nullableBoolean(value.hideStreet,strict)!==false;return {...value,hideStreet,hideHouseNumber:hideStreet||nullableBoolean(value.hideHouseNumber,strict)!==false};}
   const legacyOptions = field => ({strict,allowUnknown:allowLegacyUnknown || (!!previous && text(value[field]) === text(previous[field]))});
   const parkingTypes = parkingSelections(value,{strict,previous,allowLegacyUnknown});
   const type=normalized(value.type),house = type === 'haz', apartment = type === 'lakas';
-  const irrelevantFloors=house,requiredFloors=apartment||type==='uzlethelyiseg';
+  const irrelevantFloors=house,requiredFloors=apartment;
   const floor = strict && irrelevantFloors ? null : floorNumber(value.floor,strict,allowLegacyUnknown || (!!previous && value.floor != null && Number(value.floor) === Number(previous.floor)));
   const buildingFloors = irrelevantFloors ? null : buildingFloorNumber(value.buildingFloors,strict);
   const upperRange = !irrelevantFloors && nullableBoolean(value.floorIsUpperRange,strict) === true;
@@ -221,7 +224,7 @@ export function normalizeSearchRoomBound(value, {strict = false} = {}) {
   return value;
 }
 export function normalizeSearchAttributes(value = {}, {strict = false} = {}) {
-  value=normalizeSearchLand(activeAttributes(value),{strict});
+  value=normalizeSearchCommercial(normalizeSearchLand(activeAttributes(value),{strict}),{strict});
   if(isLandProperty(value))return value;
   const legacy = (plural,singular) => Object.hasOwn(value,plural) ? value[plural] : value[singular] && !['barmilyen','mindegy','osszes'].includes(normalized(value[singular])) ? [value[singular]] : [];
   const floors = (strict && value.type === 'Ház') || value.floors == null || value.floors === '' ? [] : value.floors;
@@ -259,6 +262,7 @@ export function normalizeSearchAttributes(value = {}, {strict = false} = {}) {
 export function attributesCompatible(property, search) {
   const p = normalizePropertyAttributes(property), s = normalizeSearchAttributes(search);
   if(isLandProperty(s))return landAttributesCompatible(p,s);
+  if(!commercialAttributesCompatible(p,s))return false;
   for (const [propertyField, searchField, options] of [
     ['condition','conditions',CONDITION_OPTIONS],['building','buildings',BUILDING_OPTIONS],
     ['constructionAge','constructionAges',CONSTRUCTION_AGE_OPTIONS],['view','views',VIEW_OPTIONS],

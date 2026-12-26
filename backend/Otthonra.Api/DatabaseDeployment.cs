@@ -41,10 +41,10 @@ public sealed record DatabaseInitializationReceipt(string DeploymentId, string D
 /// <summary>One deployment-time writer; serving replicas only verify a few indexed receipt/metadata rows.</summary>
 public static class DatabaseDeployment
 {
-    public const string ProtocolVersion = "20261226-deployment-initialization-v15-land-map-location";
+    public const string ProtocolVersion = "20261227-deployment-initialization-v16-commercial-profiles";
     public const string ReceiptTable = "__OtthonraDeploymentInitializations";
     // Packaging tests keep this tiny serving contract aligned with the embedded fixture header.
-    public const string ExpectedTestDataVersion = "20261226-test-fixtures-v22";
+    public const string ExpectedTestDataVersion = "20261227-test-fixtures-v23";
     private const int ReadTimeoutSeconds = 5;
 
     public static string ContractHashFor(string deploymentName, bool seedTestFixtures, bool seedDemo) =>
@@ -235,6 +235,7 @@ public static class DatabaseDeployment
                     AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@constructionYearSchema)
                     AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@landSchema)
                     AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@landMapSchema)
+                    AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@commercialSchema)
                     AND EXISTS (SELECT 1 FROM `PropertyDuplicateBackfill` WHERE `Id`=1 AND `AlgorithmVersion`=@duplicateVersion AND `CompletedAt` IS NOT NULL)
                     AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@photoTermsSchema)) AS `ArtifactsCurrent`
             FROM `__OtthonraDeploymentInitializations` r
@@ -261,6 +262,7 @@ public static class DatabaseDeployment
         command.Parameters.AddWithValue("@constructionYearSchema", SchemaUpgrade.ConstructionYearVersion);
         command.Parameters.AddWithValue("@landSchema", SchemaUpgrade.LandProfilesVersion);
         command.Parameters.AddWithValue("@landMapSchema", SchemaUpgrade.LandMapLocationVersion);
+        command.Parameters.AddWithValue("@commercialSchema", SchemaUpgrade.CommercialProfilesVersion);
         command.Parameters.AddWithValue("@duplicateVersion", PropertyDuplicates.Version);
         command.Parameters.AddWithValue("@photoTermsSchema", PropertyPhotoTerms.Version);
         await using var reader = await command.ExecuteReaderAsync(ct);

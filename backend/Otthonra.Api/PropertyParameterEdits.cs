@@ -35,6 +35,7 @@ public static class PropertyParameterEdits
         (nameof(Property.HideHouseNumber), p => p.HideHouseNumber),
         (nameof(Property.Type), p => p.Type),
         (nameof(Property.Area), p => p.Area),
+        (nameof(Property.CommercialType), p => p.CommercialType),
         (nameof(Property.LandType), p => p.LandType),
         (nameof(Property.LandPosition), p => p.LandPosition),
         (nameof(Property.LandZone), p => p.LandZone),

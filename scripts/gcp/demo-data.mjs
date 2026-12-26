@@ -1,6 +1,7 @@
 /** Public, fictional fixtures for the explicitly identified Google Cloud test site. */
 import {normalizePropertyLand,normalizeSearchLand,LAND_TYPE_OPTIONS,LAND_POSITION_OPTIONS,LAND_ZONE_OPTIONS} from '../../dist/land-attributes.js';
-import {normalizeCondition} from '../../dist/attributes.js';
+import {normalizeCondition,normalizePropertyAttributes,normalizeSearchAttributes} from '../../dist/attributes.js';
+import {COMMERCIAL_TYPE_OPTIONS} from '../../dist/commercial-attributes.js';
 import {readFileSync} from 'node:fs';
 
 // Publicly mapped addresses supply real text and independently mapped source
@@ -738,6 +739,38 @@ export function createDemoCatalog(batch = DEFAULT_BATCH) {
       `${homeRooms} szoba és egy új lehetőség ${city} környékén`
     ];
     p.title=(item.kind==='search'?searches:homes)[index%13]+titleSuffix;
+  }
+  // Commercial examples extend, rather than replace, the prepared housing and
+  // activity graph. Every account receives one listing and one foreign search.
+  const commercialProperties=[],commercialSearches=[];
+  for(const [index,user] of users.entries()){
+    const address=landLocations[index%landLocations.length],suffix=LEGACY_USERS.some(original=>original.key===user.key)?'':keySuffix;
+    const input={title:`Eladó ${COMMERCIAL_TYPE_OPTIONS[index%4].toLocaleLowerCase('hu')} üzlethelyiség – ${address.city}, ${user.firstName}${titleSuffix}`,
+      type:'Üzlethelyiség',city:address.city,locationId:address.locationId,district:address.district||'',...fixtureAddress(address,undefined,index),
+      price:24000000+index*3500000,area:45+index*11,rooms:0,wholeRooms:null,halfRooms:null,condition:['Átlagos','Jó','Új/felújított'][index%3],lotArea:null,constructionYear:null,constructionYearExact:false,
+      commercialType:COMMERCIAL_TYPE_OPTIONS[index%4],floor:index%3===0?null:index%3-1,buildingFloors:index%3===0?null:3,
+      description:fictional+'Üzlethelyiség saját vállalkozásnak, változatos elhelyezkedéssel és választható épületadatokkal.',images:[photos[index%photos.length]]};
+    Object.assign(input,normalizePropertyAttributes(input,{strict:true}));delete input.constructionAge;
+    const property={key:`commercial-${index+1}${suffix}-property`,owner:user.key,kind:'property',input};fixtures.push(property);commercialProperties.push(property);
+    const search={key:`commercial-${index+1}${suffix}-search`,owner:user.key,kind:'search',input:{}};fixtures.push(search);commercialSearches.push(search);
+  }
+  const commercialOwners=Array(commercialProperties.length).fill(-1);
+  const assignCommercial=(searchIndex,visited)=>{
+    for(let offset=0;offset<commercialProperties.length;offset++){
+      const target=(searchIndex+1+offset)%commercialProperties.length,property=commercialProperties[target],request=commercialSearches[searchIndex];
+      if(visited.has(target)||property.owner===request.owner||accountTypes.get(property.owner)==='agent'&&accountTypes.get(request.owner)==='agent')continue;
+      visited.add(target);
+      if(commercialOwners[target]===-1||assignCommercial(commercialOwners[target],visited)){commercialOwners[target]=searchIndex;return true;}
+    }return false;
+  };
+  for(let index=0;index<commercialSearches.length;index++)if(!assignCommercial(index,new Set()))throw new Error('Every commercial fixture needs a compatible foreign search.');
+  for(const [index,request] of commercialSearches.entries()){
+    const target=commercialProperties[commercialOwners.indexOf(index)].input;
+    request.input={title:`${target.city}: ${target.area} m² körüli üzlethelyiséget keresek – ${users[index].firstName}${titleSuffix}`,
+      type:'Üzlethelyiség',city:target.city,locationIds:[target.locationId],maxPrice:Math.ceil(target.price*1.1),minArea:Math.floor(target.area*.8),maxArea:Math.ceil(target.area*1.2),
+      commercialTypes:index%2?[target.commercialType,COMMERCIAL_TYPE_OPTIONS[(COMMERCIAL_TYPE_OPTIONS.indexOf(target.commercialType)+1)%4]]:[target.commercialType],
+      minRooms:null,maxRooms:null,floors:[],financing:['Önerő','Főként önerő','Hitel'][index%3],description:fictional+'Üzlethelyiséget keresek a vállalkozásom számára; a felsorolt típusok bármelyike megfelel.'};
+    Object.assign(request.input,normalizeSearchAttributes(request.input,{strict:true}));
   }
   const usedTitles=new Set();
   for(const item of fixtures){

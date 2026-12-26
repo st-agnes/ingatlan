@@ -20,6 +20,7 @@ codeFiles.add('property-address.js');
 codeFiles.add('demo-property-addresses.js');
 codeFiles.add('activity-presentation.js');
 codeFiles.add('credit-pricing.js');
+for(const name of ['commercial-attributes.js','photo-upload-progress.js','photo-upload-progress.css'])codeFiles.add(name);
 for (const name of ['property-photo-editor.js', 'property-photo-editor.css', 'property-photo-drafts.js', 'property-photo-gallery.js', 'property-photo-gallery.css', 'property-photo-policy.js']) codeFiles.add(name);
 const mapCityFile = /^data\/map\/city-[a-f0-9]{20}\.json$/;
 const mapTownFile = /^data\/map\/town-[a-f0-9]{20}\.json$/;

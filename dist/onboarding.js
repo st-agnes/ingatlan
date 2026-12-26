@@ -1,3 +1,4 @@
+import {COMMERCIAL_PROPERTY_FIELDS,COMMERCIAL_SEARCH_FIELDS,isCommercialProperty,hasRoomParameters,normalizePropertyCommercial,normalizeSearchCommercial} from './commercial-attributes.js';
 import {LAND_PROPERTY_FIELDS,LAND_SEARCH_FIELDS,isLandProperty,normalizePropertyLand,normalizeSearchLand} from './land-attributes.js';
 import {MAX_PROPERTY_PHOTOS} from './property-photo-policy.js';
 import {getLocation, isPropertyLocation, registerLocations, MAX_SEARCH_LOCATIONS} from './locations.js';
@@ -77,11 +78,11 @@ export function sameDraftOrigin(draft,entityKind,origin) {
   const previous=normalizeDraftOrigin(draft.origin,entityKind);
   return previous?.kind===candidate.kind && (candidate.kind==='blank'?previous.entityKind===candidate.entityKind:previous.key===candidate.key&&previous.mode===candidate.mode);
 }
-const textFields = {landType:80,landPosition:40,landZone:10,landElectricity:20,landWater:20,landGas:20,landSewer:20,title:150, description:6000, type:40, city:120, district:20, locationId:200, address:500, neighborhood:180, street:180, houseNumber:32, postalCode:4, streetId:64, condition:80, building:80, constructionAge:80, view:80, ceilingHeight:80, heatingType:80, secondaryHeatingType:80, energyRating:20, energyRatingScheme:20, minEnergyRating:20, atticPreference:20, parkingType:200, moveIn:200, financing:300};
+const textFields = {commercialType:80,landType:80,landPosition:40,landZone:10,landElectricity:20,landWater:20,landGas:20,landSewer:20,title:150, description:6000, type:40, city:120, district:20, locationId:200, address:500, neighborhood:180, street:180, houseNumber:32, postalCode:4, streetId:64, condition:80, building:80, constructionAge:80, view:80, ceilingHeight:80, heatingType:80, secondaryHeatingType:80, energyRating:20, energyRatingScheme:20, minEnergyRating:20, atticPreference:20, parkingType:200, moveIn:200, financing:300};
 const numericFields = ['photoCapacity','photoPurchaseCredits','price','area','rooms','wholeRooms','halfRooms','lotArea','floor','buildingFloors','constructionYear','minPrice','maxPrice','publicMaxPrice','minArea','maxArea','minRooms','maxRooms','maxBuildability','maxBuildingHeight','minBuildability','minBuildingHeight','mapLatitude','mapLongitude'];
 // sharedGarden is retained here only so old frozen creation payloads keep their receipt hash.
 const booleanFields = ['balcony','elevator','insulated','airConditioning','solarPanels','privateGarden','sharedGarden','floorIsUpperRange','excludeTopFloor','excludeGroundFloorAndBelow','hideStreet','hideHouseNumber','hideMaxPrice','isAttic','constructionYearExact','higherFloorWithElevator','noPostalAddress'];
-const listFields = ['locationIds','districts','conditions','buildings','constructionAges','views','floors','heatingTypes','parkingTypes','images','landTypes','landPositions','landZones','landElectricityOptions','landWaterOptions','landGasOptions','landSewerOptions'];
+const listFields = ['commercialTypes','locationIds','districts','conditions','buildings','constructionAges','views','floors','heatingTypes','parkingTypes','images','landTypes','landPositions','landZones','landElectricityOptions','landWaterOptions','landGasOptions','landSewerOptions'];
 /** Persist only editable form fields. Authentication and origin metadata never enter an entity payload. */
 export function sanitizeDraftData(value = {}, kind = 'search') {
   const result={};
@@ -110,6 +111,7 @@ export function sanitizeDraftData(value = {}, kind = 'search') {
   }
   if(isLandProperty(result)){const fields=kind==='property'?LAND_PROPERTY_FIELDS:LAND_SEARCH_FIELDS,raw=Object.fromEntries(fields.filter(field=>Object.hasOwn(result,field)).map(field=>[field,result[field]]));Object.assign(result,kind==='property'?normalizePropertyLand(result):normalizeSearchLand(result),raw);}
   else for(const field of [...LAND_PROPERTY_FIELDS,...LAND_SEARCH_FIELDS])delete result[field];
+  if(result.type&&!isCommercialProperty(result))for(const field of [...COMMERCIAL_PROPERTY_FIELDS,...COMMERCIAL_SEARCH_FIELDS])delete result[field];
   if (kind === 'search') for (const field of ['address','neighborhood','street','houseNumber','postalCode','streetId','noPostalAddress','mapLatitude','mapLongitude']) delete result[field];
   if(kind==='property'&&result.type&&!isLandProperty(result))for(const field of ['noPostalAddress','mapLatitude','mapLongitude'])delete result[field];
   if(kind==='property'&&result.noPostalAddress!==true&&result.noPostalAddress!=='true')for(const field of ['mapLatitude','mapLongitude'])delete result[field];
@@ -135,6 +137,7 @@ function normalizedDraft(value) {
     .filter(index=>Number.isInteger(index)&&index>=0&&index<=(combined?4:LAST_EDITOR_STEP))
     .flatMap(index=>combined&&index===0?[0,1]:[combined?index+1:index]).map(reorder)}:value.editor;
   const result={version:VERSION,id:value.id.toLowerCase(),kind:value.kind,data:sanitizeDraftData(value.data,value.kind),step,phase:value.phase,editor:editorState(editor),createdAt:new Date(createdAt).toISOString(),updatedAt:new Date(updatedAt).toISOString(),expiresAt:new Date(expiresAt).toISOString()};
+  if(isCommercialProperty(result.data)&&result.phase==='editing'&&!value.completedData)Object.assign(result.data,result.kind==='property'?normalizePropertyCommercial(result.data):normalizeSearchCommercial(result.data));
   // Editable legacy searches adopt whole bounds. Frozen creations retain the
   // original payload so retries still match an already accepted receipt.
   if (result.kind==='search' && result.phase==='editing' && !value.completedData)
@@ -208,7 +211,7 @@ export function isEmptySearchDraft(draft) {
   if (['description','type','condition','building','constructionAge','view','ceilingHeight','heatingType','minEnergyRating','atticPreference','moveIn','financing'].some(field=>filled(data[field]))) return false;
   if (['minPrice','maxPrice','publicMaxPrice','minArea','maxArea','minRooms','maxRooms','minBuildability','minBuildingHeight'].some(field=>filled(data[field]))) return false;
   if (['balcony','elevator','airConditioning','privateGarden','excludeTopFloor','excludeGroundFloorAndBelow','higherFloorWithElevator'].some(field=>data[field]===true||data[field]==='true')) return false;
-  if (['conditions','buildings','constructionAges','views','floors','heatingTypes','landTypes','landPositions','landZones','landElectricityOptions','landWaterOptions','landGasOptions','landSewerOptions'].some(field=>Array.isArray(data[field])?data[field].some(filled):filled(data[field]))) return false;
+  if (['conditions','buildings','constructionAges','views','floors','heatingTypes','commercialTypes','landTypes','landPositions','landZones','landElectricityOptions','landWaterOptions','landGasOptions','landSewerOptions'].some(field=>Array.isArray(data[field])?data[field].some(filled):filled(data[field]))) return false;
   return true;
 }
 function completed(draft) { const result={...draft};if (!result.completedData) result.completedData=freeze(clone(result.data));return result; }
@@ -278,7 +281,7 @@ export function sanitizeTeaserPrefill(kind,value={}, {pricesInHuf=false}={}) {
   }
   if (data.type==='Ház') {data.balcony=false;data.elevator=false;if (kind==='search') data.floors=[];else {data.floor=null;data.floorIsUpperRange=false;data.buildingFloors=null;}}
   const normalized=kind==='property'?normalizePropertyLand({...data,...Object.fromEntries(LAND_PROPERTY_FIELDS.map(field=>[field,source[field]]))}):normalizeSearchLand({...data,...Object.fromEntries(LAND_SEARCH_FIELDS.map(field=>[field,source[field]]))});
-  return normalized;
+  return kind==='property'?normalizePropertyCommercial({...normalized,commercialType:source.commercialType}):normalizeSearchCommercial({...normalized,commercialTypes:source.commercialTypes});
 }
 /** Names describe the user's new profile and remain ordinary editable form values. */
 export function suggestEntityTitle(kind,data={}) {
@@ -293,7 +296,7 @@ export function suggestEntityTitle(kind,data={}) {
   const detail=(value,unit)=>{const parsed=finite(value);return parsed!=null && parsed>0?`${number(parsed)}${unit}`:'';};
   const price=kind==='property'?detail(data.price,' M Ft'):detail(data.publicMaxPrice==null||data.publicMaxPrice===''?data.maxPrice:data.publicMaxPrice,' M Ft-ig');
   const area=kind==='property'?detail(data.area,' m²'):detail(data.minArea,'+ m²');
-  const rooms=isLandProperty(data)?'':kind==='property'?detail(data.rooms,' szoba'):detail(data.minRooms,'+ szoba');
+  const rooms=!hasRoomParameters(data)?'':kind==='property'?detail(data.rooms,' szoba'):detail(data.minRooms,'+ szoba');
   // Keep only two compact identifying figures, with room count as a fallback.
   const figures=[price,area,rooms].filter(Boolean).filter(value=>value.length<=20).slice(0,2);
   while (figures.length && start.length+suffix.length+figures.join(', ').length+(place?16:3)>70) figures.pop();
@@ -347,6 +350,7 @@ export function prefillFromTeaser(targetKind,teaser,{locations}={}) {
     if(targetKind==='search'){const p=normalizePropertyLand(source);for(const [field,plural] of [['landType','landTypes'],['landPosition','landPositions'],['landZone','landZones'],['landElectricity','landElectricityOptions'],['landWater','landWaterOptions'],['landGas','landGasOptions'],['landSewer','landSewerOptions']])data[plural]=p[field]?[p[field]]:[];data.minBuildability=p.maxBuildability;data.minBuildingHeight=p.maxBuildingHeight;Object.assign(data,normalizeSearchLand(data));}
     else{const s=normalizeSearchLand(source);for(const [plural,field] of [['landTypes','landType'],['landPositions','landPosition'],['landZones','landZone'],['landElectricityOptions','landElectricity'],['landWaterOptions','landWater'],['landGasOptions','landGas'],['landSewerOptions','landSewer']])if(s[plural].length===1)data[field]=s[plural][0];Object.assign(data,normalizePropertyLand(data));}
   }
+  if(isCommercialProperty(data)){if(targetKind==='search'){const p=normalizePropertyCommercial(source);data.commercialTypes=p.commercialType?[p.commercialType]:[];Object.assign(data,normalizeSearchCommercial(data));}else{const s=normalizeSearchCommercial(source);if(s.commercialTypes.length===1)data.commercialType=s.commercialTypes[0];Object.assign(data,normalizePropertyCommercial(data));}}
   data.title=suggestEntityTitle(targetKind,data);
   return sanitizeDraftData(data,targetKind);
 }

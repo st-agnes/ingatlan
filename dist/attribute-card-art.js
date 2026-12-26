@@ -97,6 +97,13 @@ const financing = Object.freeze({
  'Főként önerő':`<g transform="translate(-5 6) scale(.8)">${savingsScene}</g><g transform="translate(81 10) scale(.46)">${bankScene}</g>`,
  'Hitel':bankScene
 });
+const shopFront='<rect x="35" y="39" width="90" height="51" rx="3" fill="#edd9bb" stroke="#a78666" stroke-width="2"/><path d="M29 40h102l-9-17H38z" fill="#d38b68" stroke="#a56d51" stroke-width="2"/><path d="m49 25-4 14m22-14-2 14m24-14 2 14m20-14 4 14" stroke="#fff8e4" stroke-width="8"/><rect x="43" y="51" width="43" height="29" fill="#bcd9dc" stroke="#76999d" stroke-width="2"/><path d="M64 52v27" stroke="#76999d" stroke-width="2"/><rect x="96" y="51" width="21" height="39" rx="2" fill="#6f9184"/><circle cx="111" cy="72" r="2" fill="#fff7de"/>';
+const commercialTypes=Object.freeze({
+ 'Utcai bejáratos':shopFront+'<path d="M17 96h126" stroke="#9ca79c" stroke-width="9"/><path d="M19 97h21m14 0h21m14 0h21m14 0h16" stroke="#fffdf5" stroke-width="2"/><path d="M106 100V85m-6 7 6-7 6 7" fill="none" stroke="#cf734c" stroke-width="3"/>',
+ 'Üzletházon belüli':'<rect x="16" y="17" width="128" height="80" rx="5" fill="#e2e8de" stroke="#7f9989" stroke-width="2"/><path d="M17 40h126M80 18v76" stroke="#b1c2b5" stroke-width="3"/><rect x="24" y="48" width="48" height="35" rx="2" fill="#b9d1cf"/><rect x="88" y="48" width="48" height="35" rx="2" fill="#f0d7b5"/><path d="M22 48h52M86 48h52" stroke="#d58c67" stroke-width="8"/><path d="M43 83V62h12v21m52 0V62h12v21" fill="#6c9384"/><path d="M40 29h80" stroke="#fff9e6" stroke-width="5"/><path d="M66 103 80 91l14 12" fill="#bac6bb"/>',
+ 'Udvarban található':shopFront+'<path d="M13 21h16v71H13zm118 0h16v71h-16z" fill="#c9d4c6" stroke="#8a9c83" stroke-width="2"/><path d="M39 98h82" stroke="#b0c99d" stroke-width="12"/><path d="M80 104V90h25" fill="none" stroke="#d7c7ad" stroke-width="7"/><path d="M21 99v-18m118 18V81" stroke="#987b58" stroke-width="3"/><circle cx="21" cy="77" r="10" fill="#8bac78"/><circle cx="139" cy="77" r="10" fill="#8bac78"/>',
+ 'Egyéb':shopFront+'<rect x="56" y="3" width="48" height="23" rx="7" fill="#fff9e8" stroke="#a8b99a" stroke-width="2"/><circle cx="68" cy="15" r="2" fill="#7f9777"/><circle cx="80" cy="15" r="2" fill="#7f9777"/><circle cx="92" cy="15" r="2" fill="#7f9777"/>'
+});
 const landPlot='<path d="m14 72 64-35 70 35-64 32z" fill="#d5e5bb" stroke="#7c9a63" stroke-width="2"/><path d="m14 72 70 32 64-32M84 104V91" fill="none" stroke="#8ba771" stroke-width="2" stroke-dasharray="5 4"/>';
 const landTrees='<path d="M39 64v22m75-29v25m-39-29v30" stroke="#89775c" stroke-width="4"/><path d="m24 65 15-35 15 35zm75-7 15-36 15 36zM58 54l17-38 17 38z" fill="#86ad72" stroke="#62885e" stroke-width="2"/>';
 const landFields='<path d="m28 74 52-30m-39 39 52-30m-38 39 52-30m-37 39 52-30" stroke="#b6c177" stroke-width="6"/><path d="M75 64V30m0 14-9-7m9 15 9-9m-9-9 7-8" stroke="#c5a65f" stroke-width="3"/>';
@@ -132,7 +139,7 @@ function landUtilityArtwork(kind){
   return [value,ground+connection+main+status];
  }));
 }
-const scenes = Object.freeze({landType:landTypes,landPosition:landPositions,landZone:landZones,...Object.fromEntries(landUtilityKinds.map(kind=>[kind,landUtilityArtwork(kind)])),condition:conditions,view:views,building:buildings,ceilingHeight:ceilingHeights,moveIn,financing,accountType:accountTypes,floor:floorScenes,buildingFloors:buildingFloorScenes,heatingType:heatings,balcony:booleanArtwork('balcony'),airConditioning:booleanArtwork('airConditioning'),privateGarden:booleanArtwork('privateGarden'),insulated:booleanArtwork('insulated'),solarPanels:booleanArtwork('solarPanels')});
+const scenes = Object.freeze({commercialType:commercialTypes,landType:landTypes,landPosition:landPositions,landZone:landZones,...Object.fromEntries(landUtilityKinds.map(kind=>[kind,landUtilityArtwork(kind)])),condition:conditions,view:views,building:buildings,ceilingHeight:ceilingHeights,moveIn,financing,accountType:accountTypes,floor:floorScenes,buildingFloors:buildingFloorScenes,heatingType:heatings,balcony:booleanArtwork('balcony'),airConditioning:booleanArtwork('airConditioning'),privateGarden:booleanArtwork('privateGarden'),insulated:booleanArtwork('insulated'),solarPanels:booleanArtwork('solarPanels')});
 const fallback = '<rect x="35" y="25" width="90" height="57" rx="6" fill="#e3e9da" stroke="#8fa17f" stroke-width="2"/><path d="m54 65 18-20 13 13 12-15 14 22" fill="none" stroke="#a4b597" stroke-width="4"/>';
 
 /** Choice values select fixed artwork; unknown legacy labels never become SVG markup. */

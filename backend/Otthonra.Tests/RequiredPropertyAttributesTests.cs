@@ -33,12 +33,12 @@ public class RequiredPropertyAttributesTests
 
     [Theory]
     [InlineData("Lakás", true)]
-    [InlineData("Üzlethelyiség", true)]
+    [InlineData("Üzlethelyiség", false)]
     [InlineData("lakás", true)]
     [InlineData("Ház", false)]
     [InlineData("Telek", false)]
     [InlineData("Nyaraló", false)]
-    public void FloorsAreRequiredOnlyForApartmentAndCommercialListings(string type, bool required)
+    public void FloorsAreRequiredOnlyForApartmentListings(string type, bool required)
     {
         var input = Input() with { Type = type, LotArea = 500, Floor = null, BuildingFloors = null };
         if (required)
@@ -76,7 +76,7 @@ public class RequiredPropertyAttributesTests
         Assert.Equal(("Átlagos", (decimal?)0, (int?)0, false), repaired);
         Assert.Equal(repaired, RequiredPropertyAttributes.UpgradeExisting("Lakás", repaired.Condition, repaired.Floor, repaired.Height, repaired.Upper, repairSynthetic: true));
         var highFloor = RequiredPropertyAttributes.UpgradeExisting("Üzlethelyiség", "Jó", 12, null, false, repairSynthetic: true);
-        Assert.Equal(12, highFloor.Height);
+        Assert.Null(highFloor.Height);
         foreach (var type in new[] { "Ház", "Telek" })
         {
             var cleared = RequiredPropertyAttributes.UpgradeExisting(type, "Jó", 3, 5, true, repairSynthetic: false);

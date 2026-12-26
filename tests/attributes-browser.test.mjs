@@ -20,7 +20,7 @@ async function openNew(page,interact,kind){await page.goto(`${origin}/?attribute
 async function edit(page,interact,kind,id){await page.goto(`${origin}/?attributes-visit=${++visit}#${kind==='search'?'searches':'properties'}`,{waitUntil:'domcontentloaded'});await interact(page.locator(`[data-action="edit"][data-id="${id}"]`));await assertEditorPage(page,kind);}
 async function save(page,interact,createdSearch=false){await editorSave(page,interact);if(createdSearch){await page.getByRole('heading',{name:'Elkészült a keresésed.',exact:true}).waitFor();await interact(page.locator('.search-created-actions [data-action="close"]'));}await page.locator('#entity-form').waitFor({state:'detached'});}
 async function assertFreeFormLabel(page,kind){
- const label=page.locator('.onboarding-free-label');assert.equal(await label.count(),1);
+ const label=page.locator('.onboarding-free-label');if(await page.locator('#entity-form').getAttribute('data-editing')==='true'){assert.equal(await label.count(),0,'Editing an existing property or search has no free-listing banner');return;}assert.equal(await label.count(),1);
  assert.equal((await label.innerText()).trim(),kind==='property'?'Ingyenes hirdetés':'Ingyenes keresői hirdetés');
  const proof=await label.evaluate(element=>{const panel=document.querySelector('.onboarding-editor'),shell=document.querySelector('.onboarding-form-shell'),rect=element.getBoundingClientRect(),box=panel.getBoundingClientRect();return {outside:!panel.contains(element),shared:!!shell?.contains(element)&&shell.contains(panel),label:{top:rect.top,bottom:rect.bottom,left:rect.left,right:rect.right},panel:{top:box.top,left:box.left,right:box.right},background:getComputedStyle(element).backgroundColor};});
  assert.ok(proof.outside&&proof.shared,'The free-listing label belongs above the white editor, in its shared shell');
@@ -132,6 +132,40 @@ async function unaddressedLand(page,interact,viewport){
  assert.notEqual(await page.locator('#f-mapLatitude').inputValue(),'');await (await editorField(page,'#location-input',interact)).fill('Szeged');await interact(page.locator('[data-location-id="city:Szeged"]'));assert.equal(await page.locator('#f-mapLatitude').inputValue(),'','Changing the canonical municipality clears the old marker');assert.equal(await page.locator('#f-mapLongitude').inputValue(),'');await choosePropertyType(page,'Lakás',interact);assert.equal(await page.locator('#f-noPostalAddress').inputValue(),'false');assert.equal(await page.locator('#f-mapLatitude').inputValue(),'');assert.equal(await page.locator('#f-mapLongitude').inputValue(),'');assert.equal(await page.locator('#property-map-address-mode').isVisible(),false,'A residential type cannot retain an unaddressed-land escape hatch');
  await choosePropertyType(page,'Telek',interact);assert.equal(await page.locator('#f-noPostalAddress').inputValue(),'false');assert.equal(await page.locator('#f-mapLatitude').inputValue(),'','Switching back to land cannot resurrect a cleared exact coordinate');
  console.log(`Unaddressed land ${viewport.name}: required town, native feedback, real pin map, save/reload owner coordinates, postal privacy and type/mode clearing passed.`);
+}
+
+
+async function commercialFlow(page,interact,viewport){
+ await openNew(page,interact,'property');
+ assert.equal(await page.locator('#commercialType-group').isVisible(),false);
+ await choosePropertyType(page,'Üzlethelyiség',interact);await editorStep(page,0,interact);
+ const single=page.locator('#commercialType-group');assert.equal(await single.isVisible(),true);
+ assert.equal(await single.locator('button[data-attribute-name="commercialType"]').count(),4);
+ const illustrations=await single.locator('.attribute-card-illustration').evaluateAll(nodes=>nodes.map(node=>node.innerHTML));assert.equal(new Set(illustrations).size,4,'Commercial entrances have four distinct illustrations');
+ assert.equal(await single.locator('legend').evaluate(element=>getComputedStyle(element).fontSize),await page.locator('#editor-price-heading').evaluate(element=>getComputedStyle(element).fontSize));
+ await setAttributeChoice(page,'commercialType','Utcai bejáratos',interact);
+ await interact(single.locator('[aria-pressed="true"]'));assert.equal(await page.locator('#f-commercialType').inputValue(),'','Repeating an optional subtype clears it');
+ await setAttributeChoice(page,'commercialType','Udvarban található',interact);
+ await location(page,interact);await page.locator('#f-street').fill('Böszörményi út');await page.locator('#f-houseNumber').fill('12/A');
+ await editorStep(page,2,interact);
+ for(const name of ['wholeRooms','halfRooms']){assert.equal(await page.locator('#f-'+name).isVisible(),false);assert.equal(await page.locator('#f-'+name).isEnabled(),false);}
+ await page.locator('#f-price').fill('45');await page.locator('#f-area').fill('75');
+ await editorStep(page,3,interact);await setAttributeChoice(page,'condition','Jó',interact);
+ for(const name of ['floor','buildingFloors']){assert.equal(await page.locator('#'+name+'-group').isVisible(),true);assert.equal(await page.locator('#'+name+'-group').getAttribute('aria-required'),'false');assert.equal(await page.locator('#required-f-'+name).isVisible(),false);assert.equal(await page.locator('#f-'+name).inputValue(),'');}
+ await editorStep(page,4,interact);assert.equal(await page.locator('#entity-form').getAttribute('data-editor-current-step'),'4','An office/shop may continue without floor metadata');
+ const title=`Udvari üzlethelyiség – ${viewport.name}`;await (await editorField(page,'#f-title',interact)).fill(title);await save(page,interact);
+ let property=(await state(page)).properties.find(item=>item.title===title);assert.ok(property);assert.equal(property.commercialType,'Udvarban található');assert.equal(property.rooms,0);assert.equal(property.wholeRooms,null);assert.equal(property.halfRooms,null);assert.equal(property.floor,null);assert.equal(property.buildingFloors,null);
+ await edit(page,interact,'property',property.id);assert.equal(await page.locator('.onboarding-free-label').count(),0);assert.equal(await page.locator('#f-commercialType').inputValue(),'Udvarban található');
+ await setSellerFloor(page,'2',interact);await setBuildingFloors(page,'3',interact);await save(page,interact);property=(await state(page)).properties.find(item=>item.id===property.id);assert.equal(property.floor,2);assert.equal(property.buildingFloors,3);
+ await openNew(page,interact,'search');await location(page,interact);await choosePropertyType(page,'Üzlethelyiség',interact);await editorStep(page,1,interact);
+ const wanted=page.locator('#commercialTypes-group');assert.equal(await wanted.isVisible(),true);
+ const inputs=wanted.locator('input[type="checkbox"]');await interact(inputs.nth(0).locator('..'));await interact(inputs.nth(1).locator('..'));
+ await editorStep(page,2,interact);for(const name of ['minRooms','maxRooms'])assert.equal(await page.locator('#f-'+name).isEnabled(),false);
+ await page.locator('#f-maxPrice').fill('60');await page.locator('#f-minArea').fill('50');await setSearchFloor(page,'2',true,interact);
+ const searchTitle=`Üzlethelyiséget keresek – ${viewport.name}`;await (await editorField(page,'#f-title',interact)).fill(searchTitle);await save(page,interact,true);
+ const search=(await state(page)).searches.find(item=>item.title===searchTitle);assert.ok(search);assert.deepEqual(search.commercialTypes,['Utcai bejáratos','Üzletházon belüli']);assert.equal(search.minRooms,null);assert.equal(search.maxRooms,null);assert.deepEqual(search.floors,[2]);
+ await edit(page,interact,'search',search.id);assert.equal(await page.locator('.onboarding-free-label').count(),0);await choosePropertyType(page,'Lakás',interact);assert.equal(await wanted.isVisible(),false);await editorStep(page,2,interact);assert.equal(await page.locator('#f-minRooms').isEnabled(),true);
+ console.log(`Commercial forms ${viewport.name}: illustrated subtypes, OR choices, omitted rooms, optional floors, edit banners and save/reload passed.`);
 }
 
 async function verify(browser,viewport){
@@ -256,6 +290,7 @@ async function verify(browser,viewport){
   for(const name of ['landElectricityOptions','landWaterOptions','landGasOptions'])await setLandUtility(page,name,'',interact);
   await setLandPercent('minBuildability',-1);await (await editorField(page,'#f-minBuildingHeight',interact)).fill('');await save(page,interact);landSearch=(await state(page)).searches.find(value=>value.id===landSearch.id);assert.deepEqual([landSearch.landTypes,landSearch.landPositions,landSearch.landZones,landSearch.landElectricityOptions,landSearch.landWaterOptions,landSearch.landGasOptions,landSearch.minBuildability,landSearch.minBuildingHeight],[[],[],[],[],[],[],null,null]);
   await unaddressedLand(page,interact,viewport);
+  await commercialFlow(page,interact,viewport);
   assert.deepEqual(errors,[],'Optional attribute forms must not emit frontend errors');
   console.log(`Attributes browser ${viewport.name}: optional defaults, multiple selections, reload/edit persistence, clearing, basement, true/false/unknown amenities and land sale/search/type-switch persistence passed.`);
  }catch(error){await mkdir(screenshots,{recursive:true});await page.screenshot({path:resolve(screenshots,`attributes-${viewport.name}-failure.png`),fullPage:true}).catch(()=>{});throw error;}

@@ -108,6 +108,7 @@ public sealed class Property
     public string Type { get; set; } = "Lakás";
     public decimal Price { get; set; }
     public decimal Area { get; set; }
+    public string CommercialType { get; set; } = "";
     public string LandType { get; set; } = "";
     public string LandPosition { get; set; } = "";
     public string LandZone { get; set; } = "";
@@ -193,6 +194,7 @@ public sealed class SearchRequest
     public decimal? MaxArea { get; set; }
     public decimal? MinRooms { get; set; }
     public decimal? MaxRooms { get; set; }
+    public string CommercialTypesJson { get; set; } = "[]";
     public string LandTypesJson { get; set; } = "[]";
     public string LandPositionsJson { get; set; } = "[]";
     public string LandZonesJson { get; set; } = "[]";
@@ -360,6 +362,7 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
             if (LandAttributes.IsLand(entry.Entity.Type)) LandAttributes.ClearResidential(entry.Entity);
             else LandAttributes.Clear(entry.Entity);
             LandAttributes.Validate(entry.Entity);
+            CommercialAttributes.Normalize(entry.Entity);
             ConstructionYears.Validate(entry.Entity.ConstructionYear, entry.Entity.ConstructionYearExact);
             entry.Entity.PublicListingKey = PublicLanding.SourceKey("property", entry.Entity.Id);
         }
@@ -368,6 +371,7 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
             if (LandAttributes.IsLand(entry.Entity.Type)) LandAttributes.ClearResidential(entry.Entity);
             else LandAttributes.Clear(entry.Entity);
             LandAttributes.Validate(entry.Entity);
+            CommercialAttributes.Normalize(entry.Entity);
             SearchRoomBounds.Validate(entry.Entity.MinRooms, entry.Entity.MaxRooms);
             entry.Entity.PublicListingKey = PublicLanding.SourceKey("search", entry.Entity.Id);
         }
@@ -494,6 +498,7 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
         b.Entity<SearchRequest>().Property(search => search.MinEnergyRating).HasMaxLength(20).HasDefaultValue("");
         b.Entity<Property>().Property(property => property.Floor).HasPrecision(4, 1);
         LandAttributes.Configure(b);
+        CommercialAttributes.Configure(b);
         b.Entity<Property>().HasOne<User>().WithMany().HasForeignKey(x => x.OwnerId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<SearchRequest>().HasOne<User>().WithMany().HasForeignKey(x => x.OwnerId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<SearchLocation>().HasOne<SearchRequest>().WithMany(search => search.LocationSelections).HasForeignKey(x => x.SearchRequestId).OnDelete(DeleteBehavior.Restrict);
@@ -562,7 +567,7 @@ public static class Dto
                 provider = p.GeocodingProvider, quality = p.GeocodingQuality,
                 geocodingStatus = p.Latitude.HasValue && p.Longitude.HasValue ? "located" : "missing" } : null,
             neighborhoodIds = neighborhoods.Select(area => area.Id).ToArray(), neighborhoods,
-            p.Description, locationId = location?.Id ?? p.LocationId, location, p.Type, p.Price, p.Area, p.LandType, p.LandPosition, p.LandZone, p.MaxBuildability, p.MaxBuildingHeight, p.LandElectricity, p.LandWater, p.LandGas, p.LandSewer, p.LotArea, p.Rooms, wholeRooms = rooms.WholeRooms, halfRooms = rooms.HalfRooms, p.Floor, p.FloorIsUpperRange, p.IsAttic, p.BuildingFloors, p.PrivateGarden, condition = PropertyAttributes.NormalizeCondition(p.Condition), building = PropertyAttributes.NormalizeBuilding(p.Building), p.ConstructionAge, p.ConstructionYear, p.ConstructionYearExact, p.View, p.CeilingHeight, heatingType = PropertyAttributes.NormalizeHeating(p.HeatingType), p.Insulated, p.EnergyRating, p.EnergyRatingScheme, p.AirConditioning, p.SolarPanels, p.ParkingType, parkingTypes = PropertyAttributes.Parking(p), p.Balcony, p.Elevator, Images = own && includeOwnedLocationDetails ? Strings(p.ImagesJson) : PropertyPhotoTerms.VisibleImages(p), p.Archived, p.CreatedAt };
+            p.Description, locationId = location?.Id ?? p.LocationId, location, p.Type, p.Price, p.Area, p.CommercialType, p.LandType, p.LandPosition, p.LandZone, p.MaxBuildability, p.MaxBuildingHeight, p.LandElectricity, p.LandWater, p.LandGas, p.LandSewer, p.LotArea, p.Rooms, wholeRooms = rooms.WholeRooms, halfRooms = rooms.HalfRooms, p.Floor, p.FloorIsUpperRange, p.IsAttic, p.BuildingFloors, p.PrivateGarden, condition = PropertyAttributes.NormalizeCondition(p.Condition), building = PropertyAttributes.NormalizeBuilding(p.Building), p.ConstructionAge, p.ConstructionYear, p.ConstructionYearExact, p.View, p.CeilingHeight, heatingType = PropertyAttributes.NormalizeHeating(p.HeatingType), p.Insulated, p.EnergyRating, p.EnergyRatingScheme, p.AirConditioning, p.SolarPanels, p.ParkingType, parkingTypes = PropertyAttributes.Parking(p), p.Balcony, p.Elevator, Images = own && includeOwnedLocationDetails ? Strings(p.ImagesJson) : PropertyPhotoTerms.VisibleImages(p), p.Archived, p.CreatedAt };
         if (!own || !includeOwnedLocationDetails) return result;
         var owned = JsonSerializer.SerializeToElement(result, new JsonSerializerOptions(JsonSerializerDefaults.Web))
             .EnumerateObject().ToDictionary(field => field.Name, field => (object?)field.Value.Clone(), StringComparer.Ordinal);
@@ -580,8 +585,8 @@ public static class Dto
         // Keep invalid explicit choices visible to clients. Replacing them with []
         // would make an old client's legitimate empty-selection city fallback broaden this search.
         var locationIds = declaredIds.Length > 0 && locations.Length == 0 ? declaredIds : locations.Select(x => x.Id).ToArray();
-        if (own) return new { s.Id, s.OwnerId, publicListingKey = s.PublicListingKey ?? PublicLanding.SourceKey("search", s.Id), ownerFirstName = ownerGivenName is null ? PublicProfile.FirstName(ownerName) : PublicProfile.GivenName(ownerGivenName), searchSpecificity = MatchingRanking.Prepare(s, sellerPerspective: !own).Specificity, ownerAccountType = AccountTypes.PublicType(ownerAccountType), s.Title, s.City, Districts = Strings(s.DistrictsJson), locationIds, locations, s.Description, s.Type, s.MinPrice, s.MaxPrice, s.PublicMaxPrice, s.MinArea, s.MaxArea, s.MinRooms, s.MaxRooms, landTypes = Strings(s.LandTypesJson), landPositions = Strings(s.LandPositionsJson), landZones = Strings(s.LandZonesJson), s.MinBuildability, s.MinBuildingHeight, landElectricityOptions = Strings(s.LandElectricityOptionsJson), landWaterOptions = Strings(s.LandWaterOptionsJson), landGasOptions = Strings(s.LandGasOptionsJson), landSewerOptions = Strings(s.LandSewerOptionsJson), conditions = Strings(s.ConditionsJson), buildings = Strings(s.BuildingsJson), constructionAges = Strings(s.ConstructionAgesJson), views = Strings(s.ViewsJson), s.CeilingHeight, floors = PropertyAttributes.Floors(s.FloorsJson), heatingTypes = Strings(s.HeatingTypesJson).Select(PropertyAttributes.NormalizeHeating).Distinct().ToArray(), s.Balcony, s.Elevator, s.ExcludeTopFloor, s.ExcludeGroundFloorAndBelow, s.AtticPreference, s.HigherFloorWithElevator, s.MinEnergyRating, s.AirConditioning, s.PrivateGarden, s.MoveIn, s.Financing, s.Archived, s.CreatedAt };
-        return new { s.Id, s.OwnerId, publicListingKey = s.PublicListingKey ?? PublicLanding.SourceKey("search", s.Id), ownerFirstName = ownerGivenName is null ? PublicProfile.FirstName(ownerName) : PublicProfile.GivenName(ownerGivenName), searchSpecificity = MatchingRanking.Prepare(s, sellerPerspective: !own).Specificity, ownerAccountType = AccountTypes.PublicType(ownerAccountType), s.Title, s.City, Districts = Strings(s.DistrictsJson), locationIds, locations, s.Description, s.Type, s.MinPrice, MaxPrice = SearchBudgets.PublicMaximum(s), s.MinArea, s.MaxArea, s.MinRooms, s.MaxRooms, landTypes = Strings(s.LandTypesJson), landPositions = Strings(s.LandPositionsJson), landZones = Strings(s.LandZonesJson), s.MinBuildability, s.MinBuildingHeight, landElectricityOptions = Strings(s.LandElectricityOptionsJson), landWaterOptions = Strings(s.LandWaterOptionsJson), landGasOptions = Strings(s.LandGasOptionsJson), landSewerOptions = Strings(s.LandSewerOptionsJson), conditions = Strings(s.ConditionsJson), buildings = Strings(s.BuildingsJson), constructionAges = Strings(s.ConstructionAgesJson), views = Strings(s.ViewsJson), s.CeilingHeight, floors = PropertyAttributes.Floors(s.FloorsJson), heatingTypes = Strings(s.HeatingTypesJson).Select(PropertyAttributes.NormalizeHeating).Distinct().ToArray(), s.Balcony, s.Elevator, s.ExcludeTopFloor, s.ExcludeGroundFloorAndBelow, s.AtticPreference, s.HigherFloorWithElevator, s.MinEnergyRating, s.AirConditioning, s.PrivateGarden, s.MoveIn, s.Financing, s.Archived, s.CreatedAt };
+        if (own) return new { s.Id, s.OwnerId, publicListingKey = s.PublicListingKey ?? PublicLanding.SourceKey("search", s.Id), ownerFirstName = ownerGivenName is null ? PublicProfile.FirstName(ownerName) : PublicProfile.GivenName(ownerGivenName), searchSpecificity = MatchingRanking.Prepare(s, sellerPerspective: !own).Specificity, ownerAccountType = AccountTypes.PublicType(ownerAccountType), s.Title, s.City, Districts = Strings(s.DistrictsJson), locationIds, locations, s.Description, s.Type, s.MinPrice, s.MaxPrice, s.PublicMaxPrice, s.MinArea, s.MaxArea, s.MinRooms, s.MaxRooms, commercialTypes = Strings(s.CommercialTypesJson), landTypes = Strings(s.LandTypesJson), landPositions = Strings(s.LandPositionsJson), landZones = Strings(s.LandZonesJson), s.MinBuildability, s.MinBuildingHeight, landElectricityOptions = Strings(s.LandElectricityOptionsJson), landWaterOptions = Strings(s.LandWaterOptionsJson), landGasOptions = Strings(s.LandGasOptionsJson), landSewerOptions = Strings(s.LandSewerOptionsJson), conditions = Strings(s.ConditionsJson), buildings = Strings(s.BuildingsJson), constructionAges = Strings(s.ConstructionAgesJson), views = Strings(s.ViewsJson), s.CeilingHeight, floors = PropertyAttributes.Floors(s.FloorsJson), heatingTypes = Strings(s.HeatingTypesJson).Select(PropertyAttributes.NormalizeHeating).Distinct().ToArray(), s.Balcony, s.Elevator, s.ExcludeTopFloor, s.ExcludeGroundFloorAndBelow, s.AtticPreference, s.HigherFloorWithElevator, s.MinEnergyRating, s.AirConditioning, s.PrivateGarden, s.MoveIn, s.Financing, s.Archived, s.CreatedAt };
+        return new { s.Id, s.OwnerId, publicListingKey = s.PublicListingKey ?? PublicLanding.SourceKey("search", s.Id), ownerFirstName = ownerGivenName is null ? PublicProfile.FirstName(ownerName) : PublicProfile.GivenName(ownerGivenName), searchSpecificity = MatchingRanking.Prepare(s, sellerPerspective: !own).Specificity, ownerAccountType = AccountTypes.PublicType(ownerAccountType), s.Title, s.City, Districts = Strings(s.DistrictsJson), locationIds, locations, s.Description, s.Type, s.MinPrice, MaxPrice = SearchBudgets.PublicMaximum(s), s.MinArea, s.MaxArea, s.MinRooms, s.MaxRooms, commercialTypes = Strings(s.CommercialTypesJson), landTypes = Strings(s.LandTypesJson), landPositions = Strings(s.LandPositionsJson), landZones = Strings(s.LandZonesJson), s.MinBuildability, s.MinBuildingHeight, landElectricityOptions = Strings(s.LandElectricityOptionsJson), landWaterOptions = Strings(s.LandWaterOptionsJson), landGasOptions = Strings(s.LandGasOptionsJson), landSewerOptions = Strings(s.LandSewerOptionsJson), conditions = Strings(s.ConditionsJson), buildings = Strings(s.BuildingsJson), constructionAges = Strings(s.ConstructionAgesJson), views = Strings(s.ViewsJson), s.CeilingHeight, floors = PropertyAttributes.Floors(s.FloorsJson), heatingTypes = Strings(s.HeatingTypesJson).Select(PropertyAttributes.NormalizeHeating).Distinct().ToArray(), s.Balcony, s.Elevator, s.ExcludeTopFloor, s.ExcludeGroundFloorAndBelow, s.AtticPreference, s.HigherFloorWithElevator, s.MinEnergyRating, s.AirConditioning, s.PrivateGarden, s.MoveIn, s.Financing, s.Archived, s.CreatedAt };
     }
     public static object Message(Message m) => new { m.Id, m.MatchId, m.SenderId, m.Text, m.CreatedAt, m.ReadAt };
 
@@ -663,7 +668,8 @@ public record PropertyInput(string Title, string City, string? District, string?
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] string? LandSewer = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool NoPostalAddress = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] double? MapLatitude = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] double? MapLongitude = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] double? MapLongitude = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] string? CommercialType = null);
 public record SearchInput(string Title, string City, string[]? Districts, string? Description, string Type, decimal? MinPrice, decimal? MaxPrice, decimal? MinArea, decimal? MaxArea, decimal? MinRooms, decimal? MaxRooms, bool Balcony, bool Elevator, string? MoveIn, string? Financing, bool Archived = false, string[]? LocationIds = null, string[]? Conditions = null, string[]? Buildings = null, string[]? ConstructionAges = null, string[]? Views = null, string? CeilingHeight = null, decimal[]? Floors = null, string[]? HeatingTypes = null, Guid? CreationRequestId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ExcludeTopFloor = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ExcludeGroundFloorAndBelow = false,
@@ -675,6 +681,7 @@ public record SearchInput(string Title, string City, string[]? Districts, string
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] decimal? PublicMaxPrice = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool HigherFloorWithElevator = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] string[]? LandTypes = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] string[]? CommercialTypes = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] string[]? LandPositions = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] string[]? LandZones = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] decimal? MinBuildability = null,
