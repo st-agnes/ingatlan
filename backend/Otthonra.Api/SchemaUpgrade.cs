@@ -45,10 +45,12 @@ public static class SchemaUpgrade
     public const string WholeSearchRoomsVersion = "20261221-whole-search-room-bounds";
     public const string ConstructionYearVersion = "20261221-construction-year-and-lift-floors";
     public const string LandProfilesVersion = "20261226-land-property-profiles";
+    public const string LandMapLocationVersion = "20261226-land-map-location";
     public const string DisposableResetPendingVersion = "20261129-location-reseed-pending";
     private static readonly (string Table, string Column, string Definition)[] Additions =
     [
         ("Properties", "LocationId", "varchar(255) NOT NULL DEFAULT ''"),
+        ("Properties", "NoPostalAddress", "tinyint(1) NOT NULL DEFAULT FALSE"),
         ("Properties", "PhotoSlotsJson", "longtext NULL"),
         ("Properties", "PhotoWorkAt", "datetime(6) NULL"),
         ("Properties", "LotArea", "decimal(18,2) NULL"),

@@ -104,7 +104,7 @@ public class DatabaseDeploymentTests
         var production = DatabaseDeployment.ContractHashFor("production", false, false);
         Assert.Equal(4, new[] { ordinary, fixtures, development, production }.Distinct().Count());
         Assert.Equal(fixtures, DatabaseDeployment.ContractHashFor("test", true, false));
-        Assert.Equal("20261226-deployment-initialization-v14-land-property-profiles", DatabaseDeployment.ProtocolVersion);
+        Assert.Equal("20261226-deployment-initialization-v15-land-map-location", DatabaseDeployment.ProtocolVersion);
         Assert.Equal("20261221-whole-search-room-bounds", SchemaUpgrade.WholeSearchRoomsVersion);
         Assert.Equal("20261226-land-property-profiles", SchemaUpgrade.LandProfilesVersion);
         Assert.Equal("20261217-required-catalogue-street", SchemaUpgrade.RequiredStreetVersion);

@@ -7,7 +7,7 @@ import {energyCode,knownEnergyRating} from './energy-rating.js';
 
 export const DRAFT_STORAGE_KEY = 'otthonra.onboarding.v1';
 export const DRAFT_TTL_MS = 7 * 86400000;
-export const DRAFT_EDITOR_LAYOUT_VERSION = 2;
+export const DRAFT_EDITOR_LAYOUT_VERSION = 3;
 const VERSION = 1;
 const LAST_EDITOR_STEP = 5;
 const MAX_BYTES = 100000;
@@ -78,9 +78,9 @@ export function sameDraftOrigin(draft,entityKind,origin) {
   return previous?.kind===candidate.kind && (candidate.kind==='blank'?previous.entityKind===candidate.entityKind:previous.key===candidate.key&&previous.mode===candidate.mode);
 }
 const textFields = {landType:80,landPosition:40,landZone:10,landElectricity:20,landWater:20,landGas:20,landSewer:20,title:150, description:6000, type:40, city:120, district:20, locationId:200, address:500, neighborhood:180, street:180, houseNumber:32, postalCode:4, streetId:64, condition:80, building:80, constructionAge:80, view:80, ceilingHeight:80, heatingType:80, secondaryHeatingType:80, energyRating:20, energyRatingScheme:20, minEnergyRating:20, atticPreference:20, parkingType:200, moveIn:200, financing:300};
-const numericFields = ['photoCapacity','photoPurchaseCredits','price','area','rooms','wholeRooms','halfRooms','lotArea','floor','buildingFloors','constructionYear','minPrice','maxPrice','publicMaxPrice','minArea','maxArea','minRooms','maxRooms','maxBuildability','maxBuildingHeight','minBuildability','minBuildingHeight'];
+const numericFields = ['photoCapacity','photoPurchaseCredits','price','area','rooms','wholeRooms','halfRooms','lotArea','floor','buildingFloors','constructionYear','minPrice','maxPrice','publicMaxPrice','minArea','maxArea','minRooms','maxRooms','maxBuildability','maxBuildingHeight','minBuildability','minBuildingHeight','mapLatitude','mapLongitude'];
 // sharedGarden is retained here only so old frozen creation payloads keep their receipt hash.
-const booleanFields = ['balcony','elevator','insulated','airConditioning','solarPanels','privateGarden','sharedGarden','floorIsUpperRange','excludeTopFloor','excludeGroundFloorAndBelow','hideStreet','hideHouseNumber','hideMaxPrice','isAttic','constructionYearExact','higherFloorWithElevator'];
+const booleanFields = ['balcony','elevator','insulated','airConditioning','solarPanels','privateGarden','sharedGarden','floorIsUpperRange','excludeTopFloor','excludeGroundFloorAndBelow','hideStreet','hideHouseNumber','hideMaxPrice','isAttic','constructionYearExact','higherFloorWithElevator','noPostalAddress'];
 const listFields = ['locationIds','districts','conditions','buildings','constructionAges','views','floors','heatingTypes','parkingTypes','images','landTypes','landPositions','landZones','landElectricityOptions','landWaterOptions','landGasOptions','landSewerOptions'];
 /** Persist only editable form fields. Authentication and origin metadata never enter an entity payload. */
 export function sanitizeDraftData(value = {}, kind = 'search') {
@@ -102,10 +102,17 @@ export function sanitizeDraftData(value = {}, kind = 'search') {
   if (kind === 'property' && value.addressDetails && typeof value.addressDetails === 'object') {
     result.addressDetails={};
     for (const field of ['street','houseNumber','postalCode','streetId']) if (typeof value.addressDetails[field] === 'string') result.addressDetails[field]=text(value.addressDetails[field],textFields[field]);
+    if(isLandProperty(result)&&value.addressDetails.noPostalAddress===true){
+      result.addressDetails.noPostalAddress=true;
+      if(!Object.hasOwn(result,'noPostalAddress'))result.noPostalAddress=true;
+      for(const [field,coordinate] of [['mapLatitude','latitude'],['mapLongitude','longitude']])if(!Object.hasOwn(result,field)&&Number.isFinite(value.addressDetails[coordinate]))result[field]=value.addressDetails[coordinate];
+    }
   }
   if(isLandProperty(result)){const fields=kind==='property'?LAND_PROPERTY_FIELDS:LAND_SEARCH_FIELDS,raw=Object.fromEntries(fields.filter(field=>Object.hasOwn(result,field)).map(field=>[field,result[field]]));Object.assign(result,kind==='property'?normalizePropertyLand(result):normalizeSearchLand(result),raw);}
   else for(const field of [...LAND_PROPERTY_FIELDS,...LAND_SEARCH_FIELDS])delete result[field];
-  if (kind === 'search') for (const field of ['address','neighborhood','street','houseNumber','postalCode','streetId']) delete result[field];
+  if (kind === 'search') for (const field of ['address','neighborhood','street','houseNumber','postalCode','streetId','noPostalAddress','mapLatitude','mapLongitude']) delete result[field];
+  if(kind==='property'&&result.type&&!isLandProperty(result))for(const field of ['noPostalAddress','mapLatitude','mapLongitude'])delete result[field];
+  if(kind==='property'&&result.noPostalAddress!==true&&result.noPostalAddress!=='true')for(const field of ['mapLatitude','mapLongitude'])delete result[field];
   return result;
 }
 function editorState(value = {}) {
@@ -114,16 +121,19 @@ function editorState(value = {}) {
 function normalizedDraft(value) {
   if (!value || typeof value !== 'object' || value.version !== VERSION || !validUuid(value.id) || !kinds.includes(value.kind) || !phases.includes(value.phase)) return null;
   const layoutVersion=value.editor?.layoutVersion;
-  if (layoutVersion!=null && layoutVersion!==1 && layoutVersion!==DRAFT_EDITOR_LAYOUT_VERSION) return null;
+  if (layoutVersion!=null && layoutVersion!==1 && layoutVersion!==2 && layoutVersion!==DRAFT_EDITOR_LAYOUT_VERSION) return null;
   const createdAt=Date.parse(value.createdAt),updatedAt=Date.parse(value.updatedAt),expiresAt=Date.parse(value.expiresAt);
   if (![createdAt,updatedAt,expiresAt].every(Number.isFinite) || createdAt>updatedAt || expiresAt<=updatedAt || expiresAt>updatedAt+DRAFT_TTL_MS) return null;
   // The old first topic combined location and property type. Split only its
   // navigation metadata; completed inputs and pending creation receipts stay put.
-  const legacy=layoutVersion!==DRAFT_EDITOR_LAYOUT_VERSION;
-  const storedStep=Number.isInteger(value.step)?Math.min(legacy?4:LAST_EDITOR_STEP,Math.max(0,value.step)):0;
-  const step=legacy&&storedStep>0?storedStep+1:storedStep;
-  const editor=legacy?{...value.editor,completedSteps:(Array.isArray(value.editor?.completedSteps)?value.editor.completedSteps:[])
-    .filter(index=>Number.isInteger(index)&&index>=0&&index<=4).flatMap(index=>index===0?[0,1]:[index+1])}:value.editor;
+  const combined=layoutVersion==null||layoutVersion===1;
+  const storedStep=Number.isInteger(value.step)?Math.min(combined?4:LAST_EDITOR_STEP,Math.max(0,value.step)):0;
+  const reorder=index=>value.kind==='property'&&layoutVersion!==DRAFT_EDITOR_LAYOUT_VERSION?(index===0?1:index===1?0:index):index;
+  const step=reorder(combined&&storedStep>0?storedStep+1:storedStep);
+  const oldCompleted=Array.isArray(value.editor?.completedSteps)?value.editor.completedSteps:[];
+  const editor=layoutVersion!==DRAFT_EDITOR_LAYOUT_VERSION?{...value.editor,completedSteps:oldCompleted
+    .filter(index=>Number.isInteger(index)&&index>=0&&index<=(combined?4:LAST_EDITOR_STEP))
+    .flatMap(index=>combined&&index===0?[0,1]:[combined?index+1:index]).map(reorder)}:value.editor;
   const result={version:VERSION,id:value.id.toLowerCase(),kind:value.kind,data:sanitizeDraftData(value.data,value.kind),step,phase:value.phase,editor:editorState(editor),createdAt:new Date(createdAt).toISOString(),updatedAt:new Date(updatedAt).toISOString(),expiresAt:new Date(expiresAt).toISOString()};
   // Editable legacy searches adopt whole bounds. Frozen creations retain the
   // original payload so retries still match an already accepted receipt.

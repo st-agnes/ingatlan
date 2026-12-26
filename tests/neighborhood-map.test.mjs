@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
-import {boundsIntersect,chooseVisibleCities,pointInGeometry,geometryArea,neighborhoodZoom,chooseVisibleNeighborhoods,chooseSmallestFeature,validateNeighborhoodHierarchy,neighborhoodAncestors,validatePlaceLabels,preparePlaceLabels,chooseVisiblePlaceLabels,chooseLabelHit,selectablePlaceLabelLayout,demoDistanceToGeometryKm,selectedBounds} from '../dist/location-map.js';
+import {boundsIntersect,chooseVisibleCities,pointInGeometry,geometryArea,neighborhoodZoom,chooseVisibleNeighborhoods,chooseSmallestFeature,validateNeighborhoodHierarchy,neighborhoodAncestors,validatePlaceLabels,preparePlaceLabels,chooseVisiblePlaceLabels,chooseLabelHit,selectablePlaceLabelLayout,demoDistanceToGeometryKm,selectedBounds,mountPropertyPointPicker} from '../dist/location-map.js';
 
 // Synthetic WGS84 rectangles exercise display picking, never address geocoding.
 const ring=(west,south,east,north)=>[[west,south],[east,south],[east,north],[west,north],[west,south]];
@@ -453,4 +453,12 @@ test('malformed, stale, cyclic and cross-city hierarchy metadata fails before ma
   const f=hierarchyFixture();mutate(f);
   assert.throws(()=>validateNeighborhoodHierarchy(f.value,f.manifest,f.getLocation),/hierarchiája nem érvényes/);
  }
+});
+
+
+test('private pin picker rejects missing callbacks and malformed/out-of-range points before loading map assets',()=>{
+ assert.throws(()=>mountPropertyPointPicker(null,{onChange(){}}),TypeError);
+ assert.throws(()=>mountPropertyPointPicker({},{}),TypeError);
+ for(const point of [{latitude:NaN,longitude:19},{latitude:47,longitude:Infinity},{latitude:'47',longitude:19},{latitude:0,longitude:0},{latitude:47},{latitude:90,longitude:19},[19,47]])
+  assert.throws(()=>mountPropertyPointPicker({},{point,onChange(){}}),TypeError);
 });

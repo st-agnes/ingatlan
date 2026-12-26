@@ -56,7 +56,8 @@ public sealed class Property
         get => enteredStreet ?? (string.IsNullOrEmpty(StreetId) ? "" : StreetCatalog.Get(StreetId)?.StreetName ?? "");
         set => enteredStreet = value;
     }
-    public string StreetId { get; set; } = "";
+    public string? StreetId { get; set; } = "";
+    public bool NoPostalAddress { get; set; }
     internal void AcceptStreet(PostalStreet street) { StreetId = street.Id; enteredStreet = null; }
     public string HouseNumber { get; set; } = "";
     public string PostalCode { get; set; } = "";
@@ -307,7 +308,7 @@ public sealed class UserReport
 public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
 {
     private static readonly string[] PropertyAddressFields = [nameof(Property.StreetId), nameof(Property.City), nameof(Property.District),
-        nameof(Property.LocationId), nameof(Property.HouseNumber), nameof(Property.PostalCode)];
+        nameof(Property.LocationId), nameof(Property.HouseNumber), nameof(Property.PostalCode), nameof(Property.NoPostalAddress), nameof(Property.Type)];
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
         // Configure every application/initializer/test context consistently.
@@ -342,14 +343,19 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
             // Validate internal EF writers as well as HTTP saves. Ordinary
             // photo/credit/match work never repeats address validation, and this
             // bounded catalogue lookup makes no SQL or provider request.
-            if (entry.State == EntityState.Added || PropertyAddressFields.Any(name => entry.Property(name).IsModified))
+            if (entry.State == EntityState.Added || PropertyAddressFields.Any(name => entry.Property(name).IsModified)
+                || entry.Entity.NoPostalAddress && entry.Property(nameof(Property.Position)).IsModified)
             {
                 var property = entry.Entity;
-                var street = StreetCatalog.ResolveProperty(property, property.StreetId)
-                    ?? throw new ApiException(400, "Az ingatlan közterületének szerepelnie kell az utcakatalógusban.");
-                property.HouseNumber = PropertyGeocodingAddress.NormalizeHouseNumber(property.HouseNumber);
-                property.AcceptStreet(street);
-                property.Address = street.StreetName + " " + property.HouseNumber;
+                if (property.NoPostalAddress) PropertyMapLocation.ValidateStored(property);
+                else
+                {
+                    var street = StreetCatalog.ResolveProperty(property, property.StreetId)
+                        ?? throw new ApiException(400, "Az ingatlan közterületének szerepelnie kell az utcakatalógusban.");
+                    property.HouseNumber = PropertyGeocodingAddress.NormalizeHouseNumber(property.HouseNumber);
+                    property.AcceptStreet(street);
+                    property.Address = street.StreetName + " " + property.HouseNumber;
+                }
             }
             if (LandAttributes.IsLand(entry.Entity.Type)) LandAttributes.ClearResidential(entry.Entity);
             else LandAttributes.Clear(entry.Entity);
@@ -495,7 +501,8 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
         b.Entity<Property>().Navigation(property => property.NeighborhoodMemberships).AutoInclude();
         b.Entity<SearchRequest>().Navigation(search => search.LocationSelections).AutoInclude();
         b.Entity<PropertyNeighborhood>().Property(x => x.NeighborhoodId).HasMaxLength(64).UseCollation("ascii_bin").HasCharSet("ascii");
-        b.Entity<Property>().Property(x => x.StreetId).HasMaxLength(64).UseCollation("ascii_bin").HasCharSet("ascii").IsRequired();
+        b.Entity<Property>().Property(x => x.StreetId).HasMaxLength(64).UseCollation("ascii_bin").HasCharSet("ascii").IsRequired(false);
+        b.Entity<Property>().Property(x => x.NoPostalAddress).HasDefaultValue(false);
         b.Entity<UserNotification>().Property(x => x.EventKey).HasMaxLength(160).UseCollation("ascii_bin").HasCharSet("ascii");
         b.Entity<UserNotification>().Property(x => x.EntityKind).HasMaxLength(20);
         b.Entity<Property>().Property(x => x.CreationRequestHash).HasMaxLength(64).UseCollation("ascii_bin").HasCharSet("ascii");
@@ -550,7 +557,7 @@ public static class Dto
         var location = LocationCatalog.ForProperty(p);
         var neighborhoods = PropertyNeighborhoods(p, location);
         var result = new { p.Id, p.OwnerId, publicListingKey = p.PublicListingKey ?? PublicLanding.SourceKey("property", p.Id), ownerFirstName = ownerGivenName is null ? PublicProfile.FirstName(ownerName) : PublicProfile.GivenName(ownerGivenName), ownerAccountType = AccountTypes.PublicType(ownerAccountType), p.Title, p.City, p.District, neighborhood = string.Join(", ", neighborhoods.Select(area => area.Name)), Address = own && includeOwnedLocationDetails ? p.Address : PublicAddress(p), publicAddress = PublicAddress(p), street = p.HideStreet ? "" : p.Street, houseNumber = p.HideStreet || p.HideHouseNumber ? "" : p.HouseNumber, p.HideStreet, hideHouseNumber = p.HideStreet || p.HideHouseNumber,
-            addressDetails = own && includeOwnedLocationDetails ? new { street = p.Street, streetId = p.StreetId, houseNumber = p.HouseNumber, postalCode = p.PostalCode,
+            addressDetails = own && includeOwnedLocationDetails ? new { noPostalAddress = p.NoPostalAddress, street = p.Street, streetId = p.StreetId, houseNumber = p.HouseNumber, postalCode = p.PostalCode,
                 latitude = p.Latitude, longitude = p.Longitude, geocodedAt = p.GeocodedAt,
                 provider = p.GeocodingProvider, quality = p.GeocodingQuality,
                 geocodingStatus = p.Latitude.HasValue && p.Longitude.HasValue ? "located" : "missing" } : null,
@@ -653,7 +660,10 @@ public record PropertyInput(string Title, string City, string? District, string?
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] string? LandElectricity = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] string? LandWater = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] string? LandGas = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] string? LandSewer = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] string? LandSewer = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool NoPostalAddress = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] double? MapLatitude = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] double? MapLongitude = null);
 public record SearchInput(string Title, string City, string[]? Districts, string? Description, string Type, decimal? MinPrice, decimal? MaxPrice, decimal? MinArea, decimal? MaxArea, decimal? MinRooms, decimal? MaxRooms, bool Balcony, bool Elevator, string? MoveIn, string? Financing, bool Archived = false, string[]? LocationIds = null, string[]? Conditions = null, string[]? Buildings = null, string[]? ConstructionAges = null, string[]? Views = null, string? CeilingHeight = null, decimal[]? Floors = null, string[]? HeatingTypes = null, Guid? CreationRequestId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ExcludeTopFloor = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ExcludeGroundFloorAndBelow = false,

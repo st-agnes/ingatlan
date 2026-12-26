@@ -20,13 +20,14 @@ public interface IPropertyGeocoder
 /// <summary>Coordinates belong to one owner's one property. This service never shares address results.</summary>
 public sealed class PropertyGeocodingService(IPropertyGeocoder geocoder)
 {
-    public static string AddressKey(Property property) => PropertyGeocodingAddress.Key(Address(property));
+    public static string AddressKey(Property property) => property.NoPostalAddress ? PropertyMapLocation.Key(property) : PropertyGeocodingAddress.Key(Address(property));
 
     private static PropertyGeocodingRequest Address(Property property) => PropertyGeocodingAddress.Validate(new(
         property.OwnerId, property.Id, property.City, property.Street, property.HouseNumber, property.PostalCode, property.LocationId));
 
     public async Task UpdateAsync(Property property, CancellationToken cancellationToken = default)
     {
+        if (property.NoPostalAddress) { PropertyMapLocation.Stamp(property); return; }
         var address = Address(property);
         // Persist the same spelling that is sent to Google, even when an
         // equivalent spelling can reuse this property's existing coordinates.

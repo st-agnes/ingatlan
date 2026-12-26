@@ -108,6 +108,8 @@ ALTER TABLE `Properties` DROP INDEX `IX_Properties_OwnerId_CreationRequestId`,
 ALTER TABLE `SearchRequests` DROP INDEX `IX_SearchRequests_OwnerId_CreationRequestId`,
   DROP COLUMN `CreationRequestId`, DROP COLUMN `CreationRequestHash`;
 ALTER TABLE `Properties` DROP CHECK `CK_Properties_RequiredStreet`;
+ALTER TABLE `Properties` DROP COLUMN `NoPostalAddress`;
+DELETE FROM `__OtthonraSchemaVersions` WHERE `Version`='20261226-land-map-location';
 ALTER TABLE `Properties` DROP CHECK `CK_Properties_ConstructionYear`;
 DELETE FROM `__OtthonraSchemaVersions` WHERE `Version`='20261221-construction-year-and-lift-floors';
 ALTER TABLE `Properties`

@@ -32,7 +32,10 @@ public sealed class LocationStorageSchemaTests
         Assert.Contains("`Position` point NOT NULL", sql);
         Assert.Contains("SRID 4326", sql);
         Assert.Contains("SPATIAL INDEX `SX_Properties_Position`", sql);
-        Assert.False(property.FindProperty(nameof(Property.StreetId))!.IsNullable);
+        Assert.True(property.FindProperty(nameof(Property.StreetId))!.IsNullable);
+        Assert.False(property.FindProperty(nameof(Property.NoPostalAddress))!.IsNullable);
+        Assert.Contains("`NoPostalAddress`=0 AND `StreetId` IS NOT NULL", sql);
+        Assert.Contains("`NoPostalAddress`=1", sql);
         Assert.Contains("`StreetId` varchar(64)", sql);
         Assert.Contains("CONSTRAINT `" + StreetData.RequiredStreetConstraint + "` CHECK", sql);
         foreach (var column in new[] { "Latitude", "Longitude", "NeighborhoodIdsJson", "LocationIdsJson", "SecondaryHeatingType", "SharedGarden", "Street" })

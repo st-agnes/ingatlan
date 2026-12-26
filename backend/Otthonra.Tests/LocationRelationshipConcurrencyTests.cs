@@ -32,6 +32,11 @@ public sealed class LocationRelationshipConcurrencyTests
             StreetId = "street:aae22ff8e2d0fa698c0291dc", HouseNumber = "1",
             Price = 60_000_000m, Area = 60m, Rooms = 3m, Condition = "Jó", Floor = 2m, BuildingFloors = 5,
             NeighborhoodIdsJson = JsonSerializer.Serialize(originalNeighborhoods) };
+        var mapProperty = new Property { OwnerId = owner.Id };
+        Rules.Apply(mapProperty, new PropertyInput("Cím nélküli telek", "Debrecen", null, null, null, null,
+            "Telek", 20_000_000, 900, 0, null, null, null, null, false, [], LocationId: "city:Debrecen",
+            NoPostalAddress: true, MapLatitude: 47.53, MapLongitude: 21.62));
+        PropertyMapLocation.Stamp(mapProperty);
 
         await using var setup = Context();
         // This guarded CI unit test runs before the normal API startup. The
@@ -39,14 +44,14 @@ public sealed class LocationRelationshipConcurrencyTests
         await setup.Database.EnsureCreatedAsync(ct);
         try
         {
-            setup.Users.Add(owner); setup.SearchRequests.Add(search); setup.Properties.Add(property);
+            setup.Users.Add(owner); setup.SearchRequests.Add(search); setup.Properties.AddRange(property, mapProperty);
             await setup.SaveChangesAsync(ct);
 
             // Validate the actual MySQL constraints without bypassing the API
             // through an invented noncanonical stored street/name pair.
             var nullStreet = await Assert.ThrowsAsync<MySqlException>(() => setup.Database.ExecuteSqlInterpolatedAsync(
                 $"UPDATE `Properties` SET `StreetId`=NULL WHERE `Id`={property.Id}", ct));
-            Assert.Equal(1048, nullStreet.Number);
+            Assert.Equal(3819, nullStreet.Number);
             var emptyStreet = await Assert.ThrowsAsync<MySqlException>(() => setup.Database.ExecuteSqlInterpolatedAsync(
                 $"UPDATE `Properties` SET `StreetId`='' WHERE `Id`={property.Id}", ct));
             Assert.Equal(3819, emptyStreet.Number);
@@ -56,6 +61,16 @@ public sealed class LocationRelationshipConcurrencyTests
             var emptyHouse = await Assert.ThrowsAsync<MySqlException>(() => setup.Database.ExecuteSqlInterpolatedAsync(
                 $"UPDATE `Properties` SET `HouseNumber`='' WHERE `Id`={property.Id}", ct));
             Assert.Equal(3819, emptyHouse.Number);
+            Assert.True(await setup.Properties.AsNoTracking().AnyAsync(row => row.Id == mapProperty.Id
+                && row.NoPostalAddress && row.StreetId == null && row.Position != null, ct));
+            foreach (var sql in new[] {
+                "`NoPostalAddress`=0", "`Type`='Lakás'", "`StreetId`='street:aae22ff8e2d0fa698c0291dc'",
+                "`HouseNumber`='1'", "`PostalCode`='4025'", "`Address`='Böszörményi út 1'", "`HideStreet`=0", "`HideHouseNumber`=0" })
+            {
+                var invalidMap = await Assert.ThrowsAsync<MySqlException>(() => setup.Database.ExecuteSqlRawAsync(
+                    "UPDATE `Properties` SET " + sql + " WHERE `Id`={0}", [mapProperty.Id], ct));
+                Assert.Equal(3819, invalidMap.Number);
+            }
 
             await using (var editorA = Context())
             await using (var editorB = Context())
@@ -116,6 +131,7 @@ public sealed class LocationRelationshipConcurrencyTests
             await cleanup.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM `PropertyNeighborhoods` WHERE `PropertyId`={property.Id}");
             await cleanup.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM `SearchLocations` WHERE `SearchRequestId`={search.Id}");
             await cleanup.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM `Properties` WHERE `Id`={property.Id}");
+            await cleanup.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM `Properties` WHERE `Id`={mapProperty.Id}");
             await cleanup.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM `SearchRequests` WHERE `Id`={search.Id}");
             await cleanup.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM `Users` WHERE `Id`={owner.Id}");
         }

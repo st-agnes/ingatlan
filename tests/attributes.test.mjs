@@ -393,6 +393,8 @@ test('each utility has distinct fixed illustrations for unknown, plot, street an
   for(const image of illustrations){
    assert.match(image,/<svg[^>]*viewBox="0 0 160 104"[^>]*aria-hidden="true"/);
    assert.doesNotMatch(image,/undefined|NaN|<script|<foreignObject|(?:href|src)="https?:/);
+   assert.equal((image.match(/data-utility-device=/g)||[]).length,1,'A utility state contains one solid device, never ghost copies');
+   assert.doesNotMatch(image,/\bopacity=|filter:/,'Unavailable and unknown states use clear symbols rather than transparent overlapping artwork');
   }
   const arbitrary=attributeCardIllustration(kind,'<script>alert(1)</script>');
   assert.doesNotMatch(arbitrary,/<script/);

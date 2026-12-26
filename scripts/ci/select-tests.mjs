@@ -107,7 +107,7 @@ assign([
   'MatchingGeographyTests', 'MatchingRankingTests', 'MatchingTests',
   'NeighborhoodMatchingTests', 'NeighborhoodRuntimeDataTests', 'NotificationVisitsTests',
   'PasswordValidationTests', 'PaymentSignatureTests', 'PhoneRequirementTests', 'PrebuiltStreetCatalogParityTests',
-  'PrebuiltStreetIndexFormatTests', 'PropertyAddressValidationTests', 'PropertyAttributeTests', 'PropertyGeocodingTests',
+  'PrebuiltStreetIndexFormatTests', 'PropertyAddressValidationTests', 'PropertyAttributeTests', 'PropertyGeocodingTests', 'PropertyMapLocationTests',
   'PublicBudgetPublicTests', 'PublicBudgetTests', 'PublicLandingTests',
   'PublicListingConnectionsTests', 'PublicListingContextTests', 'PublicListingsTests',
   'PublicProfileTests', 'PublicSeoTests', 'PublicSitemapTests', 'RecommendationQueryTests', 'RequiredPropertyAttributesTests', 'SchemaAndInputTests',
@@ -176,6 +176,7 @@ export const SOURCE_OWNERS = Object.freeze({
 export const FULL_VALIDATION_PATHS = Object.freeze([
   'dist/data/credit-pricing.json', 'scripts/generate-credit-pricing.mjs',
   'backend/Otthonra.Api/PropertyAddressValidation.cs',
+  'backend/Otthonra.Api/PropertyMapLocation.cs',
   'backend/Otthonra.Api/Data/test-property-addresses.json',
   'backend/Otthonra.Api/CreditPricing.cs', 'backend/Otthonra.Api/PropertyPhotoTerms.cs',
   'backend/Otthonra.Api/PropertyPhotos.cs', 'backend/Otthonra.Api/R2PhotoStorage.cs', 'backend/Otthonra.Api/PropertyImageProcessor.cs',

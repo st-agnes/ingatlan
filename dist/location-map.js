@@ -1,5 +1,5 @@
-// Public, display-only neighborhood map. Search membership still uses the full
-// canonical boundaries in MySQL; this module never handles property addresses.
+// Public neighborhood selection and an owner-only property point picker.
+// Canonical search membership and point validation remain authoritative in MySQL.
 import {MAX_SEARCH_LOCATIONS, expandLocationSelections, toggleMapLocation} from './locations.js';
 
 const DATA_ROOT = new URL('./data/map/', import.meta.url);
@@ -18,7 +18,7 @@ const assetPromises = new Map();
 const featureAreas = new WeakMap();
 const hierarchyDepths = new WeakMap();
 const EMPTY_PARENTS = Object.freeze(Object.create(null));
-let manifestPromise, mapLibrePromise;
+let manifestPromise, pointPickerManifestPromise, mapLibrePromise;
 let demoRegistryPromise;
 const demoGeometryLayers = new Map();
 let moduleAttempt = 0;
@@ -256,6 +256,29 @@ async function requestJSON(url, signal) {
     if (text.length > 8000000) throw new Error('A térképadatok túl nagyok.');
     return JSON.parse(text);
   } finally { clearTimeout(timeout); signal?.removeEventListener('abort', abort); }
+}
+
+function addMapAttribution(map) {
+  let attribution;
+  map.addControl({
+    onAdd() {
+      attribution = document.createElement('div');
+      attribution.className = 'maplibregl-ctrl maplibregl-ctrl-attrib';
+      attribution.setAttribute('aria-label', 'Térkép forrásai');
+      const inner = document.createElement('div'); inner.className = 'maplibregl-ctrl-attrib-inner';
+      for (const [label, href] of [
+        ['OpenFreeMap', 'https://openfreemap.org/'],
+        ['© OpenMapTiles', 'https://openmaptiles.org/'],
+        ['© OpenStreetMap contributors', 'https://www.openstreetmap.org/copyright']
+      ]) {
+        if (inner.childNodes.length) inner.append(document.createTextNode(' · '));
+        const link = document.createElement('a'); link.textContent = label; link.href = href;
+        link.target = '_blank'; link.rel = 'noopener noreferrer'; inner.append(link);
+      }
+      attribution.append(inner); return attribution;
+    },
+    onRemove() { attribution?.remove(); }
+  }, 'bottom-right');
 }
 
 function validateManifest(value) {
@@ -826,26 +849,7 @@ export function createLocationMap(container, {selectedIds = [], getLocation, onS
       map.addControl(new library.NavigationControl({showCompass: false}), 'top-left');
       // Fixed credits remain visible when remote TileJSON cannot load. A custom
       // control avoids duplicate provider/source attribution strings.
-      let attribution;
-      map.addControl({
-        onAdd() {
-          attribution = document.createElement('div');
-          attribution.className = 'maplibregl-ctrl maplibregl-ctrl-attrib';
-          attribution.setAttribute('aria-label', 'Térkép forrásai');
-          const inner = document.createElement('div'); inner.className = 'maplibregl-ctrl-attrib-inner';
-          for (const [label, href] of [
-            ['OpenFreeMap', 'https://openfreemap.org/'],
-            ['© OpenMapTiles', 'https://openmaptiles.org/'],
-            ['© OpenStreetMap contributors', 'https://www.openstreetmap.org/copyright']
-          ]) {
-            if (inner.childNodes.length) inner.append(document.createTextNode(' · '));
-            const link = document.createElement('a'); link.textContent = label; link.href = href;
-            link.target = '_blank'; link.rel = 'noopener noreferrer'; inner.append(link);
-          }
-          attribution.append(inner); return attribution;
-        },
-        onRemove() { attribution?.remove(); }
-      }, 'bottom-right');
+      addMapAttribution(map);
       map.on('error', () => { if (!disposed) { backgroundUnavailable = true; if (ready && !failed) { retry.hidden = false; refreshStatus(); } } });
       await new Promise((resolve, reject) => {
         const timeout = setTimeout(() => finish(false), REQUEST_TIMEOUT);
@@ -899,4 +903,153 @@ export function createLocationMap(container, {selectedIds = [], getLocation, onS
       retry.removeEventListener('click', retryClick); map?.remove(); outlineCache.clear(); currentLabels = []; currentOutlines = []; container.replaceChildren();
     }
   };
+}
+
+// A pin editor needs no selectable-label registry or boundary layers.
+function getPointPickerManifest() {
+  if (!pointPickerManifestPromise) pointPickerManifestPromise = Promise.all([
+    requestJSON(new URL('index.json', DATA_ROOT)), requestJSON(new URL('style.json', DATA_ROOT))
+  ]).then(([index, style]) => ({...validateManifest(index), style}))
+    .catch(error => { pointPickerManifestPromise = null; throw error; });
+  return pointPickerManifestPromise;
+}
+function propertyPickerPoint(value) {
+  if (value == null) return null;
+  if (!value || typeof value !== 'object' || Array.isArray(value)
+      || typeof value.latitude !== 'number' || typeof value.longitude !== 'number'
+      || !Number.isFinite(value.latitude) || !Number.isFinite(value.longitude)
+      || value.latitude < 45.5 || value.latitude > 49 || value.longitude < 15.5 || value.longitude > 23.5)
+    throw new TypeError('A telek helyét Magyarország térképén jelöld meg.');
+  return {latitude: Number(value.latitude.toFixed(7)), longitude: Number(value.longitude.toFixed(7))};
+}
+
+/** An owner-only point editor. Coordinates are neither persisted nor published here. */
+export function mountPropertyPointPicker(container, {location, point = null, onChange, onError} = {}) {
+  if (!container || typeof onChange !== 'function') throw new TypeError('A telek térképes helyszínválasztójának beállításai hiányoznak.');
+  let current = propertyPickerPoint(point), selectedLocation = location, map, marker, library, manifest;
+  let disposed = false, ready = false, booting = false, frame = 0, bootAbort, generation = 0;
+  let pendingFocus = true, failed = false, lastSize = '';
+  const snapshot = () => current ? {...current} : null;
+  container.classList.add('location-map', 'property-point-picker');
+  container.innerHTML = '<div class="location-map-heading"><strong>Jelöld meg a telek helyét!</strong><span>Kattints a térképre, vagy húzd a jelölőt a megfelelő helyre.</span></div><div class="location-map-canvas" role="region" aria-label="A telek helyének kijelölése a térképen"></div><div class="location-map-overlay"><div class="location-map-status" role="status" aria-live="polite">Térkép betöltése…</div><button type="button" class="location-map-retry" hidden>Újrapróbálom</button></div><div class="property-point-actions"><button type="button" class="property-point-center" disabled>Jelölő a térkép közepére</button><span class="property-point-state" role="status" aria-live="polite"></span></div>';
+  const canvas = container.querySelector('.location-map-canvas'), status = container.querySelector('.location-map-status');
+  const retry = container.querySelector('.location-map-retry'), center = container.querySelector('.property-point-center');
+  const pointStatus = container.querySelector('.property-point-state');
+  const visible = () => !disposed && !document.hidden && canvas.getBoundingClientRect().width > 0 && canvas.getBoundingClientRect().height > 0;
+  const tell = message => { if (!disposed) status.textContent = message; };
+  function fail() {
+    if (disposed) return;
+    const first = !failed; failed = true; ready = false; center.disabled = true; retry.hidden = false;
+    tell('A térkép most nem tölthető be. Próbáld újra később.');
+    if (first) try { onError?.('A telek térképes helyszínválasztója most nem érhető el.'); } catch {}
+  }
+  function paintPoint() {
+    if (disposed) return;
+    pointStatus.textContent = current ? 'A telek helyét megjelölted.' : 'Még nem jelölted meg a telek helyét.';
+    if (!ready || !map) return;
+    if (!current) { marker?.remove(); marker = null; return; }
+    const creating = !marker;
+    if (creating) {
+      marker = new library.Marker({color: '#cf6b3b', draggable: true, scale: 1.1});
+      const own = marker;
+      marker.getElement().classList.add('property-point-marker');
+      marker.getElement().setAttribute('aria-label', 'A telek kijelölt helye; húzással módosíthatod.');
+      marker.on('dragend', () => {
+        if (disposed || marker !== own || !ready) return;
+        const value = own.getLngLat(); choosePoint({latitude: value.lat, longitude: value.lng});
+      });
+    }
+    marker.setLngLat([current.longitude, current.latitude]);
+    if (creating) marker.addTo(map);
+  }
+  function setPoint(value, {notify = false, focus = false} = {}) {
+    if (disposed) return;
+    current = propertyPickerPoint(value); paintPoint();
+    if (focus && current && ready && visible()) map.jumpTo({center: [current.longitude, current.latitude], zoom: Math.max(map.getZoom(), 16)});
+    if (notify) try { onChange(snapshot()); } catch {
+      tell('A kijelölt helyet nem sikerült átadni. Jelöld ki újra.');
+      try { onError?.('A telek kijelölt helyét most nem sikerült átadni.'); } catch {}
+    }
+  }
+  function choosePoint(value) {
+    if (!ready || disposed) return;
+    try { setPoint(value, {notify: true}); if (!failed) tell(''); }
+    catch { tell('A telek helyét Magyarország térképén jelöld meg.'); paintPoint(); }
+  }
+  function focusTown() {
+    if (!ready || !visible()) return;
+    const value = selectedLocation, id = typeof value === 'string' ? value : value?.id;
+    let target = manifest.focus[id];
+    if (!target && value?.city) target = manifest.focus['city:' + value.city];
+    pendingFocus = false;
+    if (validBounds(target)) map.fitBounds([[target[0], target[1]], [target[2], target[3]]], {padding: 28, maxZoom: 15, duration: 0});
+    else map.jumpTo({center: [19.5, 47.16], zoom: 7});
+  }
+  function focus(value = selectedLocation) { if (disposed) return; selectedLocation = value; pendingFocus = true; focusTown(); }
+  function resize() {
+    if (!ready || !map || !visible()) return;
+    const size = `${canvas.clientWidth}:${canvas.clientHeight}:${window.devicePixelRatio || 1}`;
+    if (size !== lastSize) { lastSize = size; map.resize(); map.triggerRepaint(); }
+    if (pendingFocus) focusTown();
+  }
+  function scheduleResize() {
+    if (disposed || frame) return;
+    frame = requestAnimationFrame(() => { frame = 0; resize(); });
+  }
+  function click(event) {
+    if (event.originalEvent?.target?.closest?.('.property-point-marker')) return;
+    const value = event.lngLat; if (value) choosePoint({latitude: value.lat, longitude: value.lng});
+  }
+  function placeCenter() { if (ready && !disposed) { const value = map.getCenter(); choosePoint({latitude: value.lat, longitude: value.lng}); } }
+  const focusIn = () => map?.scrollZoom.enable();
+  const focusOut = event => { if (!canvas.contains(event.relatedTarget)) map?.scrollZoom.disable(); };
+  const visibility = () => { if (document.hidden) map?.stop(); else scheduleResize(); };
+  const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(scheduleResize) : null;
+  observer?.observe(canvas); canvas.addEventListener('focusin', focusIn); canvas.addEventListener('focusout', focusOut);
+  center.addEventListener('click', placeCenter);
+  document.addEventListener('visibilitychange', visibility); window.addEventListener('resize', scheduleResize);
+  async function boot() {
+    if (disposed || booting) return;
+    booting = true; ready = false; failed = false; center.disabled = true; retry.hidden = true; tell('Térkép betöltése…');
+    const attempt = ++generation; bootAbort?.abort(); bootAbort = new AbortController(); const signal = bootAbort.signal;
+    marker?.remove(); marker = null; map?.remove(); map = null;
+    try {
+      const [renderer, index] = await Promise.all([loadMapLibre(), getPointPickerManifest()]);
+      if (disposed || attempt !== generation) return;
+      library = renderer; manifest = index; lastSize = '';
+      map = new library.Map({container: canvas, style: structuredClone(index.style), center: current ? [current.longitude, current.latitude] : [19.5, 47.16], zoom: current ? 16 : 7,
+        minZoom: 6, maxZoom: 20.5, maxBounds: [[15.5, 45.5], [23.5, 49]], trackResize: false,
+        bearing: 0, pitch: 0, maxPitch: 0, dragRotate: false, pitchWithRotate: false, touchPitch: false,
+        scrollZoom: false, doubleClickZoom: false, fadeDuration: 0, attributionControl: false,
+        locale: {'NavigationControl.ZoomIn': 'Nagyítás', 'NavigationControl.ZoomOut': 'Kicsinyítés', 'AttributionControl.ToggleAttribution': 'Források'}});
+      map.touchZoomRotate.disableRotation(); map.keyboard?.disableRotation?.();
+      map.addControl(new library.NavigationControl({showCompass: false}), 'top-left'); addMapAttribution(map);
+      map.on('error', () => {
+        if (disposed || attempt !== generation) return;
+        retry.hidden = false; if (ready) tell('A háttértérkép egy része most nem érhető el.');
+      });
+      await new Promise((resolve, reject) => {
+        const instance = map, timeout = setTimeout(() => finish(false), REQUEST_TIMEOUT);
+        const loaded = () => finish(true), aborted = () => finish(false);
+        function finish(success) { clearTimeout(timeout); instance.off('load', loaded); signal.removeEventListener('abort', aborted); success ? resolve() : reject(new Error('A térkép betöltése megszakadt.')); }
+        instance.on('load', loaded); signal.addEventListener('abort', aborted, {once: true});
+        if (signal.aborted) finish(false);
+      });
+      if (disposed || attempt !== generation) return;
+      ready = true; failed = false; center.disabled = false; retry.hidden = true; tell(''); paintPoint();
+      map.on('click', click); map.getCanvas().style.cursor = 'crosshair'; pendingFocus = !current;
+      if (pendingFocus) focusTown(); resize();
+    } catch { if (!disposed && attempt === generation) fail(); }
+    finally { if (attempt === generation) booting = false; }
+  }
+  const retryClick = () => { if (disposed || booting) return; pointPickerManifestPromise = null; void boot(); };
+  retry.addEventListener('click', retryClick); paintPoint(); void boot();
+  function dispose() {
+    if (disposed) return;
+    disposed = true; generation++; bootAbort?.abort(); if (frame) cancelAnimationFrame(frame); observer?.disconnect();
+    canvas.removeEventListener('focusin', focusIn); canvas.removeEventListener('focusout', focusOut); center.removeEventListener('click', placeCenter);
+    retry.removeEventListener('click', retryClick); document.removeEventListener('visibilitychange', visibility); window.removeEventListener('resize', scheduleResize);
+    marker?.remove(); marker = null; map?.remove(); map = null; container.replaceChildren(); container.classList.remove('property-point-picker');
+  }
+  return {getPoint: snapshot, setPoint, focus, resize, dispose, destroy: dispose};
 }

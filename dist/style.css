@@ -1335,3 +1335,14 @@ button.public-author-name:focus-visible{outline:3px solid #cc996d;outline-offset
 .onboarding-free-label{position:absolute;top:0;left:24px;z-index:0;max-width:calc(100% - 48px);padding:7px 16px 14px;border:1px solid #e29a5b;border-radius:10px;background:#f4aa63;color:#4a2d16;box-shadow:0 -3px 12px #9c4a1617;font-size:14px;font-weight:750;line-height:20px}
 .onboarding-form-shell>.onboarding-editor{position:relative;z-index:1;margin:0}
 @media(max-width:720px){[data-land-fields] .attribute-image-choices{grid-template-columns:repeat(2,minmax(0,1fr))}.land-buildability-scale{font-size:10px}.land-utilities-grid.amenity-card-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.onboarding-free-label{left:16px;max-width:calc(100% - 32px);font-size:13px}}
+
+/* Addressless land uses a point instead of fictitious street data. */
+.property-map-address-mode{margin:0 0 18px}
+.property-map-address-mode[hidden],.property-map-address-details[hidden],#property-postal-address-fields[hidden]{display:none!important}
+.property-map-address-details{padding:16px;border:1px solid #d5e0cc;border-radius:10px;background:#f3f6ed}
+.property-map-address-details>p:first-child{margin:0 0 12px;font-size:14px;line-height:1.6}
+.property-map-address-actions{display:flex;align-items:center;flex-wrap:wrap;gap:12px 18px}
+.property-map-address-actions .text-link{padding:4px 0;font-size:13px;text-decoration:underline;text-underline-offset:3px}
+.property-map-address-details .editor-field-error{margin-top:12px}
+.property-point-picker{min-width:0;margin:16px 0}
+@media(max-width:720px){.property-map-address-actions{align-items:flex-start;flex-direction:column}.property-map-address-actions>.btn{width:100%;justify-content:center}}
