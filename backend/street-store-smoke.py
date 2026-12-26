@@ -1,6 +1,7 @@
 """Packaged postal catalogue and indexed association checks in disposable CI MySQL only.
 
-record/verify are read-only database checks. stale deliberately clears one
+record/verify inspect stable database state; constraint probes always roll back.
+stale deliberately clears one
 association and its version in the disposable service; after an API restart,
 rebuilt proves that backfill changes only StreetId and runs once per version.
 """
@@ -64,6 +65,7 @@ def markers(container, header):
     assert len(association) == 3 and association[0] == header['datasetVersion'] \
         and association[1] == '20261226-postal-or-map-land-v3' and association[2]
     assert query(container, 'SELECT COUNT(*) FROM __OtthonraStreetAssociation') == '1'
+    assert query(container, "SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version IN ('20261217-required-catalogue-street','20261226-land-map-location')") == '2', 'Both postal and map-land schema contracts must be initialized.'
     return {'association': association}
 
 
@@ -73,12 +75,13 @@ def catalog(container, expected):
     assert query(container, "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() "
                  "AND TABLE_NAME IN ('StreetCatalog','__OtthonraStreetDataset')") == '0', \
         'Postal display/search metadata must not be duplicated in SQL.'
-    native = query(container, "SELECT JSON_OBJECT('streetId',StreetId,'city',City,'district',District,'postalCode',PostalCode,'locationId',LocationId) "
+    native = query(container, "SELECT JSON_OBJECT('streetId',StreetId,'noPostalAddress',NoPostalAddress,'city',City,'district',District,'postalCode',PostalCode,'locationId',LocationId) "
                    "FROM Properties WHERE StreetId IS NOT NULL ORDER BY Id", 'association catalogue scope')
     for line in native.splitlines():
         row = json.loads(line)
         street = expected.get(row['streetId'])
         assert street is not None, 'An associated property refers to an unknown packaged postal identity.'
+        assert row['noPostalAddress'] == 0, 'A map-only plot must not retain a postal identity.'
         assert row['city'] == street['city'], 'An association escaped its canonical municipality.'
         if row['district']:
             assert row['district'] == street['district'], 'An association escaped its canonical Budapest district.'
@@ -116,14 +119,40 @@ def tables_in_plan(value):
             yield from tables_in_plan(child)
 
 
-def indexed_associations(container, expected):
+def constraint_writes(container):
+    postal_id = query(container, "SELECT Id FROM Properties WHERE NoPostalAddress=0 AND Type='Lakás' ORDER BY Id LIMIT 1")
+    land_id = query(container, "SELECT Id FROM Properties WHERE NoPostalAddress=0 AND Type='Telek' ORDER BY Id LIMIT 1")
+    assert all(re.fullmatch(r'[a-f0-9-]{36}', identifier) for identifier in (postal_id, land_id)), 'Seed a postal apartment and plot for the actual SQL constraint probes.'
+    map_assignment = "NoPostalAddress=1,StreetId=NULL,HouseNumber='',PostalCode='',Address='',HideStreet=1,HideHouseNumber=1"
+    # Each mysql invocation owns its connection. Failed statements cannot commit
+    # preceding work, and the successful positive probe explicitly rolls back.
+    for assignment in ['StreetId=NULL', 'NoPostalAddress=2', map_assignment]:
+        result = subprocess.run([
+            'docker', 'exec', '--env', 'MYSQL_PWD=ci-only-password', container,
+            'mysql', '--user=otthonra', '--default-character-set=utf8mb4', '--batch', '--skip-column-names',
+            'otthonra_ci', '--execute', f"START TRANSACTION; UPDATE Properties SET {assignment} WHERE Id='{postal_id}'; ROLLBACK;"
+        ], capture_output=True, text=True, encoding='utf-8', timeout=45)
+        assert result.returncode != 0 and re.search(r'ERROR 3819\b', result.stderr) and 'CK_Properties_RequiredStreet' in result.stderr, \
+            'MySQL must reject a NULL postal street, invalid mode or a map-only apartment through the conditional CHECK, not physical NOT NULL.'
+    valid_map = query(container, f"START TRANSACTION; UPDATE Properties SET {map_assignment} WHERE Id='{land_id}'; "
+                      f"SELECT NoPostalAddress,StreetId IS NULL,HouseNumber='',PostalCode='',Address='',HideStreet,HideHouseNumber,Position IS NOT NULL FROM Properties WHERE Id='{land_id}'; ROLLBACK;", 'conditional map-land constraint probe')
+    assert valid_map == '\t'.join(['1'] * 8), 'The same conditional CHECK must allow a plot with one required point and no invented postal address.'
+
+
+def indexed_associations(container, expected, check_writes=False):
     indexes = definitions(container, 'Properties')
     assert indexes.get(STREET_INDEX) == ['Archived', 'Type', 'StreetId'], 'Missing or incorrectly ordered property street index.'
     reverse = 'IX_SearchLocations_LocationId_SearchRequestId'
     assert definitions(container, 'SearchLocations').get(reverse) == ['LocationId', 'SearchRequestId']
     column = query(container, "SELECT DATA_TYPE,IS_NULLABLE,CHARACTER_MAXIMUM_LENGTH,CHARACTER_SET_NAME,COLLATION_NAME "
                    "FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND COLUMN_NAME='StreetId'").split('\t')
-    assert column == ['varchar', 'NO', '64', 'ascii', 'ascii_bin'], 'Property street association must be required and case-exact.'
+    assert column == ['varchar', 'YES', '64', 'ascii', 'ascii_bin'], 'The case-exact street key is nullable only for map-selected plots through its CHECK.'
+    mode = query(container, "SELECT DATA_TYPE,IS_NULLABLE,COLUMN_DEFAULT FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND COLUMN_NAME='NoPostalAddress'").split('\t')
+    assert mode == ['tinyint', 'NO', '0'], 'The address mode must be explicit, required and default to ordinary postal addressing.'
+    assert query(container, "SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND CONSTRAINT_NAME='CK_Properties_RequiredStreet' AND CONSTRAINT_TYPE='CHECK' AND ENFORCED='YES'") == '1', 'A nullable street key still needs its enforced conditional address CHECK.'
+    assert query(container, "SELECT COUNT(*) FROM Properties WHERE NoPostalAddress NOT IN (0,1) OR (NoPostalAddress=0 AND (StreetId IS NULL OR TRIM(HouseNumber)='')) OR (NoPostalAddress=1 AND (Type<>'Telek' OR StreetId IS NOT NULL OR HouseNumber<>'' OR PostalCode<>'' OR Address<>'' OR HideStreet<>1 OR HideHouseNumber<>1 OR Position IS NULL))") == '0', 'Every row must obey its postal or map-land address mode.'
+    if check_writes:
+        constraint_writes(container)
     assert query(container, "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND COLUMN_NAME='Street'") == '0', 'Street names belong only to the embedded catalogue.'
     sample = next(iter(expected))
     assert re.fullmatch(r'street:[a-f0-9]{24}', sample)
@@ -145,7 +174,7 @@ def indexed_associations(container, expected):
 
 def protected_signature(container, identifier):
     assert re.fullmatch(r'[a-f0-9-]{36}', identifier)
-    columns = ('City', 'District', 'LocationId', 'Address', 'HouseNumber', 'PostalCode',
+    columns = ('City', 'District', 'LocationId', 'NoPostalAddress', 'Address', 'HouseNumber', 'PostalCode',
                'HEX(ST_AsWKB(Position))', 'GeocodedAt', 'GeocodingProvider', 'GeocodingPlaceId', 'GeocodingQuality',
                'GeocodingAddressKey')
     address = query(container, 'SELECT SHA2(CAST(JSON_ARRAY(' + ','.join(columns) + ") AS CHAR),256) FROM Properties WHERE Id='" + identifier + "'")
@@ -170,14 +199,14 @@ def main():
     if phase == 'stale':
         state = json.loads(STATE.read_text(encoding='utf-8'))
         assert markers(container, header) == state['markers'], 'Only a current, recorded association version may be made stale.'
-        selected = query(container, "SELECT Id,StreetId FROM Properties WHERE StreetId IS NOT NULL ORDER BY Id LIMIT 1").split('\t')
+        selected = query(container, "SELECT Id,StreetId FROM Properties WHERE NoPostalAddress=0 AND StreetId IS NOT NULL ORDER BY Id LIMIT 1").split('\t')
         assert len(selected) == 2 and re.fullmatch(r'[a-f0-9-]{36}', selected[0]) and selected[1] in expected, 'Seed a canonical street property before exercising association backfill.'
         state['stale'] = {'id': selected[0], 'streetId': selected[1], 'protected': protected_signature(container, selected[0])}
         save(state)
         # Reconstruct the old nullable/text representation only in disposable CI.
         # The next initializer must repair it without losing business history.
         query(container, "ALTER TABLE Properties DROP CHECK CK_Properties_RequiredStreet")
-        query(container, "ALTER TABLE Properties MODIFY COLUMN StreetId VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL, ADD COLUMN Street VARCHAR(180) NOT NULL DEFAULT ''")
+        query(container, "ALTER TABLE Properties ADD COLUMN Street VARCHAR(180) NOT NULL DEFAULT ''")
         street_hex = expected[selected[1]]['streetName'].encode('utf-8').hex()
         query(container, "UPDATE Properties SET Street=CONVERT(0x" + street_hex + " USING utf8mb4), StreetId=NULL WHERE Id='" + selected[0] + "'")
         query(container, "DELETE FROM __OtthonraSchemaVersions WHERE Version='20261217-required-catalogue-street'")
@@ -187,7 +216,7 @@ def main():
 
     current = markers(container, header)
     catalog(container, expected)
-    observed = indexed_associations(container, expected)
+    observed = indexed_associations(container, expected, check_writes=phase in ('record', 'rebuilt'))
     if phase == 'record':
         save({'markers': current})
     else:
@@ -203,7 +232,7 @@ def main():
             save(state)
         else:
             assert current == state['markers'], 'A current catalog/association version must preserve import and backfill timestamps.'
-    print(f'Postal MySQL {phase} passed: {header["count"]} packaged source identities, no SQL catalogue, preserved association marker, required scoped associations and no duplicate street column and covering street indexes.')
+    print(f'Postal MySQL {phase} passed: {header["count"]} packaged source identities, no SQL catalogue, preserved association marker, conditional postal/map-land addresses, no duplicate street column and covering street indexes.')
     print('Observed MySQL exact street access paths: ' + json.dumps(observed, ensure_ascii=False))
 
 
