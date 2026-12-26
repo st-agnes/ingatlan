@@ -1,3 +1,4 @@
+import {attributeCardIllustration} from '../dist/attribute-card-art.js';
 import {LAND_TYPE_OPTIONS,LAND_POSITION_OPTIONS,LAND_ZONE_OPTIONS,LAND_UTILITY_OPTIONS,landDetailEntries} from '../dist/land-attributes.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -381,4 +382,21 @@ test('land searches use independent OR categories, numeric minimums and explicit
  assert.throws(()=>normalizeSearchAttributes({type:'Telek',landTypes:'Lakóövezeti telek'},{strict:true}),/listaként/);
  assert.throws(()=>normalizeSearchAttributes({type:'Telek',landWaterOptions:['available']},{strict:true}));
  const home=normalizeSearchAttributes({type:'Lakás',landTypes:['Egyéb telek'],minBuildability:30});assert.deepEqual([home.landTypes,home.minBuildability],[[],null]);
+});
+
+
+test('each utility has distinct fixed illustrations for unknown, plot, street and absent states',()=>{
+ const all=[];
+ for(const kind of ['landElectricity','landWater','landGas','landSewer']){
+  const illustrations=LAND_UTILITY_OPTIONS.map(({value})=>attributeCardIllustration(kind,value));
+  assert.equal(new Set(illustrations).size,4,'The current availability must visibly change the illustration');
+  for(const image of illustrations){
+   assert.match(image,/<svg[^>]*viewBox="0 0 160 104"[^>]*aria-hidden="true"/);
+   assert.doesNotMatch(image,/undefined|NaN|<script|<foreignObject|(?:href|src)="https?:/);
+  }
+  const arbitrary=attributeCardIllustration(kind,'<script>alert(1)</script>');
+  assert.doesNotMatch(arbitrary,/<script/);
+  all.push(...illustrations);
+ }
+ assert.equal(new Set(all).size,16,'Utility identities remain distinct in every state');
 });

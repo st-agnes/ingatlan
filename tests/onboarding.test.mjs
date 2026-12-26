@@ -317,7 +317,13 @@ test('suggested editable names summarize canonical place and entered price/size 
   const search=suggestEntityTitle('search',{type:'Lakás',locations:[city],maxPrice:'85',minArea:'55',minRooms:'3'});
   assert.match(search,/Lakást keresek/);assert.match(search,/Debrecen/);assert.match(search,/85 M Ft-ig/);assert.match(search,/55\+ m²/);assert.ok(search.length<=70);
   const property=suggestEntityTitle('property',{type:'Ház',locationId:city.id,price:'165',area:'120'});
-  assert.match(property,/Ház eladó/);assert.match(property,/Debrecen/);assert.match(property,/165 M Ft/);assert.match(property,/120 m²/);assert.ok(property.length<=70);
+  assert.match(property,/^Eladó ház/);assert.match(property,/Debrecen/);assert.match(property,/165 M Ft/);assert.match(property,/120 m²/);assert.ok(property.length<=70);
+  for(const [type,start]of [['Lakás','Eladó lakás'],['Ház','Eladó ház'],['Telek','Eladó telek'],['Nyaraló','Eladó nyaraló'],['Garázs','Eladó garázs'],['Iroda','Eladó iroda'],['Üzlethelyiség','Eladó üzlethelyiség'],['Egyéb','Eladó egyéb ingatlan'],['ismeretlen','Eladó ingatlan']]){
+    const data={type,locationId:city.id,price:58,area:65},title=suggestEntityTitle('property',data);
+    assert.ok(title.startsWith(start+' – Debrecen'),type);assert.ok(title.length<=70);assert.deepEqual(data,{type,locationId:city.id,price:58,area:65},'A suggestion must not rewrite profile data');
+  }
+  const originalTitle='Telek eladó – saját megfogalmazás',memory=store(),draft=createDraft('property',{title:originalTitle,type:'Telek',locationId:city.id},{now:NOW,editor:{titleGenerated:false}});
+  saveDraft(updateDraft(draft,{data:{price:35}},{now:NOW}),memory);assert.equal(loadDraft(memory,{now:NOW}).data.title,originalTitle,'Existing and manually supplied titles must keep their original wording');
   assert.equal(suggestEntityTitle('search',{type:'Lakás',locations:[city],maxPrice:'',minArea:null,minRooms:''}),'Lakást keresek – Debrecen');
   assert.match(suggestEntityTitle('search',{type:'Lakás',locations:[city],minRooms:2.5}),/2,5\+ szoba/);
   const longPlace=locations.filter(location=>location.kind==='neighborhood').sort((a,b)=>b.label.length-a.label.length)[0];

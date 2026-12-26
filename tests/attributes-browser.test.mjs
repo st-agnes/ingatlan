@@ -15,10 +15,68 @@ const viewports=[{name:'desktop',width:1280,height:900,touch:false},{name:'table
 let visit=0;
 const state=page=>page.evaluate(async()=> (await import('/model.js')).model.getState());
 async function location(page,interact){await (await editorField(page,'#location-input')).fill('Debrecen');await interact(page.locator('[data-location-id="city:Debrecen"]'));}
-async function assertEditorPage(page){await page.locator('#onboarding-page #entity-form').waitFor();assert.equal(await page.locator('.modal #entity-form').count(),0,'Owned profile forms use the standalone wizard');await page.locator('#editor-step-0').waitFor({state:'visible'});assert.equal(await page.locator('#entity-form').getAttribute('data-editor-current-step'),'0');}
-async function openNew(page,interact,kind){await page.goto(`${origin}/?attributes-visit=${++visit}#${kind==='search'?'searches':'properties'}`,{waitUntil:'domcontentloaded'});await interact(page.locator(`.page-heading [data-action="new"][data-kind="${kind}"]`));await assertEditorPage(page);}
-async function edit(page,interact,kind,id){await page.goto(`${origin}/?attributes-visit=${++visit}#${kind==='search'?'searches':'properties'}`,{waitUntil:'domcontentloaded'});await interact(page.locator(`[data-action="edit"][data-id="${id}"]`));await assertEditorPage(page);}
+async function assertEditorPage(page,kind){await page.locator('#onboarding-page #entity-form').waitFor();assert.equal(await page.locator('.modal #entity-form').count(),0,'Owned profile forms use the standalone wizard');await page.locator('#editor-step-0').waitFor({state:'visible'});assert.equal(await page.locator('#entity-form').getAttribute('data-editor-current-step'),'0');await assertFreeFormLabel(page,kind);}
+async function openNew(page,interact,kind){await page.goto(`${origin}/?attributes-visit=${++visit}#${kind==='search'?'searches':'properties'}`,{waitUntil:'domcontentloaded'});await interact(page.locator(`.page-heading [data-action="new"][data-kind="${kind}"]`));await assertEditorPage(page,kind);}
+async function edit(page,interact,kind,id){await page.goto(`${origin}/?attributes-visit=${++visit}#${kind==='search'?'searches':'properties'}`,{waitUntil:'domcontentloaded'});await interact(page.locator(`[data-action="edit"][data-id="${id}"]`));await assertEditorPage(page,kind);}
 async function save(page,interact,createdSearch=false){await editorSave(page,interact);if(createdSearch){await page.getByRole('heading',{name:'Elkészült a keresésed.',exact:true}).waitFor();await interact(page.locator('.search-created-actions [data-action="close"]'));}await page.locator('#entity-form').waitFor({state:'detached'});}
+async function assertFreeFormLabel(page,kind){
+ const label=page.locator('.onboarding-free-label');assert.equal(await label.count(),1);
+ assert.equal((await label.innerText()).trim(),kind==='property'?'Ingyenes hirdetés':'Ingyenes keresői hirdetés');
+ const proof=await label.evaluate(element=>{const panel=document.querySelector('.onboarding-editor'),shell=document.querySelector('.onboarding-form-shell'),rect=element.getBoundingClientRect(),box=panel.getBoundingClientRect();return {outside:!panel.contains(element),shared:!!shell?.contains(element)&&shell.contains(panel),label:{top:rect.top,bottom:rect.bottom,left:rect.left,right:rect.right},panel:{top:box.top,left:box.left,right:box.right},background:getComputedStyle(element).backgroundColor};});
+ assert.ok(proof.outside&&proof.shared,'The free-listing label belongs above the white editor, in its shared shell');
+ assert.ok(proof.label.top<proof.panel.top&&proof.label.bottom>=proof.panel.top-2,'The label emerges from behind the top edge of the editor');
+ assert.ok(proof.label.left>=proof.panel.left-1&&proof.label.right<=proof.panel.right+1,'The label fits within the form width');
+ const [red,green,blue]=proof.background.match(/[\d.]+/g).map(Number);assert.ok(red>green&&green>blue,'The free-listing label has an orange background');
+}
+async function landUtilityValues(page,name){
+ return page.locator(`input[name="${name}"]`).evaluateAll(inputs=>inputs.filter(input=>!input.disabled&&(input.type!=='checkbox'||input.checked)).map(input=>input.value).filter(Boolean));
+}
+async function setLandUtility(page,name,value,interact){
+ await editorStep(page,4,interact);const button=page.locator(`[data-land-utility-cycle="${name}"]`),expected=value?[value]:[];
+ assert.equal(await button.count(),1,'One card cycles through the states of one utility');
+ for(let attempt=0;attempt<5;attempt++){if(JSON.stringify(await landUtilityValues(page,name))===JSON.stringify(expected))break;await interact(button);}
+ assert.deepEqual(await landUtilityValues(page,name),expected,'The utility card updates canonical form values');
+ const label=value==='plot'?'Telken belül':value==='street'?'Utcában':value==='none'?'Nincs':name.endsWith('Options')?'Mindegy':'Nincs megadva';
+ assert.equal((await page.locator(`#${name}-state`).innerText()).trim(),label);
+ return button;
+}
+async function assertLandUtilities(page,search,interact){
+ await editorStep(page,4,interact);const section=page.locator('.land-utilities-section');
+ assert.equal(await section.count(),1);assert.equal((await section.locator('h3').innerText()).trim(),'Közművek');
+ assert.equal(await section.locator('[data-land-utility-cycle]').count(),4,'The four utilities share one section with one card each');
+ const names=['landElectricity','landWater','landGas','landSewer'].map(name=>name+(search?'Options':''));
+ for(const name of names){assert.deepEqual(await landUtilityValues(page,name),[]);assert.equal((await page.locator(`#${name}-state`).innerText()).trim(),search?'Mindegy':'Nincs megadva');}
+ const name=names[0],button=section.locator(`[data-land-utility-cycle="${name}"]`),art=[];
+ for(const value of ['plot','street','none','']){await interact(button);assert.deepEqual(await landUtilityValues(page,name),value?[value]:[],'Each click advances exactly one of the four utility states');assert.equal(await button.getAttribute('data-state'),value||'unknown');art.push(await page.locator(`#${name}-illustration`).innerHTML());}
+ assert.equal(new Set(art).size,4,'The artwork visibly distinguishes every utility state');
+ const geometry=await page.locator('#onboarding-page').evaluate(element=>({width:element.clientWidth,scroll:element.scrollWidth}));assert.ok(geometry.scroll<=geometry.width+1,'The utility cards fit the viewport without horizontal scrolling');
+}
+async function assertLandAttributePresentation(page,percentName,search,interact){
+ await editorStep(page,3,interact);
+ const typeLegend=page.locator(`#${search?'landTypes':'landType'}-group>legend`);
+ const headingSizes=await typeLegend.evaluate(element=>({subtype:getComputedStyle(element).fontSize,section:getComputedStyle(document.getElementById('editor-price-heading')).fontSize}));assert.equal(headingSizes.subtype,headingSizes.section,'Land subtype headings match the established section-heading size');
+ const code=page.locator('#'+(search?'landZones':'landZone')+'-group .attribute-card-code').filter({hasText:/^Lke$/});assert.equal(await code.count(),1);
+ const badge=await code.evaluate(element=>{const card=element.closest('.attribute-image-card'),rect=element.getBoundingClientRect(),box=card.getBoundingClientRect();return {code:element.textContent.trim(),caption:card.querySelector('.attribute-card-caption').textContent.trim(),top:rect.top-box.top,right:box.right-rect.right};});
+ assert.equal(badge.code,'Lke');assert.doesNotMatch(badge.caption,/\(Lke\)/);assert.ok(badge.top>=0&&badge.top<=16&&badge.right>=0&&badge.right<=16,'Zoning codes occupy the top-right badge position');
+ const geometry=await page.locator(`#f-${percentName}-slider`).evaluate(slider=>{const scale=slider.closest('.land-buildability-control').querySelector('.land-buildability-scale'),r=slider.getBoundingClientRect(),b=scale.getBoundingClientRect(),box=element=>{const tick=element.getBoundingClientRect(),rect=(element.querySelector('small')||element).getBoundingClientRect(),marker=getComputedStyle(element,'::before');return {index:Number(element.dataset.index),text:element.textContent.trim(),left:rect.left,right:rect.right,top:rect.top,bottom:rect.bottom,anchor:tick.left+parseFloat(marker.left),marker:marker.content,height:parseFloat(marker.height),width:parseFloat(marker.width)};};return {slider:{left:r.left,right:r.right,top:r.top,bottom:r.bottom},scale:{left:b.left,right:b.right,width:b.width},ticks:[...scale.querySelectorAll('.land-buildability-tick')].map(box)};});
+ assert.equal(geometry.ticks[0].text,search?'Mindegy':'Nincs megadva');assert.equal(geometry.ticks[0].index,-1);
+ assert.ok(geometry.scale.left>geometry.slider.left&&geometry.scale.right<geometry.slider.right,'Tick positions leave room for the native thumb at both endpoints');
+ for(const tick of geometry.ticks){assert.notEqual(tick.marker,'none');assert.ok(tick.height>=10&&tick.width>0,'Every caption has a visible vertical tick');assert.ok(Math.abs(tick.anchor-geometry.scale.left-geometry.scale.width*(tick.index+1)/101)<1,'Caption ticks point at the actual native slider value');assert.ok(tick.left>=geometry.slider.left-1&&tick.right<=geometry.slider.right+1,'Tick captions fit the slider width');}
+ const unknown=geometry.ticks.find(tick=>tick.index===-1),zero=geometry.ticks.find(tick=>tick.index===0);assert.ok(unknown.bottom<geometry.slider.top,'Unspecified is labelled above the slider');assert.ok(zero.top>geometry.slider.bottom,'Zero remains separately labelled below the slider');
+ assert.ok(Math.min(unknown.right,zero.right)-Math.max(unknown.left,zero.left)<=1||Math.min(unknown.bottom,zero.bottom)-Math.max(unknown.top,zero.top)<=1,'Unknown and zero captions do not overlap');
+ const slider=page.locator(`#f-${percentName}-slider`),backing=page.locator(`#f-${percentName}`),before=await backing.inputValue();
+ await slider.scrollIntoViewIfNeeded();
+ for(const value of [-1,0,50,100]){
+  // Start far from the target so a tap on a tick exercises native positioning,
+  // rather than merely pressing the thumb already at that position.
+  await slider.press(value===100?'Home':'End');
+  const point=await slider.evaluate((element,value)=>{const tick=element.closest('.land-buildability-control').querySelector(`.land-buildability-tick[data-index="${value}"]`),rect=tick.getBoundingClientRect(),track=element.getBoundingClientRect(),marker=getComputedStyle(tick,'::before');return {x:rect.left+parseFloat(marker.left),y:track.top+track.height/2};},value);
+  if(await page.evaluate(()=>navigator.maxTouchPoints>0))await page.touchscreen.tap(point.x,point.y);else await page.mouse.click(point.x,point.y);
+  assert.equal(await backing.inputValue(),value<0?'':String(value),'A pointer action at the labelled tick selects that exact native slider value');
+ }
+ await slider.press('Home');for(let index=0;index<=(before===''?-1:Number(before));index++)await slider.press('ArrowRight');assert.equal(await backing.inputValue(),before);
+}
+
 async function assertConstructionYearScaleAnchors(page){
  const geometry=await page.locator('.construction-year-scale').evaluate(scale=>{
   const box=element=>{const rect=element.getBoundingClientRect();return {left:rect.left,right:rect.right,top:rect.top,bottom:rect.bottom,center:rect.left+rect.width/2,width:rect.width};};
@@ -131,22 +189,32 @@ async function verify(browser,viewport){
   assert.equal(await page.locator('#f-wholeRooms').isVisible(),false);assert.equal(await page.locator('#f-halfRooms').isEnabled(),false);assert.equal(await page.locator('#f-lotArea').isEnabled(),false);
   for(const [name,value] of [['landType','Lakóövezeti telek'],['landPosition','Belterület'],['landZone','Lke']])await setAttributeChoice(page,name,value,interact);
   await setLandPercent('maxBuildability',0);await (await editorField(page,'#f-maxBuildingHeight',interact)).fill('7.5');
-  for(const [name,value] of [['landElectricity','plot'],['landWater','street'],['landGas','none']])await setAttributeChoice(page,name,value,interact);
+  await assertLandAttributePresentation(page,'maxBuildability',false,interact);await assertLandUtilities(page,false,interact);
+  for(const [name,value] of [['landElectricity','plot'],['landWater','street'],['landGas','none']])await setLandUtility(page,name,value,interact);
   await (await editorField(page,'#f-title',interact)).fill(landTitle);await save(page,interact);
   let land=(await state(page)).properties.find(value=>value.title===landTitle);assert.ok(land);assert.deepEqual([land.rooms,land.wholeRooms,land.halfRooms,land.condition,land.floor,land.buildingFloors,land.lotArea],[0,null,null,'',null,null,null]);assert.deepEqual([land.maxBuildability,land.maxBuildingHeight,land.landElectricity,land.landWater,land.landGas,land.landSewer],[0,7.5,'plot','street','none','']);
   await page.reload({waitUntil:'domcontentloaded'});await edit(page,interact,'property',land.id);await assertLandFields();assert.equal(await page.locator('#f-landType').inputValue(),'Lakóövezeti telek');assert.equal(await page.locator('#f-maxBuildability').inputValue(),'0');assert.equal(await page.locator('#f-maxBuildingHeight').inputValue(),'7.5');
-  for(const name of ['landType','landPosition','landZone','landElectricity','landWater','landGas'])await setAttributeChoice(page,name,'',interact);
+  for(const name of ['landType','landPosition','landZone'])await setAttributeChoice(page,name,'',interact);
+  for(const name of ['landElectricity','landWater','landGas'])await setLandUtility(page,name,'',interact);
   await setLandPercent('maxBuildability',-1);await (await editorField(page,'#f-maxBuildingHeight',interact)).fill('');await save(page,interact);
   land=(await state(page)).properties.find(value=>value.id===land.id);assert.deepEqual([land.landType,land.landPosition,land.landZone,land.maxBuildability,land.maxBuildingHeight,land.landElectricity,land.landWater,land.landGas],['','','',null,null,'','',''],'Optional land facts clear without inventing zero or a utility status');
   await edit(page,interact,'property',land.id);await choosePropertyType(page,'Lakás',interact);await (await editorField(page,'#f-wholeRooms',interact)).fill('2');assert.equal(await page.locator('#f-wholeRooms').isEnabled(),true);await (await editorField(page,'#f-halfRooms',interact)).fill('0');
   await editorStep(page,3,interact);await interact(page.locator('#editor-next'));await assertRequiredFeedback(page,'condition-validation-error',{group:'condition-group'});await fillRequiredSellerAttributes(page,interact);await save(page,interact);land=(await state(page)).properties.find(value=>value.id===land.id);assert.equal(land.type,'Lakás');assert.equal(land.rooms,2);assert.equal(land.landType,'');assert.equal(land.maxBuildability,null);
   await openNew(page,interact,'search');await location(page,interact);await choosePropertyType(page,'Telek',interact);await assertLandFields();
   const landSearchTitle=`Telket keresek – ${viewport.name}`;await (await editorField(page,'#f-maxPrice',interact)).fill('55');await (await editorField(page,'#f-minArea',interact)).fill('600');
-  for(const [name,values] of Object.entries({landTypes:['Lakóövezeti telek','Egyéb telek'],landPositions:['Belterület','Zártkert'],landZones:['Lke','Lf'],landElectricityOptions:['plot','street'],landWaterOptions:['plot'],landGasOptions:['none']}))for(const value of values)await (await editorField(page,`input[name="${name}"][value="${value}"]`,interact)).check();
+  for(const [name,values] of Object.entries({landTypes:['Lakóövezeti telek','Egyéb telek'],landPositions:['Belterület','Zártkert'],landZones:['Lke','Lf']}))for(const value of values)await (await editorField(page,`input[name="${name}"][value="${value}"]`,interact)).check();
+  await assertLandAttributePresentation(page,'minBuildability',true,interact);await assertLandUtilities(page,true,interact);
+  for(const [name,value] of [['landElectricityOptions','plot'],['landWaterOptions','plot'],['landGasOptions','none']])await setLandUtility(page,name,value,interact);
   await setLandPercent('minBuildability',0);await (await editorField(page,'#f-minBuildingHeight',interact)).fill('6');await (await editorField(page,'#f-title',interact)).fill(landSearchTitle);await save(page,interact,true);
-  let landSearch=(await state(page)).searches.find(value=>value.title===landSearchTitle);assert.ok(landSearch);assert.deepEqual(landSearch.landTypes,['Lakóövezeti telek','Egyéb telek']);assert.deepEqual(landSearch.landZones,['Lke','Lf']);assert.deepEqual(landSearch.landElectricityOptions,['plot','street']);assert.deepEqual([landSearch.minBuildability,landSearch.minBuildingHeight,landSearch.minRooms,landSearch.maxRooms,landSearch.conditions,landSearch.floors,landSearch.heatingTypes],[0,6,null,null,[],[],[]]);
-  await page.reload({waitUntil:'domcontentloaded'});await edit(page,interact,'search',landSearch.id);await assertLandFields();assert.equal(await page.locator('input[name="landTypes"][value="Egyéb telek"]').isChecked(),true);assert.equal(await page.locator('input[name="landElectricityOptions"][value="street"]').isChecked(),true);assert.equal(await page.locator('#f-minBuildability').inputValue(),'0');assert.equal(await page.locator('#f-minBuildingHeight').inputValue(),'6');
-  for(const name of ['landTypes','landPositions','landZones','landElectricityOptions','landWaterOptions','landGasOptions']){const selectedIds=await page.locator(`input[name="${name}"]:checked`).evaluateAll(inputs=>inputs.map(input=>input.id));for(const id of selectedIds)await (await editorField(page,`#${id}`,interact)).uncheck();}
+  let landSearch=(await state(page)).searches.find(value=>value.title===landSearchTitle);assert.ok(landSearch);assert.deepEqual(landSearch.landTypes,['Lakóövezeti telek','Egyéb telek']);assert.deepEqual(landSearch.landZones,['Lke','Lf']);assert.deepEqual(landSearch.landElectricityOptions,['plot']);assert.deepEqual([landSearch.minBuildability,landSearch.minBuildingHeight,landSearch.minRooms,landSearch.maxRooms,landSearch.conditions,landSearch.floors,landSearch.heatingTypes],[0,6,null,null,[],[],[]]);
+  // Existing searches may retain multiple accepted utility states. Opening and
+  // saving the new single-card editor must preserve that selection until changed.
+  await page.evaluate(async id=>{const {STORAGE_KEY}=await import('/model.js'),raw=JSON.parse(localStorage.getItem(STORAGE_KEY));raw.searches.find(item=>item.id===id).landElectricityOptions=['plot','street'];localStorage.setItem(STORAGE_KEY,JSON.stringify(raw));},landSearch.id);
+  await page.reload({waitUntil:'domcontentloaded'});await edit(page,interact,'search',landSearch.id);await assertLandFields();assert.equal(await page.locator('input[name="landTypes"][value="Egyéb telek"]').isChecked(),true);assert.deepEqual(await landUtilityValues(page,'landElectricityOptions'),['plot','street']);assert.equal(await page.locator('#f-minBuildability').inputValue(),'0');assert.equal(await page.locator('#f-minBuildingHeight').inputValue(),'6');
+  await save(page,interact);landSearch=(await state(page)).searches.find(value=>value.id===landSearch.id);assert.deepEqual(landSearch.landElectricityOptions,['plot','street'],'An unrelated save preserves all previously accepted utility states');
+  await edit(page,interact,'search',landSearch.id);await editorStep(page,4,interact);await interact(page.locator('[data-land-utility-cycle="landElectricityOptions"]'));assert.deepEqual(await landUtilityValues(page,'landElectricityOptions'),[],'Changing a legacy multi-state utility starts at the unrestricted Mindegy state');assert.equal(await page.locator('#landElectricityOptions-state').innerText(),'Mindegy');
+  for(const name of ['landTypes','landPositions','landZones']){const selectedIds=await page.locator(`input[name="${name}"]:checked`).evaluateAll(inputs=>inputs.map(input=>input.id));for(const id of selectedIds)await (await editorField(page,`#${id}`,interact)).uncheck();}
+  for(const name of ['landElectricityOptions','landWaterOptions','landGasOptions'])await setLandUtility(page,name,'',interact);
   await setLandPercent('minBuildability',-1);await (await editorField(page,'#f-minBuildingHeight',interact)).fill('');await save(page,interact);landSearch=(await state(page)).searches.find(value=>value.id===landSearch.id);assert.deepEqual([landSearch.landTypes,landSearch.landPositions,landSearch.landZones,landSearch.landElectricityOptions,landSearch.landWaterOptions,landSearch.landGasOptions,landSearch.minBuildability,landSearch.minBuildingHeight],[[],[],[],[],[],[],null,null]);
   assert.deepEqual(errors,[],'Optional attribute forms must not emit frontend errors');
   console.log(`Attributes browser ${viewport.name}: optional defaults, multiple selections, reload/edit persistence, clearing, basement, true/false/unknown amenities and land sale/search/type-switch persistence passed.`);
