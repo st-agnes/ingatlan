@@ -104,6 +104,13 @@ assert.ok(oldLandSearch);assert.equal(oldLandSearch.minRooms,null);assert.equal(
 assert.equal(oldLandSearch.balcony,false);assert.equal(oldLandSearch.elevator,false);assert.equal(oldLandSearch.moveIn,'');
 for(const field of ['conditions','buildings','constructionAges','views','floors','heatingTypes','landTypes','landPositions','landZones','landElectricityOptions','landWaterOptions','landGasOptions','landSewerOptions'])assert.deepEqual(oldLandSearch[field],[]);
 assert.equal(oldLandSearch.minBuildability,null);assert.equal(oldLandSearch.minBuildingHeight,null);
+const oldCommercialProperty=sellerEntities.properties.find(item=>item.id===fixture.commercialPropertyId);
+const oldCommercialSearch=buyerEntities.searchRequests.find(item=>item.id===fixture.commercialSearchId);
+assert.ok(oldCommercialProperty);assert.equal(oldCommercialProperty.type,'Üzlethelyiség');
+assert.deepEqual([oldCommercialProperty.rooms,oldCommercialProperty.wholeRooms,oldCommercialProperty.halfRooms,oldCommercialProperty.floor,oldCommercialProperty.buildingFloors],[0,null,null,2,null],'Commercial room cleanup retains the actual optional floor without inventing a building height');
+assert.equal(oldCommercialProperty.commercialType,'','The absent legacy subtype must not become an invented choice');
+assert.ok(oldCommercialSearch);assert.equal(oldCommercialSearch.type,'Üzlethelyiség');
+assert.equal(oldCommercialSearch.minRooms,null);assert.equal(oldCommercialSearch.maxRooms,null);assert.deepEqual(oldCommercialSearch.commercialTypes,[]);
 const search=buyerEntities.searchRequests.find(item=>item.id===fixture.searchId);
 assert.ok(search);assert.equal(search.ownerAccountType,'private');assert.deepEqual(search.locationIds,['district:Budapest:13']);
 assert.equal(search.minPrice,null);assert.equal(search.maxArea,null);assert.equal(search.maxRooms,null);

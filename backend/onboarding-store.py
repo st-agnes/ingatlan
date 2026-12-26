@@ -45,34 +45,35 @@ if len(sys.argv) == 3:
         assert query(f"SELECT COUNT(*) FROM {table} WHERE CreationRequestId IS NOT NULL OR CreationRequestHash IS NOT NULL") == ['0'], 'Existing entities must keep nullable creation receipts.'
     fixture_path = Path(os.environ.get('OTTHONRA_UPGRADE_FIXTURE', '.local/schema-upgrade-fixture.json'))
     fixture = json.loads(fixture_path.read_text(encoding='utf-8'))
-    assert all(field in fixture for field in ('landPropertyId', 'landSearchId', 'propertyId')), 'The upgrade fixture must record explicit land profile IDs before the schema downgrade.'
+    fixture_fields = ('landPropertyId', 'landSearchId', 'propertyId', 'commercialPropertyId', 'commercialSearchId')
+    assert all(field in fixture for field in fixture_fields), 'The upgrade fixture must record explicit land and commercial profile IDs before the schema downgrade.'
     try:
-        land_property_id, land_search_id, residential_property_id = [str(uuid.UUID(fixture[field])) for field in ('landPropertyId', 'landSearchId', 'propertyId')]
+        land_property_id, land_search_id, residential_property_id, commercial_property, commercial_search = [str(uuid.UUID(fixture[field])) for field in fixture_fields]
     except (ValueError, TypeError, AttributeError):
         raise AssertionError('The upgrade fixture contains an invalid profile identity.') from None
 
-    def clean_land(table, profile_id, cleared):
-        counts = query(f"SELECT COUNT(*),COALESCE(SUM(CASE WHEN Type='Telek' THEN 1 ELSE 0 END),0),COALESCE(SUM(CASE WHEN {cleared} THEN 1 ELSE 0 END),0) FROM {table} WHERE Id='{profile_id}'")
-        assert len(counts) == 1, 'Land upgrade verification must return one aggregate row.'
-        found, land, clean = map(int, counts[0].split('\t'))
-        assert (found, land, clean) == (1, 1, 1), f'{table} land upgrade invariant failed: found={found}, land={land}, cleared={clean}; expected all counts to equal 1.'
+    def clean_profile(table, profile_id, profile_type, cleared):
+        assert profile_type in ('Telek', 'Üzlethelyiség')
+        counts = query(f"SELECT COUNT(*),COALESCE(SUM(CASE WHEN Type='{profile_type}' THEN 1 ELSE 0 END),0),COALESCE(SUM(CASE WHEN {cleared} THEN 1 ELSE 0 END),0) FROM {table} WHERE Id='{profile_id}'")
+        assert len(counts) == 1, 'Profile upgrade verification must return one aggregate row.'
+        found, typed, clean = map(int, counts[0].split('\t'))
+        assert (found, typed, clean) == (1, 1, 1), f'{table} {profile_type} upgrade invariant failed: found={found}, typed={typed}, cleared={clean}; expected all counts to equal 1.'
 
-    clean_land('Properties', land_property_id, "Rooms=0 AND WholeRooms IS NULL AND HalfRooms IS NULL AND LotArea IS NULL AND `Condition`='' AND Building='' AND Balcony IS NULL AND Elevator=0 AND Floor IS NULL AND BuildingFloors IS NULL")
-    clean_land('SearchRequests', land_search_id, "MinRooms IS NULL AND MaxRooms IS NULL AND Balcony=0 AND Elevator=0 AND MoveIn=''")
+    clean_profile('Properties', land_property_id, 'Telek', "Rooms=0 AND WholeRooms IS NULL AND HalfRooms IS NULL AND LotArea IS NULL AND `Condition`='' AND Building='' AND Balcony IS NULL AND Elevator=0 AND Floor IS NULL AND BuildingFloors IS NULL")
+    clean_profile('SearchRequests', land_search_id, 'Telek', "MinRooms IS NULL AND MaxRooms IS NULL AND Balcony=0 AND Elevator=0 AND MoveIn=''")
+    clean_profile('Properties', commercial_property, 'Üzlethelyiség', "Rooms=0 AND WholeRooms IS NULL AND HalfRooms IS NULL AND CommercialType='' AND Floor=2 AND BuildingFloors IS NULL")
+    clean_profile('SearchRequests', commercial_search, 'Üzlethelyiség', "MinRooms IS NULL AND MaxRooms IS NULL AND CommercialTypesJson='[]'")
     def rejected(table, assignment, predicate):
         result = subprocess.run(['docker', 'exec', '--env', 'MYSQL_PWD=ci-only-password', sys.argv[1],
                                  'mysql', '--default-character-set=utf8mb4', '--user=otthonra', '--batch', '--skip-column-names', 'otthonra_ci', '--execute',
                                  f"START TRANSACTION; UPDATE {table} SET {assignment} WHERE {predicate} LIMIT 1; ROLLBACK;"], capture_output=True, text=True)
-        assert result.returncode != 0, 'MySQL must reject invalid land data independently of API validation.'
-        assert '3819' in result.stderr or '1048' in result.stderr, 'A land write must fail its CHECK or NOT NULL constraint.'
+        assert result.returncode != 0, 'MySQL must reject invalid profile data independently of API validation.'
+        assert '3819' in result.stderr or '1048' in result.stderr, 'A profile write must fail its CHECK or NOT NULL constraint.'
 
     for assignment in ["LandWater='available'", "LandType='unknown'", "LandZone='unknown'", 'MaxBuildability=101', 'MaxBuildingHeight=-1', 'Rooms=1']:
         rejected('Properties', assignment, f"Id='{land_property_id}'")
     for assignment in ['StreetId=NULL', "NoPostalAddress=1", "HouseNumber=''"]:
         rejected('Properties', assignment, f"Id='{residential_property_id}'")
-    commercial_property = query("SELECT Id FROM Properties WHERE Type='Üzlethelyiség' ORDER BY Id LIMIT 1")[0]
-    commercial_search = query("SELECT Id FROM SearchRequests WHERE Type='Üzlethelyiség' ORDER BY Id LIMIT 1")[0]
-    assert re.fullmatch(r'[a-f0-9-]{36}', commercial_property) and re.fullmatch(r'[a-f0-9-]{36}', commercial_search)
     for assignment in ["CommercialType='unknown'", 'Rooms=1', 'WholeRooms=1', 'HalfRooms=1']:
         rejected('Properties', assignment, f"Id='{commercial_property}'")
     rejected('Properties', "CommercialType='Utcai bejáratos'", f"Id='{residential_property_id}'")
@@ -83,7 +84,7 @@ if len(sys.argv) == 3:
     for assignment in ["LandWaterOptionsJson='[\"available\"]'", "LandWaterOptionsJson='[[\"plot\"]]'", "LandWaterOptionsJson='[1]'", "LandWaterOptionsJson='{}'", "LandWaterOptionsJson='[\"plot\",\"plot\"]'", 'LandWaterOptionsJson=NULL', 'MinBuildability=101', 'MinBuildingHeight=-1', 'MinRooms=1']:
         rejected('SearchRequests', assignment, f"Id='{land_search_id}'")
     query(f"START TRANSACTION; UPDATE Properties SET MaxBuildability=0,MaxBuildingHeight=0,LandWater='plot' WHERE Id='{land_property_id}'; UPDATE SearchRequests SET MinBuildability=0,MinBuildingHeight=0,LandWaterOptionsJson='[\"plot\",\"street\"]' WHERE Id='{land_search_id}'; ROLLBACK;")
-    print('Legacy onboarding upgrade: existing entities retained, nullable receipts, unique owner indexes and clean land metadata verified.')
+    print('Legacy onboarding upgrade: existing entities retained, nullable receipts, unique owner indexes and clean land/commercial metadata verified.')
     raise SystemExit(0)
 
 fixture = json.loads(Path('.local/onboarding-fixture.json').read_text())

@@ -23,6 +23,15 @@ const clone=value=>JSON.parse(JSON.stringify(value));
 const interact=(viewport,locator)=>viewport.touch?locator.tap():locator.click();
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function eventually(check,message,timeout=2000){const end=Date.now()+timeout;while(Date.now()<end){if(await check())return;await pause(10);}assert.ok(await check(),message);}
+// Freeze wall time before asking Playwright to pause at that instant. Reading a
+// running Date.now() and pausing in a later protocol call can already be in the past.
+// Restore normal Date semantics while paused so runFor still advances expiry timers.
+async function pauseActivityClock(page){
+ const instant=await page.evaluate(()=>Date.now());
+ await page.clock.setFixedTime(instant);
+ await page.clock.pauseAt(instant);
+ await page.clock.setSystemTime(instant);
+}
 async function finishProfileSwitch(page){
  await page.waitForFunction(()=>{const progress=document.getElementById('active-profile-progress');return !progress||progress.hidden||progress.classList.contains('is-complete');});
  const progress=page.locator('#active-profile-progress');if(await progress.isVisible()){await page.clock.runFor(2200);await progress.waitFor({state:'hidden'});await page.clock.resume();}
@@ -317,7 +326,7 @@ async function accountWideLikes(browser,viewport){
   assert.ok(server.gets.includes(`/notifications/${notices.like}/context`));assert.ok(server.gets.includes('/incoming-likes'));
   assert.equal(await page.locator('#incoming-feed .incoming-card').count(),50);await incomingBadge(page,51);assert.equal(await page.locator(`#incoming-feed .incoming-card[data-id="${ids.foreignSearch}"]`).count(),0,'The notified older like is beyond the ordinary first page');assert.ok(server.incomingOffsets.every(offset=>offset===0),'Opening one older event does not scan every incoming page');
   await badge(page,0);assert.equal((await page.locator('.breadcrumb').textContent()).trim(),'Bejövő kérelmek');
-  await page.clock.pauseAt(await page.evaluate(()=>Date.now()));await interact(viewport,page.locator('.modal [data-action="incoming-like"]'));await eventually(()=>server.decisions.length===1,'The exact notification context should remain actionable');
+  await pauseActivityClock(page);await interact(viewport,page.locator('.modal [data-action="incoming-like"]'));await eventually(()=>server.decisions.length===1,'The exact notification context should remain actionable');
   assert.deepEqual([server.decisions[0].propertyId,server.decisions[0].searchRequestId],[ids.inactive,ids.foreignSearch]);
   await page.getByRole('heading',{name:'Kölcsönös az érdeklődés!',exact:true}).waitFor();await assertCreditHud(page,{delta:-2,before:100,after:98});assert.equal(await page.locator('#workspace-credit-feedback').evaluate(element=>element.closest('.modal,#app')===null),true,'The mutual-interest backdrop cannot blur or hide the debit receipt');await page.clock.runFor(2800);await page.locator('#workspace-credit-feedback').waitFor({state:'detached'});await page.clock.resume();await interact(viewport,page.locator('.modal [data-action="close"]').last());await incomingBadge(page,50);
   const headerHeight=await inspectIncomingPresentation(page,viewport,server);
@@ -572,7 +581,7 @@ async function bufferedDiscovery(browser,viewport){
   assert.equal(await candidate.evaluate(element=>element.isConnected),true,'Gallery navigation retains the recommendation card');assert.deepEqual(server.gets,baseline,'Photo navigation is entirely local and cannot rerun matching or owned-profile reads');
   server.failNextDecision=true;await interact(viewport,page.locator('.discovery-decision-dock [data-action="pass"]'));await page.locator('#toast').filter({hasText:'A tesztdöntés nem lett elmentve.'}).waitFor();assert.equal(await page.getByRole('heading',{name:title(1),exact:true}).count(),1,'A failed decision keeps the unacknowledged card');assert.equal(server.decisions.length,0);assert.deepEqual(server.gets,baseline,'A failed write does not start a speculative full refresh');
   const advance=async(index,liked=false)=>{await interact(viewport,page.locator('.discovery-decision-dock [data-action="'+(liked?'like':'pass')+'"]'));await page.getByRole('heading',{name:title(index+1),exact:true}).waitFor();assert.equal(server.decisions.length,index,'Each next card follows one acknowledged decision');};
-  await advance(1);assert.equal(await page.locator('#workspace-credit-feedback').count(),0,'A free pass never invents a charge animation');await page.clock.pauseAt(await page.evaluate(()=>Date.now()));await advance(2,true);const hud=await page.locator('#workspace-credit-feedback').elementHandle(),beforeScroll=await assertCreditHud(page,{delta:-1,before:100,after:99});assert.equal(server.credits,99);assert.equal(await page.locator('#workspace-credit-amount').innerText(),'99','The visible balance comes from the decision acknowledgement');assert.deepEqual(server.gets,baseline,'Normal decisions use the already loaded batch, not GET me/entities/feed/pending');
+  await advance(1);assert.equal(await page.locator('#workspace-credit-feedback').count(),0,'A free pass never invents a charge animation');await pauseActivityClock(page);await advance(2,true);const hud=await page.locator('#workspace-credit-feedback').elementHandle(),beforeScroll=await assertCreditHud(page,{delta:-1,before:100,after:99});assert.equal(server.credits,99);assert.equal(await page.locator('#workspace-credit-amount').innerText(),'99','The visible balance comes from the decision acknowledgement');assert.deepEqual(server.gets,baseline,'Normal decisions use the already loaded batch, not GET me/entities/feed/pending');
   await page.evaluate(()=>window.scrollTo(0,document.body.scrollHeight));assert.deepEqual(await assertCreditHud(page,{delta:-1,before:100,after:99}),beforeScroll,'Automatic or manual scrolling does not move the viewport receipt');
   await interact(viewport,page.locator('#candidate [data-action="photo-gallery-open"]').first());await page.locator('dialog.property-photo-lightbox').waitFor();await assertCreditHud(page,{delta:-1,before:100,after:99});assert.equal(await hud.evaluate(element=>element===document.getElementById('workspace-credit-feedback')),true,'Opening a native gallery promotes the existing receipt rather than starting it again');await interact(viewport,page.locator('.property-photo-lightbox-close'));await page.locator('dialog.property-photo-lightbox').waitFor({state:'detached'});await page.clock.runFor(2800);await page.locator('#workspace-credit-feedback').waitFor({state:'detached'});await page.clock.resume();
   for(let index=3;index<=39;index++)await advance(index);

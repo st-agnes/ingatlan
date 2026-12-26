@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import vm from 'node:vm';
-import {isLandProperty} from '../dist/land-attributes.js';
+import {hasRoomParameters} from '../dist/commercial-attributes.js';
 
 const source=await fs.readFile(new URL('../dist/app.js',import.meta.url),'utf8');
 const lifecycle=source.slice(source.indexOf('let activeProfileProgress='),source.indexOf('function cancelWorkspaceRead('));
@@ -81,7 +81,7 @@ function harness(initial=snapshot()){
  const ctx=vm.createContext({model:{activate:async(kind,id)=>{calls.push({kind,id});return {kind,id};}},state:initial,session:'session-a',landingSessionSnapshot:null,pendingOnboardingCreated:null,pendingOnboardingEntity:null,listingProfilePicker:null,publicListingView:null,activityPagingCancellations:0,cancelActivityPaging:()=>{ctx.activityPagingCancellations++;},
   Date:{now:()=>now},setTimeout:(callback,delay)=>{const id=++serial;timers.set(id,{callback,due:now+delay,delay});return id;},clearTimeout:id=>timers.delete(id),
   onboardingSessionKey:()=>ctx.session,sameActive:(a,b)=>(!a?.id&&!b?.id)||(a?.kind===b?.kind&&a?.id===b?.id),
-  isLandProperty,document,window:{matchMedia:()=>({matches:false})},esc,icon:name=>`<svg data-icon="${name}" aria-hidden="true"></svg>`,num:value=>new Intl.NumberFormat('hu-HU',{maximumFractionDigits:1}).format(value||0),photo:entity=>entity?.images?.[0]||'/assets/living.jpg',rangeLabel:(min,max,unit)=>`${min??''}${min!==null&&min!==undefined&&max!==null&&max!==undefined?'–':''}${max??''} ${unit}`,roomLabel:item=>`${item.rooms??item.fullRooms??0} szoba`,locationLabel:entity=>entity?.city||entity?.location||entity?.locations?.join(', ')||'',entityLocations:entity=>(entity?.locations||[]).map(label=>({label})),locationSummary:entity=>esc(entity?.city||entity?.location||entity?.locations?.join(', ')||'')
+  hasRoomParameters,document,window:{matchMedia:()=>({matches:false})},esc,icon:name=>`<svg data-icon="${name}" aria-hidden="true"></svg>`,num:value=>new Intl.NumberFormat('hu-HU',{maximumFractionDigits:1}).format(value||0),photo:entity=>entity?.images?.[0]||'/assets/living.jpg',rangeLabel:(min,max,unit)=>`${min??''}${min!==null&&min!==undefined&&max!==null&&max!==undefined?'–':''}${max??''} ${unit}`,roomLabel:item=>`${item.rooms??item.fullRooms??0} szoba`,locationLabel:entity=>entity?.city||entity?.location||entity?.locations?.join(', ')||'',entityLocations:entity=>(entity?.locations||[]).map(label=>({label})),locationSummary:entity=>esc(entity?.city||entity?.location||entity?.locations?.join(', ')||'')
  });
  vm.runInContext(lifecycle+';globalThis.progressTest={activateProfile,observeActiveProfile,clearActiveProfileProgress,syncActiveProfileProgressSession,get current(){return activeProfileProgress;},get observation(){return activeProfileObservation;}};',ctx);
  const api=ctx.progressTest;api.observeActiveProfile(initial);
@@ -322,4 +322,11 @@ test('chat read scheduling resumes once after a current progress dismissal is tr
   if(expected)assert.deepEqual(resumes[0],{hidden:true,current:null,overflow:'scroll',focused:field});
   h.api.clearActiveProfileProgress();h.advance(10000);assert.equal(resumes.length,expected,'Clearing an already hidden dialog cannot schedule a second receipt');
  }
+});
+
+test('commercial profile switch cards retain ordinary facts and omit stale room data in both perspectives',async()=>{
+ const initial=snapshot(),next=initial.properties[0];Object.assign(initial.searches[0],{type:'Üzlethelyiség',minRooms:999,maxRooms:999});Object.assign(next,{type:'Üzlethelyiség',rooms:999,wholeRooms:999,halfRooms:999});
+ const h=harness(initial);await h.api.activateProfile('property',next.id);
+ for(const side of ['old','new']){const html=card(h,side).innerHTML;assert.match(html,/Üzlethelyiség/);assert.match(html,/Debrecen/);assert.doesNotMatch(html,/szoba|999/);}
+ assert.match(card(h,'new').innerHTML,/72/);assert.match(card(h,'new').innerHTML,/<img\b[^>]*src="\/assets\/my-house.jpg"/);assert.equal(complete(h),true);
 });
