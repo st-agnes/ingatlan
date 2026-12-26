@@ -36,17 +36,38 @@ export async function assertRequiredFeedback(page, id, {focus = id, group} = {})
   return feedback[0];
 }
 
-/** Choose a type, retain the selection screen, then explicitly continue. */
+/** Resolve named topics while keeping numeric editorStep calls physical and explicit. */
+export async function editorTopicIndex(page, topic) {
+  const seller = await page.locator('#f-price').count() > 0;
+  const order = seller ? ['type','location','bounds','attributes','equipment','final'] : ['location','type','bounds','attributes','equipment','final'];
+  const index = order.indexOf(topic);assert.ok(index >= 0, 'Unknown editor topic: ' + topic);
+  return index;
+}
+
+export async function editorTopic(page, topic, interact) {
+  const index = await editorTopicIndex(page, topic);await editorStep(page, index, interact);return index;
+}
+
+/** Choose a type, retain the selection screen, then explicitly continue one physical topic. */
 export async function choosePropertyType(page, value, interact) {
-  await editorStep(page, 1, interact);
+  const index = await editorTopic(page, 'type', interact);
   const card = page.locator(`[data-property-type="${value}"]`);
   await press(page, card, interact);
   assert.equal(await page.locator('#f-type').inputValue(), value);
   assert.equal(await card.getAttribute('aria-pressed'), 'true');
-  assert.equal(await page.locator('#editor-step-button-1').getAttribute('aria-current'), 'step', 'Choosing a type must wait for the explicit Next action');
+  assert.equal(await page.locator(`#editor-step-button-${index}`).getAttribute('aria-current'), 'step', 'Choosing a type must wait for the explicit Next action');
   await press(page, page.locator('#editor-next'), interact);
-  await page.waitForFunction(() => !document.getElementById('editor-step-2')?.hidden);
-  assert.equal(await page.locator('#editor-step-button-2').getAttribute('aria-current'), 'step');
+  await page.waitForFunction(expected => !document.getElementById(`editor-step-${expected}`)?.hidden, index + 1);
+  assert.equal(await page.locator(`#editor-step-button-${index + 1}`).getAttribute('aria-current'), 'step');
+}
+
+/** Location controls use their native validation bubble without an obscuring inline duplicate. */
+export async function assertLocationRequired(page, {seller = false} = {}) {
+  const expected = seller ? 'Add meg, melyik településen található az ingatlan.' : 'Adj meg legalább egy helyszínt.';
+  await page.waitForFunction(expected => {const input=document.getElementById('location-input');return input===document.activeElement&&!input.validity.valid&&input.validationMessage===expected;}, expected);
+  assert.equal(await page.locator('#location-input').getAttribute('aria-invalid'), 'true');
+  assert.equal(await page.locator('#location-error:visible').count(), 0, 'The native location bubble has no duplicate inline alert');
+  assert.equal(await page.locator('#location-input').evaluate(input=>{const box=input.getBoundingClientRect();const hit=document.elementFromPoint(box.left+box.width/2,box.top+box.height/2);return hit===input;}), true, 'A location error leaves the query directly editable');
 }
 
 /** Set a cycling amenity or an optional illustrated single choice through its visible control. */
@@ -211,8 +232,8 @@ export async function setHeatingRequirement(page, value, checked = true, interac
 
 /** Compact selected city, privacy dependencies and address field removal are shared by owned/guest sellers. */
 export async function assertAddressPrivacyControls(page, interact, {city = 'Debrecen', locationId = 'city:Debrecen'} = {}) {
-  await editorStep(page, 0, interact);
-  assert.equal(await page.locator('#editor-step-button-0').getAttribute('aria-label'), 'Helyszín');
+  const index=await editorTopic(page, 'location', interact);
+  assert.equal(await page.locator(`#editor-step-button-${index}`).getAttribute('aria-label'), 'Helyszín');
   assert.equal(await page.locator('#f-postalCode').getAttribute('type'), 'hidden', 'Postcode metadata is not an extra user-entry task');assert.equal(await page.locator('label[for="f-postalCode"]').count(), 0);
   assert.equal(await page.locator('#property-location-edit').isVisible(), true);
   assert.equal(await page.locator('#location-input').isVisible(), false, 'A selected seller city has a compact editable caption');
@@ -317,7 +338,7 @@ async function liveEditorNavigation(page) {
    const rect=element=>{const b=element.getBoundingClientRect();return{left:b.left,right:b.right,top:b.top,bottom:b.bottom,width:b.width,height:b.height,position:getComputedStyle(element).position};};
    const visible=element=>element.getClientRects().length>0&&getComputedStyle(element).visibility!=='hidden';
    const viewport={left:visualViewport?.offsetLeft||0,top:visualViewport?.offsetTop||0,width:visualViewport?.width||innerWidth,height:visualViewport?.height||innerHeight};
-   const heading=header.querySelector('h2'),reference=document.getElementById('editor-heading-1'),modalClose=form.closest('.modal')?.querySelector('.modal-close');
+   const heading=header.querySelector('h2'),reference=document.getElementById(document.getElementById('f-price')?'editor-heading-0':'editor-heading-1'),modalClose=form.closest('.modal')?.querySelector('.modal-close');
    return {mobile:innerWidth<=720,viewport,form:{...rect(form),client:form.clientWidth,scroll:form.scrollWidth},nav:{...rect(nav),background:getComputedStyle(nav).backgroundColor},content:rect(content),section:rect(section),
     header:{...rect(header),hasHeading:!!heading&&content.contains(heading),heading:heading?rect(heading):null,topActionInside:!!header.querySelector('.editor-navigation-top'),eyebrows:form.querySelectorAll('.eyebrow').length},
     modalClose:modalClose&&visible(modalClose)?rect(modalClose):null,
@@ -374,6 +395,8 @@ export async function assertEditorNavigation(page,{scroll=false,lastField=false}
  const headerAction=proof.actions[0]?.buttons.at(-1),heading=proof.header.heading;assert.ok(headerAction&&heading&&headerAction.left>=heading.right-1,'The upper primary action sits beside the main heading');assert.ok(headerAction.top<heading.bottom&&headerAction.bottom>heading.top,'The heading and upper primary action share a vertical row on every viewport');
  if(proof.modalClose)for(const button of proof.actions[0].buttons){const overlapWidth=Math.min(button.right,proof.modalClose.right)-Math.max(button.left,proof.modalClose.left),overlapHeight=Math.min(button.bottom,proof.modalClose.bottom)-Math.max(button.top,proof.modalClose.top);assert.ok(overlapWidth<=0||overlapHeight<=0,'The modal close control must not cover any part of the upper Next/Save/Back buttons: '+JSON.stringify({button,close:proof.modalClose}));}
  assert.equal(proof.topics.length,6);
+ const seller=await page.locator('#f-price').count()>0;
+ assert.deepEqual(await page.locator('.editor-progress [data-action="editor-step"]').evaluateAll(buttons=>buttons.slice(0,2).map(button=>button.getAttribute('aria-label'))),seller?['Ingatlan típusa','Helyszín']:['Helyszín','Ingatlan típusa'],'Seller type precedes location; buyer location still precedes type');
  if(proof.mobile)assertMobileMenu(proof);
  else{
   assert.ok(!['fixed','sticky'].includes(proof.nav.position),'Desktop topics remain in a separate left panel');
@@ -455,7 +478,7 @@ export async function assertRequiredFieldLabels(page){
   if(field.required){assert.equal(field.marked,true,`Required ${field.id} needs an asterisk beside its label`);const color=field.color.match(/[\d.]+/g)?.map(Number)||[];assert.ok(color[0]>color[1]&&color[0]>color[2],`Required ${field.id} uses a red marker`);}
   if(!['checkbox','radio'].includes(field.kind)){assert.ok(field.font>=(proof.mobile?17:15),`The ${field.id} field text is comfortably readable`);if(field.labelFont!==null)assert.ok(field.labelFont>=13,`The ${field.id} caption is comfortably readable`);}
  }
- if(await page.locator('#editor-step-1').isVisible()){
+ if(await page.locator('#editor-step-'+await editorTopicIndex(page,'type')).isVisible()){
   const marker=page.locator('#required-f-type');assert.equal(await marker.isVisible(),true,'The custom required type group also carries a required marker');
  }
 }

@@ -1176,9 +1176,50 @@ async function readOnlyListingMap(browser,viewport){
   });
 }
 
+async function propertyPointPicker(browser,viewport){
+  const f=await fixture(browser,viewport),{page,server}=f;
+  await inspect(f,viewport,'property-point',async()=>{
+    await page.goto(`${origin}/#landing`,{waitUntil:'domcontentloaded'});await page.locator('#landing-results[aria-busy="false"]').waitFor();
+    await page.evaluate(async()=>{
+      document.getElementById('app').innerHTML='<main style="padding:16px"><div id="private-property-point"></div></main>';
+      const [{mountPropertyPointPicker},{getLocation}]=await Promise.all([import('/location-map.js'),import('/locations.js')]);
+      window.__propertyPinChanges=[];window.__propertyPinFactory=mountPropertyPointPicker;
+      window.__propertyPinPicker=mountPropertyPointPicker(document.getElementById('private-property-point'),{location:getLocation('city:Debrecen'),onChange:point=>window.__propertyPinChanges.push(point)});
+    });
+    const picker=page.locator('#private-property-point');await picker.locator('.property-point-center').waitFor({state:'visible'});
+    await page.waitForFunction(()=>!document.querySelector('.property-point-center')?.disabled);await waitMapPaint(picker);
+    assert.equal(await picker.locator('input').count(),0,'A property pin map has no search input');
+    assert.equal(await picker.locator('.property-point-marker').count(),0,'Opening the map never invents a chosen coordinate');
+    assert.equal(await page.evaluate(()=>window.__propertyPinPicker.getPoint()),null);
+    const town=await mapCenter(picker);assert.ok(town[0]>21.59&&town[0]<21.65&&town[1]>47.50&&town[1]<47.56,'The selected municipality frames the initial view');
+    await interact(viewport,picker.locator('.property-point-center'));assert.equal(await picker.locator('.property-point-marker').count(),1);
+    const first=await page.evaluate(()=>window.__propertyPinPicker.getPoint());assert.ok(first.latitude&&first.longitude);
+    const canvas=picker.locator('.maplibregl-canvas'),box=await canvas.boundingBox(),x=box.width*.64,y=box.height*.42;
+    await picker.locator('.location-map-canvas').evaluate(element=>element.__mapBrowserInstance.once('click',event=>{window.__propertyPinClick={latitude:event.lngLat.lat,longitude:event.lngLat.lng,point:{x:event.point.x,y:event.point.y}};}));
+    if(viewport.touch)await page.touchscreen.tap(box.x+x,box.y+y);else await page.mouse.click(box.x+x,box.y+y);
+    await page.waitForFunction(()=>window.__propertyPinChanges.length===2);
+    const clicked=await page.evaluate(()=>window.__propertyPinPicker.getPoint()),expected=await page.evaluate(()=>window.__propertyPinClick);assert.ok(Math.abs(expected.point.x-x)<=1&&Math.abs(expected.point.y-y)<=1,'MapLibre receives the actual pointer position, allowing native subpixel rounding');assert.ok(Math.abs(clicked.latitude-expected.latitude)<1e-7&&Math.abs(clicked.longitude-expected.longitude)<1e-7,'Click/touch places the pin at the actual geographic point');assert.equal(await picker.locator('.property-point-marker').count(),1);
+    if(!viewport.touch){
+      const pin=await picker.locator('.property-point-marker').boundingBox();await page.mouse.move(pin.x+pin.width/2,pin.y+pin.height/2);await page.mouse.down();await page.mouse.move(pin.x+pin.width/2+45,pin.y+pin.height/2+25,{steps:6});await page.mouse.up();
+      await page.waitForFunction(()=>window.__propertyPinChanges.length===3);const dragged=await page.evaluate(()=>window.__propertyPinPicker.getPoint());assert.notDeepEqual(dragged,clicked,'Dragging the existing marker updates its coordinate');assert.equal(await picker.locator('.property-point-marker').count(),1);
+    }
+    const retained=await page.evaluate(()=>{const value=window.__propertyPinPicker.getPoint();window.__propertyPinPicker.dispose();window.__propertyPinPicker=window.__propertyPinFactory(document.getElementById('private-property-point'),{location:'city:Debrecen',point:value,onChange:point=>window.__propertyPinChanges.push(point)});value.latitude=0;return window.__propertyPinPicker.getPoint();});
+    await page.waitForFunction(()=>!document.querySelector('.property-point-center')?.disabled);await waitMapPaint(picker);
+    assert.equal(await picker.locator('.property-point-marker').count(),1);assert.deepEqual(await page.evaluate(()=>window.__propertyPinPicker.getPoint()),retained,'A previously chosen point is restored without borrowing the caller object');
+    assert.equal(await page.evaluate(()=>{const copy=window.__propertyPinPicker.getPoint();copy.longitude=0;return window.__propertyPinPicker.getPoint().longitude;}),retained.longitude,'getPoint returns a defensive snapshot');
+    assert.equal(server.requests.filter(path=>/hierarchy|labels|city-|town-/.test(path)).length,0,'Placing a pin never downloads national labels or boundary geometry');
+    const before=await page.evaluate(()=>window.__propertyPinChanges.length);
+    await page.evaluate(()=>{window.__propertyPinPicker.setPoint(null);window.__propertyPinPicker.dispose();window.__propertyPinPicker.setPoint({latitude:47.5,longitude:19},{notify:true});});
+    assert.equal(await picker.locator('.maplibregl-map,.property-point-marker').count(),0);assert.equal(await page.evaluate(()=>window.__propertyPinChanges.length),before,'A disposed map cannot mutate a draft');
+    await page.evaluate(()=>{const value=window.__propertyPinFactory(document.getElementById('private-property-point'),{location:'city:Debrecen',onChange:point=>window.__propertyPinChanges.push(point)});value.dispose();});
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));assert.equal(await picker.locator('.maplibregl-map,.property-point-marker').count(),0,'A cancelled lazy boot cannot recreate the map');
+    console.log(`Property point picker ${viewport.name}: municipal framing, no search/implicit pin, actual click/touch, single-marker drag, restored snapshots and disposed lazy lifecycle passed.`);
+  });
+}
+
 const browser = await chromium.launch({headless: true, ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? {executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE} : {}), args: ['--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader']}); let failed = 0;
 try {
-  for (const viewport of viewports) for (const test of [landingSelection, disjointZoomLevels, stablePanLabels, stableFractionalZoomLabels, geometrySizeZoomBands, zoomViewportQuiescence, budapestZoomLevels, ownedWizard, anonymousDraft, responsiveSelections, agglomerationSelection]) try {await test(browser, viewport);} catch (error) {failed++; console.error(`${test.name} ${viewport.name}: ${error.stack || error}`);}
+  for (const viewport of viewports) for (const test of [landingSelection, disjointZoomLevels, stablePanLabels, stableFractionalZoomLabels, geometrySizeZoomBands, zoomViewportQuiescence, budapestZoomLevels, ownedWizard, anonymousDraft, responsiveSelections, agglomerationSelection, propertyPointPicker]) try {await test(browser, viewport);} catch (error) {failed++; console.error(`${test.name} ${viewport.name}: ${error.stack || error}`);}
   for (const test of [failuresAndStaleReads, narrowingAtLimit, realLibertyStyle, allSelectedTownOutlines, coincidentCityAndQuarter, fixedSideAnchorLabels, readOnlyListingMap]) try {await test(browser, viewports[0]);} catch (error) {failed++; console.error(`${test.name} desktop: ${error.stack || error}`);}
   for (const viewport of viewports.filter(viewport => viewport.name !== 'tablet')) try {await realCatalogueScaleBands(browser, viewport);} catch (error) {failed++; console.error(`realCatalogueScaleBands ${viewport.name}: ${error.stack || error}`);}
 } finally {await browser.close();}
