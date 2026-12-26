@@ -14,6 +14,12 @@ A kiválasztott helyek kisebb címkéken jelennek meg. Mobilon az összesítés 
 
 A távoli nézet túlnyúlhat Magyarországon, hogy egy széles képernyő széle ne tolja el a kiválasztott települést a középpontból. A nagyítás mindig a választott hely körül történik. A térképes keresés nem kér helyhozzáférést, nem végez címgeokódolást, és nem továbbít vagy jelenít meg ingatlan-koordinátákat.
 
+## Cím nélküli telek helyének megadása
+
+Az eladói űrlap „A teleknek nincs címe” gombja külön, `#property-location-map` oldalt nyit. Itt egy jelölővel adható meg a telek helye, keresőmező nélkül. A háttérben az eredeti űrlap ugyanazokkal a mezőkkel, az aktuális lépéssel és a kiválasztott képekkel marad meg; a térkép nem popup.
+
+A Vissza gomb és a böngésző visszalépése elveti a még meg nem erősített pontválasztást. Csak a „Helyszín mentése” írja át az űrlap pontját és vált cím nélküli módra. A böngésző Előre gombja az adott oldallátogatás előnézetét visszahozhatja, amíg ugyanaz az űrlap és munkamenet érvényes. Település-, ingatlantípus-, piszkozat- vagy fiókváltás után a régi térkép nem alkalmazhat pontot. Az űrlap végleges mentésekor továbbra is az API ellenőrzi a pont és a kiválasztott település egyezését; a koordináta nem kerül nyilvános hirdetésadatba.
+
 ## Helynevek és keresési határok
 
 A kereshető helyneveket az alkalmazás saját katalógusa rajzolja a vektoros alaptérkép fölé. Ez 3155 település, 23 budapesti kerület és mind a 4308 összegyűjtött városrész azonosítóját megőrzi. A szöveges és térképes választás között nincs bizonytalan, kattintásonként végzett névegyeztetés.

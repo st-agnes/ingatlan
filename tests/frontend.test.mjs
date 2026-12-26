@@ -153,14 +153,14 @@ class Document {
   return element;
  }
  get html(){
-  const app=this.elements.get('app')?.innerHTML,modal=this.elements.get('modal-root')?.innerHTML,progress=this.elements.get('active-profile-progress')?.innerHTML||'';
+  const app=this.elements.get('app')?.innerHTML,modal=this.elements.get('modal-root')?.innerHTML,progress=this.elements.get('active-profile-progress')?.innerHTML||'',pointPage=this.elements.get('property-point-page')?.innerHTML||'';
   // Repeated selectors share immutable markup. Compare current root strings
   // so nested innerHTML and direct _innerHTML writes also invalidate the cache.
-  if(this.cachedHtml===undefined||this.cachedAppHtml!==app||this.cachedModalHtml!==modal||this.cachedProgressHtml!==progress){
-   this.cachedAppHtml=app;this.cachedModalHtml=modal;this.cachedProgressHtml=progress;
+  if(this.cachedHtml===undefined||this.cachedAppHtml!==app||this.cachedModalHtml!==modal||this.cachedProgressHtml!==progress||this.cachedPointPageHtml!==pointPage){
+   this.cachedAppHtml=app;this.cachedModalHtml=modal;this.cachedProgressHtml=progress;this.cachedPointPageHtml=pointPage;
    // Give anonymous attribute-topic wrappers stable fixture identities so the
    // ordinary selector/ancestor machinery can mirror their real DOM state.
-   let anonymousAttributes=0;this.cachedHtml=[app,modal,progress?`<div id="active-profile-progress">${progress}</div>`:''].join('').replace(/<([a-z][\w-]*)([^>]*)>/gi,(markup,tag,attributes)=>{const tracked=/\bdata-(?:residential|land|commercial|room)-fields\b/.test(attributes)||/\bclass="[^"]*\beditor-step-label\b[^"]*"/.test(attributes);return !tracked||/\sid=/.test(attributes)?markup:`<${tag} id="fixture-attribute-topic-${++anonymousAttributes}"${attributes}>`;});
+   let anonymousAttributes=0;this.cachedHtml=[app,modal,progress?`<div id="active-profile-progress">${progress}</div>`:'',pointPage?`<main id="property-point-page">${pointPage}</main>`:''].join('').replace(/<([a-z][\w-]*)([^>]*)>/gi,(markup,tag,attributes)=>{const tracked=/\bdata-(?:residential|land|commercial|room)-fields\b/.test(attributes)||/\bclass="[^"]*\beditor-step-label\b[^"]*"/.test(attributes);return !tracked||/\sid=/.test(attributes)?markup:`<${tag} id="fixture-attribute-topic-${++anonymousAttributes}"${attributes}>`;});
   }
   return this.cachedHtml;
  }
@@ -3470,6 +3470,28 @@ test('cached workspace navigation responds before a resumed account read complet
  }finally{release?.();await navigation;}
 });
 
+test('nonmutual discovery interest names the recipient in one floating confirmation and animates the replacement',async()=>{
+ let decisions=0,reads=0;
+ const t=await setup({hosted:true,authenticated:true,hash:'#discover',captureTimers:true,apiOverrides:{getState:async()=>{reads++;return createModel({getItem:()=>null,setItem:()=>{}}).getState();},decide:async()=>{decisions++;return{recorded:true,match:null,matchId:null,charged:0,feedbackPrompt:null};}}});
+ const first=t.ui.getRecommendations()[0];first.ownerFirstName='Boglárka';const initialReads=reads;
+ assert.equal(t.document.getElementById('candidate').classList.contains('discovery-card-arriving'),false,'Initial loads and refreshes do not animate as a decision');
+ await t.click({action:'like'});
+ const notice=t.document.getElementById('discovery-interest-feedback');assert.ok(notice);assert.equal(notice.getAttribute('role'),'status');assert.equal(notice.getAttribute('aria-live'),'polite');
+ assert.match(notice.innerHTML,/Elküldtük a kapcsolatfelvételi kérelmedet <strong>Boglárka<\/strong> számára\. Most rajta a sor, hogy reagáljon\./);
+ assert.notEqual(t.document.getElementById('toast').textContent,interestHelpers.INTEREST_SENT_MESSAGE,'No duplicate bottom success message');
+ assert.equal(t.document.getElementById('candidate').classList.contains('discovery-card-arriving'),true);assert.notEqual(t.ui.getRecommendations()[0].id,first.id);assert.equal(decisions,1);assert.equal(reads,initialReads,'Receipt feedback does not reload the account');
+ const timer=t.timers.find(timer=>timer.delay===6500);assert.ok(timer,'The confirmation removes itself without waiting for animation events');timer.callback();assert.equal(t.document.getElementById('discovery-interest-feedback'),null);
+});
+
+test('discovery confirmation timers and page/session changes cannot leave a stale recipient visible',async()=>{
+ const t=await setup({hosted:true,authenticated:true,hash:'#discover',captureTimers:true,apiOverrides:{decide:async()=>({recorded:true,match:null,matchId:null,charged:0,feedbackPrompt:null})}});
+ t.ui.getRecommendations()[0].ownerFirstName='Eszter';await t.click({action:'like'});const oldTimer=t.timers.find(timer=>timer.delay===6500);assert.ok(oldTimer);
+ t.ui.getRecommendations()[0].ownerFirstName='Áron';await t.click({action:'like'});const latest=t.document.getElementById('discovery-interest-feedback');assert.match(latest.innerHTML,/<strong>Áron<\/strong>/);
+ oldTimer.callback();assert.equal(t.document.getElementById('discovery-interest-feedback'),latest,'An old timer never clears a newer acknowledgement');
+ await t.click({page:'settings'});assert.equal(t.document.getElementById('discovery-interest-feedback'),null,'Navigation retires the floating message');
+ await t.click({page:'discover'});await t.click({action:'like'});assert.ok(t.document.getElementById('discovery-interest-feedback'));emitVisibility(t,'hidden');assert.equal(t.document.getElementById('discovery-interest-feedback'),null,'A hidden tab does not replay an old success on return');
+});
+
 test('an acknowledged decision releases local wizard controls without starting an unrelated slow read refresh',async()=>{
  const baseline=await createModel({getItem:()=>null,setItem:()=>{}}).getState();let paused=false;const releases=[];
  const t=await setup({hosted:true,authenticated:true,hash:'#discover',apiOverrides:{getState:async()=>paused?await new Promise(resolve=>{releases.push(()=>resolve(baseline));}):baseline}});
@@ -3939,7 +3961,7 @@ test('top and bottom wizard actions share validation, preserve manual type choic
   const form=t.document.getElementById('entity-form'),html=t.document.html,calls=[],save=t.model.saveEntity;let release;
   t.model.saveEntity=async(...args)=>{calls.push(args);await new Promise(resolve=>{release=resolve;});return save(...args);};
   assert.equal(t.document.getElementById('editor-step-status'),null);assert.doesNotMatch(html,/Később folytatom|\d\. lépés a \d-ból/);
-  if(kind==='search')assert.ok(html.includes('Először a feltételeidnek mindenben megfelelő ingatlanokat mutatjuk. Ha ezek elfogynak, az igényeidhez legközelebb állókat nézheted meg.'));
+  if(kind==='search')assert.ok(html.includes('Nyugodtan add meg, hogy pontosan mit keresel. Nem zárunk ki találatokat csak azért, mert nem egyeznek pontosan az elképzeléseiddel.'));
   for(let step=0;step<6;step++){
    assert.equal(editorStep(t),step);assert.equal(t.document.getElementById('entity-form'),form);
    for(const suffix of ['', '-top']){assert.equal(t.document.getElementById('editor-back'+suffix).hidden,step===0);assert.equal(t.document.getElementById('editor-next'+suffix).hidden,step===5);assert.equal(t.document.getElementById('editor-save'+suffix).hidden,step!==5);assert.equal(t.document.getElementById('editor-save'+suffix).type,'submit');}
@@ -4978,9 +5000,9 @@ test('seller map-only land workflow confirms one private point before validation
  await editorAction(t,'editor-next');const town=t.document.getElementById('location-input');assert.equal(town.validationMessage,'Add meg, melyik településen található az ingatlan.');assert.ok(town.reportedValidity>0);assert.equal(t.document.getElementById('location-error').hidden,true);
  await chooseLocation(t,'city:Debrecen');assert.equal(t.document.getElementById('property-map-address-mode').hidden,false);
  await editorAction(t,'property-no-address');await settle();assert.equal(t.pointPickers.length,1);const picker=t.pointPickers[0];assert.equal(picker.config.location.id,'city:Debrecen');assert.equal(picker.config.point,null);
- assert.doesNotMatch(t.document.getElementById('modal-root').innerHTML,/<input\b|location-search/,'The exact-point map has no search field');
- const confirm=t.document.getElementById('property-point-confirm');assert.equal(confirm.disabled,true);picker.select({latitude:47.53,longitude:21.63});assert.equal(confirm.disabled,false);
- await editorAction(t,'property-point-confirm');await settle();assert.equal(picker.disposed,true);assert.equal(t.document.getElementById('modal-root').innerHTML,'');assert.equal(t.document.getElementById('f-noPostalAddress').value,'true');assert.equal(t.document.getElementById('f-mapLatitude').value,'47.53');assert.equal(t.document.getElementById('f-mapLongitude').value,'21.63');
+ assert.equal(t.ctx.location.hash,'#property-location-map');assert.equal(t.document.getElementById('app').hidden,true);assert.equal(t.document.getElementById('modal-root').innerHTML,'');assert.doesNotMatch(t.document.getElementById('property-point-page').innerHTML,/<input\b|location-search/,'The exact-point map has no search field');
+ const confirm=t.document.getElementById('property-point-confirm');assert.equal(confirm.disabled,true);picker.select({latitude:47.53,longitude:21.63});assert.equal(confirm.disabled,false);assert.equal(t.document.getElementById('f-noPostalAddress').value,'false');assert.equal(t.document.getElementById('f-mapLatitude').value,'','Preview coordinates are not committed before explicit confirmation');
+ await editorAction(t,'property-point-confirm');await settle();assert.equal(picker.disposed,true);assert.equal(t.document.getElementById('property-point-page'),null);assert.equal(t.ctx.location.hash,'#onboarding');assert.equal(t.document.getElementById('app').hidden,false);assert.equal(t.document.getElementById('f-noPostalAddress').value,'true');assert.equal(t.document.getElementById('f-mapLatitude').value,'47.53');assert.equal(t.document.getElementById('f-mapLongitude').value,'21.63');
  for(const name of ['street','houseNumber']){const field=t.document.getElementById('f-'+name);assert.equal(field.disabled,true);assert.equal(field.required,false);}
  let draft=storedOnboarding(t);assert.equal(draft.data.noPostalAddress,true);assert.equal(Number(draft.data.mapLatitude),47.53);assert.equal(Number(draft.data.mapLongitude),21.63);
  await editorAction(t,'editor-next');assert.equal(editorStep(t),2);assert.equal(geometryLoads,initialGeometryLoads+1);
@@ -4988,14 +5010,33 @@ test('seller map-only land workflow confirms one private point before validation
  const saved=t.model.getState().properties.find(property=>property.title==='Külterületi telek a város szélén');assert.ok(saved);assert.equal(saved.address,'');assert.equal(saved.addressDetails.noPostalAddress,true);assert.equal(saved.addressDetails.latitude,47.53);assert.equal(saved.addressDetails.longitude,21.63);assert.equal(geometryLoads,initialGeometryLoads+1);assert.equal(storedOnboarding(t),null);
 });
 
-test('map-only land cancellation cannot advance a missing point and reverting to postal mode restores required address inputs',async()=>{
+test('map page cancellation preserves the postal form and reverting a confirmed point restores required address inputs',async()=>{
  const t=await setup({mockMaps:true});t.ui.openEditor('property');await chooseEditorType(t,'Telek');await chooseLocation(t,'city:Debrecen');
- await editorAction(t,'property-no-address');await settle();const first=t.pointPickers[0];await editorAction(t,'property-point-cancel');assert.equal(first.disposed,true);await editorAction(t,'editor-next');assert.equal(editorStep(t),1);const error=t.document.getElementById('property-map-point-error');assert.equal(error.hidden,false);assert.match(error.textContent,/Jelöld meg/);
- await editorAction(t,'property-map-point-open');await settle();const second=t.pointPickers[1];second.select({latitude:47.53,longitude:21.63});await editorAction(t,'property-point-confirm');
+ await editorAction(t,'property-no-address');await settle();const first=t.pointPickers[0],form=t.document.getElementById('entity-form');first.select({latitude:47.52,longitude:21.62});await editorAction(t,'property-point-cancel');await settle();assert.equal(first.disposed,true);assert.equal(t.document.getElementById('entity-form'),form);assert.equal(t.document.getElementById('f-noPostalAddress').value,'false');assert.equal(t.document.getElementById('f-mapLatitude').value,'');first.config.onChange({latitude:47.54,longitude:21.64});assert.equal(t.document.getElementById('f-mapLatitude').value,'','A late cancelled callback cannot change the preserved form');await editorAction(t,'editor-next');assert.equal(editorStep(t),1);assert.equal(t.document.activeElement.id,'f-street');
+ await editorAction(t,'property-no-address');await settle();const second=t.pointPickers[1];second.select({latitude:47.53,longitude:21.63});await editorAction(t,'property-point-confirm');await settle();
  await editorAction(t,'property-use-postal-address');assert.equal(t.document.getElementById('f-noPostalAddress').value,'false');assert.equal(t.document.getElementById('f-mapLatitude').value,'');assert.equal(t.document.getElementById('f-mapLongitude').value,'');assert.equal(t.document.getElementById('property-postal-address-fields').hidden,false);
  for(const name of ['street','houseNumber']){const field=t.document.getElementById('f-'+name);assert.equal(field.disabled,false);assert.equal(field.required,true);}
  await editorAction(t,'editor-next');assert.equal(editorStep(t),1);assert.equal(t.document.activeElement.id,'f-street');assert.ok(t.document.getElementById('f-street').reportedValidity>0);
  const draft=storedOnboarding(t);assert.equal(draft.data.noPostalAddress,false);assert.equal(Object.hasOwn(draft.data,'mapLatitude'),false);assert.equal(Object.hasOwn(draft.data,'mapLongitude'),false);
+});
+
+test('a replaced guest draft retires the routed map before a late pin callback can change the new editor',async()=>{
+ const original=onboardingHelpers.updateDraft(onboardingHelpers.createDraft('property',{title:'Régi szerkesztett telek',type:'Telek',locationId:'city:Debrecen'},{editor:{locations:[getLocation('city:Debrecen')],titleGenerated:false,completedSteps:[0]}}),{step:1});
+ const t=await setup({hosted:true,hash:'#onboarding',mockMaps:true,regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(original)}});await editorAction(t,'property-no-address');await settle();const picker=t.pointPickers[0];assert.ok(picker);
+ const replacement=onboardingHelpers.updateDraft(onboardingHelpers.createDraft('property',{title:'Másik lapon kezdett telek',type:'Telek',locationId:'city:Szeged'},{editor:{locations:[getLocation('city:Szeged')],titleGenerated:false,completedSteps:[0]}}),{step:1});onboardingHelpers.saveDraft(replacement,t.ctx.localStorage);await t.windowEvents.storage({key:onboardingHelpers.DRAFT_STORAGE_KEY});await settle();
+ assert.equal(picker.disposed,true);assert.equal(t.document.getElementById('property-point-page'),null);assert.equal(t.ctx.location.hash,'#onboarding');assert.equal(t.document.getElementById('f-title').value,replacement.data.title);picker.config.onChange({latitude:47.53,longitude:21.63});assert.equal(storedOnboarding(t).id,replacement.id);assert.equal(storedOnboarding(t).data.noPostalAddress,false);assert.equal(t.document.getElementById('app').hidden,false);
+});
+
+test('an anonymous point page follows the explicit guest-editor login adoption without accepting another owner session',async()=>{
+ const original=onboardingHelpers.updateDraft(onboardingHelpers.createDraft('property',{title:'Vendégként elkezdett telek',type:'Telek',locationId:'city:Debrecen'},{editor:{locations:[getLocation('city:Debrecen')],titleGenerated:false,completedSteps:[0]}}),{step:1});
+ const t=await setup({hosted:true,hash:'#onboarding',mockMaps:true,regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(original)}});await editorAction(t,'property-no-address');await settle();const picker=t.pointPickers[0],form=t.document.getElementById('entity-form');await t.ctx.connectApi('https://test.example','guest@example.test','Secret123');t.regionStorage.set('otthonra.api','guest-login-session');await t.windowEvents.storage({key:'otthonra.api'});await settle();
+ assert.equal(t.document.getElementById('entity-form'),form);assert.equal(t.ctx.location.hash,'#property-location-map');picker.select({latitude:47.53,longitude:21.63});await editorAction(t,'property-point-confirm');await settle();assert.equal(t.document.getElementById('f-mapLatitude').value,'47.53');
+ await editorAction(t,'property-map-point-open');await settle();const old=t.pointPickers.at(-1);t.regionStorage.set('otthonra.api','different-owner-session');await t.windowEvents.storage({key:'otthonra.api'});await settle();assert.equal(old.disposed,true);assert.equal(t.document.getElementById('property-point-page'),null);old.config.onChange({latitude:48,longitude:22});assert.notEqual(storedOnboarding(t)?.data.mapLatitude,48);
+});
+
+test('a guest map for an already-owned draft is retired on login before accepting any old coordinates',async()=>{
+ let original=onboardingHelpers.updateDraft(onboardingHelpers.createDraft('property',{title:'Másik fiókhoz tartozó telek',type:'Telek',locationId:'city:Debrecen'},{editor:{locations:[getLocation('city:Debrecen')],titleGenerated:false,completedSteps:[0]}}),{step:1});original=onboardingHelpers.bindDraft(original,{id:'different-draft-owner',email:'different@example.test'});
+ const t=await setup({hosted:true,hash:'#onboarding',mockMaps:true,regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(original)}});await editorAction(t,'property-no-address');await settle();const old=t.pointPickers[0];await t.ctx.connectApi('https://test.example','guest@example.test','Secret123');t.regionStorage.set('otthonra.api','different-login-session');await t.windowEvents.storage({key:'otthonra.api'});await settle();assert.equal(old.disposed,true);assert.equal(t.document.getElementById('property-point-page'),null);old.config.onChange({latitude:48,longitude:22});assert.equal(storedOnboarding(t).ownerId,'different-draft-owner');assert.notEqual(storedOnboarding(t).data.mapLatitude,48);
 });
 
 test('restoring a version-two mapped seller draft preserves its validated location completion and raw point',async()=>{
