@@ -1,3 +1,5 @@
+import fs from 'node:fs/promises';
+import vm from 'node:vm';
 import {COMMERCIAL_TYPE_OPTIONS,hasRoomParameters,commercialDetailEntries} from '../dist/commercial-attributes.js';
 import {attributeCardIllustration} from '../dist/attribute-card-art.js';
 import {LAND_TYPE_OPTIONS,LAND_POSITION_OPTIONS,LAND_ZONE_OPTIONS,LAND_UTILITY_OPTIONS,landDetailEntries} from '../dist/land-attributes.js';
@@ -419,3 +421,56 @@ test('commercial subtypes remain optional, OR-searchable and independent of room
  assert.throws(()=>normalizeSearchAttributes({type:'Üzlethelyiség',commercialTypes:['invalid']},{strict:true}),/üzlethelyiség/);
  assert.equal(normalizePropertyAttributes({type:'Lakás',commercialType:'invalid'}).commercialType,'');assert.deepEqual(normalizeSearchAttributes({type:'Ház',commercialTypes:['invalid']},{strict:true}).commercialTypes,[]);
 });
+
+// Budget-help tests use the actual small markup/binder region without mounting the full application.
+{
+ const source=await fs.readFile(new URL('../dist/app.js',import.meta.url),'utf8'),styles=await fs.readFile(new URL('../dist/style.css',import.meta.url),'utf8');
+ const start=source.indexOf('function searchBudgetFields('),end=source.indexOf('function numberedBuildingChoice(',start);
+ assert.ok(start>=0&&end>start,'Budget controls and their binder have a bounded source region');
+ const definitions=['const esc=','const hasAttribute=','const cleanFieldLabel=','const requiredMarker=','function field('].map(prefix=>{
+  const line=source.split('\n').find(line=>line.startsWith(prefix));assert.ok(line,'Missing shared markup helper: '+prefix);return line;
+ }).join('\n');
+ const introduction='Nyugodtan add meg, hogy pontosan mit keresel. Nem zárunk ki találatokat csak azért, mert nem egyeznek pontosan az elképzeléseiddel.';
+ const hiddenCopy='Az elrejtést bepipálva mások nem láthatják a maximum áradat, csak te.';
+ function harness({native=true}={}){
+  const ctx=vm.createContext({icon:name=>`<svg data-icon="${name}" aria-hidden="true"></svg>`});
+  vm.runInContext(definitions+'\n'+source.slice(start,end)+';globalThis.budget={render:searchBudgetFields,bind:bindSearchBudgetHelp};',ctx);
+  const markup=ctx.budget.render({maxPrice:80,publicMaxPrice:70,hideMaxPrice:false}),nodes=new Map();let focused=null;
+  for(const match of markup.matchAll(/<([a-z][\w-]*)\b[^>]*\sid="([^"]+)"[^>]*>/gi)){
+   const attributes=Object.fromEntries([...match[0].matchAll(/([\w-]+)(?:="([^"]*)")?/g)].map(([,name,value])=>[name,value??''])),listeners=new Map();
+   const node={id:match[2],tagName:match[1].toUpperCase(),attributes,value:attributes.value??'',checked:Object.hasOwn(attributes,'checked'),disabled:Object.hasOwn(attributes,'disabled'),
+    getAttribute:name=>attributes[name]??null,setAttribute:(name,value)=>{attributes[name]=String(value);},removeAttribute:name=>{delete attributes[name];},
+    addEventListener:(name,handler)=>{const list=listeners.get(name)||[];list.push(handler);listeners.set(name,list);},focus:()=>{focused=node.id;},getBoundingClientRect:()=>({left:20,top:20,right:220,bottom:120}),
+    emit(type,properties={}){const event={type,target:node,defaultPrevented:false,stopped:false,preventDefault(){this.defaultPrevented=true;},stopPropagation(){this.stopped=true;},...properties};for(const handler of listeners.get(type)||[])handler(event);return event;}
+   };
+   if(native&&node.tagName==='DIALOG'){node.showModal=()=>node.setAttribute('open','');node.close=()=>{node.removeAttribute('open');node.emit('close');};}
+   nodes.set(node.id,node);
+  }
+  const get=id=>{assert.ok(nodes.has(id),'Missing budget control '+id);return nodes.get(id);};
+  ctx.budget.bind({querySelector:selector=>get(selector.slice(1))});
+  const values=()=>JSON.stringify(['f-maxPrice','f-publicMaxPrice','f-hideMaxPrice'].map(id=>{const node=get(id);return [node.value,node.checked,node.disabled];}));
+  return {markup,get,values,get focused(){return focused;}};
+ }
+ test('buyer introduction stays red and explains that imperfect matches are retained',()=>{
+  assert.equal(source.match(/<p class="modal-description editor-match-note">([^<]*)<\/p>/)?.[1],introduction);
+  assert.match(styles,/\.entity-wizard \.editor-match-note\{color:#ac352e\}/);
+ });
+ test('the hiding question mark is outside its checkbox label and uses the existing budget dialog style',()=>{
+  const h=harness();
+  assert.match(h.markup,/<label class="budget-hide-choice"[^>]*>[\s\S]*?>Elrejtés<\/label><button id="max-price-hide-info"[^>]*class="budget-info-button"/);
+  assert.equal(h.get('max-price-hide-info').getAttribute('type'),'button');assert.equal(h.get('max-price-hide-info').getAttribute('aria-controls'),'hidden-budget-help');assert.equal(h.get('max-price-hide-info').getAttribute('aria-haspopup'),'dialog');
+  assert.equal(h.get('hidden-budget-help').getAttribute('class'),'budget-help-dialog');assert.ok(h.markup.includes('<p id="hidden-budget-help-copy" class="detail-copy">'+hiddenCopy+'</p>'));
+  assert.match(h.markup,/Mire jó a megjelenített maximum ár\?/);assert.match(h.markup,/Így meg tudod őrizni az alkupozíciódat/,'The original displayed-maximum explanation remains available');
+ });
+ for(const native of [true,false])test((native?'native':'fallback')+' budget dialogs open and close independently without changing the amount or privacy choice',()=>{
+  const h=harness({native}),initial=h.values();
+  for(const [infoId,dialogId] of [['max-price-hide-info','hidden-budget-help'],['public-max-price-info','public-budget-help']]){
+   const info=h.get(infoId),dialog=h.get(dialogId),other=h.get(dialogId==='hidden-budget-help'?'public-budget-help':'hidden-budget-help');
+   const click=info.emit('click');assert.equal(click.defaultPrevented,true);assert.equal(dialog.getAttribute('open'),'');assert.equal(info.getAttribute('aria-expanded'),'true');assert.equal(other.getAttribute('open'),null);assert.equal(h.values(),initial);
+   h.get(dialogId+'-understood').emit('click');assert.equal(dialog.getAttribute('open'),null);assert.equal(info.getAttribute('aria-expanded'),'false');assert.equal(h.focused,infoId);
+   info.emit('click');const escape=dialog.emit('keydown',{key:'Escape'});assert.equal(escape.defaultPrevented,true);assert.equal(escape.stopped,true);assert.equal(dialog.getAttribute('open'),null);assert.equal(h.focused,infoId);
+   info.emit('click');dialog.emit('click',{clientX:50,clientY:50});assert.equal(dialog.getAttribute('open'),'','An ordinary dialog-content click cannot close it');dialog.emit('click',{clientX:0,clientY:0});assert.equal(dialog.getAttribute('open'),null);assert.equal(h.focused,infoId);
+   info.emit('click');h.get(dialogId+'-close').emit('click');assert.equal(dialog.getAttribute('open'),null);assert.equal(h.values(),initial);
+  }
+ });
+}

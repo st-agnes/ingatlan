@@ -43,6 +43,16 @@ async function configure(page,kind){
  },kind);
  await page.reload({waitUntil:'domcontentloaded'});await page.locator('#candidate').waitFor();
 }
+async function interestNotice(page,name){
+ const notice=page.locator('#discovery-interest-feedback');await notice.waitFor();
+ assert.equal((await notice.innerText()).replace(/\s+/gu,' ').trim(),`Elküldtük a kapcsolatfelvételi kérelmedet ${name} számára. Most rajta a sor, hogy reagáljon.`);
+ assert.equal(await notice.getAttribute('role'),'status','A successful ordinary interest is announced without moving focus');
+ const placement=await notice.evaluate(element=>{const box=element.getBoundingClientRect(),style=getComputedStyle(element);return{bodyChild:element.parentElement===document.body,position:style.position,top:box.top,right:box.right,width:box.width,viewportWidth:innerWidth,viewportHeight:innerHeight,fontSize:parseFloat(style.fontSize),zIndex:Number(style.zIndex)};});
+ const credit=await page.locator('#workspace-credit-feedback').count()?await page.locator('#workspace-credit-feedback').boundingBox():null;if(credit)assert.ok(placement.top>=credit.y+credit.height+4,'The credit debit and request receipt remain separately visible');
+ assert.equal(placement.bodyChild,true,'The independent receipt survives replacement of the recommendation and header');assert.equal(placement.position,'fixed');assert.ok(placement.top>=0&&placement.top<placement.viewportHeight/3,'The confirmation floats near the top of the viewport');assert.ok(placement.right<=placement.viewportWidth+1&&placement.viewportWidth-placement.right<=32,'The confirmation aligns with the right edge');assert.ok(placement.width<=placement.viewportWidth&&placement.fontSize>=14&&placement.zIndex>0,'The prominent notice fits its viewport');
+ assert.equal(await page.locator('#toast.show').count(),0,'Discovery never duplicates its successful interest in the old bottom toast');
+ return notice;
+}
 async function compactCriteria(page,selector){
  const layout=await page.locator(selector).evaluate(element=>{const rows=[...element.querySelectorAll('li')];return{width:element.clientWidth,scrollWidth:element.scrollWidth,items:rows.map(row=>{const box=row.getBoundingClientRect();return{x:box.x,y:box.y,width:box.width};})};});
  assert.ok(layout.scrollWidth<=layout.width+1,'Criteria must fit without horizontal scrolling');
@@ -217,12 +227,50 @@ async function verifyPublicBudget(browser,viewport){
   await interact(page.locator('#candidate .listing-title-link'));await page.locator('.public-listing-error').waitFor();assert.match(new URL(page.url()).pathname,/^\/kereses\/search-[a-f0-9]{64}$/);assert.equal(await page.locator('.modal').count(),0);assert.doesNotMatch(await page.locator('.public-listing-error').innerText(),/80\s*M\s*Ft/);
   await page.goBack();await page.locator('#candidate').waitFor();assert.equal(new URL(page.url()).hash,'#discover');assert.equal(await page.locator('.matching-stage').count(),0,'Partial discovery uses the same content without a yellow warning');assert.match(await page.locator('#candidate .price').innerText(),/70/);
   const afterDetails=await readState(page);assert.deepEqual(afterDetails.active,beforeDetails.active);assert.deepEqual(afterDetails.decisions,beforeDetails.decisions);assert.equal(afterDetails.credits,beforeDetails.credits);
-  await interact(page.locator('.card-actions [data-action="like"]'));await page.waitForFunction(async()=>(await import('/model.js')).model.getState().decisions.length===1);const final=await readState(page);assert.equal(final.credits,98);assert.equal(final.decisions[0].liked,true);assert.doesNotMatch(JSON.stringify(final.decisions[0].search),/"maxPrice":80|"publicMaxPrice":80|"privateMaxPrice"/,'Saved seller history keeps the same price privacy');await page.waitForFunction(message=>document.getElementById('toast')?.textContent===message,'Elküldtük érdeklődésedet! Most a másik félen a sor, hogy felvegyétek a kapcsolatot.').catch(async error=>{
-   const diagnostics=await page.evaluate(()=>({path:location.pathname,hash:location.hash,toast:{text:document.getElementById('toast')?.textContent,className:document.getElementById('toast')?.className},modalTitles:[...document.querySelectorAll('.modal h2')].map(element=>element.textContent),feedbackOpen:!!document.querySelector('.feedback-question,.feedback-prompt'),notificationPopupOpen:!!document.querySelector('.notification-popup-panel'),workspaceStatus:document.querySelector('.workspace-refresh-status')?.textContent,candidates:document.querySelectorAll('#candidate').length})).catch(()=>({pageUnavailable:true}));
-   throw new Error('The exact interest confirmation did not appear: '+JSON.stringify({...diagnostics,pageErrors:errors}),{cause:error});
-  });
+  await interact(page.locator('.card-actions [data-action="like"]'));await page.waitForFunction(async()=>(await import('/model.js')).model.getState().decisions.length===1);const final=await readState(page);assert.equal(final.credits,98);assert.equal(final.decisions[0].liked,true);assert.doesNotMatch(JSON.stringify(final.decisions[0].search),/"maxPrice":80|"publicMaxPrice":80|"privateMaxPrice"/,'Saved seller history keeps the same price privacy');await interestNotice(page,'Péter');
   assert.deepEqual(errors,[]);console.log(`Public budget ${viewport.name}: buyer-private exactness, seller-public automatic partial discovery, private owner summary, hidden foreign cap and ordinary billing passed.`);
  }catch(error){await mkdir(screenshots,{recursive:true});await page.screenshot({path:resolve(screenshots,`public-budget-${viewport.name}-failure.png`),fullPage:true}).catch(()=>{});throw error;}finally{await context.close();}
 }
+/** Ordinary decisions advance the buffered card in place and acknowledge its public recipient. */
+async function verifyDecisionFeedback(browser){
+ const context=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,reducedMotion:'no-preference'});await mockMapTiles(context);
+ await context.route('https://fonts.googleapis.com/**',route=>route.abort());await context.route('https://fonts.gstatic.com/**',route=>route.abort());
+ const page=await context.newPage();page.setDefaultTimeout(10000);const errors=[];page.on('pageerror',error=>errors.push(error.message));
+ try{
+  for(const kind of ['search','property']){
+   await page.emulateMedia({reducedMotion:'no-preference'});await configure(page,kind);
+   await page.evaluate(async()=>{
+    const {STORAGE_KEY}=await import('/model.js'),raw=JSON.parse(localStorage.getItem(STORAGE_KEY)),property=raw.properties.find(item=>item.id==='p1'),search=raw.searches.find(item=>item.id==='s1');
+    const description='Világos, kényelmes otthont szeretnénk, csendes környezetben, jó közlekedéssel. '.repeat(22),copies=seed=>Array.from({length:8},(_,index)=>({...seed,id:`feedback-${seed.id}-${index}`,ownerId:'u1',title:`Azonos hosszúságú teszthirdetés ${index+1}`,description}));
+    raw.properties=[...raw.properties.filter(item=>item.ownerId==='me'),...copies(property)];raw.searches=[...raw.searches.filter(item=>item.ownerId==='me'),...copies(search)];
+    Object.assign(raw.users.find(user=>user.id==='u1'),{firstName:'Éva',lastName:'Titkosvezetéknév'});raw.decisions=[];raw.matches=[];raw.feedbackPackages=[];raw.feedbackInvitations=[];raw.propertyImpressions=[];
+    localStorage.setItem(STORAGE_KEY,JSON.stringify(raw));
+   });
+   await page.reload({waitUntil:'domcontentloaded'});await page.locator('#candidate').waitFor();assert.equal(await page.locator('#candidate .owner-first-name').innerText(),'Éva');
+   await page.evaluate(async()=>{const {model}=await import('/model.js');window.decisionFeedbackReads={};for(const key of ['getState','recommendations','pendingFeedback']){const method=model[key];if(typeof method==='function')model[key]=function(...args){window.decisionFeedbackReads[key]=(window.decisionFeedbackReads[key]||0)+1;return method.apply(this,args);};}});
+   async function advance(action,{reduced=false}={}){
+    await page.evaluate(()=>window.scrollTo(0,250));
+    const before=await page.evaluate(()=>({scrollY,title:document.querySelector('#candidate h2')?.textContent}));assert.ok(before.scrollY>=200,'The fixture starts away from the top of the recommendation');
+    await page.locator(`.card-actions [data-action="${action}"]`).tap();
+    await page.waitForFunction(title=>document.querySelector('#candidate h2')?.textContent!==title,before.title);
+    const arrived=page.locator('#candidate');await arrived.waitFor();
+    const presentation=await arrived.evaluate(element=>({arriving:element.classList.contains('discovery-card-arriving'),animation:getComputedStyle(element).animationName}));
+    if(reduced)assert.equal(presentation.animation,'none','Reduced motion avoids sliding and fading the next card');else{assert.ok(presentation.arriving,'A deliberate decision animates the newly painted recommendation');assert.notEqual(presentation.animation,'none');}
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));assert.ok(Math.abs((await page.evaluate(()=>scrollY))-before.scrollY)<=3,'Deciding preserves the reading position instead of scrolling to the new heading');
+   }
+   await advance('pass');assert.equal(await page.locator('#discovery-interest-feedback').count(),0,'Passing never displays an interest-sent confirmation');
+   // The ordinary pass toast is independent; do not mistake it for a duplicate
+   // interest acknowledgement when the following like is saved.
+   await page.evaluate(()=>{const toast=document.getElementById('toast');toast.className='';toast.textContent='';});
+   await advance('like');const notice=await interestNotice(page,'Éva');assert.doesNotMatch(await notice.innerText(),/Titkosvezetéknév/,'A new outgoing request cannot expose the recipient’s private family name');assert.equal(await page.locator('.match-celebrate').count(),0,'The fixture exercises ordinary interest rather than a mutual match');
+   assert.deepEqual(await page.evaluate(()=>window.decisionFeedbackReads),{},'Buffered swaps and their confirmation need no account, recommendation or pending-feedback reads');
+   await page.emulateMedia({reducedMotion:'reduce'});await advance('pass',{reduced:true});
+   await page.evaluate(()=>{Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});document.dispatchEvent(new Event('visibilitychange'));});await notice.waitFor({state:'detached'});await page.evaluate(()=>{delete document.visibilityState;document.dispatchEvent(new Event('visibilitychange'));});
+   await page.evaluate(()=>{const toast=document.getElementById('toast');toast.className='';toast.textContent='';});await advance('like',{reduced:true});await interestNotice(page,'Éva');
+   await page.locator('[data-page="messages"]').first().evaluate(element=>element.click());await page.locator('#discovery-interest-feedback').waitFor({state:'detached'});assert.equal(new URL(page.url()).hash,'#messages','Leaving discovery retires the floating receipt');
+  }
+  assert.deepEqual(errors,[]);console.log('Discovery decision feedback: both roles preserve scroll, animate cached cards, respect reduced motion, show only the public recipient and retire notices without extra reads.');
+ }catch(error){await mkdir(screenshots,{recursive:true});await page.screenshot({path:resolve(screenshots,'decision-feedback-mobile-failure.png'),fullPage:true}).catch(()=>{});throw error;}finally{await context.close();}
+}
 const browser=await chromium.launch({headless:true});
-try{for(const viewport of viewports){for(const kind of ['search','property'])await verify(browser,viewport,kind);await verifyPublicBudget(browser,viewport);}}finally{await browser.close();}
+try{for(const viewport of viewports){for(const kind of ['search','property'])await verify(browser,viewport,kind);await verifyPublicBudget(browser,viewport);}await verifyDecisionFeedback(browser);}finally{await browser.close();}
