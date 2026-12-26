@@ -62,6 +62,13 @@ async function checkMapLand({buyer,seller}){
   const streetSearch=await call('/searches',{token:buyer,method:'POST',body:{...criteria,locationIds:[points[0].streetId]},status:201});
   await call('/me/active',{token:buyer,method:'PUT',body:{kind:'search',id:streetSearch.id}});
   assert.ok((await call('/feed',{token:buyer})).items.every(item=>item.propertyId!==property.id),'An addressless plot cannot satisfy a street-only search.');
+  // These two searches are temporary matching probes, not public catalog
+  // fixtures. In particular street labels are loaded lazily and are absent
+  // from the static county-label catalog used by the later landing smoke.
+  for(const [probe,locationId] of [[streetSearch,points[0].streetId],[neighborhoodSearch,property.neighborhoodIds[0]]]){
+    const archived=await call('/searches/'+probe.id,{token:buyer,method:'PUT',body:{...criteria,locationIds:[locationId],archived:true}});
+    assert.equal(archived.archived,true,'A completed temporary matching probe must leave the anonymous catalog.');
+  }
   let edited=property;
   for(const point of points.slice(1,3))edited=await call('/properties/'+property.id,{token:seller,method:'PUT',body:{...input,mapLatitude:point.latitude,mapLongitude:point.longitude}});
   await call('/properties/'+property.id,{token:seller,method:'PUT',body:input,status:409});

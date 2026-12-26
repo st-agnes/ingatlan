@@ -335,7 +335,7 @@ try{
   assert.equal(query('SELECT DatasetVersion FROM __OtthonraStreetAssociation WHERE Id=1'),'d'.repeat(64),'Serving must not repair stale import metadata.');
  }finally{query(`UPDATE __OtthonraStreetAssociation SET DatasetVersion='${associationVersion}' WHERE Id=1`);}
  const associationPolicy=query('SELECT PolicyVersion FROM __OtthonraStreetAssociation WHERE Id=1');
- assert.equal(associationPolicy,'20261217-required-catalogue-streets-v2');
+ assert.equal(associationPolicy,'20261226-postal-or-map-land-v3');
  try{
   query("UPDATE __OtthonraStreetAssociation SET PolicyVersion='' WHERE Id=1");
   await rejectsServing(readOnly);
