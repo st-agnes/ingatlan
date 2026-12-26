@@ -152,7 +152,7 @@ async function createWizard(page,interact,kind,viewport){
  }
  await page.locator('#onboarding-page').evaluate(()=>document.scrollingElement.scrollTo({top:0,behavior:'instant'}));await mkdir(screenshots,{recursive:true});await page.screenshot({path:resolve(screenshots,`form-refinements-comfort-${kind}-${viewport.name}.png`)});
  await interact(page.locator('#editor-next'));await verifyProgress(page,kind,5);
- const generatedTitle=await page.locator('#f-title').inputValue();assert.match(generatedTitle,/Debrecen/);assert.match(generatedTitle,kind==='property'?/Ház/:/Lakás/);assert.ok(generatedTitle.length<=70);assert.equal(await page.locator('#f-title').evaluate(element=>element.required),false);await page.locator('#f-title').fill(title);
+ const generatedTitle=await page.locator('#f-title').inputValue();assert.match(generatedTitle,/Debrecen/);assert.match(generatedTitle,kind==='property'?/^Eladó ház/:/Lakás/);assert.ok(generatedTitle.length<=70);assert.equal(await page.locator('#f-title').evaluate(element=>element.required),false);await page.locator('#f-title').fill(title);
  const description=`Megőrzött leírás – ${viewport.name} – ${kind}`;
  await page.locator('#f-description').fill(description);
  if(kind==='property'){assert.equal(await page.locator('#property-images').isVisible(),false);await page.locator('[data-photo-files]').setInputFiles(wizardPhoto);await page.locator('.property-photo-item').waitFor();}
