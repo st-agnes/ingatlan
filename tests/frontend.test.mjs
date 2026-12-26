@@ -2662,7 +2662,7 @@ test('seller wizard preserves required house plot, nullable amenities, image URL
  for(const [name,value] of Object.entries({heatingType:'Hőszivattyú',insulated:'false',airConditioning:'true',solarPanels:''}))chooseOptionalCard(t,name,value);chooseEnergy(t,'energyRating','A+');
  editorChoice(t,'parkingTypes','Garázs').checked=true;editorChoice(t,'parkingTypes','Udvari beálló').checked=true;
  await editorAction(t,'editor-next');assert.equal(editorStep(t),5);
- const title=t.document.getElementById('f-title');assert.match(title.value,/Solymár/);assert.match(title.value,/Ház/);title.value='Lépésenként megőrzött családi ház';title.handlers.input({target:title});
+ const title=t.document.getElementById('f-title');assert.match(title.value,/^Eladó ház – Solymár/);title.value='Lépésenként megőrzött családi ház';title.handlers.input({target:title});
  t.document.getElementById('property-images').value='https://example.test/elol.jpg\nhttps://example.test/kert.jpg';t.document.getElementById('f-description').value='Az eddig bevitt részletek maradjanak meg.';
  await editorAction(t,'editor-step-button-2');assert.equal(editorStep(t),2);assert.equal(t.document.getElementById('f-lotArea').value,'720');
  await editorAction(t,'editor-step-button-4');assert.equal(t.document.getElementById('f-insulated').value,'false');assert.equal(t.document.getElementById('f-solarPanels').value,'');assert.equal(editorChoice(t,'parkingTypes','Garázs').checked,true);

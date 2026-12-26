@@ -1294,7 +1294,7 @@ button.public-author-name:focus-visible{outline:3px solid #cc996d;outline-offset
 .onboarding-page-header>.site-brand{position:static;flex:none}
 .onboarding-page-header>nav{margin-left:auto;max-width:none;flex-wrap:nowrap;gap:8px}
 .onboarding-page-header+.onboarding-main{padding-top:0}
-.onboarding-page-header+.onboarding-main .onboarding-topline{margin-top:12px}
+.onboarding-page-header+.onboarding-main .onboarding-topline{margin-top:3px}
 @media(min-width:1024px){
  .landing-home .landing-header,.landing-home .landing-main{max-width:none;padding-left:var(--site-brand-left);padding-right:var(--site-brand-left)}
 }
@@ -1302,9 +1302,36 @@ button.public-author-name:focus-visible{outline:3px solid #cc996d;outline-offset
 .entity-wizard .editor-header>.editor-intro-note{grid-column:1/-1;margin:0}
 
 /* Optional land planning limits retain a distinct unspecified slider value. */
+/* Land topics use the same heading scale and native-thumb geometry as the other editor sections. */
+.entity-wizard #landType-group>legend,.entity-wizard #landTypes-group>legend{font-size:18px;font-weight:650;line-height:1.4;color:#2e4132;margin:0 0 19px;padding:0}
 .land-buildability-current{display:block;text-align:center;font-size:19px;font-weight:700;color:var(--ink);margin:8px 0 16px}
 [data-residential-fields][hidden],[data-land-fields][hidden]{display:none!important}
-.land-buildability-slider{width:100%;accent-color:var(--green);min-height:32px;cursor:pointer}
-.land-buildability-scale{display:flex;justify-content:space-between;font-size:11px;color:#7a8775;gap:8px;margin:6px 0 12px}
+.land-buildability-control{--land-thumb-size:18px;position:relative;padding-top:30px}
+.entity-wizard .land-buildability-slider{appearance:none;display:block;width:100%;height:32px;min-height:32px;margin:0;padding:0;border:0;border-radius:0;background:transparent;cursor:pointer;touch-action:pan-y}
+.land-buildability-slider::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:#d6e0d0}
+.land-buildability-slider::-webkit-slider-thumb{appearance:none;box-sizing:border-box;width:var(--land-thumb-size);height:var(--land-thumb-size);margin-top:-6px;border:2px solid #fff;border-radius:50%;background:#52765b;box-shadow:0 0 0 1px #52765b}
+.land-buildability-slider::-moz-range-track{height:6px;border-radius:3px;background:#d6e0d0}
+.land-buildability-slider::-moz-range-thumb{box-sizing:border-box;width:var(--land-thumb-size);height:var(--land-thumb-size);border:2px solid #fff;border-radius:50%;background:#52765b;box-shadow:0 0 0 1px #52765b}
+.land-buildability-slider:focus-visible{outline:2px solid #52765b;outline-offset:3px;border-radius:6px}
+.land-buildability-scale{position:relative;height:28px;margin:0 calc(var(--land-thumb-size)/2) 12px;color:#72796e;font-size:11px;line-height:1.3;pointer-events:none}
+.land-buildability-tick{position:absolute;top:0;width:0;height:0}
+.land-buildability-tick::before{content:"";position:absolute;left:0;top:-16px;width:1px;height:13px;background:#8f9d85;transform:translateX(-50%)}
+.land-buildability-tick>small{position:absolute;left:0;top:3px;transform:translateX(-50%);white-space:nowrap;font-size:inherit;line-height:1.3}
+.land-buildability-tick.is-unknown>small{top:-54px;transform:none}
+.land-buildability-tick.is-unknown::before{top:-36px;height:16px}
+.land-buildability-tick.is-end>small{transform:translateX(-100%)}
 [data-land-fields] .attribute-image-choices{grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}
-@media(max-width:720px){[data-land-fields] .attribute-image-choices{grid-template-columns:repeat(2,minmax(0,1fr))}.land-buildability-scale{font-size:10px}}
+.attribute-card-code{position:absolute;top:8px;right:8px;display:inline-flex;align-items:center;justify-content:center;min-width:32px;padding:3px 7px;border:1px solid #c8d6bf;border-radius:6px;background:#edf3e6;color:#415c34;font-size:12px;font-weight:750;line-height:1.3;white-space:nowrap}
+.attribute-image-card:has(.attribute-card-code){padding-top:30px}
+.land-utilities-grid.amenity-card-grid{grid-template-columns:repeat(4,minmax(0,1fr));max-width:none}
+.land-utility-card[data-state="plot"],.land-utility-card[data-state="street"],.land-utility-card[data-state="multiple"]{border-color:#a6bba0}
+.land-utility-card[data-state="none"]{border-color:#d6b3a7}
+.land-utility-card[data-state="unknown"] .attribute-card-illustration{filter:none;opacity:1}
+.land-utility-card:not([data-state="unknown"]) .amenity-card-state{background:#fff;color:#445344}
+.land-utility-card[data-state="plot"] .amenity-card-state>svg{color:#38754b}
+.land-utility-card[data-state="street"] .amenity-card-state>svg{color:#3f7194}
+.land-utility-card[data-state="none"] .amenity-card-state>svg{color:#c0443c}
+.onboarding-form-shell{position:relative;isolation:isolate;padding-top:30px;min-width:0}
+.onboarding-free-label{position:absolute;top:0;left:24px;z-index:0;max-width:calc(100% - 48px);padding:7px 16px 14px;border:1px solid #e29a5b;border-radius:10px;background:#f4aa63;color:#4a2d16;box-shadow:0 -3px 12px #9c4a1617;font-size:14px;font-weight:750;line-height:20px}
+.onboarding-form-shell>.onboarding-editor{position:relative;z-index:1;margin:0}
+@media(max-width:720px){[data-land-fields] .attribute-image-choices{grid-template-columns:repeat(2,minmax(0,1fr))}.land-buildability-scale{font-size:10px}.land-utilities-grid.amenity-card-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.onboarding-free-label{left:16px;max-width:calc(100% - 32px);font-size:13px}}

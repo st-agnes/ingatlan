@@ -278,7 +278,7 @@ export function suggestEntityTitle(kind,data={}) {
   const place=places[0]?.label || '';
   const suffix=places.length>1?` +${places.length-1} helyszín`:'';
   const sought=({'Lakás':'Lakást','Ház':'Házat','Telek':'Telket','Nyaraló':'Nyaralót','Garázs':'Garázst','Iroda':'Irodát','Üzlethelyiség':'Üzlethelyiséget','Egyéb':'Ingatlant','Ingatlan':'Ingatlant'})[type];
-  const start=kind==='property'?`${type} eladó`:`${sought} keresek`;
+  const start=kind==='property'?`Eladó ${type==='Egyéb'?'egyéb ingatlan':type.toLocaleLowerCase('hu-HU')}`:`${sought} keresek`;
   const number=value=>new Intl.NumberFormat('hu-HU',{maximumFractionDigits:2}).format(value);
   const detail=(value,unit)=>{const parsed=finite(value);return parsed!=null && parsed>0?`${number(parsed)}${unit}`:'';};
   const price=kind==='property'?detail(data.price,' M Ft'):detail(data.publicMaxPrice==null||data.publicMaxPrice===''?data.maxPrice:data.publicMaxPrice,' M Ft-ig');
