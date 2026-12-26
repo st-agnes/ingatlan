@@ -84,6 +84,7 @@ public static class RecommendationSql
         var house = Equal("s.`Type`", "Ház");
         var flat = Equal("s.`Type`", "Lakás");
         var land = Equal("s.`Type`", "Telek");
+        var commercial = Equal("s.`Type`", "Üzlethelyiség");
         var floorKnown = "(p.`Floor` IS NOT NULL AND p.`Floor` BETWEEN -5 AND 200 AND (p.`Floor`=0.5 OR MOD(p.`Floor`,1)=0))";
         var top = "(CASE WHEN p.`Floor`=0.5 AND p.`BuildingFloors`=0 THEN 0.5 ELSE p.`BuildingFloors` END)";
         var belowTop = $"({floorKnown} AND NOT p.`FloorIsUpperRange` AND p.`BuildingFloors` BETWEEN 0 AND 200 AND p.`Floor`<{top})";
@@ -104,8 +105,8 @@ public static class RecommendationSql
         var terms = new List<(string Alias, decimal Weight, string Loss)> {
             ("MinPriceLoss",MatchingRanking.MinPriceWeight,Minimum("p.`Price`","s.`MinPrice`")),
             ("MaxPriceLoss",MatchingRanking.MaxPriceWeight,Maximum("p.`Price`",maxPrice)),
-            ("MinRoomsLoss",MatchingRanking.MinRoomsWeight,Minimum("p.`Rooms`","s.`MinRooms`")),
-            ("MaxRoomsLoss",MatchingRanking.MaxRoomsWeight,Maximum("p.`Rooms`","s.`MaxRooms`")),
+            ("MinRoomsLoss",MatchingRanking.MinRoomsWeight,$"CASE WHEN {commercial} THEN 0 ELSE ({Minimum("p.`Rooms`","s.`MinRooms`")}) END"),
+            ("MaxRoomsLoss",MatchingRanking.MaxRoomsWeight,$"CASE WHEN {commercial} THEN 0 ELSE ({Maximum("p.`Rooms`","s.`MaxRooms`")}) END"),
             ("MinAreaLoss",MatchingRanking.MinAreaWeight,Minimum("p.`Area`","s.`MinArea`")),
             ("MaxAreaLoss",MatchingRanking.MaxAreaWeight,Maximum("p.`Area`","s.`MaxArea`")),
             ("ConditionLoss",MatchingRanking.ConditionWeight,$"CASE WHEN {Count("s.`ConditionsJson`","Condition")}=0 THEN 0 WHEN {condition}<0 OR {conditionMin}<0 THEN 1 ELSE GREATEST(0,({conditionMin}-{condition})/3.0) END"),
@@ -130,6 +131,7 @@ public static class RecommendationSql
                 terms[index] = (term.Alias, term.Weight, $"CASE WHEN {land} THEN 0 ELSE ({term.Loss}) END");
         }
         void LandTerm(string alias, decimal weight, string loss) => terms.Add((alias, weight, $"CASE WHEN {land} THEN ({loss}) ELSE 0 END"));
+        terms.Add(("CommercialTypeLoss", MatchingRanking.LandTypeWeight, $"CASE WHEN {commercial} THEN ({CategoryLoss("p.`CommercialType`", "s.`CommercialTypesJson`", CommercialAttributes.Types)}) ELSE 0 END"));
         LandTerm("LandTypeLoss", MatchingRanking.LandTypeWeight, CategoryLoss("p.`LandType`", "s.`LandTypesJson`", LandAttributes.Types));
         LandTerm("LandPositionLoss", MatchingRanking.LandPositionWeight, CategoryLoss("p.`LandPosition`", "s.`LandPositionsJson`", LandAttributes.Positions));
         LandTerm("LandZoneLoss", MatchingRanking.LandZoneWeight, CategoryLoss("p.`LandZone`", "s.`LandZonesJson`", LandAttributes.Zones));
@@ -545,6 +547,7 @@ public static class RecommendationSql
             :json.Contains("HeatingTypesJson",StringComparison.Ordinal)?PropertyAttributes.HeatingTypes
             :json.Contains("ConstructionAgesJson",StringComparison.Ordinal)?PropertyAttributes.ConstructionAges
             :json.Contains("ViewsJson",StringComparison.Ordinal)?PropertyAttributes.Views
+            :json.Contains("CommercialTypesJson",StringComparison.Ordinal)?CommercialAttributes.Types
             :json.Contains("LandTypesJson",StringComparison.Ordinal)?LandAttributes.Types
             :json.Contains("LandPositionsJson",StringComparison.Ordinal)?LandAttributes.Positions
             :json.Contains("LandZonesJson",StringComparison.Ordinal)?LandAttributes.Zones
@@ -625,6 +628,7 @@ public static class RecommendationSql
 
     private static string SpecificitySql(string maximum,string house,string flat,string land,string conditionMinimum)
     {
+        var commercial=Equal("s.`Type`","Üzlethelyiség");
         var cityCount="(SELECT COUNT(DISTINCT m.`AreaId`) FROM `SearchLocations` x JOIN `MatchingLocationMembers` m ON m.`SelectionId`=x.`LocationId` COLLATE utf8mb4_bin WHERE x.`SearchRequestId`=s.`Id` AND m.`AreaId` LIKE 'city:%')";
         var budapest="EXISTS(SELECT 1 FROM `SearchLocations` x JOIN `MatchingLocationMembers` m ON m.`SelectionId`=x.`LocationId` COLLATE utf8mb4_bin WHERE x.`SearchRequestId`=s.`Id` AND m.`AreaId`='city:Budapest')";
         var districts=$"(SELECT COUNT(*) FROM `SearchLocations` x WHERE x.`SearchRequestId`=s.`Id` AND x.`LocationId` LIKE 'district:%' AND NOT {budapest})";
@@ -647,7 +651,8 @@ public static class RecommendationSql
         string Category(string json,int options)=>$"CASE WHEN {Count(json)}>0 THEN 1.0/SQRT(LEAST({Count(json)},{options})) ELSE 0 END";
         Bounds("s.`MinPrice`",maximum,"minPrice","maxPrice");
         Bounds("s.`MinArea`","s.`MaxArea`","minArea","maxArea");
-        Bounds("s.`MinRooms`","s.`MaxRooms`","minRooms","maxRooms","NOT "+land);
+        Bounds("s.`MinRooms`","s.`MaxRooms`","minRooms","maxRooms","NOT "+land+" AND NOT "+commercial);
+        Add("commercialType",Category("s.`CommercialTypesJson`",CommercialAttributes.Types.Length),commercial);
         Add("condition",$"CASE WHEN {conditionMinimum}>=0 THEN ({conditionMinimum}+1)/4.0 ELSE 0 END","NOT "+land);
         Add("building",Category("s.`BuildingsJson`",PropertyAttributes.Buildings.Length),"NOT "+land);
         Add("heatingType",Category("s.`HeatingTypesJson`",PropertyAttributes.HeatingTypes.Length),"NOT "+land);
@@ -704,7 +709,7 @@ public static class RecommendationSql
             $"CASE WHEN NOT {house} AND {floorKnown} AND p.`Floor` BETWEEN 0 AND 3 THEN 0.005 ELSE 0 END",
             $"CASE WHEN NOT {house} AND p.`Balcony`=1 THEN 0.01 ELSE 0 END",
             $"CASE WHEN NOT {house} AND p.`Elevator`=1 THEN 0.01 ELSE 0 END",
-            "LEAST(1,GREATEST(0,p.`Rooms`)/(p.`Area`/25.0))*0.005"
+            "CASE WHEN "+Equal("p.`Type`","Üzlethelyiség")+" THEN 0 ELSE LEAST(1,GREATEST(0,p.`Rooms`)/(p.`Area`/25.0))*0.005 END"
         };
         return $"CASE WHEN p.`Area`<=0 OR p.`Price`<=0 THEN 0 WHEN {land} THEN p.`Area`/(p.`Price`/1000000.0)*(1+LEAST(0.25,{landQuality})) ELSE (p.`Area`+CASE WHEN {house} THEN 0.04*LEAST(GREATEST(0,COALESCE(p.`LotArea`,0)),5*p.`Area`) ELSE 0 END)/(p.`Price`/1000000.0)*(1+LEAST(0.25,{string.Join("+",quality)})) END";
     }

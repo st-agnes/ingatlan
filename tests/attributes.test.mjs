@@ -1,3 +1,4 @@
+import {COMMERCIAL_TYPE_OPTIONS,hasRoomParameters,commercialDetailEntries} from '../dist/commercial-attributes.js';
 import {attributeCardIllustration} from '../dist/attribute-card-art.js';
 import {LAND_TYPE_OPTIONS,LAND_POSITION_OPTIONS,LAND_ZONE_OPTIONS,LAND_UTILITY_OPTIONS,landDetailEntries} from '../dist/land-attributes.js';
 import test from 'node:test';
@@ -302,7 +303,7 @@ test('an attic choice is an alternative to selected floors while exclusions rema
 
 test('seller writes require canonical condition and applicable floor facts without changing unknown reads',()=>{
  for(const condition of [undefined,null,'','   '])assert.throws(()=>normalizePropertyAttributes({type:'Ház',condition},{strict:true}),/állapot.*kötelező/);
- for(const type of ['Lakás','Üzlethelyiség']){
+ for(const type of ['Lakás']){
   for(const floor of [undefined,null,''])assert.throws(()=>normalizePropertyAttributes({type,condition:'Jó',floor,buildingFloors:3},{strict:true}),/emelet.*kötelező/);
   for(const buildingFloors of [undefined,null,''])assert.throws(()=>normalizePropertyAttributes({type,condition:'Jó',floor:0,buildingFloors},{strict:true}),/épület.*kötelező/);
   const ground=normalizePropertyAttributes({type,condition:'Átlagos',floor:0,buildingFloors:0},{strict:true});assert.equal(ground.floor,0);assert.equal(ground.buildingFloors,0);
@@ -401,4 +402,20 @@ test('each utility has distinct fixed illustrations for unknown, plot, street an
   all.push(...illustrations);
  }
  assert.equal(new Set(all).size,16,'Utility identities remain distinct in every state');
+});
+
+test('commercial subtypes remain optional, OR-searchable and independent of rooms and optional floor metadata',()=>{
+ for(const commercialType of ['',...COMMERCIAL_TYPE_OPTIONS]){
+  const value=normalizePropertyAttributes({type:'Üzlethelyiség',condition:'Jó',commercialType,rooms:'invalid',wholeRooms:999,halfRooms:-3},{strict:true});
+  assert.equal(value.commercialType,commercialType);assert.deepEqual([value.rooms,value.wholeRooms,value.halfRooms,value.floor,value.buildingFloors],[0,null,null,null,null]);assert.equal(hasRoomParameters(value),false);assert.equal(roomLabel(value),'');
+  assert.equal(commercialDetailEntries(value).length,commercialType?1:0);
+ }
+ assert.throws(()=>normalizePropertyAttributes({type:'Üzlethelyiség'},{strict:true}),/állapot/);
+ assert.throws(()=>normalizePropertyAttributes({type:'Üzlethelyiség',condition:'Jó',commercialType:'Nem létező'},{strict:true}),/üzlethelyiségtípust/);
+ assert.throws(()=>normalizePropertyAttributes({type:'Üzlethelyiség',condition:'Jó',floor:3,buildingFloors:2},{strict:true}),/emelet/);
+ const query=normalizeSearchAttributes({type:'Üzlethelyiség',commercialTypes:['Utcai bejáratos','Egyéb','Utcai bejáratos'],minRooms:'invalid',maxRooms:-1},{strict:true});
+ assert.deepEqual(query.commercialTypes,['Utcai bejáratos','Egyéb']);assert.equal(query.minRooms,null);assert.equal(query.maxRooms,null);
+ assert.equal(attributesCompatible({type:'Üzlethelyiség',commercialType:'Egyéb'},query),true);assert.equal(attributesCompatible({type:'Üzlethelyiség',commercialType:'Üzletházon belüli'},query),false);assert.equal(attributesCompatible({type:'Üzlethelyiség'},query),false);
+ assert.throws(()=>normalizeSearchAttributes({type:'Üzlethelyiség',commercialTypes:['invalid']},{strict:true}),/üzlethelyiség/);
+ assert.equal(normalizePropertyAttributes({type:'Lakás',commercialType:'invalid'}).commercialType,'');assert.deepEqual(normalizeSearchAttributes({type:'Ház',commercialTypes:['invalid']},{strict:true}).commercialTypes,[]);
 });

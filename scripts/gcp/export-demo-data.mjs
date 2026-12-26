@@ -5,7 +5,7 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import {DEMO_PASSWORD, DEMO_USERS, DEMO_FIXTURES, DEMO_FEEDBACK_SCENARIOS, DEMO_ACTIVITY_SCENARIOS} from './demo-data.mjs';
 import {neighborhoods} from '../../dist/neighborhoods-data.js';
 
-export const TEST_FIXTURE_VERSION = '20261226-test-fixtures-v22';
+export const TEST_FIXTURE_VERSION = '20261227-test-fixtures-v23';
 export const TEST_FIXTURE_PATH = fileURLToPath(new URL('../../backend/Otthonra.Api/Data/test-fixtures.json', import.meta.url));
 export const DEMO_ADDRESS_PATH = fileURLToPath(new URL('../../dist/demo-property-addresses.js', import.meta.url));
 const addressBookPath=fileURLToPath(new URL('../../backend/Otthonra.Api/Data/test-property-addresses.json',import.meta.url));

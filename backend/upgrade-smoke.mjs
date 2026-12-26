@@ -79,14 +79,16 @@ for(const oldProperty of sellerEntities.properties) {
   continue;
  }
  assert.ok(['Felújítandó','Átlagos','Jó','Új/felújított'].includes(oldProperty.condition),'The old-schema upgrade must canonicalize the required seller condition');
- if(['Lakás','Üzlethelyiség'].includes(oldProperty.type)){
+ if(oldProperty.type==='Lakás'){
   assert.ok(oldProperty.floor!==null&&Number.isFinite(oldProperty.floor),'The authorized TEST upgrade must complete missing floors before enforcing the required metadata');
   assert.ok(Number.isInteger(oldProperty.buildingFloors)&&(oldProperty.buildingFloors>=Math.max(0,Math.ceil(oldProperty.floor))||oldProperty.floor===0.5&&oldProperty.buildingFloors===0),'The completed top floor must contain the retained property floor');
  }else if(oldProperty.type==='Ház'){
   assert.equal(oldProperty.floor,null);assert.equal(oldProperty.buildingFloors,null);
  }
  const halfSteps=oldProperty.rooms*2;
- if(Number.isInteger(halfSteps)) {
+ if(oldProperty.type==='Üzlethelyiség'){
+  assert.equal(oldProperty.rooms,0);assert.equal(oldProperty.wholeRooms,null);assert.equal(oldProperty.halfRooms,null);
+ }else if(Number.isInteger(halfSteps)) {
   assert.equal(oldProperty.wholeRooms,Math.floor(oldProperty.rooms),`Legacy whole-room derivation failed for ${oldProperty.id}`);
   assert.equal(oldProperty.halfRooms,Number.isInteger(oldProperty.rooms)?0:1,`Legacy half-room derivation failed for ${oldProperty.id}`);
  } else {

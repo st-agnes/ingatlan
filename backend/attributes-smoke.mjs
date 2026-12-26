@@ -23,6 +23,41 @@ const propertyFields = ['condition','building','constructionAge','view','ceiling
 const searchFields = ['conditions','buildings','constructionAges','views','ceilingHeight','floors','excludeTopFloor','excludeGroundFloorAndBelow','airConditioning','privateGarden'];
 const landPropertyFields=['landType','landPosition','landZone','maxBuildability','maxBuildingHeight','landElectricity','landWater','landGas','landSewer'];
 const landSearchFields=['landTypes','landPositions','landZones','minBuildability','minBuildingHeight','landElectricityOptions','landWaterOptions','landGasOptions','landSewerOptions'];
+async function checkCommercial({buyer,seller}){
+  const types=['Utcai bejáratos','Üzletházon belüli','Udvarban található','Egyéb'];
+  const input={title:'Üzlethelyiség API-próba',city:'Debrecen',locationId:'city:Debrecen',type:'Üzlethelyiség',price:43000000,area:1234,
+    rooms:8,wholeRooms:6,halfRooms:4,condition:'Jó',commercialType:types[0],floor:null,buildingFloors:null,images:[],creationRequestId:crypto.randomUUID()};
+  const property=await call('/properties',{token:seller,method:'POST',body:input,status:201});
+  assert.equal(property.rooms,0);assert.equal(property.wholeRooms,null);assert.equal(property.halfRooms,null);assert.equal(property.floor,null);assert.equal(property.buildingFloors,null);
+  assert.equal(property.commercialType,types[0]);assert.equal((await call('/properties',{token:seller,method:'POST',body:input})).id,property.id);
+  await call('/properties',{token:seller,method:'POST',body:{...input,commercialType:types[1]},status:409});
+  const alternative=await call('/properties',{token:seller,method:'POST',body:{...input,creationRequestId:crypto.randomUUID(),commercialType:types[1],floor:2},status:201});
+  const mismatch=await call('/properties',{token:seller,method:'POST',body:{...input,creationRequestId:crypto.randomUUID(),commercialType:types[2]},status:201});
+  const criteria={title:'Üzlethelyiséget keresek API-próba',city:'Debrecen',locationIds:['city:Debrecen'],type:'Üzlethelyiség',maxPrice:50000000,minArea:1234,maxArea:1234,
+    minRooms:999.5,maxRooms:1,commercialTypes:types.slice(0,2),creationRequestId:crypto.randomUUID()};
+  const search=await call('/searches',{token:buyer,method:'POST',body:criteria,status:201});
+  assert.equal(search.minRooms,null);assert.equal(search.maxRooms,null);assert.deepEqual(search.commercialTypes,types.slice(0,2));
+  assert.equal((await call('/searches',{token:buyer,method:'POST',body:criteria})).id,search.id);
+  await call('/me/active',{token:buyer,method:'PUT',body:{kind:'search',id:search.id}});
+  const feed=await call('/feed',{token:buyer});
+  for(const listing of [property,alternative]){
+    const card=feed.items.find(item=>item.propertyId===listing.id);assert.ok(card,'Each OR commercial subtype must be a perfect SQL match.');assert.equal(card.compatibilityScore,100);
+    assert.ok(card.matchDetails.every(item=>item.key!=='rooms'));assert.equal(card.property.commercialType,listing.commercialType);
+  }
+  const partial=await call(`/listings/property/${mismatch.publicListingKey}/context`,{token:buyer});
+  assert.equal(partial.compatibilityScore,45,'Commercial subtype has the same distance weight as land subtype.');
+  assert.equal(partial.item.matchDetails.find(item=>item.key==='commercialType').matches,false);assert.ok(partial.item.matchDetails.every(item=>item.key!=='rooms'));
+  await call('/me/active',{token:seller,method:'PUT',body:{kind:'property',id:property.id}});
+  assert.equal((await call('/feed',{token:seller})).items.find(item=>item.searchRequestId===search.id)?.compatibilityScore,100,'Seller SQL ranking uses the same commercial subtype criterion.');
+  const detail=await call(`/public/listings/property/${property.publicListingKey}`),searchDetail=await call(`/public/listings/search/${search.publicListingKey}`);
+  assert.equal(detail.listing.commercialType,types[0]);assert.equal(detail.prefill.commercialType,types[0]);assert.deepEqual(searchDetail.clonePrefill.commercialTypes,types.slice(0,2));
+  for(const change of [{commercialType:'unknown'},{condition:null},{floor:3,buildingFloors:2}])
+    await call('/properties',{token:seller,method:'POST',body:{...input,...change,creationRequestId:crypto.randomUUID()},status:400});
+  await call('/searches',{token:buyer,method:'POST',body:{...criteria,commercialTypes:['unknown'],creationRequestId:crypto.randomUUID()},status:400});
+  const edited=await call('/properties/'+property.id,{token:seller,method:'PUT',body:{...input,commercialType:types[3],floor:0,buildingFloors:3}});
+  assert.equal(edited.commercialType,types[3]);assert.equal(edited.floor,0);assert.equal(edited.buildingFloors,3);
+  return {property:edited,search};
+}
 async function checkMapLand({buyer,seller}){
   // Reuse pinned public map points already verified inside municipality polygons;
   // these are fictional offers, not an external geocoding call or a new catalog.
@@ -134,6 +169,10 @@ async function verify(fixture) {
   const mapLand=seller.properties.find(item=>item.id===fixture.mapLand.id);assert.ok(mapLand);
   for(const field of ['noPostalAddress','streetId','street','houseNumber','postalCode','latitude','longitude','provider','quality','geocodingStatus'])
     assert.deepEqual(mapLand.addressDetails[field],fixture.mapLand.addressDetails[field],`Map-land ${field} must survive an API restart.`);
+  const commercial=seller.properties.find(item=>item.id===fixture.commercial.property.id),commercialSearch=buyer.searchRequests.find(item=>item.id===fixture.commercial.search.id);
+  assert.ok(commercial);assert.ok(commercialSearch);
+  for(const field of ['commercialType','rooms','wholeRooms','halfRooms','floor','buildingFloors'])assert.deepEqual(commercial[field],fixture.commercial.property[field],`Commercial ${field} must survive a restart.`);
+  assert.deepEqual(commercialSearch.commercialTypes,fixture.commercial.search.commercialTypes);assert.equal(commercialSearch.minRooms,null);assert.equal(commercialSearch.maxRooms,null);
   await verifyFormRefinementPersistence(fixture.refinements,seller,buyer,call);
 }
 if (process.argv[3] === '--verify') {
@@ -199,8 +238,9 @@ if (process.argv[3] === '--verify') {
   const refinements=await checkFormRefinements({call,buyer,seller,baseProperty});
   const land=await checkLand({buyer,seller,baseProperty,searchBody});
   const mapLand=await checkMapLand({buyer,seller});
+  const commercial=await checkCommercial({buyer,seller});
   await call('/me/active',{token:buyer,method:'PUT',body:{kind:'search',id:search.id}});
-  const fixture={buyer,seller,propertyId:property.id,searchId:search.id,property:restored,search,refinements,land,mapLand};
+  const fixture={buyer,seller,propertyId:property.id,searchId:search.id,property:restored,search,refinements,land,mapLand,commercial};
   await verify(fixture);
   await mkdir(dirname(fixturePath),{recursive:true});
   await writeFile(fixturePath,JSON.stringify(fixture),{mode:0o600});await chmod(fixturePath,0o600);

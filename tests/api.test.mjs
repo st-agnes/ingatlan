@@ -1719,3 +1719,13 @@ test('early map validation scopes the selected point and never accepts a changed
  let count=0;globalThis.fetch=async()=>{count++;return response(canonical);};const controller=new AbortController();controller.abort();
  await assert.rejects(adapter().validatePropertyAddress(input,{signal:controller.signal}),error=>error.code==='API_READ_CANCELLED');assert.equal(count,0);
 });
+
+test('commercial API writes retain subtype and optional floors while excluding room criteria and supporting old frozen requests',async()=>{
+ const calls=routes({'/api/properties':options=>response({id:ids.property,...JSON.parse(options.body)},201),'/api/searches':options=>response({id:ids.search,...JSON.parse(options.body)},201)}),p={...exactAddress,title:'Kis üzlet a belvárosban',locationId:'city:Debrecen',type:'Üzlethelyiség',commercialType:'Utcai bejáratos',price:35,area:45,floor:null,buildingFloors:null,rooms:'bad',wholeRooms:-2};
+ const saved=await adapter().saveEntity('property',p);let body=JSON.parse(calls.at(-1).body);assert.equal(body.commercialType,p.commercialType);assert.equal(body.rooms,0);assert.equal(body.wholeRooms,null);assert.equal(body.halfRooms,null);assert.equal(body.floor,null);assert.equal(body.buildingFloors,null);assert.equal(saved.commercialType,p.commercialType);
+ const query={title:'Üzletet keresek',type:p.type,locationIds:[p.locationId],commercialTypes:['Utcai bejáratos','Egyéb'],maxPrice:45,minRooms:'bad',maxRooms:-2};const search=await adapter().saveEntity('search',query);body=JSON.parse(calls.at(-1).body);assert.deepEqual(body.commercialTypes,query.commercialTypes);assert.equal(body.minRooms,null);assert.equal(body.maxRooms,null);assert.deepEqual(search.commercialTypes,query.commercialTypes);
+ const request='bc853da8-ac30-4b3d-8d3c-a6d348ffda09',old={...p,rooms:2.5,wholeRooms:2,halfRooms:1};delete old.commercialType;
+ await adapter().saveEntity('property',old,undefined,{creationRequestId:request});body=JSON.parse(calls.at(-1).body);assert.equal(Object.hasOwn(body,'commercialType'),false);assert.deepEqual([body.rooms,body.wholeRooms,body.halfRooms],[2.5,2,1]);
+ const legacyQuery={...query,minRooms:1.5,maxRooms:4};delete legacyQuery.commercialTypes;await adapter().saveEntity('search',legacyQuery,undefined,{creationRequestId:request});body=JSON.parse(calls.at(-1).body);assert.equal(Object.hasOwn(body,'commercialTypes'),false);assert.equal(body.minRooms,1.5);assert.equal(body.maxRooms,4);
+ const detail=publicListingFromApi('property','property-'+'f'.repeat(64),{kind:'property',sourceKey:'property-'+'f'.repeat(64),listing:{...p,price:35000000,rooms:8}});assert.equal(detail.listing.commercialType,p.commercialType);assert.equal(detail.listing.rooms,0);
+});

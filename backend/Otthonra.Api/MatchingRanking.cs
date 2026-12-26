@@ -26,6 +26,8 @@ public sealed class CompiledSearch
     internal bool House => NormalizedType == "HAZ";
     internal bool Flat => NormalizedType == "LAKAS";
     internal bool Land => NormalizedType == "TELEK";
+    internal bool Commercial => NormalizedType == "UZLETHELYISEG";
+    internal HashSet<string> CommercialTypes { get; }
     internal HashSet<string> LandTypes { get; }
     internal HashSet<string> LandPositions { get; }
     internal HashSet<string> LandZones { get; }
@@ -54,7 +56,8 @@ public sealed class CompiledSearch
             MinBuildability = input.MinBuildability, MinBuildingHeight = input.MinBuildingHeight,
             LandElectricityOptionsJson = input.LandElectricityOptionsJson, LandWaterOptionsJson = input.LandWaterOptionsJson,
             LandGasOptionsJson = input.LandGasOptionsJson, LandSewerOptionsJson = input.LandSewerOptionsJson,
-            MinRooms = input.MinRooms, MaxRooms = input.MaxRooms, Balcony = input.Balcony, Elevator = input.Elevator,
+            CommercialTypesJson = input.CommercialTypesJson,
+            MinRooms = Commercial || Land ? null : input.MinRooms, MaxRooms = Commercial || Land ? null : input.MaxRooms, Balcony = input.Balcony, Elevator = input.Elevator,
             CeilingHeight = MatchingRanking.Canonical(input.CeilingHeight, PropertyAttributes.CeilingHeights), ConditionsJson = input.ConditionsJson, BuildingsJson = input.BuildingsJson,
             ConstructionAgesJson = input.ConstructionAgesJson, ViewsJson = input.ViewsJson,
             FloorsJson = input.FloorsJson, HeatingTypesJson = input.HeatingTypesJson,
@@ -74,6 +77,7 @@ public sealed class CompiledSearch
         Floors = PropertyAttributes.Floors(input.FloorsJson);
         HashSet<string> LandChoices(string json, string[] options) => Dto.Strings(json)
             .Select(value => MatchingRanking.Canonical(value, options)).ToHashSet(StringComparer.Ordinal);
+        CommercialTypes = LandChoices(input.CommercialTypesJson, CommercialAttributes.Types);
         LandTypes = LandChoices(input.LandTypesJson, LandAttributes.Types);
         LandPositions = LandChoices(input.LandPositionsJson, LandAttributes.Positions);
         LandZones = LandChoices(input.LandZonesJson, LandAttributes.Zones);
@@ -106,7 +110,7 @@ public static class MatchingRanking
         ["heatingType"] = 2.5m, ["constructionAge"] = 2m, ["ceilingHeight"] = 1.5m, ["maxArea"] = 1.25m,
         ["maxRooms"] = 1m, ["minPrice"] = .75m, ["view"] = .5m,
         ["airConditioning"] = 3m, ["privateGarden"] = 3m, ["minEnergyRating"] = 3m,
-        ["landType"] = 22m, ["landPosition"] = 7m, ["landZone"] = 10m, ["minBuildability"] = 16m,
+        ["commercialType"] = 22m, ["landType"] = 22m, ["landPosition"] = 7m, ["landZone"] = 10m, ["minBuildability"] = 16m,
         ["minBuildingHeight"] = 3m, ["landElectricity"] = 3m, ["landWater"] = 3m, ["landGas"] = 3m, ["landSewer"] = 3m
     };
     private static readonly Lazy<Dictionary<string, string[]>> AreaMembers = new(() => {
@@ -236,13 +240,15 @@ public static class MatchingRanking
             Add(criterionWeight, maximum.HasValue, maximum is > 0 ? (value - maximum.Value) / maximum.Value : value > (maximum ?? 0) ? 1m : 0m, label);
         Minimum(property.Price, s.MinPrice, MinPriceWeight, "Minimumár");
         Maximum(property.Price, s.MaxPrice, MaxPriceWeight, "Maximumár");
-        if (!search.Land)
+        if (!search.Land && !search.Commercial)
         {
             Minimum(property.Rooms, s.MinRooms, MinRoomsWeight, "Minimum szobaszám");
             Maximum(property.Rooms, s.MaxRooms, MaxRoomsWeight, "Maximum szobaszám");
         }
         Minimum(property.Area, s.MinArea, MinAreaWeight, search.Land ? "Minimum telekterület" : "Minimum alapterület");
         Maximum(property.Area, s.MaxArea, MaxAreaWeight, search.Land ? "Maximum telekterület" : "Maximum alapterület");
+        if (search.Commercial)
+            Add(LandTypeWeight, search.CommercialTypes.Count > 0, CategoryLoss(Canonical(property.CommercialType, CommercialAttributes.Types), search.CommercialTypes, CommercialAttributes.Types), "Üzlethelyiség típusa");
         if (search.Land)
         {
             void Category(string actual, HashSet<string> selected, string[] options, decimal weight, string label) =>
@@ -289,7 +295,7 @@ public static class MatchingRanking
         var exact = !different;
         var score = exact ? 100 : ScoreFromDistanceSquared(distanceSquared);
         return new(true, exact, score, !includeReasons ? [] : exact
-            ? ["Megfelelő elhelyezkedés", "A megadott árkereten belül", search.Land ? "Megfelelő telekterület és telekjellemzők" : "Megfelelő alapterület és szobaszám"] : differences!.ToArray()) {
+            ? ["Megfelelő elhelyezkedés", "A megadott árkereten belül", search.Land ? "Megfelelő telekterület és telekjellemzők" : search.Commercial ? "Megfelelő alapterület és üzlethelyiségtípus" : "Megfelelő alapterület és szobaszám"] : differences!.ToArray()) {
                 DistanceSquared = distanceSquared,
                 LocationDistanceKm = exactLocation ? 0d : locationDistanceKm,
                 MatchDetails = includeReasons ? Explain(property, search, exactLocation, locationDistanceKm) : []
@@ -372,7 +378,8 @@ public static class MatchingRanking
             LandCategory("landSewer", "Csatorna", p.LandSewer, q.LandSewer, LandAttributes.UtilityOptions, true);
             return details.ToArray();
         }
-        Bounds("rooms", "Szobaszám", p.Rooms, s.MinRooms, s.MaxRooms, "szoba");
+        if (!q.Commercial) Bounds("rooms", "Szobaszám", p.Rooms, s.MinRooms, s.MaxRooms, "szoba");
+        if (q.Commercial) Category("commercialType", "Üzlethelyiség típusa", p.CommercialType, q.CommercialTypes, CommercialAttributes.Types);
         Bounds("area", "Alapterület", p.Area, s.MinArea, s.MaxArea, "m²");
         if (q.Conditions.Count > 0)
         {
@@ -453,7 +460,7 @@ public static class MatchingRanking
         quality += !house && KnownFloor(p) && p.Floor is >= 0 and <= 3 ? .005m : 0m;
         quality += !house && p.Balcony == true ? .01m : 0m;
         quality += !house && p.Elevator ? .01m : 0m;
-        quality += Math.Min(1m, Math.Max(0m, p.Rooms) / (p.Area / 25m)) * .005m;
+        if (CommercialAttributes.UsesRooms(p.Type)) quality += Math.Min(1m, Math.Max(0m, p.Rooms) / (p.Area / 25m)) * .005m;
         var land = house ? Math.Max(0m, p.LotArea ?? 0m) : 0m;
         var effectiveArea = p.Area + .04m * Math.Min(land, 5m * p.Area);
         return effectiveArea / (p.Price / 1_000_000m) * (1m + Math.Min(.25m, quality));
@@ -491,7 +498,8 @@ public static class MatchingRanking
             Add(FocusWeights["landSewer"], Category(search.LandSewer.Count, LandAttributes.UtilityOptions.Length));
             return Math.Clamp((int)Math.Round(100m * selected / total, MidpointRounding.AwayFromZero), 0, 100);
         }
-        Bounds(s.MinRooms, s.MaxRooms, FocusWeights["minRooms"], FocusWeights["maxRooms"]);
+        if (search.Commercial) Add(FocusWeights["commercialType"], Category(search.CommercialTypes.Count, CommercialAttributes.Types.Length));
+        else Bounds(s.MinRooms, s.MaxRooms, FocusWeights["minRooms"], FocusWeights["maxRooms"]);
         Add(FocusWeights["condition"], search.ConditionMinimum.HasValue ? (search.ConditionMinimum.Value + 1m) / 4m : 0m);
         Add(FocusWeights["building"], Category(search.Buildings.Count, PropertyAttributes.Buildings.Length));
         Add(FocusWeights["heatingType"], Category(search.Heating.Count, PropertyAttributes.HeatingTypes.Length));

@@ -92,7 +92,7 @@ public static class PublicLanding
         var type = SafeType(search.Type);
         return (new LandingSearchTeaser("", PublicListings.Title(search.Title, SearchTitle(type)), type,
             locations.Select(location => location.Label).ToArray(), SafeBound(search.MinPrice), SafeBound(SearchBudgets.PublicMaximum(search)),
-            SafeBound(search.MinArea), SafeBound(search.MaxArea), SafeBound(search.MinRooms), SafeBound(search.MaxRooms),
+            SafeBound(search.MinArea), SafeBound(search.MaxArea), CommercialAttributes.UsesRooms(type) ? SafeBound(search.MinRooms) : null, CommercialAttributes.UsesRooms(type) ? SafeBound(search.MaxRooms) : null,
             AccountTypes.PublicType(accountType), ownerGivenName is null ? PublicProfile.FirstName(ownerName) : PublicProfile.GivenName(ownerGivenName), LandingPrefill.Search(search, locations),
             SourceKey("search", search.Id)), RegionCatalog.ForLocations(locations));
     }
@@ -212,7 +212,7 @@ public sealed class PublicLandingCache
             s.`BuildingsJson`,s.`ConstructionAgesJson`,s.`ViewsJson`,s.`CeilingHeight`,
             s.`FloorsJson`,s.`HeatingTypesJson`,s.`Balcony`,s.`Elevator`,
             s.`ExcludeTopFloor`,s.`ExcludeGroundFloorAndBelow`,s.`AirConditioning`,
-            s.`LandTypesJson`,s.`LandPositionsJson`,s.`LandZonesJson`,s.`MinBuildability`,s.`MinBuildingHeight`,
+            s.`CommercialTypesJson`,s.`LandTypesJson`,s.`LandPositionsJson`,s.`LandZonesJson`,s.`MinBuildability`,s.`MinBuildingHeight`,
             s.`LandElectricityOptionsJson`,s.`LandWaterOptionsJson`,s.`LandGasOptionsJson`,s.`LandSewerOptionsJson`,
             s.`PrivateGarden`,s.`AtticPreference`,s.`HigherFloorWithElevator`,s.`MinEnergyRating`,s.`MoveIn`,s.`Financing`,s.`Title`,
             u.`FirstName`,u.`AccountType`,
@@ -228,7 +228,7 @@ public sealed class PublicLandingCache
             p.`ConstructionYear`,p.`ConstructionYearExact`,p.`View`,p.`CeilingHeight`,p.`Floor`,p.`FloorIsUpperRange`,
             p.`BuildingFloors`,p.`AirConditioning`,p.`PrivateGarden`,p.`HeatingType`,
             p.`Balcony`,p.`Elevator`,p.`Title`,p.`ImagesJson`,p.`PhotoSlotsJson`,p.`IsAttic`,
-            p.`LandType`,p.`LandPosition`,p.`LandZone`,p.`MaxBuildability`,p.`MaxBuildingHeight`,
+            p.`CommercialType`,p.`LandType`,p.`LandPosition`,p.`LandZone`,p.`MaxBuildability`,p.`MaxBuildingHeight`,
             p.`LandElectricity`,p.`LandWater`,p.`LandGas`,p.`LandSewer`,
             p.`EnergyRating`,p.`EnergyRatingScheme`,u.`FirstName`,u.`AccountType`,
             COALESCE((SELECT JSON_ARRAYAGG(n.`NeighborhoodId`) FROM `PropertyNeighborhoods` n
@@ -368,7 +368,7 @@ public sealed class PublicLandingCache
             MinPrice = Number(reader, "MinPrice"), MaxPrice = Number(reader, "MaxPrice"),
             MinArea = Number(reader, "MinArea"), MaxArea = Number(reader, "MaxArea"),
             MinRooms = Number(reader, "MinRooms"), MaxRooms = Number(reader, "MaxRooms"),
-            LandTypesJson = Text(reader, "LandTypesJson"), LandPositionsJson = Text(reader, "LandPositionsJson"), LandZonesJson = Text(reader, "LandZonesJson"),
+            CommercialTypesJson = Text(reader, "CommercialTypesJson"), LandTypesJson = Text(reader, "LandTypesJson"), LandPositionsJson = Text(reader, "LandPositionsJson"), LandZonesJson = Text(reader, "LandZonesJson"),
             MinBuildability = Number(reader, "MinBuildability"), MinBuildingHeight = Number(reader, "MinBuildingHeight"),
             LandElectricityOptionsJson = Text(reader, "LandElectricityOptionsJson"), LandWaterOptionsJson = Text(reader, "LandWaterOptionsJson"),
             LandGasOptionsJson = Text(reader, "LandGasOptionsJson"), LandSewerOptionsJson = Text(reader, "LandSewerOptionsJson"),
@@ -396,7 +396,7 @@ public sealed class PublicLandingCache
         Price = Number(reader, "Price")!.Value, Area = Number(reader, "Area")!.Value,
         Rooms = Number(reader, "Rooms")!.Value, WholeRooms = Integer(reader, "WholeRooms"),
         HalfRooms = Integer(reader, "HalfRooms"), LotArea = Number(reader, "LotArea"),
-        LandType = Text(reader, "LandType"), LandPosition = Text(reader, "LandPosition"), LandZone = Text(reader, "LandZone"),
+        CommercialType = Text(reader, "CommercialType"), LandType = Text(reader, "LandType"), LandPosition = Text(reader, "LandPosition"), LandZone = Text(reader, "LandZone"),
         MaxBuildability = Number(reader, "MaxBuildability"), MaxBuildingHeight = Number(reader, "MaxBuildingHeight"),
         LandElectricity = Text(reader, "LandElectricity"), LandWater = Text(reader, "LandWater"), LandGas = Text(reader, "LandGas"), LandSewer = Text(reader, "LandSewer"),
         Condition = Text(reader, "Condition"), Building = Text(reader, "Building"),

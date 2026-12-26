@@ -29,6 +29,11 @@ assert query("SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='20261
 assert query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND COLUMN_NAME='Neighborhood'") == ['0'], 'Property neighborhood names must derive from canonical memberships, without a stored text column.'
 assert query("SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='20261226-land-property-profiles'") == ['1']
 assert query("SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='20261226-land-map-location'") == ['1']
+assert query("SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='20261227-commercial-property-profiles'") == ['1']
+assert query("SELECT CONSTRAINT_NAME FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_NAME IN ('CK_Properties_CommercialAttributes','CK_SearchRequests_CommercialAttributes') AND ENFORCED='YES' ORDER BY CONSTRAINT_NAME") == ['CK_Properties_CommercialAttributes', 'CK_SearchRequests_CommercialAttributes']
+assert query("SELECT COLUMN_NAME,IS_NULLABLE,DATA_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND ((TABLE_NAME='Properties' AND COLUMN_NAME='CommercialType') OR (TABLE_NAME='SearchRequests' AND COLUMN_NAME='CommercialTypesJson')) ORDER BY COLUMN_NAME") == ['CommercialType\tNO\tvarchar', 'CommercialTypesJson\tNO\tlongtext']
+assert query("SELECT COUNT(*) FROM Properties WHERE Type='Üzlethelyiség' AND (Rooms<>0 OR WholeRooms IS NOT NULL OR HalfRooms IS NOT NULL)") == ['0']
+assert query("SELECT COUNT(*) FROM SearchRequests WHERE Type='Üzlethelyiség' AND (MinRooms IS NOT NULL OR MaxRooms IS NOT NULL)") == ['0']
 assert query("SELECT COLUMN_NAME,IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND COLUMN_NAME IN ('NoPostalAddress','Position','StreetId') ORDER BY COLUMN_NAME") == ['NoPostalAddress\tNO', 'Position\tNO', 'StreetId\tYES'], 'Only a map-selected land plot may omit its postal street; every property still needs one spatial point.'
 assert query("SELECT CONSTRAINT_NAME FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_NAME IN ('CK_Properties_LandAttributes','CK_SearchRequests_LandAttributes') ORDER BY CONSTRAINT_NAME") == ['CK_Properties_LandAttributes', 'CK_SearchRequests_LandAttributes']
 for table, fields in [('Properties', ['MaxBuildability', 'MaxBuildingHeight']), ('SearchRequests', ['MinBuildability', 'MinBuildingHeight'])]:
@@ -65,6 +70,15 @@ if len(sys.argv) == 3:
         rejected('Properties', assignment, f"Id='{land_property_id}'")
     for assignment in ['StreetId=NULL', "NoPostalAddress=1", "HouseNumber=''"]:
         rejected('Properties', assignment, f"Id='{residential_property_id}'")
+    commercial_property = query("SELECT Id FROM Properties WHERE Type='Üzlethelyiség' ORDER BY Id LIMIT 1")[0]
+    commercial_search = query("SELECT Id FROM SearchRequests WHERE Type='Üzlethelyiség' ORDER BY Id LIMIT 1")[0]
+    assert re.fullmatch(r'[a-f0-9-]{36}', commercial_property) and re.fullmatch(r'[a-f0-9-]{36}', commercial_search)
+    for assignment in ["CommercialType='unknown'", 'Rooms=1', 'WholeRooms=1', 'HalfRooms=1']:
+        rejected('Properties', assignment, f"Id='{commercial_property}'")
+    rejected('Properties', "CommercialType='Utcai bejáratos'", f"Id='{residential_property_id}'")
+    for assignment in ["CommercialTypesJson='[\"unknown\"]'", "CommercialTypesJson='[\"Egyéb\",\"Egyéb\"]'", "CommercialTypesJson='{}'", 'CommercialTypesJson=NULL', 'MinRooms=1', 'MaxRooms=1']:
+        rejected('SearchRequests', assignment, f"Id='{commercial_search}'")
+    query(f"START TRANSACTION; UPDATE Properties SET CommercialType='Utcai bejáratos',Floor=NULL,BuildingFloors=NULL,FloorIsUpperRange=0 WHERE Id='{commercial_property}'; UPDATE SearchRequests SET CommercialTypesJson='[\"Utcai bejáratos\",\"Egyéb\"]' WHERE Id='{commercial_search}'; ROLLBACK;")
     rejected('Properties', "LandWater='plot'", f"Id='{residential_property_id}'")
     for assignment in ["LandWaterOptionsJson='[\"available\"]'", "LandWaterOptionsJson='[[\"plot\"]]'", "LandWaterOptionsJson='[1]'", "LandWaterOptionsJson='{}'", "LandWaterOptionsJson='[\"plot\",\"plot\"]'", 'LandWaterOptionsJson=NULL', 'MinBuildability=101', 'MinBuildingHeight=-1', 'MinRooms=1']:
         rejected('SearchRequests', assignment, f"Id='{land_search_id}'")

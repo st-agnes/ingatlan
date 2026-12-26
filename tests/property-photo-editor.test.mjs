@@ -75,7 +75,7 @@ test('local selection reports queued, per-file decode and durable-save progress 
  f.store.save=async(...args)=>{saveStarted.resolve();await saving.promise;return save(...args);};
  const session=createPropertyPhotoSession({...f.options,onProgress:update=>networkProgress.push(update),inspect:photo=>{seen.push(photo.name);if(seen.length===1){firstStarted.resolve();return first.promise;}secondStarted.resolve();return second.promise;}});await session.ready;
  assert.equal(session.getSelectionProgress(),null);assert.equal(session.isSelecting(),false);
- const selected=[file('first.jpg'),file('second.jpg')],adding=session.addFiles(selected);
+ const selected=[file('first.jpg'),file('second.jpg')],adding=session.addFiles(selected);assert.equal(networkProgress[0].phase,'preparing','Processing blocks navigation before the first asynchronous decode');
  assert.equal(session.isSelecting(),true,'Choosing files enters the busy state synchronously');assert.equal(session.isPreparing(),true);
  assert.deepEqual(session.getSelectionProgress(),{phase:'queued',completed:0,total:2,current:0,name:'',percent:0});
  // File input DOM can be replaced while decoding. Capture its batch at invocation.
@@ -87,8 +87,8 @@ test('local selection reports queued, per-file decode and durable-save progress 
  assert.deepEqual(session.getSelectionProgress(),{phase:'processing',completed:1,total:2,current:2,name:'second.jpg',percent:50});
  second.resolve({width:20,height:10});await saveStarted.promise;
  assert.deepEqual(session.getSelectionProgress(),{phase:'saving',completed:2,total:2,current:2,name:'',percent:100});
- assert.equal(session.getPhotos().length,0,'A pending local save cannot publish unacknowledged files');assert.equal(f.record,null);assert.equal(session.isSelecting(),true);assert.equal(f.uploads.length,0);assert.deepEqual(networkProgress,[],'Local names and progress never enter the network-upload callback');
- saving.resolve();await adding;await session.flush();assert.deepEqual(session.getPhotos().map(photo=>photo.name),['first.jpg','second.jpg']);assert.equal(session.getSelectionProgress(),null);assert.equal(session.isSelecting(),false);assert.equal(session.isPreparing(),false);assert.equal(f.uploads.length,0);session.cleanup();
+ assert.equal(session.getPhotos().length,0,'A pending local save cannot publish unacknowledged files');assert.equal(f.record,null);assert.equal(session.isSelecting(),true);assert.equal(f.uploads.length,0);assert.equal(networkProgress[0].phase,'preparing','The blocking preparation dialog starts synchronously before decoding');assert.equal(networkProgress.at(-1).phase,'selection-saving');assert.ok(networkProgress.every(value=>value.phase!=='uploading'),'Selection progress does not claim to upload files');
+ saving.resolve();await adding;await session.flush();assert.deepEqual(session.getPhotos().map(photo=>photo.name),['first.jpg','second.jpg']);assert.equal(session.getSelectionProgress(),null);assert.equal(session.isSelecting(),false);assert.equal(session.isPreparing(),false);assert.equal(f.uploads.length,0);assert.equal(networkProgress.at(-1).phase,'selection-done','Durable selection completion releases the blocking dialog');session.cleanup();
 });
 
 test('a later decode failure preserves the entire acknowledged batch and selection can recover',async()=>{
@@ -97,7 +97,7 @@ test('a later decode failure preserves the entire acknowledged batch and selecti
  await assert.rejects(session.addFiles([file('valid.jpg'),file('broken.jpg')]),/Nem olvasható/);
  assert.deepEqual(f.record,before);assert.deepEqual(session.getPhotos(),kept);assert.equal(session.isSelecting(),false);assert.equal(session.isPreparing(),false);
  assert.deepEqual(session.getSelectionProgress(),{phase:'error',completed:1,total:2,current:2,name:'broken.jpg',percent:50});await assert.rejects(session.flush(),/Nem olvasható/);
- await session.addFiles([file('recovered.jpg')]);await session.flush();assert.deepEqual(session.getPhotos().map(photo=>photo.name),['kept.jpg','recovered.jpg']);assert.equal(session.getSelectionProgress(),null);assert.deepEqual(networkProgress,[]);assert.equal(f.uploads.length,0);session.cleanup();
+ await session.addFiles([file('recovered.jpg')]);await session.flush();assert.deepEqual(session.getPhotos().map(photo=>photo.name),['kept.jpg','recovered.jpg']);assert.equal(session.getSelectionProgress(),null);assert.ok(networkProgress.some(value=>value.phase==='selection-error'),'Decode failure releases the blocking dialog');assert.equal(networkProgress.at(-1).phase,'selection-done','A successful retry also releases it');assert.equal(f.uploads.length,0);session.cleanup();
 });
 
 test('paid selection approval is durable, distinct from the unpaid baseline and reused after authentication',async()=>{
@@ -358,3 +358,7 @@ test('legacy Image load listener is installed before src and its URL is released
 });
 
 }
+
+ test('empty selections never start progress and disposal releases held local preparation',async()=>{
+ const f=fixture(),held=deferred(),started=deferred(),updates=[],session=createPropertyPhotoSession({...f.options,onProgress:value=>updates.push(value),inspect:()=>{started.resolve();return held.promise;}});await session.ready;await session.addFiles([]);assert.deepEqual(updates,[]);const adding=session.addFiles([file()]);await started.promise;session.cleanup();assert.equal(updates.at(-1).phase,'selection-done');held.resolve({width:20,height:10});await assert.rejects(adding,reason=>reason.code==='PHOTO_EDITOR_STALE');assert.equal(updates.at(-1).phase,'selection-done','A stale async result cannot reactivate a retired overlay');assert.equal(f.record,null);
+ });

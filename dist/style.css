@@ -1017,8 +1017,6 @@ body:has(.messages-chat-view) .content{padding-bottom:105px}
 body:has(.messages-chat-view) .content{padding-top:8px}.messages-toolbar.messages-chat-toolbar{padding:0;margin:0 0 8px}.messages-layout.messages-chat-view{margin-top:0}
 
 /* Keep long photo saves visible without replacing the editor or its draft. */
-.photo-upload-progress-panel{position:fixed;z-index:1400;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);width:min(440px,calc(100vw - 32px));padding:20px 24px;border:1px solid #d5dacd;border-radius:14px;background:#fff;box-shadow:0 12px 45px #17251635;color:#293d2d;pointer-events:none}
-.photo-upload-progress-panel strong{display:block;font-size:19px;font-weight:800;line-height:1.35}.photo-upload-progress-panel p{margin:8px 0 12px;font-size:14px;line-height:1.5}.photo-upload-progress-panel progress{display:block;width:100%;height:13px;accent-color:#668249}
 .entity-card-image .expired-property-photos{position:absolute;z-index:2;right:10px;top:10px;border:0;border-radius:7px;background:#bb3037;color:#fff;padding:7px 10px;font-size:12px;font-weight:750;cursor:pointer}.entity-card-image:has(.expired-property-photos)>.score{right:auto;left:10px}
 
 /* Compatibility has one shared palette; specificity and activity counts keep their own colors. */
@@ -1303,9 +1301,9 @@ button.public-author-name:focus-visible{outline:3px solid #cc996d;outline-offset
 
 /* Optional land planning limits retain a distinct unspecified slider value. */
 /* Land topics use the same heading scale and native-thumb geometry as the other editor sections. */
-.entity-wizard #landType-group>legend,.entity-wizard #landTypes-group>legend{font-size:18px;font-weight:650;line-height:1.4;color:#2e4132;margin:0 0 19px;padding:0}
+.entity-wizard #landType-group>legend,.entity-wizard #landTypes-group>legend,.entity-wizard #commercialType-group>legend,.entity-wizard #commercialTypes-group>legend{font-size:18px;font-weight:650;line-height:1.4;color:#2e4132;margin:0 0 19px;padding:0}
 .land-buildability-current{display:block;text-align:center;font-size:19px;font-weight:700;color:var(--ink);margin:8px 0 16px}
-[data-residential-fields][hidden],[data-land-fields][hidden]{display:none!important}
+[data-residential-fields][hidden],[data-land-fields][hidden],[data-commercial-fields][hidden],[data-room-fields][hidden]{display:none!important}
 .land-buildability-control{--land-thumb-size:18px;position:relative;padding-top:30px}
 .entity-wizard .land-buildability-slider{appearance:none;display:block;width:100%;height:32px;min-height:32px;margin:0;padding:0;border:0;border-radius:0;background:transparent;cursor:pointer;touch-action:pan-y}
 .land-buildability-slider::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:#d6e0d0}
@@ -1346,3 +1344,7 @@ button.public-author-name:focus-visible{outline:3px solid #cc996d;outline-offset
 .property-map-address-details .editor-field-error{margin-top:12px}
 .property-point-picker{min-width:0;margin:16px 0}
 @media(max-width:720px){.property-map-address-actions{align-items:flex-start;flex-direction:column}.property-map-address-actions>.btn{width:100%;justify-content:center}}
+
+[data-commercial-fields] .attribute-image-choices{grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}
+.onboarding-form-shell.is-editing{padding-top:0}
+@media(max-width:720px){[data-commercial-fields] .attribute-image-choices{grid-template-columns:repeat(2,minmax(0,1fr))}}

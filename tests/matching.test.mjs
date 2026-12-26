@@ -427,3 +427,12 @@ test('land focus and value use land facts and freeze prepared criteria',()=>{
  const prepared=prepareSearch(search);search.landTypes.push('Ipari telek');search.minBuildability=1;search.landElectricityOptions.push('none');
  assert.equal(evaluateMatch({...property,landType:'Ipari telek',maxBuildability:20,landElectricity:'none'},prepared).isExact,false);
 });
+
+test('commercial matching ranks optional OR subtypes with the land-subtype weight and ignores every room input',()=>{
+ const p=home({type:'Üzlethelyiség',commercialType:'Utcai bejáratos',rooms:NaN}),q=wanted({type:'Üzlethelyiség',commercialTypes:['Utcai bejáratos','Egyéb'],minRooms:999,maxRooms:0});
+ const match=evaluateMatch(p,q);assert.equal(match.eligible,true);assert.equal(match.score,100);assert.equal(match.isExact,true);assert.equal(match.matchDetails.some(row=>row.key==='rooms'),false);assert.equal(match.matchDetails.find(row=>row.key==='commercialType').matches,true);assert.doesNotMatch(match.reasons.join(' '),/szoba/);
+ const mismatch=evaluateMatch({...p,commercialType:'Üzletházon belüli'},q);assert.equal(mismatch.distanceSquared,MATCH_WEIGHTS.landType);assert.equal(MATCH_WEIGHTS.commercialType,MATCH_WEIGHTS.landType);assert.equal(mismatch.score,Math.round(100*Math.exp(-Math.sqrt(MATCH_WEIGHTS.landType))));assert.equal(mismatch.matchDetails.find(row=>row.key==='commercialType').matches,false);
+ assert.equal(evaluateMatch({...p,commercialType:''},q).isExact,false);assert.equal(evaluateMatch(p,{...q,commercialTypes:[]}).score,100);
+ assert.equal(searchSpecificity(q),searchSpecificity({...q,minRooms:null,maxRooms:null}));assert.ok(searchSpecificity({...q,commercialTypes:['Utcai bejáratos']})>searchSpecificity({...q,commercialTypes:[]}));assert.equal(valueForMoney(p),valueForMoney({...p,rooms:999,wholeRooms:999,halfRooms:999}));
+ assert.equal(evaluateMatch(home({commercialType:'Egyéb'}),wanted({commercialTypes:['Utcai bejáratos']})).score,100,'Residential matches ignore stale commercial subtype data');
+});

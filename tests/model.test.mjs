@@ -1540,3 +1540,11 @@ test('map-only demo validation rejects wrong towns and missing geometry before s
  await assert.rejects(m.validatePropertyAddress(input,{signal:controller.signal}),error=>error.code==='API_READ_CANCELLED');assert.equal(count,1);
  for(const invalid of [{...input,mapLatitude:''},{...input,mapLongitude:null},{...input,type:'Ház',lotArea:800}])await assert.rejects(async()=>m.saveEntity('property',invalid),/térkép|telek/);
 });
+
+test('commercial profiles save and reload optional floors and subtypes without retaining room data',()=>{
+ const memory=store(),m=createModel(memory),data={...exactAddress,title:'Csendes udvari üzlethelyiség',type:'Üzlethelyiség',commercialType:'Udvarban található',locationId:'city:Debrecen',price:30,area:55,floor:null,buildingFloors:null,rooms:'bad',wholeRooms:-2};
+ const property=m.saveEntity('property',data);assert.equal(property.commercialType,data.commercialType);assert.deepEqual([property.rooms,property.wholeRooms,property.halfRooms,property.floor,property.buildingFloors],[0,null,null,null,null]);
+ const search=m.saveEntity('search',{title:'Üzletet keresek Debrecenben',type:data.type,locationIds:[data.locationId],commercialTypes:[data.commercialType,'Egyéb'],maxPrice:40,minArea:40,minRooms:'bad',maxRooms:-3});assert.equal(search.minRooms,null);assert.equal(search.maxRooms,null);assert.equal(isCompatible({...property,ownerId:'another'},search),true);
+ const reloaded=createModel(memory).getState();assert.equal(reloaded.properties.find(item=>item.id===property.id).commercialType,data.commercialType);assert.deepEqual(reloaded.searches.find(item=>item.id===search.id).commercialTypes,[data.commercialType,'Egyéb']);
+ const home=m.saveEntity('property',{...data,type:'Lakás',floor:0,buildingFloors:3,rooms:2,wholeRooms:2,halfRooms:0},property.id);assert.equal(home.commercialType,'');assert.equal(home.rooms,2);
+});

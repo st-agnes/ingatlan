@@ -7,7 +7,7 @@ public static class RequiredPropertyAttributes
     public const string FloorConstraint = "CK_Properties_FloorMetadata";
     public const string ConditionSql = "(`Type` COLLATE utf8mb4_general_ci = 'Telek' AND `Condition`='') OR (`Type` COLLATE utf8mb4_general_ci <> 'Telek' AND BINARY `Condition` IN (BINARY 'Felújítandó',BINARY 'Átlagos',BINARY 'Jó',BINARY 'Új/felújított'))";
     public const string FloorSql = """
-        (`Type` COLLATE utf8mb4_general_ci NOT IN ('Lakás','Üzlethelyiség') OR (`Floor` IS NOT NULL AND `BuildingFloors` IS NOT NULL))
+        (`Type` COLLATE utf8mb4_general_ci <> 'Lakás' OR (`Floor` IS NOT NULL AND `BuildingFloors` IS NOT NULL))
         AND (`Type` COLLATE utf8mb4_general_ci NOT IN ('Ház','Telek') OR (`Floor` IS NULL AND `BuildingFloors` IS NULL AND `FloorIsUpperRange`=FALSE))
         AND (`Floor` IS NULL OR (`Floor` BETWEEN -5 AND 200 AND (`Floor`=0.5 OR MOD(`Floor`,1)=0)))
         AND (`BuildingFloors` IS NULL OR `BuildingFloors` BETWEEN 0 AND 200)
@@ -15,7 +15,7 @@ public static class RequiredPropertyAttributes
         AND (`FloorIsUpperRange`=FALSE OR (`Floor` IS NOT NULL AND `Floor`=9))
         """;
 
-    public static bool NeedsFloor(string? type) => Rules.Normalize(type ?? "") is "LAKAS" or "UZLETHELYISEG";
+    public static bool NeedsFloor(string? type) => Rules.Normalize(type ?? "") == "LAKAS";
     public static bool ExcludesFloor(string? type) => Rules.Normalize(type ?? "") is "HAZ" or "TELEK";
 
     public static string Condition(string? value)
@@ -28,7 +28,7 @@ public static class RequiredPropertyAttributes
     public static void ValidateFloor(PropertyInput input)
     {
         if (NeedsFloor(input.Type) && (!input.Floor.HasValue || !input.BuildingFloors.HasValue))
-            throw new ApiException(400, "Lakásnál és üzlethelyiségnél az emelet és az épület emeleteinek száma kötelező.");
+            throw new ApiException(400, "Lakásnál az emelet és az épület emeleteinek száma kötelező.");
     }
 
     public static (string Condition, decimal? Floor, int? Height, bool Upper) UpgradeExisting(

@@ -12,14 +12,14 @@ public sealed record LandingSearchPrefill(Location[] Locations, string Type, dec
     string AtticPreference = "", string MinEnergyRating = "", bool HigherFloorWithElevator = false, string MoveIn = "", string Financing = "",
     string[]? LandTypes = null, string[]? LandPositions = null, string[]? LandZones = null,
     decimal? MinBuildability = null, decimal? MinBuildingHeight = null,
-    string[]? LandElectricityOptions = null, string[]? LandWaterOptions = null, string[]? LandGasOptions = null, string[]? LandSewerOptions = null);
+    string[]? LandElectricityOptions = null, string[]? LandWaterOptions = null, string[]? LandGasOptions = null, string[]? LandSewerOptions = null, string[]? CommercialTypes = null);
 public sealed record LandingPropertyPrefill(Location[] Locations, string Type, decimal Price, decimal Area, decimal Rooms,
     int? WholeRooms, int? HalfRooms, decimal? LotArea, string Condition, string Building, string ConstructionAge,
     string View, string CeilingHeight, decimal? Floor, string HeatingType, bool? Balcony, bool Elevator,
     int? BuildingFloors = null, bool? AirConditioning = null, bool? PrivateGarden = null, bool FloorIsUpperRange = false,
     bool? IsAttic = null, string EnergyRating = "", string EnergyRatingScheme = "", int? ConstructionYear = null, bool ConstructionYearExact = false,
     string LandType = "", string LandPosition = "", string LandZone = "", decimal? MaxBuildability = null, decimal? MaxBuildingHeight = null,
-    string LandElectricity = "", string LandWater = "", string LandGas = "", string LandSewer = "");
+    string LandElectricity = "", string LandWater = "", string LandGas = "", string LandSewer = "", string CommercialType = "");
 
 internal static class LandingPrefill
 {
@@ -65,7 +65,7 @@ internal static class LandingPrefill
         var type = PublicLanding.SafeType(search.Type);
         var house = type == "Ház";
         return new(CloneLocations(locations), type, Bound(search.MinPrice), Bound(SearchBudgets.PublicMaximum(search)), Bound(search.MinArea),
-            Bound(search.MaxArea), Bound(search.MinRooms), Bound(search.MaxRooms),
+            Bound(search.MaxArea), CommercialAttributes.UsesRooms(type) ? Bound(search.MinRooms) : null, CommercialAttributes.UsesRooms(type) ? Bound(search.MaxRooms) : null,
             Choices(search.ConditionsJson, PropertyAttributes.Conditions, condition: true),
             Choices(search.BuildingsJson, PropertyAttributes.Buildings),
             Choices(search.ConstructionAgesJson, PropertyAttributes.ConstructionAges),
@@ -79,7 +79,7 @@ internal static class LandingPrefill
             Rules.PublicText(search.MoveIn, 100), Rules.PublicText(search.Financing, 255),
             Choices(search.LandTypesJson, LandAttributes.Types), Choices(search.LandPositionsJson, LandAttributes.Positions), Choices(search.LandZonesJson, LandAttributes.Zones),
             Bound(search.MinBuildability), Bound(search.MinBuildingHeight), Choices(search.LandElectricityOptionsJson, LandAttributes.UtilityOptions),
-            Choices(search.LandWaterOptionsJson, LandAttributes.UtilityOptions), Choices(search.LandGasOptionsJson, LandAttributes.UtilityOptions), Choices(search.LandSewerOptionsJson, LandAttributes.UtilityOptions));
+            Choices(search.LandWaterOptionsJson, LandAttributes.UtilityOptions), Choices(search.LandGasOptionsJson, LandAttributes.UtilityOptions), Choices(search.LandSewerOptionsJson, LandAttributes.UtilityOptions), Choices(search.CommercialTypesJson, CommercialAttributes.Types));
     }
 
     public static LandingPropertyPrefill Property(Property property, Location location)
@@ -101,7 +101,7 @@ internal static class LandingPrefill
             property.EnergyRatingScheme == "2023" && PropertyAttributes.EnergyRatings.Contains(property.EnergyRating) ? "2023" : "", property.ConstructionYear, property.ConstructionYearExact,
             Choice(property.LandType, LandAttributes.Types), Choice(property.LandPosition, LandAttributes.Positions), Choice(property.LandZone, LandAttributes.Zones),
             Bound(property.MaxBuildability), Bound(property.MaxBuildingHeight), Choice(property.LandElectricity, LandAttributes.UtilityOptions),
-            Choice(property.LandWater, LandAttributes.UtilityOptions), Choice(property.LandGas, LandAttributes.UtilityOptions), Choice(property.LandSewer, LandAttributes.UtilityOptions));
+            Choice(property.LandWater, LandAttributes.UtilityOptions), Choice(property.LandGas, LandAttributes.UtilityOptions), Choice(property.LandSewer, LandAttributes.UtilityOptions), Choice(property.CommercialType, CommercialAttributes.Types));
     }
 
     private static Location PropertyLocation(Property property, Location fallback)
@@ -137,7 +137,7 @@ internal static class LandingPrefill
     public static LandingSearchPrefill? Clone(LandingSearchPrefill? seed) => seed is null ? null : seed with {
         Locations = CloneLocations(seed.Locations), Conditions = seed.Conditions.ToArray(), Buildings = seed.Buildings.ToArray(),
         ConstructionAges = seed.ConstructionAges.ToArray(), Views = seed.Views.ToArray(), Floors = seed.Floors.ToArray(),
-        HeatingTypes = seed.HeatingTypes.ToArray(), LandTypes = seed.LandTypes?.ToArray(), LandPositions = seed.LandPositions?.ToArray(), LandZones = seed.LandZones?.ToArray(),
+        CommercialTypes = seed.CommercialTypes?.ToArray(), HeatingTypes = seed.HeatingTypes.ToArray(), LandTypes = seed.LandTypes?.ToArray(), LandPositions = seed.LandPositions?.ToArray(), LandZones = seed.LandZones?.ToArray(),
         LandElectricityOptions = seed.LandElectricityOptions?.ToArray(), LandWaterOptions = seed.LandWaterOptions?.ToArray(), LandGasOptions = seed.LandGasOptions?.ToArray(), LandSewerOptions = seed.LandSewerOptions?.ToArray()
     };
     public static LandingPropertyPrefill? Clone(LandingPropertyPrefill? seed) => seed is null ? null : seed with {

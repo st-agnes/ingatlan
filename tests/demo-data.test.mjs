@@ -45,23 +45,24 @@ test('default catalog includes seventeen accounts, four agents, a feedback trial
  const catalog=createDemoCatalog();
  assert.equal(DEFAULT_BATCH,'alap');assert.deepEqual(DEMO_USERS,catalog.users);assert.deepEqual(DEMO_FIXTURES,catalog.fixtures);
  assert.equal(catalog.users.length,17);assert.equal(catalog.users.filter(user=>user.accountType==='agent').length,4);
- assert.equal(kind(catalog,'property').length,515);assert.equal(kind(catalog,'search').length,533);
+ assert.equal(kind(catalog,'property').length,532);assert.equal(kind(catalog,'search').length,550);
  assert.equal(new Set(catalog.users.map(user=>user.email)).size,catalog.users.length);
  assert.equal(new Set(catalog.users.map(user=>user.key)).size,catalog.users.length);
  assert.equal(new Set(catalog.fixtures.map(fixture=>fixture.key)).size,catalog.fixtures.length);
  assert.equal(new Set(catalog.fixtures.map(fixture=>fixture.input.title)).size,catalog.fixtures.length,'Natural titles remain individually identifiable, including for the optional idempotent importer');
  for(const user of catalog.users){
   const own=catalog.fixtures.filter(fixture=>fixture.owner===user.key);
-  if(isScenarioUser(user))assert.equal(own.filter(item=>item.input.type!=='Telek').length,1,'Each feedback test account has one unambiguous role');
+  if(isScenarioUser(user))assert.equal(own.filter(item=>!['Telek','Üzlethelyiség'].includes(item.input.type)).length,1,'Each feedback test account has one unambiguous role');
   else{assert.ok(own.some(fixture=>fixture.kind==='property'));assert.ok(own.some(fixture=>fixture.kind==='search'));}
   assert.ok(own.some(fixture=>fixture.key===user.active.key&&fixture.kind===user.active.kind));
+  for(const kind of ['property','search'])assert.equal(own.filter(fixture=>fixture.kind===kind&&fixture.input.type==='Üzlethelyiség').length,1);
   if(isActivityUser(user)){
    const counts={activitybuyer:[14,15],activityseller:[14,2],activityagent:[2,2]}[user.key];
-   assert.equal(own.filter(item=>item.kind==='property').length,counts[0]+2);assert.equal(own.filter(item=>item.kind==='search').length,counts[1]+2);
+   assert.equal(own.filter(item=>item.kind==='property').length,counts[0]+3);assert.equal(own.filter(item=>item.kind==='search').length,counts[1]+3);
    assert.equal(user.startingCredits,500,'Long incoming-interest scenarios have an explicit test-only credit allocation');
   }
   if(!oldUsers.includes(user.key)&&!isScenarioUser(user)&&!isActivityUser(user)){
-   assert.equal(own.filter(fixture=>!fixture.key.startsWith('regional-')&&!fixture.key.startsWith('activity')&&!fixture.key.startsWith('land-')).length,24,'Keep the existing matching inventory while adding diverse activity counterparties');
+   assert.equal(own.filter(fixture=>!fixture.key.startsWith('regional-')&&!fixture.key.startsWith('activity')&&!fixture.key.startsWith('land-')&&!fixture.key.startsWith('commercial-')).length,24,'Keep the existing matching inventory while adding diverse activity counterparties');
    assert.ok(own.length>=76,'Distribute the added regional examples across the existing accounts');
   }
   if(user.accountType==='agent')assert.equal(user.active.kind,'search','Agent accounts must open directly into the 1-credit search flow');
@@ -263,11 +264,14 @@ test('all fixture locations, categories, room compositions and house requirement
    assert.ok(isPropertyLocation(getLocation(input.locationId)),fixture.key);
    const normalized=normalizePropertyAttributes(input,{strict:true});
    if(input.type==='Telek')assert.equal(input.condition,'');else assert.ok(CONDITION_OPTIONS.includes(input.condition),fixture.key+' requires a canonical condition');
-   if(['Lakás','Üzlethelyiség'].includes(input.type)){
+   if(input.type==='Lakás'){
     assert.ok(Number.isInteger(input.floor)||input.floor===0.5,fixture.key+' requires a precise floor');
     assert.ok(Number.isInteger(input.buildingFloors)&&input.buildingFloors>=Math.max(0,Math.ceil(input.floor)),fixture.key+' requires a consistent building floor count');
+   }else if(input.type==='Üzlethelyiség'){
+    if(input.floor!=null)assert.ok(Number.isInteger(input.floor)||input.floor===0.5);
+    if(input.buildingFloors!=null)assert.ok(Number.isInteger(input.buildingFloors)&&input.buildingFloors>=Math.max(0,Math.ceil(input.floor??0)));
    }else{assert.equal(input.floor,null);assert.equal(input.buildingFloors,null);}
-   assert.equal(normalized.rooms,input.rooms);assert.ok(input.price>0);assert.ok(input.area>0);assert.ok(input.type==='Telek'?input.rooms===0:input.rooms>0);
+   assert.equal(normalized.rooms,input.rooms);assert.ok(input.price>0);assert.ok(input.area>0);assert.ok(['Telek','Üzlethelyiség'].includes(input.type)?input.rooms===0:input.rooms>0);
    assert.ok(input.images.every(url=>new URL(url).protocol==='https:'));
    if(input.type==='Ház'){assert.ok(input.lotArea>0);assert.equal(input.floor,null);assert.equal(input.balcony,false);assert.equal(input.elevator,false);}
    else assert.equal(input.lotArea,null);

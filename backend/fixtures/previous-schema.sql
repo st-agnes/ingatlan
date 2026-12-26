@@ -6,6 +6,11 @@
 -- mysql's stdin client can inherit a non-UTF-8 locale in CI. Decode Hungarian
 -- literals explicitly, otherwise the title predicate below silently matches no rows.
 SET NAMES utf8mb4;
+ALTER TABLE `Properties` DROP CHECK `CK_Properties_CommercialAttributes`;
+ALTER TABLE `SearchRequests` DROP CHECK `CK_SearchRequests_CommercialAttributes`;
+ALTER TABLE `Properties` DROP COLUMN `CommercialType`;
+ALTER TABLE `SearchRequests` DROP COLUMN `CommercialTypesJson`;
+DELETE FROM `__OtthonraSchemaVersions` WHERE `Version`='20261227-commercial-property-profiles';
 ALTER TABLE `Properties` DROP CHECK `CK_Properties_LandAttributes`;
 ALTER TABLE `SearchRequests` DROP CHECK `CK_SearchRequests_LandAttributes`;
 ALTER TABLE `Properties` DROP COLUMN `LandType`, DROP COLUMN `LandPosition`, DROP COLUMN `LandZone`,
@@ -38,6 +43,10 @@ ALTER TABLE `Properties` DROP CHECK `CK_Properties_RequiredCondition`, DROP CHEC
 UPDATE `Properties` SET `Rooms`=2.5,`WholeRooms`=2,`HalfRooms`=1,`Condition`='Jó',`Building`='Tégla',
   `Floor`=3,`BuildingFloors`=5,`Balcony`=1,`Elevator`=1 WHERE `Type`='Telek';
 UPDATE `SearchRequests` SET `MinRooms`=2.5,`MaxRooms`=5.5,`Balcony`=1,`Elevator`=1,`MoveIn`='Azonnal' WHERE `Type`='Telek';
+-- Prior commercial records carried housing room fields; normalize only those
+-- obsolete values while retaining their optional floors and immutable history.
+UPDATE `Properties` SET `Rooms`=2.5,`WholeRooms`=2,`HalfRooms`=1 WHERE `Type`='Üzlethelyiség';
+UPDATE `SearchRequests` SET `MinRooms`=2.5,`MaxRooms`=5.5 WHERE `Type`='Üzlethelyiség';
 -- Reproduce the initial release's genuinely unspecified seller metadata on one
 -- known row, keeping its ID, relationships, position and creation receipt.
 UPDATE `Properties` SET `Condition`='', `Floor`=NULL WHERE `Title`='Smoke lakás';

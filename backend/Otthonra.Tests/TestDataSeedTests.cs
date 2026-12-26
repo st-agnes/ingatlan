@@ -16,7 +16,7 @@ public class TestDataSeedTests
     [Fact]
     public void EmbeddedCatalogBuildsTheEntireReadyDatasetWithRolesCreditsAndStableIds()
     {
-        Assert.Equal("20261226-test-fixtures-v22", TestDataSeed.CatalogVersion);
+        Assert.Equal("20261227-test-fixtures-v23", TestDataSeed.CatalogVersion);
         Assert.Equal(17, Plan.Users.Length);
         Assert.All(TestDataSeed.LoadCatalog().Users, definition => {
             Assert.False(string.IsNullOrWhiteSpace(definition.FirstName));
@@ -25,8 +25,13 @@ public class TestDataSeedTests
             Assert.Equal(definition.LastName ?? "", user.LastName);
         });
         Assert.Equal(4, Plan.Users.Count(user => user.AccountType == AccountTypes.Agent));
-        Assert.Equal(515, Plan.Properties.Length);
-        Assert.Equal(533, Plan.Searches.Length);
+        Assert.Equal(532, Plan.Properties.Length);
+        Assert.Equal(550, Plan.Searches.Length);
+        var commercial = Plan.Properties.Where(property => CommercialAttributes.IsCommercial(property.Type)).ToArray();
+        Assert.Equal(17, commercial.Length); Assert.Equal(4, commercial.Select(property => property.CommercialType).Distinct().Count());
+        Assert.Contains(commercial, property => property.Floor is null && property.BuildingFloors is null);
+        Assert.All(commercial, property => { Assert.Equal(0, property.Rooms); Assert.Null(property.WholeRooms); Assert.Null(property.HalfRooms); });
+        Assert.Equal(17, Plan.Searches.Count(search => CommercialAttributes.IsCommercial(search.Type)));
         Assert.Equal(225, Plan.Credits.Length);
         Assert.Equal(278, Plan.Decisions.Length);
         Assert.Equal(8, Plan.Matches.Length);
@@ -56,7 +61,7 @@ public class TestDataSeedTests
             Assert.Contains(Plan.Users, user => user.Id == property.OwnerId);
             if (LandAttributes.IsLand(property.Type)) Assert.Equal("", property.Condition);
             else Assert.Contains(property.Condition, PropertyAttributes.Conditions);
-            if (Rules.Normalize(property.Type) is "LAKAS" or "UZLETHELYISEG")
+            if (Rules.Normalize(property.Type) == "LAKAS")
             {
                 Assert.NotNull(property.Floor); Assert.NotNull(property.BuildingFloors);
                 Assert.True(PropertyAttributes.KnownFloor(property.Floor));
@@ -295,7 +300,7 @@ public class TestDataSeedTests
     [Fact]
     public void DeploymentHistoryKeysDistinguishRevisionsAndLocalCatalogVersions()
     {
-        Assert.Equal("local:20261226-test-fixtures-v22", TestDataSeed.RevisionKey(null, TestDataSeed.CatalogVersion));
+        Assert.Equal("local:20261227-test-fixtures-v23", TestDataSeed.RevisionKey(null, TestDataSeed.CatalogVersion));
         Assert.Equal("ci-fixtures-a", TestDataSeed.RevisionKey("ci-fixtures-a", TestDataSeed.CatalogVersion));
         Assert.NotEqual(TestDataSeed.RevisionKey("ci-fixtures-a", TestDataSeed.CatalogVersion), TestDataSeed.RevisionKey("ci-fixtures-b", TestDataSeed.CatalogVersion));
         Assert.NotEqual(TestDataSeed.RevisionKey(null, "catalog-v1"), TestDataSeed.RevisionKey(null, "catalog-v2"));

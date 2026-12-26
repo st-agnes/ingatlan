@@ -493,3 +493,9 @@ test('land search pages expose minimum planning criteria and no room bounds',()=
  assert.doesNotMatch(markup,/<dt>(?:Szobaszám|Állapot|Emelet|Falazat|Fűtés típusa|Lift|Költözés)<\/dt>/);
  assert.doesNotMatch(publicSearchCard({...listing,key:searchKey,sourceKey:searchKey}),/szoba/);
 });
+
+test('commercial public cards and full listings expose subtype instead of room facts',()=>{
+ const p={...property,listing:{...property.listing,type:'Üzlethelyiség',commercialType:'Utcai bejáratos',rooms:999,wholeRooms:999,halfRooms:999}},q={kind:'search',key:searchKey,sourceKey:searchKey,title:'Udvari üzletet keresek',listing:{type:'Üzlethelyiség',commercialTypes:['Udvarban található','Egyéb'],locations:['Debrecen'],minRooms:999,maxRooms:999,minArea:40,maxPrice:45}};
+ const propertyPage=publicListingMarkup(p),searchPage=publicListingMarkup(q);assert.match(propertyPage,/Üzlethelyiség típusa/);assert.match(propertyPage,/Utcai bejáratos/);assert.match(searchPage,/Udvarban található vagy Egyéb/);
+ for(const html of [propertyPage,searchPage,publicPropertyCard({...p.listing,key}),publicSearchCard({...q.listing,key:searchKey})])assert.doesNotMatch(html,/szoba|Szobák|Szobaszám|999/);
+});
