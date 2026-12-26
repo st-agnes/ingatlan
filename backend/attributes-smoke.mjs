@@ -23,6 +23,61 @@ const propertyFields = ['condition','building','constructionAge','view','ceiling
 const searchFields = ['conditions','buildings','constructionAges','views','ceilingHeight','floors','excludeTopFloor','excludeGroundFloorAndBelow','airConditioning','privateGarden'];
 const landPropertyFields=['landType','landPosition','landZone','maxBuildability','maxBuildingHeight','landElectricity','landWater','landGas','landSewer'];
 const landSearchFields=['landTypes','landPositions','landZones','minBuildability','minBuildingHeight','landElectricityOptions','landWaterOptions','landGasOptions','landSewerOptions'];
+async function checkMapLand({buyer,seller}){
+  // Reuse pinned public map points already verified inside municipality polygons;
+  // these are fictional offers, not an external geocoding call or a new catalog.
+  const {addresses}=JSON.parse(await readFile(new URL('./Otthonra.Api/Data/test-property-addresses.json',import.meta.url),'utf8'));
+  const points=addresses.filter(row=>row.locationId==='city:Debrecen'&&row.neighborhoodNames.length);
+  assert.ok(points.length>=3);
+  const input={title:'Postai cím nélküli telek API-próba',city:'Debrecen',locationId:'city:Debrecen',type:'Telek',price:27000000,area:2187,rooms:0,
+    noPostalAddress:true,mapLatitude:points[0].latitude,mapLongitude:points[0].longitude,images:[],creationRequestId:crypto.randomUUID()};
+  const validated=await call('/property-address/validate',{method:'POST',body:input});
+  assert.equal(validated.noPostalAddress,true);assert.equal(validated.streetId,null);assert.equal(validated.street,'');assert.equal(validated.houseNumber,'');
+  for(const change of [{type:'Lakás'},{mapLatitude:null},{mapLatitude:40},{city:'Szeged',locationId:'city:Szeged'},{noPostalAddress:false}])
+    await call('/property-address/validate',{method:'POST',body:{...input,...change},status:400});
+  for(const change of [{type:'Ház',lotArea:1000,rooms:3,condition:'Jó'},{mapLongitude:null},{locationId:'city:Szeged',city:'Szeged'}])
+    await call('/properties',{token:seller,method:'POST',body:{...input,...change,creationRequestId:crypto.randomUUID()},status:400});
+  const property=await call('/properties',{token:seller,method:'POST',body:input,status:201});
+  const replay=await call('/properties',{token:seller,method:'POST',body:input});assert.equal(replay.id,property.id);
+  await call('/properties',{token:seller,method:'POST',body:{...input,mapLongitude:points[1].longitude},status:409});
+  assert.equal(property.addressDetails.noPostalAddress,true);assert.equal(property.addressDetails.provider,'manual-map');assert.equal(property.addressDetails.quality,'USER_SELECTED');
+  assert.equal(property.addressDetails.streetId,null);assert.equal(property.address,'');assert.equal(property.hideStreet,true);assert.equal(property.hideHouseNumber,true);
+  assert.equal(property.addressDetails.latitude,input.mapLatitude);assert.equal(property.addressDetails.longitude,input.mapLongitude);
+  assert.ok(property.neighborhoodIds.length,'An owner-selected map pin must derive its neighborhoods from the same spatial point.');
+  const criteria={title:'Térképes telek keresése',city:'Debrecen',locationIds:['city:Debrecen'],type:'Telek',maxPrice:30000000,minArea:2187,maxArea:2187};
+  const search=await call('/searches',{token:buyer,method:'POST',body:criteria,status:201});
+  await call('/me/active',{token:buyer,method:'PUT',body:{kind:'search',id:search.id}});
+  const feed=await call('/feed',{token:buyer});const card=feed.items.find(item=>item.propertyId===property.id);
+  assert.ok(card,'Map land must participate in indexed SQL location matching.');assert.equal(card.compatibilityScore,100);assert.equal(card.property.addressDetails,null);
+  const neighborhoodSearch=await call('/searches',{token:buyer,method:'POST',body:{...criteria,locationIds:[property.neighborhoodIds[0]]},status:201});
+  await call('/me/active',{token:buyer,method:'PUT',body:{kind:'search',id:neighborhoodSearch.id}});
+  assert.equal((await call('/feed',{token:buyer})).items.find(item=>item.propertyId===property.id)?.compatibilityScore,100,'Derived neighborhood matching must include map-selected land.');
+  await call('/me/active',{token:seller,method:'PUT',body:{kind:'property',id:property.id}});
+  assert.equal((await call('/feed',{token:seller})).items.find(item=>item.searchRequestId===search.id)?.compatibilityScore,100,'The same map land must match from the seller perspective.');
+  const detail=await call(`/public/listings/property/${property.publicListingKey}`);
+  const map=await call(`/public/listings/property/${property.publicListingKey}/map`);
+  assert.equal(map.available,true);assert.equal(map.externalUrl,null);assert.ok(map.locationIds.length,'The public map must show an area, never the private point.');
+  const publicJson=JSON.stringify({card:card.property,detail,map});
+  for(const value of ['mapLatitude','mapLongitude','latitude','longitude','manual-map','USER_SELECTED'])assert.ok(!publicJson.includes('"'+value+'"'));
+  const streetSearch=await call('/searches',{token:buyer,method:'POST',body:{...criteria,locationIds:[points[0].streetId]},status:201});
+  await call('/me/active',{token:buyer,method:'PUT',body:{kind:'search',id:streetSearch.id}});
+  assert.ok((await call('/feed',{token:buyer})).items.every(item=>item.propertyId!==property.id),'An addressless plot cannot satisfy a street-only search.');
+  // These two searches are temporary matching probes, not public catalog
+  // fixtures. In particular street labels are loaded lazily and are absent
+  // from the static county-label catalog used by the later landing smoke.
+  for(const [probe,locationId] of [[streetSearch,points[0].streetId],[neighborhoodSearch,property.neighborhoodIds[0]]]){
+    const archived=await call('/searches/'+probe.id,{token:buyer,method:'PUT',body:{...criteria,locationIds:[locationId],archived:true}});
+    assert.equal(archived.archived,true,'A completed temporary matching probe must leave the anonymous catalog.');
+  }
+  let edited=property;
+  for(const point of points.slice(1,3))edited=await call('/properties/'+property.id,{token:seller,method:'PUT',body:{...input,mapLatitude:point.latitude,mapLongitude:point.longitude}});
+  await call('/properties/'+property.id,{token:seller,method:'PUT',body:input,status:409});
+  const last={...input,mapLatitude:points[2].latitude,mapLongitude:points[2].longitude,price:26000000};
+  edited=await call('/properties/'+property.id,{token:seller,method:'PUT',body:last});
+  const replayAfterEdit=await call('/properties',{token:seller,method:'POST',body:input});
+  assert.equal(replayAfterEdit.id,property.id);assert.equal(replayAfterEdit.price,last.price,'An immutable creation replay must retain later map edits.');
+  return edited;
+}
 async function checkLand({buyer,seller,baseProperty,searchBody}){
   const landBody={...baseProperty,title:'Telek API-próba',type:'Telek',area:1876,rooms:0,condition:'',
     landType:'Lakóövezeti telek',landPosition:'Belterület',landZone:'Lke',maxBuildability:30,maxBuildingHeight:7.5,
@@ -76,6 +131,9 @@ async function verify(fixture) {
   assert.ok(land);assert.ok(landSearch);
   for(const field of landPropertyFields)assert.deepEqual(land[field],fixture.land.property[field],`Land ${field} must survive a restart`);
   for(const field of landSearchFields)assert.deepEqual(landSearch[field],fixture.land.search[field],`Land search ${field} must survive a restart`);
+  const mapLand=seller.properties.find(item=>item.id===fixture.mapLand.id);assert.ok(mapLand);
+  for(const field of ['noPostalAddress','streetId','street','houseNumber','postalCode','latitude','longitude','provider','quality','geocodingStatus'])
+    assert.deepEqual(mapLand.addressDetails[field],fixture.mapLand.addressDetails[field],`Map-land ${field} must survive an API restart.`);
   await verifyFormRefinementPersistence(fixture.refinements,seller,buyer,call);
 }
 if (process.argv[3] === '--verify') {
@@ -140,8 +198,9 @@ if (process.argv[3] === '--verify') {
   const restored=await call('/properties/'+property.id,{token:seller,method:'PUT',body:propertyBody});
   const refinements=await checkFormRefinements({call,buyer,seller,baseProperty});
   const land=await checkLand({buyer,seller,baseProperty,searchBody});
+  const mapLand=await checkMapLand({buyer,seller});
   await call('/me/active',{token:buyer,method:'PUT',body:{kind:'search',id:search.id}});
-  const fixture={buyer,seller,propertyId:property.id,searchId:search.id,property:restored,search,refinements,land};
+  const fixture={buyer,seller,propertyId:property.id,searchId:search.id,property:restored,search,refinements,land,mapLand};
   await verify(fixture);
   await mkdir(dirname(fixturePath),{recursive:true});
   await writeFile(fixturePath,JSON.stringify(fixture),{mode:0o600});await chmod(fixturePath,0o600);

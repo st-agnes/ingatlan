@@ -1495,3 +1495,48 @@ test('demo land profiles save, reload, edit and switch type without residential 
  const changed=m.saveEntity('property',{...exactAddress,...p,type:'Lakás',rooms:2,wholeRooms:2,halfRooms:0,condition:'Jó',floor:1,buildingFloors:3,street:'Fiktív teszt utca',houseNumber:'12',postalCode:'1234'},p.id);assert.equal(changed.landType,'');assert.equal(changed.maxBuildability,null);
  assert.ok(m.getState().searches.some(item=>item.type==='Telek'));assert.ok(demoLanding().properties.some(item=>item.type==='Telek'));
 });
+
+test('map-only land validation and saves use selected-town polygons without postal lookup or invented coordinates',async()=>{
+ const memory=store(),town='city:Debrecen',neighborhood=locations.find(place=>place.kind==='neighborhood'&&place.city==='Debrecen'),loads=[];
+ const townShape={west:21.4,east:21.9,south:47.4,north:47.7},localShape={west:21.6,east:21.7,south:47.5,north:47.6};
+ const geographyLoader=async ids=>{loads.push([...ids]);return {geometries:new Map([[town,townShape],[neighborhood.id,localShape]]),distance:([lon,lat],box)=>lon>=box.west&&lon<=box.east&&lat>=box.south&&lat<=box.north?0:1};};
+ const m=createModel(memory,()=>new Date('2026-10-31T12:00:00Z').toISOString(),{geographyLoader,streetLoader:async()=>{throw new Error('Postal catalogue must not load for map-only land');}});
+ const input={title:'Külterületi telek a város szélén',type:'Telek',locationId:town,price:25,area:800,noPostalAddress:true,mapLatitude:'47.53',mapLongitude:'21.63',street:'STALE STREET',streetId:'stale',houseNumber:'STALE HOUSE',postalCode:'bad',latitude:1,longitude:2,provider:'PRIVATE'};
+ const address=await m.validatePropertyAddress(input);assert.equal(address.noPostalAddress,true);assert.equal(address.mapLatitude,47.53);assert.equal(address.mapLongitude,21.63);assert.equal(address.streetId,null);
+ assert.equal(loads.length,1);assert.ok(loads[0].includes(town));assert.ok(loads[0].includes(neighborhood.id));assert.equal(loads[0].some(id=>id.startsWith('street:')),false);
+ const request='bb853da8-ac30-4b3d-8d3c-a6d348ffda09',saved=await m.saveEntity('property',input,undefined,{creationRequestId:request});
+ assert.equal(loads.length,1,'Step validation supplies the same bounded geometry evidence to the final save');
+ assert.equal(saved.address,'');assert.equal(saved.hideStreet,true);assert.equal(saved.hideHouseNumber,true);assert.deepEqual(saved.neighborhoodIds,[neighborhood.id]);
+ assert.equal(saved.addressDetails.noPostalAddress,true);assert.equal(saved.addressDetails.latitude,47.53);assert.equal(saved.addressDetails.longitude,21.63);assert.equal(saved.addressDetails.provider,'manual-map');assert.equal(saved.addressDetails.quality,'USER_SELECTED');
+ for(const field of ['street','houseNumber','postalCode'])assert.equal(saved.addressDetails[field],'');assert.equal(saved.addressDetails.streetId,null);
+ for(const field of ['noPostalAddress','mapLatitude','mapLongitude','latitude','longitude','provider','street'])assert.equal(Object.hasOwn(saved,field),false,field);
+ const reloaded=createModel(memory,undefined,{geographyLoader:async()=>{throw new Error('Receipt replay and unchanged points need no geometry reload');}});
+ const own=reloaded.getState().properties.find(property=>property.id===saved.id);assert.deepEqual(own.addressDetails,saved.addressDetails);assert.deepEqual(own.neighborhoodIds,[neighborhood.id]);
+ assert.equal((await reloaded.saveEntity('property',input,undefined,{creationRequestId:request})).id,saved.id);
+ const edited=await reloaded.saveEntity('property',{title:'Változatlan helyszínű telek',price:26},saved.id);assert.equal(edited.addressDetails.latitude,47.53);assert.equal(edited.addressDetails.longitude,21.63);
+ assert.throws(()=>reloaded.saveEntity('property',{noPostalAddress:false},saved.id),/utcáját és házszámát/);
+ const restored=await reloaded.saveEntity('property',{noPostalAddress:false,street:'Böszörményi út',houseNumber:'1',postalCode:'4027'},saved.id);assert.equal(restored.addressDetails.noPostalAddress,undefined);assert.equal(restored.addressDetails.latitude,null);assert.equal(restored.addressDetails.longitude,null);assert.equal(restored.addressDetails.geocodingStatus,'demo-unverified');
+});
+
+test('map-only demo properties remain private in foreign recommendations and source data',async()=>{
+ const memory=store(),town='city:Debrecen',geographyLoader=async()=>({geometries:new Map([[town,{}]]),distance:()=>0}),m=createModel(memory,undefined,{geographyLoader});
+ const property=await m.saveEntity('property',{title:'Térképen megadott eladó telek',type:'Telek',locationId:town,price:25,area:800,noPostalAddress:true,mapLatitude:47.53,mapLongitude:21.63});
+ const query=m.saveEntity('search',{title:'Debreceni telket keresek',type:'Telek',locationIds:[town],maxPrice:30,minArea:700});m.activate('search',query.id);
+ const raw=JSON.parse(memory.getItem(STORAGE_KEY));raw.properties.find(item=>item.id===property.id).ownerId='u1';memory.setItem(STORAGE_KEY,JSON.stringify(raw));
+ const viewer=createModel(memory,undefined,{geographyLoader}),foreign=viewer.feed().find(item=>item.id===property.id);assert.ok(foreign);
+ for(const field of ['addressDetails','latitude','longitude','mapLatitude','mapLongitude','noPostalAddress','streetId'])assert.equal(Object.hasOwn(foreign,field),false,field);
+ assert.equal(foreign.address,'');assert.equal(foreign.hideStreet,true);
+ const detail=viewer.getListingContext('property',foreign.publicListingKey);assert.ok(detail.item);assert.doesNotMatch(JSON.stringify(detail),/mapLatitude|mapLongitude|addressDetails|manual-map|USER_SELECTED/);
+});
+
+test('map-only demo validation rejects wrong towns and missing geometry before saving and honors cancellation',async()=>{
+ const town='city:Debrecen',input={title:'Térképes telek',type:'Telek',locationId:town,price:25,area:800,noPostalAddress:true,mapLatitude:47.53,mapLongitude:21.63};
+ for(const loaded of [null,{geometries:new Map(),distance:()=>0},{geometries:new Map([[town,{}]]),distance:()=>1}]){
+  const memory=store(),m=createModel(memory,undefined,{geographyLoader:async()=>loaded});m.activate('search',m.getState().active.id);const before=memory.getItem(STORAGE_KEY);
+  await assert.rejects(m.validatePropertyAddress(input),/település/);await assert.rejects(async()=>m.saveEntity('property',input),/település/);assert.equal(memory.getItem(STORAGE_KEY),before);
+ }
+ let release,count=0;const m=createModel(store(),undefined,{geographyLoader:async()=>{count++;return await new Promise(resolve=>{release=resolve;});}}),controller=new AbortController();
+ const pending=m.validatePropertyAddress(input,{signal:controller.signal});controller.abort();release({geometries:new Map([[town,{}]]),distance:()=>0});await assert.rejects(pending,error=>error.code==='API_READ_CANCELLED');assert.equal(count,1);
+ await assert.rejects(m.validatePropertyAddress(input,{signal:controller.signal}),error=>error.code==='API_READ_CANCELLED');assert.equal(count,1);
+ for(const invalid of [{...input,mapLatitude:''},{...input,mapLongitude:null},{...input,type:'Ház',lotArea:800}])await assert.rejects(async()=>m.saveEntity('property',invalid),/térkép|telek/);
+});

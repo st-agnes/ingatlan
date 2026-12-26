@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {editorField,editorStep,editorSave,choosePropertyType,setAttributeChoice,assertEditorNavigation,assertKeyboardNavigation,assertRoomSteppers,setSearchFloor,installEditorViewportMock,settleEditorLayout,fillRoomBound,assertMoveInChoices,assertDescriptionPrivacy,setHeatingRequirement,assertRequiredFeedback} from './editor-browser-helpers.mjs';
+import {editorField,editorStep,editorSave,choosePropertyType,setAttributeChoice,assertEditorNavigation,assertKeyboardNavigation,assertRoomSteppers,setSearchFloor,installEditorViewportMock,settleEditorLayout,fillRoomBound,assertMoveInChoices,assertDescriptionPrivacy,setHeatingRequirement,assertRequiredFeedback,assertLocationRequired} from './editor-browser-helpers.mjs';
 
 const modulePath=process.env.PLAYWRIGHT_MODULE;
 const playwrightUrl=modulePath?(modulePath.startsWith('file:')?modulePath:pathToFileURL(resolve(modulePath)).href):new URL('../.local/browser-tests/node_modules/playwright/index.mjs',import.meta.url).href;
@@ -14,7 +14,7 @@ const screenshots=resolve('.local/browser-tests/screenshots');
 const viewports=[{name:'desktop',width:1280,height:900,touch:false},{name:'tablet',width:800,height:1100,touch:true},{name:'mobile',width:390,height:844,touch:true}];
 const state=page=>page.evaluate(async()=>(await import('/model.js')).model.getState());
 const wizardPhoto={name:'wizard-backtracking.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGOQr7f/DwADewHd7G6LTwAAAABJRU5ErkJggg==','base64')};
-const labels={property:['Helyszín','Ingatlan típusa','Ár és méret','Ingatlanjellemzők','Felszereltség','Képek és leírás'],search:['Helyszín','Ingatlan típusa','Ár és méret','Ingatlanjellemzők','Kényelem és felszereltség','További elképzelések']};
+const labels={property:['Ingatlan típusa','Helyszín','Ár és méret','Ingatlanjellemzők','Felszereltség','Képek és leírás'],search:['Helyszín','Ingatlan típusa','Ár és méret','Ingatlanjellemzők','Kényelem és felszereltség','További elképzelések']};
 let visit=0;
 
 async function assertNativeRequired(page,id){
@@ -51,23 +51,24 @@ async function verifyProgress(page,kind,index){
 }
 
 async function verifyTypeSelection(page,interact,kind,viewport){
+ const typeIndex=kind==='property'?0:1,nextIndex=typeIndex+1;
  const types=['Lakás','Ház','Telek','Üzlethelyiség'],cards=page.locator('#property-type-options [data-property-type]');
  assert.equal(await cards.count(),4);assert.equal(await page.locator('#property-type-options select').count(),0);
  assert.equal(await cards.locator('.property-type-illustration svg').count(),4,'Each property type has an actual illustration');
  assert.deepEqual(await cards.evaluateAll(elements=>elements.map(element=>element.dataset.propertyType)),types);
  assert.equal(await page.locator('#property-type-options [aria-pressed="true"]').count(),0,'A new form must wait for an explicit type choice');
- await interact(page.locator('#editor-next-top'));await verifyProgress(page,kind,1);await assertRequiredFeedback(page,'property-type-error',{group:'property-type-options'});
+ await interact(page.locator('#editor-next-top'));await verifyProgress(page,kind,typeIndex);await assertRequiredFeedback(page,'property-type-error',{group:'property-type-options'});
  const geometry=await page.locator('#property-type-options').evaluate(element=>({width:element.clientWidth,scroll:element.scrollWidth}));assert.ok(geometry.scroll<=geometry.width+1,'The illustrated choices must fit the viewport');
  if(kind==='property'){await mkdir(screenshots,{recursive:true});await page.locator('#onboarding-page').evaluate(()=>document.scrollingElement.scrollTo({top:0,behavior:'instant'}));await page.screenshot({path:resolve(screenshots,`form-refinements-${viewport.name}.png`)});}
  for(const type of types){
   const card=page.locator(`[data-property-type="${type}"]`);assert.ok((await card.innerText()).includes(type));await interact(card);
-  await verifyProgress(page,kind,1);assert.equal(await page.locator('#f-type').inputValue(),type);assert.equal(await card.getAttribute('aria-pressed'),'true');assert.equal(await page.locator('#property-type-options [aria-pressed="true"]').count(),1);
+  await verifyProgress(page,kind,typeIndex);assert.equal(await page.locator('#f-type').inputValue(),type);assert.equal(await card.getAttribute('aria-pressed'),'true');assert.equal(await page.locator('#property-type-options [aria-pressed="true"]').count(),1);
  }
  const desired=kind==='property'?'Ház':'Lakás';await choosePropertyType(page,desired,interact);
  // Pointer and native keys choose a value; only Next may leave the topic.
  for(const key of ['Enter','Space']){
-  await editorStep(page,1,interact);const card=page.locator(`[data-property-type="${desired}"]`);assert.equal(await card.getAttribute('aria-pressed'),'true');await card.focus();await card.press(key);
-  await verifyProgress(page,kind,1);assert.equal(await page.locator('#f-type').inputValue(),desired);await interact(page.locator(key==='Enter'?'#editor-next-top':'#editor-next'));await verifyProgress(page,kind,2);
+  await editorStep(page,typeIndex,interact);const card=page.locator(`[data-property-type="${desired}"]`);assert.equal(await card.getAttribute('aria-pressed'),'true');await card.focus();await card.press(key);
+  await verifyProgress(page,kind,typeIndex);assert.equal(await page.locator('#f-type').inputValue(),desired);await interact(page.locator(key==='Enter'?'#editor-next-top':'#editor-next'));await verifyProgress(page,kind,nextIndex);
  }
  await choosePropertyType(page,desired,interact);
  console.log(`Visual type ${kind} ${viewport.name}: four illustrated choices, direct pointer/keyboard selection, unique pressed state and explicit Next without automatic navigation passed.`);
@@ -102,16 +103,18 @@ async function createWizard(page,interact,kind,viewport){
  }
  assert.equal(await page.locator('#location-input').getAttribute('type'),'search');assert.equal(await page.locator('#location-input').getAttribute('role'),'combobox');assert.equal(await page.locator('#location-input').getAttribute('autocomplete'),'off');assert.deepEqual(await page.locator('.entity-wizard input[type="search"]').evaluateAll(inputs=>inputs.map(input=>input.id)),kind==='property'?['location-input','f-street']:['location-input'],'Only location and seller street queries use search semantics');
  assert.equal(await page.locator('#editor-save').isVisible(),false,'Saving is offered only after all topic screens');
- await interact(page.locator('#editor-next-top'));await verifyProgress(page,kind,0);
- await assertRequiredFeedback(page,'location-error',{focus:'location-input'});
+ if(kind==='property')await verifyTypeSelection(page,interact,kind,viewport);
+ const locationIndex=kind==='property'?1:0;
+ await interact(page.locator('#editor-next-top'));await verifyProgress(page,kind,locationIndex);
+ await assertLocationRequired(page,{seller:kind==='property'});
  assert.equal((await state(page))[kind==='property'?'properties':'searches'].length,before[kind==='property'?'properties':'searches'].length,'An invalid next action must not create an entity');
- assert.equal(await page.locator('#f-title').isVisible(),false);assert.equal(await page.locator('#f-type').inputValue(),'');assert.equal(await page.locator('#f-type').getAttribute('type'),'hidden');assert.equal(await page.locator('select#f-type').count(),0);
+ assert.equal(await page.locator('#f-title').isVisible(),false);if(kind==='search')assert.equal(await page.locator('#f-type').inputValue(),'');assert.equal(await page.locator('#f-type').getAttribute('type'),'hidden');assert.equal(await page.locator('select#f-type').count(),0);
  await page.locator('#location-input').fill('Debrecen');await interact(page.locator('[data-location-id="city:Debrecen"]'));
  if(kind==='search'){await page.locator('#location-input').fill('Hajdúszoboszló');await interact(page.locator('[data-location-id="city:Hajdúszoboszló"]'));}
  if(kind==='property'){await page.locator('#f-street').fill('Böszörményi út');await page.locator('#f-houseNumber').fill('12/A');}
  await page.evaluate(()=>{globalThis.wizardOriginalTitle=document.getElementById('f-title');});
- await interact(page.locator('#editor-next'));await verifyProgress(page,kind,1);
- await verifyTypeSelection(page,interact,kind,viewport);await verifyProgress(page,kind,2);
+ await interact(page.locator('#editor-next'));await verifyProgress(page,kind,locationIndex+1);
+ if(kind==='search')await verifyTypeSelection(page,interact,kind,viewport);await verifyProgress(page,kind,2);
  await alignedBounds(page,kind,viewport);
  if(kind==='property'){await page.locator('#onboarding-page').evaluate(()=>document.scrollingElement.scrollTo({top:0,behavior:'instant'}));await mkdir(screenshots,{recursive:true});await page.screenshot({path:resolve(screenshots,`form-refinements-pricing-${viewport.name}.png`)});}
  for(const field of kind==='property'?['price','area','wholeRooms','halfRooms']:['minPrice','maxPrice','minArea','maxArea','minRooms','maxRooms'])assert.equal(await page.locator(`#f-${field}`).inputValue(),'','Blank forms must wait for the user values');

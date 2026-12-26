@@ -32,7 +32,7 @@ public sealed class PropertyDuplicateBackfill
     public DateTime? CompletedAt { get; set; }
 }
 
-public sealed record DuplicatePropertyFacts(Guid Id, DateTime CreatedAt, string StreetId, string HouseNumber,
+public sealed record DuplicatePropertyFacts(Guid Id, DateTime CreatedAt, string? StreetId, string HouseNumber,
     string Type, decimal Area, decimal Rooms, decimal? Floor, bool FloorIsUpperRange, decimal? LotArea,
     string Condition, string Building, int? ConstructionYear, int? BuildingFloors, bool? IsAttic, string LandType = "", string LandPosition = "", string LandZone = "")
 {
@@ -87,7 +87,7 @@ public static class PropertyDuplicates
     }
 
     public static DuplicatePropertyFacts Facts(Property property) => new(property.Id, property.CreatedAt,
-        property.StreetId, PropertyGeocodingAddress.NormalizeHouseNumber(property.HouseNumber), property.Type,
+        property.StreetId, property.NoPostalAddress ? "" : PropertyGeocodingAddress.NormalizeHouseNumber(property.HouseNumber), property.Type,
         property.Area, property.Rooms, property.Floor, property.FloorIsUpperRange, property.LotArea,
         property.Condition, property.Building, property.ConstructionYear, property.BuildingFloors, property.IsAttic, property.LandType, property.LandPosition, property.LandZone);
 
@@ -203,10 +203,13 @@ public static class PropertyDuplicates
         var ownPhotos = await PhotosAsync(db, [property.Id], ct);
         var photos = ownPhotos.GetValueOrDefault(property.Id) ?? [];
         var inserted = 0;
-        var addressParameters = new Dictionary<string, object> { ["@street"] = property.StreetId, ["@house"] = property.HouseNumber };
-        inserted += await CheckCandidatesAsync(db, property, photos, now,
-            "SELECT `Id` FROM `Properties` WHERE `StreetId`=@street AND `HouseNumber`=@house AND `Id`>@cursor AND `Id`<>@current ORDER BY `Id` LIMIT " + CandidatePageSize,
-            addressParameters, ct);
+        if (!string.IsNullOrEmpty(property.StreetId))
+        {
+            var addressParameters = new Dictionary<string, object> { ["@street"] = property.StreetId, ["@house"] = property.HouseNumber };
+            inserted += await CheckCandidatesAsync(db, property, photos, now,
+                "SELECT `Id` FROM `Properties` WHERE `StreetId`=@street AND `HouseNumber`=@house AND `Id`>@cursor AND `Id`<>@current ORDER BY `Id` LIMIT " + CandidatePageSize,
+                addressParameters, ct);
+        }
         // Four independent indexed searches. A dHash at Hamming distance<=3
         // necessarily retains one of its four16-bit bands. Each query has its
         // own bounded keyset page; no all-country candidate set is materialized.

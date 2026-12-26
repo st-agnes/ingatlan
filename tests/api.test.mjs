@@ -1688,3 +1688,34 @@ test('land search requests and safe public detail keep every land criterion and 
  const detail=publicListingFromApi('search','search-'+'a'.repeat(64),{kind:'search',sourceKey:'search-'+'a'.repeat(64),listing:{...body,title:'Telket keresek',ownerId:'secret',phone:'secret'}});
  assert.deepEqual(detail.listing.landTypes,data.landTypes);assert.equal(detail.listing.minBuildability,0);assert.equal(Object.hasOwn(detail.listing,'phone'),false);
 });
+
+test('map-only land writes send one explicit point without postal data or foreign geocoding metadata',async()=>{
+ const input={title:'Csendes külterületi telek',type:'Telek',locationId:'city:Debrecen',price:25,area:800,noPostalAddress:true,mapLatitude:'47.53',mapLongitude:'21.63',street:'STALE STREET',streetId:'stale',houseNumber:'STALE HOUSE',postalCode:'bad',latitude:1,longitude:2,provider:'PRIVATE'};
+ const calls=routes({'/api/properties':options=>{const body=JSON.parse(options.body);return response({id:ids.property,ownerId:ids.user,...body,addressDetails:{noPostalAddress:true,latitude:body.mapLatitude,longitude:body.mapLongitude,street:'',houseNumber:'',postalCode:'',provider:'manual-map',quality:'USER_SELECTED'}},201);}});
+ const saved=await adapter().saveEntity('property',input),body=JSON.parse(calls[0].body);
+ assert.equal(body.noPostalAddress,true);assert.equal(body.mapLatitude,47.53);assert.equal(body.mapLongitude,21.63);
+ for(const field of ['street','houseNumber','postalCode','address'])assert.equal(body[field],'',field);
+ for(const field of ['streetId','latitude','longitude','provider','addressDetails'])assert.equal(Object.hasOwn(body,field),false,field);
+ assert.equal(saved.addressDetails.noPostalAddress,true);assert.equal(saved.addressDetails.latitude,47.53);assert.equal(saved.addressDetails.longitude,21.63);
+ for(const field of ['noPostalAddress','mapLatitude','mapLongitude','latitude','longitude'])assert.equal(Object.hasOwn(saved,field),false,'Owner point is stored in one private address object: '+field);
+ for(const invalid of [{...input,type:'Ház',lotArea:800,condition:'Jó',rooms:2},{...input,mapLatitude:''},{...input,mapLongitude:Infinity}])await assert.rejects(adapter().saveEntity('property',invalid),/telek|térkép/);
+ assert.equal(calls.length,1);
+ const publicKey='property-'+'f'.repeat(64),raw={...body,id:ids.property,publicListingKey:publicKey,ownerId:'other',hideStreet:true,hideHouseNumber:true,addressDetails:saved.addressDetails};
+ const detail=publicListingFromApi('property',publicKey,{kind:'property',sourceKey:publicKey,listing:raw});
+ const api=adapter();api.active={kind:'search',id:ids.search};routes({'/api/feed':{items:[{...raw,kind:'property',score:85}]}});const candidate=(await api.feed())[0];
+ for(const visible of [detail.listing,candidate])for(const field of ['noPostalAddress','mapLatitude','mapLongitude','latitude','longitude','addressDetails'])assert.equal(Object.hasOwn(visible,field),false,'Foreign projection: '+field);
+});
+
+test('early map validation scopes the selected point and never accepts a changed or postal response',async()=>{
+ const input={type:'Telek',noPostalAddress:true,locationId:'city:Debrecen',mapLatitude:'47.53',mapLongitude:'21.63',street:'STALE',ownerId:'PRIVATE'};
+ const canonical={locationId:'city:Debrecen',city:'Debrecen',district:'',noPostalAddress:true,street:'',streetId:null,houseNumber:'',postalCode:'',mapLatitude:47.53,mapLongitude:21.63};
+ const calls=routes({'/api/property-address/validate':{...canonical,provider:'PRIVATE',latitude:1,longitude:2}});
+ assert.deepEqual(await adapter().validatePropertyAddress(input),canonical);assert.deepEqual(JSON.parse(calls[0].body),{...canonical,type:'Telek'});
+ globalThis.OTTHONRA_CONFIG={mode:'api',environment:'test'};globalThis.location={origin:'https://dev.otthonra.hu'};
+ assert.deepEqual(await validatePublicPropertyAddress(input),canonical);assert.equal(calls[1].headers.Authorization,undefined);
+ for(const invalid of [{...canonical,locationId:'city:Szeged'},{...canonical,noPostalAddress:false},{...canonical,streetId:'street:aae22ff8e2d0fa698c0291dc'},{...canonical,houseNumber:'1'},{...canonical,mapLatitude:null},{...canonical,mapLongitude:21.64}]){
+  globalThis.fetch=async()=>response(invalid);await assert.rejects(adapter().validatePropertyAddress(input),/érvénytelen|térkép|eltérő/);
+ }
+ let count=0;globalThis.fetch=async()=>{count++;return response(canonical);};const controller=new AbortController();controller.abort();
+ await assert.rejects(adapter().validatePropertyAddress(input,{signal:controller.signal}),error=>error.code==='API_READ_CANCELLED');assert.equal(count,0);
+});

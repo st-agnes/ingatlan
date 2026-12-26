@@ -99,6 +99,9 @@ builder.Services.AddRateLimiter(o =>
 {
     o.RejectionStatusCode = 429;
     o.AddPolicy("auth", context => RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    o.AddPolicy("property-location", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
     o.AddPolicy("property-write", context => RateLimitPartition.GetFixedWindowLimiter(
         context.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = propertyWriteLimit, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
@@ -166,8 +169,8 @@ app.MapGet("/api/locations", (string? q, int? limit, string? kind) => Results.Ok
 app.MapGet("/api/streets", (string? q, int? limit, string? locationId) => Results.Ok(new {
     items = StreetCatalog.Search(q, limit ?? 12, locationId).Select(LocationCatalog.FromStreet)
 }));
-app.MapPost("/api/property-address/validate", (PropertyAddressInput input) =>
-    Results.Ok(PropertyAddressValidation.Validate(input)));
+app.MapPost("/api/property-address/validate", async (PropertyAddressInput input, AppDb db, CancellationToken cancellationToken) =>
+    Results.Ok(await PropertyAddressValidation.ValidateAsync(input, db, cancellationToken))).RequireRateLimiting("property-location");
 app.MapGet("/api/health", async Task<IResult> (CancellationToken cancellationToken) =>
 {
     try
@@ -294,6 +297,7 @@ api.MapPost("/properties", async (PropertyInput input, AppDb db, ClaimsPrincipal
     }
     var p = new Property { OwnerId = owner.Id, CreationRequestId = creation.RequestId, CreationRequestHash = creation.RequestHash, CreationRequestHashVersion = 2 };
     Rules.Apply(p, input);
+    if (p.NoPostalAddress) await PropertyMapLocation.ValidateTownAsync(db, p.LocationId, p.Latitude, p.Longitude, cancellationToken);
     await geocoding.UpdateAsync(p, cancellationToken);
     await AssignNeighborhoods(db, p, cancellationToken);
     await PropertyDuplicates.AcquireAsync(db, cancellationToken);
@@ -315,6 +319,7 @@ api.MapPut("/properties/{id:guid}", async (Guid id, PropertyInput input, AppDb d
     // Refuse an already exhausted allowance before a potentially billed geocoding call.
     // This is only a preflight: the authoritative check follows under the row locks.
     await PropertyParameterEdits.AssertAvailableAsync(db, previous, proposed, clock.GetUtcNow().UtcDateTime, cancellationToken);
+    if (proposed.NoPostalAddress) await PropertyMapLocation.ValidateTownAsync(db, proposed.LocationId, proposed.Latitude, proposed.Longitude, cancellationToken);
     await geocoding.UpdateAsync(proposed, cancellationToken);
     await AssignNeighborhoods(db, proposed, cancellationToken);
     await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
@@ -345,7 +350,7 @@ api.MapPut("/properties/{id:guid}", async (Guid id, PropertyInput input, AppDb d
     await PropertyPhotos.BindAsync(db, p, input, owner, app.Services.GetRequiredService<PropertyImageSettings>(), now, cancellationToken);
     // Address, coordinates and memberships are one value, even when a concurrent
     // editor changed the row while this request was waiting on the provider.
-    foreach (var field in new[] { nameof(Property.StreetId), nameof(Property.HouseNumber), nameof(Property.PostalCode),
+    foreach (var field in new[] { nameof(Property.NoPostalAddress), nameof(Property.StreetId), nameof(Property.HouseNumber), nameof(Property.PostalCode),
         nameof(Property.City), nameof(Property.District), nameof(Property.LocationId), nameof(Property.Address),
         nameof(Property.Position), nameof(Property.GeocodedAt), nameof(Property.GeocodingProvider),
         nameof(Property.GeocodingPlaceId), nameof(Property.GeocodingQuality), nameof(Property.GeocodingAddressKey) }) db.Entry(p).Property(field).IsModified = true;

@@ -10,9 +10,9 @@ namespace Otthonra.Api;
 /// <summary>Deployment-only street association repair, using the packaged catalogue.</summary>
 public static class StreetData
 {
-    public const string AssociationPolicy = "20261217-required-catalogue-streets-v2";
+    public const string AssociationPolicy = "20261226-postal-or-map-land-v3";
     public const string RequiredStreetConstraint = "CK_Properties_RequiredStreet";
-    public const string RequiredStreetSql = "CHAR_LENGTH(`StreetId`)=31 AND REGEXP_LIKE(`StreetId`,'^street:[0-9a-f]{24}$','c') AND CHAR_LENGTH(TRIM(`HouseNumber`))>0";
+    public const string RequiredStreetSql = "`NoPostalAddress` IN (0,1) AND ((`NoPostalAddress`=0 AND `StreetId` IS NOT NULL AND CHAR_LENGTH(`StreetId`)=31 AND REGEXP_LIKE(`StreetId`,'^street:[0-9a-f]{24}$','c') AND CHAR_LENGTH(TRIM(`HouseNumber`))>0) OR (`NoPostalAddress`=1 AND `Type` COLLATE utf8mb4_general_ci='Telek' AND `StreetId` IS NULL AND `HouseNumber`='' AND `PostalCode`='' AND `Address`='' AND `HideStreet`=1 AND `HideHouseNumber`=1))";
 
     /// <summary>Resolve legacy text once, then retain only the required catalogue key.</summary>
     internal static async Task EnsureRequiredSchemaAsync(AppDb db, DbConnection connection, bool discardIncompatibleTestData,
@@ -36,17 +36,31 @@ public static class StreetData
         }
         var nullable = Convert.ToString(await ScalarAsync(connection, null,
             "SELECT IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND COLUMN_NAME='StreetId'", cancellationToken));
-        if (nullable != "NO") await ExecuteAsync(connection, null,
-            "ALTER TABLE `Properties` MODIFY COLUMN `StreetId` VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL", cancellationToken);
+        var mapApplied = Convert.ToInt32(await ScalarAsync(connection, null,
+            "SELECT COUNT(*) FROM `__OtthonraSchemaVersions` WHERE `Version`=@version", cancellationToken,
+            ("version", SchemaUpgrade.LandMapLocationVersion))) > 0;
         var constraint = Convert.ToInt32(await ScalarAsync(connection, null,
             "SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND CONSTRAINT_NAME=@name AND CONSTRAINT_TYPE='CHECK'",
             cancellationToken, ("name", RequiredStreetConstraint))) > 0;
+        // MySQL must release the old CHECK's column dependency before changing
+        // StreetId nullability. An interrupted DDL is safe to resume: the new
+        // receipt is written only after the replacement constraint is installed.
+        if (constraint && (!mapApplied || nullable != "YES"))
+        {
+            await ExecuteAsync(connection, null, "ALTER TABLE `Properties` DROP CHECK `" + RequiredStreetConstraint + "`", cancellationToken);
+            constraint = false;
+        }
+        if (nullable != "YES") await ExecuteAsync(connection, null,
+            "ALTER TABLE `Properties` MODIFY COLUMN `StreetId` VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL", cancellationToken);
         if (!constraint) await ExecuteAsync(connection, null,
             "ALTER TABLE `Properties` ADD CONSTRAINT `" + RequiredStreetConstraint + "` CHECK (" + RequiredStreetSql + ")", cancellationToken);
         if (oldText) await ExecuteAsync(connection, null, "ALTER TABLE `Properties` DROP COLUMN `Street`", cancellationToken);
         await ExecuteAsync(connection, null,
             "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`,`AppliedAt`) VALUES (@version,UTC_TIMESTAMP(6))",
             cancellationToken, ("version", SchemaUpgrade.RequiredStreetVersion));
+        await ExecuteAsync(connection, null,
+            "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`,`AppliedAt`) VALUES (@version,UTC_TIMESTAMP(6))",
+            cancellationToken, ("version", SchemaUpgrade.LandMapLocationVersion));
     }
 
     public static async Task InitializeAsync(AppDb db, CancellationToken cancellationToken = default)
@@ -116,7 +130,7 @@ public static class StreetData
             {
                 command.Transaction = transaction; command.CommandTimeout = 30;
                 command.CommandText = "SELECT `Id`,`City`,`District`," + (legacyText ? "`Street`" : "''") + ",`PostalCode`,`StreetId`,`LocationId`,`HouseNumber`,`Address` FROM `Properties` "
-                    + (after is null ? "" : "WHERE `Id`>@after ") + "ORDER BY `Id` LIMIT 100 FOR UPDATE";
+                    + "WHERE `NoPostalAddress`=0 " + (after is null ? "" : "AND `Id`>@after ") + "ORDER BY `Id` LIMIT 100 FOR UPDATE";
                 if (after is not null) Parameter(command, "after", after);
                 await using var reader = await command.ExecuteReaderAsync(cancellationToken);
                 while (await reader.ReadAsync(cancellationToken))

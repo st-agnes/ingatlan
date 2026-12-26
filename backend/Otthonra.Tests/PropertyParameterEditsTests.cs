@@ -1,5 +1,6 @@
 using System.Reflection;
 using Microsoft.EntityFrameworkCore;
+using NetTopologySuite.Geometries;
 using Otthonra.Api;
 using Xunit;
 
@@ -31,9 +32,12 @@ public sealed class PropertyParameterEditsTests
     [MemberData(nameof(MaterialChanges))]
     public void EveryMaterialParameterIsCounted(string name)
     {
-        var current = Sample(); var proposed = Copy(current);
+        var current = Sample();
+        if (name == nameof(Property.Position)) { current.NoPostalAddress = true; current.Position = new Point(21.6, 47.5) { SRID = 4326 }; }
+        var proposed = Copy(current);
         var member = typeof(Property).GetProperty(name)!;
         object? changed = name switch {
+            nameof(Property.Position) => new Point(21.7, 47.6) { SRID = 4326 },
             nameof(Property.ParkingTypesJson) => "[\"Garázs\"]",
             nameof(Property.HalfRooms) => 1,
             nameof(Property.WholeRooms) => 2,
@@ -151,6 +155,8 @@ public sealed class PropertyParameterEditsTests
             nameof(PropertyInput.SharedGarden) };
         var aliases = new Dictionary<string, string>(StringComparer.Ordinal) {
             [nameof(PropertyInput.ConstructionAge)] = nameof(Property.ConstructionYear),
+            [nameof(PropertyInput.MapLatitude)] = nameof(Property.Position),
+            [nameof(PropertyInput.MapLongitude)] = nameof(Property.Position),
             [nameof(PropertyInput.Street)] = nameof(Property.StreetId),
             [nameof(PropertyInput.ParkingType)] = nameof(Property.ParkingTypesJson),
             [nameof(PropertyInput.ParkingTypes)] = nameof(Property.ParkingTypesJson)
@@ -168,7 +174,7 @@ public sealed class PropertyParameterEditsTests
             "Server=localhost;Database=model_only;User=test;Password=test", new MySqlServerVersion(new Version(8, 4, 0))).Options);
         var exempt = new[] { nameof(Property.Id), nameof(Property.OwnerId), nameof(Property.CreationRequestId),
             nameof(Property.CreationRequestHash), nameof(Property.CreationRequestHashVersion), nameof(Property.PublicListingKey),
-            nameof(Property.City), nameof(Property.District), nameof(Property.Address), nameof(Property.Position),
+            nameof(Property.City), nameof(Property.District), nameof(Property.Address),
             nameof(Property.GeocodedAt), nameof(Property.GeocodingProvider), nameof(Property.GeocodingPlaceId),
             nameof(Property.GeocodingQuality), nameof(Property.GeocodingAddressKey), nameof(Property.ParkingType),
             nameof(Property.Price), nameof(Property.Description), nameof(Property.ImagesJson), nameof(Property.PhotoSlotsJson),

@@ -28,6 +28,8 @@ for table in ['Properties', 'SearchRequests']:
 assert query("SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='20261118-idempotent-entity-creation'") == ['1']
 assert query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND COLUMN_NAME='Neighborhood'") == ['0'], 'Property neighborhood names must derive from canonical memberships, without a stored text column.'
 assert query("SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='20261226-land-property-profiles'") == ['1']
+assert query("SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='20261226-land-map-location'") == ['1']
+assert query("SELECT COLUMN_NAME,IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Properties' AND COLUMN_NAME IN ('NoPostalAddress','Position','StreetId') ORDER BY COLUMN_NAME") == ['NoPostalAddress\tNO', 'Position\tNO', 'StreetId\tYES'], 'Only a map-selected land plot may omit its postal street; every property still needs one spatial point.'
 assert query("SELECT CONSTRAINT_NAME FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_NAME IN ('CK_Properties_LandAttributes','CK_SearchRequests_LandAttributes') ORDER BY CONSTRAINT_NAME") == ['CK_Properties_LandAttributes', 'CK_SearchRequests_LandAttributes']
 for table, fields in [('Properties', ['MaxBuildability', 'MaxBuildingHeight']), ('SearchRequests', ['MinBuildability', 'MinBuildingHeight'])]:
     actual = query(f"SELECT COLUMN_NAME,NUMERIC_PRECISION,NUMERIC_SCALE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='{table}' AND COLUMN_NAME IN ('{fields[0]}','{fields[1]}') ORDER BY COLUMN_NAME")
@@ -61,6 +63,8 @@ if len(sys.argv) == 3:
 
     for assignment in ["LandWater='available'", "LandType='unknown'", "LandZone='unknown'", 'MaxBuildability=101', 'MaxBuildingHeight=-1', 'Rooms=1']:
         rejected('Properties', assignment, f"Id='{land_property_id}'")
+    for assignment in ['StreetId=NULL', "NoPostalAddress=1", "HouseNumber=''"]:
+        rejected('Properties', assignment, f"Id='{residential_property_id}'")
     rejected('Properties', "LandWater='plot'", f"Id='{residential_property_id}'")
     for assignment in ["LandWaterOptionsJson='[\"available\"]'", "LandWaterOptionsJson='[[\"plot\"]]'", "LandWaterOptionsJson='[1]'", "LandWaterOptionsJson='{}'", "LandWaterOptionsJson='[\"plot\",\"plot\"]'", 'LandWaterOptionsJson=NULL', 'MinBuildability=101', 'MinBuildingHeight=-1', 'MinRooms=1']:
         rejected('SearchRequests', assignment, f"Id='{land_search_id}'")

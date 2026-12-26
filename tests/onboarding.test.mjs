@@ -100,13 +100,25 @@ test('legacy five-topic drafts migrate navigation and editable whole-room bounds
     storage.setItem(DRAFT_STORAGE_KEY,JSON.stringify(legacy));const before=storage.getItem(DRAFT_STORAGE_KEY);
     const firstTab=loadDraft(storage,{now:NOW}),otherTab=loadDraft(storage,{now:NOW});
     assert.deepEqual(firstTab,otherTab,'Tabs must agree before the first migrated save');
-    assert.equal(firstTab.step,step===0?0:step+1);assert.equal(firstTab.editor.layoutVersion,DRAFT_EDITOR_LAYOUT_VERSION);
+    assert.equal(firstTab.step,step===0?(kind==='property'?1:0):step+1);assert.equal(firstTab.editor.layoutVersion,DRAFT_EDITOR_LAYOUT_VERSION);
     assert.deepEqual(firstTab.editor.completedSteps,[0,1,3,5]);
     for(const field of ['id','creationRequestId','kind','origin','phase','createdAt','updatedAt','expiresAt'])assert.deepEqual(firstTab[field],legacy[field],field+' must survive a navigation migration');
     assert.deepEqual(firstTab.data,kind==='search'?{...legacy.data,minRooms:3}:legacy.data,'Only editable legacy search room bounds round upward');
     assert.equal(firstTab.editor.query,'Debre');assert.equal(firstTab.editor.streetQuery,'Saját');assert.equal(firstTab.editor.titleGenerated,false);assert.deepEqual(firstTab.editor.locations,original.editor.locations);
     assert.equal(storage.getItem(DRAFT_STORAGE_KEY),before,'Reading a legacy draft must not mutate storage or extend its lifetime');
     saveDraft(firstTab,storage);assert.deepEqual(loadDraft(storage,{now:NOW}),firstTab,'A saved migration must not shift topics again');
+  }
+});
+
+test('six-topic seller drafts swap only type and location while buyer topics stay put',()=>{
+  for(const kind of ['property','search'])for(let step=0;step<6;step++){
+    const storage=store(),data={title:'Megőrzött saját cím',type:'Ház',locationId:city.id,locationIds:[city.id]};
+    const legacy=createDraft(kind,data,{now:NOW});legacy.editor.layoutVersion=2;legacy.step=step;legacy.editor.completedSteps=[step];
+    storage.setItem(DRAFT_STORAGE_KEY,JSON.stringify(legacy));const restored=loadDraft(storage,{now:NOW});
+    const expected=kind==='property'&&step<2?1-step:step;
+    assert.equal(restored.step,expected);assert.deepEqual(restored.editor.completedSteps,[expected]);
+    assert.equal(restored.creationRequestId,legacy.creationRequestId);assert.deepEqual(restored.data,legacy.data);
+    saveDraft(restored,storage);assert.deepEqual(loadDraft(storage,{now:NOW}),restored);
   }
 });
 
@@ -147,6 +159,21 @@ test('draft allowlist excludes credentials, source identity and all geocoding me
   assert.deepEqual(raw.data.addressDetails,{street:'Saját utca',houseNumber:'1'});
   assert.equal('latitude' in raw.data.locations[0],false);
   assert.equal(loadDraft(store(),{now:NOW}),null);
+});
+
+test('owned map-point land drafts retain editable coordinates without admitting them to source prefills or searches',()=>{
+  const storage=store(),input={title:'Külterületi telkem',type:'Telek',locationId:city.id,noPostalAddress:true,mapLatitude:'47.53',mapLongitude:'21.63',latitude:1,longitude:2,provider:'PRIVATE'};
+  const original=createDraft('property',input,{now:NOW}),saved=saveDraft(original,storage),restored=loadDraft(storage,{now:NOW});
+  assert.deepEqual(restored.data,saved.data);assert.equal(restored.data.noPostalAddress,true);assert.equal(restored.data.mapLatitude,'47.53');assert.equal(restored.data.mapLongitude,'21.63');
+  for(const field of ['latitude','longitude','provider'])assert.equal(Object.hasOwn(restored.data,field),false);
+  const owned=createDraft('property',{type:'Telek',addressDetails:{noPostalAddress:true,latitude:47.53,longitude:21.63,provider:'PRIVATE'}},{now:NOW});
+  assert.deepEqual(owned.data.addressDetails,{noPostalAddress:true});assert.equal(owned.data.mapLatitude,47.53);assert.equal(owned.data.mapLongitude,21.63);
+  for(const draft of [createDraft('search',input,{now:NOW}),createDraft('property',{...input,type:'Ház'},{now:NOW}),createDraft('property',{...input,noPostalAddress:false},{now:NOW})])
+    for(const field of ['mapLatitude','mapLongitude'])assert.equal(Object.hasOwn(draft.data,field),false);
+  for(const source of [sanitizeTeaserPrefill('property',input),prefillFromTeaser('property',input)])
+    for(const field of ['noPostalAddress','mapLatitude','mapLongitude','latitude','longitude'])assert.equal(Object.hasOwn(source,field),false,field);
+  const frozen=prepareDraftForAuth(original,USER.email,{now:NOW});saveDraft(frozen,storage);const pending=loadDraft(storage,{now:NOW});
+  assert.deepEqual(pending.completedData,prepareDraftSave(frozen,USER,{now:NOW}).completedData);assert.equal(pending.completedData.mapLatitude,input.mapLatitude);assert.equal(pending.completedData.mapLongitude,input.mapLongitude);assert.equal(pending.creationRequestId,original.creationRequestId);assert.equal(Object.isFrozen(pending.completedData),true);
 });
 
 test('draft storage preserves the full supported description and twelve image URLs while stripping secrets',()=>{

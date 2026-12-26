@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {fillRequiredSellerAttributes,editorField,editorSave,editorStep,choosePropertyType,setAttributeChoice,fillRoomBound,setSellerFloor,setBuildingFloors,setEnergyRating,setConstructionAge,assertConstructionYearSlider,assertAddressPrivacyControls,assertNullableAmenities,assertBuildingSelectors,setAtticPreference,setSearchFloor,setSearchAmenity,assertRequiredFeedback} from './editor-browser-helpers.mjs';
+import {fillRequiredSellerAttributes,editorField,editorSave,editorStep,choosePropertyType,setAttributeChoice,fillRoomBound,setSellerFloor,setBuildingFloors,setEnergyRating,setConstructionAge,assertConstructionYearSlider,assertAddressPrivacyControls,assertNullableAmenities,assertBuildingSelectors,setAtticPreference,setSearchFloor,setSearchAmenity,assertRequiredFeedback,assertLocationRequired} from './editor-browser-helpers.mjs';
 
 const modulePath=process.env.PLAYWRIGHT_MODULE;
 const playwrightUrl=modulePath?(modulePath.startsWith('file:')?modulePath:pathToFileURL(resolve(modulePath)).href):new URL('../.local/browser-tests/node_modules/playwright/index.mjs',import.meta.url).href;
@@ -95,6 +95,45 @@ async function assertConstructionYearScaleAnchors(page){
  for(const tick of geometry.ticks.slice(0,-1)){assert.ok(tick.top>geometry.slider.bottom,'Decade captions stay below the slider');assert.ok(tick.marker.top<geometry.slider.bottom,'Lower-caption markers reach up towards the track');}
 }
 
+/** A seller can locate unaddressed land without inventing a street or a public exact point. */
+async function unaddressedLand(page,interact,viewport){
+ await openNew(page,interact,'property');
+ assert.deepEqual(await page.locator('.editor-progress [data-action="editor-step"]').evaluateAll(buttons=>buttons.slice(0,2).map(button=>button.getAttribute('aria-label'))),['Ingatlan típusa','Helyszín']);
+ await choosePropertyType(page,'Telek',interact);await interact(page.locator('#editor-next-top'));await assertLocationRequired(page,{seller:true});
+ assert.equal(await page.locator('#entity-form').getAttribute('data-editor-current-step'),'1','Land still requires a canonical town before its marker');
+ await location(page,interact);await page.locator('#f-street').fill('Böszörményi út');await page.locator('#f-houseNumber').fill('12/A');
+ await page.locator('#f-hideHouseNumber').check();
+ await interact(page.locator('#property-no-address'));await page.locator('#property-point-picker').waitFor();
+ assert.equal(await page.locator('#property-point-picker input').count(),0,'The private pin map never adds a second location search');
+ assert.equal(await page.locator('#property-point-confirm').isDisabled(),true,'An untouched map is not an implicit property coordinate');
+ assert.equal(await page.locator('#property-point-picker .property-point-marker').count(),0);
+ await interact(page.locator('#property-point-cancel'));await interact(page.locator('#editor-next-top'));await assertRequiredFeedback(page,'property-map-point-error',{focus:'property-map-point-open'});assert.equal(await page.locator('#entity-form').getAttribute('data-editor-current-step'),'1','Cancelling an empty map keeps location validation on the map point');await interact(page.locator('#property-map-point-open'));await page.locator('#property-point-picker').waitFor();
+ const center=page.locator('#property-point-picker .property-point-center');await center.waitFor({state:'visible'});await center.waitFor({state:'attached'});await page.waitForFunction(()=>!document.querySelector('#property-point-picker .property-point-center')?.disabled);
+ const canvas=page.locator('#property-point-picker .maplibregl-canvas');await canvas.scrollIntoViewIfNeeded();
+ const box=await canvas.boundingBox();if(viewport.touch)await page.touchscreen.tap(box.x+box.width*.51,box.y+box.height*.49);else await page.mouse.click(box.x+box.width*.51,box.y+box.height*.49);
+ await page.waitForFunction(()=>!document.getElementById('property-point-confirm')?.disabled);assert.equal(await page.locator('#property-point-picker .property-point-marker').count(),1);
+ if(viewport.name==='mobile'){await mkdir(screenshots,{recursive:true});await page.locator('#modal-root .modal').screenshot({path:resolve(screenshots,'land-point-picker-mobile.png')});}
+ await interact(page.locator('#property-point-confirm'));await page.locator('#property-point-picker').waitFor({state:'detached'});
+ const point={latitude:Number(await page.locator('#f-mapLatitude').inputValue()),longitude:Number(await page.locator('#f-mapLongitude').inputValue())};
+ assert.ok(point.latitude>47.4&&point.latitude<47.7&&point.longitude>21.4&&point.longitude<21.8);
+ assert.equal(await page.locator('#f-noPostalAddress').inputValue(),'true');assert.equal(await page.locator('#f-street').isEnabled(),false);assert.equal(await page.locator('#f-houseNumber').isEnabled(),false);
+ await interact(page.locator('#editor-next'));await page.locator('#editor-step-2').waitFor({state:'visible'});
+ const title=`Cím nélküli telek – ${viewport.name}`;await page.locator('#f-price').fill('32');await page.locator('#f-area').fill('1000');if(viewport.name==='mobile'){await editorStep(page,4,interact);await page.locator('.land-utilities-section').screenshot({path:resolve(screenshots,'land-utilities-mobile.png')});}await (await editorField(page,'#f-title',interact)).fill(title);await save(page,interact);
+ let saved=(await state(page)).properties.find(property=>property.title===title);assert.ok(saved);assert.equal(saved.type,'Telek');assert.equal(saved.addressDetails.streetId,null);assert.equal(saved.address,'');assert.equal(saved.hideStreet,true);assert.equal(saved.hideHouseNumber,true);
+ assert.equal(saved.addressDetails.noPostalAddress,true);assert.equal(saved.addressDetails.latitude,point.latitude);assert.equal(saved.addressDetails.longitude,point.longitude);assert.equal(saved.addressDetails.street,'');assert.equal(saved.addressDetails.houseNumber,'');
+ for(const field of ['mapLatitude','mapLongitude','latitude','longitude'])assert.equal(Object.hasOwn(saved,field),false,'The precise owner coordinate stays only in private addressDetails');
+ await page.reload({waitUntil:'domcontentloaded'});await edit(page,interact,'property',saved.id);await editorStep(page,1,interact);
+ assert.equal(await page.locator('#f-noPostalAddress').inputValue(),'true');assert.equal(Number(await page.locator('#f-mapLatitude').inputValue()),point.latitude);assert.equal(Number(await page.locator('#f-mapLongitude').inputValue()),point.longitude);
+ await interact(page.locator('#property-map-point-open'));await page.waitForFunction(()=>!!document.querySelector('#property-point-picker .property-point-marker'));assert.equal(await page.locator('#property-point-confirm').isEnabled(),true,'Reopening restores the saved pin');await interact(page.locator('#property-point-cancel'));
+ await interact(page.locator('#property-use-postal-address'));assert.equal(await page.locator('#f-noPostalAddress').inputValue(),'false');assert.equal(await page.locator('#f-mapLatitude').inputValue(),'');assert.equal(await page.locator('#f-mapLongitude').inputValue(),'');assert.equal(await page.locator('#f-street').isEnabled(),true);
+ await page.locator('#f-street').fill('Böszörményi út');await page.locator('#f-houseNumber').fill('12/A');await page.locator('#f-hideStreet').uncheck();await page.locator('#f-hideHouseNumber').check();await save(page,interact);
+ saved=(await state(page)).properties.find(property=>property.id===saved.id);assert.ok(saved.addressDetails.streetId);assert.equal(saved.hideStreet,false);assert.equal(saved.hideHouseNumber,true);assert.notEqual(saved.addressDetails.noPostalAddress,true,'Returning to a postal address removes map mode, rather than storing two addresses');assert.equal(saved.addressDetails.houseNumber,'12/A');
+ await edit(page,interact,'property',saved.id);await editorStep(page,1,interact);await interact(page.locator('#property-no-address'));await page.waitForFunction(()=>!document.querySelector('#property-point-picker .property-point-center')?.disabled);await interact(page.locator('#property-point-picker .property-point-center'));await interact(page.locator('#property-point-confirm'));
+ assert.notEqual(await page.locator('#f-mapLatitude').inputValue(),'');await (await editorField(page,'#location-input',interact)).fill('Szeged');await interact(page.locator('[data-location-id="city:Szeged"]'));assert.equal(await page.locator('#f-mapLatitude').inputValue(),'','Changing the canonical municipality clears the old marker');assert.equal(await page.locator('#f-mapLongitude').inputValue(),'');await choosePropertyType(page,'Lakás',interact);assert.equal(await page.locator('#f-noPostalAddress').inputValue(),'false');assert.equal(await page.locator('#f-mapLatitude').inputValue(),'');assert.equal(await page.locator('#f-mapLongitude').inputValue(),'');assert.equal(await page.locator('#property-map-address-mode').isVisible(),false,'A residential type cannot retain an unaddressed-land escape hatch');
+ await choosePropertyType(page,'Telek',interact);assert.equal(await page.locator('#f-noPostalAddress').inputValue(),'false');assert.equal(await page.locator('#f-mapLatitude').inputValue(),'','Switching back to land cannot resurrect a cleared exact coordinate');
+ console.log(`Unaddressed land ${viewport.name}: required town, native feedback, real pin map, save/reload owner coordinates, postal privacy and type/mode clearing passed.`);
+}
+
 async function verify(browser,viewport){
  const context=await browser.newContext({viewport:{width:viewport.width,height:viewport.height},hasTouch:viewport.touch,reducedMotion:'reduce'});
  await mockMapTiles(context);
@@ -126,8 +165,8 @@ async function verify(browser,viewport){
   saved=(await state(page)).searches.find(value=>value.id===saved.id);
   for(const name of ['conditions','buildings','constructionAges','views','floors'])assert.deepEqual(saved[name],[]);
   assert.equal(saved.atticPreference,'');assert.equal(saved.minEnergyRating,'');assert.equal(saved.ceilingHeight,'');for(const name of ['balcony','excludeTopFloor','excludeGroundFloorAndBelow','airConditioning','privateGarden'])assert.equal(saved[name],false);
-  await openNew(page,interact,'property');await location(page,interact);await page.locator('#f-street').fill('Böszörményi út');await page.locator('#f-houseNumber').fill('12/A');await assertAddressPrivacyControls(page,interact);
-  const propertyTitle=`Opcionális ingatlanadatok – ${viewport.name}`;await choosePropertyType(page,'Lakás',interact);assert.equal(await page.locator('#f-sharedGarden').count(),0,'Shared garden is no longer an available form criterion');
+  await openNew(page,interact,'property');await choosePropertyType(page,'Lakás',interact);await location(page,interact);await page.locator('#f-street').fill('Böszörményi út');await page.locator('#f-houseNumber').fill('12/A');await assertAddressPrivacyControls(page,interact);
+  const propertyTitle=`Opcionális ingatlanadatok – ${viewport.name}`;await editorStep(page,2,interact);assert.equal(await page.locator('#f-sharedGarden').count(),0,'Shared garden is no longer an available form criterion');
   await (await editorField(page,'#f-price')).fill('85');await (await editorField(page,'#f-area')).fill('65');await (await editorField(page,'#f-wholeRooms')).fill('3');await (await editorField(page,'#f-halfRooms')).fill('0');
   for(const name of ['condition','building','constructionYear','view','ceilingHeight','floor','buildingFloors','insulated','airConditioning','solarPanels','privateGarden'])assert.equal(await page.locator(`#f-${name}`).inputValue(),'');
   await assertBuildingSelectors(page,interact);assert.equal(await page.locator('.building-selector-caption').count(),0,'The building legends replace duplicate lower choice instructions');
@@ -184,7 +223,7 @@ async function verify(browser,viewport){
    for(let index=0;index<=value;index++)await slider.press('ArrowRight');
    assert.equal(await page.locator(`#f-${name}`).inputValue(),value<0?'':String(value));
   };
-  await openNew(page,interact,'property');await location(page,interact);await page.locator('#f-street').fill('Böszörményi út');await page.locator('#f-houseNumber').fill('12/A');await choosePropertyType(page,'Telek',interact);await assertLandFields();
+  await openNew(page,interact,'property');await choosePropertyType(page,'Telek',interact);await location(page,interact);await page.locator('#f-street').fill('Böszörményi út');await page.locator('#f-houseNumber').fill('12/A');await editorStep(page,2,interact);await assertLandFields();
   const landTitle=`Építési telek – ${viewport.name}`;await (await editorField(page,'#f-price',interact)).fill('35');await (await editorField(page,'#f-area',interact)).fill('860');
   assert.equal(await page.locator('#f-wholeRooms').isVisible(),false);assert.equal(await page.locator('#f-halfRooms').isEnabled(),false);assert.equal(await page.locator('#f-lotArea').isEnabled(),false);
   for(const [name,value] of [['landType','Lakóövezeti telek'],['landPosition','Belterület'],['landZone','Lke']])await setAttributeChoice(page,name,value,interact);
@@ -216,10 +255,11 @@ async function verify(browser,viewport){
   for(const name of ['landTypes','landPositions','landZones']){const selectedIds=await page.locator(`input[name="${name}"]:checked`).evaluateAll(inputs=>inputs.map(input=>input.id));for(const id of selectedIds)await (await editorField(page,`#${id}`,interact)).uncheck();}
   for(const name of ['landElectricityOptions','landWaterOptions','landGasOptions'])await setLandUtility(page,name,'',interact);
   await setLandPercent('minBuildability',-1);await (await editorField(page,'#f-minBuildingHeight',interact)).fill('');await save(page,interact);landSearch=(await state(page)).searches.find(value=>value.id===landSearch.id);assert.deepEqual([landSearch.landTypes,landSearch.landPositions,landSearch.landZones,landSearch.landElectricityOptions,landSearch.landWaterOptions,landSearch.landGasOptions,landSearch.minBuildability,landSearch.minBuildingHeight],[[],[],[],[],[],[],null,null]);
+  await unaddressedLand(page,interact,viewport);
   assert.deepEqual(errors,[],'Optional attribute forms must not emit frontend errors');
   console.log(`Attributes browser ${viewport.name}: optional defaults, multiple selections, reload/edit persistence, clearing, basement, true/false/unknown amenities and land sale/search/type-switch persistence passed.`);
  }catch(error){await mkdir(screenshots,{recursive:true});await page.screenshot({path:resolve(screenshots,`attributes-${viewport.name}-failure.png`),fullPage:true}).catch(()=>{});throw error;}
  finally{await context.close();}
 }
-const browser=await chromium.launch({headless:true});
+const browser=await chromium.launch({headless:true,args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
 try{for(const viewport of viewports)await verify(browser,viewport);}finally{await browser.close();}

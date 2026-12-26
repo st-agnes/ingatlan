@@ -23,7 +23,7 @@ export function testStreetAddress(input = {}) {
 }
 
 export function withTestAddress(path, method, body) {
-  if (!body || !['POST', 'PUT'].includes(method) || !/^\/properties(?:\/[^/]+)?$/.test(path)) return body;
+  if (!body || body.noPostalAddress === true || !['POST', 'PUT'].includes(method) || !/^\/properties(?:\/[^/]+)?$/.test(path)) return body;
   const dummy = !Object.hasOwn(body, 'street') || body.street === 'OTTHONRA TEST';
   if (!dummy) return body;
   const canonical = testStreetAddress(body);

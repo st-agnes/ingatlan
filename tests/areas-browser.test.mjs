@@ -71,14 +71,14 @@ async function verify(browser,viewport){
   await save(page,interact);
   search=(await readState(page)).searches.find(item=>item.id===search.id);
   assert.deepEqual(search.locationIds,['area:Budapest','city:Solymár']);
-  await newEntity(page,interact,'property');assert.equal(await page.locator('#property-address-fields').isVisible(),false,'Seller address entry waits for a canonical town or district');
+  await newEntity(page,interact,'property');await choosePropertyType(page,'Lakás',interact);assert.equal(await page.locator('#property-address-fields').isVisible(),false,'Seller address entry waits for a canonical town or district');
   assert.equal(await page.locator('.form-sources-footer').count(),0,'The seller wizard must not render a per-step sources footer');
   assert.equal(await page.locator('.location-source').count(),0,'Seller field must stay a precise location selector');
   await query(page,'Debrecen');
   assert.equal(await page.locator('#location-options [data-location-id^="area:"]').count(),0);
   assert.equal(await page.locator('#location-options [data-location-id="city:Debrecen"]').count(),1);
   await choose(page,interact,'city:Debrecen');assert.equal(await page.locator('#property-address-fields').isVisible(),true);await page.locator('#f-street').fill('Böszörményi út');await page.locator('#f-houseNumber').fill('12/A');
-  const propertyTitle=`Pontos településű ingatlan – ${viewport.name}`;await choosePropertyType(page,'Lakás',interact);
+  const propertyTitle=`Pontos településű ingatlan – ${viewport.name}`;await editorStep(page,2,interact);
   await (await editorField(page,'#f-price')).fill('65');await (await editorField(page,'#f-area')).fill('62');await (await editorField(page,'#f-wholeRooms')).fill('3');await (await editorField(page,'#f-halfRooms')).fill('0');
   await fillRequiredSellerAttributes(page,interact);await (await editorField(page,'#f-title')).fill(propertyTitle);await save(page,interact);
   const property=(await readState(page)).properties.find(item=>item.title===propertyTitle);assert.ok(property);

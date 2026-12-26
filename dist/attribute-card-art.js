@@ -112,11 +112,10 @@ const landTypes=Object.freeze({
 });
 const landPositions=Object.freeze({'Külterület':landPlot+landFields,'Belterület':landPlot+landTown,'Zártkert':landPlot+landTrees+'<path d="M28 80v-9m14 17v-9m80-2v-9m12 2v-9m-106 15 14 8m80-11 12-7" stroke="#ac8c68" stroke-width="3"/>'});
 const landZones=Object.freeze({Lke:landTypes['Lakóövezeti telek'],Lf:landPlot+landFields+house({wall:'#ead8b8'}),Lk:landPlot+landTown,Ln:landPlot+landTown+'<path d="M119 21h17v57h-17z" fill="#a4b7aa"/>',Vt:landTypes['Kereskedelmi, szolgáltató telek']+landTown,Gksz:landTypes['Kereskedelmi, szolgáltató telek'],Gip:landTypes['Ipari telek'],'Üh':landTypes['Üdülőövezeti telek'],'Üü':landPlot+landTown+'<path d="M20 90q14-8 28 0t28 0" fill="none" stroke="#8dbbc3" stroke-width="5"/>','Má':landTypes['Mezőgazdasági terület'],Mk:landPositions['Zártkert']});
-// A fenced plot and a separate road distinguish infrastructure inside the
-// boundary from a service that only passes along the street.
+// Each utility has one solid device. Availability changes its ground and status
+// symbol rather than layering translucent copies over an unrelated plot image.
 const landUtilityKinds=['landElectricity','landWater','landGas','landSewer'];
 const landUtilityColor={landElectricity:'#c39836',landWater:'#5a9fb7',landGas:'#c48750',landSewer:'#6c958d'};
-const utilityGround='<path d="M13 84h134v17H13z" fill="#d5d9d5"/><path d="M20 93h21m14 0h21m14 0h21m14 0h15" stroke="#fffdf5" stroke-width="2"/><path d="m22 58 55-32 64 32-56 29z" fill="#dcebc6" stroke="#8aa774" stroke-width="2"/><path d="M22 58v10l63 29 56-29V58M22 63l63 29 56-29m-42 17v11m-62-23v10m88-15v10m-63-4v12" fill="none" stroke="#b39a79" stroke-width="2"/>';
 const utilityDevices={
  landElectricity:'<path d="M25 5v55M3 16h44M9 10v10m32-10v10" fill="none" stroke="#9b7a56" stroke-width="4"/><path d="M9 19q15 12 32 0" fill="none" stroke="#727e78" stroke-width="2"/><rect x="14" y="30" width="23" height="23" rx="3" fill="#fff7d9" stroke="#a88b4b" stroke-width="2"/><path d="m27 33-7 11h6l-3 7 11-13h-7l3-5" fill="#d7aa41"/><path d="M17 60h16" stroke="#8aa176" stroke-width="3"/>',
  landWater:'<path d="M22 60V31q0-9 10-9h9v12H29v26" fill="#9bc0c6" stroke="#648e99" stroke-width="2"/><path d="M18 18h25m-12-5v10" stroke="#7c999c" stroke-width="4"/><path d="M38 31h10v8H38z" fill="#a9c5c6" stroke="#648e99" stroke-width="2"/><path d="M43 40s-8 9-8 14a8 8 0 0 0 16 0c0-5-8-14-8-14z" fill="#68b2ce" stroke="#4e91aa" stroke-width="2"/><path d="M7 62h29" stroke="#8aa176" stroke-width="3"/>',
@@ -126,12 +125,11 @@ const utilityDevices={
 function landUtilityArtwork(kind){
  const color=landUtilityColor[kind],device=utilityDevices[kind];
  return Object.fromEntries(['','plot','street','none'].map(value=>{
-  const inside=value==='plot',street=value==='street';
-  const connection=inside?`<path d="M15 97h34V80l31-17" fill="none" stroke="${color}" stroke-width="5"/><circle cx="49" cy="80" r="4" fill="#fffdf3" stroke="${color}" stroke-width="2"/>`:street?`<path d="M15 97h130" fill="none" stroke="${color}" stroke-width="5"/><path d="M103 97V87" stroke="${color}" stroke-width="4"/><circle cx="103" cy="86" r="4" fill="#fffdf3" stroke="${color}" stroke-width="2"/>`:'';
-  const main=`<g transform="translate(53 11)"${inside?'':value==='none'?' opacity=".37"':' opacity=".24"'}>${device}</g>`;
-  const roadside=street?`<g transform="translate(112 52) scale(.67)">${device}</g>`:'';
-  const status=inside?'<circle cx="127" cy="24" r="13" fill="#fffdf4" stroke="#81a875" stroke-width="2"/><path d="m120 24 5 5 9-11" fill="none" stroke="#68985a" stroke-width="3"/>':street?'<path d="m29 79 9-5m-6-4 6 4-1 7" fill="none" stroke="#909d88" stroke-width="2"/>':value==='none'?'<circle cx="127" cy="24" r="13" fill="#fff8f1" stroke="#cc8977" stroke-width="2"/><path d="m122 19 10 10m0-10-10 10" stroke="#bd6a58" stroke-width="3"/>':'<circle cx="127" cy="24" r="13" fill="#fffdf5" stroke="#acb3a5" stroke-width="2"/><path d="M123 20c0-6 10-6 10 0 0 4-6 4-6 8m0 4h.01" fill="none" stroke="#8e9b86" stroke-width="3"/>';
-  return [value,utilityGround+connection+main+roadside+status];
+  const ground=value==='plot'?'<rect x="20" y="78" width="120" height="17" rx="4" fill="#dcebc6" stroke="#8aa774" stroke-width="2"/><path d="M26 79v10m108-10v10" stroke="#8aa774" stroke-width="3"/>':value==='street'?'<rect x="15" y="81" width="130" height="18" rx="2" fill="#bdc6c1"/><path d="M22 90h22m13 0h22m13 0h22m13 0h11" stroke="#fffdf5" stroke-width="3"/>':value==='none'?'<path d="M24 89h112" stroke="#b6beb5" stroke-width="3"/>':'<path d="M24 89h112" stroke="#aeb9a8" stroke-width="3" stroke-dasharray="6 7"/>';
+  const connection=value==='plot'||value==='street'?`<path d="M80 69v${value==='plot'?10:20}" fill="none" stroke="${color}" stroke-width="4"/>`:'';
+  const main=`<g data-utility-device="${kind}" transform="translate(55 8) scale(1.05)">${device}</g>`;
+  const status=value==='plot'?'<circle cx="128" cy="25" r="13" fill="#fffdf4" stroke="#81a875" stroke-width="2"/><path d="m121 25 5 5 9-11" fill="none" stroke="#68985a" stroke-width="3"/>':value==='street'?'<circle cx="128" cy="25" r="13" fill="#f2f8fc" stroke="#6e9aaf" stroke-width="2"/><path d="m121 25 7-6 7 6m-7-6v15" fill="none" stroke="#527e96" stroke-width="3"/>':value==='none'?'<circle cx="128" cy="25" r="13" fill="#fff8f1" stroke="#cc8977" stroke-width="2"/><path d="m123 20 10 10m0-10-10 10" stroke="#bd6a58" stroke-width="3"/>':'<circle cx="128" cy="25" r="13" fill="#fffdf5" stroke="#acb3a5" stroke-width="2"/><path d="M124 21c0-6 10-6 10 0 0 4-6 4-6 8m0 4h.01" fill="none" stroke="#8e9b86" stroke-width="3"/>';
+  return [value,ground+connection+main+status];
  }));
 }
 const scenes = Object.freeze({landType:landTypes,landPosition:landPositions,landZone:landZones,...Object.fromEntries(landUtilityKinds.map(kind=>[kind,landUtilityArtwork(kind)])),condition:conditions,view:views,building:buildings,ceilingHeight:ceilingHeights,moveIn,financing,accountType:accountTypes,floor:floorScenes,buildingFloors:buildingFloorScenes,heatingType:heatings,balcony:booleanArtwork('balcony'),airConditioning:booleanArtwork('airConditioning'),privateGarden:booleanArtwork('privateGarden'),insulated:booleanArtwork('insulated'),solarPanels:booleanArtwork('solarPanels')});

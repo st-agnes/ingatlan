@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {normalizeHouseNumber,validateCataloguePropertyAddress} from '../dist/property-address.js';
+import {normalizeHouseNumber,validateCataloguePropertyAddress,hasNoPostalAddress,validateMapPropertyAddress} from '../dist/property-address.js';
 import {streetDemoData} from '../dist/street-demo-data.js';
 
 test('lettered house numbers have one canonical spelling while numeric ranges remain distinct',()=>{
@@ -31,4 +31,15 @@ test('an explicit trusted street identity disambiguates equal Budapest street na
  assert.equal(validateCataloguePropertyAddress(input,streets).locationId,'district:Budapest:5');
  assert.throws(()=>validateCataloguePropertyAddress({...input,streetId:null},streets),/katalógus/);
  assert.throws(()=>validateCataloguePropertyAddress({...input,streetId:streets[0].id,postalCode:'1051'},streets),/katalógus/);
+});
+
+test('map-only land addresses require a selected Hungarian settlement and an explicit finite point',()=>{
+ const input={type:'Telek',noPostalAddress:true,locationId:'city:Debrecen',mapLatitude:'47.53',mapLongitude:'21.63',street:'Ignore',houseNumber:'Ignore',provider:'PRIVATE'};
+ const canonical={locationId:'city:Debrecen',city:'Debrecen',district:'',noPostalAddress:true,street:'',streetId:null,houseNumber:'',postalCode:'',mapLatitude:47.53,mapLongitude:21.63};
+ assert.deepEqual(validateMapPropertyAddress(input),canonical);
+ assert.deepEqual(validateMapPropertyAddress({type:'Telek',locationId:input.locationId,addressDetails:{noPostalAddress:true,latitude:47.53,longitude:21.63}}),canonical);
+ assert.equal(hasNoPostalAddress({noPostalAddress:false,addressDetails:{noPostalAddress:true}}),false,'An explicit postal mode overrides an old owner address');
+ for(const invalid of [{...input,type:'Ház'},{...input,noPostalAddress:false},{...input,locationId:'street:aae22ff8e2d0fa698c0291dc'},...['',null,true,NaN,Infinity,'invalid',0,90,[47.53],{valueOf:()=>47.53}].map(mapLatitude=>({...input,mapLatitude})),...['',null,false,NaN,Infinity,0,180].map(mapLongitude=>({...input,mapLongitude}))])
+   assert.throws(()=>validateMapPropertyAddress(invalid),/település|telek|térkép/);
+ assert.throws(()=>validateMapPropertyAddress({...input,mapLatitude:'',addressDetails:{noPostalAddress:true,latitude:47.53,longitude:21.63}}),/térkép/,'A cleared editor point cannot be revived from old metadata');
 });

@@ -20,12 +20,15 @@ public static class PropertyParameterEdits
     public const int MaximumEdits = 2;
     public static readonly TimeSpan Window = TimeSpan.FromDays(60);
 
-    // Keep an explicit inventory: immutable IDs, publication lifecycle, coordinates/provider data,
-    // photo billing and derived display adapters are not user-entered property parameters.
+    // Keep an explicit inventory: immutable IDs, publication lifecycle, derived postal coordinates,
+    // provider data, photo billing and display adapters are not user-entered parameters.
+    // An owner-selected map point is an explicit location parameter and does count.
     private static readonly (string Name, Func<Property, object?> Value)[] Fields = [
         (nameof(Property.Title), p => p.Title),
         (nameof(Property.LocationId), p => p.LocationId),
         (nameof(Property.StreetId), p => p.StreetId),
+        (nameof(Property.NoPostalAddress), p => p.NoPostalAddress),
+        (nameof(Property.Position), p => p.NoPostalAddress ? p.Position?.AsText() : null),
         (nameof(Property.HouseNumber), p => p.HouseNumber),
         (nameof(Property.PostalCode), p => p.PostalCode),
         (nameof(Property.HideStreet), p => p.HideStreet),

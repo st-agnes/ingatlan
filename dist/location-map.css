@@ -13,3 +13,17 @@
 .location-map .location-map-overlay .location-map-retry{max-width:100%;margin:0;pointer-events:auto;box-shadow:0 2px 9px #263c251a}
 @media(max-width:600px){.location-map .location-map-canvas{height:270px}.landing-location-layout .location-map-canvas{height:270px}.location-map-heading{padding:10px 11px}.location-map-status{padding:9px 11px}}
 @media(prefers-reduced-motion:reduce){.location-map *{scroll-behavior:auto!important}}
+
+/* An owner places one property pin; these controls never select search areas. */
+.property-point-picker .location-map-heading{align-items:flex-start}
+.property-point-picker .location-map-heading span{font-size:12px;line-height:1.5;color:var(--muted,#69766f)}
+.property-point-picker .location-map-canvas{height:min(60dvh,520px);min-height:290px}
+.property-point-picker .property-point-actions{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 14px;padding:12px 14px;border-top:1px solid var(--line,#dedfd8)}
+.property-point-center{border:1px solid #547768;border-radius:8px;padding:9px 12px;background:#fff;color:#315443;font:inherit;font-size:13px;font-weight:650;cursor:pointer}
+.property-point-center:disabled{opacity:.55;cursor:default}
+.property-point-center:focus-visible{outline:3px solid #d47750;outline-offset:3px}
+.property-point-state{font-size:12px;line-height:1.5;color:#51654e}
+.property-point-picker .location-map-overlay{top:68px}
+@media(max-width:600px){.property-point-picker .location-map-canvas{height:52dvh;min-height:290px}.property-point-picker .location-map-heading{gap:4px}.property-point-picker .location-map-overlay{top:86px}.property-point-picker .property-point-actions{padding:10px 11px}}
+
+.property-point-marker{cursor:grab;touch-action:none}.property-point-marker:active{cursor:grabbing}.property-point-marker>svg{display:block;width:30px;height:45px;stroke:none}

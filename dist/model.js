@@ -3,10 +3,10 @@ import {MAX_PROPERTY_PHOTOS,normalizePhotoCapacity} from './property-photo-polic
 import {assertDescriptionContactFree} from './contact-policy.js';
 import {normalizeUserNames,userDisplayName,publicUserFirstName} from './user-names.js';
 import {normalizeHungarianPhone} from './phone-number.js';
-import { MAX_SEARCH_LOCATIONS, getLocation, resolveLegacyLocations, isPropertyLocation, registerLocations, searchLocations, searchStreets, resolveStreetLocation, isStreetId } from './locations.js';
+import { MAX_SEARCH_LOCATIONS, locations, getLocation, resolveLegacyLocations, isPropertyLocation, registerLocations, searchLocations, searchStreets, resolveStreetLocation, isStreetId } from './locations.js';
 import {demoPropertyAddresses} from './demo-property-addresses.js';
 import {streetDemoData} from './street-demo-data.js';
-import {validateCataloguePropertyAddress} from './property-address.js';
+import {validateCataloguePropertyAddress,hasNoPostalAddress,validateMapPropertyAddress} from './property-address.js';
 import {normalizePropertyAttributes, normalizeSearchAttributes} from './attributes.js';
 import {normalizeAccountType,likeCost,canInteract,normalizeReportReason,normalizeListingProfilePagination,normalizeIncomingPagination} from './accounts.js';
 import {prepareSearch,evaluateMatch,exactLocationMatch,valueForMoney,searchSpecificity,publicMaxPrice} from './matching.js';
@@ -87,6 +87,7 @@ function migrateLocations(state) {
   state.properties = state.properties.map(entity=>{
     const property=normalizePropertyAttributes(withLocations(entity, 'property'));
     const details=property.addressDetails;
+    if(isLandProperty(property)&&details?.noPostalAddress===true){property.streetId=null;property.address='';property.hideStreet=property.hideHouseNumber=true;Object.assign(details,{street:'',streetId:null,houseNumber:'',postalCode:''});return property;}
     const savedId=details?.streetId ?? property.streetId;
     const street=getLocation(savedId);
     const exact=details&&resolveStreetLocation(details.street,property.location,details.postalCode,street?[street]:[]);
@@ -116,7 +117,7 @@ function photoFields(entity,at){
 }
 function visiblePhotoImages(entity,at){const hidden=new Set(paidPhotoSlots(entity).filter(slot=>storedInstant(slot.expiresAt)<=storedInstant(at)).map(slot=>slot.url).filter(Boolean));return (Array.isArray(entity.images)?entity.images:[]).filter(url=>!hidden.has(url));}
 function photoBudgetError(){return Object.assign(new Error('Nincs elegendő kredited a fizetett fényképekhez.'),{status:402});}
-const privatePropertyFields = ['streetId','streetMetadata','streetLocation','street','houseNumber','postalCode','latitude','longitude','coordinates','geocodingStatus','geocodingProvider','geocodedAt','formattedAddress','provider','quality','geocodingPlaceId','geocodingAddressKey','geocodingQuality','creationRequestId','creationRequestHash','creationRequestHashVersion','addressDetails'];
+const privatePropertyFields = ['streetId','streetMetadata','streetLocation','street','houseNumber','postalCode','latitude','longitude','coordinates','geocodingStatus','geocodingProvider','geocodedAt','formattedAddress','provider','quality','geocodingPlaceId','geocodingAddressKey','geocodingQuality','creationRequestId','creationRequestHash','creationRequestHashVersion','addressDetails','noPostalAddress','mapLatitude','mapLongitude'];
 const visibleEntity = (entity,users,specificity,viewerId,at=new Date().toISOString()) => {
   if(!entity)return null;
   const result = clone(entity);
@@ -482,6 +483,7 @@ function profileActivitySummary(s,selectedProfile=null,{includeUnread=true,at=ne
 
 export function createModel(storage=globalThis.localStorage, now=()=>new Date().toISOString(), {streetCatalog,streetLoader=loadPublicStreetCatalog,geographyLoader=loadDemoMatchingGeography}={}) {
   if (streetCatalog) registerLocations(streetCatalog);
+  const mapAddresses=new Map(),mapAddressKey=address=>[address.locationId,address.mapLatitude,address.mapLongitude].join('|');
   let modelStreetCatalog=streetCatalog;
   const findStreetCatalog=async()=>modelStreetCatalog??(modelStreetCatalog=await streetLoader());
   let state;
@@ -756,6 +758,18 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
     },
     async validatePropertyAddress(input,{signal}={}) {
       if(signal?.aborted)throw Object.assign(new Error('Az elavult címellenőrzést megszakítottuk.'),{code:'API_READ_CANCELLED'});
+      if(hasNoPostalAddress(input)){
+        const address=validateMapPropertyAddress(input),key=mapAddressKey(address),cached=mapAddresses.get(key);if(cached)return clone(cached.address);
+        const neighborhoodIds=locations.filter(place=>place.kind==='neighborhood'&&place.city===address.city).map(place=>place.id);
+        const loaded=await geographyLoader([address.locationId,...neighborhoodIds],{signal});
+        if(signal?.aborted)throw Object.assign(new Error('Az elavult címellenőrzést megszakítottuk.'),{code:'API_READ_CANCELLED'});
+        const geometry=loaded?.geometries?.get(address.locationId),point=[address.mapLongitude,address.mapLatitude];
+        if(!geometry||typeof loaded.distance!=='function')throw new Error('A településhatár most nem tölthető be. Próbáld újra.');
+        if(loaded.distance(point,geometry)!==0)throw new Error('A jelölő a kiválasztott településen kívül van. Jelöld meg a telek helyét a megadott településen.');
+        const neighborhoods=neighborhoodIds.filter(id=>loaded.geometries.has(id)&&loaded.distance(point,loaded.geometries.get(id))===0);
+        mapAddresses.set(key,{address,neighborhoods});while(mapAddresses.size>32)mapAddresses.delete(mapAddresses.keys().next().value);
+        return clone(address);
+      }
       const streets=await findStreetCatalog();
       if(signal?.aborted)throw Object.assign(new Error('Az elavult címellenőrzést megszakítottuk.'),{code:'API_READ_CANCELLED'});
       const address=validateCataloguePropertyAddress(input,streets);
@@ -1125,6 +1139,15 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
         try{const latest=JSON.parse(storage?.getItem(STORAGE_KEY)||'null');if(latest?.version===3&&latest.userId===state.userId&&Array.isArray(latest.properties)&&Array.isArray(latest.searches)&&Array.isArray(latest.users))state=migrateLocations(latest);}catch{}
       }
       const signature=creationRequestId?stablePayload(sanitizeDraftData(data,kind)):null;
+      const previousReceipt=creationRequestId&&state.creationRequests?.find(receipt=>receipt.ownerId===state.userId&&receipt.requestId===creationRequestId);
+      const prior=kind==='property'&&id?own(state,'property',id):null;
+      const mapped=kind==='property'&&(hasNoPostalAddress(data)||data.noPostalAddress==null&&prior?.addressDetails?.noPostalAddress===true);
+      const mapInput=mapped?{...data,type:data.type??prior?.type,locationId:data.locationId??prior?.locationId,noPostalAddress:true,
+        mapLatitude:Object.hasOwn(data,'mapLatitude')?data.mapLatitude:data.addressDetails?.latitude??prior?.addressDetails?.latitude,
+        mapLongitude:Object.hasOwn(data,'mapLongitude')?data.mapLongitude:data.addressDetails?.longitude??prior?.addressDetails?.longitude}:null;
+      const mapAddress=mapped&&!previousReceipt?validateMapPropertyAddress(mapInput):null;
+      const sameMap=mapAddress&&prior?.addressDetails?.noPostalAddress===true&&prior.locationId===mapAddress.locationId&&prior.addressDetails.latitude===mapAddress.mapLatitude&&prior.addressDetails.longitude===mapAddress.mapLongitude;
+      if(mapped&&!sameMap&&!previousReceipt&&!mapAddresses.has(mapAddressKey(mapAddress))){const owner=state.userId;return this.validatePropertyAddress(mapInput).then(()=>{if(state.userId!==owner)throw new Error('A munkamenet megváltozott.');return this.saveEntity(kind,data,id,{creationRequestId});});}
       return transact(s=>{
         if(creationRequestId){
           s.creationRequests ||= [];
@@ -1176,12 +1199,20 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
           if(newCount){s.credits-=newCount;s.ledger.unshift({id:uid('ledger'),type:'photo_capacity',amount:-newCount,description:'Fizetett fényképhelyek hat hónapra',propertyId:entity.id,createdAt:at});}
           if(entity.type==='Ház'){entity.floor=null;entity.balcony=null;entity.elevator=false;}
           else{entity.elevator=!!entity.elevator;}
+          if(mapped){
+            const unchanged=existing?.addressDetails?.noPostalAddress===true&&existing.locationId===entity.locationId&&existing.addressDetails.latitude===mapAddress.mapLatitude&&existing.addressDetails.longitude===mapAddress.mapLongitude;
+            const verified=mapAddresses.get(mapAddressKey(mapAddress));
+            entity.address='';entity.hideStreet=entity.hideHouseNumber=true;
+            entity.addressDetails=unchanged?clone(existing.addressDetails):{noPostalAddress:true,street:'',streetId:null,houseNumber:'',postalCode:'',latitude:mapAddress.mapLatitude,longitude:mapAddress.mapLongitude,geocodedAt:now(),provider:'manual-map',quality:'USER_SELECTED',geocodingStatus:'user-selected'};
+            entity.neighborhoodIds=unchanged?clone(existing.neighborhoodIds||[]):clone(verified?.neighborhoods||[]);
+            entity.neighborhood=entity.neighborhoodIds.map(id=>getLocation(id)?.label||'').filter(Boolean).join(', ');
+          }else{
           const street=String(data.street??data.addressDetails?.street??existing?.addressDetails?.street??'').trim();
           const houseNumber=String(data.houseNumber??data.addressDetails?.houseNumber??existing?.addressDetails?.houseNumber??'').trim();
           const postalCode=String(data.postalCode??data.addressDetails?.postalCode??existing?.addressDetails?.postalCode??'').trim();
           if(!street||!houseNumber)throw new Error('Add meg az ingatlan utcáját és házszámát.');
           if(street.length>180||/\p{Cc}/u.test(street)||!/^\d[\p{L}\d./ -]{0,31}$/u.test(houseNumber)||postalCode&&!/^\d{4}$/.test(postalCode))throw new Error('Adj meg érvényes utcát, házszámot és négyjegyű irányítószámot.');
-          const unchanged=existing?.locationId===entity.locationId&&existing?.addressDetails?.street===street&&existing?.addressDetails?.houseNumber===houseNumber&&String(existing?.addressDetails?.postalCode||'')===postalCode;
+          const unchanged=existing?.addressDetails?.noPostalAddress!==true&&existing?.locationId===entity.locationId&&existing?.addressDetails?.street===street&&existing?.addressDetails?.houseNumber===houseNumber&&String(existing?.addressDetails?.postalCode||'')===postalCode;
           const selectedId=data.streetId??data.addressDetails?.streetId;
           const selected=getLocation(selectedId);
           const resolved=selectedId?resolveStreetLocation(street,entity.location,postalCode,selected?[selected]:[]):resolveStreetLocation(street,entity.location,postalCode);
@@ -1197,8 +1228,9 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
           entity.addressDetails.streetId=streetId;
           entity.neighborhoodIds=unchanged?clone(existing.neighborhoodIds||[]):[];
           entity.neighborhood=unchanged?String(existing.neighborhood||''):'';
+          }
           for(const field of privatePropertyFields)if(field!=='addressDetails')delete entity[field];
-          entity.streetId=streetId;
+          entity.streetId=entity.addressDetails?.streetId??null;
         }else{
           for(const [min,max] of [['minPrice','maxPrice'],['minArea','maxArea'],['minRooms','maxRooms']]){entity[min]=numeric(entity[min],null);entity[max]=numeric(entity[max],null);if((entity[min]!=null&&(!Number.isFinite(entity[min])||entity[min]<0))||(entity[max]!=null&&(!Number.isFinite(entity[max])||entity[max]<=0))||(entity[min]!=null&&entity[max]!=null&&entity[max]<entity[min]))throw new Error('A minimum érték nem lehet nagyobb a maximumnál; a korlátok érvényes számok legyenek.');}
           entity.publicMaxPrice=numeric(entity.publicMaxPrice,null);

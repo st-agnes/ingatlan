@@ -3,7 +3,7 @@ import {propertyAddressResponse} from './postal-address-browser-fixtures.mjs';
  * HTTP gates avoid twenty-second sleeps and isolate UI responsiveness from external services.
  */
 import {mockMapTiles} from './map-browser-network.mjs';
-import {choosePropertyType} from './editor-browser-helpers.mjs';
+import {choosePropertyType,editorStep} from './editor-browser-helpers.mjs';
 import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 import {resolve} from 'node:path';
@@ -121,6 +121,7 @@ async function readResponsiveness(browser,viewport){
   server.readGate=gate();await freezeResume(page,{advanceClock:true});
   await navigate(page,viewport,'properties');await page.locator('.page-heading [data-action="new"]').waitFor({timeout:1500});
   await interact(viewport,page.locator('.page-heading [data-action="new"]'));await page.locator('#entity-form').waitFor({timeout:1500});
+  await choosePropertyType(page,'Lakás',locator=>interact(viewport,locator));
   await page.locator('#location-input').fill('Debrecen');await interact(viewport,page.locator('[data-location-id="city:Debrecen"]'));
   await page.locator('#f-street').fill('Böszörményi út');await page.locator('#f-houseNumber').fill('12/A');
   await page.evaluate(()=>{globalThis.editorNode=document.getElementById('entity-form');});
@@ -129,7 +130,7 @@ async function readResponsiveness(browser,viewport){
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   assert.equal(await page.evaluate(()=>globalThis.editorNode===document.getElementById('entity-form')),true);
   assert.equal(await page.locator('#f-street').inputValue(),'Böszörményi út');assert.equal(await page.locator('#f-houseNumber').inputValue(),'12/A');
-  await choosePropertyType(page,'Lakás',locator=>interact(viewport,locator));await page.waitForFunction(()=>document.getElementById('entity-form')?.getAttribute('data-editor-current-step')==='2',null,{timeout:1500});
+  await editorStep(page,2,locator=>interact(viewport,locator));await page.waitForFunction(()=>document.getElementById('entity-form')?.getAttribute('data-editor-current-step')==='2',null,{timeout:1500});
   assert.equal(server.posts.filter(item=>['/properties','/searches'].includes(item.path)).length,0,'Readonly resume cannot submit an unfinished wizard');assert.equal(server.posts.filter(item=>item.path==='/me').length,1,'Foregrounding cannot resubmit the explicitly saved profile');
   await interact(viewport,page.locator('#onboarding-page [data-action="editor-cancel"]').first());await page.locator('#entity-form').waitFor({state:'detached'});await page.locator('#sidebar').waitFor();
   server.feedbackPrompt={id:'40000000-0000-4000-8000-000000000001',propertyId:id.candidate,sellerFirstName:'Péter',expiresAt:new Date(Date.now()+15*60000).toISOString()};
@@ -151,14 +152,15 @@ async function mutationOwnership(browser,viewport){
   assert.equal(server.posts.filter(item=>item.path==='/decisions').length,1,'A suspended write keeps its duplicate guard after foregrounding');
   server.readGate=gate();
   await navigate(page,viewport,'properties');await page.locator('.page-heading [data-action="new"]').waitFor({timeout:1500});await interact(viewport,page.locator('.page-heading [data-action="new"]'));await page.locator('#entity-form').waitFor({timeout:1500});
+  await choosePropertyType(page,'Lakás',locator=>interact(viewport,locator));
   await page.locator('#location-input').fill('Debrecen');await interact(viewport,page.locator('[data-location-id="city:Debrecen"]'));await page.locator('#f-street').fill('Böszörményi út');await page.locator('#f-houseNumber').fill('9');
-  await choosePropertyType(page,'Lakás',locator=>interact(viewport,locator));await page.waitForFunction(()=>document.getElementById('entity-form')?.getAttribute('data-editor-current-step')==='2',null,{timeout:1500});
-  await interact(viewport,page.locator('#editor-step-button-0'));await page.waitForFunction(()=>document.getElementById('entity-form')?.getAttribute('data-editor-current-step')==='0',null,{timeout:1500});
+  await editorStep(page,2,locator=>interact(viewport,locator));await page.waitForFunction(()=>document.getElementById('entity-form')?.getAttribute('data-editor-current-step')==='2',null,{timeout:1500});
+  await interact(viewport,page.locator('#editor-step-button-1'));await page.waitForFunction(()=>document.getElementById('entity-form')?.getAttribute('data-editor-current-step')==='1',null,{timeout:1500});
   await page.evaluate(()=>{globalThis.pendingWriteEditor=document.getElementById('entity-form');});
   const acknowledged=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/decisions');server.decisionGate.release();server.decisionGate=null;await acknowledged;
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   assert.equal(await page.evaluate(()=>globalThis.pendingWriteEditor===document.getElementById('entity-form')),true,'A late decision acknowledgement must not close a newer local editor');assert.equal(await page.locator('#f-street').inputValue(),'Böszörményi út');assert.equal(await page.locator('#f-houseNumber').inputValue(),'9');
-  await choosePropertyType(page,'Lakás',locator=>interact(viewport,locator));await page.waitForFunction(()=>document.getElementById('entity-form')?.getAttribute('data-editor-current-step')==='2',null,{timeout:1500});
+  await editorStep(page,2,locator=>interact(viewport,locator));await page.waitForFunction(()=>document.getElementById('entity-form')?.getAttribute('data-editor-current-step')==='2',null,{timeout:1500});
   assert.equal(server.posts.filter(item=>item.path==='/decisions').length,1,'Neither return events nor post-ack readonly refresh may replay the decision');
   console.log(`Tab resume writes ${viewport.name}: pending write stays single, local Next/Back stay usable before acknowledgement, a newer editor survives its response, and no automatic replay passed.`);
  },`writes-${viewport.name}`);

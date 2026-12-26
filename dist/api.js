@@ -1,3 +1,4 @@
+import {hasNoPostalAddress,validateMapPropertyAddress} from './property-address.js';
 import {LAND_PROPERTY_FIELDS,LAND_SEARCH_FIELDS,isLandProperty} from './land-attributes.js';
 import {MAX_PROPERTY_PHOTOS,MAX_PHOTO_UPLOAD_BYTES,normalizePhotoCapacity} from './property-photo-policy.js';
 import {assertDescriptionContactFree,containsContactDetails} from './contact-policy.js';
@@ -145,6 +146,7 @@ function entityLocations(value, kind, strict = false) {
 function privateAddressFromApi(value) {
   if (!value || typeof value !== 'object') return null;
   return {
+    ...(value.noPostalAddress===true?{noPostalAddress:true}:{}),
     street: inputText(value.street), houseNumber: inputText(value.houseNumber), postalCode: inputText(value.postalCode),
     ...(isStreetId(value.streetId) ? {streetId:value.streetId} : {}),
     latitude: value.latitude == null ? null : numeric(value.latitude), longitude: value.longitude == null ? null : numeric(value.longitude),
@@ -242,17 +244,18 @@ function propertyToApi(value, updating = false, replayingCreation = false) {
   const location = entityLocations(value, 'property', true)[0];
   const lotArea = type === 'Ház' ? inputNumber(value.lotArea, 'telekméret') : null;
   if (lotArea != null && (lotArea <= 0 || lotArea > 10000000)) throw new Error('A telekméret pozitív szám legyen.');
-  const street = inputText(value.street ?? value.addressDetails?.street), houseNumber = inputText(value.houseNumber ?? value.addressDetails?.houseNumber);
-  const postalCode = inputText(value.postalCode ?? value.addressDetails?.postalCode);
-  if (!street || !houseNumber) throw new Error('Add meg az ingatlan utcáját és házszámát.');
-  if (street.length > 180 || /\p{Cc}/u.test(street) || !/^\d[\p{L}\d./ -]{0,31}$/u.test(houseNumber)
-      || postalCode && !/^\d{4}$/.test(postalCode)) throw new Error('Adj meg érvényes utcát, házszámot és négyjegyű irányítószámot.');
-  const streetId = value.streetId ?? value.addressDetails?.streetId ?? null;
+  const mapped=hasNoPostalAddress(value),mapAddress=mapped?validateMapPropertyAddress({...value,type,locationId:location.id}):null;
+  const street = mapped?'':inputText(value.street ?? value.addressDetails?.street), houseNumber = mapped?'':inputText(value.houseNumber ?? value.addressDetails?.houseNumber);
+  const postalCode = mapped?'':inputText(value.postalCode ?? value.addressDetails?.postalCode);
+  if (!mapped&&(!street || !houseNumber)) throw new Error('Add meg az ingatlan utcáját és házszámát.');
+  if (!mapped && (street.length > 180 || /\p{Cc}/u.test(street) || !/^\d[\p{L}\d./ -]{0,31}$/u.test(houseNumber)
+      || postalCode && !/^\d{4}$/.test(postalCode))) throw new Error('Adj meg érvényes utcát, házszámot és négyjegyű irányítószámot.');
+  const streetId = mapped?null:value.streetId ?? value.addressDetails?.streetId ?? null;
   if (streetId != null && streetId !== '' && (!isStreetId(streetId)
       || getLocation(streetId) && !streetBelongsToLocation(getLocation(streetId), location))) throw new Error('Válassz az ingatlan településéhez tartozó utcát.');
   return {
     title: inputText(value.title), locationId:location.id, city:location.city, district:location.district || '', street, houseNumber, postalCode,
-    ...(streetId ? {streetId} : {}), address: inputText(value.address), description: inputText(value.description),
+    ...(streetId ? {streetId} : {}),...(mapped?{noPostalAddress:true,mapLatitude:mapAddress.mapLatitude,mapLongitude:mapAddress.mapLongitude}:Object.hasOwn(value,'noPostalAddress')?{noPostalAddress:false}:{}),address:mapped?'':inputText(value.address), description: inputText(value.description),
     type, price: Math.round(price * MILLION), area, rooms, wholeRooms:countsSupplied ? attributes.wholeRooms : null, halfRooms:countsSupplied ? attributes.halfRooms : null, lotArea, floor, floorIsUpperRange:attributes.floorIsUpperRange, buildingFloors:attributes.buildingFloors,
     ...(isLandProperty(type)?Object.fromEntries(LAND_PROPERTY_FIELDS.map(field=>[field,attributes[field]])):{}),
     condition:attributes.condition, building:attributes.building,
@@ -464,11 +467,18 @@ export class ApiModel {
     requireCurrentRead(signal);
     const location=getLocation(input?.locationId);
     if(!isPropertyLocation(location))throw new Error('Válassz érvényes települést vagy budapesti kerületet.');
-    const payload={locationId:location.id,city:location.city,district:location.district||'',
+    const mapped=hasNoPostalAddress(input),mapAddress=mapped?validateMapPropertyAddress(input):null;
+    const payload=mapped?{...mapAddress,type:'Telek'}:{locationId:location.id,city:location.city,district:location.district||'',
       street:String(input.street||'').trim(),streetId:input.streetId||null,houseNumber:String(input.houseNumber||''),postalCode:String(input.postalCode||'').trim()};
     const result=await this.call('/property-address/validate','POST',payload,{signal,cancelAcknowledgement:true});
     requireCurrentRead(signal);
     const resolved=getLocation(result?.locationId);
+    if(mapped){
+      if(!isPropertyLocation(resolved)||resolved.id!==location.id||result.noPostalAddress!==true||result.streetId!=null||result.street||result.houseNumber||result.postalCode)throw new Error('A térképes helyszín ellenőrzése érvénytelen választ adott. Próbáld újra.');
+      const verified=validateMapPropertyAddress({...result,type:'Telek'});
+      if(verified.mapLatitude!==mapAddress.mapLatitude||verified.mapLongitude!==mapAddress.mapLongitude)throw new Error('A térképes helyszín ellenőrzése eltérő pontot adott. Próbáld újra.');
+      return verified;
+    }
     if(!isPropertyLocation(resolved)||resolved.city!==location.city||location.district&&resolved.district!==location.district
       ||!isStreetId(result.streetId)||typeof result.street!=='string'||!result.street.trim()||result.street.length>180
       ||typeof result.houseNumber!=='string'||!result.houseNumber.trim()||result.houseNumber.length>32
