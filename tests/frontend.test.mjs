@@ -275,8 +275,8 @@ async function setup(options={}){
   // retains legacy image serialization without pretending to implement files.
   openPropertyPhotoGallery:options=>{const call={...options,closed:false};photoGalleries.push(call);return()=>{if(call.closed)return;call.closed=true;options.onClose?.();};},
   attachPropertyPhotoEditor:async(_container,options)=>{const images=()=>{const field=document.getElementById('property-images');return field?String(field.value||'').split('\n').map(value=>value.trim()).filter(Boolean):[...(options.images||[])];},serialize=()=>({images:images(),photoCapacity:options.photoCapacity??10});return{getImages:images,getStoredImages:images,getPhotoCapacity:()=>options.photoCapacity??10,serialize,flush:async()=>{},validateForSave:async()=>{},prepareForSave:async()=>serialize(),setOwnerKey:async()=>{},commit:async()=>{},cleanup(){},dispose(){}};},
-  createPhotoUploadProgress:()=>({clear(){},update(){},saving(){}}),
-  prepareStoredPropertyPhotos:async(_scope,options)=>({images:[...(options.images||[])],photoCapacity:options.photoCapacity??10}),commitStoredPropertyPhotos:async()=>{},
+  createPhotoUploadProgress:options.createPhotoUploadProgress||(()=>({clear(){},update(){},saving(){}})),
+  prepareStoredPropertyPhotos:options.prepareStoredPropertyPhotos||(async(_scope,options)=>({images:[...(options.images||[])],photoCapacity:options.photoCapacity??10})),commitStoredPropertyPhotos:async()=>{},
   loadDraft:()=>onboardingHelpers.loadDraft(ctx.localStorage),saveDraft:draft=>onboardingHelpers.saveDraft(draft,ctx.localStorage),clearDraft:id=>onboardingHelpers.clearDraft(id,ctx.localStorage),
   ...listingEntryHelpers,...activityPresentation,loadListingEntryIntent:()=>listingEntryHelpers.loadListingEntryIntent(entrySessionStorage),saveListingEntryIntent:intent=>listingEntryHelpers.saveListingEntryIntent(intent,entrySessionStorage),clearListingEntryIntent:id=>listingEntryHelpers.clearListingEntryIntent(id,entrySessionStorage),pauseEntryDraftAuth:paused=>listingEntryHelpers.pauseEntryDraftAuth(paused,entrySessionStorage),entryDraftAuthPaused:()=>listingEntryHelpers.entryDraftAuthPaused(entrySessionStorage),sessionStorage:entrySessionStorage,
   findPublicLocations:options.findPublicLocations||(async(query,limit,options)=>searchLocations(query,limit,options)),findPublicStreets:options.findPublicStreets||(async()=>[]),validatePublicPropertyAddress:options.validatePublicPropertyAddress||((input,options)=>demoModel.validatePropertyAddress(input,options)),API_CONFIG_KEY:'otthonra.api',
@@ -2997,6 +2997,37 @@ test('failed completed-draft save preserves a stable request and retries only fo
  const pending=JSON.parse(t.regionStorage.get(onboardingHelpers.DRAFT_STORAGE_KEY));assert.equal(pending.phase,'saving');assert.equal(pending.ownerId,'me');assert.equal(pending.expectedEmail,'anna@example.hu');
  fail=false;await t.click({action:'onboarding-save-retry'});
  assert.deepEqual(requests,[draft.creationRequestId,draft.creationRequestId]);assert.equal(t.regionStorage.has(onboardingHelpers.DRAFT_STORAGE_KEY),false);
+});
+
+test('a registered seller keeps its completed draft and releases progress after a partial photo upload failure',async()=>{
+ const data={title:'Nyolc képpel előkészített telek',type:'Telek',locationId:'city:Debrecen',price:30,lotArea:450,images:[],photoCapacity:10};
+ const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.updateDraft(onboardingHelpers.createDraft('property',data,{editor:{locations:[getLocation('city:Debrecen')],titleGenerated:false,completedSteps:[0,1,2,3,4]}}),{step:3}),'anna@example.hu');
+ const requests=[],photoAttempts=[],progress={active:false,cleared:0,updates:[],update(value){this.active=true;this.updates.push({...value});},saving(){throw new Error('Creation must wait for all photo acknowledgements');},clear(){this.active=false;this.cleared++;}};
+ const failed=Object.assign(apiError('A 7. fénykép (hetedik.jpg) feltöltése nem sikerült. 6 kép feltöltve; a képeket megőriztük.',503),{propertyPhotoUpload:{completed:6,total:8,current:7,name:'hetedik.jpg'}});
+ const t=await setup({hosted:true,hash:'#register',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},
+  createPhotoUploadProgress:()=>progress,prepareStoredPropertyPhotos:async(scope,options)=>{photoAttempts.push({scope,owner:options.ownerKey});options.onProgress({phase:'uploading',...failed.propertyPhotoUpload});throw failed;},
+  apiOverrides:{saveEntity:async(...args)=>{requests.push(args);throw new Error('A failed photo must not create the property');}}});
+ const prepared=onboardingHelpers.loadDraft(t.ctx.localStorage),auth=t.document.getElementById('hosted-auth-form');auth.values={firstName:'Anna',lastName:'Nagy',phone:'+36 30 555 0197',email:'anna@example.hu',password:'secret-password-123',accountType:'private'};
+ await auth.handlers.submit({preventDefault(){},currentTarget:auth});await settle();
+ assert.deepEqual(photoAttempts,[{scope:draft.id,owner:'me'}]);assert.equal(requests.length,0);assert.equal(progress.active,false);assert.ok(progress.cleared>0,'Failure must release the blocking photo dialog before showing recovery controls');assert.equal(progress.updates.at(-1).current,7);
+ const error=t.document.getElementById('onboarding-save-error');assert.ok(error);assert.equal(error.getAttribute('role'),'alert');assert.match(t.document.getElementById('app').innerHTML,/7\. fénykép[\s\S]*hetedik\.jpg[\s\S]*6 kép/);assert.doesNotMatch(t.document.getElementById('app').innerHTML,/data-action="onboarding-edit"/);assert.match(t.document.getElementById('app').innerHTML,/data-action="onboarding-save-retry"/);
+ const retained=storedOnboarding(t);assert.equal(retained.phase,'awaiting-auth');assert.equal(retained.id,draft.id);assert.equal(retained.creationRequestId,draft.creationRequestId);assert.deepEqual(retained.completedData,prepared.completedData);assert.equal(retained.step,draft.step,'A failed upload cannot introduce an editor navigation or change the completed topic');assert.equal(t.document.getElementById('entity-form'),null);assert.equal(t.connected.length,1);
+});
+
+test('an uncertain property creation response keeps its completed photo URLs and creation receipt frozen',async()=>{
+ const images=Array.from({length:8},(_,index)=>'https://photos.example.test/acknowledged-'+index+'.webp');
+ const data={title:'Már feltöltött fényképes ingatlan',type:'Ház',locationId:'city:Debrecen',street:testStreetName(),houseNumber:'12',price:70,area:90,lotArea:450,rooms:3,condition:'Jó',images:[]};
+ const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('property',data),'anna@example.hu'),requests=[];let photoAttempts=0;
+ const progress={active:false,update(){this.active=true;},saving(){this.active=true;},clear(){this.active=false;}};
+ const t=await setup({hosted:true,hash:'#register',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},createPhotoUploadProgress:()=>progress,
+  prepareStoredPropertyPhotos:async(_scope,options)=>{photoAttempts++;options.onProgress({phase:'saving',completed:8,total:8,current:8});return {images,photoCapacity:10,photoPurchaseCredits:0,revision:9};},
+  apiOverrides:{saveEntity:async(kind,payload,id,options)=>{requests.push({kind,payload:structuredClone(payload),id,receipt:options.creationRequestId});throw apiError('A létrehozás visszaigazolása nem érkezett meg.',503);}}});
+ const auth=t.document.getElementById('hosted-auth-form');auth.values={firstName:'Anna',lastName:'Nagy',phone:'+36 30 555 0197',email:'anna@example.hu',password:'secret-password-123',accountType:'private'};
+ await auth.handlers.submit({preventDefault(){},currentTarget:auth});await settle();
+ assert.equal(photoAttempts,1);assert.equal(requests.length,1);assert.equal(progress.active,false);assert.equal(t.document.getElementById('onboarding-save-error').getAttribute('role'),'alert');assert.doesNotMatch(t.document.getElementById('app').innerHTML,/data-action="onboarding-edit"/);
+ const frozen=storedOnboarding(t);assert.equal(frozen.phase,'saving');assert.equal(frozen.creationRequestId,draft.creationRequestId);assert.deepEqual(frozen.completedData.images,images);assert.deepEqual(requests[0].payload,frozen.completedData);
+ await t.click({action:'onboarding-edit'});await settle();assert.equal(t.document.getElementById('entity-form'),null);assert.deepEqual(storedOnboarding(t),frozen,'Even a stale edit action cannot unfreeze an uncertain creation');
+ await t.click({action:'onboarding-save-retry'});await settle();assert.equal(photoAttempts,1,'An uncertain creation retries its complete immutable payload, without uploading photos again');assert.equal(requests.length,2);assert.deepEqual(requests[1],requests[0]);assert.deepEqual(storedOnboarding(t).completedData,frozen.completedData);assert.equal(storedOnboarding(t).creationRequestId,frozen.creationRequestId);assert.doesNotMatch(t.document.getElementById('app').innerHTML,/data-action="onboarding-edit"/);
 });
 
 test('registration conflict lets the same form correct its email and save its unchanged draft exactly once',async()=>{
