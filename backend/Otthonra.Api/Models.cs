@@ -236,6 +236,18 @@ public sealed class Decision
     public int Charged { get; set; }
     public DateTime? RecipientSeenAt { get; set; }
     public DateTime? RefundedAt { get; set; }
+    public DateTime? RetiredAt { get; set; }
+    public int? CurrentSlot { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+public sealed class DecisionChangeReceipt
+{
+    // The client request UUID is the immutable idempotency key across retries.
+    public Guid Id { get; set; }
+    public Guid ActorUserId { get; set; }
+    public Guid SourceDecisionId { get; set; }
+    public string Action { get; set; } = "";
+    public Guid? CreatedDecisionId { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 public sealed class Match
@@ -327,6 +339,7 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
     public DbSet<SearchLocation> SearchLocations => Set<SearchLocation>();
     public DbSet<PropertyNeighborhood> PropertyNeighborhoods => Set<PropertyNeighborhood>();
     public DbSet<Decision> Decisions => Set<Decision>();
+    public DbSet<DecisionChangeReceipt> DecisionChangeReceipts => Set<DecisionChangeReceipt>();
     public DbSet<Match> Matches => Set<Match>();
     public DbSet<Message> Messages => Set<Message>();
     public DbSet<CreditEntry> CreditEntries => Set<CreditEntry>();
@@ -379,6 +392,7 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
     public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
     {
         PreparePublicListingKeys();
+        DiscoveryAlerts.CaptureChanges(this);
         return ActivityNotifications.SaveAsync(this, () => PropertyNeighborhoodIndex.SaveAsync(this,
             () => SearchLocationIndex.SaveAsync(this,
                 () => base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken), cancellationToken), cancellationToken), cancellationToken);
@@ -386,6 +400,7 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
         PreparePublicListingKeys();
+        DiscoveryAlerts.CaptureChanges(this);
         return ActivityNotifications.SaveAsync(this, () => PropertyNeighborhoodIndex.SaveAsync(this,
             () => SearchLocationIndex.SaveAsync(this,
                 () => Task.FromResult(base.SaveChanges(acceptAllChangesOnSuccess)), CancellationToken.None), CancellationToken.None), CancellationToken.None)
@@ -395,6 +410,7 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
     {
         Payments.Configure(b);
         SellerFeedbackSchema.Configure(b);
+        DiscoveryAlerts.ConfigureModel(b);
         b.Entity<User>().ToTable("Users");
         b.Entity<UserReport>().ToTable("UserReports");
         b.Entity<Property>().ToTable("Properties", table =>
@@ -426,6 +442,18 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
         b.Entity<PropertyNeighborhood>().HasKey(location => new { location.PropertyId, location.NeighborhoodId });
         b.Entity<PropertyNeighborhood>().HasIndex(location => new { location.NeighborhoodId, location.PropertyId });
         b.Entity<Decision>().ToTable("Decisions");
+        b.Entity<Decision>().HasQueryFilter(decision => decision.RetiredAt == null);
+        b.Entity<Decision>().Property(decision => decision.CurrentSlot)
+            .HasComputedColumnSql("CASE WHEN `RetiredAt` IS NULL THEN 1 ELSE NULL END", stored: true);
+        b.Entity<DecisionChangeReceipt>().ToTable("DecisionChangeReceipts");
+        b.Entity<DecisionChangeReceipt>().Property(receipt => receipt.Action).HasMaxLength(16).HasCharSet("ascii").UseCollation("ascii_bin");
+        b.Entity<DecisionChangeReceipt>().HasIndex(receipt => receipt.ActorUserId);
+        b.Entity<DecisionChangeReceipt>().HasIndex(receipt => receipt.SourceDecisionId);
+        b.Entity<DecisionChangeReceipt>().HasIndex(receipt => receipt.CreatedDecisionId);
+        b.Entity<DecisionChangeReceipt>().HasOne<User>().WithMany().HasForeignKey(receipt => receipt.ActorUserId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<DecisionChangeReceipt>().HasOne<Decision>().WithMany().HasForeignKey(receipt => receipt.SourceDecisionId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<DecisionChangeReceipt>().HasOne<Decision>().WithMany().HasForeignKey(receipt => receipt.CreatedDecisionId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<DecisionChangeReceipt>().ToTable(table => table.HasCheckConstraint("CK_DecisionChangeReceipt_Action", "`Action` IN ('resend','accept','release')"));
         b.Entity<Match>().ToTable("Matches");
         b.Entity<Message>().ToTable("Messages");
         b.Entity<CreditEntry>().ToTable("CreditEntries");
@@ -447,7 +475,10 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
             nameof(SearchRequest.AirConditioning), nameof(SearchRequest.PrivateGarden) })
             b.Entity<SearchRequest>().Property<bool>(name).HasDefaultValue(false);
         b.Entity<UserReport>().HasIndex(x => new { x.ReporterId, x.EntityKind, x.EntityId, x.Reason }).IsUnique();
-        b.Entity<Decision>().HasIndex(x => new { x.PropertyId, x.SearchRequestId, x.ActorKind }).IsUnique();
+        // NULL current slots preserve every retired version while allowing one live decision per side.
+        b.Entity<Decision>().HasIndex(x => new { x.PropertyId, x.SearchRequestId, x.ActorKind, x.CurrentSlot }).IsUnique();
+        b.Entity<Decision>().HasIndex(x => new { x.PropertyId, x.ActorKind, x.RetiredAt, x.SearchRequestId }).HasDatabaseName("IX_Decisions_PropertyCurrent");
+        b.Entity<Decision>().HasIndex(x => new { x.SearchRequestId, x.ActorKind, x.RetiredAt, x.PropertyId }).HasDatabaseName("IX_Decisions_SearchCurrent");
         b.Entity<Match>().HasIndex(x => new { x.PropertyId, x.SearchRequestId }).IsUnique();
         b.Entity<Match>().HasIndex(x => new { x.PropertyId, x.SellerSeenAt });
         b.Entity<Match>().HasIndex(x => new { x.SearchRequestId, x.BuyerSeenAt });
