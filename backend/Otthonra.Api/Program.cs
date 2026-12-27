@@ -403,10 +403,10 @@ api.MapDelete("/searches/{id:guid}", async (Guid id, AppDb db, ClaimsPrincipal p
     var uid = principal.UserId(); var s = await db.SearchRequests.SingleOrDefaultAsync(x => x.Id == id && x.OwnerId == uid) ?? throw new ApiException(404, "A keresés nem található.");
     s.Archived = true; await ClearArchivedActive(db, uid, id, true); await db.SaveChangesAsync(); return Results.NoContent();
 });
-api.MapGet("/feed", async (bool? includeApproximate, bool? reviewRejected, AppDb db, ClaimsPrincipal principal, CancellationToken cancellationToken) =>
+api.MapGet("/feed", async (bool? includeApproximate, bool? reviewRejected, string? cursor, AppDb db, ClaimsPrincipal principal, CancellationToken cancellationToken) =>
 {
     var user = await CurrentUser(db, principal);
-    return Results.Ok(await RecommendationFeed.GetAsync(db, user, includeApproximate ?? false, cancellationToken, reviewRejected ?? false));
+    return Results.Ok(await RecommendationFeed.GetAsync(db, user, includeApproximate ?? false, cancellationToken, reviewRejected ?? false, cursor));
 });
 api.MapOutgoingRequests();
 api.MapGet("/incoming-likes", async (int? offset, int? limit, string? cursor, AppDb db, ClaimsPrincipal principal, TimeProvider clock, CancellationToken cancellationToken) =>
