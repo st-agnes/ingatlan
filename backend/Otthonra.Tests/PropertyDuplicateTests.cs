@@ -284,6 +284,7 @@ public sealed class PropertyDuplicateDatabaseTests
         {
             await using var cleanup = Context(); var ids = all.Select(property => property.Id).ToArray(); var userIds = owners.Select(owner => owner.Id).ToArray();
             // Scoped evidence cleanup leaves no FK references to disposable facts.
+            await cleanup.Set<DiscoveryAlertChange>().Where(row => row.PropertyId != null && ids.Contains(row.PropertyId.Value)).ExecuteDeleteAsync();
             await cleanup.Set<PropertyDuplicateLink>().Where(row => ids.Contains(row.OriginalPropertyId) || ids.Contains(row.DuplicatePropertyId)).ExecuteDeleteAsync();
             await cleanup.PropertyPhotoAssets.Where(row => userIds.Contains(row.OwnerId)).ExecuteDeleteAsync();
             await cleanup.PropertyNeighborhoods.Where(row => ids.Contains(row.PropertyId)).ExecuteDeleteAsync();
