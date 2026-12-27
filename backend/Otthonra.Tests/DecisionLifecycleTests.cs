@@ -48,4 +48,36 @@ public sealed class DecisionLifecycleTests
         foreach (var action in new[] { "accept", "release", "resend" })
             Assert.Throws<ApiException>(() => DecisionLifecycle.ValidateChange(source, Row(true, Now.AddDays(-1)), action, Now));
     }
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void RejectedReviewUsesTheSameRankKeysetWithoutOffsetsOrHistoricalRows(bool buyer)
+    {
+        var user = new User { ActiveKind = buyer ? "search" : "property" };
+        var property = buyer ? null : new Property { OwnerId = user.Id, LocationId = "area:Debrecen", City = "Debrecen", Type = "Lakás" };
+        var search = buyer ? new SearchRequest { OwnerId = user.Id, LocationIdsJson = "[\"area:Debrecen\"]", Type = "Lakás" } : null;
+        var after = new RecommendationSql.ReviewAfter(Now, true, 100, true, 42m, 60, Guid.NewGuid(), Guid.NewGuid());
+        var query = RecommendationSql.Build(user, property, search, reviewRejected: true, reviewAfter: after, reviewSnapshot: Now);
+        Assert.Contains("d.`RetiredAt` IS NULL", query.Text);
+        Assert.Contains("d.`Liked`=0", query.Text);
+        Assert.Contains("d.`CreatedAt`<=@reviewSnapshot", query.Text);
+        Assert.Contains(buyer ? "ValueForMoney<@reviewValue" : "Specificity<@reviewSpecificity", query.Text);
+        Assert.Contains("PropertyId>@reviewProperty", query.Text);
+        Assert.DoesNotContain("OFFSET", query.Text);
+        Assert.Equal(Now, query.Parameters["reviewSnapshot"]);
+    }
+
+    [Fact]
+    public void AlertCandidateRestrictionPrecedesRankingAndIncludesExactAndPartial()
+    {
+        var user = new User { ActiveKind = "search" };
+        var search = new SearchRequest { OwnerId = user.Id, LocationIdsJson = "[\"area:Debrecen\"]", Type = "Lakás" };
+        var query = RecommendationSql.Build(user, search: search, exact: false,
+            candidateIds: [Guid.NewGuid()], allEligible: true);
+        Assert.Contains("FROM distances WHERE 1=1", query.Text);
+        Assert.Contains("JSON_TABLE(@candidateIds", query.Text);
+        Assert.Contains("LIMIT 500", query.Text);
+        Assert.True(query.Text.IndexOf("JSON_TABLE(@candidateIds", StringComparison.Ordinal)
+            < query.Text.IndexOf("ranked AS", StringComparison.Ordinal));
+    }
 }
