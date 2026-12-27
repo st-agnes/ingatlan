@@ -5233,3 +5233,18 @@ test('public replay reconciliation updates or consumes the buffered source using
   else{assert.equal(ui.ui.getRecommendations()[0].myDecision,choice);assert.equal(ui.ui.getRecommendations()[0].myDecisionId,fresh.myDecisionId);assert.equal(ui.ui.getRecommendationPage().items[0].myDecisionId,fresh.myDecisionId);}
  }
 });
+
+test('an explicit resend retry reuses its receipt after a balance refresh while a new zero-credit action remains blocked',async()=>{
+ const local=createModel({getItem:()=>null,setItem(){}});local.activate('property','own-p1');
+ const snapshot={...local.getState(),credits:2},active=snapshot.active,original=local.feed().find(item=>!item.likedYou),at=new Date().toISOString();
+ const prior={...original,likedYou:false,myDecision:'liked',myDecisionId:'11111111-1111-4111-8111-111111111111',myDecisionAt:new Date(Date.now()-15*86400000).toISOString(),oppositeDecisionLiked:null},fresh={...prior,myDecisionId:'22222222-2222-4222-8222-222222222222',myDecisionAt:at};
+ const context=item=>({available:true,active,item,myDecision:item.myDecision,myDecisionId:item.myDecisionId,myDecisionAt:item.myDecisionAt,compatible:true,compatibilityScore:100,canDecide:false,unavailableReason:'already_liked',credits:snapshot.credits,likeCost:2});
+ let reads=0;const calls=[],readContext=async()=>context(++reads===1?prior:fresh);
+ const ui=await setup({hosted:true,authenticated:true,hash:'#listing/search/'+prior.publicListingKey,getListingContext:readContext,apiOverrides:{getState:async()=>snapshot,getListingContext:readContext,changeDecision:async(item,action,options)=>{calls.push({item,action,options});if(calls.length===1)throw new Error('Az elfogadott kérés válasza elveszett.');return {recorded:false,sourceDecisionId:prior.myDecisionId,decisionId:fresh.myDecisionId,myDecisionId:fresh.myDecisionId,myDecision:'liked',myDecisionAt:at,charged:0,credits:0};}}});
+ const initialReads=reads;await ui.click({action:'decision-change',kind:prior.kind,id:prior.id,change:'resend',decisionId:prior.myDecisionId});assert.equal(calls.length,1);assert.equal(reads,initialReads);
+ ui.ui.getModelState().credits=0; // A compact authoritative balance refresh can arrive before an explicit retry.
+ await ui.click({action:'decision-change',kind:prior.kind,id:prior.id,change:'resend',decisionId:prior.myDecisionId});
+ assert.equal(calls.length,2,'A known request identity can reconcile without buying credits again');assert.equal(calls[0].options.requestId,calls[1].options.requestId);assert.match(calls[1].options.requestId,/^[a-f0-9-]{36}$/i);assert.equal(reads,initialReads+1,'Only the replay reads its current pair context');assert.equal(ui.ui.getPublicListingContext().myDecisionId,fresh.myDecisionId);assert.equal(ui.ui.getModelState().credits,0);assert.doesNotMatch(ui.document.getElementById('modal-root').innerHTML,/Kreditekre van szükséged/);
+ let newWrites=0;const empty=await setup({hosted:true,authenticated:true,hash:'#listing/search/'+prior.publicListingKey,getListingContext:async()=>context(prior),apiOverrides:{getState:async()=>({...snapshot,credits:0}),changeDecision:async()=>{newWrites++;return {recorded:true};}}});
+ await empty.click({action:'decision-change',kind:prior.kind,id:prior.id,change:'resend',decisionId:prior.myDecisionId});assert.equal(newWrites,0,'A new paid action still checks its zero balance before a POST');assert.match(empty.document.getElementById('modal-root').innerHTML,/Kreditekre van szükséged/);
+});
