@@ -297,6 +297,16 @@ public class TestDataSeedTests
     [Fact]
     public void EmbeddedFixturesCoverEveryCountyWithVariedPricesSizesRoomsAndBothHousingTypes()
     {
+        var catalog = TestDataSeed.LoadCatalog();
+        var emptyKeys = (catalog.LifecycleScenarios ?? []).Where(row => row.Case == "empty_initial")
+            .Select(row => row.Profile).ToHashSet(StringComparer.Ordinal);
+        var emptyPropertyIds = catalog.Fixtures.Where(row => row.Kind == "property" && emptyKeys.Contains(row.Key))
+            .Select(row => TestDataSeed.StableId("property:" + row.Key)).ToHashSet();
+        Assert.Equal(2, emptyPropertyIds.Count);
+        Assert.All(Plan.Properties.Where(row => emptyPropertyIds.Contains(row.Id)), property =>
+            Assert.DoesNotContain(Plan.Searches, search => property.OwnerId != search.OwnerId && Rules.Compatible(property, search)
+                && AccountTypes.CanInteract(Plan.Users.Single(user => user.Id == property.OwnerId).AccountType,
+                    Plan.Users.Single(user => user.Id == search.OwnerId).AccountType)));
         // These are the embedded startup fixtures deployed to Cloud Run, not a
         // separately constructed selector fixture or the browser-only demo.
         foreach (var region in RegionCatalog.All)
@@ -318,7 +328,7 @@ public class TestDataSeedTests
             Assert.True(searches.Select(item => (item.MinArea, item.MaxArea)).Distinct().Count() >= 6, region.Label);
             Assert.True(searches.Select(item => (item.MinRooms, item.MaxRooms)).Distinct().Count() >= 6, region.Label);
             Assert.All(properties.Where(item => item.Type == "Ház"), item => Assert.True(item.LotArea > 0));
-            Assert.All(properties, property => Assert.Contains(searches, search =>
+            Assert.All(properties.Where(property => !emptyPropertyIds.Contains(property.Id)), property => Assert.Contains(searches, search =>
                 property.OwnerId != search.OwnerId && Rules.Compatible(property, search)
                 && AccountTypes.CanInteract(Plan.Users.Single(user => user.Id == property.OwnerId).AccountType,
                     Plan.Users.Single(user => user.Id == search.OwnerId).AccountType)));

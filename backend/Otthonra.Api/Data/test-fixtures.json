@@ -46539,7 +46539,7 @@
         "address": "",
         "description": "Kitalált tesztadat, nem valódi ingatlanhirdetés. Csendes környezetet, tágas nappalit és saját erkélyt bemutató minta. Eszter budai kereséséhez is illeszkedik.",
         "type": "Nyaraló",
-        "floor": 1,
+        "floor": null,
         "condition": "Jó",
         "building": "Tégla",
         "balcony": true,
@@ -46565,9 +46565,12 @@
         "streetId": "street:2937bd8012e525f2ca74a079",
         "houseNumber": "15",
         "postalCode": "1024",
-        "buildingFloors": 4,
+        "buildingFloors": null,
         "wholeRooms": 3,
-        "halfRooms": 0
+        "halfRooms": 0,
+        "floorIsUpperRange": false,
+        "isAttic": null,
+        "privateGarden": null
       }
     },
     {
@@ -46608,7 +46611,7 @@
         "address": "",
         "description": "Kitalált tesztadat, nem valódi ingatlanhirdetés. Előkészített érdeklődésekkel és értesítésekkel kipróbálható lakás.",
         "type": "Nyaraló",
-        "floor": 2,
+        "floor": null,
         "condition": "Jó",
         "building": "Tégla",
         "balcony": true,
@@ -46636,7 +46639,10 @@
         "streetId": "street:21ddd759144d4137fe363bb6",
         "houseNumber": "88-90",
         "postalCode": "1133",
-        "buildingFloors": 4
+        "buildingFloors": null,
+        "floorIsUpperRange": false,
+        "isAttic": null,
+        "privateGarden": null
       }
     },
     {
@@ -46648,7 +46654,7 @@
         "address": "",
         "description": "Kitalált tesztadat, nem valódi ingatlanhirdetés. Szintetikus teszthirdetés valós, nyilvános épületcím és térképi forráspont alapján Vénkertben; nem Google által ellenőrzött valódi ingatlanhirdetés.",
         "type": "Nyaraló",
-        "floor": 1,
+        "floor": null,
         "condition": "Felújítandó",
         "building": "Tégla",
         "balcony": true,
@@ -46669,7 +46675,7 @@
         "insulated": true,
         "energyRating": "G",
         "energyRatingScheme": "2023",
-        "isAttic": true,
+        "isAttic": null,
         "airConditioning": true,
         "solarPanels": false,
         "parkingTypes": [
@@ -46688,7 +46694,9 @@
         "streetId": "street:aae22ff8e2d0fa698c0291dc",
         "houseNumber": "1",
         "postalCode": "4027",
-        "buildingFloors": 1
+        "buildingFloors": null,
+        "floorIsUpperRange": false,
+        "privateGarden": null
       }
     },
     {
@@ -46727,7 +46735,7 @@
         "address": "",
         "description": "Kitalált tesztadat, nem valódi ingatlanhirdetés. Szintetikus teszthirdetés valós, nyilvános épületcím és térképi forráspont alapján Sestakertben; nem Google által ellenőrzött valódi ingatlanhirdetés.",
         "type": "Nyaraló",
-        "floor": 1,
+        "floor": null,
         "condition": "Jó",
         "building": "Panel",
         "balcony": true,
@@ -46748,7 +46756,7 @@
         "insulated": true,
         "energyRating": "E",
         "energyRatingScheme": "2023",
-        "isAttic": true,
+        "isAttic": null,
         "airConditioning": true,
         "solarPanels": false,
         "parkingTypes": [
@@ -46767,7 +46775,9 @@
         "streetId": "street:6cd1dbc01d7aec3be234b7ba",
         "houseNumber": "32",
         "postalCode": "4032",
-        "buildingFloors": 1
+        "buildingFloors": null,
+        "floorIsUpperRange": false,
+        "privateGarden": null
       }
     },
     {

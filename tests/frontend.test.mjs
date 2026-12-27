@@ -5195,3 +5195,16 @@ test('releasing an API already_passed context restores normal detail decisions w
  const initial=contextReads;await ui.click({action:'decision-change',kind:'property',id:candidate.id,change:'release'});
  assert.equal(writes,1);assert.equal(contextReads,initial);const released=ui.ui.getPublicListingContext();assert.equal(released.myDecision,null);assert.equal(released.myDecisionId,null);assert.equal(released.unavailableReason,null);assert.equal(released.canDecide,true);assert.match(publicListingHelpers.listingDecisionMarkup(released,{kind:'property'}),/data-action="public-listing-decision"/);
 });
+
+test('a replayed release reconciles only its pair instead of erasing a newer judgment from another tab',async()=>{
+ for(const choice of ['passed','liked']){
+  const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState(),active=snapshot.active,original=local.feed()[0],at=new Date().toISOString();
+  const old={...original,myDecision:'passed',myDecisionId:'11111111-1111-4111-8111-111111111111',myDecisionAt:at},fresh={...original,myDecision:choice,myDecisionId:'22222222-2222-4222-8222-222222222222',myDecisionAt:at};
+  let reads=0,writes=0;
+  const ui=await setup({hosted:true,authenticated:true,hash:'#discover',apiOverrides:{getState:async()=>snapshot,recommendations:async options=>options?.reviewRejected?{active,items:[old],stage:'exact',reviewRejected:true,nextCursor:null}:{active,items:[],stage:'empty',hasJudged:true,hasRejected:true},changeDecision:async()=>{writes++;return {recorded:false,sourceDecisionId:old.myDecisionId,decisionId:null,myDecision:null,charged:0,credits:snapshot.credits,hasRejected:choice==='passed'};},getListingContext:async()=>{reads++;return {available:true,active,item:fresh,myDecision:choice,myDecisionId:fresh.myDecisionId,myDecisionAt:at,compatible:true,compatibilityScore:100,unavailableReason:'already_'+choice,canDecide:false};}}});
+  await ui.click({action:'review-rejected'});await ui.click({action:'decision-change',kind:old.kind,id:old.id,change:'release',decisionId:old.myDecisionId});
+  assert.equal(writes,1);assert.equal(reads,1,'Only an idempotent replay needs one current pair context');
+  if(choice==='passed'){assert.equal(ui.ui.getRecommendations()[0].myDecisionId,fresh.myDecisionId);assert.equal(ui.ui.getRecommendations()[0].myDecision,'passed');}
+  else assert.equal(ui.ui.getRecommendations().length,0,'A newer positive judgment removes the stale rejected card');
+ }
+});

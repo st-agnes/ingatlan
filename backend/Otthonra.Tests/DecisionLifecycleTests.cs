@@ -76,6 +76,8 @@ public sealed class DecisionLifecycleTests
             candidateIds: [Guid.NewGuid()], allEligible: true);
         Assert.Contains("FROM distances WHERE 1=1", query.Text);
         Assert.Contains("JSON_TABLE(@candidateIds", query.Text);
+        Assert.Contains("CONVERT(ids.id USING ascii) COLLATE ascii_general_ci", query.Text);
+        Assert.DoesNotContain("SELECT ids.id COLLATE ascii_general_ci", query.Text);
         Assert.Contains("LIMIT 500", query.Text);
         Assert.True(query.Text.IndexOf("JSON_TABLE(@candidateIds", StringComparison.Ordinal)
             < query.Text.IndexOf("ranked AS", StringComparison.Ordinal));

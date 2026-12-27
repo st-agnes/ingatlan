@@ -192,6 +192,7 @@ async function runLifecycleMode(){
   const own=(await api('/discovery-alerts',{token:buyer.token})).items;
   assert.equal(own.filter(item=>item.id===search.id).length,1);
   const property=await makeProperty(seller,'Új ajánlat az értesítéshez',{houseNumber:'701'});
+  assert.ok((await api('/feed',{token:buyer.token})).items.some(item=>item.propertyId===property.id),'The new source must satisfy the ordinary canonical feed before checking alerts');
   f.alerts={search,property,drained,path:alertPath,before:(await page(buyer)).items.filter(item=>item.kind==='discovery_available'&&hasTarget(item,'search',search.id)).length};
   await saveLifecycle(f);
   console.log('Discovery alert MySQL fixture: exhausted owner feed, foreign/anonymous guards and one idempotent subscription prepared with a new compatible source.');
@@ -199,7 +200,8 @@ async function runLifecycleMode(){
  }
  if(mode==='--lifecycle-alerts-run'){
   await api('/test/activity/discovery-alerts/run',{method:'POST',status:401});
-  await api('/test/activity/discovery-alerts/run',{token:buyer.token,method:'POST'});
+  const checked=await api('/test/activity/discovery-alerts/run',{token:buyer.token,method:'POST'});
+  if(checked.emitted===0){const diagnostic=await readFile(resolve('.local/dev.log'),'utf8'),start=diagnostic.lastIndexOf('A discovery alert batch failed');if(start>=0)console.log(diagnostic.slice(start,start+6000));}
   const notice=await onlyNotice(buyer,'discovery_available',item=>hasTarget(item,'search',f.alerts.search.id));
   assert.equal(notice.readAt,null);
   await active(buyer,'search',cases.release.search.id);

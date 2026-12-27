@@ -118,6 +118,9 @@ if mode.startswith('--lifecycle'):
 
     if mode == '--lifecycle-alerts-due':
         search = guid(fixture['alerts']['search']['id'])
+        if 'subscriptionId' not in fixture['alerts']:
+            prop = guid(fixture['alerts']['property']['id'])
+            assert int(query(f"SELECT COUNT(*) FROM DiscoveryAlertChanges WHERE PropertyId='{prop}'")[0]) >= 1, 'A committed new property must leave a durable discovery outbox row'
         rows = query(f"SELECT Id FROM DiscoveryAlertSubscriptions WHERE UserId='{buyer}' AND SearchRequestId='{search}'")
         assert len(rows) == 1
         subscription = guid(rows[0])

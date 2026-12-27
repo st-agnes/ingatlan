@@ -897,6 +897,24 @@ async function skipRejectedRecommendation(){
  if(discoveryMotion===motion)cancelDiscoveryMotion();
  consumeDiscoveryPair(item);imageIndex=0;await repaintCachedDiscovery({animate:true});
 }
+async function reconcileDecisionChangeReplay(scope,item,view,context,result){
+ if(typeof scope.model.getListingContext!=='function')throw new Error('Frissítsd az adatlapot a kérelem aktuális állapotához.');
+ const key=item.publicListingKey||view?.detail?.key;if(!key)throw new Error('Frissítsd az adatlapot a kérelem aktuális állapotához.');
+ const latest=await scope.model.getListingContext(item.kind,key);
+ if(!currentDecisionScope(scope,{criteria:true,view:true})||view&&(!currentListingConnectionView(view)||view.context!==context))return;
+ if(!latest||!sameActive(latest.active,scope.active)||decisionPairKey(latest.item)!==decisionPairKey(item)){workspaceNeedsRefresh=true;throw new Error('A profil vagy a hirdetés időközben megváltozott. Frissítsd az oldalt.');}
+ const choice=Object.hasOwn(latest,'myDecision')?latest.myDecision:latest.item.myDecision??null;
+ const fresh={...latest.item,myDecision:choice,myDecisionId:latest.myDecisionId??latest.item.myDecisionId??null,myDecisionAt:latest.myDecisionAt??latest.item.myDecisionAt??null};
+ if(view){
+  const receipt={...result,myDecision:choice,myDecisionId:fresh.myDecisionId,decisionId:fresh.myDecisionId,myDecisionAt:fresh.myDecisionAt,decidedAt:fresh.myDecisionAt,matchId:latest.matchId??null};
+  view.connection=latest.existingConnection?.connected?latest.existingConnection:null;
+  patchPublicDecision(view,{...latest,item:fresh},receipt,choice==='liked',null);
+ }else{
+  const blocked=latest.matchId||latest.existingConnection?.connected||['already_connected','own_listing','agent_pair_forbidden'].includes(latest.unavailableReason);
+  if(choice==='liked'||blocked||latest.compatible!==true||Number(latest.compatibilityScore??fresh.score??0)<20){consumeDiscoveryPair(item);await repaintCachedDiscovery({animate:true});}
+  else{feed=feed.map(row=>decisionPairKey(row)===decisionPairKey(item)?fresh:row);if(recommendationPage)recommendationPage={...recommendationPage,items:feed};drawWorkspace();}
+ }
+}
 async function changeRequestDecision(kind,id,action,{gesture=null,expectedSourceId=null}={}){
  if(busy||!ensureWorkspaceSession()||!['resend','accept','release'].includes(action)||typeof model?.changeDecision!=='function')return;
  const view=isPublicListing()?publicListingView:null,context=view?.context,item=view?{...context?.item,...(context?.myDecisionId?{myDecisionId:context.myDecisionId,myDecision:context.myDecision,myDecisionAt:context.myDecisionAt}:{})}:feed[0];
@@ -911,6 +929,7 @@ async function changeRequestDecision(kind,id,action,{gesture=null,expectedSource
   catch(error){if(error.status===402&&release()&&currentDecisionScope(scope,{view:true})){openCreditsNeeded({cost,credits:state.credits});return;}throw error;}
   if(motion)await motion.finished;
   if(!result||!release()||!applyDecisionReceipt(result,scope))return;
+  if(result.recorded===false){await reconcileDecisionChangeReplay(scope,item,view,context,result);return;}
   const myDecision=Object.hasOwn(result,'myDecision')?result.myDecision:action==='release'?null:'liked';
   const patched={...item,myDecision,myDecisionId:result.myDecisionId||result.decisionId||null,myDecisionAt:result.myDecisionAt||result.decidedAt||null};
   if(!currentDecisionScope(scope,{criteria:true,view:true})||view&&view.context!==context)return;
@@ -2495,7 +2514,7 @@ function activityScrollMarkup(category){const meta=activityPageMeta(category);re
 function incomingLikesPage(){
  if(!activeEntity())return empty('Válassz aktív profilt.','Aktiválj egy ingatlant vagy keresést, hogy lásd az érdeklődőket.','inbox','Profil kiválasztása','activate');
  const valid=incoming.filter(item=>!incomingIsRejected(item)&&!incomingIsExpired(item)),expired=incoming.filter(item=>!incomingIsRejected(item)&&incomingIsExpired(item)),rejected=incoming.filter(incomingIsRejected);
- return incoming.length||incomingPage?.hasMore?`<section id="incoming-feed" class="activity-card-feed"><div id="incoming-valid-grid" class="incoming-grid connection-grid"${valid.length?'':' hidden'}>${valid.map(item=>connectionCardMarkup(item)).join('')}</div><section class="incoming-expired-section"${expired.length?'':' hidden'}><h2>Lejárt kérelmek</h2><div id="incoming-expired-grid" class="incoming-grid connection-grid">${expired.map(item=>connectionCardMarkup(item)).join('')}</div></section><section class="incoming-rejected-section incoming-expired-section"${rejected.length?'':' hidden'}><h2>Elutasított kérelmek</h2><div id="incoming-rejected-grid" class="incoming-grid connection-grid">${rejected.map(item=>connectionCardMarkup(item)).join('')}</div></section>${activityScrollMarkup('incoming')}</section>`:empty(isSeller()?'Még nincs beérkező érdeklődés':'Még nincs beérkező ingatlan',isSeller()?'Ha valakinek megtetszik az ingatlanod, itt fog megjelenni.':'Ha valakinek van számodra olyan ingatlana, ami a keresésed alapján érdekes lehet, itt fog megjelenni.','inbox','Felfedezés','recommended');
+ return incoming.length||incomingPage?.hasMore?`<section id="incoming-feed" class="activity-card-feed"><div id="incoming-valid-grid" class="incoming-grid connection-grid"${valid.length?'':' hidden'}>${valid.map(item=>connectionCardMarkup(item)).join('')}</div><section class="incoming-expired-section incoming-history-section"${expired.length?'':' hidden'}><h2>Lejárt kérelmek</h2><div id="incoming-expired-grid" class="incoming-grid connection-grid">${expired.map(item=>connectionCardMarkup(item)).join('')}</div></section><section class="incoming-rejected-section incoming-history-section"${rejected.length?'':' hidden'}><h2>Elutasított kérelmek</h2><div id="incoming-rejected-grid" class="incoming-grid connection-grid">${rejected.map(item=>connectionCardMarkup(item)).join('')}</div></section>${activityScrollMarkup('incoming')}</section>`:empty(isSeller()?'Még nincs beérkező érdeklődés':'Még nincs beérkező ingatlan',isSeller()?'Ha valakinek megtetszik az ingatlanod, itt fog megjelenni.':'Ha valakinek van számodra olyan ingatlana, ami a keresésed alapján érdekes lehet, itt fog megjelenni.','inbox','Felfedezés','recommended');
 }
 function cancelActivityPaging(){
  activityPagingCleanup?.();activityPagingCleanup=null;
@@ -2513,7 +2532,7 @@ function appendActivityCards(category,added){
   const valid=document.getElementById('incoming-valid-grid'),expired=document.getElementById('incoming-expired-grid'),rejected=document.getElementById('incoming-rejected-grid');
   if(typeof valid?.insertAdjacentHTML!=='function'||typeof expired?.insertAdjacentHTML!=='function'||typeof rejected?.insertAdjacentHTML!=='function'){drawWorkspace();return;}
   for(const item of added)(incomingIsRejected(item)?rejected:incomingIsExpired(item)?expired:valid).insertAdjacentHTML('beforeend',connectionCardMarkup(item));
-  valid.hidden=!incoming.some(item=>!incomingIsRejected(item)&&!incomingIsExpired(item));const section=document.querySelector('.incoming-expired-section:not(.incoming-rejected-section)');if(section)section.hidden=!incoming.some(item=>!incomingIsRejected(item)&&incomingIsExpired(item));const rejectedSection=document.querySelector('.incoming-rejected-section');if(rejectedSection)rejectedSection.hidden=!incoming.some(incomingIsRejected);
+  valid.hidden=!incoming.some(item=>!incomingIsRejected(item)&&!incomingIsExpired(item));const section=document.querySelector('.incoming-expired-section');if(section)section.hidden=!incoming.some(item=>!incomingIsRejected(item)&&incomingIsExpired(item));const rejectedSection=document.querySelector('.incoming-rejected-section');if(rejectedSection)rejectedSection.hidden=!incoming.some(incomingIsRejected);
  }else if(category==='outgoing'){
   if(!appendOutgoingCards(added)){drawWorkspace();return;}
  }else{

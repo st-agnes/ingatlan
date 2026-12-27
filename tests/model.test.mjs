@@ -1556,8 +1556,8 @@ test('expired requests can be resent in a fresh charged round with immutable rep
  t.setClock(REFUND_DEADLINE);const expired=t.m.getListingContext('search',t.item.publicListingKey),refunded=t.m.getState().credits;
  const result=t.m.changeDecision(expired.item,'resend',{requestId:key});
  assert.equal(result.charged,2);assert.equal(result.credits,refunded-2);assert.equal(result.sourceDecisionId,t.decision.id);assert.notEqual(result.decisionId,t.decision.id);assert.equal(result.myDecisionId,result.decisionId);assert.equal(result.myDecision,'liked');assert.equal(result.decidedAt,REFUND_DEADLINE);
- assert.deepEqual(t.m.changeDecision(expired.item,'resend',{requestId:key}),result);
- assert.deepEqual(t.reload().changeDecision(expired.item,'resend',{requestId:key}),result,'A new tab replays the same acknowledged action');
+ assert.deepEqual(t.m.changeDecision(expired.item,'resend',{requestId:key}),{...result,recorded:false,charged:0});
+ assert.deepEqual(t.reload().changeDecision(expired.item,'resend',{requestId:key}),{...result,recorded:false,charged:0},'A new tab replays the same acknowledged action without a fresh charge');
  assert.equal(refunds(t.m).length,1);const state=t.m.getState(),old=state.decisions.find(row=>row.id===t.decision.id),current=state.decisions.find(row=>row.id===result.decisionId);
  assert.equal(old.createdAt,REFUND_START);assert.equal(old.retiredAt,REFUND_DEADLINE);assert.equal(current.createdAt,REFUND_DEADLINE);assert.equal(current.retiredAt??null,null);assert.equal(t.m.outgoingRequests().items.filter(row=>row.id===t.item.id).length,1);
  assert.equal(t.m.getListingContext('search',t.item.publicListingKey).item.myDecisionId,result.decisionId);
@@ -1583,7 +1583,7 @@ test('a rejected recipient can release after expiry and later accept the origina
  assert.throws(()=>m.changeDecision(context.item,'release',{requestId:key}),error=>error.status===409);
  at='2026-11-16T12:00:00.000Z';assert.throws(()=>m.changeDecision(context.item,'accept',{requestId:key}),error=>error.status===409);
  const receipt=m.changeDecision(context.item,'release',{requestId:key});assert.equal(receipt.myDecision,null);assert.equal(receipt.decisionId,null);assert.equal(receipt.charged,0);assert.equal(receipt.myDecisionAt,null);
- assert.deepEqual(m.changeDecision(context.item,'release',{requestId:key}),receipt);assert.equal(m.getState().decisions.find(row=>row.id===first.decisionId).retiredAt,at);
+ assert.deepEqual(m.changeDecision(context.item,'release',{requestId:key}),{...receipt,recorded:false});assert.equal(m.getState().decisions.find(row=>row.id===first.decisionId).retiredAt,at);
  const released=m.getListingContext(incoming.kind,incoming.publicListingKey);assert.equal(released.myDecision,null);assert.equal(released.canDecide,true);assert.equal(released.item.oppositeDecisionLiked,true);assert.equal(released.item.incomingDecisionId,incoming.incomingDecisionId);
  assert.equal(m.decide(released.item,true,{listingKey:incoming.publicListingKey}).matchCreated,true,'Late ordinary interest can still use the original sender consent');
 });
@@ -1627,4 +1627,13 @@ test('rejected discovery pages are bounded and transition from ranked exact to p
  memory.setItem(STORAGE_KEY,JSON.stringify(raw));const m=createModel(memory,()=>REFUND_START),first=m.recommendations({reviewRejected:true});assert.equal(first.items.length,50);assert.equal(first.stage,'exact');assert.ok(first.nextCursor);assert.ok(first.nextCursor.length<1500);
  const second=m.recommendations({reviewRejected:true,cursor:first.nextCursor});assert.equal(second.items.length,17);assert.equal(second.stage,'exact');assert.ok(second.nextCursor);const third=m.recommendations({reviewRejected:true,cursor:second.nextCursor});assert.equal(third.stage,'approximate');assert.equal(third.items.length,1);assert.equal(third.items[0].id,'review-partial');assert.equal(third.nextCursor,null);assert.equal(new Set([...first.items,...second.items,...third.items].map(row=>row.id)).size,68);
  assert.throws(()=>m.recommendations({reviewRejected:true,cursor:'invalid'}),/kurzor/);m.activate('search','own-s2');assert.throws(()=>m.recommendations({reviewRejected:true,cursor:first.nextCursor}),/kurzor/);
+});
+
+test('decision change replay reports current credits without changing the immutable action audit or creating another debit',()=>{
+ const t=refundFixture(),requestId='cfca6d4c-e23f-4d4a-9b1d-0616ec9a7119';t.setClock(REFUND_DEADLINE);
+ const expired=t.m.getListingContext('search',t.item.publicListingKey),first=t.m.changeDecision(expired.item,'resend',{requestId}),audit=JSON.parse(t.storage.getItem(STORAGE_KEY)).decisionChangeReceipts.find(row=>row.requestId===requestId);
+ t.m.buyDemoCredits(3);const before=t.m.getState(),replay=t.reload().changeDecision(expired.item,'resend',{requestId}),after=t.reload().getState();
+ assert.equal(replay.recorded,false);assert.equal(replay.charged,0);assert.equal(replay.credits,before.credits);assert.equal(replay.credits,first.credits+3);
+ for(const field of ['sourceDecisionId','decisionId','myDecisionId','myDecision','myDecisionAt','decidedAt','action'])assert.equal(replay[field],first[field],field);
+ assert.equal(after.credits,before.credits);assert.deepEqual(after.ledger,before.ledger);assert.deepEqual(JSON.parse(t.storage.getItem(STORAGE_KEY)).decisionChangeReceipts.find(row=>row.requestId===requestId),audit,'The original action receipt retains its first charge, balance and audit identity');
 });

@@ -779,6 +779,7 @@ export function createDemoCatalog(batch = DEFAULT_BATCH) {
     const original=fixtures.find(item=>item.key===activityKey(source))||fixtures.find(item=>item.key===conversationKey(source))||fixtures.find(item=>item.key===source);
     if(!original)throw new Error('Missing lifecycle fixture source: '+source);
     const item={key:activityKey(key),owner:activityKey(owner),kind:original.kind,input:{...copy(original.input),title:title+titleSuffix,...extra}};
+    if(item.kind==='property'&&item.input.type==='Nyaraló')Object.assign(item.input,{floor:null,buildingFloors:null,floorIsUpperRange:false,isAttic:null,privateGarden:null});
     fixtures.push(item);return item;
   };
   const buyerLifecycle=lifecycleClone('activitybuyer-search-1','activitybuyer-lifecycle-search','activitybuyer','Kapcsolatkérés-próba · Elutasítás után újragondolható keresés',

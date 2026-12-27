@@ -181,7 +181,7 @@ public static class RecommendationSql
         {
             if (candidateIds.Count > 500) throw new ArgumentException("At most 500 candidates are allowed.");
             parameters["candidateIds"] = JsonSerializer.Serialize(candidateIds.Distinct().Select(id => id.ToString("D")));
-            candidateGate = $"AND {(buyer ? "p" : "s")}.`Id` IN (SELECT ids.id COLLATE ascii_general_ci FROM JSON_TABLE(@candidateIds,'$[*]' COLUMNS(id CHAR(36) PATH '$')) ids)";
+            candidateGate = $"AND {(buyer ? "p" : "s")}.`Id` IN (SELECT CONVERT(ids.id USING ascii) COLLATE ascii_general_ci FROM JSON_TABLE(@candidateIds,'$[*]' COLUMNS(id CHAR(36) PATH '$')) ids)";
         }
         if (alertSubscriptionId is Guid subscription && alertEpoch is Guid epoch)
         {
