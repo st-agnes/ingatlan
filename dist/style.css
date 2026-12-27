@@ -1352,7 +1352,7 @@ button.public-author-name:focus-visible{outline:3px solid #cc996d;outline-offset
 
 /* Acknowledged discovery decisions change the card, never the reader's scroll target. */
 .discovery-main{overflow-anchor:none}
-#candidate{touch-action:pan-y;user-select:none;-webkit-user-select:none}
+#candidate{animation:none;touch-action:pan-y;user-select:none;-webkit-user-select:none}
 #candidate img{-webkit-user-drag:none}
 #candidate.discovery-card-arriving{animation:discovery-card-arrival 240ms cubic-bezier(.16,.75,.22,1);transform-origin:center 25%}
 #candidate.discovery-card-dragging,#candidate.discovery-card-departing{will-change:transform,opacity}

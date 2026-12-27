@@ -240,7 +240,7 @@ async function startDecisionMotionSample(page){
    const candidate=document.getElementById('candidate');
    if(old?.isConnected){const matrix=new DOMMatrixReadOnly(getComputedStyle(old).transform);sample.out.push(matrix.m41);}
    if(candidate&&candidate!==old){const matrix=new DOMMatrixReadOnly(getComputedStyle(candidate).transform);sample.incoming.push(Math.hypot(matrix.m11,matrix.m12));}
-   if(window.decisionMotion===sample&&performance.now()-sample.started<1000)requestAnimationFrame(frame);
+   if(window.decisionMotion===sample&&performance.now()-sample.started<3000)requestAnimationFrame(frame);
   };requestAnimationFrame(frame);
  });
 }
@@ -254,12 +254,17 @@ async function touchDrag(page,selector,dx,dy=0,{cancel=false}={}){
   if(hit!==element&&!element.contains(hit))throw new Error('The intended swipe target is covered');return{x,y};
  });
  await startDecisionMotionSample(page);
+ const initialScroll=await page.evaluate(()=>scrollY);
  const cdp=await page.context().newCDPSession(page),point=(x,y)=>({id:0,x,y,radiusX:4,radiusY:4,force:1});
  try{
   await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point(start.x,start.y)]});
-  for(let step=1;step<=8;step++){await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[point(start.x+dx*step/8,start.y+dy*step/8)]});await page.waitForTimeout(16);}
+  for(let step=1;step<=8;step++){
+   await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[point(start.x+dx*step/8,start.y+dy*step/8)]});await page.waitForTimeout(16);
+   if(step===4&&Math.abs(dx)>Math.abs(dy)*2){const movement=await page.locator('#candidate').evaluate(element=>new DOMMatrixReadOnly(getComputedStyle(element).transform).m41);assert.ok(Math.sign(movement)===Math.sign(dx)&&Math.abs(movement)>=Math.abs(dx)/3,'The card follows the finger before release, including immediately after an arrival');}
+  }
   await cdp.send('Input.dispatchTouchEvent',{type:cancel?'touchCancel':'touchEnd',touchPoints:[]});
  }finally{await cdp.detach();}
+ return initialScroll;
 }
 async function verifyDecisionFeedback(browser){
  const context=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,reducedMotion:'no-preference'});await mockMapTiles(context);
@@ -281,6 +286,7 @@ async function verifyDecisionFeedback(browser){
     for(const key of ['getState','recommendations','pendingFeedback']){const method=model[key];if(typeof method==='function')model[key]=function(...args){window.decisionFeedbackReads[key]=(window.decisionFeedbackReads[key]||0)+1;return method.apply(this,args);};}
     const decide=model.decide;model.decide=function(...args){window.discoveryWrites++;return decide.apply(this,args);};
    });
+   const descriptionSelector='#candidate .seller-description';
    async function advance(action,{reduced=false,selector=null}={}){
     if(!selector)await page.evaluate(()=>window.scrollTo(0,250));
     const before=await page.evaluate(()=>({scrollY,title:document.querySelector('#candidate h2')?.textContent,writes:window.discoveryWrites}));
@@ -304,7 +310,7 @@ async function verifyDecisionFeedback(browser){
    const style=await notice.evaluate(element=>({color:getComputedStyle(element).color,pointerEvents:getComputedStyle(element).pointerEvents,duration:getComputedStyle(element).animationDuration}));
    const channels=style.color.match(/\d+/g).map(Number);assert.ok(channels[0]>channels[1]*2&&channels[0]>channels[2]*2,'The prominent notice uses red');assert.equal(style.pointerEvents,'none');assert.equal(style.duration,'10s');
    await notice.evaluate(element=>window.firstDiscoveryReceipt=element);
-   await advance('like',{selector:'#candidate .seller-description'});
+   await advance('like',{selector:descriptionSelector});
    assert.equal(await page.evaluate(()=>window.firstDiscoveryReceipt.isConnected),false,'A new decision replaces the still-visible receipt');
    assert.equal(await page.locator('#discovery-interest-feedback').count(),1);await interestNotice(page,'Éva');
    await advance('pass',{selector:'#candidate .listing-title-link'});
@@ -315,11 +321,12 @@ async function verifyDecisionFeedback(browser){
     await page.locator('.property-photo-lightbox-close').tap();assert.equal(await page.evaluate(()=>window.discoveryWrites),writes,'A normal photo tap retains its gallery behavior');
    }
    const beforeCancel=await page.evaluate(()=>window.discoveryWrites);
-   await touchDrag(page,'#candidate .seller-description',110,0,{cancel:true});
+   await touchDrag(page,descriptionSelector,110,0,{cancel:true});
    assert.equal(await page.evaluate(()=>window.discoveryWrites),beforeCancel);assert.equal(await page.locator('#candidate').evaluate(element=>element.style.transform),'','A canceled drag restores the card');
-   await touchDrag(page,'#candidate .seller-description',5,-170);
+   const beforeScroll=await touchDrag(page,descriptionSelector,5,-170);
+   await page.waitForFunction(before=>scrollY>before+20,beforeScroll);
    assert.equal(await page.evaluate(()=>window.discoveryWrites),beforeCancel,'A vertical scroll never becomes a decision');
-   await page.emulateMedia({reducedMotion:'reduce'});await advance('pass',{reduced:true});await advance('like',{reduced:true,selector:'#candidate .seller-description'});
+   await page.emulateMedia({reducedMotion:'reduce'});await advance('pass',{reduced:true});await advance('like',{reduced:true,selector:descriptionSelector});
    assert.deepEqual(await page.evaluate(()=>window.decisionFeedbackReads),{},'Buffered swaps and confirmation do not reload account/feed/feedback');
    const final=await readState(page),likes=final.decisions.filter(decision=>decision.liked).length;
    assert.equal(final.decisions.length,await page.evaluate(()=>window.discoveryWrites));assert.equal(final.credits,100-(kind==='property'?likes*2:0),'Each interest charges only its normal authoritative cost');
