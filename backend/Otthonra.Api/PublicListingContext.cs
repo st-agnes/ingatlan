@@ -14,7 +14,8 @@ public sealed record ListingInteractionContext(bool Available, ListingActiveSumm
     string? MyDecision = null, Guid? MatchId = null, bool Compatible = false, bool IsExact = false,
     int CompatibilityScore = 0, int LikeCost = 0, int Credits = 0, bool CanDecide = false,
     bool RequiresApproximateConsent = false, bool HasUnseenExact = false, string? UnavailableReason = null,
-    ListingConnection? ExistingConnection = null);
+    ListingConnection? ExistingConnection = null, Guid? MyDecisionId = null, DateTime? MyDecisionAt = null,
+    Guid? OppositeDecisionId = null, DateTime? OppositeDecisionAt = null, bool? OppositeDecisionLiked = null);
 public sealed record PublicListingMap(string Kind, bool Available, string[] LocationIds, string? ExternalUrl = null);
 
 /// <summary>Shared public pages use ordinary active-profile authorization and decision endpoints.</summary>
@@ -70,8 +71,8 @@ public static class PublicListingContext
                 ? connectionRow.MatchId : null;
             var alreadyConnected = connectionRow is not null && matchId is null;
             var oppositeKind = buyer ? "property" : "search";
-            var incoming = await db.Decisions.AsNoTracking().Where(row => row.PropertyId == property.Id && row.SearchRequestId == search.Id && row.ActorKind == oppositeKind && row.ActorUserId == targetOwner.Id && row.Liked)
-                .Select(row => new { row.Id, row.RecipientSeenAt, row.CreatedAt }).SingleOrDefaultAsync(cancellationToken);
+            var incoming = await db.Decisions.AsNoTracking().Where(row => row.PropertyId == property.Id && row.SearchRequestId == search.Id && row.ActorKind == oppositeKind && row.ActorUserId == targetOwner.Id )
+                .Select(row => new { row.Id, row.RecipientSeenAt, row.CreatedAt, row.Liked }).SingleOrDefaultAsync(cancellationToken);
             // A later criteria/type change may make an unanswered request
             // ineligible. Its original sender/time/deadline are still visible;
             // only the decision actions require current eligibility.
@@ -82,18 +83,20 @@ public static class PublicListingContext
             // this compact page context. Its full editor DTO stays owner-only.
             var item = new FeedItem(SafeCard(Dto.Property(property, false, seller.AccountType, ownerGivenName: seller.FirstName), property.Title, property.Description, "Eladó ingatlan"),
                 SafeCard(Dto.Search(search, seeker.AccountType, own: buyer, ownerGivenName: seeker.FirstName), search.Title, search.Description, "Keresés"), property.Id, search.Id,
-                evaluation.Score, evaluation.Reasons, pendingIncoming && incoming is not null, evaluation.IsExact,
+                evaluation.Score, evaluation.Reasons, incoming is { Liked: true }, evaluation.IsExact,
                 MatchingRanking.ValueForMoney(property), MatchingRanking.Prepare(search, sellerPerspective: !buyer).Specificity, evaluation.MatchDetails,
-                pendingIncoming ? incoming?.Id : null, pendingIncoming ? incoming?.RecipientSeenAt : null,
-                pendingIncoming ? incoming?.CreatedAt.AddDays(LikeRefundPolicy.ResponseDays) : null,
-                pendingIncoming && incoming is not null && incoming.CreatedAt.AddDays(LikeRefundPolicy.ResponseDays) <= DateTime.UtcNow,
-                pendingIncoming ? incoming?.CreatedAt : null);
+                incoming is { Liked: true } ? incoming.Id : null, incoming is { Liked: true } ? incoming.RecipientSeenAt : null,
+                incoming is { Liked: true } ? incoming.CreatedAt.AddDays(LikeRefundPolicy.ResponseDays) : null,
+                incoming is { Liked: true } && incoming.CreatedAt.AddDays(LikeRefundPolicy.ResponseDays) <= DateTime.UtcNow,
+                incoming is { Liked: true } ? incoming.CreatedAt : null, prior?.Id, prior?.CreatedAt,
+                prior is null ? null : prior.Liked ? "liked" : "passed", incoming?.Id, incoming?.CreatedAt, incoming?.Liked);
             var myDecision = prior is null ? null : prior.Liked ? "liked" : "passed";
             var reason = alreadyConnected ? "already_connected" : prior is not null ? "already_" + myDecision : matchId.HasValue ? "already_matched"
                 : !evaluation.Eligible ? "incompatible" : null;
             var result = new ListingInteractionContext(true, active, item, myDecision, matchId, evaluation.Eligible,
                 evaluation.IsExact, evaluation.Score, cost, user.Credits, awaitingDecision,
-                false, false, reason, alreadyConnected ? PublicListingConnections.From(connectionRow) : null);
+                false, false, reason, alreadyConnected ? PublicListingConnections.From(connectionRow) : null,
+                prior?.Id, prior?.CreatedAt, incoming?.Id, incoming?.CreatedAt, incoming?.Liked);
             await snapshot.CommitAsync(cancellationToken);
             return Results.Ok(result);
         }).RequireAuthorization();
