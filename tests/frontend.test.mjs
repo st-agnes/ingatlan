@@ -5185,3 +5185,13 @@ test('the last rejected review card with no continuation leaves an actionable em
  await ui.click({action:'review-rejected'});await ui.click({action:'review-rejected-next'});await settle();
  const html=ui.document.getElementById('app').innerHTML;assert.match(html,/data-action="discovery-alert-toggle"/);assert.doesNotMatch(html,/Ajánlatok frissítése…/);assert.equal(ui.ui.getRecommendations().length,0);
 });
+
+test('releasing an API already_passed context restores normal detail decisions without another listing read',async()=>{
+ const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState(),candidate=local.feed()[0],key=candidate.publicListingKey;let writes=0,contextReads=0;
+ const prior={...candidate,myDecision:'passed',myDecisionId:'11111111-1111-4111-8111-111111111111',myDecisionAt:new Date(Date.now()-86400000).toISOString(),oppositeDecisionLiked:null};
+ const context={available:true,active:snapshot.active,item:prior,myDecision:'passed',myDecisionId:prior.myDecisionId,myDecisionAt:prior.myDecisionAt,compatible:true,canDecide:false,unavailableReason:'already_passed',credits:snapshot.credits,likeCost:0};
+ const ui=await setup({hosted:true,authenticated:true,hash:'#listing/property/'+key,getListingContext:async()=>{contextReads++;return context;},apiOverrides:{getState:async()=>snapshot,changeDecision:async()=>{writes++;return {recorded:true,sourceDecisionId:prior.myDecisionId,decisionId:null,myDecision:null,charged:0,credits:snapshot.credits,hasRejected:false};}}});
+ assert.match(ui.document.getElementById('app').innerHTML,/Elutasítás feloldása/);
+ const initial=contextReads;await ui.click({action:'decision-change',kind:'property',id:candidate.id,change:'release'});
+ assert.equal(writes,1);assert.equal(contextReads,initial);assert.match(ui.document.getElementById('app').innerHTML,/data-action="public-listing-decision"/);
+});

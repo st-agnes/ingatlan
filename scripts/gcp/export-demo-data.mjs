@@ -2,10 +2,10 @@
 import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {dirname, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
-import {DEMO_PASSWORD, DEMO_USERS, DEMO_FIXTURES, DEMO_FEEDBACK_SCENARIOS, DEMO_ACTIVITY_SCENARIOS} from './demo-data.mjs';
+import {DEMO_PASSWORD, DEMO_USERS, DEMO_FIXTURES, DEMO_FEEDBACK_SCENARIOS, DEMO_ACTIVITY_SCENARIOS, DEMO_LIFECYCLE_SCENARIOS} from './demo-data.mjs';
 import {neighborhoods} from '../../dist/neighborhoods-data.js';
 
-export const TEST_FIXTURE_VERSION = '20261227-test-fixtures-v23';
+export const TEST_FIXTURE_VERSION = '20261227-test-fixtures-v24';
 export const TEST_FIXTURE_PATH = fileURLToPath(new URL('../../backend/Otthonra.Api/Data/test-fixtures.json', import.meta.url));
 export const DEMO_ADDRESS_PATH = fileURLToPath(new URL('../../dist/demo-property-addresses.js', import.meta.url));
 const addressBookPath=fileURLToPath(new URL('../../backend/Otthonra.Api/Data/test-property-addresses.json',import.meta.url));
@@ -28,7 +28,7 @@ export function renderDemoPropertyAddresses(book) {
     +'export const demoPropertyAddresses = Object.freeze('+JSON.stringify(rows,null,2)+'.map(address=>Object.freeze({...address,neighborhoodNames:Object.freeze(address.neighborhoodNames),neighborhoodIds:Object.freeze(address.neighborhoodIds)})));\n';
 }
 export function renderTestFixtureCatalog() {
-  return JSON.stringify({version:TEST_FIXTURE_VERSION, password:DEMO_PASSWORD, users:DEMO_USERS, fixtures:DEMO_FIXTURES, feedbackScenarios:DEMO_FEEDBACK_SCENARIOS, activityScenarios:DEMO_ACTIVITY_SCENARIOS}, null, 2) + '\n';
+  return JSON.stringify({version:TEST_FIXTURE_VERSION, password:DEMO_PASSWORD, users:DEMO_USERS, fixtures:DEMO_FIXTURES, feedbackScenarios:DEMO_FEEDBACK_SCENARIOS, activityScenarios:DEMO_ACTIVITY_SCENARIOS, lifecycleScenarios:DEMO_LIFECYCLE_SCENARIOS}, null, 2) + '\n';
 }
 export async function exportTestFixtureCatalog({output=TEST_FIXTURE_PATH, browserOutput=DEMO_ADDRESS_PATH, check=false}={}) {
   const expected = renderTestFixtureCatalog();

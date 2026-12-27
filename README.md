@@ -209,3 +209,21 @@ A backend Docker-buildjének kontextusa a tároló gyökere, mert a közös tele
 ## Élesítés
 
 A Docker-alapbeállítások helyi kipróbálásra valók. Éles környezethez Production mód, HTTPS, saját titkok, pontos CORS-origin és kikapcsolt demóadatok szükségesek. A fizetési kulcsokat kizárólag a backend kapja meg. Sémafrissítés előtt készüljön adatbázismentés; az aktuális additív frissítéshez az inicializálásnak engedélyezettnek kell lennie, a további változásokhoz is verziózott frissítés szükséges. A képek jelenleg HTTPS-hivatkozásokkal adhatók meg. Közvetlen képfeltöltés, e-mail-megerősítés, jelszó-visszaállítás és üzemeltetési megfigyelés nincs ebben az első verzióban.
+
+### Kapcsolatfelvételi kérelmek: kipróbálható állapotok (TEST v24)
+
+A következő telepítés visszaállítja a tesztadatokat. Belépés: `aktivitas-kereso@otthonra.local` (Teszt Dóra) vagy `aktivitas-elado@otthonra.local` (Teszt Áron); jelszó: `OtthonraDemo2026!`.
+
+| Mit próbálj ki? | Melyik profillal / hol? |
+| --- | --- |
+| Friss, még válaszra váró kérelem | A kezdetben aktív profil Kimenő menüjében nyisd meg a még érvényes kérelmet. |
+| Lejárt kérelem újraküldése | Ugyanott van látott és nem látott lejárt kérelem; a részletes adatlapon az Újraküldés új, 14 napos kérelmet küld normál kreditáron. |
+| A másik fél által elutasított kérelem | A kezdetben aktív profil Kimenő menüjében; az adatlapon nincs újraküldés, amíg a címzett nem oldja fel az elutasítást. |
+| Saját elutasítás utáni meggondolás | Válts a **Kapcsolatkérés-próba · Elutasítás után újragondolható keresés** (Dóra), illetve **… lakás** (Áron) profilra. A Bejövő lista végén a **Még elfogadható…** hirdetés 5 napos: az adatlapon Mégis elfogadom. |
+| Lejárt kérelem elutasításának feloldása | Ugyanezen a profilon a **Már felszabadítható…** hirdetés 18 napos: az adatlapon Elutasítás feloldása, majd újra megjelennek a döntési gombok. |
+| Eleve nincs találat, értesítés be/ki | **Még nincs találat · Értesítés bekapcsolva/kikapcsolva** (Dóra), illetve **Még nincs kereső · Értesítés bekapcsolva/kikapcsolva** (Áron). |
+| Minden ajánlat elbírálva, korábbi elutasítások újranézése | **Mindent végignéztem · Korábbi elutasítások újragondolása** (Dóra), illetve **Minden keresőt végignéztem · Korábbi elutasítások újragondolása** (Áron). Mindkettőn van egy korábban elutasított ajánlat. |
+| Értesítésből visszatérés a megfelelő profilhoz | Az utóbbi profilokhoz előkészített „Új ajánlások érkeztek” értesítés is tartozik; megnyitása a hozzá tartozó profil felfedezését nyitja. |
+| Értesítések lemondása | A bekapcsolt profil Kereséseim / Saját ingatlanok kártyáján a csengő gombbal. |
+
+Új ajánlásról szóló értesítés tényleges kiváltásához hozz létre a kiválasztott üres profilnak megfelelő, másik fiókhoz tartozó nyaralóhirdetést / nyaralókeresést. Az ellenőrzés háttérben, legfeljebb az ütemezett futáskor történik; nem minden oldalbetöltéskor. A kétféle üres állapothoz a katalógusban külön profilok tartoznak, így ezek kipróbálása nem módosítja a szokásos aktív tesztprofilok bejövő kérelmeit.

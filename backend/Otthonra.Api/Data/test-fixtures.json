@@ -1,5 +1,5 @@
 {
-  "version": "20261227-test-fixtures-v23",
+  "version": "20261227-test-fixtures-v24",
   "password": "OtthonraDemo2026!",
   "users": [
     {
@@ -46295,6 +46295,506 @@
         "airConditioning": false,
         "privateGarden": false
       }
+    },
+    {
+      "key": "activitybuyer-lifecycle-search",
+      "owner": "activitybuyer",
+      "kind": "search",
+      "input": {
+        "districts": [
+          "XIII."
+        ],
+        "description": "Kitalált tesztadat, nem valódi ingatlanhirdetés. Előkészített beérkező érdeklődésekhez és profilváltó értesítésekhez tartozó keresés.",
+        "type": "Lakás",
+        "minPrice": null,
+        "maxPrice": 100000000,
+        "minArea": 40,
+        "maxArea": null,
+        "minRooms": 2,
+        "maxRooms": null,
+        "balcony": false,
+        "elevator": false,
+        "moveIn": "3 hónapon belül",
+        "financing": "Főként önerő",
+        "archived": false,
+        "title": "Kapcsolatkérés-próba · Elutasítás után újragondolható keresés",
+        "city": "Budapest",
+        "locationIds": [
+          "district:Budapest:13"
+        ],
+        "conditions": []
+      }
+    },
+    {
+      "key": "activityseller-lifecycle-property",
+      "owner": "activityseller",
+      "kind": "property",
+      "input": {
+        "neighborhood": "Újlipótváros",
+        "address": "",
+        "description": "Kitalált tesztadat, nem valódi ingatlanhirdetés. Előkészített érdeklődésekkel és értesítésekkel kipróbálható lakás.",
+        "type": "Lakás",
+        "floor": 2,
+        "condition": "Jó",
+        "building": "Tégla",
+        "balcony": true,
+        "elevator": true,
+        "images": [
+          "https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?auto=format&fit=crop&w=1400&q=85",
+          "https://images.unsplash.com/photo-1600607687920-4e2a09cf159d?auto=format&fit=crop&w=1400&q=85"
+        ],
+        "archived": false,
+        "lotArea": null,
+        "hideStreet": true,
+        "hideHouseNumber": true,
+        "constructionYear": null,
+        "constructionYearExact": false,
+        "title": "Kapcsolatkérés-próba · Elutasítás után újragondolható lakás",
+        "city": "Budapest",
+        "district": "XIII.",
+        "locationId": "district:Budapest:13",
+        "price": 68000000,
+        "area": 62,
+        "rooms": 3,
+        "wholeRooms": 3,
+        "halfRooms": 0,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
+        "buildingFloors": 4
+      }
+    },
+    {
+      "key": "lifecycle-buyer-rejected-open-property",
+      "owner": "activityagent",
+      "kind": "property",
+      "input": {
+        "neighborhood": "Újlipótváros",
+        "address": "",
+        "description": "Kitalált tesztadat, nem valódi ingatlanhirdetés. Előkészített érdeklődésekkel és értesítésekkel kipróbálható lakás.",
+        "type": "Lakás",
+        "floor": 2,
+        "condition": "Jó",
+        "building": "Tégla",
+        "balcony": true,
+        "elevator": true,
+        "images": [
+          "https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?auto=format&fit=crop&w=1400&q=85",
+          "https://images.unsplash.com/photo-1600607687920-4e2a09cf159d?auto=format&fit=crop&w=1400&q=85"
+        ],
+        "archived": false,
+        "lotArea": null,
+        "hideStreet": true,
+        "hideHouseNumber": true,
+        "constructionYear": null,
+        "constructionYearExact": false,
+        "title": "Kapcsolatkérés-próba · Még elfogadható ajánlat Dórának",
+        "city": "Budapest",
+        "district": "XIII.",
+        "locationId": "district:Budapest:13",
+        "price": 72000000,
+        "area": 68,
+        "rooms": 3,
+        "wholeRooms": 3,
+        "halfRooms": 0,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
+        "buildingFloors": 4
+      }
+    },
+    {
+      "key": "lifecycle-seller-rejected-open-search",
+      "owner": "activityagent",
+      "kind": "search",
+      "input": {
+        "districts": [
+          "XIII."
+        ],
+        "description": "Kitalált tesztadat, nem valódi ingatlanhirdetés. Előkészített beérkező érdeklődésekhez és profilváltó értesítésekhez tartozó keresés.",
+        "type": "Lakás",
+        "minPrice": null,
+        "maxPrice": 100000000,
+        "minArea": 40,
+        "maxArea": null,
+        "minRooms": 2,
+        "maxRooms": null,
+        "balcony": false,
+        "elevator": false,
+        "moveIn": "3 hónapon belül",
+        "financing": "Önerő",
+        "archived": false,
+        "title": "Kapcsolatkérés-próba · Még elfogadható keresés Áronnak",
+        "city": "Budapest",
+        "locationIds": [
+          "district:Budapest:13"
+        ]
+      }
+    },
+    {
+      "key": "lifecycle-buyer-rejected-expired-property",
+      "owner": "daniel-kozvetito",
+      "kind": "property",
+      "input": {
+        "neighborhood": "Újlipótváros",
+        "address": "",
+        "description": "Kitalált tesztadat, nem valódi ingatlanhirdetés. Előkészített érdeklődésekkel és értesítésekkel kipróbálható lakás.",
+        "type": "Lakás",
+        "floor": 2,
+        "condition": "Jó",
+        "building": "Tégla",
+        "balcony": true,
+        "elevator": true,
+        "images": [
+          "https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?auto=format&fit=crop&w=1400&q=85",
+          "https://images.unsplash.com/photo-1600607687920-4e2a09cf159d?auto=format&fit=crop&w=1400&q=85"
+        ],
+        "archived": false,
+        "lotArea": null,
+        "hideStreet": true,
+        "hideHouseNumber": true,
+        "constructionYear": null,
+        "constructionYearExact": false,
+        "title": "Kapcsolatkérés-próba · Már felszabadítható ajánlat Dórának",
+        "city": "Budapest",
+        "district": "XIII.",
+        "locationId": "district:Budapest:13",
+        "price": 72000000,
+        "area": 68,
+        "rooms": 3,
+        "wholeRooms": 3,
+        "halfRooms": 0,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
+        "buildingFloors": 4
+      }
+    },
+    {
+      "key": "lifecycle-seller-rejected-expired-search",
+      "owner": "kata-kozvetito",
+      "kind": "search",
+      "input": {
+        "districts": [
+          "XIII."
+        ],
+        "description": "Kitalált tesztadat, nem valódi ingatlanhirdetés. Előkészített beérkező érdeklődésekhez és profilváltó értesítésekhez tartozó keresés.",
+        "type": "Lakás",
+        "minPrice": null,
+        "maxPrice": 100000000,
+        "minArea": 40,
+        "maxArea": null,
+        "minRooms": 2,
+        "maxRooms": null,
+        "balcony": false,
+        "elevator": false,
+        "moveIn": "3 hónapon belül",
+        "financing": "Önerő",
+        "archived": false,
+        "title": "Kapcsolatkérés-próba · Már felszabadítható keresés Áronnak",
+        "city": "Budapest",
+        "locationIds": [
+          "district:Budapest:13"
+        ]
+      }
+    },
+    {
+      "key": "activitybuyer-empty-initial-on",
+      "owner": "activitybuyer",
+      "kind": "search",
+      "input": {
+        "districts": [
+          "V."
+        ],
+        "description": "Kitalált tesztadat, nem valódi ingatlanhirdetés. Előkészített beérkező érdeklődésekhez és profilváltó értesítésekhez tartozó keresés.",
+        "type": "Nyaraló",
+        "minPrice": null,
+        "maxPrice": 100000000,
+        "minArea": 20,
+        "maxArea": null,
+        "minRooms": 1,
+        "maxRooms": null,
+        "balcony": false,
+        "elevator": false,
+        "moveIn": "3 hónapon belül",
+        "financing": "Főként önerő",
+        "archived": false,
+        "title": "Még nincs találat · Értesítés bekapcsolva",
+        "city": "Budapest",
+        "locationIds": [
+          "street:c7f7db5bf4053f816abc2de7"
+        ],
+        "conditions": []
+      }
+    },
+    {
+      "key": "activityseller-empty-initial-on",
+      "owner": "activityseller",
+      "kind": "property",
+      "input": {
+        "neighborhood": "Rózsadomb",
+        "address": "",
+        "description": "Kitalált tesztadat, nem valódi ingatlanhirdetés. Csendes környezetet, tágas nappalit és saját erkélyt bemutató minta. Eszter budai kereséséhez is illeszkedik.",
+        "type": "Nyaraló",
+        "floor": 1,
+        "condition": "Jó",
+        "building": "Tégla",
+        "balcony": true,
+        "elevator": false,
+        "images": [
+          "https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?auto=format&fit=crop&w=1400&q=85",
+          "https://images.unsplash.com/photo-1600607687920-4e2a09cf159d?auto=format&fit=crop&w=1400&q=85"
+        ],
+        "archived": false,
+        "lotArea": null,
+        "hideStreet": true,
+        "hideHouseNumber": true,
+        "constructionYear": null,
+        "constructionYearExact": false,
+        "title": "Még nincs kereső · Értesítés bekapcsolva",
+        "city": "Budapest",
+        "district": "II.",
+        "locationId": "district:Budapest:2",
+        "price": 42000000,
+        "area": 62,
+        "rooms": 3,
+        "street": "Keleti Károly utca",
+        "streetId": "street:2937bd8012e525f2ca74a079",
+        "houseNumber": "15",
+        "postalCode": "1024",
+        "buildingFloors": 4,
+        "wholeRooms": 3,
+        "halfRooms": 0
+      }
+    },
+    {
+      "key": "activitybuyer-empty-initial-off",
+      "owner": "activitybuyer",
+      "kind": "search",
+      "input": {
+        "districts": [
+          "V."
+        ],
+        "description": "Kitalált tesztadat, nem valódi ingatlanhirdetés. Előkészített beérkező érdeklődésekhez és profilváltó értesítésekhez tartozó keresés.",
+        "type": "Nyaraló",
+        "minPrice": null,
+        "maxPrice": 100000000,
+        "minArea": 20,
+        "maxArea": null,
+        "minRooms": 1,
+        "maxRooms": null,
+        "balcony": false,
+        "elevator": false,
+        "moveIn": "3 hónapon belül",
+        "financing": "Főként önerő",
+        "archived": false,
+        "title": "Még nincs találat · Értesítés kikapcsolva",
+        "city": "Budapest",
+        "locationIds": [
+          "street:c7f7db5bf4053f816abc2de7"
+        ],
+        "conditions": []
+      }
+    },
+    {
+      "key": "activityseller-empty-initial-off",
+      "owner": "activityseller",
+      "kind": "property",
+      "input": {
+        "neighborhood": "Újlipótváros",
+        "address": "",
+        "description": "Kitalált tesztadat, nem valódi ingatlanhirdetés. Előkészített érdeklődésekkel és értesítésekkel kipróbálható lakás.",
+        "type": "Nyaraló",
+        "floor": 2,
+        "condition": "Jó",
+        "building": "Tégla",
+        "balcony": true,
+        "elevator": true,
+        "images": [
+          "https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?auto=format&fit=crop&w=1400&q=85",
+          "https://images.unsplash.com/photo-1600607687920-4e2a09cf159d?auto=format&fit=crop&w=1400&q=85"
+        ],
+        "archived": false,
+        "lotArea": null,
+        "hideStreet": true,
+        "hideHouseNumber": true,
+        "constructionYear": null,
+        "constructionYearExact": false,
+        "title": "Még nincs kereső · Értesítés kikapcsolva",
+        "city": "Budapest",
+        "district": "XIII.",
+        "locationId": "district:Budapest:13",
+        "price": 42000000,
+        "area": 62,
+        "rooms": 3,
+        "wholeRooms": 3,
+        "halfRooms": 0,
+        "street": "Pannónia utca",
+        "streetId": "street:21ddd759144d4137fe363bb6",
+        "houseNumber": "88-90",
+        "postalCode": "1133",
+        "buildingFloors": 4
+      }
+    },
+    {
+      "key": "lifecycle-buyer-review-property",
+      "owner": "activityagent",
+      "kind": "property",
+      "input": {
+        "neighborhood": "Vénkert",
+        "address": "",
+        "description": "Kitalált tesztadat, nem valódi ingatlanhirdetés. Szintetikus teszthirdetés valós, nyilvános épületcím és térképi forráspont alapján Vénkertben; nem Google által ellenőrzött valódi ingatlanhirdetés.",
+        "type": "Nyaraló",
+        "floor": 1,
+        "condition": "Felújítandó",
+        "building": "Tégla",
+        "balcony": true,
+        "elevator": true,
+        "images": [
+          "https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?auto=format&fit=crop&w=1400&q=85",
+          "https://images.unsplash.com/photo-1600607687920-4e2a09cf159d?auto=format&fit=crop&w=1400&q=85"
+        ],
+        "archived": false,
+        "lotArea": null,
+        "hideStreet": false,
+        "hideHouseNumber": true,
+        "constructionYear": 1998,
+        "constructionYearExact": false,
+        "view": "Panorámás",
+        "ceilingHeight": "3 m alatti",
+        "heatingType": "Távfűtés",
+        "insulated": true,
+        "energyRating": "G",
+        "energyRatingScheme": "2023",
+        "isAttic": true,
+        "airConditioning": true,
+        "solarPanels": false,
+        "parkingTypes": [
+          "Utcai parkolás"
+        ],
+        "title": "Újragondolás-próba · Korábban nem tetsző nyaraló",
+        "city": "Debrecen",
+        "district": "",
+        "locationId": "city:Debrecen",
+        "price": 57000000,
+        "area": 61,
+        "wholeRooms": 3,
+        "halfRooms": 0,
+        "rooms": 3,
+        "street": "Böszörményi út",
+        "streetId": "street:aae22ff8e2d0fa698c0291dc",
+        "houseNumber": "1",
+        "postalCode": "4027",
+        "buildingFloors": 1
+      }
+    },
+    {
+      "key": "activitybuyer-empty-reviewed-search",
+      "owner": "activitybuyer",
+      "kind": "search",
+      "input": {
+        "districts": [],
+        "description": "Kitalált tesztadat, nem valódi ingatlanhirdetés. Előkészített beérkező érdeklődésekhez és profilváltó értesítésekhez tartozó keresés.",
+        "type": "Nyaraló",
+        "minPrice": null,
+        "maxPrice": 100000000,
+        "minArea": 20,
+        "maxArea": null,
+        "minRooms": 1,
+        "maxRooms": null,
+        "balcony": false,
+        "elevator": false,
+        "moveIn": "3 hónapon belül",
+        "financing": "Főként önerő",
+        "archived": false,
+        "title": "Mindent végignéztem · Korábbi elutasítások újragondolása",
+        "city": "Debrecen",
+        "locationIds": [
+          "street:aae22ff8e2d0fa698c0291dc"
+        ],
+        "conditions": []
+      }
+    },
+    {
+      "key": "activityseller-empty-reviewed-property",
+      "owner": "activityseller",
+      "kind": "property",
+      "input": {
+        "neighborhood": "Sestakert",
+        "address": "",
+        "description": "Kitalált tesztadat, nem valódi ingatlanhirdetés. Szintetikus teszthirdetés valós, nyilvános épületcím és térképi forráspont alapján Sestakertben; nem Google által ellenőrzött valódi ingatlanhirdetés.",
+        "type": "Nyaraló",
+        "floor": 1,
+        "condition": "Jó",
+        "building": "Panel",
+        "balcony": true,
+        "elevator": true,
+        "images": [
+          "https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?auto=format&fit=crop&w=1400&q=85",
+          "https://images.unsplash.com/photo-1600607687920-4e2a09cf159d?auto=format&fit=crop&w=1400&q=85"
+        ],
+        "archived": false,
+        "lotArea": null,
+        "hideStreet": false,
+        "hideHouseNumber": true,
+        "constructionYear": 1994,
+        "constructionYearExact": true,
+        "view": "Kertre néző",
+        "ceilingHeight": "3 m alatti",
+        "heatingType": "Hőszivattyú",
+        "insulated": true,
+        "energyRating": "E",
+        "energyRatingScheme": "2023",
+        "isAttic": true,
+        "airConditioning": true,
+        "solarPanels": false,
+        "parkingTypes": [
+          "Utcai parkolás"
+        ],
+        "title": "Minden keresőt végignéztem · Korábbi elutasítások újragondolása",
+        "city": "Debrecen",
+        "district": "",
+        "locationId": "city:Debrecen",
+        "price": 58000000,
+        "area": 62,
+        "wholeRooms": 3,
+        "halfRooms": 0,
+        "rooms": 3,
+        "street": "Egyetem sugárút",
+        "streetId": "street:6cd1dbc01d7aec3be234b7ba",
+        "houseNumber": "32",
+        "postalCode": "4032",
+        "buildingFloors": 1
+      }
+    },
+    {
+      "key": "lifecycle-seller-review-search",
+      "owner": "activityagent",
+      "kind": "search",
+      "input": {
+        "districts": [],
+        "description": "Kitalált tesztadat, nem valódi ingatlanhirdetés. Előkészített beérkező érdeklődésekhez és profilváltó értesítésekhez tartozó keresés.",
+        "type": "Nyaraló",
+        "minPrice": null,
+        "maxPrice": 100000000,
+        "minArea": 20,
+        "maxArea": null,
+        "minRooms": 1,
+        "maxRooms": null,
+        "balcony": false,
+        "elevator": false,
+        "moveIn": "3 hónapon belül",
+        "financing": "Önerő",
+        "archived": false,
+        "title": "Újragondolás-próba · Korábban nem tetsző nyaralókeresés",
+        "city": "Debrecen",
+        "locationIds": [
+          "street:6cd1dbc01d7aec3be234b7ba"
+        ]
+      }
     }
   ],
   "feedbackScenarios": [
@@ -48808,6 +49308,214 @@
       "minutesAgo": 33120,
       "recipientSeen": true,
       "readIncoming": true
+    },
+    {
+      "key": "activity-lifecycle-buyer-rejected-open",
+      "property": "lifecycle-buyer-rejected-open-property",
+      "search": "activitybuyer-lifecycle-search",
+      "actors": [
+        "property"
+      ],
+      "rejectedBy": "search",
+      "minutesAgo": 7200,
+      "recipientSeen": true,
+      "readIncoming": true,
+      "allowApproximate": true
+    },
+    {
+      "key": "activity-lifecycle-seller-rejected-open",
+      "property": "activityseller-lifecycle-property",
+      "search": "lifecycle-seller-rejected-open-search",
+      "actors": [
+        "search"
+      ],
+      "rejectedBy": "property",
+      "minutesAgo": 7200,
+      "recipientSeen": true,
+      "readIncoming": true,
+      "allowApproximate": true
+    },
+    {
+      "key": "activity-lifecycle-buyer-rejected-expired",
+      "property": "lifecycle-buyer-rejected-expired-property",
+      "search": "activitybuyer-lifecycle-search",
+      "actors": [
+        "property"
+      ],
+      "rejectedBy": "search",
+      "minutesAgo": 25920,
+      "recipientSeen": true,
+      "readIncoming": true,
+      "allowApproximate": true
+    },
+    {
+      "key": "activity-lifecycle-seller-rejected-expired",
+      "property": "activityseller-lifecycle-property",
+      "search": "lifecycle-seller-rejected-expired-search",
+      "actors": [
+        "search"
+      ],
+      "rejectedBy": "property",
+      "minutesAgo": 25920,
+      "recipientSeen": true,
+      "readIncoming": true,
+      "allowApproximate": true
+    }
+  ],
+  "lifecycleScenarios": [
+    {
+      "key": "lifecycle-buyer-rejected-open",
+      "profile": "activitybuyer-lifecycle-search",
+      "case": "incoming_rejected_open",
+      "activityScenario": "activity-lifecycle-buyer-rejected-open"
+    },
+    {
+      "key": "lifecycle-seller-rejected-open",
+      "profile": "activityseller-lifecycle-property",
+      "case": "incoming_rejected_open",
+      "activityScenario": "activity-lifecycle-seller-rejected-open"
+    },
+    {
+      "key": "lifecycle-buyer-rejected-expired",
+      "profile": "activitybuyer-lifecycle-search",
+      "case": "incoming_rejected_expired",
+      "activityScenario": "activity-lifecycle-buyer-rejected-expired"
+    },
+    {
+      "key": "lifecycle-seller-rejected-expired",
+      "profile": "activityseller-lifecycle-property",
+      "case": "incoming_rejected_expired",
+      "activityScenario": "activity-lifecycle-seller-rejected-expired"
+    },
+    {
+      "key": "lifecycle-buyer-empty-initial-on",
+      "profile": "activitybuyer-empty-initial-on",
+      "case": "empty_initial",
+      "discoveryAlertsEnabled": true
+    },
+    {
+      "key": "lifecycle-seller-empty-initial-on",
+      "profile": "activityseller-empty-initial-on",
+      "case": "empty_initial",
+      "discoveryAlertsEnabled": true
+    },
+    {
+      "key": "lifecycle-buyer-empty-initial-off",
+      "profile": "activitybuyer-empty-initial-off",
+      "case": "empty_initial",
+      "discoveryAlertsEnabled": false
+    },
+    {
+      "key": "lifecycle-seller-empty-initial-off",
+      "profile": "activityseller-empty-initial-off",
+      "case": "empty_initial",
+      "discoveryAlertsEnabled": false
+    },
+    {
+      "key": "lifecycle-buyer-all-judged",
+      "profile": "activitybuyer-empty-reviewed-search",
+      "case": "empty_all_judged",
+      "property": "lifecycle-buyer-review-property",
+      "search": "activitybuyer-empty-reviewed-search",
+      "negativeActor": "search",
+      "minutesAgo": 2880,
+      "discoveryAlertsEnabled": true,
+      "discoveryNotification": true
+    },
+    {
+      "key": "lifecycle-seller-all-judged",
+      "profile": "activityseller-empty-reviewed-property",
+      "case": "empty_all_judged",
+      "property": "activityseller-empty-reviewed-property",
+      "search": "lifecycle-seller-review-search",
+      "negativeActor": "property",
+      "minutesAgo": 2880,
+      "discoveryAlertsEnabled": false,
+      "discoveryNotification": true
+    },
+    {
+      "key": "lifecycle-buyer-incoming-pending",
+      "profile": "activitybuyer-search-1",
+      "case": "incoming_pending",
+      "activityScenario": "activity-buyer-incoming"
+    },
+    {
+      "key": "lifecycle-buyer-incoming-expired-unseen",
+      "profile": "activitybuyer-search-1",
+      "case": "incoming_expired_unseen",
+      "activityScenario": "activity-expired-buyer-active-unseen"
+    },
+    {
+      "key": "lifecycle-buyer-incoming-expired-seen",
+      "profile": "activitybuyer-search-1",
+      "case": "incoming_expired_seen",
+      "activityScenario": "activity-expired-buyer-active-seen"
+    },
+    {
+      "key": "lifecycle-buyer-outgoing-rejected",
+      "profile": "activitybuyer-search-1",
+      "case": "outgoing_rejected",
+      "activityScenario": "activity-buyer-outgoing-1"
+    },
+    {
+      "key": "lifecycle-buyer-outgoing-expired-unseen",
+      "profile": "activitybuyer-search-1",
+      "case": "outgoing_expired_unseen",
+      "activityScenario": "activity-buyer-outgoing-2"
+    },
+    {
+      "key": "lifecycle-buyer-outgoing-expired-seen",
+      "profile": "activitybuyer-search-1",
+      "case": "outgoing_expired_seen",
+      "activityScenario": "activity-buyer-outgoing-3"
+    },
+    {
+      "key": "lifecycle-buyer-outgoing-pending",
+      "profile": "activitybuyer-search-1",
+      "case": "outgoing_pending",
+      "activityScenario": "activity-buyer-outgoing-4"
+    },
+    {
+      "key": "lifecycle-seller-incoming-pending",
+      "profile": "activityseller-property-1",
+      "case": "incoming_pending",
+      "activityScenario": "activity-seller-incoming"
+    },
+    {
+      "key": "lifecycle-seller-incoming-expired-unseen",
+      "profile": "activityseller-property-1",
+      "case": "incoming_expired_unseen",
+      "activityScenario": "activity-expired-seller-active-unseen"
+    },
+    {
+      "key": "lifecycle-seller-incoming-expired-seen",
+      "profile": "activityseller-property-1",
+      "case": "incoming_expired_seen",
+      "activityScenario": "activity-expired-seller-active-seen"
+    },
+    {
+      "key": "lifecycle-seller-outgoing-rejected",
+      "profile": "activityseller-property-1",
+      "case": "outgoing_rejected",
+      "activityScenario": "activity-seller-outgoing-1"
+    },
+    {
+      "key": "lifecycle-seller-outgoing-expired-unseen",
+      "profile": "activityseller-property-1",
+      "case": "outgoing_expired_unseen",
+      "activityScenario": "activity-seller-outgoing-2"
+    },
+    {
+      "key": "lifecycle-seller-outgoing-expired-seen",
+      "profile": "activityseller-property-1",
+      "case": "outgoing_expired_seen",
+      "activityScenario": "activity-seller-outgoing-3"
+    },
+    {
+      "key": "lifecycle-seller-outgoing-pending",
+      "profile": "activityseller-property-1",
+      "case": "outgoing_pending",
+      "activityScenario": "activity-seller-outgoing-4"
     }
   ]
 }

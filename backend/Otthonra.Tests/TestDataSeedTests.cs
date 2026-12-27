@@ -16,7 +16,7 @@ public class TestDataSeedTests
     [Fact]
     public void EmbeddedCatalogBuildsTheEntireReadyDatasetWithRolesCreditsAndStableIds()
     {
-        Assert.Equal("20261227-test-fixtures-v23", TestDataSeed.CatalogVersion);
+        Assert.Equal("20261227-test-fixtures-v24", TestDataSeed.CatalogVersion);
         Assert.Equal(17, Plan.Users.Length);
         Assert.All(TestDataSeed.LoadCatalog().Users, definition => {
             Assert.False(string.IsNullOrWhiteSpace(definition.FirstName));
@@ -25,18 +25,18 @@ public class TestDataSeedTests
             Assert.Equal(definition.LastName ?? "", user.LastName);
         });
         Assert.Equal(4, Plan.Users.Count(user => user.AccountType == AccountTypes.Agent));
-        Assert.Equal(532, Plan.Properties.Length);
-        Assert.Equal(550, Plan.Searches.Length);
+        Assert.Equal(539, Plan.Properties.Length);
+        Assert.Equal(557, Plan.Searches.Length);
         var commercial = Plan.Properties.Where(property => CommercialAttributes.IsCommercial(property.Type)).ToArray();
         Assert.Equal(17, commercial.Length); Assert.Equal(4, commercial.Select(property => property.CommercialType).Distinct().Count());
         Assert.Contains(commercial, property => property.Floor is null && property.BuildingFloors is null);
         Assert.All(commercial, property => { Assert.Equal(0, property.Rooms); Assert.Null(property.WholeRooms); Assert.Null(property.HalfRooms); });
         Assert.Equal(17, Plan.Searches.Count(search => CommercialAttributes.IsCommercial(search.Type)));
-        Assert.Equal(225, Plan.Credits.Length);
-        Assert.Equal(278, Plan.Decisions.Length);
+        Assert.Equal(229, Plan.Credits.Length);
+        Assert.Equal(288, Plan.Decisions.Length);
         Assert.Equal(8, Plan.Matches.Length);
         Assert.Equal(16, Plan.Messages.Length);
-        Assert.Equal(311, Plan.Notifications.Length);
+        Assert.Equal(317, Plan.Notifications.Length);
         Assert.All(Plan.Users, user => {
             var initial = user.Email.StartsWith("aktivitas-", StringComparison.Ordinal) ? 500 : 100;
             var expectedCharges = Plan.Decisions.Where(item => item.ActorUserId == user.Id).Sum(item => item.Charged);
@@ -50,7 +50,7 @@ public class TestDataSeedTests
             Assert.NotNull(user.ActiveEntityId);
             Assert.Equal(user.Credits, Plan.Credits.Where(credit => credit.UserId == user.Id).Sum(credit => credit.Amount));
         });
-        Assert.Equal(2519, Plan.Users.Sum(user => user.Credits));
+        Assert.Equal(2513, Plan.Users.Sum(user => user.Credits));
         var ids = Plan.Users.Select(user => user.Id).Concat(Plan.Properties.Select(property => property.Id))
             .Concat(Plan.Searches.Select(search => search.Id)).Concat(Plan.Credits.Select(credit => credit.Id))
             .Concat(Plan.FeedbackPackages.Select(package => package.Id))
@@ -78,6 +78,84 @@ public class TestDataSeedTests
                 Assert.True(bound is null || bound >= 1 && decimal.Truncate(bound.Value) == bound, search.Title);
         });
         Assert.Contains(Plan.Properties, property => property.HalfRooms > 0 && property.Rooms % 1 == .5m);
+    }
+
+
+    [Fact]
+    public void NamedLifecycleProfilesMaterializeEveryRequestedExampleWithoutChangingTheInitialSelection()
+    {
+        var catalog = TestDataSeed.LoadCatalog();
+        var scenarios = Assert.IsType<TestLifecycleScenario[]>(catalog.LifecycleScenarios);
+        Assert.Equal(24, scenarios.Length);
+        Assert.Equal(4, scenarios.Count(row => row.Case == "empty_initial"));
+        Assert.Equal(2, scenarios.Count(row => row.Case == "empty_all_judged"));
+        Assert.Equal(2, scenarios.Count(row => row.Case == "incoming_rejected_open"));
+        Assert.Equal(2, scenarios.Count(row => row.Case == "incoming_rejected_expired"));
+        foreach (var role in new[] { "activitybuyer", "activityseller" })
+        {
+            var owner = Plan.Users.Single(user => user.Id == TestDataSeed.StableId("user:" + role));
+            var ownedKeys = catalog.Fixtures.Where(row => row.Owner == role).Select(row => row.Key).ToHashSet();
+            var own = scenarios.Where(row => ownedKeys.Contains(row.Profile)).ToArray();
+            Assert.Equal(12, own.Length);
+            Assert.Equal(new[] { "empty_all_judged", "empty_initial", "incoming_expired_seen", "incoming_expired_unseen",
+                    "incoming_pending", "incoming_rejected_expired", "incoming_rejected_open", "outgoing_expired_seen",
+                    "outgoing_expired_unseen", "outgoing_pending", "outgoing_rejected" },
+                own.Select(row => row.Case).Distinct().Order(StringComparer.Ordinal));
+            foreach (var row in own.Where(row => row.Case.StartsWith("empty_", StringComparison.Ordinal)))
+            {
+                var definition = catalog.Fixtures.Single(fixture => fixture.Key == row.Profile);
+                var entityId = TestDataSeed.StableId(definition.Kind + ":" + row.Profile);
+                var subscription = Assert.Single(Plan.DiscoverySubscriptions, item => item.UserId == owner.Id
+                    && (definition.Kind == "property" ? item.PropertyId : item.SearchRequestId) == entityId);
+                Assert.Equal(row.DiscoveryAlertsEnabled, subscription.Enabled);
+                if (row.Case == "empty_initial")
+                {
+                    Assert.DoesNotContain(Plan.Decisions, item => item.ActorUserId == owner.Id && item.ActorKind == definition.Kind
+                        && (definition.Kind == "property" ? item.PropertyId : item.SearchRequestId) == entityId);
+                    Assert.DoesNotContain(Plan.Notifications, item => item.Kind == "discovery_available" && item.EntityId == entityId);
+                    continue;
+                }
+                var pass = Assert.Single(Plan.Decisions, item => item.ActorUserId == owner.Id && item.ActorKind == definition.Kind
+                    && (definition.Kind == "property" ? item.PropertyId : item.SearchRequestId) == entityId);
+                Assert.False(pass.Liked); Assert.Equal(0, pass.Charged);
+                Assert.DoesNotContain(Plan.Decisions, item => item.PropertyId == pass.PropertyId && item.SearchRequestId == pass.SearchRequestId && item.ActorKind != pass.ActorKind);
+                var observation = Assert.Single(Plan.DiscoveryObservations, item => item.SubscriptionId == subscription.Id);
+                Assert.Equal(subscription.Epoch, observation.Epoch);
+                Assert.Equal(definition.Kind == "property" ? pass.SearchRequestId : pass.PropertyId, observation.CounterpartId);
+                var notification = Assert.Single(Plan.Notifications, item => item.Kind == "discovery_available" && item.EntityId == entityId);
+                Assert.True(notification.CreatedAt < pass.CreatedAt);
+                Assert.Equal(owner.Id, notification.UserId);
+            }
+            Assert.Equal(TestDataSeed.StableId(owner.ActiveKind + ":" + catalog.Users.Single(row => row.Key == role).Active.Key), owner.ActiveEntityId);
+        }
+        Assert.Equal(6, Plan.DiscoverySubscriptions.Length);
+        Assert.Equal(3, Plan.DiscoverySubscriptions.Count(row => row.Enabled));
+        Assert.Equal(2, Plan.DiscoveryObservations.Length);
+    }
+
+    [Theory]
+    [InlineData("missing-profile")]
+    [InlineData("missing-activity")]
+    [InlineData("wrong-case")]
+    [InlineData("duplicate-key")]
+    [InlineData("wrong-negative-actor")]
+    [InlineData("duplicate-subscription")]
+    public void InvalidLifecycleMetadataFailsBeforeAnyResetIsPossible(string fault)
+    {
+        var catalog = TestDataSeed.LoadCatalog();
+        var scenarios = catalog.LifecycleScenarios!.ToArray();
+        var review = Array.FindIndex(scenarios, row => row.Case == "empty_all_judged");
+        var request = Array.FindIndex(scenarios, row => row.ActivityScenario is not null);
+        switch (fault)
+        {
+            case "missing-profile": scenarios[0] = scenarios[0] with { Profile = "missing" }; break;
+            case "missing-activity": scenarios[request] = scenarios[request] with { ActivityScenario = "missing" }; break;
+            case "wrong-case": scenarios[0] = scenarios[0] with { Case = "unknown" }; break;
+            case "duplicate-key": scenarios = [.. scenarios, scenarios[0]]; break;
+            case "wrong-negative-actor": scenarios[review] = scenarios[review] with { NegativeActor = "other" }; break;
+            case "duplicate-subscription": scenarios = [.. scenarios, scenarios[review] with { Key = "another-subscription" }]; break;
+        }
+        Assert.Throws<InvalidOperationException>(() => TestDataSeed.BuildPlan(catalog with { LifecycleScenarios = scenarios }));
     }
 
     [Theory]
@@ -300,7 +378,7 @@ public class TestDataSeedTests
     [Fact]
     public void DeploymentHistoryKeysDistinguishRevisionsAndLocalCatalogVersions()
     {
-        Assert.Equal("local:20261227-test-fixtures-v23", TestDataSeed.RevisionKey(null, TestDataSeed.CatalogVersion));
+        Assert.Equal("local:20261227-test-fixtures-v24", TestDataSeed.RevisionKey(null, TestDataSeed.CatalogVersion));
         Assert.Equal("ci-fixtures-a", TestDataSeed.RevisionKey("ci-fixtures-a", TestDataSeed.CatalogVersion));
         Assert.NotEqual(TestDataSeed.RevisionKey("ci-fixtures-a", TestDataSeed.CatalogVersion), TestDataSeed.RevisionKey("ci-fixtures-b", TestDataSeed.CatalogVersion));
         Assert.NotEqual(TestDataSeed.RevisionKey(null, "catalog-v1"), TestDataSeed.RevisionKey(null, "catalog-v2"));

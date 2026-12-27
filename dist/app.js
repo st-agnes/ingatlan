@@ -826,8 +826,8 @@ async function resolvePublicDecisionMatch(result,scope,view){
 }
 function patchPublicDecision(view,context,result,liked,match){
  if(!currentListingConnectionView(view))return;
- const choice=Object.hasOwn(result,'myDecision')?result.myDecision:liked?'liked':'passed',decisionId=result.myDecisionId||result.decisionId||null,decidedAt=result.myDecisionAt||result.decidedAt||context.myDecisionAt;
- view.context={...context,myDecision:choice,myDecisionId:choice?decisionId:null,myDecisionAt:choice?decidedAt:null,item:{...context.item,myDecision:choice,myDecisionId:choice?decisionId:null,myDecisionAt:choice?decidedAt:null},canDecide:!choice&&!context.unavailableReason&&!result.matchId&&!match,credits:state.credits,matchId:result.matchId||match?.id||null};
+ const choice=Object.hasOwn(result,'myDecision')?result.myDecision:liked?'liked':'passed',decisionId=result.myDecisionId||result.decisionId||null,decidedAt=result.myDecisionAt||result.decidedAt||context.myDecisionAt,unavailableReason=choice===null&&context.unavailableReason==='already_passed'?null:context.unavailableReason;
+ view.context={...context,unavailableReason,myDecision:choice,myDecisionId:choice?decisionId:null,myDecisionAt:choice?decidedAt:null,item:{...context.item,myDecision:choice,myDecisionId:choice?decisionId:null,myDecisionAt:choice?decidedAt:null},canDecide:context.available!==false&&context.compatible===true&&!choice&&!unavailableReason&&!result.matchId&&!match&&!context.existingConnection?.connected,credits:state.credits,matchId:result.matchId||match?.id||null};
  if(match?.partner){view.connection={connected:true,matchId:match.id,contact:match.partner,property:match.property,searchRequest:match.search,unread:match.unread||0,...(Object.hasOwn(match,'seenAt')?{seenAt:match.seenAt}:{})};view.connectionChecked=true;view.connectionError=false;}
  patchPublicListingConnectionContext(view);
  const dock=document.querySelector('.public-listing-decision-dock');if(dock)dock.outerHTML=listingDecisionMarkup(view.context,{kind:view.detail.kind,connection:view.connection,returnPage:listingReturnPage()});

@@ -157,10 +157,13 @@ public static class TestDataSeed
             });
         }
         var activity = TestActivitySeed.Build(catalog.ActivityScenarios, fixtureEntities, users, properties, searches, credits, now);
+        var lifecycle = TestLifecycleSeed.Build(catalog.LifecycleScenarios, catalog.ActivityScenarios, fixtureEntities, users, properties, searches, activity, now);
+        activity = lifecycle.Activity;
         return new(catalog.Version, users.Values.ToArray(), properties.ToArray(), searches.ToArray(), credits.ToArray()) {
             FeedbackPackages = feedbackPackages.ToArray(), Decisions = activity.Decisions,
             Matches = activity.Matches, Messages = activity.Messages, Notifications = activity.Notifications,
-            PropertyImpressions = activity.PropertyImpressions, SearchImpressions = activity.SearchImpressions
+            PropertyImpressions = activity.PropertyImpressions, SearchImpressions = activity.SearchImpressions,
+            DiscoverySubscriptions = lifecycle.Subscriptions, DiscoveryObservations = lifecycle.Observations
         };
     }
 
@@ -325,6 +328,8 @@ public static class TestDataSeed
             db.Messages.AddRange(plan.Messages);
             db.UserNotifications.AddRange(plan.Notifications);
             db.CreditEntries.AddRange(plan.Credits);
+            db.Set<DiscoveryAlertSubscription>().AddRange(plan.DiscoverySubscriptions);
+            db.Set<DiscoveryAlertObservation>().AddRange(plan.DiscoveryObservations);
             await db.SaveChangesAsync(cancellationToken);
             await Execute(db, connection,
                 "INSERT INTO `__OtthonraTestSeeds` (`RevisionId`, `Version`, `AppliedAt`) VALUES (@revision, @version, UTC_TIMESTAMP(6)) ON DUPLICATE KEY UPDATE `Version`=VALUES(`Version`),`AppliedAt`=VALUES(`AppliedAt`)",
@@ -387,7 +392,7 @@ public static class TestDataSeed
 }
 
 public sealed record TestFixtureCatalog(string Version, string Password, TestFixtureUser[] Users, TestFixture[] Fixtures,
-    TestFeedbackScenario[]? FeedbackScenarios = null, TestActivityScenario[]? ActivityScenarios = null);
+    TestFeedbackScenario[]? FeedbackScenarios = null, TestActivityScenario[]? ActivityScenarios = null, TestLifecycleScenario[]? LifecycleScenarios = null);
 public sealed record TestFeedbackScenario(string Key, string Seller, string Buyer, string Property, string Search, int Size);
 public sealed record TestFixtureUser(string Key, string? Name, string Email, string? Phone, string? AccountType, TestFixtureActive Active, int? StartingCredits = null, string? FirstName = null, string? LastName = null);
 public sealed record TestFixtureActive(string Kind, string Key);
@@ -401,6 +406,8 @@ public sealed record TestDataPlan(string Version, User[] Users, Property[] Prope
     public UserNotification[] Notifications { get; init; } = [];
     public PropertyImpression[] PropertyImpressions { get; init; } = [];
     public SearchImpression[] SearchImpressions { get; init; } = [];
+    public DiscoveryAlertSubscription[] DiscoverySubscriptions { get; init; } = [];
+    public DiscoveryAlertObservation[] DiscoveryObservations { get; init; } = [];
 }
 
 public sealed record TestFixtureAddresses(int SchemaVersion, TestFixtureAddress[] Addresses);

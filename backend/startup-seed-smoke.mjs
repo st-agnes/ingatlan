@@ -3,7 +3,7 @@ import {withTestAddress} from './smoke-address.mjs';
 import assert from 'node:assert/strict';
 import {mkdir,readFile,writeFile,chmod} from 'node:fs/promises';
 import {resolve,dirname} from 'node:path';
-import {DEMO_USERS,DEMO_FIXTURES,DEMO_PASSWORD,FEEDBACK_TEST_SCENARIO,DEMO_NEIGHBORHOOD_SCENARIO,DEMO_ACTIVITY_SCENARIOS} from '../scripts/gcp/demo-data.mjs';
+import {DEMO_USERS,DEMO_FIXTURES,DEMO_PASSWORD,FEEDBACK_TEST_SCENARIO,DEMO_NEIGHBORHOOD_SCENARIO,DEMO_ACTIVITY_SCENARIOS,DEMO_LIFECYCLE_SCENARIOS} from '../scripts/gcp/demo-data.mjs';
 import {TEST_FIXTURE_VERSION} from '../scripts/gcp/export-demo-data.mjs';
 import {neighborhoods} from '../dist/neighborhoods-data.js';
 import {streetDemoData} from '../dist/street-demo-data.js';
@@ -22,7 +22,7 @@ if(mode==='--production'){assert.equal(health.deployment,'production');assert.eq
 else{assert.equal(health.deployment,'test');assert.equal(health.testDataVersion,version);}
 const agent=DEMO_USERS.find(user=>user.accountType==='agent'),scenario=FEEDBACK_TEST_SCENARIO,scenarioKeys=new Set([scenario.seller,scenario.buyer]);
 const quarterAccountKeys=new Set(['reka','bence','julia','marton']);
-const activityExpected={activitybuyer:{credits:468,decisions:43,matches:5,ledger:17,notifications:104,unread:100,incoming:64,timely:62},activityseller:{credits:440,decisions:31,matches:4,ledger:33,notifications:101,unread:97,incoming:63,timely:61},activityagent:{credits:490,decisions:7,matches:1,ledger:8,notifications:71,unread:70,incoming:61,timely:61}};
+const activityExpected={activitybuyer:{credits:468,decisions:46,matches:5,ledger:17,notifications:107,unread:101,incoming:64,timely:62},activityseller:{credits:440,decisions:34,matches:4,ledger:33,notifications:104,unread:98,incoming:63,timely:61},activityagent:{credits:487,decisions:9,matches:1,ledger:10,notifications:71,unread:70,incoming:61,timely:61}};
 const secondaryInboxes={activitybuyer:[['search','activitybuyer-search-2',4],['search','activitybuyer-seller-search-1',2]],
  activityseller:[['property','activityseller-property-2',4],['property','activityseller-buyer-property-10',3]],activityagent:[['search','activityagent-search-2',5]]};
 const accounts=[...DEMO_USERS.slice(0,3),agent,...DEMO_USERS.filter(user=>scenarioKeys.has(user.key)||quarterAccountKeys.has(user.key)||Object.hasOwn(activityExpected,user.key))];
@@ -41,6 +41,7 @@ function expectedAccount(user){
   if(source.rejectedBy&&catalog(source.rejectedBy==='property'?source.property:source.search).owner===user.key)decisions++;
   if(source.actors.length===2&&[catalog(source.property).owner,catalog(source.search).owner].includes(user.key))matches++;
  }
+ for(const source of DEMO_LIFECYCLE_SCENARIOS)if(source.negativeActor&&catalog(source.negativeActor==='property'?source.property:source.search).owner===user.key)decisions++;
  const trialCharge=user.key===scenario.seller?10:0;
  return {credits:(user.startingCredits??100)-totalCharged-trialCharge+totalRefunded,decisions,matches,ledger:1+charges+refunds+(trialCharge?1:0)};
 }

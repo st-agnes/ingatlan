@@ -491,6 +491,23 @@ jobs:
           node scripts/dev.mjs --restart
           node backend/activity-notifications-smoke.mjs http://127.0.0.1:3000 --verify
           python3 backend/activity-notifications-store.py "${{ job.services.mysql.id }}"
+      - name: Verify request lifecycle, historical refunds and private recommendation alerts
+        run: |
+          node backend/activity-notifications-smoke.mjs http://127.0.0.1:3000 --lifecycle-create
+          python3 backend/activity-notifications-store.py "${{ job.services.mysql.id }}" --lifecycle-prepare
+          node backend/activity-notifications-smoke.mjs http://127.0.0.1:3000 --lifecycle
+          python3 backend/activity-notifications-store.py "${{ job.services.mysql.id }}" --lifecycle-verify
+          python3 backend/activity-notifications-store.py "${{ job.services.mysql.id }}" --lifecycle-refund-prepare
+          node backend/activity-notifications-smoke.mjs http://127.0.0.1:3000 --lifecycle-refund
+          python3 backend/activity-notifications-store.py "${{ job.services.mysql.id }}" --lifecycle-refund-verify
+          node backend/activity-notifications-smoke.mjs http://127.0.0.1:3000 --lifecycle-alerts-create
+          python3 backend/activity-notifications-store.py "${{ job.services.mysql.id }}" --lifecycle-alerts-due
+          node backend/activity-notifications-smoke.mjs http://127.0.0.1:3000 --lifecycle-alerts-run
+          python3 backend/activity-notifications-store.py "${{ job.services.mysql.id }}" --lifecycle-alerts-due
+          node backend/activity-notifications-smoke.mjs http://127.0.0.1:3000 --lifecycle-alerts-dedup
+          python3 backend/activity-notifications-store.py "${{ job.services.mysql.id }}" --lifecycle-alerts-due
+          node backend/activity-notifications-smoke.mjs http://127.0.0.1:3000 --lifecycle-alerts-disabled
+          python3 backend/activity-notifications-store.py "${{ job.services.mysql.id }}" --lifecycle-alerts-verify
       - name: Verify per-profile event summaries and explicit match views
         run: node backend/profile-activity-smoke.mjs http://127.0.0.1:3000
       - name: Test hosted login, persistence and test credits in Chromium

@@ -179,7 +179,10 @@ public static class RefundEndpoints
             Dto.Search(search, buyer.AccountType, own: row.EntityKind == "search", ownerGivenName: buyer.FirstName), property.Id, search.Id, compatible ? evaluation.Score : 0,
             compatible ? evaluation.Reasons : [], true, incoming.CreatedAt, own is null ? null : own.Liked ? "liked" : "passed", connection?.Id,
             compatible, evaluation.IsExact, MatchingRanking.ValueForMoney(property), prepared.Specificity, evaluation.MatchDetails,
-            incoming.Id, incoming.RecipientSeenAt, LikeRefundPolicy.Deadline(incoming), IncomingLikes.IsExpired(incoming, now));
+            incoming.Id, incoming.RecipientSeenAt, LikeRefundPolicy.Deadline(incoming), IncomingLikes.IsExpired(incoming, now),
+            own?.Id, own?.CreatedAt, incoming.Id, incoming.CreatedAt, true,
+            own is { Liked: false } ? "rejected" : IncomingLikes.IsExpired(incoming, now) ? "expired" : "pending",
+            own is { Liked: false } ? own.CreatedAt : null);
         return Result(true, true, item);
     }
 }
