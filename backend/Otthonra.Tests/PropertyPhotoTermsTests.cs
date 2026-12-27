@@ -204,6 +204,8 @@ public sealed class PropertyPhotoTermsTests
             await cleanup.UserNotifications.Where(n => n.UserId == owner.Id).ExecuteDeleteAsync(ct);
             await cleanup.CreditEntries.Where(e => e.UserId == owner.Id).ExecuteDeleteAsync(ct);
             await cleanup.PropertyNeighborhoods.Where(n => cleanup.Properties.Where(p => p.OwnerId == owner.Id).Select(p => p.Id).Contains(n.PropertyId)).ExecuteDeleteAsync(ct);
+            await cleanup.Set<DiscoveryAlertChange>().Where(row => row.PropertyId != null
+                && cleanup.Properties.Any(property => property.Id == row.PropertyId && property.OwnerId == owner.Id)).ExecuteDeleteAsync(ct);
             await cleanup.Properties.Where(p => p.OwnerId == owner.Id).ExecuteDeleteAsync(ct);
             await cleanup.Users.Where(u => u.Id == owner.Id || u.Id == stranger.Id).ExecuteDeleteAsync(ct);
         }
