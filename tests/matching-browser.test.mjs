@@ -292,7 +292,10 @@ async function verifyDecisionFeedback(browser){
     if(selector)await touchDrag(page,selector,action==='like'?140:-140);
     else{await startDecisionMotionSample(page);await page.locator('.card-actions [data-action="'+action+'"]').tap();}
     const scrollBeforeSwap=selector?await page.evaluate(()=>scrollY):before.scrollY;
-    await page.waitForFunction(title=>document.querySelector('#candidate h2')?.textContent!==title,before.title);
+    await page.waitForFunction(title=>document.querySelector('#candidate h2')?.textContent!==title,before.title).catch(async error=>{
+     const diagnostics=await page.evaluate(()=>({hash:location.hash,writes:window.discoveryWrites,scrollY,title:document.querySelector('#candidate h2')?.textContent,dialog:document.querySelector('.modal h2')?.textContent,cardClass:document.getElementById('candidate')?.className,transform:document.getElementById('candidate')?.style.transform}));
+     throw new Error('Discovery did not advance: '+JSON.stringify({kind,action,reduced,selector,before,diagnostics}),{cause:error});
+    });
     await page.waitForFunction(()=>window.decisionMotion.incoming.some(scale=>scale>=.999));
     const sample=await page.evaluate(()=>({out:window.decisionMotion.out,incoming:window.decisionMotion.incoming,scrollY,writes:window.discoveryWrites,hash:location.hash,galleries:document.querySelectorAll('.property-photo-lightbox[open]').length}));
     assert.equal(sample.writes,before.writes+1,'Each gesture or button commits exactly once');
@@ -324,8 +327,10 @@ async function verifyDecisionFeedback(browser){
    const beforeCancel=await page.evaluate(()=>window.discoveryWrites);
    await touchDrag(page,descriptionSelector,110,0,{cancel:true});
    assert.equal(await page.evaluate(()=>window.discoveryWrites),beforeCancel);assert.equal(await page.locator('#candidate').evaluate(element=>element.style.transform),'','A canceled drag restores the card');
-   const beforeScroll=await touchDrag(page,descriptionSelector,5,-170);
+   const beforeScroll=await touchDrag(page,descriptionSelector,5,-170,{cancel:true});
    await page.waitForFunction(before=>scrollY>before+20,beforeScroll);
+   await page.evaluate(()=>window.discoveryScrollRest={y:scrollY,frames:0});
+   await page.waitForFunction(()=>{const rest=window.discoveryScrollRest;rest.frames=Math.abs(rest.y-scrollY)<.5?rest.frames+1:0;rest.y=scrollY;return rest.frames>=3;});
    assert.equal(await page.evaluate(()=>window.discoveryWrites),beforeCancel,'A vertical scroll never becomes a decision');
    await page.emulateMedia({reducedMotion:'reduce'});await advance('pass',{reduced:true});await advance('like',{reduced:true,selector:descriptionSelector});
    assert.deepEqual(await page.evaluate(()=>window.decisionFeedbackReads),{},'Buffered swaps and confirmation do not reload account/feed/feedback');
