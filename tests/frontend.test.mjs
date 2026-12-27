@@ -4989,7 +4989,7 @@ test('the active-property thumbnail uses the gallery main image and keeps icon f
  assert.equal(context.profileIcon({images:[first]},'search'),'<svg data-icon="search"></svg>');
  let failed;const failureContext=vm.createContext({document:{addEventListener:(type,handler,capture)=>{assert.equal(type,'error');assert.equal(capture,true);failed=handler;}}});
  vm.runInContext(source.split('\n').find(line=>line.startsWith("document.addEventListener('error',")),failureContext);
- const broken={hidden:false,matches:selector=>selector==='#workspace-profile-icon>img[data-workspace-profile-photo]'};failed({target:broken});assert.equal(broken.hidden,true,'A broken thumbnail reveals the unchanged house icon');
+ const broken={hidden:false,matches:selector=>selector==='img[data-workspace-profile-photo]'};failed({target:broken});assert.equal(broken.hidden,true,'A broken thumbnail reveals the unchanged house icon');
  const unrelated={hidden:false,matches:()=>false};failed({target:unrelated});assert.equal(unrelated.hidden,false,'Other image errors remain independent');
 });
 
