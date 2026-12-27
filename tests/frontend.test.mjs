@@ -5100,15 +5100,15 @@ test('swiping is fenced to the captured recommendation and canceled gestures can
 
 test('an acknowledged buffered decision cancels an older refresh without reopening a blocking account read',async()=>{
  const t=await bufferedDiscoveryFixture(),original=t.model.decide,baseline=t.local.getState();
- let posts=0,releaseWrite,releaseRead;
+ let posts=0,releaseWrite;const readReleases=[];
  t.model.decide=async(...args)=>{if(posts++===0)await new Promise(resolve=>{releaseWrite=resolve;});return original(...args);};
  const first=t.click({action:'like'});await settle();assert.equal(posts,1);
- t.model.getState=async()=>{t.calls.state++;return await new Promise(resolve=>{releaseRead=()=>resolve(baseline);});};
+ t.model.getState=async()=>{t.calls.state++;return await new Promise(resolve=>{readReleases.push(()=>resolve(baseline));});};
  const initialReads=t.calls.state,refresh=t.ui.render({preserve:true});await settle();assert.equal(t.calls.state,initialReads+1);
  try{
   releaseWrite();await first;await settle();
   assert.equal(t.calls.state,initialReads+1,'Closing an absent modal must not restart the canceled account request');
   await t.click({action:'pass'});assert.equal(posts,2,'The next buffered card remains decidable while the retired GET is still pending');
- }finally{releaseRead?.();await refresh;await settle();}
+ }finally{for(const release of readReleases)release();await refresh;await settle();}
  assert.equal(t.ui.getModelState().credits,91,'A retired snapshot cannot overwrite the acknowledged balance');
 });
