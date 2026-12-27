@@ -1073,7 +1073,7 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
         if(previous){
           if(previous.sourceDecisionId!==source.id||previous.action!==action)conflict('Ezt az azonosítót már másik döntésmódosításhoz használtad.');
           const record=s.matches.find(row=>row.id===previous.receipt.matchId);
-          return {...previous.receipt,match:record?getMatch(s,record):null};
+          return {...previous.receipt,recorded:false,charged:0,credits:s.credits,match:record?getMatch(s,record):null};
         }
         const active=own(s,s.active?.kind,s.active?.id),property=s.properties.find(row=>row.id===source.propertyId),search=s.searches.find(row=>row.id===source.searchId);
         if(!currentDecision(source)||!active||active.archived||s.active.kind!==source.actorKind||active.id!==source.actorId||!property||!search||property.archived||search.archived||!ownersCanInteract(s,property,search))conflict('Ez a döntés már nem módosítható az aktív profilodhoz.');
