@@ -3,7 +3,7 @@ import {withTestAddress} from './smoke-address.mjs';
 import assert from 'node:assert/strict';
 import {mkdir,readFile,writeFile,chmod} from 'node:fs/promises';
 import {resolve,dirname} from 'node:path';
-import {DEMO_USERS,DEMO_FIXTURES,DEMO_PASSWORD,FEEDBACK_TEST_SCENARIO,DEMO_NEIGHBORHOOD_SCENARIO,DEMO_ACTIVITY_SCENARIOS,DEMO_LIFECYCLE_SCENARIOS} from '../scripts/gcp/demo-data.mjs';
+import {DEMO_USERS,DEMO_FIXTURES,DEMO_PASSWORD,FEEDBACK_TEST_SCENARIO,DEMO_NEIGHBORHOOD_SCENARIO,DEMO_ACTIVITY_SCENARIOS,DEMO_LIFECYCLE_SCENARIOS,DEMO_PUBLIC_ADDRESSES} from '../scripts/gcp/demo-data.mjs';
 import {TEST_FIXTURE_VERSION} from '../scripts/gcp/export-demo-data.mjs';
 import {neighborhoods} from '../dist/neighborhoods-data.js';
 import {streetDemoData} from '../dist/street-demo-data.js';
@@ -73,6 +73,22 @@ async function seededLanding(){
  for(const area of areas)labelRegions.set(`${area.city} és környéke (${area.settlements.length} település)`,new Set(area.settlements.map(city=>cityRegions.get(city))));
  for(const area of neighborhoods)labelRegions.set(area.label,new Set([cityRegions.get(area.city)]));
  for(const street of streetDemoData)labelRegions.set(street.label,new Set([cityRegions.get(street.city)]));
+ // Resolve only selected street IDs missing from the small browser-demo list.
+ // The real API supplies canonical labels; the archived book only scopes each lookup.
+ const knownStreetIds=new Set(streetDemoData.map(street=>street.id));
+ const selectedStreetIds=[...new Set(DEMO_FIXTURES.filter(item=>item.kind==='search')
+  .flatMap(item=>item.input.locationIds??[]).filter(id=>id.startsWith('street:')))];
+ for(const id of selectedStreetIds.filter(id=>!knownStreetIds.has(id))){
+  const source=DEMO_PUBLIC_ADDRESSES.find(address=>address.streetId===id);
+  assert.ok(source,'Selected fixture street lacks an archived lookup source: '+id);
+  const resolved=await api('/streets?q='+encodeURIComponent(source.street)+'&locationId='+encodeURIComponent(source.locationId)+'&limit=12');
+  const street=resolved.items.find(item=>item.id===id);
+  assert.ok(street,'Selected fixture street is absent from its canonical API search: '+id);
+  assert.equal(street.kind,'street');assert.equal(street.city,source.city);
+  const regionId=cityRegions.get(street.city);assert.ok(regionId,'Street city lacks a county: '+street.city);
+  labelRegions.set(street.label,new Set([regionId]));
+ }
+
  const searchKeys=['href','key','sourceKey','title','type','locations','minPrice','maxPrice','minArea','maxArea','minRooms','maxRooms','ownerAccountType','ownerFirstName','prefill'].sort();
  const propertyKeys=['href','image','key','sourceKey','title','type','location','price','area','wholeRooms','halfRooms','rooms','lotArea','ownerAccountType','ownerFirstName','prefill'].sort();
  const prefillKeys={
@@ -134,7 +150,7 @@ async function seededLanding(){
     assert.ok(publishedOwners[kind].get(row.title)?.has(row.ownerFirstName),
      'The real seeded ad title and its actual owner first name must reach the anonymous card');
     const labels=kind==='property'?[row.location]:row.locations;
-    assert.ok(labels.length>0&&labels.every(label=>labelRegions.has(label)),'Only canonical public location labels are allowed');
+    assert.ok(labels.length>0&&labels.every(label=>labelRegions.has(label)),'Only canonical public location labels are allowed: '+JSON.stringify(labels.filter(label=>!labelRegions.has(label)))+' (source '+row.sourceKey+')');
     assert.ok(labels.some(label=>labelRegions.get(label).has(region.id)),`${region.id}: a teaser leaked from another county`);
    }
   }
