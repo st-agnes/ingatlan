@@ -247,12 +247,11 @@ async function startDecisionMotionSample(page){
 async function touchDrag(page,selector,dx,dy=0,{cancel=false}={}){
  const target=page.locator(selector).first();
  await target.evaluate(element=>element.scrollIntoView({block:'center',inline:'center',behavior:'instant'}));
- const start=await target.evaluate(element=>{
-  const r=element.getBoundingClientRect(),left=Math.max(8,r.left),right=Math.min(innerWidth-8,r.right),top=Math.max(90,r.top),bottom=Math.min(innerHeight-190,r.bottom);
-  if(right<=left||bottom<=top)throw new Error('The touch target is not visible above the fixed decision dock');
-  const x=(left+right)/2,y=(top+bottom)/2,hit=document.elementFromPoint(x,y);
-  if(hit!==element&&!element.contains(hit))throw new Error('The intended swipe target is covered');return{x,y};
- });
+ const start=await target.evaluate((element,dx)=>{
+  const rects=[...element.getClientRects()].map(r=>({left:Math.max(8,r.left,dx<0?8-dx:8),right:Math.min(innerWidth-8,r.right,dx>0?innerWidth-8-dx:innerWidth-8),top:Math.max(90,r.top),bottom:Math.min(innerHeight-190,r.bottom)})).filter(r=>r.right>r.left&&r.bottom>r.top).sort((a,b)=>(b.right-b.left)*(b.bottom-b.top)-(a.right-a.left)*(a.bottom-a.top));
+  for(const r of rects){const x=(r.left+r.right)/2,y=(r.top+r.bottom)/2,hit=document.elementFromPoint(x,y);if(hit===element||element.contains(hit))return{x,y};}
+  throw new Error('No visible swipe target fragment is reachable: '+element.tagName+'.'+element.className);
+ },dx);
  await startDecisionMotionSample(page);
  const initialScroll=await page.evaluate(()=>scrollY);
  const cdp=await page.context().newCDPSession(page),point=(x,y)=>({id:0,x,y,radiusX:4,radiusY:4,force:1});
