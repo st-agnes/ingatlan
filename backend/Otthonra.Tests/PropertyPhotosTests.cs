@@ -248,6 +248,7 @@ public sealed class PropertyPhotosTests
         finally
         {
             await using var cleanup = Context(connection);
+            await cleanup.Set<DiscoveryAlertChange>().Where(row => row.PropertyId == property.Id).ExecuteDeleteAsync(ct);
             await cleanup.PropertyPhotoAssets.Where(a => a.OwnerId == owner.Id || a.OwnerId == foreign.Id).ExecuteDeleteAsync(ct);
             await cleanup.UserNotifications.Where(n => n.UserId == owner.Id || n.UserId == foreign.Id).ExecuteDeleteAsync(ct);
             await cleanup.CreditEntries.Where(e => e.UserId == owner.Id).ExecuteDeleteAsync(ct);

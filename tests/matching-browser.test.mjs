@@ -312,8 +312,8 @@ async function verifyDecisionFeedback(browser){
    }
    await advance('pass');assert.equal(await page.locator('#discovery-interest-feedback').count(),0,'Passing has no text confirmation');
    await advance('like');const notice=await interestNotice(page,'Éva');assert.doesNotMatch(await notice.innerText(),/Titkosvezetéknév/);
-   const style=await notice.evaluate(element=>({color:getComputedStyle(element).color,pointerEvents:getComputedStyle(element).pointerEvents,duration:getComputedStyle(element).animationDuration}));
-   const channels=style.color.match(/\d+/g).map(Number);assert.ok(channels[0]>channels[1]*2&&channels[0]>channels[2]*2,'The prominent notice uses red');assert.equal(style.pointerEvents,'none');assert.equal(style.duration,'5s');
+   const style=await notice.evaluate(element=>({color:getComputedStyle(element).color,background:getComputedStyle(element).backgroundColor,checkColor:getComputedStyle(element.querySelector('svg')).color,pointerEvents:getComputedStyle(element).pointerEvents,duration:getComputedStyle(element).animationDuration}));
+   assert.equal(style.background,'rgb(223, 120, 85)','The confirmation uses the contact action orange');assert.equal(style.color,'rgb(255, 255, 255)','Confirmation text stays white');const checkChannels=style.checkColor.match(/\d+/g).map(Number);assert.ok(checkChannels[1]>checkChannels[0]&&checkChannels[1]>checkChannels[2],'The success check is green');assert.equal(style.pointerEvents,'none');assert.equal(style.duration,'5s');
    await notice.evaluate(element=>window.firstDiscoveryReceipt=element);
    await advance('like',{selector:descriptionSelector});
    assert.equal(await page.evaluate(()=>window.firstDiscoveryReceipt.isConnected),false,'A new decision replaces the still-visible receipt');
@@ -343,7 +343,7 @@ async function verifyDecisionFeedback(browser){
    await page.locator('[data-page="messages"]').first().evaluate(element=>element.click());await page.locator('#discovery-interest-feedback').waitFor({state:'detached'});
    assert.equal(new URL(page.url()).hash,'#messages');
   }
-  assert.deepEqual(errors,[]);console.log('Discovery gestures: native touch on photos/text/links, finite directional exits, growing replacements, uninterrupted red receipts, cancellation, scroll, reduced motion and exactly-once billing passed.');
+  assert.deepEqual(errors,[]);console.log('Discovery gestures: native touch on photos/text/links, finite directional exits, growing replacements, uninterrupted orange receipts, cancellation, scroll, reduced motion and exactly-once billing passed.');
  }catch(error){await mkdir(screenshots,{recursive:true});await page.screenshot({path:resolve(screenshots,'decision-feedback-mobile-failure.png'),fullPage:true}).catch(()=>{});throw error;}finally{await context.close();}
 }
 const browser=await chromium.launch({headless:true});

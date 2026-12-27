@@ -140,8 +140,8 @@ assert.deepEqual(await noticeState(owner),beforeIncomingSeen,'Incoming first-vie
 assert.equal((await me(owner)).credits,beforeIncomingCredits);
 await decide(owner, pendingProperty, activeSearch, false);
 assert.equal((await me(owner)).pendingIncomingLikeCount, 0, 'An answered request no longer contributes to pending activity');
-const answeredContext=await api(`/listings/property/${pendingProperty.publicListingKey}/context`,{owner});assert.equal(answeredContext.item.incomingDecisionId,null);assert.equal(answeredContext.item.incomingSeenAt,null);
-assert.deepEqual((await seenIncoming(owner,'search',activeSearch.id,[displayedIncoming.incomingDecisionId])).items,[],'An answered interest no longer belongs to the actionable receipt snapshot');
+const answeredContext=await api(`/listings/property/${pendingProperty.publicListingKey}/context`,{owner});assert.equal(answeredContext.item.incomingDecisionId,displayedIncoming.incomingDecisionId);assert.equal(answeredContext.item.incomingSeenAt,incomingFirstSeen);assert.equal(answeredContext.myDecision,'passed');
+assert.deepEqual((await seenIncoming(owner,'search',activeSearch.id,[displayedIncoming.incomingDecisionId])).items,[{id:displayedIncoming.incomingDecisionId,seenAt:incomingFirstSeen}],'Displayed rejected history preserves its original immutable view receipt without becoming a pending request again');
 await activate(partner, 'property', archivedProperty.id);
 await decide(partner, archivedProperty, archivedSearch);
 activity(await me(owner), 'search', archivedSearch.id, {pendingIncomingLikeCount: 1});

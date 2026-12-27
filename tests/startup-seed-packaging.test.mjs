@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
-import {DEMO_PASSWORD, DEMO_USERS, DEMO_FIXTURES, FEEDBACK_TEST_SCENARIO, DEMO_STREET_SCENARIO, DEMO_ACTIVITY_SCENARIOS} from '../scripts/gcp/demo-data.mjs';
+import {DEMO_PASSWORD, DEMO_USERS, DEMO_FIXTURES, FEEDBACK_TEST_SCENARIO, DEMO_STREET_SCENARIO, DEMO_ACTIVITY_SCENARIOS, DEMO_LIFECYCLE_SCENARIOS} from '../scripts/gcp/demo-data.mjs';
 import {TEST_FIXTURE_VERSION, TEST_FIXTURE_PATH, DEMO_ADDRESS_PATH, exportTestFixtureCatalog} from '../scripts/gcp/export-demo-data.mjs';
 
 test('the packaged backend catalog contains every canonical fictional account and entity', async()=>{
@@ -17,11 +17,13 @@ test('the packaged backend catalog contains every canonical fictional account an
   assert.deepEqual(packaged.fixtures,DEMO_FIXTURES);
   assert.deepEqual(packaged.feedbackScenarios,[FEEDBACK_TEST_SCENARIO]);
   assert.deepEqual(packaged.activityScenarios,DEMO_ACTIVITY_SCENARIOS);
-  assert.equal(packaged.activityScenarios.length,268);
+  assert.equal(packaged.activityScenarios.length,272);
+  assert.deepEqual(packaged.lifecycleScenarios,DEMO_LIFECYCLE_SCENARIOS);
+  assert.equal(packaged.lifecycleScenarios.length,24);
   assert.equal(packaged.users.length,17);
   assert.equal(packaged.users.filter(user=>user.accountType==='agent').length,4);
-  assert.equal(packaged.fixtures.filter(item=>item.kind==='property').length,532);
-  assert.equal(packaged.fixtures.filter(item=>item.kind==='search').length,550);
+  assert.equal(packaged.fixtures.filter(item=>item.kind==='property').length,539);
+  assert.equal(packaged.fixtures.filter(item=>item.kind==='search').length,557);
   for(const fixture of packaged.fixtures.filter(item=>item.kind==='property')){
     assert.match(fixture.input.streetId,/^street:[a-f0-9]{24}$/);
     assert.ok(fixture.input.street.length>0);assert.doesNotMatch(fixture.input.street,/OTTHONRA TEST|Fiktív/i);
@@ -97,8 +99,8 @@ print(json.dumps(results))`;
  assert.equal(result.status,0,result.stderr);
  const values=JSON.parse(result.stdout);
  for(const [phase,rows] of Object.entries(values)){
-  assert.deepEqual(Object.fromEntries(Object.entries(rows).filter(([key])=>key!=='expected')),{seed_interests:276,seed_decisions:278,seed_charges:377,seed_entries:225,seed_balance:2519,seed_notices:328});
+  assert.deepEqual(Object.fromEntries(Object.entries(rows).filter(([key])=>key!=='expected')),{seed_interests:280,seed_decisions:288,seed_charges:383,seed_entries:229,seed_balance:2513,seed_notices:334});
   const changed=phase==='changed';
-  assert.deepEqual(rows.expected,{users:17,agents:4,properties:532,searches:550,decisions:changed?281:279,matches:changed?9:8,messages:changed?17:16,reports:changed?1:0,credit_entries:changed?227:226,sum_credits:changed?2516:2518,archived_properties:changed?1:0,payment_orders:0,feedback_packages:1,feedback_invitations:0,feedback_ready_buyers:1,notifications:changed?334:329,read_notifications:18});
+  assert.deepEqual(rows.expected,{users:17,agents:4,properties:539,searches:557,decisions:changed?291:289,matches:changed?9:8,messages:changed?17:16,reports:changed?1:0,credit_entries:changed?231:230,sum_credits:changed?2510:2512,archived_properties:changed?1:0,payment_orders:0,feedback_packages:1,feedback_invitations:0,feedback_ready_buyers:1,notifications:changed?340:335,read_notifications:22});
  }
 });

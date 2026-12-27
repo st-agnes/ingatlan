@@ -78,17 +78,20 @@ public static class PublicListingContext
             // only the decision actions require current eligibility.
             var pendingIncoming = prior is null && connectionRow is null;
             var awaitingDecision = pendingIncoming && evaluation.Eligible;
+            // Rejected history keeps its original request/deadline for reconsideration.
+            // Established connections keep only the appended audit metadata, never a pending banner.
+            var showIncoming = incoming is { Liked: true } && connectionRow is null && prior is not { Liked: true };
             var seller = buyer ? targetOwner : user; var seeker = buyer ? user : targetOwner;
             // Even the owned property is deliberately stripped of coordinates on
             // this compact page context. Its full editor DTO stays owner-only.
             var item = new FeedItem(SafeCard(Dto.Property(property, false, seller.AccountType, ownerGivenName: seller.FirstName), property.Title, property.Description, "Eladó ingatlan"),
                 SafeCard(Dto.Search(search, seeker.AccountType, own: buyer, ownerGivenName: seeker.FirstName), search.Title, search.Description, "Keresés"), property.Id, search.Id,
-                evaluation.Score, evaluation.Reasons, incoming is { Liked: true }, evaluation.IsExact,
+                evaluation.Score, evaluation.Reasons, showIncoming, evaluation.IsExact,
                 MatchingRanking.ValueForMoney(property), MatchingRanking.Prepare(search, sellerPerspective: !buyer).Specificity, evaluation.MatchDetails,
-                incoming is { Liked: true } ? incoming.Id : null, incoming is { Liked: true } ? incoming.RecipientSeenAt : null,
-                incoming is { Liked: true } ? incoming.CreatedAt.AddDays(LikeRefundPolicy.ResponseDays) : null,
-                incoming is { Liked: true } && incoming.CreatedAt.AddDays(LikeRefundPolicy.ResponseDays) <= DateTime.UtcNow,
-                incoming is { Liked: true } ? incoming.CreatedAt : null, prior?.Id, prior?.CreatedAt,
+                showIncoming ? incoming!.Id : null, showIncoming ? incoming!.RecipientSeenAt : null,
+                showIncoming ? incoming!.CreatedAt.AddDays(LikeRefundPolicy.ResponseDays) : null,
+                showIncoming && incoming!.CreatedAt.AddDays(LikeRefundPolicy.ResponseDays) <= DateTime.UtcNow,
+                showIncoming ? incoming!.CreatedAt : null, prior?.Id, prior?.CreatedAt,
                 prior is null ? null : prior.Liked ? "liked" : "passed", incoming?.Id, incoming?.CreatedAt, incoming?.Liked);
             var myDecision = prior is null ? null : prior.Liked ? "liked" : "passed";
             var reason = alreadyConnected ? "already_connected" : prior is not null ? "already_" + myDecision : matchId.HasValue ? "already_matched"
