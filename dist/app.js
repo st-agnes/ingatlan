@@ -891,9 +891,9 @@ function decisionChangeRequestId(item,action){
 }
 async function skipRejectedRecommendation(){
  if(busy||!discoveryReady||page!=='discover'||!ensureWorkspaceSession()||feed[0]?.myDecision!=='passed')return;
- const item=feed[0],scope=captureDecisionScope(item),motion=startDiscoveryExit(false);
+ const item=feed[0],scope=captureDecisionScope(item),presentation=++discoveryDecisionSequence,motion=startDiscoveryExit(false);
  if(motion)await motion.finished;
- if(!currentDecisionScope(scope,{criteria:true,view:true})||feed[0]!==item)return;
+ if(!currentDecisionScope(scope,{criteria:true,view:true})||presentation!==discoveryDecisionSequence||feed[0]!==item)return;
  if(discoveryMotion===motion)cancelDiscoveryMotion();
  consumeDiscoveryPair(item);imageIndex=0;await repaintCachedDiscovery({animate:true});
 }
@@ -1948,7 +1948,7 @@ async function repaintCachedDiscovery({refill=true,animate=false}={}){
  const scope=recommendationScopeFor(state);if(recommendationScope!==scope){resetRecommendations({preserveReview:true});recommendationScope=scope;feed=[];}
  if(!feedbackPrompt&&!deferredFeedbackPrompt&&!feed.length)useDeferredExactRecommendations();
  if(animate)recommendationArrivalScope={model,session:onboardingSessionKey(),scope:recommendationScope,route:routeLocation.hash};
- const missingPage=!recommendationPage,needsPage=missingPage||!feed.length&&(recommendationBatchComplete||recommendationPage?.stage==='exact');discoveryReady=!deferredFeedbackPrompt&&!needsPage;workspaceLoading=needsPage;
+ const missingPage=!recommendationPage,needsPage=missingPage||!feed.length&&(recommendationReview?!!recommendationPage?.nextCursor:recommendationBatchComplete||recommendationPage?.stage==='exact');discoveryReady=!deferredFeedbackPrompt&&!needsPage;workspaceLoading=needsPage;
  if(!document.querySelector('.modal')&&!notificationPopup){recommendationNeedsPaint=false;drawWorkspace();}else recommendationNeedsPaint=true;
  if(refill&&!feedbackPrompt&&!deferredFeedbackPrompt){if(missingPage)await refillRecommendations({force:true});else void refillRecommendations();}return true;
 }
@@ -2567,8 +2567,10 @@ async function decideIncoming(kind,id,liked){
   const result=await submitInterestDecision(item,liked,{...(listingKey?{listingKey}:{}),resolveMatch:false},release);
   if(!result||!release()||!applyDecisionReceipt(result,scope))return;
   consumeDiscoveryPair(item);
-  const key=decisionPairKey(item),before=incoming.length;incoming=incoming.filter(candidate=>decisionPairKey(candidate)!==key);
-  if(incomingPage&&incoming.length!==before)incomingPage={...incomingPage,items:incoming,total:Math.max(0,Number(incomingPage.total||0)-(before-incoming.length)),hasMore:incoming.length<Math.max(0,Number(incomingPage.total||0)-(before-incoming.length))};
+  const key=decisionPairKey(item),before=incoming.length;
+  if(liked)incoming=incoming.filter(candidate=>decisionPairKey(candidate)!==key);
+  else{const rejectedAt=result.myDecisionAt||result.decidedAt||new Date().toISOString();incoming=incoming.map(candidate=>decisionPairKey(candidate)===key?{...candidate,status:'rejected',myDecision:'passed',myDecisionId:result.myDecisionId||result.decisionId||null,myDecisionAt:rejectedAt,rejectedAt}:candidate);}
+  if(incomingPage)incomingPage={...incomingPage,items:incoming,total:Math.max(0,Number(incomingPage.total||0)-(before-incoming.length)),hasMore:incoming.length<Math.max(0,Number(incomingPage.total||0)-(before-incoming.length))};
   const prompt=normalizeFeedbackPrompt(result.feedbackPrompt);if(prompt)acceptFeedbackPrompt(prompt);
   if(document.querySelector('.modal')===originModal)closeModal();
   if(!currentDecisionScope(scope,{view:true})||document.querySelector('.modal')&&document.querySelector('.modal')!==originModal)return;

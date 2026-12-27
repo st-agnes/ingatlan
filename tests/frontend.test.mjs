@@ -5148,7 +5148,7 @@ test('empty discovery distinguishes initially empty and exhausted profiles and e
  const baseline=createModel({getItem:()=>null,setItem(){}}).getState();
  for(const kind of ['search','property']){
   const active={kind,id:kind==='search'?'own-s1':'own-p1'},snapshot={...baseline,active},writes=[];let reads=0;
-  const ui=await setup({hosted:true,authenticated:true,hash:'#discover',apiOverrides:{getState:async()=>{reads++;return structuredClone(snapshot);},recommendations:async()=>({active,items:[],stage:'empty',hasJudged:false,hasRejected:false}),setDiscoveryAlerts:async(k,id,enabled)=>{writes.push({k,id,enabled});return {kind:k,id,enabled};}}});
+  const ui=await setup({hosted:true,authenticated:true,hash:'#discover',apiOverrides:{getState:async()=>{reads++;return structuredClone(snapshot);},recommendations:async()=>({active,items:[],stage:'empty',hasJudged:false,hasRejected:false}),setDiscoveryAlerts:async(k,id,enabled)=>{writes.push({k,id,enabled});snapshot[k==='property'?'properties':'searches'].find(row=>row.id===id).discoveryAlertsEnabled=enabled;return {kind:k,id,enabled};}}});
   let html=ui.document.getElementById('app').innerHTML;
   assert.ok(html.includes(kind==='search'?'Még nincs a keresésed alapján szóba jöhető ingatlan.':'Még nincs olyan, aki a te ingatlanodhoz hasonlót keres.'));
   assert.match(html,/data-action="discovery-alert-toggle"/);assert.doesNotMatch(html,/data-action="review-rejected"/);
@@ -5177,4 +5177,11 @@ test('incoming history separates rejected requests after expired requests and ke
  const ui=await setup({hosted:true,authenticated:true,apiOverrides:{getState:async()=>snapshot,incomingLikes:async()=>({active:snapshot.active,items,total:3,hasMore:false})}});await ui.click({page:'incoming'});
  const html=ui.document.getElementById('app').innerHTML;assert.ok(html.indexOf('Lejárt kérelmek')<html.indexOf('Elutasított kérelmek'));assert.match(html,/is-rejected/);assert.match(html,/Elutasítva/);
  const css=await fs.readFile(new URL('../dist/style.css',import.meta.url),'utf8');assert.match(css,/\.connection-card\.is-expired \.activity-new-label\{[^}]*background:#dfe2dc/);
+});
+
+test('the last rejected review card with no continuation leaves an actionable empty discovery',async()=>{
+ const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState(),active=snapshot.active,item={...local.feed()[0],myDecision:'passed',myDecisionId:'11111111-1111-4111-8111-111111111111',myDecisionAt:new Date().toISOString()};
+ const ui=await setup({hosted:true,authenticated:true,hash:'#discover',apiOverrides:{getState:async()=>snapshot,recommendations:async options=>options?.reviewRejected?{active,items:[item],stage:'exact',reviewRejected:true,nextCursor:null}:{active,items:[],stage:'empty',hasJudged:true,hasRejected:true}}});
+ await ui.click({action:'review-rejected'});await ui.click({action:'review-rejected-next'});await settle();
+ const html=ui.document.getElementById('app').innerHTML;assert.match(html,/data-action="discovery-alert-toggle"/);assert.doesNotMatch(html,/Ajánlatok frissítése…/);assert.equal(ui.ui.getRecommendations().length,0);
 });
