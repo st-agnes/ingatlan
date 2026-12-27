@@ -713,7 +713,7 @@ test('accepting a partial received request on its detail keeps the exact current
  assert.equal(writes.length,1);assert.deepEqual(writes[0][0].pair,item.pair);assert.equal(writes[0][1],true);assert.equal(writes[0][2].listingKey,item.publicListingKey);assert.deepEqual(lookups,[],'An explicit request acceptance never looks up an alternative profile');assert.deepEqual(activations,[]);assert.deepEqual(t.model.getState().active,before.active);
  const accepted=t.model.getState().decisions.filter(row=>row.actorKind==='search'&&row.propertyId===item.pair.propertyId&&row.searchId===item.pair.searchId);assert.equal(accepted.length,1);assert.equal(accepted[0].liked,true);assert.equal(t.model.getState().decisions.some(row=>row.actorKind==='search'&&row.propertyId===item.pair.propertyId&&row.searchId===better.id),false);assert.equal(t.model.getState().credits,before.credits);assert.doesNotMatch(t.document.getElementById('modal-root').innerHTML,/public-listing-better-profile-dialog/);
 });
-test('passing removes a candidate persistently and confirms the completed transition',async()=>{const t=await setup(),id=t.model.feed()[0].id;await t.click({action:'pass'});assert.equal(t.model.feed().some(x=>x.id===id),false);assert.equal(t.model.getState().credits,24);assert.equal(t.document.getElementById('toast').textContent,'Ezt a párosítást többet nem ajánljuk.');});
+test('passing removes a candidate persistently and confirms the completed transition',async()=>{const t=await setup(),id=t.model.feed()[0].id;await t.click({action:'pass'});assert.equal(t.model.feed().some(x=>x.id===id),false);assert.equal(t.model.getState().credits,24);assert.match(t.document.getElementById('discovery-interest-feedback').innerHTML,/Ezt az ajánlatot elutasítottad/);});
 test('every navigation page renders, settings inputs have unique IDs',async()=>{const t=await setup();for(const page of ['matches','messages','properties','searches','credits','settings']){await t.click({page});assert.doesNotMatch(t.document.getElementById('app').innerHTML,/Nem érhető el a munkatér/);}const html=t.document.getElementById('app').innerHTML;const ids=[...html.matchAll(/(?:^|\s)id="([^"]+)"/g)].map(m=>m[1]);assert.equal(new Set(ids).size,ids.length,'all IDs within settings must be unique');assert.match(html,/for="api-email"/);});
 test('new search form creates a saved entity and profile form persists changes',async()=>{const t=await setup();await t.click({page:'searches'});await t.click({action:'new',kind:'search'});let form=t.document.getElementById('entity-form');await chooseLocation(t,'district:Budapest:11');form.values={title:'Kertvárosi terveink',type:'Lakás',minPrice:'30',maxPrice:'65',minArea:'40',maxArea:'75',minRooms:'2',maxRooms:'4',description:'Zöld környezetben keresünk.',moveIn:'Rugalmas'};await submitEntity(t,form.values);await settle();assert.equal(t.model.getState().searches.some(x=>x.title==='Kertvárosi terveink'),true);await t.click({page:'settings'});form=t.document.getElementById('profile-form');form.values={firstName:'Anna',lastName:'Teszt',email:'anna@test.hu',phone:'+36 30 123 4567'};form.handlers.submit({preventDefault(){},currentTarget:form});await settle();assert.equal(t.model.getState().user.name,'Teszt Anna');});
 test('message profiles fill the row with active, unread, total and zero cards while the full picker preserves every live profile',async()=>{
@@ -1702,7 +1702,7 @@ test('agent search likes show one credit and button, keyboard and swipe cannot c
  const raw=accountFixture(raw=>{raw.users.find(user=>user.id==='me').accountType='agent';raw.credits=1;});const t=await setup({initialRaw:raw});assertDockCost(t.document.getElementById('app').innerHTML,1);t.ui.openDetails();await settle();assertDockCost(t.document.getElementById('app').innerHTML,1);await t.click({action:'public-listing-back'});await settle();await t.click({action:'like'});assert.equal(t.model.getState().credits,0);await t.click({action:'close'});
  const before=t.model.getState(),candidate=t.model.feed()[0].id;await t.click({action:'like'});assert.match(t.document.getElementById('modal-root').innerHTML,/Kreditekre van szükséged/);assert.equal(t.model.feed()[0].id,candidate);assert.equal(t.model.getState().decisions.length,before.decisions.length);await t.click({action:'close'});
  await t.document.handlers.keydown({key:'ArrowRight',target:{closest:()=>null},preventDefault(){}});assert.match(t.document.getElementById('modal-root').innerHTML,/Kreditekre van szükséged/);await t.click({action:'close'});
- const card=t.document.getElementById('candidate'),target={closest:selector=>selector==='#candidate'?card:null};t.document.handlers.pointerdown({target,clientX:0,clientY:0,pointerId:7});await t.document.handlers.pointerup({clientX:130,clientY:3,pointerId:7});assert.match(t.document.getElementById('modal-root').innerHTML,/Kreditekre van szükséged/);assert.equal(t.model.feed()[0].id,candidate);assert.equal(t.model.getState().credits,0);assert.equal(t.model.getState().ledger.length,before.ledger.length);await t.click({action:'close'});await t.click({action:'pass'});assert.notEqual(t.model.feed()[0]?.id,candidate);assert.equal(t.model.getState().credits,0);
+ const card=t.document.getElementById('candidate'),target={closest:selector=>selector==='#candidate'?card:null};t.document.handlers.pointerdown({target,clientX:0,clientY:0,pointerId:7});t.document.handlers.pointermove({clientX:130,clientY:3,pointerId:7});await t.document.handlers.pointerup({clientX:130,clientY:3,pointerId:7});assert.match(t.document.getElementById('modal-root').innerHTML,/Kreditekre van szükséged/);assert.equal(t.model.feed()[0].id,candidate);assert.equal(t.model.getState().credits,0);assert.equal(t.model.getState().ledger.length,before.ledger.length);await t.click({action:'close'});await t.click({action:'pass'});assert.notEqual(t.model.feed()[0]?.id,candidate);assert.equal(t.model.getState().credits,0);
 });
 
 function incomingFixture(type='private') {return accountFixture(raw=>{
@@ -2168,10 +2168,10 @@ function partialOnlyFixture(){return accountFixture(raw=>{
  Object.assign(raw.searches.find(item=>item.id==='own-s1'),{minPrice:null,maxPrice:40,minArea:50,maxArea:85,minRooms:2,maxRooms:4,conditions:[],buildings:[],heatingTypes:[],balcony:false,elevator:false});
 });}
 
-async function bufferedDiscoveryFixture({size=80,hasApproximate=false}={}){
+async function bufferedDiscoveryFixture({size=80,hasApproximate=false,captureTimers=false}={}){
  const local=createModel({getItem:()=>null,setItem:()=>{}}),baseline=local.getState(),seed=local.feed()[0],calls={state:0,feed:0,pending:0,writes:0},decided=new Set();let held=null,phase='fresh',failed=false;
  const rows=(active=local.getState().active)=>Array.from({length:size},(_,index)=>({...seed,id:`${phase}-${active.id}-${index}`,title:`${phase} ajánlat ${index}`,likedYou:false,pair:{propertyId:`${phase}-${active.id}-${index}`,searchId:active.id}})).filter(item=>!decided.has(JSON.stringify(item.pair)));
- const t=await setup({hosted:true,authenticated:true,hash:'#discover',regionStorage:{'otthonra.api':'buffer-session'},apiOverrides:{
+ const t=await setup({hosted:true,authenticated:true,hash:'#discover',regionStorage:{'otthonra.api':'buffer-session'},captureTimers,apiOverrides:{
   getState:()=>{calls.state++;return local.getState();},activate:(kind,id)=>local.activate(kind,id),pendingFeedback:()=>{calls.pending++;return null;},
   recommendations:options=>{calls.feed++;const active={...local.getState().active},exact=rows(active).slice(0,50),partial=hasApproximate?[{...seed,id:`partial-${active.id}`,title:'Automatikus részleges ajánlat',score:75,isExact:false,likedYou:false,pair:{propertyId:`partial-${active.id}`,searchId:active.id}}].filter(item=>!decided.has(JSON.stringify(item.pair))):[],snapshot={active,items:exact.length?exact:partial,stage:exact.length?'exact':partial.length?'approximate':'empty',hasApproximate};if(held){const hold=held;held=null;hold.started=true;return hold.promise.then(()=>snapshot);}return snapshot;},
   decide:async(item,liked)=>{calls.writes++;if(failed)throw Object.assign(new Error('Átmeneti mentési hiba'),{status:503});decided.add(JSON.stringify(item.pair));return{match:null,matchId:null,recorded:true,matchCreated:false,charged:0,credits:91,feedbackPrompt:null};}
@@ -3480,12 +3480,12 @@ test('nonmutual discovery interest names the recipient in one floating confirmat
  assert.match(notice.innerHTML,/Elküldtük a kapcsolatfelvételi kérelmedet <strong>Boglárka<\/strong> számára\. Most rajta a sor, hogy reagáljon\./);
  assert.notEqual(t.document.getElementById('toast').textContent,interestHelpers.INTEREST_SENT_MESSAGE,'No duplicate bottom success message');
  assert.equal(t.document.getElementById('candidate').classList.contains('discovery-card-arriving'),true);assert.notEqual(t.ui.getRecommendations()[0].id,first.id);assert.equal(decisions,1);assert.equal(reads,initialReads,'Receipt feedback does not reload the account');
- const timer=t.timers.find(timer=>timer.delay===6500);assert.ok(timer,'The confirmation removes itself without waiting for animation events');timer.callback();assert.equal(t.document.getElementById('discovery-interest-feedback'),null);
+ const timer=t.timers.find(timer=>timer.delay===10000);assert.ok(timer,'The confirmation removes itself without waiting for animation events');timer.callback();assert.equal(t.document.getElementById('discovery-interest-feedback'),null);
 });
 
 test('discovery confirmation timers and page/session changes cannot leave a stale recipient visible',async()=>{
  const t=await setup({hosted:true,authenticated:true,hash:'#discover',captureTimers:true,apiOverrides:{decide:async()=>({recorded:true,match:null,matchId:null,charged:0,feedbackPrompt:null})}});
- t.ui.getRecommendations()[0].ownerFirstName='Eszter';await t.click({action:'like'});const oldTimer=t.timers.find(timer=>timer.delay===6500);assert.ok(oldTimer);
+ t.ui.getRecommendations()[0].ownerFirstName='Eszter';await t.click({action:'like'});const oldTimer=t.timers.find(timer=>timer.delay===10000);assert.ok(oldTimer);
  t.ui.getRecommendations()[0].ownerFirstName='Áron';await t.click({action:'like'});const latest=t.document.getElementById('discovery-interest-feedback');assert.match(latest.innerHTML,/<strong>Áron<\/strong>/);
  oldTimer.callback();assert.equal(t.document.getElementById('discovery-interest-feedback'),latest,'An old timer never clears a newer acknowledgement');
  await t.click({page:'settings'});assert.equal(t.document.getElementById('discovery-interest-feedback'),null,'Navigation retires the floating message');
@@ -5063,4 +5063,37 @@ test('commercial buyer wizard persists multiple optional subtype choices and cle
  for(const value of ['Utcai bejáratos','Egyéb'])changeChoice(t,editorChoice(t,'commercialTypes',value),true);await editorAction(t,'editor-next');
  for(const field of ['minRooms','maxRooms'])assert.equal(t.document.getElementById('f-'+field).disabled,true);setEditorValues(t,{maxPrice:'40',minArea:'30',title:'Üzlethelyiséget keresek'});await advanceEditor(t,5);submitEditor(t);await settle();const saved=t.model.getState().searches.find(item=>item.title==='Üzlethelyiséget keresek');assert.ok(saved);assert.deepEqual(saved.commercialTypes,['Utcai bejáratos','Egyéb']);assert.equal(saved.minRooms,null);assert.equal(saved.maxRooms,null);
  t.ui.openEditor('search',saved.id);await editorAction(t,'editor-step-button-1');selectEditorType(t,'Lakás');assert.equal(t.document.getElementById('commercialTypes-group').offsetParent,null);for(const field of ['minRooms','maxRooms'])assert.equal(t.document.getElementById('f-'+field).disabled,false);await advanceEditor(t,5);submitEditor(t);await settle();assert.deepEqual(t.model.getState().searches.find(item=>item.id===saved.id).commercialTypes,[]);
+});
+
+test('long discovery confirmations permit rapid likes and stale timers cannot retire the latest receipt',async()=>{
+ const t=await bufferedDiscoveryFixture({captureTimers:true}),initial={...t.calls};
+ for(let index=0;index<39;index++)await t.click({action:'pass'});
+ const hold=t.hold(),beforeTimers=t.timers.length;
+ t.ui.getRecommendations()[0].ownerFirstName='Eszter';await t.click({action:'like'});await settle();
+ const first=t.document.getElementById('discovery-interest-feedback'),oldTimer=t.timers.slice(beforeTimers).find(timer=>timer.delay===10000);
+ assert.ok(first);assert.ok(oldTimer);assert.ok(hold.started);
+ const firstId=t.ui.getRecommendations()[0].id;
+ t.ui.getRecommendations()[0].ownerFirstName='Áron';const nextTimers=t.timers.length;await t.click({action:'like'});await settle();
+ const latest=t.document.getElementById('discovery-interest-feedback'),latestTimer=t.timers.slice(nextTimers).find(timer=>timer.delay===10000);
+ assert.ok(latest);assert.notEqual(latest,first);assert.match(latest.innerHTML,/<strong>Áron<\/strong>/);assert.ok(latestTimer);
+ assert.notEqual(t.ui.getRecommendations()[0].id,firstId);assert.equal(t.calls.writes,41);
+ assert.equal(t.calls.feed,initial.feed+1);assert.equal(t.calls.state,initial.state);assert.equal(t.calls.pending,initial.pending);assert.equal(t.ui.getModelState().credits,91);
+ oldTimer.callback();assert.equal(t.document.getElementById('discovery-interest-feedback'),latest);
+ latestTimer.callback();assert.equal(t.document.getElementById('discovery-interest-feedback'),null);
+ hold.release();await settle();assert.ok(t.ui.getRecommendations().every(item=>item.id!==firstId));assert.equal(t.calls.writes,41);assert.equal(t.calls.feed,initial.feed+1);
+});
+test('swiping is fenced to the captured recommendation and canceled gestures cannot decide',async()=>{
+ const t=await bufferedDiscoveryFixture(),card=t.document.getElementById('candidate'),target={closest:selector=>selector==='#candidate'?card:null};
+ const start=()=>t.document.handlers.pointerdown({target,clientX:100,clientY:200,pointerId:4,isPrimary:true,button:0});
+ start();t.document.handlers.pointermove({clientX:180,clientY:200,pointerId:4});t.document.handlers.pointercancel({pointerId:4});
+ await t.document.handlers.pointerup({clientX:230,clientY:200,pointerId:4});assert.equal(t.calls.writes,0);assert.equal(card.style.transform,'');
+ start();t.document.handlers.pointermove({clientX:180,clientY:200,pointerId:4});
+ await t.ui.repaintCachedDiscovery({refill:false});await t.document.handlers.pointerup({clientX:230,clientY:200,pointerId:4});
+ assert.equal(t.calls.writes,0,'A replaced DOM card never submits a decision for its successor');
+ const next=t.document.getElementById('candidate'),nextTarget={closest:selector=>selector==='#candidate'?next:null};
+ t.document.handlers.pointerdown({target:nextTarget,clientX:100,clientY:200,pointerId:5,isPrimary:true,button:0});
+ t.document.handlers.pointermove({clientX:180,clientY:200,pointerId:5});
+ await t.document.handlers.pointerup({clientX:230,clientY:200,pointerId:5});
+ assert.equal(t.calls.writes,1);assert.equal(next.style.transform,'');
+ await t.document.handlers.pointerup({clientX:230,clientY:200,pointerId:5});assert.equal(t.calls.writes,1,'A second release cannot submit the same gesture again');
 });

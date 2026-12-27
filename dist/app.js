@@ -291,6 +291,7 @@ async function submitInterestDecision(item,liked,options,release,cost=currentLik
 
 let toastTimer,modalCleanup,onboardingCleanup,landingPickerCleanup,recentSearchCleanup;
 let discoveryInterestFeedback=null,recommendationArrivalScope=null;
+let discoveryDrag=null,discoveryMotion=null,discoverySuppressedClick=null,discoveryDecisionSequence=0;
 let notificationIncomingContext=null,notificationReadVersion=0,notificationViewVersion=0,notificationVisitEpoch=0,notificationMenuVisit=null,notificationPopup=null;const notificationOpens=new Map(),notificationReadReceipts=new Map();
 let activeOperation=null,workspaceCacheModel=null,workspaceCacheSession='',workspaceRead=null,workspaceLoading=false,workspaceError='',workspaceNeedsRefresh=false,workspaceDirtyVersion=0,resumeQueued=false,lastWorkspaceResume=0,workspaceWasHidden=false,discoveryReady=true,deferredFeedbackPrompt=null,matchesInitialized=false,matchesScope='';
 const paginationFlights=new Map();
@@ -528,25 +529,59 @@ function syncDiscoveryInterestFeedback(){
  const feedback=discoveryInterestFeedback;if(!feedback)return;
  if(feedback.model!==model||feedback.session!==onboardingSessionKey()||!sameActive(feedback.active,state?.active)||feedback.route!==routeLocation.hash||page!=='discover'||document.visibilityState==='hidden')clearDiscoveryInterestFeedback();
 }
-document.addEventListener('visibilitychange',syncDiscoveryInterestFeedback);
-function showDiscoveryInterestFeedback(candidate){
+document.addEventListener('visibilitychange',()=>{syncDiscoveryInterestFeedback();if(document.visibilityState==='hidden')cancelDiscoveryMotion();});
+function showDiscoveryInterestFeedback(candidate,liked=true){
  clearDiscoveryInterestFeedback();
  if(page!=='discover'||isOnboarding()||isPublicListing()||document.visibilityState==='hidden')return;
  const element=document.createElement('div');element.id='discovery-interest-feedback';element.className='discovery-interest-feedback';
  element.setAttribute('role','status');element.setAttribute('aria-live','polite');element.setAttribute('aria-atomic','true');
  const creditBounds=document.getElementById('workspace-credit-feedback')?.getBoundingClientRect?.();
  if(creditBounds?.bottom>0)element.style.setProperty('--discovery-feedback-top',Math.ceil(creditBounds.bottom+32)+'px');
- element.innerHTML=`${icon('check')}<p>Elküldtük a kapcsolatfelvételi kérelmedet <strong>${esc(incomingRequestName(candidate))}</strong> számára. Most rajta a sor, hogy reagáljon.</p>`;
+ element.innerHTML=liked?`${icon('check')}<p>Elküldtük a kapcsolatfelvételi kérelmedet <strong>${esc(incomingRequestName(candidate))}</strong> számára. Most rajta a sor, hogy reagáljon.</p>`:`${icon('x')}<p>Ezt az ajánlatot elutasítottad. Már mutatjuk a következőt.</p>`;
  document.body.appendChild(element);
  const feedback={element,model,session:onboardingSessionKey(),route:routeLocation.hash,active:{...state.active},timer:null};discoveryInterestFeedback=feedback;
- feedback.timer=setTimeout(()=>{if(discoveryInterestFeedback===feedback)clearDiscoveryInterestFeedback();},6500);
+ feedback.timer=setTimeout(()=>{if(discoveryInterestFeedback===feedback)clearDiscoveryInterestFeedback();},10000);
 }
 function animateNextRecommendation(){
  const arrival=recommendationArrivalScope;if(!arrival)return;
  if(arrival.model!==model||arrival.session!==onboardingSessionKey()||arrival.scope!==recommendationScope||page!=='discover'||routeLocation.hash!==arrival.route){recommendationArrivalScope=null;return;}
  const candidate=document.getElementById('candidate');if(!candidate)return;
  recommendationArrivalScope=null;candidate.classList.add('discovery-card-arriving');
+ candidate.addEventListener('animationend',event=>{if(event.target===candidate&&event.animationName==='discovery-card-arrival')candidate.classList.remove('discovery-card-arriving');},{once:true});
 }
+
+function stopRecommendationArrival(card){
+ card?.classList.remove('discovery-card-arriving');
+}
+function resetDiscoveryDrag({preserve=false}={}){
+ const drag=discoveryDrag;discoveryDrag=null;if(!drag)return;
+ drag.card.classList.remove('discovery-card-dragging');
+ if(!preserve){drag.card.style.transform='';drag.card.style.opacity='';}
+ if(drag.card.hasPointerCapture?.(drag.id))drag.card.releasePointerCapture(drag.id);
+}
+function cancelDiscoveryMotion(){
+ resetDiscoveryDrag();const motion=discoveryMotion;discoveryMotion=null;
+ if(motion){motion.animation.cancel();motion.card.classList.remove('discovery-card-departing');}
+}
+function startDiscoveryExit(liked){
+ const card=document.getElementById('candidate');if(!card)return null;
+ stopRecommendationArrival(card);
+ if(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches||typeof card.animate!=='function')return null;
+ const direction=liked?1:-1,distance=Math.max(window.innerWidth||0,card.getBoundingClientRect().width)+80;
+ const animation=card.animate([
+  {transform:card.style.transform||'translateX(0) rotate(0deg)',opacity:card.style.opacity||1},
+  {transform:`translateX(${direction*distance}px) rotate(${direction*12}deg)`,opacity:0}
+ ],{duration:200,easing:'cubic-bezier(.3,.05,.7,.4)',fill:'forwards'});
+ const motion={card,animation,finished:animation.finished.catch(()=>{})};
+ discoveryMotion=motion;card.classList.add('discovery-card-departing');return motion;
+}
+function discoveryGestureCurrent(drag){
+ return !!drag&&document.getElementById('candidate')===drag.card&&feed[0]===drag.scope.candidate&&currentDecisionScope(drag.scope,{criteria:true,view:true})&&page==='discover'&&tab==='recommended';
+}
+function discoveryGestureReady(){
+ return page==='discover'&&tab==='recommended'&&!isOnboarding()&&!isPublicListing()&&!isMapSearch()&&!isMapView()&&!busy&&discoveryReady&&model&&!feedbackPrompt&&!deferredFeedbackPrompt&&!notificationPopup&&!document.querySelector('.modal,.property-photo-lightbox[open]')&&document.visibilityState!=='hidden';
+}
+
 async function run(fn,{readOnly=false}={}){
  if(!ensureWorkspaceSession())return;
  if(readOnly){const owner=model,session=onboardingSessionKey(),current=()=>model===owner&&onboardingSessionKey()===session;try{return await fn(current);}catch(e){if(!current()||e.code==='API_READ_CANCELLED')return;if(hosted&&e.status===401)await expireSession(e.message);else toast(e.message||'A művelet nem sikerült.',true);}return;}
@@ -1691,7 +1726,7 @@ function observeAdditionalListingImpressions(){
 }
 
 function sameActive(a,b){return (!a?.id&&!b?.id)||(a?.kind===b?.kind&&a?.id===b?.id);}
-function resetRecommendations(){clearDiscoveryInterestFeedback();recommendationArrivalScope=null;recommendationPage=null;recommendationScope='';recommendationGeneration++;clearRecommendationBuffer();clearDecisionReceiptJournal();}
+function resetRecommendations(){cancelDiscoveryMotion();discoveryDecisionSequence++;clearDiscoveryInterestFeedback();recommendationArrivalScope=null;recommendationPage=null;recommendationScope='';recommendationGeneration++;clearRecommendationBuffer();clearDecisionReceiptJournal();}
 function recommendationScopeFor(next){const active=next?.active,entity=(active?.kind==='property'?next?.properties:next?.searches)?.find(item=>item.id===active?.id);const ignored=new Set(['createdAt','searchSpecificity','valueForMoney','location','locations','title','description','images']);return JSON.stringify([next?.user?.id,active?.kind,active?.id,Object.keys(entity||{}).filter(key=>!ignored.has(key)).sort().map(key=>[key,entity[key]])]);}
 // A recommendation batch belongs only to its authenticated active criteria.
 // Local decisions consume that batch; only a full batch's low-water mark needs
@@ -2119,7 +2154,7 @@ function updateWorkspaceActiveProfile(){
  const switchLabel=document.getElementById('workspace-profile-switch-label');if(switchLabel)switchLabel.hidden=hasProfiles;const switchControl=document.getElementById('workspace-profile-switch');switchControl?.setAttribute('aria-label',hasProfiles?active?'Aktív profil váltása':'Aktív profil kiválasztása':'Új profil');switchControl?.setAttribute('data-action',hasProfiles?'activate':'new-profile');const switchIcon=document.getElementById('workspace-profile-switch-icon'),switchMarkup=icon(hasProfiles?'down':'plus');if(switchIcon&&switchIcon.innerHTML!==switchMarkup)switchIcon.innerHTML=switchMarkup;
  text('workspace-credit-amount',num(state.credits));document.getElementById('workspace-credit-balance')?.setAttribute('aria-label',`${num(state.credits)} kredit – egyenleg`);
 }
-function drawWorkspace(){if(notificationPopup||isOnboarding()){workspaceNeedsRefresh=true;return;}observeHeaderCreditBalance(state);syncActivityCardVisit();const active=activeEntity();document.title=`${page==='insights'?statisticsTitle():titles[page]} · lakáspiac.com`;document.getElementById('app').innerHTML=`${sidebar()}<main class="main"><header class="topbar"><button class="icon-button mobile-menu" data-action="menu" aria-label="Menü megnyitása">${icon('menu')}</button><div class="breadcrumb">${icon('home')}${icon('chevron')}<strong>${page==='insights'?statisticsTitle():titles[page]}</strong></div>${workspaceActiveProfileMarkup(active)}<div class="topbar-right"><span class="workspace">${esc(environmentLabel())}</span>${headerCreditBalanceMarkup(state)}<button id="notifications-top-button" class="icon-button notification" data-action="notifications-popup" aria-haspopup="dialog" aria-expanded="false" aria-controls="notification-popup-panel" aria-label="Értesítések${state.newNotificationCount?`, ${num(state.newNotificationCount)} új`:``}">${icon('bell')}<span id="notifications-top-count" class="notification-count profile-activity-badge is-notification is-new" ${state.newNotificationCount?'':'hidden'}>${state.newNotificationCount?num(state.newNotificationCount)+' új':''}</span></button><button class="avatar topbar-avatar" data-page="settings" aria-label="Profilbeállítások">${esc(state.user.avatar||initials(state.user.name))}</button></div></header><div class="content">${['incoming','matches'].includes(page)?activityProfileStripMarkup(page):''}${['discover','messages'].includes(page)?'':heading()}${workspaceStatusMarkup()}${['discover','insights','settings'].includes(page)?feedbackScenarioPanel():''}${feedbackScenarioResetting?'<div class="feedback-scenario-resetting" role="status">A visszajelzés-próba újraindul…</div>':page==='discover'?explore(active):page==='properties'||page==='searches'?entitiesPage():page==='incoming'?incomingLikesPage():page==='outgoing'?outgoingRequestsPage():page==='matches'?matchesPage():page==='messages'?messagesPage():page==='credits'?creditsPage():page==='notifications'?notificationsPage():page==='insights'?propertyInsightsPage():settingsPage()}<footer class="page-footer"><span>${icon('shield')}Biztonságos találkozások. Valódi lehetőségek.</span><span class="footer-brand">lakáspiac<b>.com</b></span></footer></div></main><div id="notification-popup-root"></div>`;paintHeaderCreditFeedback();bindLocal();animateNextRecommendation();observeCandidateImpression();scheduleChatRead();markRenderedMatchesSeen();if(feedbackPrompt)openFeedbackPrompt();else showOnboardingCreated();}
+function drawWorkspace(){if(notificationPopup||isOnboarding()){workspaceNeedsRefresh=true;return;}cancelDiscoveryMotion();observeHeaderCreditBalance(state);syncActivityCardVisit();const active=activeEntity();document.title=`${page==='insights'?statisticsTitle():titles[page]} · lakáspiac.com`;document.getElementById('app').innerHTML=`${sidebar()}<main class="main"><header class="topbar"><button class="icon-button mobile-menu" data-action="menu" aria-label="Menü megnyitása">${icon('menu')}</button><div class="breadcrumb">${icon('home')}${icon('chevron')}<strong>${page==='insights'?statisticsTitle():titles[page]}</strong></div>${workspaceActiveProfileMarkup(active)}<div class="topbar-right"><span class="workspace">${esc(environmentLabel())}</span>${headerCreditBalanceMarkup(state)}<button id="notifications-top-button" class="icon-button notification" data-action="notifications-popup" aria-haspopup="dialog" aria-expanded="false" aria-controls="notification-popup-panel" aria-label="Értesítések${state.newNotificationCount?`, ${num(state.newNotificationCount)} új`:``}">${icon('bell')}<span id="notifications-top-count" class="notification-count profile-activity-badge is-notification is-new" ${state.newNotificationCount?'':'hidden'}>${state.newNotificationCount?num(state.newNotificationCount)+' új':''}</span></button><button class="avatar topbar-avatar" data-page="settings" aria-label="Profilbeállítások">${esc(state.user.avatar||initials(state.user.name))}</button></div></header><div class="content">${['incoming','matches'].includes(page)?activityProfileStripMarkup(page):''}${['discover','messages'].includes(page)?'':heading()}${workspaceStatusMarkup()}${['discover','insights','settings'].includes(page)?feedbackScenarioPanel():''}${feedbackScenarioResetting?'<div class="feedback-scenario-resetting" role="status">A visszajelzés-próba újraindul…</div>':page==='discover'?explore(active):page==='properties'||page==='searches'?entitiesPage():page==='incoming'?incomingLikesPage():page==='outgoing'?outgoingRequestsPage():page==='matches'?matchesPage():page==='messages'?messagesPage():page==='credits'?creditsPage():page==='notifications'?notificationsPage():page==='insights'?propertyInsightsPage():settingsPage()}<footer class="page-footer"><span>${icon('shield')}Biztonságos találkozások. Valódi lehetőségek.</span><span class="footer-brand">lakáspiac<b>.com</b></span></footer></div></main><div id="notification-popup-root"></div>`;paintHeaderCreditFeedback();bindLocal();animateNextRecommendation();observeCandidateImpression();scheduleChatRead();markRenderedMatchesSeen();if(feedbackPrompt)openFeedbackPrompt();else showOnboardingCreated();}
 async function render(options={}){
  syncDiscoveryInterestFeedback();
  if(page==='discover')tab='recommended';
@@ -4099,12 +4134,16 @@ async function openOwnerPopupChat(id){
 function celebrate(m,{publicListing=false}={}){if(!m?.partner)return;openModal(`<div id="match-celebrate" class="match-celebrate" ${matchSeenAttributes(m)}><div class="eyebrow">Kapcsolat az otthonhoz</div><div class="match-connection-art"><span class="avatar">${esc(state.user.avatar||initials(state.user.name))}</span>${icon('contact')}<span class="avatar photo">${esc(m.partner.avatar||initials(m.partner.name))}</span></div><h2>Kölcsönös az érdeklődés!</h2><p>Beszéljétek meg a következő lépést!</p>${matchContactMethodsMarkup(m.partner)}<div class="match-celebrate-actions"><button class="btn btn-orange" data-action="${publicListing?'public-listing-open-chat':'open-chat'}" data-id="${esc(m.id)}">${icon('chat')}Üzenet küldése</button><button class="btn btn-outline" data-action="close">${publicListing?'Bezárás':'Felfedezek tovább'}</button></div></div>`)}
 
 
-async function decide(liked){
+async function decide(liked,{gesture=null}={}){
  if(isOnboarding()||isMapSearch()||isMapView()||isPublicLanding()||isPublicListing()||['#login','#register'].includes(routeLocation.hash)||feedbackPrompt||deferredFeedbackPrompt||busy||!discoveryReady||!model||!ensureWorkspaceSession())return;
  if(useDeferredExactRecommendations()){await repaintCachedDiscovery();toast('Új tökéletes egyezések érkeztek. Először ezeket mutatjuk.');return;}
- const candidate=feed[0];if(!candidate)return;if(liked&&state.credits<currentLikeCost()){openCreditsNeeded();return;}
- const scope=captureDecisionScope(candidate),originModal=document.querySelector('.modal');
- await run(async release=>{
+ const candidate=feed[0];if(!candidate||gesture&&!discoveryGestureCurrent(gesture))return;
+ if(liked&&state.credits<currentLikeCost()){resetDiscoveryDrag();if(gesture){gesture.card.style.transform='';gesture.card.style.opacity='';}openCreditsNeeded();return;}
+ resetDiscoveryDrag({preserve:!!gesture});
+ const scope=captureDecisionScope(candidate),originModal=document.querySelector('.modal'),presentation=++discoveryDecisionSequence;
+ let motion=null;
+ try{await run(async release=>{
+  motion=startDiscoveryExit(liked);
   let result;
   try{result=await submitInterestDecision(candidate,liked,{resolveMatch:false},release);}
   catch(error){
@@ -4114,6 +4153,7 @@ async function decide(liked){
    // user's decision against the replacement card or an uncertain POST.
    cancelWorkspaceRead();resetRecommendations();recommendationScope=recommendationScopeFor(state);markDiscoveryStale();await refillRecommendations({force:true});toast(error.message||'Az ajánlat időközben megváltozott.',true);return;
   }
+  if(motion)await motion.finished;
   if(!result||!release()||!applyDecisionReceipt(result,scope))return;
   consumeDiscoveryPair(candidate);imageIndex=0;
   if(!currentDecisionScope(scope,{criteria:true,view:true})||page!=='discover')return;
@@ -4123,9 +4163,12 @@ async function decide(liked){
   if(document.querySelector('.modal')===originModal)closeModal(true);
   acceptFeedbackPrompt(normalizeFeedbackPrompt(result.feedbackPrompt));await repaintCachedDiscovery({animate:true});
   if(!currentDecisionScope(scope,{view:true})||document.querySelector('.modal')&&document.querySelector('.modal')!==originModal||feedbackPrompt||deferredFeedbackPrompt)return;
-  const match=await resolveDecisionMatch(result,scope);if(!currentDecisionScope(scope,{view:true}))return;
-  if(match)celebrate(match);else if(liked)showDiscoveryInterestFeedback(candidate);else toast('Ezt a párosítást többet nem ajánljuk.');
- });
+  const match=await resolveDecisionMatch(result,scope);if(presentation!==discoveryDecisionSequence||!currentDecisionScope(scope,{view:true}))return;
+  if(match)celebrate(match);else showDiscoveryInterestFeedback(candidate,liked);
+ });}finally{
+  if(motion&&discoveryMotion===motion)cancelDiscoveryMotion();
+  if(gesture){gesture.card.style.transform='';gesture.card.style.opacity='';}
+ }
 }
 async function changePage(next,{preserveCurrent=false}={}){if(feedbackPrompt||!ensureWorkspaceSession())return false;setRequestMenuExpanded(['incoming','outgoing'].includes(next));if(preserveCurrent&&next===page){imageIndex=0;return await render({preserve:true});}if(next==='messages')return await openMessagesList();retireChatComposer();chatId=null;chatReadAttemptScope='';chatReadAttemptedIds.clear();notificationViewVersion++;closeModal();document.getElementById('sidebar')?.classList.remove('open');page=next;imageIndex=0;routeLocation.hash=next;if(page==='discover')discoveryReady=false;paintCachedWorkspace();window.scrollTo({top:0,behavior:'instant'});return await render({reuse:true,preserve:true});}
 document.addEventListener('keydown',event=>{if(event.key==='Escape')for(const wrapper of document.querySelectorAll('.advertiser-info.help-visible'))closeAccountTypeHelp(wrapper);});
@@ -4171,8 +4214,44 @@ window.addEventListener?.('popstate',()=>{routeLocation.normalize();const route=
 const paymentResult=new URLSearchParams(location.search).get('payment');if(paymentResult)page='credits';
 await render();if(paymentResult==='success')toast('Köszönjük! Az egyenleg a fizetés ellenőrzése után frissül.');if(paymentResult==='cancel')toast('A fizetést megszakítottad. Pénzlevonás nem történt.');
 
-let drag=null;
-document.addEventListener('pointerdown',e=>{if(page!=='discover'||tab!=='recommended'||busy||document.querySelector('.modal')||e.target.closest('button,a')||!e.target.closest('#candidate'))return;drag={x:e.clientX,y:e.clientY,id:e.pointerId,card:document.getElementById('candidate')};});
-document.addEventListener('pointermove',e=>{if(!drag||drag.id!==e.pointerId)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.abs(dy)>Math.abs(dx)+15){drag.card.style.transform='';drag.card.style.opacity='';drag=null;return;}if(Math.abs(dx)>15){drag.card.style.transform=`translateX(${dx*.35}px) rotate(${dx*.018}deg)`;drag.card.style.opacity=String(Math.max(.5,1-Math.abs(dx)/650));}});
-document.addEventListener('pointerup',async e=>{if(!drag||drag.id!==e.pointerId)return;const d=drag;drag=null;d.card.style.transform='';d.card.style.opacity='';const dx=e.clientX-d.x;if(Math.abs(dx)>95&&Math.abs(dx)>Math.abs(e.clientY-d.y)*1.5)await decide(dx>0);});
-document.addEventListener('pointercancel',()=>{if(drag){drag.card.style.transform='';drag.card.style.opacity='';drag=null;}});
+document.addEventListener('pointerdown',event=>{
+ if(event.isPrimary===false||event.button!==undefined&&event.button!==0||!discoveryGestureReady())return;
+ const card=event.target.closest?.('#candidate');
+ if(!card||event.target.closest('input,textarea,select,[contenteditable="true"]')||!feed[0])return;
+ resetDiscoveryDrag();stopRecommendationArrival(card);
+ discoveryDrag={card,scope:captureDecisionScope(feed[0]),id:event.pointerId,x:event.clientX,y:event.clientY,locked:false};
+});
+document.addEventListener('pointermove',event=>{
+ const drag=discoveryDrag;if(!drag||drag.id!==event.pointerId)return;
+ if(!discoveryGestureCurrent(drag)||!discoveryGestureReady()){resetDiscoveryDrag();return;}
+ const dx=event.clientX-drag.x,dy=event.clientY-drag.y;
+ if(Math.abs(dy)>Math.abs(dx)+15){resetDiscoveryDrag();return;}
+ if(!drag.locked){
+  if(Math.abs(dy)>10&&Math.abs(dy)>Math.abs(dx)){resetDiscoveryDrag();return;}
+  if(Math.abs(dx)<8||Math.abs(dx)<Math.abs(dy)*1.15)return;
+  drag.locked=true;drag.card.classList.add('discovery-card-dragging');drag.card.setPointerCapture?.(drag.id);
+ }
+ if(event.cancelable)event.preventDefault();
+ drag.card.style.transform=`translateX(${dx}px) rotate(${dx*.025}deg)`;
+ drag.card.style.opacity=String(Math.max(.45,1-Math.abs(dx)/700));
+},{passive:false});
+document.addEventListener('pointerup',async event=>{
+ const drag=discoveryDrag;if(!drag||drag.id!==event.pointerId)return;
+ const valid=discoveryGestureCurrent(drag)&&discoveryGestureReady(),dx=event.clientX-drag.x,dy=event.clientY-drag.y;
+ const threshold=Math.max(48,Math.min(80,(drag.card.getBoundingClientRect?.().width||320)*.18));
+ const commit=valid&&drag.locked&&Math.abs(dx)>=threshold&&Math.abs(dx)>Math.abs(dy)*1.15;
+ if(drag.locked){discoverySuppressedClick={card:drag.card,pointerId:drag.id,until:Date.now()+500};if(event.cancelable)event.preventDefault();}
+ resetDiscoveryDrag({preserve:commit});
+ if(commit)await decide(dx>0,{gesture:drag});
+});
+document.addEventListener('pointercancel',event=>{if(discoveryDrag?.id===event.pointerId)resetDiscoveryDrag();});
+document.addEventListener('lostpointercapture',event=>{if(discoveryDrag?.id===event.pointerId)resetDiscoveryDrag();});
+document.addEventListener('dragstart',event=>{if(event.target.closest?.('#candidate'))event.preventDefault();});
+document.addEventListener('click',event=>{
+ const suppressed=discoverySuppressedClick;if(!suppressed)return;
+ discoverySuppressedClick=null;
+ if(Date.now()>suppressed.until||event.detail===0)return;
+ if(event.target.closest?.('#candidate')===suppressed.card&&(event.pointerId===undefined||event.pointerId===suppressed.pointerId)){
+  event.preventDefault();event.stopImmediatePropagation();
+ }
+},true);
