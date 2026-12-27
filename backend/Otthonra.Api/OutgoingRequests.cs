@@ -9,7 +9,9 @@ public sealed record OutgoingRequestItem(object Property, object SearchRequest, 
     string MyDecision, string? ReplyDecision, Guid? MatchId, bool Compatible,
     bool IsExact, decimal ValueForMoney, int SearchSpecificity, MatchCriterion[] MatchDetails,
     Guid OutgoingDecisionId, DateTime ExpiresAt, bool IsExpired, int Charged, DateTime? RefundedAt,
-    DateTime? RecipientSeenAt, DateTime? RejectedAt, string Status);
+    DateTime? RecipientSeenAt, DateTime? RejectedAt, string Status,
+    Guid? MyDecisionId = null, DateTime? MyDecisionAt = null, Guid? OppositeDecisionId = null,
+    DateTime? OppositeDecisionAt = null, bool? OppositeDecisionLiked = null);
 
 public sealed class OutgoingRequestRow
 {
@@ -21,6 +23,7 @@ public sealed class OutgoingRequestRow
     public required string PropertyOwnerFirstName { get; init; }
     public required string SearchOwnerFirstName { get; init; }
     public DateTime? RejectedAt { get; init; }
+    public Guid? ReplyId { get; init; }
 }
 
 /// <summary>Active-profile sent-request history, read directly in bounded SQL pages.</summary>
@@ -52,7 +55,8 @@ public static class OutgoingRequests
                 Decision = decision, Property = property, Search = search,
                 PropertyOwnerType = propertyOwner.AccountType, SearchOwnerType = searchOwner.AccountType,
                 PropertyOwnerFirstName = propertyOwner.FirstName, SearchOwnerFirstName = searchOwner.FirstName,
-                RejectedAt = response != null && response.CreatedAt <= snapshot ? response.CreatedAt : (DateTime?)null
+                RejectedAt = response != null && response.CreatedAt <= snapshot ? response.CreatedAt : (DateTime?)null,
+                ReplyId = response != null && response.CreatedAt <= snapshot ? response.Id : (Guid?)null
             };
     }
 
@@ -127,7 +131,8 @@ public static class OutgoingRequests
                     evaluation.MatchDetails, row.Decision.Id, LikeRefundPolicy.Deadline(row.Decision),
                     rank == 2, row.Decision.Charged, row.Decision.RefundedAt,
                     row.Decision.RecipientSeenAt <= position.Snapshot ? row.Decision.RecipientSeenAt : null,
-                    row.RejectedAt, rank == 1 ? "rejected" : rank == 2 ? "expired" : "pending");
+                    row.RejectedAt, rank == 1 ? "rejected" : rank == 2 ? "expired" : "pending",
+                    row.Decision.Id, row.Decision.CreatedAt, row.ReplyId, row.RejectedAt, row.RejectedAt.HasValue ? false : null);
             }).ToArray();
             var nextCursor = hasMore ? position.Encode(selected[^1].Decision.CreatedAt, selected[^1].Decision.Id, ordering == "date" ? 0 : DisplayRank(selected[^1], position.Snapshot)) : null;
             await snapshot.CommitAsync(cancellationToken);
