@@ -4245,7 +4245,7 @@ document.addEventListener('pointerup',async event=>{
  if(commit)await decide(dx>0,{gesture:drag});
 });
 document.addEventListener('pointercancel',event=>{if(discoveryDrag?.id===event.pointerId)resetDiscoveryDrag();});
-document.addEventListener('lostpointercapture',event=>{if(discoveryDrag?.id===event.pointerId)resetDiscoveryDrag();});
+document.addEventListener('lostpointercapture',event=>{if(discoveryDrag?.id===event.pointerId&&event.target===discoveryDrag.card)resetDiscoveryDrag();});
 document.addEventListener('dragstart',event=>{if(event.target.closest?.('#candidate'))event.preventDefault();});
 document.addEventListener('click',event=>{
  const suppressed=discoverySuppressedClick;if(!suppressed)return;

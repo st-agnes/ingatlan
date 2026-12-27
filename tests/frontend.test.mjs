@@ -5085,7 +5085,9 @@ test('long discovery confirmations permit rapid likes and stale timers cannot re
 test('swiping is fenced to the captured recommendation and canceled gestures cannot decide',async()=>{
  const t=await bufferedDiscoveryFixture(),card=t.document.getElementById('candidate'),target={closest:selector=>selector==='#candidate'?card:null};
  const start=()=>t.document.handlers.pointerdown({target,clientX:100,clientY:200,pointerId:4,isPrimary:true,button:0});
- start();t.document.handlers.pointermove({clientX:180,clientY:200,pointerId:4});t.document.handlers.pointercancel({pointerId:4});
+ start();t.document.handlers.pointermove({clientX:180,clientY:200,pointerId:4});
+ t.document.handlers.lostpointercapture({pointerId:4,target});assert.notEqual(card.style.transform,'','Transferring implicit touch capture from a child to the card must not cancel the drag');
+ t.document.handlers.pointercancel({pointerId:4});
  await t.document.handlers.pointerup({clientX:230,clientY:200,pointerId:4});assert.equal(t.calls.writes,0);assert.equal(card.style.transform,'');
  start();t.document.handlers.pointermove({clientX:180,clientY:200,pointerId:4});
  await t.ui.repaintCachedDiscovery({refill:false});await t.document.handlers.pointerup({clientX:230,clientY:200,pointerId:4});
