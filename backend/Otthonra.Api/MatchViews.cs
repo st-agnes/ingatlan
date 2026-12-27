@@ -21,8 +21,8 @@ public static class IncomingLikeViews
             throw new ApiException(409, "Az aktív profil időközben megváltozott.");
     }
 
-    public static IQueryable<IncomingLikeRow> PendingDisplayed(AppDb db, User user, Guid[] ids) =>
-        IncomingLikes.Awaiting(db, user).Where(row => ids.Contains(row.Decision.Id));
+    public static IQueryable<IncomingLikeRow> PendingDisplayed(AppDb db, User user, Guid[] ids, DateTime? snapshot = null) =>
+        IncomingLikes.Listed(db, user, snapshot ?? DateTime.UtcNow).Where(row => ids.Contains(row.Decision.Id));
 }
 
 /// <summary>Explicit, per-recipient first-view receipts, independent of messages and notifications.</summary>

@@ -444,6 +444,7 @@ jobs:
       Database__Initialize: "true"
       Database__SeedDemo: "false"
       Database__SeedTestFixtures: "false"
+      Tests__EnableDiscoveryChecks: "true"
       Geocoding__EnableTestGeocoder: "true"
       Credits__EnableDemoTopup: "true"
     steps:

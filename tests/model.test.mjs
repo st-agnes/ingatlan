@@ -492,7 +492,7 @@ test('the pending-interest badge counts the entire current inbox and follows rep
  const changed=JSON.parse(before);changed.decisions.push({id:'badge-own-pass',actorKind:'search',actorId:'own-s1',propertyId:'badge-property-0',searchId:'own-s1',liked:false,createdAt:'2026-11-09T11:00:00Z'});
  changed.matches.push({id:'badge-mutual',propertyId:'badge-property-1',searchId:'own-s1',createdAt:'2026-11-09T11:00:00Z',messages:[]});
  changed.properties.find(row=>row.id==='badge-property-2').archived=true;storage.setItem(STORAGE_KEY,JSON.stringify(changed));
- const reloaded=createModel(storage);assert.equal(reloaded.getState().pendingIncomingLikeCount,60);assert.equal(reloaded.incomingLikes().total,60);
+ const reloaded=createModel(storage);assert.equal(reloaded.getState().pendingIncomingLikeCount,60);assert.equal(reloaded.incomingLikes().total,61);assert.equal(reloaded.incomingLikes({limit:50}).items.some(row=>row.status==='rejected'),false,'Rejected history follows every unanswered request');
  reloaded.activate('search','own-s2');assert.equal(reloaded.getState().pendingIncomingLikeCount,1);
  reloaded.deleteEntity('search','own-s2');assert.equal(reloaded.getState().active.id,'own-s1');assert.equal(reloaded.getState().pendingIncomingLikeCount,60);
  const inactive=JSON.parse(storage.getItem(STORAGE_KEY));inactive.active={kind:'search',id:null};storage.setItem(STORAGE_KEY,JSON.stringify(inactive));assert.equal(createModel(storage).getState().pendingIncomingLikeCount,0);
@@ -1360,16 +1360,16 @@ function unseenIncomingFixture(){
  raw.decisions.push({id:'answer',actorKind:'search',actorId:'own-s1',propertyId:'p5',searchId:'own-s1',liked:false,createdAt:at});
  memory.setItem(STORAGE_KEY,JSON.stringify(raw));return {memory,at,model:createModel(memory,()=>at)};
 }
-test('public detail projects a pending incoming receipt without reading it and removes it after responding',()=>{
+test('public detail projects immutable incoming metadata without reading it and retains rejected history after responding',()=>{
  const t=unseenIncomingFixture(),m=t.model,card=m.incomingLikes().items.find(row=>row.incomingDecisionId==='painted'),saved=t.memory.getItem(STORAGE_KEY);
  const context=m.getListingContext('property',card.publicListingKey);assert.equal(context.canDecide,true);assert.equal(context.item.incomingDecisionId,'painted');assert.equal(context.item.incomingSeenAt,null);assert.equal(t.memory.getItem(STORAGE_KEY),saved,'A direct detail GET is not an implicit painted acknowledgment');
  m.markIncomingLikesSeen('search','own-s1',['painted']);assert.equal(m.getListingContext('property',card.publicListingKey).item.incomingSeenAt,t.at);
- m.decide(context.item,false,{listingKey:card.publicListingKey});const answered=m.getListingContext('property',card.publicListingKey);assert.equal(answered.canDecide,false);assert.equal(Object.hasOwn(answered.item,'incomingDecisionId'),false);
+ m.decide(context.item,false,{listingKey:card.publicListingKey});const answered=m.getListingContext('property',card.publicListingKey);assert.equal(answered.canDecide,false);assert.equal(answered.item.incomingDecisionId,'painted');assert.equal(answered.item.myDecision,'passed');assert.ok(answered.item.myDecisionId);assert.equal(answered.item.oppositeDecisionLiked,true);
 });
 test('incoming reads remain unseen until an explicit painted receipt, independently of notifications and total pending',()=>{
  const t=unseenIncomingFixture(),m=t.model,before=m.getState(),profile=()=>m.getState().profileActivity.find(row=>row.id==='own-s1');
  assert.equal(profile().pendingIncomingLikeCount,3);assert.equal(profile().unseenIncomingLikeCount,2);
- const saved=t.memory.getItem(STORAGE_KEY),page=m.incomingLikes({limit:1});assert.equal(page.total,3);assert.ok(page.items[0].incomingDecisionId);assert.equal(t.memory.getItem(STORAGE_KEY),saved,'GET/list pagination never marks cards seen');
+ const saved=t.memory.getItem(STORAGE_KEY),page=m.incomingLikes({limit:1});assert.equal(page.total,4);assert.ok(page.items[0].incomingDecisionId);assert.equal(m.incomingLikes().items.at(-1).status,'rejected');assert.equal(t.memory.getItem(STORAGE_KEY),saved,'GET/list pagination never marks cards seen');
  const result=m.markIncomingLikesSeen('search','own-s1',['painted','painted','unknown','inactive-target','answered']);
  assert.deepEqual(result,{items:[{id:'painted',seenAt:t.at}],activity:{kind:'search',id:'own-s1',unseenIncomingLikeCount:1}});
  assert.equal(profile().pendingIncomingLikeCount,3);assert.equal(profile().unseenIncomingLikeCount,1);assert.equal(m.incomingLikes().items.find(row=>row.incomingDecisionId==='painted').incomingSeenAt,t.at);assert.equal(m.incomingLikes().items.find(row=>row.incomingDecisionId==='unpainted').incomingSeenAt,null);
@@ -1547,4 +1547,84 @@ test('commercial profiles save and reload optional floors and subtypes without r
  const search=m.saveEntity('search',{title:'Üzletet keresek Debrecenben',type:data.type,locationIds:[data.locationId],commercialTypes:[data.commercialType,'Egyéb'],maxPrice:40,minArea:40,minRooms:'bad',maxRooms:-3});assert.equal(search.minRooms,null);assert.equal(search.maxRooms,null);assert.equal(isCompatible({...property,ownerId:'another'},search),true);
  const reloaded=createModel(memory).getState();assert.equal(reloaded.properties.find(item=>item.id===property.id).commercialType,data.commercialType);assert.deepEqual(reloaded.searches.find(item=>item.id===search.id).commercialTypes,[data.commercialType,'Egyéb']);
  const home=m.saveEntity('property',{...data,type:'Lakás',floor:0,buildingFloors:3,rooms:2,wholeRooms:2,halfRooms:0},property.id);assert.equal(home.commercialType,'');assert.equal(home.rooms,2);
+});
+
+test('expired requests can be resent in a fresh charged round with immutable replay and one refund per original round',()=>{
+ const t=refundFixture(),key='cfca6d4c-e23f-4d4a-9b1d-0616ec9a7111',before=t.m.getListingContext('search',t.item.publicListingKey);
+ assert.equal(before.item.myDecisionId,t.decision.id);assert.equal(before.item.myDecisionAt,REFUND_START);
+ assert.throws(()=>t.m.changeDecision(before.item,'resend',{requestId:key}),error=>error.status===409);
+ t.setClock(REFUND_DEADLINE);const expired=t.m.getListingContext('search',t.item.publicListingKey),refunded=t.m.getState().credits;
+ const result=t.m.changeDecision(expired.item,'resend',{requestId:key});
+ assert.equal(result.charged,2);assert.equal(result.credits,refunded-2);assert.equal(result.sourceDecisionId,t.decision.id);assert.notEqual(result.decisionId,t.decision.id);assert.equal(result.myDecisionId,result.decisionId);assert.equal(result.myDecision,'liked');assert.equal(result.decidedAt,REFUND_DEADLINE);
+ assert.deepEqual(t.m.changeDecision(expired.item,'resend',{requestId:key}),result);
+ assert.deepEqual(t.reload().changeDecision(expired.item,'resend',{requestId:key}),result,'A new tab replays the same acknowledged action');
+ assert.equal(refunds(t.m).length,1);const state=t.m.getState(),old=state.decisions.find(row=>row.id===t.decision.id),current=state.decisions.find(row=>row.id===result.decisionId);
+ assert.equal(old.createdAt,REFUND_START);assert.equal(old.retiredAt,REFUND_DEADLINE);assert.equal(current.createdAt,REFUND_DEADLINE);assert.equal(current.retiredAt??null,null);assert.equal(t.m.outgoingRequests().items.filter(row=>row.id===t.item.id).length,1);
+ assert.equal(t.m.getListingContext('search',t.item.publicListingKey).item.myDecisionId,result.decisionId);
+ const raw=JSON.parse(t.storage.getItem(STORAGE_KEY));assert.doesNotMatch(JSON.stringify(raw.decisionChangeReceipts),/email|phone|addressDetails/,'Stable action audit does not copy contact or private entity data');
+ const receiverMemory=store(),search=raw.searches.find(row=>row.id===t.item.pair.searchId),receiverState={...raw,userId:search.ownerId,active:{kind:'search',id:search.id}};receiverMemory.setItem(STORAGE_KEY,JSON.stringify(receiverState));const receiver=createModel(receiverMemory,()=>REFUND_DEADLINE),oldNotice=raw.notifications.find(row=>row.kind==='incoming_like'&&row.decisionId===t.decision.id),newNotice=raw.notifications.find(row=>row.kind==='incoming_like'&&row.decisionId===result.decisionId);assert.ok(oldNotice);assert.ok(newNotice);assert.equal(receiver.getNotificationContext(oldNotice.id).available,false,'A retired request notification cannot silently open its replacement');assert.equal(receiver.getNotificationContext(newNotice.id).available,true);
+ assert.throws(()=>t.m.changeDecision(expired.item,'release',{requestId:key}),error=>error.status===409);
+ t.setClock('2026-11-29T12:00:00.000Z');assert.equal(refunds(t.reload()).length,2,'Each unanswered paid round has its own exactly-once refund');
+});
+
+test('accepting a current rejection uses ordinary seller, private buyer and agent buyer costs',()=>{
+ for(const [kind,accountType,cost]of [['search','private',0],['search','agent',1],['property','private',2]]){
+  const memory=store(),at='2026-11-01T12:00:00.000Z';let m=createModel(memory,()=>at);m.buyDemoCredits(10);if(kind==='property')m.activate(kind,'own-p1');
+  const raw=JSON.parse(memory.getItem(STORAGE_KEY));raw.users.find(row=>row.id===raw.userId).accountType=accountType;memory.setItem(STORAGE_KEY,JSON.stringify(raw));m=createModel(memory,()=>at);
+  const incoming=m.feed().find(row=>row.likedYou);assert.ok(incoming);m.decide(incoming,false);const context=m.getListingContext(incoming.kind,incoming.publicListingKey),balance=m.getState().credits;
+  assert.equal(context.item.myDecision,'passed');assert.equal(context.item.oppositeDecisionLiked,true);assert.equal(m.incomingLikes().items.find(row=>row.id===incoming.id).status,'rejected');
+  const receipt=m.changeDecision(context.item,'accept',{requestId:'cfca6d4c-e23f-4d4a-9b1d-0616ec9a7112'});assert.equal(receipt.charged,cost);assert.equal(receipt.credits,balance-cost);assert.equal(receipt.matchCreated,true);assert.ok(receipt.match.partner.email);assert.equal(m.recommendations({reviewRejected:true}).items.some(row=>row.id===incoming.id),false);
+  assert.throws(()=>m.changeDecision(context.item,'accept',{requestId:'cfca6d4c-e23f-4d4a-9b1d-0616ec9a7113'}),error=>error.status===409);
+ }
+});
+
+test('a rejected recipient can release after expiry and later accept the original positive consent',()=>{
+ const memory=store();let at='2026-11-01T12:00:00.000Z';const m=createModel(memory,()=>at),incoming=m.feed().find(row=>row.likedYou),first=m.decide(incoming,false),context=m.getListingContext(incoming.kind,incoming.publicListingKey),key='cfca6d4c-e23f-4d4a-9b1d-0616ec9a7114';
+ assert.throws(()=>m.changeDecision(context.item,'release',{requestId:key}),error=>error.status===409);
+ at='2026-11-16T12:00:00.000Z';assert.throws(()=>m.changeDecision(context.item,'accept',{requestId:key}),error=>error.status===409);
+ const receipt=m.changeDecision(context.item,'release',{requestId:key});assert.equal(receipt.myDecision,null);assert.equal(receipt.decisionId,null);assert.equal(receipt.charged,0);assert.equal(receipt.myDecisionAt,null);
+ assert.deepEqual(m.changeDecision(context.item,'release',{requestId:key}),receipt);assert.equal(m.getState().decisions.find(row=>row.id===first.decisionId).retiredAt,at);
+ const released=m.getListingContext(incoming.kind,incoming.publicListingKey);assert.equal(released.myDecision,null);assert.equal(released.canDecide,true);assert.equal(released.item.oppositeDecisionLiked,true);assert.equal(released.item.incomingDecisionId,incoming.incomingDecisionId);
+ assert.equal(m.decide(released.item,true,{listingKey:incoming.publicListingKey}).matchCreated,true,'Late ordinary interest can still use the original sender consent');
+});
+
+test('a current opposite rejection blocks resend until explicitly released and its retired reply does not poison the new round refund',()=>{
+ const t=refundFixture(),raw=JSON.parse(t.storage.getItem(STORAGE_KEY)),search=raw.searches.find(row=>row.id===t.item.pair.searchId);
+ raw.decisions.push({id:'rejected-original-round',actorKind:'search',actorId:search.id,...t.item.pair,liked:false,charged:0,createdAt:'2026-11-02T12:00:00.000Z'});
+ t.storage.setItem(STORAGE_KEY,JSON.stringify(raw));t.setClock('2026-11-16T12:00:00.000Z');let sender=t.reload(),context=sender.getListingContext('search',t.item.publicListingKey);
+ assert.equal(context.item.oppositeDecisionLiked,false);assert.throws(()=>sender.changeDecision(context.item,'resend',{requestId:'cfca6d4c-e23f-4d4a-9b1d-0616ec9a7115'}),error=>error.status===409);assert.equal(refunds(sender).length,0,'A timely rejection answered the original round');
+ let state=JSON.parse(t.storage.getItem(STORAGE_KEY));state.userId=search.ownerId;state.active={kind:'search',id:search.id};t.storage.setItem(STORAGE_KEY,JSON.stringify(state));const receiver=t.reload(),incoming=receiver.getListingContext('property',context.active.publicListingKey);
+ receiver.changeDecision(incoming.item,'release',{requestId:'cfca6d4c-e23f-4d4a-9b1d-0616ec9a7116'});
+ state=JSON.parse(t.storage.getItem(STORAGE_KEY));state.userId=raw.userId;state.active=raw.active;t.storage.setItem(STORAGE_KEY,JSON.stringify(state));t.setClock('2026-11-16T12:00:00.001Z');sender=t.reload();context=sender.getListingContext('search',t.item.publicListingKey);const resend=sender.changeDecision(context.item,'resend',{requestId:'cfca6d4c-e23f-4d4a-9b1d-0616ec9a7117'});assert.equal(resend.charged,2);
+ t.setClock('2026-11-30T12:00:00.001Z');const later=t.reload();assert.equal(refunds(later).length,1);assert.equal(refunds(later)[0].decisionId,resend.decisionId);
+});
+
+test('rejected discovery reuses hard gates and current metadata while released decisions return to ordinary recommendations',()=>{
+ const memory=store(),m=createModel(memory,()=>REFUND_START),item=m.feed().find(row=>!row.likedYou);m.decide(item,false);
+ let page=m.recommendations({reviewRejected:true});assert.equal(page.reviewRejected,true);assert.equal(page.hasJudged,true);assert.equal(page.hasRejected,true);assert.equal(page.items.length,1);assert.equal(page.items[0].myDecision,'passed');assert.ok(page.items[0].myDecisionId);assert.equal(m.feed().some(row=>row.id===item.id),false);
+ const old=page.items[0];m.changeDecision(old,'release',{requestId:'cfca6d4c-e23f-4d4a-9b1d-0616ec9a7118'});assert.equal(m.feed().some(row=>row.id===item.id),true);assert.equal(m.recommendations({reviewRejected:true}).hasRejected,false);
+ m.decide(item,false);const raw=JSON.parse(memory.getItem(STORAGE_KEY));raw.properties.find(row=>row.id===item.id).archived=true;memory.setItem(STORAGE_KEY,JSON.stringify(raw));page=createModel(memory,()=>REFUND_START).recommendations({reviewRejected:true});assert.equal(page.hasRejected,true);assert.equal(page.items.length,0,'Archived rejected profiles do not become review candidates');
+});
+
+test('discovery alerts require an empty ordinary feed, persist per owned profile and notify once per new eligible counterpart and epoch',()=>{
+ const memory=store();let m=createModel(memory,()=>REFUND_START);assert.throws(()=>m.setDiscoveryAlerts('search','own-s1',true),error=>error.status===409);
+ let count=0;while(m.feed().length){m.decide(m.feed()[0],false);assert.ok(++count<100);}
+ assert.deepEqual(m.setDiscoveryAlerts('search','own-s1',true),{kind:'search',id:'own-s1',enabled:true});assert.deepEqual(m.setDiscoveryAlerts('search','own-s1',true),{kind:'search',id:'own-s1',enabled:true});
+ assert.equal(m.getState().searches.find(row=>row.id==='own-s1').discoveryAlertsEnabled,true);assert.deepEqual(m.getDiscoveryAlerts().items,[{kind:'search',id:'own-s1',enabled:true}]);
+ let raw=JSON.parse(memory.getItem(STORAGE_KEY)),template=raw.properties.find(row=>row.id==='p1');raw.userId=template.ownerId;raw.active={kind:'property',id:template.id};memory.setItem(STORAGE_KEY,JSON.stringify(raw));m=createModel(memory,()=>REFUND_START);
+ const created=m.saveEntity('property',{...template,title:'Új ajánlat üres kereséshez',street:template.addressDetails.street,streetId:template.addressDetails.streetId,houseNumber:template.addressDetails.houseNumber,postalCode:template.addressDetails.postalCode});
+ m.saveEntity('property',{price:created.price+1},created.id);raw=JSON.parse(memory.getItem(STORAGE_KEY));let notifications=raw.notifications.filter(row=>row.kind==='discovery_available');assert.equal(notifications.length,1);assert.deepEqual(notifications[0].target,{page:'discover',entityKind:'search',entityId:'own-s1',propertyId:null,searchRequestId:'own-s1',matchId:null});assert.doesNotMatch(JSON.stringify(notifications),/email|phone|street|addressDetails|mapLatitude/);
+ raw.userId='me';raw.active={kind:'search',id:'own-s1'};memory.setItem(STORAGE_KEY,JSON.stringify(raw));m=createModel(memory,()=>REFUND_START);const context=m.getNotificationContext(notifications[0].id);assert.equal(context.available,true);assert.equal(context.canActivate,true);assert.equal(context.item,null);
+ m.setDiscoveryAlerts('search','own-s1',false);assert.throws(()=>m.setDiscoveryAlerts('search','own-s1',true),error=>error.status===409);
+ m.decide(m.feed()[0],false);m.setDiscoveryAlerts('search','own-s1',true);assert.equal(m.getDiscoveryAlerts('search','own-s1').enabled,true);assert.equal(m.getDiscoveryAlerts('search','own-s2').enabled,false);
+ assert.equal(m.getState().properties.some(row=>Object.hasOwn(row,'email')),false);assert.equal(JSON.parse(memory.getItem(STORAGE_KEY)).notifications.filter(row=>row.kind==='discovery_available').length,1,'Reads and toggles do not emit candidate alerts');
+});
+
+test('rejected discovery pages are bounded and transition from ranked exact to partial candidates without a growing exclusion list',()=>{
+ const memory=store();createModel(memory,()=>REFUND_START).buyDemoCredits(1);const raw=JSON.parse(memory.getItem(STORAGE_KEY)),source=raw.properties.find(row=>row.id==='p1');raw.matches=[];raw.decisions=[];
+ for(let index=0;index<67;index++){const id='review-exact-'+String(index).padStart(3,'0');raw.properties.push({...source,id});raw.decisions.push({id:'rejected-'+index,actorKind:'search',actorId:'own-s1',propertyId:id,searchId:'own-s1',liked:false,charged:0,createdAt:REFUND_START});}
+ raw.properties.push({...source,id:'review-partial',price:100});raw.decisions.push({id:'rejected-partial',actorKind:'search',actorId:'own-s1',propertyId:'review-partial',searchId:'own-s1',liked:false,charged:0,createdAt:REFUND_START});
+ memory.setItem(STORAGE_KEY,JSON.stringify(raw));const m=createModel(memory,()=>REFUND_START),first=m.recommendations({reviewRejected:true});assert.equal(first.items.length,50);assert.equal(first.stage,'exact');assert.ok(first.nextCursor);assert.ok(first.nextCursor.length<1500);
+ const second=m.recommendations({reviewRejected:true,cursor:first.nextCursor});assert.equal(second.items.length,17);assert.equal(second.stage,'exact');assert.ok(second.nextCursor);const third=m.recommendations({reviewRejected:true,cursor:second.nextCursor});assert.equal(third.stage,'approximate');assert.equal(third.items.length,1);assert.equal(third.items[0].id,'review-partial');assert.equal(third.nextCursor,null);assert.equal(new Set([...first.items,...second.items,...third.items].map(row=>row.id)).size,68);
+ assert.throws(()=>m.recommendations({reviewRejected:true,cursor:'invalid'}),/kurzor/);m.activate('search','own-s2');assert.throws(()=>m.recommendations({reviewRejected:true,cursor:first.nextCursor}),/kurzor/);
 });

@@ -45,6 +45,7 @@ public static class RefundEndpoints
     {
         services.TryAddSingleton<TimeProvider>(TimeProvider.System);
         services.AddSingleton<LikeRefundService>();
+        services.AddSingleton<DiscoveryAlertService>();
         var settings = RefundSchedulerSettings.From(configuration);
         // Cloud Scheduler and authenticated catch-up remain durable when Run
         // scales to zero. Avoid a global refund batch on every serving startup.
@@ -73,11 +74,12 @@ public static class RefundEndpoints
     public static WebApplication MapLikeRefunds(this WebApplication app)
     {
         if (app.Services.GetService<RefundSchedulerSettings>() is not null)
-            app.MapPost("/internal/refunds/run", async (LikeRefundService refunds, PropertyPhotoCleanup photos, CancellationToken cancellationToken) =>
+            app.MapPost("/internal/refunds/run", async (LikeRefundService refunds, PropertyPhotoCleanup photos, DiscoveryAlertService discoveryAlerts, CancellationToken cancellationToken) =>
             {
                 var processed = await refunds.RunAsync(cancellationToken: cancellationToken);
                 await photos.RunAsync(cancellationToken);
-                return Results.Ok(new { processed });
+                var discoveryNotifications = await discoveryAlerts.RunAsync(cancellationToken);
+                return Results.Ok(new { processed, discoveryNotifications });
             })
                 .RequireAuthorization(SchedulerPolicy);
         return app;
@@ -140,7 +142,7 @@ public static class RefundEndpoints
             : row.EntityKind == "search" && search?.OwnerId == userId && search.Id == row.EntityId;
         if (!owned) return Result(false);
         var canActivate = row.EntityKind == "property" ? !property!.Archived : !search!.Archived;
-        if (target.Page is "insights" or "photos") return Result(canActivate, canActivate);
+        if (target.Page is "insights" or "photos" or "discover") return Result(canActivate, canActivate);
         if (target.Page == "messages")
         {
             var exists = property is not null && search is not null && row.MatchId is { } matchId

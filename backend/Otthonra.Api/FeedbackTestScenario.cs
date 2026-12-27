@@ -85,7 +85,7 @@ public static class FeedbackTestScenario
 
         var packages = await db.FeedbackPackages.Where(item => item.PropertyId == property.Id && item.OwnerId == seller.Id).ToListAsync(cancellationToken);
         var packageIds = packages.Select(item => item.Id).ToArray();
-        var decisions = await db.Decisions.Where(item => item.PropertyId == property.Id && item.SearchRequestId == search.Id).ToListAsync(cancellationToken);
+        var decisions = await db.Decisions.IgnoreQueryFilters().Where(item => item.PropertyId == property.Id && item.SearchRequestId == search.Id).ToListAsync(cancellationToken);
         var decisionIds = decisions.Select(item => item.Id).ToArray();
         var matches = await db.Matches.Where(item => item.PropertyId == property.Id && item.SearchRequestId == search.Id).ToListAsync(cancellationToken);
         var matchIds = matches.Select(item => item.Id).ToArray();
@@ -110,6 +110,7 @@ public static class FeedbackTestScenario
         await db.FeedbackInvitations.Where(item => packageIds.Contains(item.PackageId) || decisionIds.Contains(item.DecisionId)).ExecuteDeleteAsync(cancellationToken);
         await db.PropertyImpressions.Where(item => item.PropertyId == property.Id).ExecuteDeleteAsync(cancellationToken);
         db.CreditEntries.RemoveRange(entries);
+        await db.Set<DecisionChangeReceipt>().Where(item => decisionIds.Contains(item.SourceDecisionId) || item.CreatedDecisionId.HasValue && decisionIds.Contains(item.CreatedDecisionId.Value)).ExecuteDeleteAsync(cancellationToken);
         db.Decisions.RemoveRange(decisions);
         await db.SaveChangesAsync(cancellationToken);
         db.FeedbackPackages.RemoveRange(packages);

@@ -23,12 +23,13 @@ public static class LikeRefundPolicy
     public static IQueryable<Decision> DueRefunds(AppDb db, DateTime now, Guid? userId = null)
     {
         var cutoff = now.AddDays(-ResponseDays);
-        var query = db.Decisions.AsNoTracking().Where(decision => decision.Liked && decision.Charged > 0
+        var query = db.Decisions.IgnoreQueryFilters().AsNoTracking().Where(decision => decision.Liked && decision.Charged > 0
             && decision.RefundedAt == null && decision.CreatedAt <= cutoff
             && (decision.RecipientSeenAt == null || decision.RecipientSeenAt > decision.CreatedAt.AddDays(ResponseDays))
-            && !db.Decisions.Any(reply => reply.PropertyId == decision.PropertyId
+            && !db.Decisions.IgnoreQueryFilters().Any(reply => reply.PropertyId == decision.PropertyId
                 && reply.SearchRequestId == decision.SearchRequestId && reply.ActorKind != decision.ActorKind
-                && reply.CreatedAt <= decision.CreatedAt.AddDays(ResponseDays)));
+                && reply.CreatedAt <= decision.CreatedAt.AddDays(ResponseDays)
+                && (reply.RetiredAt == null || reply.RetiredAt >= decision.CreatedAt)));
         return userId.HasValue ? query.Where(decision => decision.ActorUserId == userId.Value) : query;
     }
 
@@ -89,17 +90,18 @@ public sealed class LikeRefundService(IServiceScopeFactory scopes, TimeProvider 
     {
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDb>();
-        var candidate = await db.Decisions.AsNoTracking().SingleOrDefaultAsync(decision => decision.Id == decisionId, cancellationToken);
+        var candidate = await db.Decisions.IgnoreQueryFilters().AsNoTracking().SingleOrDefaultAsync(decision => decision.Id == decisionId, cancellationToken);
         if (candidate is null || !LikeRefundPolicy.IsDue(candidate, now, null)) return false;
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
         var pair = await LockPairAsync(db, candidate, cancellationToken);
         if (pair is null) return false;
         var user = pair.Value.Users.Single(row => row.Id == candidate.ActorUserId);
-        var original = await db.Decisions.SingleOrDefaultAsync(decision => decision.Id == decisionId, cancellationToken);
+        var original = await db.Decisions.IgnoreQueryFilters().SingleOrDefaultAsync(decision => decision.Id == decisionId, cancellationToken);
         if (original is null) return false; // A scoped test reset already removed this decision.
-        var repliedAt = await db.Decisions.AsNoTracking().Where(reply => reply.PropertyId == original.PropertyId
-                && reply.SearchRequestId == original.SearchRequestId && reply.ActorKind != original.ActorKind)
-            .Select(reply => (DateTime?)reply.CreatedAt).SingleOrDefaultAsync(cancellationToken);
+        var repliedAt = await db.Decisions.IgnoreQueryFilters().AsNoTracking().Where(reply => reply.PropertyId == original.PropertyId
+                && reply.SearchRequestId == original.SearchRequestId && reply.ActorKind != original.ActorKind
+                && (reply.RetiredAt == null || reply.RetiredAt >= original.CreatedAt))
+            .Select(reply => (DateTime?)reply.CreatedAt).MinAsync(cancellationToken);
         if (!LikeRefundPolicy.IsDue(original, now, repliedAt)) return false;
         // The immutable original charge remains attached to its unique DecisionId;
         // the separate unique refund key prevents duplicate positive ledger entries.
@@ -122,7 +124,7 @@ public sealed class LikeRefundService(IServiceScopeFactory scopes, TimeProvider 
     {
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDb>();
-        var candidate = await db.Decisions.AsNoTracking().SingleOrDefaultAsync(row => row.Id == decisionId, ct);
+        var candidate = await db.Decisions.IgnoreQueryFilters().AsNoTracking().SingleOrDefaultAsync(row => row.Id == decisionId, ct);
         if (candidate is null || !LikeRefundPolicy.ShouldWarn(candidate, clock.GetUtcNow().UtcDateTime, null)) return false;
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
         var pair = await LockPairAsync(db, candidate, ct);
@@ -177,6 +179,7 @@ public sealed class LikeRefundWorker(IServiceScopeFactory scopes, ILogger<LikeRe
                 await using var scope = scopes.CreateAsyncScope();
                 await scope.ServiceProvider.GetRequiredService<LikeRefundService>().RunAsync(cancellationToken: stoppingToken);
                 await scope.ServiceProvider.GetRequiredService<PropertyPhotoCleanup>().RunAsync(stoppingToken);
+                await scope.ServiceProvider.GetRequiredService<DiscoveryAlertService>().RunAsync(stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
             catch (Exception error) { logger.LogError(error, "Could not process overdue like refunds; a later invocation will retry."); }

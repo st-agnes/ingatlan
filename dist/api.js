@@ -176,7 +176,7 @@ function propertyFromApi(value, own = false) {
     id: String(value.id), publicListingKey:originFromListing('property',value.publicListingKey)?.key??null, ownerId: String(value.ownerId ?? value.userId ?? ''), ownerAccountType:normalizeAccountType(value.ownerAccountType), ownerFirstName:publicUserFirstName({firstName:value.ownerFirstName}),
     title: value.title || '', locationId:location?.id ?? declaredId ?? '', location:clone(location), city: location?.city ?? value.city ?? '', district: location ? location.district || '' : value.district ?? '', neighborhood: value.neighborhood || '', address: own ? value.address || '' : publicAddress,hideStreet,hideHouseNumber,...(!own&&!hideStreet?{street:visibleStreet,...(!hideHouseNumber?{houseNumber:visibleNumber}:{})}:{}), description: value.description || '', createdAt: value.createdAt,
     neighborhoodIds: [...new Set((Array.isArray(value.neighborhoodIds) ? value.neighborhoodIds : []).filter(id => getLocation(id)?.kind === 'neighborhood'))],
-    ...(own ? {addressDetails:privateAddressFromApi(value.addressDetails),...ownedPhotoFields(value)} : {}),
+    ...(own ? {addressDetails:privateAddressFromApi(value.addressDetails),...ownedPhotoFields(value),discoveryAlertsEnabled:value.discoveryAlertsEnabled===true} : {}),
     ...Object.fromEntries([...LAND_PROPERTY_FIELDS,...COMMERCIAL_PROPERTY_FIELDS].map(field=>[field,value[field]])),
     type: value.type || value.propertyType || 'Lakás',
     price: millions(value.priceHuf ?? value.price), area: numeric(value.area ?? value.areaSqm ?? value.sizeSqm), rooms: numeric(value.rooms ?? value.roomCount), wholeRooms:value.wholeRooms, halfRooms:value.halfRooms,
@@ -202,6 +202,7 @@ function searchFromApi(value,own=false) {
     ...Object.fromEntries([...LAND_SEARCH_FIELDS,...COMMERCIAL_SEARCH_FIELDS].map(field=>[field,value[field]])),
     type: value.type || value.propertyType || 'Lakás',
     minPrice: millions(value.minPriceHuf ?? value.minPrice ?? null), maxPrice: millions(!own&&value.publicMaxPrice!=null?value.publicMaxPrice:value.maxPriceHuf ?? value.maxPrice ?? null),
+    ...(own?{discoveryAlertsEnabled:value.discoveryAlertsEnabled===true}:{}),
     ...(own&&Object.hasOwn(value,'publicMaxPrice')?{publicMaxPrice:millions(value.publicMaxPrice)}:{}),
     minArea: numeric(value.minArea ?? value.minAreaSqm ?? null), maxArea: numeric(value.maxArea ?? value.maxAreaSqm ?? null),
     minRooms: numeric(value.minRooms ?? null), maxRooms: numeric(value.maxRooms ?? null),
@@ -321,20 +322,28 @@ function matchDetailsFromApi(value) {
     &&['label','expected','actual'].every(field=>typeof item[field]==='string')).slice(0,30)
     .map(({key,label,expected,actual,matches})=>({key,label:label.slice(0,80),expected:expected.slice(0,3000),actual:actual.slice(0,3000),matches}));
 }
+function decisionMetadataFromApi(value={}) {
+  const validDate=value=>typeof value==='string'&&Number.isFinite(Date.parse(value))?value:null;
+  const validId=value=>typeof value==='string'&&value.trim()&&value.length<=200?value:null;
+  return {myDecisionId:validId(value.myDecisionId),myDecisionAt:validDate(value.myDecisionAt),
+    myDecision:['liked','passed'].includes(value.myDecision)?value.myDecision:null,
+    oppositeDecisionId:validId(value.oppositeDecisionId),oppositeDecisionAt:validDate(value.oppositeDecisionAt),
+    oppositeDecisionLiked:typeof value.oppositeDecisionLiked==='boolean'?value.oppositeDecisionLiked:null};
+}
 function candidateFromApi(item,activeKind) {
   const rawProperty=item.property,rawSearch=item.search||item.searchRequest;
   const propertyId=String(item.propertyId??rawProperty?.id??''),searchId=String(item.searchId??item.searchRequestId??rawSearch?.id??'');
   const property=activeKind==='search';
   const entity=property?propertyFromApi(rawProperty||item):searchFromApi(rawSearch||item);
   const score=Math.round(Number(item.compatibilityScore??item.score??100));
-  return {...entity,kind:property?'property':'search',score,isExact:item.isExact??score===100,searchSpecificity:Number(item.searchSpecificity??entity.searchSpecificity??0),valueForMoney:Number(item.valueForMoney??0),reasons:clone(item.reasons||[]),matchDetails:matchDetailsFromApi(item.matchDetails),pair:{propertyId,searchId},likedYou:!!(item.likedYou??item.hasLiked),
+  return {...entity,...decisionMetadataFromApi(item),...(item.status==='rejected'?{status:'rejected',rejectedAt:typeof item.rejectedAt==='string'&&Number.isFinite(Date.parse(item.rejectedAt))?item.rejectedAt:null}:{}),kind:property?'property':'search',score,isExact:item.isExact??score===100,searchSpecificity:Number(item.searchSpecificity??entity.searchSpecificity??0),valueForMoney:Number(item.valueForMoney??0),reasons:clone(item.reasons||[]),matchDetails:matchDetailsFromApi(item.matchDetails),pair:{propertyId,searchId},likedYou:!!(item.likedYou??item.hasLiked),
     ...(typeof item.incomingDecisionId==='string'&&item.incomingDecisionId.trim()?{incomingDecisionId:item.incomingDecisionId,...(Object.hasOwn(item,'incomingSeenAt')?{incomingSeenAt:typeof item.incomingSeenAt==='string'&&Number.isFinite(Date.parse(item.incomingSeenAt))?item.incomingSeenAt:null}:{})}:{}),
     ...(typeof item.expiresAt==='string'&&Number.isFinite(Date.parse(item.expiresAt))?{expiresAt:item.expiresAt}:{}),...(typeof item.isExpired==='boolean'?{isExpired:item.isExpired}:{}),
     ...(typeof item.likedAt==='string'&&Number.isFinite(Date.parse(item.likedAt))?{likedAt:item.likedAt}:{})};
 }
 function requestedPageCursor(value){if(value==null)return null;if(typeof value!=='string'||!value.trim()||value.length>4096||/[\u0000-\u001f\u007f]/.test(value))throw new Error('Érvénytelen lapozási kurzor.');return value;}
 function pageSnapshotFromApi(value){return {...(Object.hasOwn(value||{},'nextCursor')?{nextCursor:typeof value.nextCursor==='string'&&value.nextCursor.trim()&&value.nextCursor.length<=4096&&!/[\u0000-\u001f\u007f]/.test(value.nextCursor)?value.nextCursor:null}:{}),...(typeof value?.snapshotAt==='string'&&Number.isFinite(Date.parse(value.snapshotAt))?{snapshotAt:value.snapshotAt}:{})};}
-const notificationPages = new Set(['incoming','messages','insights','credits','photos']);
+const notificationPages = new Set(['incoming','messages','insights','credits','photos','discover']);
 const notificationReference = value => typeof value==='string'&&value.trim()&&value.length<=200?value:null;
 function notificationTargetFromApi(value,kind='') {
   if(!value||typeof value!=='object'||Array.isArray(value))return ['like_refund','feedback_refund','credit_added'].includes(kind)?{page:'credits',entityKind:null,entityId:null,propertyId:null,searchRequestId:null,matchId:null}:null;
@@ -523,12 +532,13 @@ export class ApiModel {
       reportedEntities:reportSummaries(entities.reportedEntities)
     };
   }
-  async recommendations({includeApproximate=false,signal}={}) {
+  async recommendations({includeApproximate=false,reviewRejected=false,cursor=null,signal}={}) {
     requireCurrentRead(signal);
     if (!this.active) await this.getState({signal,includeLedger:false,includeDecisions:false});
     const requestedActive=this.active?{...this.active}:null;
     if (!requestedActive?.id) return {active:null,items:[],hasApproximate:false,requiresApproximateConsent:false,stage:'empty'};
-    const response = await this.call('/feed'+(includeApproximate===true?'?includeApproximate=true':''),'GET',undefined,{signal});
+    const query=new URLSearchParams();if(includeApproximate===true)query.set('includeApproximate','true');if(reviewRejected===true){query.set('reviewRejected','true');const next=requestedPageCursor(cursor);if(next)query.set('cursor',next);}
+    const response = await this.call('/feed'+(query.size?'?'+query:''),'GET',undefined,{signal});
     const rawActive=response?.active;
     const active=Object.hasOwn(response||{},'active')?(rawActive&&['property','search'].includes(rawActive.kind)&&rawActive.id!=null?{kind:rawActive.kind,id:String(rawActive.id)}:null):requestedActive;
     const items=rows(response).map(item=>{
@@ -536,6 +546,7 @@ export class ApiModel {
       return candidate.kind==='search'?{...candidate,buyerName:item.buyerName||candidate.buyerName||'Érdeklődő',avatar:item.avatar||candidate.avatar||'É',financing:item.financing||candidate.financing}:candidate;
     });
     return {active,items,hasApproximate:!!response?.hasApproximate,requiresApproximateConsent:!!response?.requiresApproximateConsent,
+      hasJudged:response?.hasJudged===true,hasRejected:response?.hasRejected===true,reviewRejected:response?.reviewRejected===true,...(reviewRejected===true?pageSnapshotFromApi(response):{}),
       stage:['exact','approximate','empty'].includes(response?.stage)?response.stage:items.length?'exact':'empty'};
   }
   async feed(options={}) { return (await this.recommendations(options)).items; }
@@ -583,7 +594,7 @@ export class ApiModel {
     const items=active?rows(response).map(item=>{
       const candidate=candidateFromApi(item,active.kind);
       if(candidate.kind==='property')candidate.address='';
-      return {...candidate,likedYou:true,likedAt:item.likedAt,myDecision:['liked','passed'].includes(item.myDecision)?item.myDecision:null,matchId:item.matchId==null?null:String(item.matchId),compatible:item.compatible!==false};
+      return {...candidate,...(item.status==='rejected'?{status:'rejected',rejectedAt:typeof item.rejectedAt==='string'&&Number.isFinite(Date.parse(item.rejectedAt))?item.rejectedAt:null}:{}),likedYou:true,likedAt:item.likedAt,myDecision:['liked','passed'].includes(item.myDecision)?item.myDecision:null,matchId:item.matchId==null?null:String(item.matchId),compatible:item.compatible!==false};
     }):[];
     return {active,items,total:Number(response?.total??items.length),offset:Number(response?.offset??offset),limit:Number(response?.limit??limit),hasMore:!!response?.hasMore,likeCost:Number(response?.likeCost??0),...pageSnapshotFromApi(response)};
   }
@@ -695,8 +706,42 @@ export class ApiModel {
     return { match, matchId, charged: Number(result.charged ?? result.creditsSpent ?? result.creditCost ?? 0),
       ...(Number.isSafeInteger(result.credits)&&result.credits>=0?{credits:result.credits}:{}),
       ...Object.fromEntries(['recorded','matchCreated'].filter(key=>typeof result[key]==='boolean').map(key=>[key,result[key]])),
+      ...(typeof result.decisionId==='string'?{decisionId:result.decisionId,myDecisionId:result.decisionId}:{}),
+      ...(['liked','passed'].includes(result.myDecision)?{myDecision:result.myDecision,myDecisionAt:typeof result.myDecisionAt==='string'?result.myDecisionAt:result.decidedAt??null}:{}),...(typeof result.decidedAt==='string'&&Number.isFinite(Date.parse(result.decidedAt))?{decidedAt:result.decidedAt}:{}),
       ...(activity?{activity}:{}),...(notificationSummary?{notificationSummary}:{}),
       feedbackPrompt:feedbackPromptFromApi(result.feedbackPrompt) };
+  }
+  async changeDecision(item,action,{requestId,resolveMatch=true,signal}={}) {
+    if(!['resend','accept','release'].includes(action)||typeof item?.myDecisionId!=='string'||!item.myDecisionId.trim()||item.myDecisionId.length>200||!item?.pair?.propertyId||!item.pair.searchId)throw new Error('Érvénytelen döntésmódosítás.');
+    if(typeof requestId!=='string'||!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(requestId)||/^0{8}-(?:0{4}-){3}0{12}$/.test(requestId))throw new Error('Érvénytelen döntésmódosítási azonosító.');
+    const counterpartKind=item.kind||(this.active?.kind==='property'?'search':'property'),actorKind=counterpartKind==='property'?'search':'property';
+    const result=await this.call(`/decisions/${encodeURIComponent(item.myDecisionId)}/change`,'POST',{action,requestId:requestId.toLowerCase()},{signal});
+    let match=result.match?matchFromApi(result.match,this.userId):null;
+    const matchId=match?.id??(result.matchId==null?null:String(result.matchId).trim()||null);
+    if(!match&&matchId&&resolveMatch!==false)match=(await this.matches({activeOnly:true,matchId})).find(m=>m.id===matchId)||null;
+    const activity=decisionActivityFromApi(result.activity,actorKind,actorKind==='property'?item.pair.propertyId:item.pair.searchId),notificationSummary=decisionNotificationSummaryFromApi(result.notificationSummary);
+    return {match,matchId,charged:Number(result.charged??result.creditsSpent??result.creditCost??0),
+      ...(Number.isSafeInteger(result.credits)&&result.credits>=0?{credits:result.credits}:{}),
+      ...Object.fromEntries(['recorded','matchCreated'].filter(key=>typeof result[key]==='boolean').map(key=>[key,result[key]])),
+      sourceDecisionId:typeof result.sourceDecisionId==='string'?result.sourceDecisionId:item.myDecisionId,
+      decisionId:typeof result.decisionId==='string'?result.decisionId:null,myDecisionId:typeof result.decisionId==='string'?result.decisionId:null,myDecisionAt:typeof result.myDecisionAt==='string'&&Number.isFinite(Date.parse(result.myDecisionAt))?result.myDecisionAt:action!=='release'&&typeof result.decidedAt==='string'&&Number.isFinite(Date.parse(result.decidedAt))?result.decidedAt:null,myDecision:['liked','passed'].includes(result.myDecision)?result.myDecision:null,
+      decidedAt:typeof result.decidedAt==='string'&&Number.isFinite(Date.parse(result.decidedAt))?result.decidedAt:null,action,
+      ...(activity?{activity}:{}),...(notificationSummary?{notificationSummary}:{}),feedbackPrompt:feedbackPromptFromApi(result.feedbackPrompt)};
+  }
+  async getDiscoveryAlerts(kind,id,{signal}={}) {
+    requireCurrentRead(signal);
+    if(kind==null&&id==null){
+      const response=await this.call('/discovery-alerts','GET',undefined,{signal});requireCurrentRead(signal);
+      return {items:rows(response).filter(row=>['property','search'].includes(row.kind)&&typeof row.id==='string'&&row.id&&row.enabled===true).map(({kind,id})=>({kind,id,enabled:true}))};
+    }
+    if(!['property','search'].includes(kind)||typeof id!=='string'||!id.trim()||id.length>200)throw new Error('Érvénytelen profil.');
+    const value=await this.call(`/discovery-alerts/${kind}/${encodeURIComponent(id)}`,'GET',undefined,{signal});requireCurrentRead(signal);
+    return {kind,id,enabled:value?.enabled===true};
+  }
+  async setDiscoveryAlerts(kind,id,enabled) {
+    if(!['property','search'].includes(kind)||typeof id!=='string'||!id.trim()||id.length>200||typeof enabled!=='boolean')throw new Error('Érvénytelen értesítési beállítás.');
+    const value=await this.call(`/discovery-alerts/${kind}/${encodeURIComponent(id)}`,'PUT',{enabled});
+    return {kind,id,enabled:value?.enabled===true};
   }
   async activate(kind, id) { const result = await this.call('/me/active', 'PUT', { kind, id }); this.active = { kind, id }; return result; }
   async renewPropertyPhotoSlot(id,slotId,{requestId,signal}={}) {
@@ -890,12 +935,13 @@ export function listingContextFromApi(kind,value={},key=null) {
     ...(raw.kind==='property'?{area:nullableNumber(raw.area),rooms:hasRoomParameters(raw)?nullableNumber(raw.rooms):0,image:typeof raw.image==='string'&&(/^https:\/\//i.test(raw.image)||/^\/assets\/[a-z0-9._/-]+$/i.test(raw.image)&&!raw.image.split('/').includes('..'))?raw.image:null}:{})
   }:null;
   const item=active&&active.kind!==kind&&value.item?candidateFromApi(value.item,active.kind):null;
-  const hasPair=!!(item?.pair.propertyId&&item?.pair.searchId),myDecision=['liked','passed'].includes(value.myDecision)?value.myDecision:null;
+  const metadata=decisionMetadataFromApi({...value.item,...value}),hasPair=!!(item?.pair.propertyId&&item?.pair.searchId),myDecision=metadata.myDecision;
+  if(item)Object.assign(item,metadata);
   const score=nullableNumber(value.compatibilityScore??item?.score),hasUnseenExact=value.hasUnseenExact===true;
   const reasons=new Set(['no_active_profile','opposite_profile_required','own_listing','agent_pair_forbidden','incompatible','exact_matches_remaining','already_liked','already_passed','already_matched','already_connected']);
   const receipt=connectionReceiptFromApi(value.existingConnection),own=active?.kind==='property'?receipt.property:receipt.searchRequest,foreign=kind==='property'?receipt.property:receipt.searchRequest;
   const existingConnection=receipt.connected&&value.available!==false&&originFromListing(kind,key)&&active&&active.kind!==kind&&hasPair&&item.publicListingKey===key&&item.ownerId===receipt.contact.id&&(own.id===active.id||foreign.publicListingKey===key)?receipt:null;
-  return {active,item,available:value.available!==false,myDecision,matchId:typeof value.matchId==='string'?value.matchId:null,...(existingConnection?{existingConnection}:{}),
+  return {active,item,...metadata,available:value.available!==false,myDecision,matchId:typeof value.matchId==='string'?value.matchId:null,...(existingConnection?{existingConnection}:{}),
     compatible:value.compatible===true,isExact:value.isExact===true,compatibilityScore:score==null?null:Math.max(0,Math.min(100,Math.round(score))),
     likeCost:Math.max(0,nullableNumber(value.likeCost)??0),credits:Math.max(0,nullableNumber(value.credits)??0),
     canDecide:value.available!==false&&value.canDecide===true&&value.compatible===true&&!!active&&active.kind!==kind&&hasPair&&!myDecision&&!value.matchId&&!existingConnection&&value.unavailableReason!=='already_connected',

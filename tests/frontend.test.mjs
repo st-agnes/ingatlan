@@ -1717,7 +1717,7 @@ test('Kedveltek uses the active profile and reciprocal actions target the chosen
  const t=await setup({initialRaw:incomingFixture()});await t.click({page:'incoming'});let html=t.document.getElementById('app').innerHTML;assert.match(html,/Kapcsolatfelvételi kérelmek/);assert.match(html,/incoming-card/);assert.match(html,/data-id="p1"/);assert.match(html,/data-id="p2"/);assert.doesNotMatch(html,/peter@example.hu|eszter@example.hu|\+36 30/);
  const before=t.model.getState();assert.equal(t.model.feed()[0].id,'p1');await t.click({action:'incoming-details',kind:'property',id:'p2'});await settle();assert.match(t.ctx.location.pathname,/^\/ingatlan\//);assert.match(t.document.getElementById('app').innerHTML,/Zöldre néző otthon/);assert.equal(t.document.getElementById('modal-root').innerHTML,'');await t.click({action:'public-listing-back'});await settle();assert.equal(t.ctx.location.hash,'#incoming');
  await t.click({action:'incoming-like',kind:'property',id:'p2'});assert.equal(t.model.getState().credits,before.credits);assert.ok(t.model.getState().decisions.some(decision=>decision.actorKind==='search'&&decision.propertyId==='p2'&&decision.liked));assert.equal(t.model.getState().decisions.some(decision=>decision.actorKind==='search'&&decision.propertyId==='p1'),false);assert.match(t.document.getElementById('modal-root').innerHTML,/Kölcsönös az érdeklődés/);assert.notEqual(t.document.getElementById('toast').textContent,interestHelpers.INTEREST_SENT_MESSAGE);await t.click({action:'close'});assert.doesNotMatch(t.document.getElementById('app').innerHTML,/incoming-card\b[^>]*data-id="p2"/);assert.equal(t.model.incomingLikes().items.some(item=>item.id==='p2'),false);assert.ok(t.model.matches().some(match=>match.propertyId==='p2'&&match.searchId==='own-s1'));await t.click({page:'matches'});assert.match(t.document.getElementById('app').innerHTML,/Zöldre néző otthon/);await t.click({page:'incoming'});
- await t.click({action:'incoming-pass',kind:'property',id:'p1'});html=t.document.getElementById('app').innerHTML;assert.doesNotMatch(html,/incoming-card\b[^>]*data-id="p1"|korábban elutasítottad/);assert.equal(t.model.incomingLikes().items.some(item=>item.id==='p1'),false);assert.ok(t.model.getState().decisions.some(decision=>decision.actorKind==='search'&&decision.propertyId==='p1'&&!decision.liked));
+ await t.click({action:'incoming-pass',kind:'property',id:'p1'});html=t.document.getElementById('app').innerHTML;assert.match(html,/Elutasított kérelmek/);assert.match(html,/is-rejected/);assert.equal(t.model.incomingLikes().items.some(item=>item.id==='p1'&&item.status==='rejected'),true);assert.ok(t.model.getState().decisions.some(decision=>decision.actorKind==='search'&&decision.propertyId==='p1'&&!decision.liked));
  await t.click({action:'activate-one',kind:'search',id:'own-s2'});assert.equal(t.ctx.location.hash,'#incoming');assert.match(t.document.getElementById('app').innerHTML,/data-id="p4"/);assert.doesNotMatch(t.document.getElementById('app').innerHTML,/incoming-card\b[^>]*data-id="p1"/);
  await t.click({action:'activate-one',kind:'property',id:'own-p1'});assert.match(t.document.getElementById('app').innerHTML,/incoming-card\b[^>]*data-id="s1"/);await t.click({action:'incoming-like',kind:'search',id:'s1'});assert.equal(t.model.getState().credits,before.credits-2);assert.match(t.document.getElementById('modal-root').innerHTML,/Kölcsönös az érdeklődés/);assert.notEqual(t.document.getElementById('toast').textContent,interestHelpers.INTEREST_SENT_MESSAGE);
 });
@@ -2216,7 +2216,7 @@ test('buffered discovery automatically continues after a short exact batch and l
  t.setFailed(true);await t.click({action:'pass'});assert.equal(t.ui.getRecommendations()[0].id,first);assert.equal(t.document.getElementById('toast').textContent,'Átmeneti mentési hiba');assert.deepEqual(t.calls,{...initial,writes:1},'A failed mutation neither consumes nor triggers reads');
  t.setFailed(false);for(let index=0;index<3;index++)await t.click({action:'pass'});
  await settle();assert.equal(t.ui.getRecommendations().length,1);assert.equal(t.ui.getRecommendations()[0].title,'Automatikus részleges ajánlat');assert.equal(t.calls.feed,initial.feed+1,'Exact exhaustion fetches one partial batch without another user action');assert.equal(t.calls.state,initial.state);assert.equal(t.calls.pending,initial.pending);assert.doesNotMatch(t.document.getElementById('app').innerHTML,/Elfogytak a tökéletes egyezések|data-action="approximate-accept"/);
- await t.click({action:'pass'});await settle();assert.equal(t.ui.getRecommendations().length,0);assert.equal(t.calls.feed,initial.feed+1,'A short exhausted partial batch does not trigger a repeat request');assert.match(t.document.getElementById('app').innerHTML,/Nincs több ajánlás egyelőre/);
+ await t.click({action:'pass'});await settle();assert.equal(t.ui.getRecommendations().length,0);assert.equal(t.calls.feed,initial.feed+1,'A short exhausted partial batch does not trigger a repeat request');assert.match(t.document.getElementById('app').innerHTML,/Minden, a keresésed alapján szóba jöhető ingatlant végignéztél egyelőre|Még nincs a keresésed alapján szóba jöhető ingatlan/);
 });
 
 test('a late exact refill whose snapshot was consumed continues once into partial discovery',async()=>{
@@ -2377,7 +2377,7 @@ test('a late automatic partial response cannot transfer recommendations to anoth
   const snapshot={active,items:[{...seed,score:75,isExact:false}],stage:'approximate'};return held?pending.then(()=>snapshot):snapshot;
  }}});
  held=true;t.ui.markDiscoveryStale();const loading=t.ui.render();await settle();local.activate('search','own-s2');await t.ui.render();release();await loading;
- assert.equal(t.ui.getModelState().active.id,'own-s2');assert.equal(t.document.getElementById('candidate'),null);assert.match(t.document.getElementById('app').innerHTML,/Nincs több ajánlás egyelőre/);assert.doesNotMatch(t.document.getElementById('app').innerHTML,/approximate-accept/);
+ assert.equal(t.ui.getModelState().active.id,'own-s2');assert.equal(t.document.getElementById('candidate'),null);assert.match(t.document.getElementById('app').innerHTML,/Minden, a keresésed alapján szóba jöhető ingatlant végignéztél egyelőre|Még nincs a keresésed alapján szóba jöhető ingatlan/);assert.doesNotMatch(t.document.getElementById('app').innerHTML,/approximate-accept/);
 });
 
 test('search specialization stays on seller recommendations and is omitted from owned search cards',async()=>{
@@ -5142,4 +5142,39 @@ test('incoming and mutual-interest empty states follow the active profile kind',
   assert.match(t.document.getElementById('matches-nav-button').getAttribute('aria-label'),/^Kölcsönös érdeklődés/);
   assert.doesNotMatch(t.document.getElementById('app').innerHTML,/Itt kezdődnek az igazi beszélgetések\./);
  }
+});
+
+test('empty discovery distinguishes initially empty and exhausted profiles and exposes private per-profile alert settings',async()=>{
+ const baseline=createModel({getItem:()=>null,setItem(){}}).getState();
+ for(const kind of ['search','property']){
+  const active={kind,id:kind==='search'?'own-s1':'own-p1'},snapshot={...baseline,active},writes=[];let reads=0;
+  const ui=await setup({hosted:true,authenticated:true,hash:'#discover',apiOverrides:{getState:async()=>{reads++;return structuredClone(snapshot);},recommendations:async()=>({active,items:[],stage:'empty',hasJudged:false,hasRejected:false}),setDiscoveryAlerts:async(k,id,enabled)=>{writes.push({k,id,enabled});return {kind:k,id,enabled};}}});
+  let html=ui.document.getElementById('app').innerHTML;
+  assert.ok(html.includes(kind==='search'?'Még nincs a keresésed alapján szóba jöhető ingatlan.':'Még nincs olyan, aki a te ingatlanodhoz hasonlót keres.'));
+  assert.match(html,/data-action="discovery-alert-toggle"/);assert.doesNotMatch(html,/data-action="review-rejected"/);
+  const initialReads=reads;await ui.click({action:'discovery-alert-toggle',kind,id:active.id,enabled:'true'});
+  assert.deepEqual(writes,[{k:kind,id:active.id,enabled:true}]);assert.equal(reads,initialReads,'Subscription preferences do not reread the workspace or rankings');
+  assert.match(ui.document.getElementById('app').innerHTML,/Értesítünk, ha új ajánlások érkeznek/);
+  await ui.click({page:kind==='search'?'searches':'properties'});
+  assert.match(ui.document.getElementById('app').innerHTML,/Ajánlásértesítések kikapcsolása/);
+  await ui.click({action:'discovery-alert-toggle',kind,id:active.id,enabled:'false'});assert.equal(writes.at(-1).enabled,false);
+ }
+});
+test('rejected discovery uses bounded review continuation, local skip and explicit rejection release',async()=>{
+ const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState(),active=snapshot.active,original=local.feed()[0],reads=[],writes=[];let ordinary=0;
+ const rejected={...original,myDecision:'passed',myDecisionId:'11111111-1111-4111-8111-111111111111',myDecisionAt:new Date(Date.now()-86400000).toISOString(),oppositeDecisionLiked:null};
+ const ui=await setup({hosted:true,authenticated:true,hash:'#discover',apiOverrides:{getState:async()=>snapshot,recommendations:async options=>{reads.push(options);return options?.reviewRejected?{active,items:options.cursor?[]:[rejected],stage:options.cursor?'empty':'exact',hasJudged:true,hasRejected:true,reviewRejected:true,nextCursor:options.cursor?null:'next-rejected-page'}:{active,items:[],stage:'empty',hasJudged:true,hasRejected:true};},decide:async()=>{ordinary++;return {recorded:true};},changeDecision:async(item,action,options)=>{writes.push({item,action,options});return {recorded:true,sourceDecisionId:item.myDecisionId,myDecision:null,decisionId:null,charged:0,credits:snapshot.credits,hasRejected:false};}}});
+ assert.match(ui.document.getElementById('app').innerHTML,/Minden, a keresésed alapján szóba jöhető ingatlant végignéztél egyelőre/);
+ await ui.click({action:'review-rejected'});assert.equal(reads.at(-1).reviewRejected,true);assert.match(ui.document.getElementById('app').innerHTML,/Elutasítás feloldása/);
+ await ui.click({action:'review-rejected-next'});await settle();assert.equal(ordinary,0);assert.equal(writes.length,0);assert.equal(reads.at(-1).cursor,'next-rejected-page');
+ const second=await setup({hosted:true,authenticated:true,hash:'#discover',apiOverrides:{getState:async()=>snapshot,recommendations:async options=>options?.reviewRejected?{active,items:[rejected],stage:'exact',reviewRejected:true}:{active,items:[],stage:'empty',hasJudged:true,hasRejected:true},changeDecision:async(item,action,options)=>{writes.push({item,action,options});return {recorded:true,sourceDecisionId:item.myDecisionId,myDecision:null,decisionId:null,charged:0,credits:snapshot.credits,hasRejected:false};}}});
+ await second.click({action:'review-rejected'});await second.click({action:'decision-change',kind:rejected.kind,id:rejected.id,change:'release'});
+ assert.equal(writes.at(-1).action,'release');assert.match(writes.at(-1).options.requestId,/^[a-f0-9-]{36}$/i);assert.equal(second.ui.getRecommendations()[0].myDecision,null);assert.match(second.document.getElementById('app').innerHTML,/data-action="like"/);
+});
+test('incoming history separates rejected requests after expired requests and keeps expired new labels muted',async()=>{
+ const local=createModel({getItem:()=>JSON.stringify(incomingFixture()),setItem(){}}),snapshot=local.getState(),rows=local.incomingLikes().items,at=new Date().toISOString();
+ const items=[{...rows[0],status:'pending',isExpired:false,expiresAt:new Date(Date.now()+86400000).toISOString()},{...rows[1],status:'expired',isExpired:true,expiresAt:new Date(Date.now()-86400000).toISOString()},{...rows[0],id:'rejected-history',status:'rejected',myDecision:'passed',myDecisionAt:at,rejectedAt:at}];
+ const ui=await setup({hosted:true,authenticated:true,apiOverrides:{getState:async()=>snapshot,incomingLikes:async()=>({active:snapshot.active,items,total:3,hasMore:false})}});await ui.click({page:'incoming'});
+ const html=ui.document.getElementById('app').innerHTML;assert.ok(html.indexOf('Lejárt kérelmek')<html.indexOf('Elutasított kérelmek'));assert.match(html,/is-rejected/);assert.match(html,/Elutasítva/);
+ const css=await fs.readFile(new URL('../dist/style.css',import.meta.url),'utf8');assert.match(css,/\.connection-card\.is-expired \.activity-new-label\{[^}]*background:#dfe2dc/);
 });
