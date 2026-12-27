@@ -26,7 +26,7 @@ public static class LikeRefundPolicy
         var query = db.Decisions.IgnoreQueryFilters().AsNoTracking().Where(decision => decision.Liked && decision.Charged > 0
             && decision.RefundedAt == null && decision.CreatedAt <= cutoff
             && (decision.RecipientSeenAt == null || decision.RecipientSeenAt > decision.CreatedAt.AddDays(ResponseDays))
-            && !db.Decisions.Any(reply => reply.PropertyId == decision.PropertyId
+            && !db.Decisions.IgnoreQueryFilters().Any(reply => reply.PropertyId == decision.PropertyId
                 && reply.SearchRequestId == decision.SearchRequestId && reply.ActorKind != decision.ActorKind
                 && reply.CreatedAt <= decision.CreatedAt.AddDays(ResponseDays)
                 && (reply.RetiredAt == null || reply.RetiredAt >= decision.CreatedAt)));
