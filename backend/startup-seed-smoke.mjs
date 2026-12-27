@@ -8,6 +8,8 @@ import {TEST_FIXTURE_VERSION} from '../scripts/gcp/export-demo-data.mjs';
 import {neighborhoods} from '../dist/neighborhoods-data.js';
 import {streetDemoData} from '../dist/street-demo-data.js';
 import {constructionAgeForProperty} from '../dist/attributes.js';
+import {evaluateMatch} from '../dist/matching.js';
+import {canInteract} from '../dist/accounts.js';
 const origin=new URL(process.argv[2]||'http://127.0.0.1:3000');
 if(origin.protocol!=='http:'||!['localhost','127.0.0.1','[::1]'].includes(origin.hostname)||origin.username||origin.password||origin.pathname!=='/'||origin.search||origin.hash)throw new Error('Use only a disposable loopback API.');
 const mode=process.argv[3],fixturePath=resolve('.local/startup-seed-fixture.json'),version=TEST_FIXTURE_VERSION;
@@ -44,6 +46,20 @@ function expectedAccount(user){
  for(const source of DEMO_LIFECYCLE_SCENARIOS)if(source.negativeActor&&catalog(source.negativeActor==='property'?source.property:source.search).owner===user.key)decisions++;
  const trialCharge=user.key===scenario.seller?10:0;
  return {credits:(user.startingCredits??100)-totalCharged-trialCharge+totalRefunded,decisions,matches,ledger:1+charges+refunds+(trialCharge?1:0)};
+}
+
+function exactActivityRecommendations(user){
+ const byKey=new Map(DEMO_FIXTURES.map(row=>[row.key,row])),active=byKey.get(user.active.key),otherKind=active.kind==='property'?'search':'property';
+ const matched=DEMO_ACTIVITY_SCENARIOS.filter(row=>row.actors.length===2);
+ const judged=new Set(DEMO_ACTIVITY_SCENARIOS.filter(row=>row[active.kind]===active.key&&(row.actors.includes(active.kind)||row.rejectedBy===active.kind)).map(row=>row[otherKind]));
+ for(const row of DEMO_LIFECYCLE_SCENARIOS)if(row.profile===active.key&&row.negativeActor===active.kind)judged.add(row[otherKind]);
+ return DEMO_FIXTURES.filter(row=>{
+  if(row.kind!==otherKind||row.owner===user.key||judged.has(row.key))return false;
+  const owner=DEMO_USERS.find(other=>other.key===row.owner);if(!canInteract(user.accountType,owner.accountType))return false;
+  if(matched.some(match=>match[active.kind]===active.key&&byKey.get(match[otherKind]).owner===row.owner||match[otherKind]===row.key&&byKey.get(match[active.kind]).owner===user.key))return false;
+  const home=active.kind==='property'?active:row,request=active.kind==='search'?active:row;
+  return evaluateMatch({...home.input,id:home.key,ownerId:home.owner},{...request.input,id:request.key,ownerId:request.owner},{perspective:active.kind==='property'?'seller':'buyer'}).isExact;
+ });
 }
 
 async function allNotifications(token){
@@ -243,9 +259,13 @@ async function fresh(f){
    assert.equal(insights.stats.matchRate,Math.round(1000*matchedViewers/viewers.size)/10,'The seeded ratio uses actual distinct people rather than raw profile-pair matches');
    if(connected.size)assert.ok(insights.stats.matchRate>0,'An active prepared match cannot have an unmeasured zero rate');
   }
-  const exactActivityCount=({activitybuyer:11,activityseller:27})[row.key];
+  const exactActivity=['activitybuyer','activityseller'].includes(row.key)?exactActivityRecommendations(user):null;
+  const exactActivityCount=exactActivity?Math.min(50,exactActivity.length):undefined;
   const feed=await api('/feed',{token:f.tokens[row.key]});assert.ok(feed.items.length>=(isTrial?1:exactActivityCount??30),`${row.key} must start with its compatible recommendations`);
-  if(exactActivityCount!==undefined)assert.equal(feed.items.length,exactActivityCount,'Activity recommendations exclude already connected people on either reused profile axis before partial consent');
+  if(exactActivityCount!==undefined){
+   assert.equal(feed.items.length,exactActivityCount,row.key+': exact discovery must preserve canonical compatibility and both connected-profile exclusions');
+   if(exactActivity.length<=50)assert.deepEqual(new Set(feed.items.map(item=>user.active.kind==='property'?item.searchRequest.title:item.property.title)),new Set(exactActivity.map(item=>item.input.title)),row.key+': return the exact eligible catalog identities, including lifecycle additions');
+  }
   feed.items.forEach(item=>canonicalNeighborhoods(item.property));
   if(isTrial)assert.equal(feed.items.length,1,'The feedback trial starts at its sole exact counterpart');
   assert.equal(feed.likeCost,user.active.kind==='property'?2:user.accountType==='agent'?1:0);
