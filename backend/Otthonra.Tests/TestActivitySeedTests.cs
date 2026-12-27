@@ -263,9 +263,9 @@ public class TestActivitySeedTests
             Assert.Equal(TestDataSeed.StableId($"activity-notification:{item.UserId:D}:{item.EventKey}"), item.Id);
             if (item.Kind == "discovery_available")
             {
-                var target = ActivityNotifications.Target(item)!;
-                Assert.Equal("discover", target.Page);
-                Assert.Equal(item.EntityKind, target.EntityKind); Assert.Equal(item.EntityId, target.EntityId);
+                var discoveryTarget = ActivityNotifications.Target(item)!;
+                Assert.Equal("discover", discoveryTarget.Page);
+                Assert.Equal(item.EntityKind, discoveryTarget.EntityKind); Assert.Equal(item.EntityId, discoveryTarget.EntityId);
                 Assert.Null(item.DecisionId); Assert.Null(item.MatchId); Assert.Equal(0, item.Amount);
                 if (item.EntityKind == "property")
                 {

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {gunzipSync} from 'node:zlib';
-import {DEFAULT_BATCH, createDemoCatalog, DEMO_USERS, DEMO_FIXTURES, DEMO_PASSWORD, FEEDBACK_TEST_SCENARIO, DEMO_NEIGHBORHOOD_SCENARIO, DEMO_STREET_SCENARIO, DEMO_PUBLIC_BUDGET_SCENARIO, DEMO_ACTIVITY_SCENARIOS, DEMO_PUBLIC_ADDRESSES, DEMO_CONSTRUCTION_REFERENCE_YEAR} from '../scripts/gcp/demo-data.mjs';
+import {DEFAULT_BATCH, createDemoCatalog, DEMO_USERS, DEMO_FIXTURES, DEMO_PASSWORD, FEEDBACK_TEST_SCENARIO, DEMO_NEIGHBORHOOD_SCENARIO, DEMO_STREET_SCENARIO, DEMO_PUBLIC_BUDGET_SCENARIO, DEMO_ACTIVITY_SCENARIOS, DEMO_LIFECYCLE_SCENARIOS, DEMO_PUBLIC_ADDRESSES, DEMO_CONSTRUCTION_REFERENCE_YEAR} from '../scripts/gcp/demo-data.mjs';
 import {getLocation, isPropertyLocation, locations} from '../dist/locations.js';
 import {CONDITION_OPTIONS, normalizePropertyAttributes, normalizeSearchAttributes} from '../dist/attributes.js';
 import {isCompatible} from '../dist/model.js';
@@ -14,6 +14,8 @@ import {ENERGY_RATINGS} from '../dist/energy-rating.js';
 import {evaluateMatch} from '../dist/matching.js';
 
 const isActivityUser=user=>user.key.startsWith('activity');
+// Named lifecycle workspaces supplement the original inventory; they are not ordinary ad copy.
+const isLifecycleFixture=fixture=>/^lifecycle-|^activity(?:buyer|seller)-(?:lifecycle|empty)-/.test(fixture.key);
 const isScenarioUser=user=>user.key.startsWith('feedbackseller')||user.key.startsWith('feedbackbuyer');
 const oldUsers = ['anna','peter','eszter'];
 const postalStreets=new Map(JSON.parse(gunzipSync(readFileSync(new URL('../dist/data/streets.json.gz',import.meta.url)))).slice(1).map(street=>[street.id,street]));
@@ -45,7 +47,7 @@ test('default catalog includes seventeen accounts, four agents, a feedback trial
  const catalog=createDemoCatalog();
  assert.equal(DEFAULT_BATCH,'alap');assert.deepEqual(DEMO_USERS,catalog.users);assert.deepEqual(DEMO_FIXTURES,catalog.fixtures);
  assert.equal(catalog.users.length,17);assert.equal(catalog.users.filter(user=>user.accountType==='agent').length,4);
- assert.equal(kind(catalog,'property').length,532);assert.equal(kind(catalog,'search').length,550);
+ assert.equal(kind(catalog,'property').length,539);assert.equal(kind(catalog,'search').length,557);
  assert.equal(new Set(catalog.users.map(user=>user.email)).size,catalog.users.length);
  assert.equal(new Set(catalog.users.map(user=>user.key)).size,catalog.users.length);
  assert.equal(new Set(catalog.fixtures.map(fixture=>fixture.key)).size,catalog.fixtures.length);
@@ -58,11 +60,11 @@ test('default catalog includes seventeen accounts, four agents, a feedback trial
   for(const kind of ['property','search'])assert.equal(own.filter(fixture=>fixture.kind===kind&&fixture.input.type==='Üzlethelyiség').length,1);
   if(isActivityUser(user)){
    const counts={activitybuyer:[14,15],activityseller:[14,2],activityagent:[2,2]}[user.key];
-   assert.equal(own.filter(item=>item.kind==='property').length,counts[0]+3);assert.equal(own.filter(item=>item.kind==='search').length,counts[1]+3);
+   assert.equal(own.filter(item=>!isLifecycleFixture(item)&&item.kind==='property').length,counts[0]+3);assert.equal(own.filter(item=>!isLifecycleFixture(item)&&item.kind==='search').length,counts[1]+3);
    assert.equal(user.startingCredits,500,'Long incoming-interest scenarios have an explicit test-only credit allocation');
   }
   if(!oldUsers.includes(user.key)&&!isScenarioUser(user)&&!isActivityUser(user)){
-   assert.equal(own.filter(fixture=>!fixture.key.startsWith('regional-')&&!fixture.key.startsWith('activity')&&!fixture.key.startsWith('land-')&&!fixture.key.startsWith('commercial-')).length,24,'Keep the existing matching inventory while adding diverse activity counterparties');
+   assert.equal(own.filter(fixture=>!fixture.key.startsWith('regional-')&&!fixture.key.startsWith('activity')&&!fixture.key.startsWith('land-')&&!fixture.key.startsWith('commercial-')&&!isLifecycleFixture(fixture)).length,24,'Keep the existing matching inventory while adding diverse activity counterparties');
    assert.ok(own.length>=76,'Distribute the added regional examples across the existing accounts');
   }
   if(user.accountType==='agent')assert.equal(user.active.kind,'search','Agent accounts must open directly into the 1-credit search flow');
@@ -124,9 +126,9 @@ test('activity buyer and seller have coherent seen and unseen expired requests i
   assert.equal(refunds.length,3,'Only unseen requests with an original positive charge receive a credit refund');
   const cost=(actor,owner)=>actor==='property'?2:catalog.users.find(user=>user.key===owner).accountType==='agent'?1:0;
   const charges=catalog.activityScenarios.flatMap(item=>item.actors.map(actor=>cost(actor,byKey.get(item[actor]).owner))).filter(value=>value>0);
-  assert.equal(charges.length,204);assert.equal(17+1+charges.length+refunds.length,225,'Starting grants, one feedback package, charges and refund receipts reconcile');
+  assert.equal(charges.length,208);assert.equal(17+1+charges.length+refunds.length,229,'Starting grants, one feedback package, charges and refund receipts reconcile');
   const initial=catalog.users.reduce((sum,user)=>sum+(user.startingCredits??100),0),feedback=catalog.feedbackScenarios.reduce((sum,item)=>sum+item.size,0);
-  assert.equal(initial-feedback-charges.reduce((sum,value)=>sum+value,0)+refunds.length*2,2519);
+  assert.equal(initial-feedback-charges.reduce((sum,value)=>sum+value,0)+refunds.length*2,2513);
  }
 });
 
@@ -380,10 +382,11 @@ test('the actual hosted catalog covers every county with visibly different homes
  }
 });
 
-test('the hosted examples keep addresses private except for the two deliberate street-search trials',()=>{
- const homes=createDemoCatalog().fixtures.filter(item=>item.kind==='property');
+test('the hosted examples keep addresses private except for explicit street-search and lifecycle review trials',()=>{
+ const catalog=createDemoCatalog(),homes=catalog.fixtures.filter(item=>item.kind==='property');
+ const streetTrials=new Set([DEMO_STREET_SCENARIO.firstProperty,DEMO_STREET_SCENARIO.secondProperty,...catalog.lifecycleScenarios.filter(item=>item.case==='empty_all_judged').map(item=>item.property)]);
  for(const home of homes){
-  const streetTrial=[DEMO_STREET_SCENARIO.firstProperty,DEMO_STREET_SCENARIO.secondProperty].includes(home.key);
+  const streetTrial=streetTrials.has(home.key);
   assert.equal(home.input.hideStreet,!streetTrial,home.key);
   assert.equal(home.input.hideHouseNumber,true,home.key+' must never publish its fictional house number');
  }
@@ -418,7 +421,7 @@ test('the feedback trial starts with an isolated exact counterpart and canonical
 test('activity catalog links pending interests and message-bearing mutual pairs for three named workspaces',()=>{
  for(const batch of [DEFAULT_BATCH,'activity-trial']){
   const catalog=createDemoCatalog(batch),suffix=batch===DEFAULT_BATCH?'':`--${batch}`;
-  assert.equal(catalog.activityScenarios.length,268);
+  assert.equal(catalog.activityScenarios.length,272);
   if(batch===DEFAULT_BATCH)assert.deepEqual(catalog.activityScenarios,DEMO_ACTIVITY_SCENARIOS);
   const pairs=new Set(),decisions=[];
   const matched=catalog.activityScenarios.filter(item=>item.actors.length===2),byKey=new Map(catalog.fixtures.map(item=>[item.key,item]));
@@ -433,9 +436,15 @@ test('activity catalog links pending interests and message-bearing mutual pairs 
    if(scenario.actors.length===1){assert.equal(scenario.propertyMessage,undefined);assert.equal(scenario.searchMessage,undefined);}
    else{assert.ok(scenario.propertyMessage.length>0&&scenario.searchMessage.length>0);}
   }
-  assert.equal(decisions.length,278);assert.equal(catalog.activityScenarios.filter(item=>item.actors.length===1).length,260);
+  for(const row of catalog.lifecycleScenarios.filter(item=>item.negativeActor)){
+    const home=byKey.get(row.property),request=byKey.get(row.search);
+    assert.ok(canPair(catalog,home,request));assert.ok(isCompatible(property(home),search(request)));
+    decisions.push({actor:row.negativeActor,liked:false,owner:row.negativeActor==='property'?home.owner:request.owner});
+   }
+   assert.equal(decisions.length,288);assert.equal(decisions.filter(item=>!item.liked).length,8);
+   assert.equal(catalog.activityScenarios.filter(item=>item.actors.length===1).length,264);
   assert.equal(catalog.activityScenarios.filter(item=>item.actors.length===2).length,8);
-  for(const [key,expected] of [['activitybuyer',468],['activityseller',440],['activityagent',490]]){
+  for(const [key,expected] of [['activitybuyer',468],['activityseller',440],['activityagent',487]]){
    const user=catalog.users.find(item=>item.key===key+suffix);assert.ok(user);
    const charges=decisions.filter(item=>item.owner===user.key&&item.liked).reduce((sum,item)=>sum+(item.actor==='property'?2:user.accountType==='agent'?1:0),0);
    const refunds=catalog.activityScenarios.filter(item=>item.actors.length===1&&!item.rejectedBy&&!item.recipientSeen&&(item.minutesAgo??0)>=14*1440&&item.actors[0]==='property'&&byKey.get(item.property).owner===user.key).length*2;
@@ -479,7 +488,7 @@ test('activity workspaces cover many people and compatibility bands in both dire
     assert.ok(titles.every(title=>!title.startsWith('Aktivitás-próba')),'Prepared activity no longer dictates the visible title');
    }
   }
-  const titles=catalog.fixtures.filter(item=>item.kind==='search'&&item.key.startsWith('activity')).map(item=>item.input.title);
+  const titles=catalog.fixtures.filter(item=>item.kind==='search'&&item.key.startsWith('activity')&&!isLifecycleFixture(item)).map(item=>item.input.title);
   assert.ok(titles.every(title=>/keresek|keresem|keresném|költöznék|szeretnék|vágyom|váltanék|érdekel|megtalálnám/i.test(title)),'Search titles speak in the first person');
  }
 });
@@ -517,11 +526,63 @@ test('both initially active activity profiles have chats with three people and m
    [scenario.searchMessage,scenario.searchMessageRead,property.owner]
   ])if(text){events.get(recipient).total++;events.get(recipient).read+=!!read;}
  }
- for(const [owner,total,unread] of [['activitybuyer',104,100],['activityseller',101,97],['activityagent',71,70]]){
+ for(const row of catalog.lifecycleScenarios.filter(item=>item.discoveryNotification)){
+   const profile=byKey.get(row.profile);assert.ok(profile);events.get(profile.owner).total++;
+  }
+  for(const [owner,total,unread] of [['activitybuyer',107,101],['activityseller',104,98],['activityagent',71,70]]){
   const event=events.get(owner);assert.equal(event.total,total);assert.equal(event.total-event.read,unread);
  }
- assert.equal([...events.values()].reduce((sum,event)=>sum+event.total,0),328);
+ assert.equal([...events.values()].reduce((sum,event)=>sum+event.total,0),334);
 });
+
+
+test('named lifecycle metadata covers both roles, review-only negatives and opt-in alert history',()=>{
+ for(const batch of [DEFAULT_BATCH,'lifecycle-trial']){
+  const catalog=createDemoCatalog(batch),suffix=batch===DEFAULT_BATCH?'':`--${batch}`,byKey=new Map(catalog.fixtures.map(item=>[item.key,item]));
+  const rows=catalog.lifecycleScenarios;
+  assert.equal(rows.length,24);assert.equal(new Set(rows.map(item=>item.key)).size,rows.length);
+  if(batch===DEFAULT_BATCH)assert.deepEqual(rows,DEMO_LIFECYCLE_SCENARIOS);
+  const cases=['empty_all_judged','empty_initial','incoming_expired_seen','incoming_expired_unseen','incoming_pending','incoming_rejected_expired','incoming_rejected_open','outgoing_expired_seen','outgoing_expired_unseen','outgoing_pending','outgoing_rejected'];
+  for(const owner of ['activitybuyer','activityseller']){
+   const own=rows.filter(item=>byKey.get(item.profile)?.owner===owner+suffix);
+   assert.equal(own.length,12);assert.deepEqual([...new Set(own.map(item=>item.case))].sort(),cases);
+  }
+  for(const row of rows){
+   const profile=byKey.get(row.profile);assert.ok(profile,row.key+' owns an existing profile');
+   if(row.activityScenario){
+    const source=catalog.activityScenarios.find(item=>item.key===row.activityScenario);assert.ok(source,row.key+' references actual activity');
+    assert.equal(source[profile.kind],profile.key);
+    if(row.case==='incoming_rejected_open'||row.case==='incoming_rejected_expired'){
+     assert.equal(source.rejectedBy,profile.kind);assert.equal(source.actors.length,1);assert.notEqual(source.actors[0],profile.kind);
+     assert.equal((source.minutesAgo??0)<14*1440,row.case==='incoming_rejected_open');
+    }
+   }
+   if(row.case==='empty_initial'){
+    assert.equal(typeof row.discoveryAlertsEnabled,'boolean');
+    assert.equal(row.negativeActor,undefined);assert.equal(row.discoveryNotification,undefined);
+    assert.ok(!catalog.activityScenarios.some(item=>item[profile.kind]===profile.key),'Initial-zero examples have no fabricated judgments');
+   }
+   if(row.case==='empty_all_judged'){
+    const home=byKey.get(row.property),request=byKey.get(row.search);
+    assert.equal(row.negativeActor,profile.kind);assert.equal(row[profile.kind==='property'?'property':'search'],profile.key);
+    assert.ok(canPair(catalog,home,request));assert.ok(isCompatible(property(home),search(request)));
+    assert.ok(!catalog.activityScenarios.some(item=>item.property===home.key&&item.search===request.key),'Review-only passes have no incoming request');
+    const exact=kind(catalog,profile.kind==='property'?'search':'property').filter(other=>canPair(catalog,profile,other)&&
+     (profile.kind==='property'?isCompatible(property(profile),search(other)):isCompatible(property(other),search(profile))));
+    assert.deepEqual(exact.map(item=>item.key),[profile.kind==='property'?request.key:home.key],'One deliberate exact counterpart makes all-judged discovery easy to test');
+    assert.equal(row.minutesAgo,2*1440);assert.equal(row.discoveryNotification,true);
+   }
+  }
+  const alertStates=rows.filter(item=>Object.hasOwn(item,'discoveryAlertsEnabled'));
+  assert.equal(alertStates.length,6);assert.equal(alertStates.filter(item=>item.discoveryAlertsEnabled).length,3);
+  assert.equal(rows.filter(item=>item.negativeActor).length,2);assert.equal(rows.filter(item=>item.discoveryNotification).length,2);
+  assert.equal(catalog.fixtures.filter(isLifecycleFixture).length,14);
+  for(const home of kind(catalog,'property').filter(isLifecycleFixture))assert.ok(DEMO_PUBLIC_ADDRESSES.some(address=>
+   address.locationId===home.input.locationId&&address.streetId===home.input.streetId&&address.houseNumber===home.input.houseNumber&&address.postalCode===home.input.postalCode),
+   home.key+' retains an archived real source address');
+ }
+});
+
 
 test('every TEST user has varied land sale and search examples with truthful titles and independent land data',()=>{
  for(const batch of [DEFAULT_BATCH,'land-trial']){

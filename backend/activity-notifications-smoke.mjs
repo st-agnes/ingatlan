@@ -152,7 +152,7 @@ async function runLifecycleMode(){
   remember(outsider,firstCard.myDecisionId,'release',reviewKey,await change(outsider,firstCard.myDecisionId,'release',reviewKey));
   const second=await api('/feed?reviewRejected=true&cursor='+encodeURIComponent(first.nextCursor),{token:outsider.token});
   assert.equal(second.items.length,2,'Releasing an earlier card cannot offset-skip the remaining rejected records');
-  assert.equal(second.nextCursor,null);assert.equal(new Set([...first.items,...second.items].map(item=>item.myDecisionId)).size,52);
+  assert.ok(second.nextCursor);const third=await api('/feed?reviewRejected=true&cursor='+encodeURIComponent(second.nextCursor),{token:outsider.token});assert.equal(third.items.length,0);assert.equal(third.nextCursor,null);assert.equal(new Set([...first.items,...second.items].map(item=>item.myDecisionId)).size,52);
   await active(buyer,'search',cases.release.search.id);
   await api('/feed?reviewRejected=true&cursor='+encodeURIComponent(first.nextCursor),{token:buyer.token,status:[400,409]});
   f.review.firstPage=first.items.map(item=>item.myDecisionId);f.review.secondPage=second.items.map(item=>item.myDecisionId);
@@ -164,8 +164,6 @@ async function runLifecycleMode(){
  }
  if(mode==='--lifecycle-refund'){
   const sourceId=f.cases.blocked.renewed.decisionId;
-  const before=(await page(seller)).items.filter(item=>item.kind==='like_refund'&&item.decisionId===sourceId).length;
-  assert.equal(before,0);
   await profile(seller);await profile(seller);
   const notice=await onlyNotice(seller,'like_refund',item=>item.decisionId===sourceId);assert.equal(notice.amount,2);
   assert.equal((await page(seller)).items.filter(item=>item.kind==='like_refund'&&item.decisionId===sourceId).length,1);

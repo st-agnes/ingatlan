@@ -4,7 +4,7 @@ import {publicTitle} from './public-profile.js';
 import {publicUserFirstName} from './user-names.js';
 import {normalizeAccountType} from './accounts.js';
 import {FLOOR_OPTIONS,roomLabel,constructionYearLabel,normalizeConstructionYear} from './attributes.js';
-import {interestIconMarkup,decisionDockMarkup,connectionQuickActionsMarkup,connectionActionIconMarkup,INTEREST_SENT_MESSAGE} from './interest.js';
+import {interestIconMarkup,decisionDockMarkup,decisionCreditMarkup,connectionQuickActionsMarkup,connectionActionIconMarkup,INTEREST_SENT_MESSAGE} from './interest.js';
 import {matchComparisonMarkup,matchScoreClass,matchScoreMarkup} from './matching-presentation.js';
 import {safePropertyPhotoUrls,propertyPhotoThumbnail,renderPropertyPhotoCollage} from './property-photo-gallery.js';
 
@@ -174,7 +174,7 @@ export function requestDecisionPanelMarkup(context,{className='',reviewRejected=
    message=otherLiked===true?`${name} kapcsolatfelvételi kérelmét elutasítottad: ${date(ownAt)}`:`Ezt az ajánlatot elutasítottad: ${date(ownAt)}`;
    action=validIncoming?'accept':'release';label=validIncoming?'Mégis elfogadom':'Elutasítás feloldása';
  }
- const price=Math.max(0,Number(cost??context?.likeCost)||0),paid=action&&action!=='release'&&price>0?` <span class="decision-credit-cost">${esc(price)} kredit</span>`:'',
+ const price=Math.max(0,Number(cost??context?.likeCost)||0),paid=action&&action!=='release'?decisionCreditMarkup(price):'',
    button=action&&ownId?`<button type="button" class="btn btn-orange request-decision-change" data-action="decision-change" data-change="${esc(action)}" data-kind="${esc(kind)}" data-id="${esc(item.id)}" data-decision-id="${esc(ownId)}">${esc(label)}${paid}</button>`:'',
    next=reviewRejected&&mine==='passed'?'<button type="button" class="btn btn-outline" data-action="review-rejected-next">Marad az elutasítás, lássuk a következőt!</button>':'';
  return `<div class="decision-dock request-status-panel request-decision-panel${className?' '+esc(className):''}" role="group" aria-label="Kapcsolatfelvételi kérelem" data-decision="${esc(mine)}"><p class="decision-dock-message request-decision-message" role="status">${esc(message)}</p>${status?`<p class="request-decision-status">${esc(status)}</p>`:''}${button||next?`<div class="request-decision-actions">${button}${next}</div>`:''}</div>`;
