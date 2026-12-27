@@ -4,7 +4,8 @@ namespace Otthonra.Api;
 
 public sealed record RecommendationActive(string Kind, Guid Id);
 public sealed record RecommendationResponse(RecommendationActive? Active, FeedItem[] Items, bool HasApproximate,
-    bool RequiresApproximateConsent, string Stage, int SellerLikeCost, int LikeCost);
+    bool RequiresApproximateConsent, string Stage, int SellerLikeCost, int LikeCost,
+    bool HasJudged = false, bool HasRejected = false, bool ReviewRejected = false);
 
 /// <summary>
 /// MySQL filters, scores and orders the complete eligible candidate set. Only
@@ -17,37 +18,45 @@ public static class RecommendationFeed
     public const int MinimumScore = 20;
 
     public static async Task<RecommendationResponse> GetAsync(AppDb db, User user, bool includeApproximate = false,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, bool reviewRejected = false)
     {
         if (db.Database.CurrentTransaction is not null)
-            return await BuildAsync(db,user,cancellationToken);
+            return await BuildAsync(db,user,cancellationToken,reviewRejected);
         await using var snapshot = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead,cancellationToken);
-        var result = await BuildAsync(db,user,cancellationToken);
+        var result = await BuildAsync(db,user,cancellationToken,reviewRejected);
         await snapshot.CommitAsync(cancellationToken);
         return result;
     }
 
-    private static async Task<RecommendationResponse> BuildAsync(AppDb db, User user, CancellationToken cancellationToken)
+    private static async Task<RecommendationResponse> BuildAsync(AppDb db, User user, CancellationToken cancellationToken, bool reviewRejected)
     {
         var active=await ActiveAsync(db,user,cancellationToken);
         if(active.Property is null && active.Search is null)
             return new(null,[],false,false,"empty",Rules.SellerLikeCost,0);
         var buyer=active.Search is not null;
-        var selected=await RecommendationSql.SelectAsync(db,user,active.Property,active.Search,exact:true,cancellationToken);
+        var selected=await RecommendationSql.SelectAsync(db,user,active.Property,active.Search,exact:true,cancellationToken,reviewRejected);
         var stage=selected.Length>0?"exact":"empty";
         // Exact pages never rank or scan partial candidates. Once the exact
         // phase is exhausted, continue automatically with the same bounded
         // partial query; legacy includeApproximate flags no longer gate it.
         if(selected.Length==0)
         {
-            selected=await RecommendationSql.SelectAsync(db,user,active.Property,active.Search,exact:false,cancellationToken);
+            selected=await RecommendationSql.SelectAsync(db,user,active.Property,active.Search,exact:false,cancellationToken,reviewRejected);
             if(selected.Length>0)stage="approximate";
         }
         var hasApproximate=stage=="approximate";
         var items=await CardsAsync(db,selected,buyer,cancellationToken);
+        var hasJudged = false; var hasRejected = false;
+        if (selected.Length == 0)
+        {
+            var judgments = db.Decisions.AsNoTracking().Where(row => row.ActorUserId == user.Id
+                && row.ActorKind == user.ActiveKind && (buyer ? row.SearchRequestId == active.Search!.Id : row.PropertyId == active.Property!.Id));
+            hasJudged = await judgments.AnyAsync(cancellationToken);
+            hasRejected = hasJudged && await judgments.AnyAsync(row => !row.Liked, cancellationToken);
+        }
         return new(new(buyer?"search":"property",buyer?active.Search!.Id:active.Property!.Id),items,
             hasApproximate,false,stage,Rules.SellerLikeCost,
-            AccountTypes.LikeCost(user.AccountType,user.ActiveKind));
+            AccountTypes.LikeCost(user.AccountType,user.ActiveKind),hasJudged,hasRejected,reviewRejected);
     }
 
     public static async Task<bool> HasExactUnseenAsync(AppDb db, User user, CancellationToken cancellationToken=default)
@@ -83,12 +92,14 @@ public static class RecommendationFeed
         // Only the final card pairs need request metadata. One bounded read
         // supplies the exact original deadline without per-card/API lookups.
         var oppositeKind=buyer?"property":"search";
-        var incomingRows=await db.Decisions.AsNoTracking().Where(decision=>decision.Liked&&decision.ActorKind==oppositeKind
-            &&propertyIds.Contains(decision.PropertyId)&&searchIds.Contains(decision.SearchRequestId))
-            .Select(decision=>new{decision.Id,decision.PropertyId,decision.SearchRequestId,decision.ActorUserId,
-                decision.CreatedAt,decision.RecipientSeenAt}).ToListAsync(cancellationToken);
-        var incomingByPair=incomingRows.Where(decision=>decision.ActorUserId==(buyer
+        var decisions=await db.Decisions.AsNoTracking().Where(decision=>
+            propertyIds.Contains(decision.PropertyId)&&searchIds.Contains(decision.SearchRequestId))
+            .Select(decision=>new{decision.Id,decision.PropertyId,decision.SearchRequestId,decision.ActorKind,decision.ActorUserId,
+                decision.Liked,decision.CreatedAt,decision.RecipientSeenAt}).ToListAsync(cancellationToken);
+        var incomingByPair=decisions.Where(decision=>decision.ActorKind==oppositeKind&&decision.ActorUserId==(buyer
             ?properties[decision.PropertyId].OwnerId:searches[decision.SearchRequestId].OwnerId))
+            .ToDictionary(decision=>(decision.PropertyId,decision.SearchRequestId));
+        var ownByPair=decisions.Where(decision=>decision.ActorKind!=oppositeKind)
             .ToDictionary(decision=>(decision.PropertyId,decision.SearchRequestId));
         var now=DateTime.UtcNow;
         var prepared=searches.Values.ToDictionary(search=>search.Id,search=>MatchingRanking.Prepare(search,sellerPerspective:!buyer));
@@ -96,12 +107,15 @@ public static class RecommendationFeed
             var property=properties[candidate.PropertyId];var search=searches[candidate.SearchRequestId];
             var seller=owners[property.OwnerId];var seeker=owners[search.OwnerId];
             var evaluation=MatchingRanking.Evaluate(property,prepared[search.Id],locationDistanceKm:candidate.LocationDistanceKm);
-            var incoming=candidate.LikedYou?incomingByPair.GetValueOrDefault((property.Id,search.Id)):null;
+            var opposite=incomingByPair.GetValueOrDefault((property.Id,search.Id));
+            var own=ownByPair.GetValueOrDefault((property.Id,search.Id));
+            var incoming=opposite?.Liked==true?opposite:null;
             var deadline=incoming?.CreatedAt.AddDays(LikeRefundPolicy.ResponseDays);
             return new FeedItem(Dto.Property(property,!buyer,seller.AccountType,ownerGivenName:seller.FirstName),
                 Dto.Search(search,seeker.AccountType,own:buyer,ownerGivenName:seeker.FirstName),property.Id,search.Id,
                 candidate.Score,evaluation.Reasons,candidate.LikedYou,candidate.IsExact,candidate.ValueForMoney,candidate.Specificity,evaluation.MatchDetails,
-                incoming?.Id,incoming?.RecipientSeenAt,deadline,deadline.HasValue&&deadline<=now,incoming?.CreatedAt);
+                incoming?.Id,incoming?.RecipientSeenAt,deadline,deadline.HasValue&&deadline<=now,incoming?.CreatedAt,
+                own?.Id,own?.CreatedAt,own is null?null:own.Liked?"liked":"passed",opposite?.Id,opposite?.CreatedAt,opposite?.Liked);
         }).ToArray();
     }
 }
