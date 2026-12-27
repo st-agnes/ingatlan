@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 
 namespace Otthonra.Api;
@@ -5,7 +6,7 @@ namespace Otthonra.Api;
 public sealed record RecommendationActive(string Kind, Guid Id);
 public sealed record RecommendationResponse(RecommendationActive? Active, FeedItem[] Items, bool HasApproximate,
     bool RequiresApproximateConsent, string Stage, int SellerLikeCost, int LikeCost,
-    bool HasJudged = false, bool HasRejected = false, bool ReviewRejected = false);
+    bool HasJudged = false, bool HasRejected = false, bool ReviewRejected = false, string? NextCursor = null);
 
 /// <summary>
 /// MySQL filters, scores and orders the complete eligible candidate set. Only
@@ -18,30 +19,37 @@ public static class RecommendationFeed
     public const int MinimumScore = 20;
 
     public static async Task<RecommendationResponse> GetAsync(AppDb db, User user, bool includeApproximate = false,
-        CancellationToken cancellationToken = default, bool reviewRejected = false)
+        CancellationToken cancellationToken = default, bool reviewRejected = false, string? cursor = null)
     {
         if (db.Database.CurrentTransaction is not null)
-            return await BuildAsync(db,user,cancellationToken,reviewRejected);
+            return await BuildAsync(db,user,cancellationToken,reviewRejected,cursor);
         await using var snapshot = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead,cancellationToken);
-        var result = await BuildAsync(db,user,cancellationToken,reviewRejected);
+        var result = await BuildAsync(db,user,cancellationToken,reviewRejected,cursor);
         await snapshot.CommitAsync(cancellationToken);
         return result;
     }
 
-    private static async Task<RecommendationResponse> BuildAsync(AppDb db, User user, CancellationToken cancellationToken, bool reviewRejected)
+    private static async Task<RecommendationResponse> BuildAsync(AppDb db, User user, CancellationToken cancellationToken, bool reviewRejected, string? cursor)
     {
         var active=await ActiveAsync(db,user,cancellationToken);
         if(active.Property is null && active.Search is null)
             return new(null,[],false,false,"empty",Rules.SellerLikeCost,0);
         var buyer=active.Search is not null;
-        var selected=await RecommendationSql.SelectAsync(db,user,active.Property,active.Search,exact:true,cancellationToken,reviewRejected);
+        if (!reviewRejected && !string.IsNullOrEmpty(cursor)) throw new ApiException(400, "A lapozó csak az elutasított találatokhoz használható.");
+        var position = DecodeReviewCursor(cursor, user);
+        var reviewSnapshot = position?.Snapshot ?? NotificationVisits.Normalize(DateTime.UtcNow);
+        var exactPhase = position?.Exact != false;
+        RecommendationSql.RankedPair[] selected = exactPhase
+            ? await RecommendationSql.SelectAsync(db,user,active.Property,active.Search,exact:true,cancellationToken,reviewRejected,position,reviewSnapshot)
+            : [];
         var stage=selected.Length>0?"exact":"empty";
         // Exact pages never rank or scan partial candidates. Once the exact
         // phase is exhausted, continue automatically with the same bounded
         // partial query; legacy includeApproximate flags no longer gate it.
         if(selected.Length==0)
         {
-            selected=await RecommendationSql.SelectAsync(db,user,active.Property,active.Search,exact:false,cancellationToken,reviewRejected);
+            selected=await RecommendationSql.SelectAsync(db,user,active.Property,active.Search,exact:false,cancellationToken,reviewRejected,
+                exactPhase ? null : position,reviewSnapshot);
             if(selected.Length>0)stage="approximate";
         }
         var hasApproximate=stage=="approximate";
@@ -56,7 +64,36 @@ public static class RecommendationFeed
         }
         return new(new(buyer?"search":"property",buyer?active.Search!.Id:active.Property!.Id),items,
             hasApproximate,false,stage,Rules.SellerLikeCost,
-            AccountTypes.LikeCost(user.AccountType,user.ActiveKind),hasJudged,hasRejected,reviewRejected);
+            AccountTypes.LikeCost(user.AccountType,user.ActiveKind),hasJudged,hasRejected,reviewRejected,
+            reviewRejected && selected.Length > 0 && (stage == "exact" || selected.Length == PageSize)
+                ? EncodeReviewCursor(user, selected[^1], reviewSnapshot) : null);
+    }
+
+    private sealed record ReviewCursor(Guid UserId, string Kind, Guid ActiveId, RecommendationSql.ReviewAfter Position);
+    private static RecommendationSql.ReviewAfter? DecodeReviewCursor(string? cursor, User user)
+    {
+        if (string.IsNullOrEmpty(cursor)) return null;
+        if (cursor.Length > 2048) throw new ApiException(400, "Érvénytelen lapozó.");
+        try
+        {
+            var padded = cursor.Replace('-', '+').Replace('_', '/');
+            padded = padded.PadRight((padded.Length + 3) / 4 * 4, '=');
+            var parsed = JsonSerializer.Deserialize<ReviewCursor>(Convert.FromBase64String(padded));
+            if (parsed is null || parsed.Position is null || parsed.UserId != user.Id || parsed.Kind != user.ActiveKind
+                || parsed.ActiveId != user.ActiveEntityId || parsed.Position.Score is < MinimumScore or > 100
+                || parsed.Position.PropertyId == Guid.Empty || parsed.Position.SearchRequestId == Guid.Empty)
+                throw new ApiException(400, "A lapozó már nem ehhez a profilhoz tartozik.");
+            return parsed.Position;
+        }
+        catch (Exception error) when (error is JsonException or FormatException or ArgumentException)
+        { throw new ApiException(400, "Érvénytelen lapozó."); }
+    }
+    private static string EncodeReviewCursor(User user, RecommendationSql.RankedPair last, DateTime snapshot)
+    {
+        var position = new RecommendationSql.ReviewAfter(snapshot, last.IsExact, last.Score, last.LikedYou,
+            last.ValueForMoney, last.Specificity, last.PropertyId, last.SearchRequestId);
+        return Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(new ReviewCursor(user.Id, user.ActiveKind!, user.ActiveEntityId!.Value, position)))
+            .TrimEnd('=').Replace('+', '-').Replace('/', '_');
     }
 
     public static async Task<bool> HasExactUnseenAsync(AppDb db, User user, CancellationToken cancellationToken=default)
