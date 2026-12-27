@@ -128,6 +128,8 @@ public sealed class LocationRelationshipConcurrencyTests
             // Leave the disposable database empty for the normal demo seed.
             // Every deletion is scoped to these freshly generated parent IDs.
             await using var cleanup = Context();
+            await cleanup.Set<DiscoveryAlertChange>().Where(row => row.PropertyId == property.Id
+                || row.PropertyId == mapProperty.Id || row.SearchRequestId == search.Id).ExecuteDeleteAsync();
             await cleanup.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM `PropertyNeighborhoods` WHERE `PropertyId`={property.Id}");
             await cleanup.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM `SearchLocations` WHERE `SearchRequestId`={search.Id}");
             await cleanup.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM `Properties` WHERE `Id`={property.Id}");
