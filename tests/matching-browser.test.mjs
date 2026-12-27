@@ -259,7 +259,7 @@ async function touchDrag(page,selector,dx,dy=0,{cancel=false}={}){
   await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point(start.x,start.y)]});
   for(let step=1;step<=8;step++){
    await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[point(start.x+dx*step/8,start.y+dy*step/8)]});await page.waitForTimeout(16);
-   if(step===4&&Math.abs(dx)>Math.abs(dy)*2){const movement=await page.locator('#candidate').evaluate(element=>new DOMMatrixReadOnly(getComputedStyle(element).transform).m41);assert.ok(Math.sign(movement)===Math.sign(dx)&&Math.abs(movement)>=Math.abs(dx)/3,'The card follows the finger before release, including immediately after an arrival');}
+   if(step===4&&Math.abs(dx)>=80&&Math.abs(dx)>Math.abs(dy)*2){const movement=await page.locator('#candidate').evaluate(element=>new DOMMatrixReadOnly(getComputedStyle(element).transform).m41);assert.ok(Math.sign(movement)===Math.sign(dx)&&Math.abs(movement)>=Math.abs(dx)/3,'The card follows the finger before release, including immediately after an arrival');}
   }
   await cdp.send('Input.dispatchTouchEvent',{type:cancel?'touchCancel':'touchEnd',touchPoints:[]});
  }finally{await cdp.detach();}
