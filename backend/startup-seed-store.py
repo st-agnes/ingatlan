@@ -32,7 +32,8 @@ scenarios = catalog.get('activityScenarios', [])
 seed_interests = sum(len(row['actors']) for row in scenarios)
 # Negative replies are persisted decisions, but create no interest notification
 # and consume no credits. Keep these totals separate in the SQL goldens.
-seed_decisions = seed_interests + sum(bool(row.get('rejectedBy')) for row in scenarios)
+lifecycle = catalog.get('lifecycleScenarios', [])
+seed_decisions = seed_interests + sum(bool(row.get('rejectedBy')) for row in scenarios) + sum(bool(row.get('negativeActor')) for row in lifecycle)
 seed_matches = sum(len(row['actors']) == 2 for row in scenarios)
 seed_messages = sum(bool(row.get(field)) for row in scenarios for field in ('propertyMessage', 'searchMessage'))
 charges = [(index, row, 2 if actor == 'property' else int(users[fixtures[row['search']]['owner']].get('accountType') == 'agent'))
@@ -46,7 +47,7 @@ refund_costs = [cost for index, row, cost in charges
 seed_charges = sum(costs)
 seed_entries = len(users) + len(catalog.get('feedbackScenarios', [])) + sum(cost > 0 for cost in costs) + len(refund_costs)
 seed_balance = sum(user.get('startingCredits', 100) for user in users.values()) - sum(row['size'] for row in catalog.get('feedbackScenarios', [])) - seed_charges + sum(refund_costs)
-seed_notices = len(users) + seed_interests + 2 * seed_matches + seed_messages + len(refund_costs)
+seed_notices = len(users) + seed_interests + 2 * seed_matches + seed_messages + len(refund_costs) + sum(bool(row.get('discoveryNotification')) for row in lifecycle)
 
 expressions = {
     'users': '(SELECT COUNT(*) FROM Users)',
@@ -66,6 +67,9 @@ expressions = {
     'feedback_ready_buyers': '(SELECT COUNT(*) FROM Users WHERE FeedbackPassCounter=19)',
     'notifications': '(SELECT COUNT(*) FROM UserNotifications)',
     'read_notifications': '(SELECT COUNT(*) FROM UserNotifications WHERE ReadAt IS NOT NULL)',
+    'discovery_subscriptions': '(SELECT COUNT(*) FROM DiscoveryAlertSubscriptions)',
+    'discovery_enabled': '(SELECT COUNT(*) FROM DiscoveryAlertSubscriptions WHERE Enabled=1)',
+    'discovery_observations': '(SELECT COUNT(*) FROM DiscoveryAlertObservations)',
 }
 values = query('SELECT ' + ','.join(expressions.values())).split('\t')
 assert len(values) == len(expressions), 'Unexpected fixture-count result.'
@@ -82,6 +86,9 @@ expected = {
     'payment_orders': 0,
     'feedback_packages': 1, 'feedback_invitations': 0, 'feedback_ready_buyers': 1,
     'notifications': seed_notices + (6 if phase == 'changed' else 1),
+    'discovery_subscriptions': sum('discoveryAlertsEnabled' in row for row in lifecycle),
+    'discovery_enabled': sum(bool(row.get('discoveryAlertsEnabled')) for row in lifecycle),
+    'discovery_observations': sum(bool(row.get('discoveryNotification')) for row in lifecycle),
     # Prepared incoming/message reads plus one explicit first-read action per
     # activity account; notification reads stay independent of message reads.
     'read_notifications': sum(len(row['actors']) for row in scenarios if row.get('readIncoming'))
@@ -89,6 +96,8 @@ expected = {
 }
 for name, value in expected.items():
     assert actual[name] == value, f'Incorrect startup fixture {name}: expected {value}, received {actual[name]}.'
+
+assert query('SELECT COUNT(*) FROM DiscoveryAlertClocks WHERE Id=1') == '1', 'A TEST reset must restore its publication clock before serving.'
 
 # Coordinates are synthetic fixture points in their own municipality, never
 # Google-validated addresses. Zero quarter memberships are valid where the

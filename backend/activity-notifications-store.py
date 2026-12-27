@@ -7,13 +7,13 @@ import subprocess
 import sys
 import uuid
 
-MODES = {'--prepare-feedback', '--prepare-upgrade', '--verify'}
+MODES = {'--prepare-feedback', '--prepare-upgrade', '--verify', '--lifecycle-prepare', '--lifecycle-verify', '--lifecycle-refund-prepare', '--lifecycle-refund-verify', '--lifecycle-alerts-due', '--lifecycle-alerts-verify'}
 if (os.environ.get('CI') != 'true' or len(sys.argv) not in (2, 3)
         or not re.fullmatch(r'[a-f0-9]{12,64}', sys.argv[1])
         or len(sys.argv) == 3 and sys.argv[2] not in MODES):
     raise SystemExit('Use only a disposable GitHub CI MySQL container.')
 mode = sys.argv[2] if len(sys.argv) == 3 else '--verify'
-path = Path('.local/activity-notifications-fixture.json')
+path = Path('.local/request-lifecycle-fixture.json' if mode.startswith('--lifecycle') else '.local/activity-notifications-fixture.json')
 fixture = json.loads(path.read_text())
 
 
@@ -28,6 +28,123 @@ def query(sql):
     if result.returncode:
         raise SystemExit('The disposable activity database assertion failed; SQL and credentials were not printed.')
     return result.stdout.strip().splitlines()
+
+
+
+if mode.startswith('--lifecycle'):
+    cases = fixture['cases']
+    seller, buyer = guid(fixture['seller']['id']), guid(fixture['buyer']['id'])
+
+    def persist():
+        path.write_text(json.dumps(fixture))
+        os.chmod(path, 0o600)
+
+    def decision_rows(decision):
+        return query("SELECT Id,PropertyId,SearchRequestId,ActorKind,ActorUserId,Liked,Charged,"
+                     "DATE_FORMAT(CreatedAt,'%Y-%m-%dT%H:%i:%s.%f') FROM Decisions "
+                     f"WHERE Id='{guid(decision)}'")
+
+    if mode == '--lifecycle-prepare':
+        # All mutations are confined to explicit, freshly created disposable source GUIDs.
+        for key in ['resend', 'blocked', 'late']:
+            source = guid(cases[key]['sent']['decisionId'])
+            assert query(f"SELECT COUNT(*) FROM Decisions WHERE Id='{source}' AND ActorUserId='{seller}' AND Liked=1 AND Charged=2 AND RetiredAt IS NULL") == ['1']
+            query(f"UPDATE Decisions SET CreatedAt=UTC_TIMESTAMP(6)-INTERVAL 15 DAY WHERE Id='{source}'")
+        rejection = guid(cases['blocked']['negative']['decisionId'])
+        query(f"UPDATE Decisions SET CreatedAt=UTC_TIMESTAMP(6)-INTERVAL 14 DAY WHERE Id='{rejection}'")
+        ids = {guid(row[name]['decisionId']) for row in cases.values() for name in ['sent', 'negative'] if name in row}
+        fixture['originalRows'] = {source: decision_rows(source) for source in ids}
+        fixture['initialBuyerFeedbackCounter'] = int(query(f"SELECT FeedbackPassCounter FROM Users WHERE Id='{buyer}'")[0])
+        persist()
+        print('Prepared known expired paid requests and immutable lifecycle source snapshots in the disposable MySQL database.')
+        raise SystemExit(0)
+
+    if mode == '--lifecycle-verify':
+        for source, expected in fixture['originalRows'].items():
+            assert decision_rows(source) == expected, 'A lifecycle command must never rewrite the original judgment, price or creation time.'
+        assert query("SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='20261227-contact-request-lifecycle'") == ['1']
+        current = query("SELECT COUNT(*) FROM (SELECT PropertyId,SearchRequestId,ActorKind FROM Decisions WHERE RetiredAt IS NULL "
+                        "GROUP BY PropertyId,SearchRequestId,ActorKind HAVING COUNT(*)>1) duplicate_current")
+        assert current == ['0']
+        assert query("SELECT COUNT(*) FROM Decisions WHERE CurrentSlot IS NOT NULL AND RetiredAt IS NOT NULL OR CurrentSlot IS NULL AND RetiredAt IS NULL") == ['0']
+        for receipt in fixture['changes']:
+            actor, source, request = (guid(receipt[name]) for name in ['actorUserId', 'sourceDecisionId', 'requestId'])
+            created = guid(receipt['createdDecisionId']) if receipt['createdDecisionId'] else 'NULL'
+            action = receipt['action']
+            assert action in ['resend', 'accept', 'release']
+            assert query(f"SELECT ActorUserId,SourceDecisionId,Action,IFNULL(CreatedDecisionId,'NULL') FROM DecisionChangeReceipts WHERE Id='{request}'") == [f'{actor}\t{source}\t{action}\t{created}']
+            assert query(f"SELECT COUNT(*) FROM Decisions WHERE Id='{source}' AND RetiredAt IS NOT NULL AND CurrentSlot IS NULL") == ['1']
+            if created != 'NULL':
+                assert query(f"SELECT COUNT(*) FROM Decisions WHERE Id='{created}' AND RetiredAt IS NULL AND CurrentSlot=1 AND Liked=1") == ['1']
+                assert query(f"SELECT COUNT(*) FROM CreditEntries WHERE DecisionId='{created}' AND Amount=-2") == ['1']
+        for key in ['resend', 'late']:
+            source = guid(cases[key]['sent']['decisionId'])
+            assert query(f"SELECT COUNT(*) FROM CreditEntries WHERE RefundedDecisionId='{source}' AND Amount=2") == ['1']
+        blocked = guid(cases['blocked']['sent']['decisionId'])
+        assert query(f"SELECT COUNT(*) FROM CreditEntries WHERE RefundedDecisionId='{blocked}'") == ['0'], 'A response in its original round must still suppress its original refund after release.'
+        for source in [guid(row['sent']['decisionId']) for row in cases.values() if 'sent' in row]:
+            assert query(f"SELECT COUNT(*) FROM CreditEntries WHERE DecisionId='{source}'") == ['1' if source != guid(cases['accept']['sent']['decisionId']) else '0']
+        assert len(set(fixture['review']['firstPage'] + fixture['review']['secondPage'])) == 52
+        review = guid(fixture['review']['search']['id'])
+        assert query(f"SELECT COUNT(*) FROM Decisions WHERE SearchRequestId='{review}' AND ActorKind='search' AND Liked=0 AND RetiredAt IS NULL") == ['51']
+        assert int(query(f"SELECT FeedbackPassCounter FROM Users WHERE Id='{buyer}'")[0]) == fixture['initialBuyerFeedbackCounter'], 'Releasing and passing an already judged pair must not inflate feedback sampling.'
+        for owner in ['seller', 'buyer']:
+            owner_id = guid(fixture[owner]['id'])
+            assert query(f"SELECT Credits FROM Users WHERE Id='{owner_id}'") == [str(fixture['finalCredits'][owner])]
+        print('Lifecycle MySQL audit: immutable original rows, nullable current-slot uniqueness, receipt binding, original ledger/refunds, rejected paging and first-judgment-only sampling passed.')
+        raise SystemExit(0)
+
+    if mode == '--lifecycle-refund-prepare':
+        row = cases['blocked']
+        prop, search = guid(row['property']['id']), guid(row['search']['id'])
+        fresh = guid(row['renewed']['decisionId'])
+        assert query(f"SELECT COUNT(*) FROM Decisions WHERE Id='{fresh}' AND RetiredAt IS NULL AND Charged=2 AND RefundedAt IS NULL") == ['1']
+        # Move the complete known pair timeline back together, preserving ordering.
+        query(f"UPDATE Decisions SET CreatedAt=CreatedAt-INTERVAL 15 DAY, RetiredAt=CASE WHEN RetiredAt IS NULL THEN NULL ELSE RetiredAt-INTERVAL 15 DAY END WHERE PropertyId='{prop}' AND SearchRequestId='{search}'")
+        assert query(f"SELECT COUNT(*) FROM Decisions old JOIN Decisions fresh ON fresh.Id='{fresh}' WHERE old.Id='{guid(row['negative']['decisionId'])}' AND old.RetiredAt<fresh.CreatedAt") == ['1']
+        persist()
+        print('Moved one complete disposable request timeline back while preserving earlier-round response retirement before the fresh request.')
+        raise SystemExit(0)
+
+    if mode == '--lifecycle-refund-verify':
+        old, fresh = guid(cases['blocked']['sent']['decisionId']), guid(cases['blocked']['renewed']['decisionId'])
+        assert query(f"SELECT COUNT(*) FROM CreditEntries WHERE RefundedDecisionId='{old}'") == ['0']
+        assert query(f"SELECT COUNT(*) FROM CreditEntries WHERE RefundedDecisionId='{fresh}' AND Amount=2") == ['1']
+        assert query(f"SELECT COUNT(*) FROM UserNotifications WHERE DecisionId='{fresh}' AND Kind='like_refund'") == ['1']
+        assert query(f"SELECT COUNT(*) FROM CreditEntries WHERE DecisionId='{fresh}' AND Amount=-2") == ['1']
+        assert query(f"SELECT COUNT(*) FROM Decisions WHERE Id='{fresh}' AND Liked=1 AND Charged=2 AND RefundedAt IS NOT NULL AND RetiredAt IS NULL") == ['1']
+        print('Lifecycle MySQL fresh-round refund: old rejected response still protects its original round, while the cleared response cannot poison the new round refund.')
+        raise SystemExit(0)
+
+    if mode == '--lifecycle-alerts-due':
+        search = guid(fixture['alerts']['search']['id'])
+        if 'subscriptionId' not in fixture['alerts']:
+            prop = guid(fixture['alerts']['property']['id'])
+            assert int(query(f"SELECT COUNT(*) FROM DiscoveryAlertChanges WHERE PropertyId='{prop}'")[0]) >= 1, 'A committed new property must leave a durable discovery outbox row'
+        rows = query(f"SELECT Id FROM DiscoveryAlertSubscriptions WHERE UserId='{buyer}' AND SearchRequestId='{search}'")
+        assert len(rows) == 1
+        subscription = guid(rows[0])
+        query(f"UPDATE DiscoveryAlertSubscriptions SET NextCheckAt=UTC_TIMESTAMP(6)-INTERVAL 1 SECOND WHERE Id='{subscription}'")
+        fixture['alerts']['subscriptionId'] = subscription
+        persist()
+        print('Made only the known disposable discovery subscription due for its explicit authenticated test check.')
+        raise SystemExit(0)
+
+    if mode == '--lifecycle-alerts-verify':
+        alert = fixture['alerts']
+        subscription, epoch = query(f"SELECT Id,Epoch FROM DiscoveryAlertSubscriptions WHERE Id='{guid(alert['subscriptionId'])}' AND UserId='{buyer}' AND Enabled=0")[0].split('\t')
+        prop, search = guid(alert['property']['id']), guid(alert['search']['id'])
+        assert query(f"SELECT COUNT(*) FROM DiscoveryAlertObservations WHERE SubscriptionId='{subscription}' AND Epoch='{guid(epoch)}'") == ['1']
+        assert query(f"SELECT CounterpartId FROM DiscoveryAlertObservations WHERE SubscriptionId='{subscription}' AND Epoch='{guid(epoch)}'") == [prop]
+        assert query(f"SELECT COUNT(*) FROM UserNotifications WHERE UserId='{buyer}' AND Kind='discovery_available' AND EntityId='{search}'") == ['1']
+        notice = guid(alert['notice']['id'])
+        result = query(f"SELECT EntityKind,EntityId,IFNULL(DecisionId,'NULL'),IFNULL(FeedbackPackageId,'NULL'),DATE_FORMAT(ReadAt,'%Y-%m-%dT%H:%i:%s.%f') FROM UserNotifications WHERE Id='{notice}'")
+        assert len(result) == 1
+        kind, entity, decision, package, read_at = result[0].split('\t')
+        assert (kind, entity, decision, package) == ('search', search, 'NULL', 'NULL')
+        assert read_at.rstrip('0').rstrip('.') == alert['notice']['readAt'].rstrip('Z').rstrip('0').rstrip('.')
+        print('Discovery alert MySQL audit: one owner-scoped subscription/epoch, one observed new counterpart, deduplicated private target and preserved read receipt after unsubscribe passed.')
+        raise SystemExit(0)
 
 
 sender, recipient = guid(fixture['sender']['id']), guid(fixture['recipient']['id'])

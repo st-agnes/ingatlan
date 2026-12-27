@@ -92,18 +92,18 @@ test('real UI flows run once in the scoped integration job with their current AP
  const legacyIndex=steps.findIndex(step=>step.run?.includes('backend/activity-notifications-store.py')&&step.run.includes('--prepare-upgrade'));
  assert.ok(legacyIndex>=0&&legacyIndex<hostedIndex&&hostedIndex<feedbackIndex,'Finish existing API/store/upgrade proofs before hosted UI and fixture reset');
  assert.match(steps[legacyIndex].run,/node scripts\/dev\.mjs --restart\s+node backend\/activity-notifications-smoke\.mjs http:\/\/127\.0\.0\.1:3000 --verify\s+python3 backend\/activity-notifications-store\.py/);
- assert.equal(steps[hostedIndex].run.trim(),'node tests/hosted-browser.test.mjs http://127.0.0.1:3000','The ready API from the final activity restart must be reused without another startup');
+ assert.match(steps[hostedIndex].run,/node scripts\/dev\.mjs --restart\s+node tests\/hosted-browser\.test\.mjs http:\/\/127\.0\.0\.1:3000/,'Reset only the authentication limiter window after the added lifecycle API probes, before the hosted browser suite');
  assert.doesNotMatch(steps[hostedIndex].run,/SeedTestFixtures=true|K_REVISION=/,'Hosted registration must retain the ordinary unseeded test environment');
  assert.match(steps[feedbackIndex].run,/node scripts\/dev\.mjs --stop\s+Database__SeedTestFixtures=true K_REVISION=ci-ui-fixtures node scripts\/dev\.mjs --background\s+node tests\/feedback-scenario-browser\.test\.mjs/);
  const screenshots=steps.find(step=>step.uses==='actions/upload-artifact@v4');
  assert.equal(screenshots.if,'failure()');
  for(const prefix of ['onboarding','hosted','feedback-scenario'])assert.ok(screenshots.with.path.includes(`/screenshots/${prefix}-*.png`),prefix);
  const cleanup=steps.find(step=>step.name==='Stop onboarding integration supervisor');assert.equal(cleanup.if,'always()');
- // Moving the two hosted suites must not add API startups to the former
- // combined budget: 4 onboarding + 30 native starts/restarts before the split.
+ // Keep the original combined startup budget plus one scoped restart that
+ // isolates hosted authentication from the added lifecycle API probes.
  const apiStarts=id=>runText(jobs[id]).split('\n').filter(line=>!line.trim().startsWith('#')&&/\bnode scripts\/dev\.mjs --(?:background|restart)\b/.test(line)).length;
- assert.equal(apiStarts('onboarding-integration'),5);assert.equal(apiStarts('build-and-test'),29);
- assert.equal(apiStarts('onboarding-integration')+apiStarts('build-and-test'),34,'The scoped UI job must not increase total API startups');
+ assert.equal(apiStarts('onboarding-integration'),6);assert.equal(apiStarts('build-and-test'),29);
+ assert.equal(apiStarts('onboarding-integration')+apiStarts('build-and-test'),35,'Only one authentication-window restart may extend the original combined startup budget');
 });
 
 test('offline Node contracts run exactly once under static checks, without an API build dependency',()=>{

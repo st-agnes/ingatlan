@@ -125,6 +125,59 @@ public static class IncomingLikes
             };
     }
 
+
+    /// <summary>Displayed history includes current rejected replies without changing pending badges.</summary>
+    public static IQueryable<IncomingLikeRow> Listed(AppDb db, User user, DateTime snapshot) =>
+        ListedAll(db, user.ActiveKind).Where(row =>
+            (user.ActiveKind == "property" && row.Property.Id == user.ActiveEntityId && row.Property.OwnerId == user.Id
+            || user.ActiveKind == "search" && row.Search.Id == user.ActiveEntityId && row.Search.OwnerId == user.Id)
+            && (row.OwnDecision == null || row.OwnDecision.CreatedAt <= snapshot));
+    public static int DisplayRank(IncomingLikeRow row, DateTime snapshot) => row.OwnDecision != null ? 3 : DisplayRank(row.Decision, snapshot);
+    public static IOrderedQueryable<IncomingLikeRow> OrderedListed(IQueryable<IncomingLikeRow> query, DateTime snapshot)
+    {
+        var cutoff = snapshot.AddDays(-LikeRefundPolicy.ResponseDays);
+        return query.OrderBy(row => row.OwnDecision != null ? 3 : row.Decision.CreatedAt <= cutoff ? 2
+            : row.Decision.RecipientSeenAt != null && row.Decision.RecipientSeenAt < snapshot ? 1 : 0)
+            .ThenByDescending(row => row.Decision.CreatedAt).ThenByDescending(row => row.Decision.Id);
+    }
+    public static IQueryable<IncomingLikeRow> AfterListed(IQueryable<IncomingLikeRow> query, ListingPageCursor cursor)
+    {
+        var cutoff = cursor.Snapshot.AddDays(-LikeRefundPolicy.ResponseDays); var lastId = cursor.Last.ToString("D");
+        return query.Where(row =>
+            (row.OwnDecision != null ? 3 : row.Decision.CreatedAt <= cutoff ? 2 : row.Decision.RecipientSeenAt != null && row.Decision.RecipientSeenAt < cursor.Snapshot ? 1 : 0) > cursor.Rank
+            || (row.OwnDecision != null ? 3 : row.Decision.CreatedAt <= cutoff ? 2 : row.Decision.RecipientSeenAt != null && row.Decision.RecipientSeenAt < cursor.Snapshot ? 1 : 0) == cursor.Rank
+                && (row.Decision.CreatedAt < cursor.Created || row.Decision.CreatedAt == cursor.Created
+                    && string.Compare(row.Decision.Id.ToString(), lastId) < 0));
+    }
+
+    public static IQueryable<IncomingLikeRow> ListedAll(AppDb db, string? kind)
+    {
+        var opposite = kind == "property" ? "search" : "property";
+        var connections = PublicListingConnections.Pairs(db.Matches.AsNoTracking(),
+            db.Properties.AsNoTracking(), db.SearchRequests.AsNoTracking());
+        return from decision in db.Decisions.AsNoTracking()
+            join property in db.Properties.AsNoTracking() on decision.PropertyId equals property.Id
+            join search in db.SearchRequests.AsNoTracking() on decision.SearchRequestId equals search.Id
+            join propertyOwner in db.Users.AsNoTracking() on property.OwnerId equals propertyOwner.Id
+            join searchOwner in db.Users.AsNoTracking() on search.OwnerId equals searchOwner.Id
+            join own in db.Decisions.AsNoTracking().Where(row => row.ActorKind == kind)
+                on new { decision.PropertyId, decision.SearchRequestId } equals new { own.PropertyId, own.SearchRequestId } into replies
+            from own in replies.DefaultIfEmpty()
+            where decision.Liked && decision.ActorKind == opposite
+                && decision.ActorUserId == (opposite == "property" ? property.OwnerId : search.OwnerId)
+                && property.OwnerId != search.OwnerId && !property.Archived && !search.Archived
+                && !(propertyOwner.AccountType == AccountTypes.Agent && searchOwner.AccountType == AccountTypes.Agent)
+                && (own == null || !own.Liked)
+                && !connections.Any(connected =>
+                    connected.Match.PropertyId == property.Id && connected.Search.OwnerId == search.OwnerId
+                    || connected.Match.SearchRequestId == search.Id && connected.Property.OwnerId == property.OwnerId)
+            select new IncomingLikeRow {
+                Decision = decision, OwnDecision = own, Property = property, Search = search,
+                PropertyOwnerType = propertyOwner.AccountType, SearchOwnerType = searchOwner.AccountType,
+                PropertyOwnerFirstName = propertyOwner.FirstName, SearchOwnerFirstName = searchOwner.FirstName
+            };
+    }
+
     public static (int Offset, int Limit) Page(int? offset, int? limit)
     {
         var start = offset ?? 0; var count = limit ?? 50;
@@ -155,7 +208,7 @@ public sealed record ListingPageCursor(int Version, string List, Guid Owner, str
             throw new ApiException(409, "A lista aktív profilja időközben megváltozott. Nyisd meg újra a listát.");
         if (cursor.Snapshot.Kind != DateTimeKind.Utc || cursor.Created.Kind != DateTimeKind.Utc || cursor.Snapshot > now
             || cursor.Snapshot < now.AddDays(-1) || cursor.Created > cursor.Snapshot || cursor.Created < DateTime.UnixEpoch
-            || cursor.Last == Guid.Empty || cursor.Rank is < 0 or > 2) throw Invalid();
+            || cursor.Last == Guid.Empty || cursor.Rank is < 0 or > 3) throw Invalid();
         return cursor;
     }
     public string Encode(DateTime created, Guid last, int rank = 0) => Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(
@@ -166,6 +219,7 @@ public sealed record ListingPageCursor(int Version, string List, Guid Owner, str
 public sealed class IncomingLikeRow
 {
     public required Decision Decision { get; init; }
+    public Decision? OwnDecision { get; init; }
     public required Property Property { get; init; }
     public required SearchRequest Search { get; init; }
     public required string PropertyOwnerType { get; init; }

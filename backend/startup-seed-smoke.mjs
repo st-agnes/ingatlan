@@ -3,11 +3,13 @@ import {withTestAddress} from './smoke-address.mjs';
 import assert from 'node:assert/strict';
 import {mkdir,readFile,writeFile,chmod} from 'node:fs/promises';
 import {resolve,dirname} from 'node:path';
-import {DEMO_USERS,DEMO_FIXTURES,DEMO_PASSWORD,FEEDBACK_TEST_SCENARIO,DEMO_NEIGHBORHOOD_SCENARIO,DEMO_ACTIVITY_SCENARIOS} from '../scripts/gcp/demo-data.mjs';
+import {DEMO_USERS,DEMO_FIXTURES,DEMO_PASSWORD,FEEDBACK_TEST_SCENARIO,DEMO_NEIGHBORHOOD_SCENARIO,DEMO_ACTIVITY_SCENARIOS,DEMO_LIFECYCLE_SCENARIOS,DEMO_PUBLIC_ADDRESSES} from '../scripts/gcp/demo-data.mjs';
 import {TEST_FIXTURE_VERSION} from '../scripts/gcp/export-demo-data.mjs';
 import {neighborhoods} from '../dist/neighborhoods-data.js';
 import {streetDemoData} from '../dist/street-demo-data.js';
 import {constructionAgeForProperty} from '../dist/attributes.js';
+import {evaluateMatch} from '../dist/matching.js';
+import {canInteract} from '../dist/accounts.js';
 const origin=new URL(process.argv[2]||'http://127.0.0.1:3000');
 if(origin.protocol!=='http:'||!['localhost','127.0.0.1','[::1]'].includes(origin.hostname)||origin.username||origin.password||origin.pathname!=='/'||origin.search||origin.hash)throw new Error('Use only a disposable loopback API.');
 const mode=process.argv[3],fixturePath=resolve('.local/startup-seed-fixture.json'),version=TEST_FIXTURE_VERSION;
@@ -22,7 +24,7 @@ if(mode==='--production'){assert.equal(health.deployment,'production');assert.eq
 else{assert.equal(health.deployment,'test');assert.equal(health.testDataVersion,version);}
 const agent=DEMO_USERS.find(user=>user.accountType==='agent'),scenario=FEEDBACK_TEST_SCENARIO,scenarioKeys=new Set([scenario.seller,scenario.buyer]);
 const quarterAccountKeys=new Set(['reka','bence','julia','marton']);
-const activityExpected={activitybuyer:{credits:468,decisions:43,matches:5,ledger:17,notifications:104,unread:100,incoming:64,timely:62},activityseller:{credits:440,decisions:31,matches:4,ledger:33,notifications:101,unread:97,incoming:63,timely:61},activityagent:{credits:490,decisions:7,matches:1,ledger:8,notifications:71,unread:70,incoming:61,timely:61}};
+const activityExpected={activitybuyer:{credits:468,decisions:46,matches:5,ledger:17,notifications:107,unread:101,incoming:64,timely:62},activityseller:{credits:440,decisions:34,matches:4,ledger:33,notifications:104,unread:98,incoming:63,timely:61},activityagent:{credits:487,decisions:9,matches:1,ledger:10,notifications:71,unread:70,incoming:61,timely:61}};
 const secondaryInboxes={activitybuyer:[['search','activitybuyer-search-2',4],['search','activitybuyer-seller-search-1',2]],
  activityseller:[['property','activityseller-property-2',4],['property','activityseller-buyer-property-10',3]],activityagent:[['search','activityagent-search-2',5]]};
 const accounts=[...DEMO_USERS.slice(0,3),agent,...DEMO_USERS.filter(user=>scenarioKeys.has(user.key)||quarterAccountKeys.has(user.key)||Object.hasOwn(activityExpected,user.key))];
@@ -41,8 +43,23 @@ function expectedAccount(user){
   if(source.rejectedBy&&catalog(source.rejectedBy==='property'?source.property:source.search).owner===user.key)decisions++;
   if(source.actors.length===2&&[catalog(source.property).owner,catalog(source.search).owner].includes(user.key))matches++;
  }
+ for(const source of DEMO_LIFECYCLE_SCENARIOS)if(source.negativeActor&&catalog(source.negativeActor==='property'?source.property:source.search).owner===user.key)decisions++;
  const trialCharge=user.key===scenario.seller?10:0;
  return {credits:(user.startingCredits??100)-totalCharged-trialCharge+totalRefunded,decisions,matches,ledger:1+charges+refunds+(trialCharge?1:0)};
+}
+
+function exactActivityRecommendations(user){
+ const byKey=new Map(DEMO_FIXTURES.map(row=>[row.key,row])),active=byKey.get(user.active.key),otherKind=active.kind==='property'?'search':'property';
+ const matched=DEMO_ACTIVITY_SCENARIOS.filter(row=>row.actors.length===2);
+ const judged=new Set(DEMO_ACTIVITY_SCENARIOS.filter(row=>row[active.kind]===active.key&&(row.actors.includes(active.kind)||row.rejectedBy===active.kind)).map(row=>row[otherKind]));
+ for(const row of DEMO_LIFECYCLE_SCENARIOS)if(row.profile===active.key&&row.negativeActor===active.kind)judged.add(row[otherKind]);
+ return DEMO_FIXTURES.filter(row=>{
+  if(row.kind!==otherKind||row.owner===user.key||judged.has(row.key))return false;
+  const owner=DEMO_USERS.find(other=>other.key===row.owner);if(!canInteract(user.accountType,owner.accountType))return false;
+  if(matched.some(match=>match[active.kind]===active.key&&byKey.get(match[otherKind]).owner===row.owner||match[otherKind]===row.key&&byKey.get(match[active.kind]).owner===user.key))return false;
+  const home=active.kind==='property'?active:row,request=active.kind==='search'?active:row;
+  return evaluateMatch({...home.input,id:home.key,ownerId:home.owner},{...request.input,id:request.key,ownerId:request.owner},{perspective:active.kind==='property'?'seller':'buyer'}).isExact;
+ });
 }
 
 async function allNotifications(token){
@@ -72,6 +89,22 @@ async function seededLanding(){
  for(const area of areas)labelRegions.set(`${area.city} és környéke (${area.settlements.length} település)`,new Set(area.settlements.map(city=>cityRegions.get(city))));
  for(const area of neighborhoods)labelRegions.set(area.label,new Set([cityRegions.get(area.city)]));
  for(const street of streetDemoData)labelRegions.set(street.label,new Set([cityRegions.get(street.city)]));
+ // Resolve only selected street IDs missing from the small browser-demo list.
+ // The real API supplies canonical labels; the archived book only scopes each lookup.
+ const knownStreetIds=new Set(streetDemoData.map(street=>street.id));
+ const selectedStreetIds=[...new Set(DEMO_FIXTURES.filter(item=>item.kind==='search')
+  .flatMap(item=>item.input.locationIds??[]).filter(id=>id.startsWith('street:')))];
+ for(const id of selectedStreetIds.filter(id=>!knownStreetIds.has(id))){
+  const source=DEMO_PUBLIC_ADDRESSES.find(address=>address.streetId===id);
+  assert.ok(source,'Selected fixture street lacks an archived lookup source: '+id);
+  const resolved=await api('/streets?q='+encodeURIComponent(source.street)+'&locationId='+encodeURIComponent(source.locationId)+'&limit=12');
+  const street=resolved.items.find(item=>item.id===id);
+  assert.ok(street,'Selected fixture street is absent from its canonical API search: '+id);
+  assert.equal(street.kind,'street');assert.equal(street.city,source.city);
+  const regionId=cityRegions.get(street.city);assert.ok(regionId,'Street city lacks a county: '+street.city);
+  labelRegions.set(street.label,new Set([regionId]));
+ }
+
  const searchKeys=['href','key','sourceKey','title','type','locations','minPrice','maxPrice','minArea','maxArea','minRooms','maxRooms','ownerAccountType','ownerFirstName','prefill'].sort();
  const propertyKeys=['href','image','key','sourceKey','title','type','location','price','area','wholeRooms','halfRooms','rooms','lotArea','ownerAccountType','ownerFirstName','prefill'].sort();
  const prefillKeys={
@@ -133,7 +166,7 @@ async function seededLanding(){
     assert.ok(publishedOwners[kind].get(row.title)?.has(row.ownerFirstName),
      'The real seeded ad title and its actual owner first name must reach the anonymous card');
     const labels=kind==='property'?[row.location]:row.locations;
-    assert.ok(labels.length>0&&labels.every(label=>labelRegions.has(label)),'Only canonical public location labels are allowed');
+    assert.ok(labels.length>0&&labels.every(label=>labelRegions.has(label)),'Only canonical public location labels are allowed: '+JSON.stringify(labels.filter(label=>!labelRegions.has(label)))+' (source '+row.sourceKey+')');
     assert.ok(labels.some(label=>labelRegions.get(label).has(region.id)),`${region.id}: a teaser leaked from another county`);
    }
   }
@@ -226,9 +259,13 @@ async function fresh(f){
    assert.equal(insights.stats.matchRate,Math.round(1000*matchedViewers/viewers.size)/10,'The seeded ratio uses actual distinct people rather than raw profile-pair matches');
    if(connected.size)assert.ok(insights.stats.matchRate>0,'An active prepared match cannot have an unmeasured zero rate');
   }
-  const exactActivityCount=({activitybuyer:11,activityseller:27})[row.key];
+  const exactActivity=['activitybuyer','activityseller'].includes(row.key)?exactActivityRecommendations(user):null;
+  const exactActivityCount=exactActivity?Math.min(50,exactActivity.length):undefined;
   const feed=await api('/feed',{token:f.tokens[row.key]});assert.ok(feed.items.length>=(isTrial?1:exactActivityCount??30),`${row.key} must start with its compatible recommendations`);
-  if(exactActivityCount!==undefined)assert.equal(feed.items.length,exactActivityCount,'Activity recommendations exclude already connected people on either reused profile axis before partial consent');
+  if(exactActivityCount!==undefined){
+   assert.equal(feed.items.length,exactActivityCount,row.key+': exact discovery must preserve canonical compatibility and both connected-profile exclusions');
+   if(exactActivity.length<=50)assert.deepEqual(new Set(feed.items.map(item=>user.active.kind==='property'?item.searchRequest.title:item.property.title)),new Set(exactActivity.map(item=>item.input.title)),row.key+': return the exact eligible catalog identities, including lifecycle additions');
+  }
   feed.items.forEach(item=>canonicalNeighborhoods(item.property));
   if(isTrial)assert.equal(feed.items.length,1,'The feedback trial starts at its sole exact counterpart');
   assert.equal(feed.likeCost,user.active.kind==='property'?2:user.accountType==='agent'?1:0);

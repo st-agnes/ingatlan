@@ -41,10 +41,10 @@ public sealed record DatabaseInitializationReceipt(string DeploymentId, string D
 /// <summary>One deployment-time writer; serving replicas only verify a few indexed receipt/metadata rows.</summary>
 public static class DatabaseDeployment
 {
-    public const string ProtocolVersion = "20261227-deployment-initialization-v16-commercial-profiles";
+    public const string ProtocolVersion = "20261227-deployment-initialization-v17-contact-request-lifecycle";
     public const string ReceiptTable = "__OtthonraDeploymentInitializations";
     // Packaging tests keep this tiny serving contract aligned with the embedded fixture header.
-    public const string ExpectedTestDataVersion = "20261227-test-fixtures-v23";
+    public const string ExpectedTestDataVersion = "20261227-test-fixtures-v24";
     private const int ReadTimeoutSeconds = 5;
 
     public static string ContractHashFor(string deploymentName, bool seedTestFixtures, bool seedDemo) =>
@@ -118,6 +118,8 @@ public static class DatabaseDeployment
                         throw new InvalidOperationException("A newer TEST reset superseded this unfinished database deployment.");
                 }
                 else if (settings.SeedDemo) await Seed.Run(db);
+                // Disposable TEST resets include the clock; recreate it after the reset transaction.
+                await DiscoveryAlerts.EnsureSchemaAsync(db, cancellationToken);
                 await ActivityNotificationBackfill.RunAsync(db, settings.DeploymentId, cancellationToken);
                 if (preparePhotoFingerprints is not null) await preparePhotoFingerprints(db, cancellationToken);
                 await PropertyDuplicates.BackfillAsync(db, DateTime.UtcNow, cancellationToken);
@@ -236,6 +238,8 @@ public static class DatabaseDeployment
                     AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@landSchema)
                     AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@landMapSchema)
                     AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@commercialSchema)
+                    AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@requestLifecycleSchema)
+                    AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@discoveryAlertsSchema)
                     AND EXISTS (SELECT 1 FROM `PropertyDuplicateBackfill` WHERE `Id`=1 AND `AlgorithmVersion`=@duplicateVersion AND `CompletedAt` IS NOT NULL)
                     AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@photoTermsSchema)) AS `ArtifactsCurrent`
             FROM `__OtthonraDeploymentInitializations` r
@@ -263,6 +267,8 @@ public static class DatabaseDeployment
         command.Parameters.AddWithValue("@landSchema", SchemaUpgrade.LandProfilesVersion);
         command.Parameters.AddWithValue("@landMapSchema", SchemaUpgrade.LandMapLocationVersion);
         command.Parameters.AddWithValue("@commercialSchema", SchemaUpgrade.CommercialProfilesVersion);
+        command.Parameters.AddWithValue("@requestLifecycleSchema", "20261227-contact-request-lifecycle");
+        command.Parameters.AddWithValue("@discoveryAlertsSchema", DiscoveryAlerts.Version);
         command.Parameters.AddWithValue("@duplicateVersion", PropertyDuplicates.Version);
         command.Parameters.AddWithValue("@photoTermsSchema", PropertyPhotoTerms.Version);
         await using var reader = await command.ExecuteReaderAsync(ct);

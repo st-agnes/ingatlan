@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {listingHref,parsePublicListingRoute,createPublicRouteLocation,createListingNavigationState,listingNavigationReturn,publicListingLoading,publicAuthorMarkup,publicSearchCard,publicPropertyCard,publicListingMarkup,publicListingError,visibleListingAddress,safeListingImages,listingContextMarkup,listingProfileOptionsMarkup,listingDecisionMarkup,listingScopedConnection,listingOtherConnectionMarkup} from '../dist/public-listings.js';
+import {listingHref,parsePublicListingRoute,createPublicRouteLocation,createListingNavigationState,listingNavigationReturn,publicListingLoading,publicAuthorMarkup,publicSearchCard,publicPropertyCard,publicListingMarkup,publicListingError,visibleListingAddress,safeListingImages,listingContextMarkup,listingProfileOptionsMarkup,listingDecisionMarkup,listingScopedConnection,listingOtherConnectionMarkup,requestDecisionPanelMarkup} from '../dist/public-listings.js';
 import {interestIconMarkup,decisionDockMarkup,mutualContactMarkup,connectionQuickActionsMarkup,INTEREST_SENT_MESSAGE} from '../dist/interest.js';
 import {matchComparisonMarkup,matchScoreClass} from '../dist/matching-presentation.js';
 import {evaluateMatch} from '../dist/matching.js';
@@ -498,4 +498,17 @@ test('commercial public cards and full listings expose subtype instead of room f
  const p={...property,listing:{...property.listing,type:'Üzlethelyiség',commercialType:'Utcai bejáratos',rooms:999,wholeRooms:999,halfRooms:999}},q={kind:'search',key:searchKey,sourceKey:searchKey,title:'Udvari üzletet keresek',listing:{type:'Üzlethelyiség',commercialTypes:['Udvarban található','Egyéb'],locations:['Debrecen'],minRooms:999,maxRooms:999,minArea:40,maxPrice:45}};
  const propertyPage=publicListingMarkup(p),searchPage=publicListingMarkup(q);assert.match(propertyPage,/Üzlethelyiség típusa/);assert.match(propertyPage,/Utcai bejáratos/);assert.match(searchPage,/Udvarban található vagy Egyéb/);
  for(const html of [propertyPage,searchPage,publicPropertyCard({...p.listing,key}),publicSearchCard({...q.listing,key:searchKey})])assert.doesNotMatch(html,/szoba|Szobák|Szobaszám|999/);
+});
+
+test('request decision panels distinguish sent, expired and rejected rounds and expose only authorized explicit changes',()=>{
+ const at='2026-12-15T10:00:00Z',base={kind:'property',id:'foreign',ownerFirstName:'Anna <script>',myDecisionId:'own-positive',myDecision:'liked',myDecisionAt:'2026-12-12T10:00:00Z',oppositeDecisionLiked:null};
+ let markup=requestDecisionPanelMarkup(base,{at,className:'detail-frame'});assert.match(markup,/Kapcsolatfelvételi kérelem elküldve 3 napja/);assert.doesNotMatch(markup,/decision-change/);assert.match(markup,/request-decision-panel detail-frame/);
+ const expired={...base,myDecisionAt:'2026-12-01T10:00:00Z'};markup=requestDecisionPanelMarkup({item:expired,myDecision:'liked',likeCost:2},{at});assert.match(markup,/Kapcsolatfelvételi kérelem elküldve:/);assert.match(markup,/Lejárt/);assert.match(markup,/data-action="decision-change" data-change="resend" data-kind="property" data-id="foreign" data-decision-id="own-positive"/);assert.match(markup,/Újraküldés/);assert.match(markup,/2 kredit/);
+ markup=requestDecisionPanelMarkup({...expired,oppositeDecisionId:'negative',oppositeDecisionLiked:false,oppositeDecisionAt:'2026-12-02T10:00:00Z'},{at:'2027-01-30T10:00:00Z'});assert.match(markup,/Kapcsolatfelvételi kérelmed elutasítva:/);assert.match(markup,/Visszautasított kérelem/);assert.doesNotMatch(markup,/Újraküldés|decision-change/,'A rejection never gains an automatic cooldown resend');
+ const rejected={...base,myDecision:'passed',myDecisionId:'own-negative',myDecisionAt:'2026-12-14T10:00:00Z',oppositeDecisionId:'positive',oppositeDecisionLiked:true,oppositeDecisionAt:'2026-12-02T10:00:00Z'};
+ markup=requestDecisionPanelMarkup(rejected,{at,reviewRejected:true});assert.match(markup,/kapcsolatfelvételi kérelmét elutasítottad:/);assert.match(markup,/data-change="accept"/);assert.match(markup,/Mégis elfogadom/);assert.match(markup,/Marad az elutasítás, lássuk a következőt!/);assert.doesNotMatch(markup,/<script>/);
+ markup=requestDecisionPanelMarkup(rejected,{at:'2026-12-16T10:00:00Z'});assert.match(markup,/data-change="release"/);assert.match(markup,/Elutasítás feloldása/);assert.doesNotMatch(markup,/Mégis elfogadom/);
+ markup=requestDecisionPanelMarkup({...rejected,oppositeDecisionLiked:null,oppositeDecisionId:null,oppositeDecisionAt:null},{at});assert.match(markup,/Elutasítás feloldása/);assert.doesNotMatch(markup,/data-change="accept"/);
+ assert.equal(requestDecisionPanelMarkup({...activeContext,item:rejected,unavailableReason:'own_listing'},{at}),'');assert.equal(requestDecisionPanelMarkup({...activeContext,item:rejected,matchId:'connected'},{at}),'');
+ const dock=listingDecisionMarkup({...activeContext,myDecision:'passed',item:rejected},{kind:'property'});assert.match(dock,/public-listing-decision-dock public-listing-decisions/);assert.doesNotMatch(dock,/data-action="public-listing-decision"/);
 });

@@ -772,6 +772,73 @@ export function createDemoCatalog(batch = DEFAULT_BATCH) {
       minRooms:null,maxRooms:null,floors:[],financing:['Önerő','Főként önerő','Hitel'][index%3],description:fictional+'Üzlethelyiséget keresek a vállalkozásom számára; a felsorolt típusok bármelyike megfelel.'};
     Object.assign(request.input,normalizeSearchAttributes(request.input,{strict:true}));
   }
+
+  // Named lifecycle workspaces preserve earlier IDs, addresses and selections.
+  const lifecycleScenarios=[];
+  const lifecycleClone=(source,key,owner,title,extra={})=>{
+    const original=fixtures.find(item=>item.key===activityKey(source))||fixtures.find(item=>item.key===conversationKey(source))||fixtures.find(item=>item.key===source);
+    if(!original)throw new Error('Missing lifecycle fixture source: '+source);
+    const item={key:activityKey(key),owner:activityKey(owner),kind:original.kind,input:{...copy(original.input),title:title+titleSuffix,...extra}};
+    if(item.kind==='property'&&item.input.type==='Nyaraló')Object.assign(item.input,{floor:null,buildingFloors:null,floorIsUpperRange:false,isAttic:null,privateGarden:null});
+    fixtures.push(item);return item;
+  };
+  const buyerLifecycle=lifecycleClone('activitybuyer-search-1','activitybuyer-lifecycle-search','activitybuyer','Kapcsolatkérés-próba · Elutasítás után újragondolható keresés',
+    {maxPrice:100_000_000,minArea:40,minRooms:2,conditions:[]});
+  const sellerLifecycle=lifecycleClone('activityseller-property-1','activityseller-lifecycle-property','activityseller','Kapcsolatkérés-próba · Elutasítás után újragondolható lakás');
+  for(const [index,age] of [5,18].entries()){
+    const suffix=age<14?'open':'expired';
+    const buyerProperty=lifecycleClone('activityagent-property-2',`lifecycle-buyer-rejected-${suffix}-property`,
+      index===0?'activityagent':'daniel-kozvetito',`Kapcsolatkérés-próba · ${age<14?'Még elfogadható':'Már felszabadítható'} ajánlat Dórának`);
+    const sellerSearch=lifecycleClone('activityagent-search-2',`lifecycle-seller-rejected-${suffix}-search`,
+      index===0?'activityagent':'kata-kozvetito',`Kapcsolatkérés-próba · ${age<14?'Még elfogadható':'Már felszabadítható'} keresés Áronnak`);
+    for(const [role,property,search,actor,negativeActor,profile] of [
+      ['buyer',buyerProperty.key,buyerLifecycle.key,'property','search',buyerLifecycle.key],
+      ['seller',sellerLifecycle.key,sellerSearch.key,'search','property',sellerLifecycle.key]
+    ]){
+      const key=activityKey(`activity-lifecycle-${role}-rejected-${suffix}`);
+      activityScenarios.push({key,property,search,actors:[actor],rejectedBy:negativeActor,
+        minutesAgo:age*1440,recipientSeen:true,readIncoming:true,allowApproximate:true});
+      lifecycleScenarios.push({key:activityKey(`lifecycle-${role}-rejected-${suffix}`),profile,
+        case:age<14?'incoming_rejected_open':'incoming_rejected_expired',activityScenario:key});
+    }
+  }
+  const nadors=DEMO_PUBLIC_ADDRESSES.filter(address=>address.locationId==='district:Budapest:5');
+  const nador=nadors.find(address=>address.street==='Nádor utca')||nadors[0];
+  if(!nador)throw new Error('The initial-zero scenario requires an archived district-V street.');
+  for(const [suffix,enabled] of [['on',true],['off',false]]){
+    const search=lifecycleClone('activitybuyer-search-1',`activitybuyer-empty-initial-${suffix}`,'activitybuyer',
+      `Még nincs találat · Értesítés ${enabled?'bekapcsolva':'kikapcsolva'}`,
+      {type:'Nyaraló',city:'Budapest',districts:['V.'],locationIds:[nador.streetId],maxPrice:100_000_000,minArea:20,minRooms:1,conditions:[]});
+    lifecycleScenarios.push({key:activityKey('lifecycle-buyer-empty-initial-'+suffix),profile:search.key,case:'empty_initial',discoveryAlertsEnabled:enabled});
+    const property=lifecycleClone(suffix==='on'?'peter-rozsadomb':'activityseller-property-1',
+      `activityseller-empty-initial-${suffix}`,'activityseller',`Még nincs kereső · Értesítés ${enabled?'bekapcsolva':'kikapcsolva'}`,
+      {type:'Nyaraló',hideStreet:true,hideHouseNumber:true,price:42_000_000,area:62,rooms:3,wholeRooms:3,halfRooms:0});
+    lifecycleScenarios.push({key:activityKey('lifecycle-seller-empty-initial-'+suffix),profile:property.key,case:'empty_initial',discoveryAlertsEnabled:enabled});
+  }
+  const buyerReviewProperty=lifecycleClone('reka-debrecen-1','lifecycle-buyer-review-property','activityagent',
+    'Újragondolás-próba · Korábban nem tetsző nyaraló',{type:'Nyaraló',hideStreet:false,hideHouseNumber:true});
+  const buyerReviewSearch=lifecycleClone('activitybuyer-search-1','activitybuyer-empty-reviewed-search','activitybuyer',
+    'Mindent végignéztem · Korábbi elutasítások újragondolása',
+    {type:'Nyaraló',city:'Debrecen',districts:[],locationIds:[DEMO_STREET_SCENARIO.firstId],maxPrice:100_000_000,minArea:20,minRooms:1,conditions:[]});
+  const sellerReviewProperty=lifecycleClone('bence-debrecen-1','activityseller-empty-reviewed-property','activityseller',
+    'Minden keresőt végignéztem · Korábbi elutasítások újragondolása',{type:'Nyaraló',hideStreet:false,hideHouseNumber:true});
+  const sellerReviewSearch=lifecycleClone('activityagent-search-2','lifecycle-seller-review-search','activityagent',
+    'Újragondolás-próba · Korábban nem tetsző nyaralókeresés',
+    {type:'Nyaraló',city:'Debrecen',districts:[],locationIds:[DEMO_STREET_SCENARIO.secondId],maxPrice:100_000_000,minArea:20,minRooms:1});
+  for(const [role,property,search,negativeActor,profile,enabled] of [
+    ['buyer',buyerReviewProperty.key,buyerReviewSearch.key,'search',buyerReviewSearch.key,true],
+    ['seller',sellerReviewProperty.key,sellerReviewSearch.key,'property',sellerReviewProperty.key,false]
+  ])lifecycleScenarios.push({key:activityKey(`lifecycle-${role}-all-judged`),profile,case:'empty_all_judged',
+    property,search,negativeActor,minutesAgo:2*1440,discoveryAlertsEnabled:enabled,discoveryNotification:true});
+  for(const role of ['buyer','seller']){
+    const profile=activityKey(role==='buyer'?'activitybuyer-search-1':'activityseller-property-1');
+    for(const [scenario,source] of [['incoming_pending',`activity-${role}-incoming`],['incoming_expired_unseen',`activity-expired-${role}-active-unseen`],['incoming_expired_seen',`activity-expired-${role}-active-seen`]])
+      lifecycleScenarios.push({key:activityKey(`lifecycle-${role}-${scenario.replaceAll('_','-')}`),profile,case:scenario,activityScenario:activityKey(source)});
+    for(const [scenario,number] of [['outgoing_rejected',1],['outgoing_expired_unseen',2],['outgoing_expired_seen',3],['outgoing_pending',4]])
+      lifecycleScenarios.push({key:activityKey(`lifecycle-${role}-${scenario.replaceAll('_','-')}`),profile,case:scenario,
+        activityScenario:activityKey(`activity-${role}-outgoing-${number}`)});
+  }
+
   const usedTitles=new Set();
   for(const item of fixtures){
     const p=item.input;
@@ -787,7 +854,7 @@ export function createDemoCatalog(batch = DEFAULT_BATCH) {
     usedTitles.add(p.title);
   }
   for(const item of fixtures.filter(item=>item.input.type==='Telek')){Object.assign(item.input,item.kind==='property'?normalizePropertyLand(item.input):normalizeSearchLand(item.input));if(item.kind==='property')delete item.input.constructionAge;}
-  return {users, fixtures, feedbackScenarios:[{key:'feedback-first-pass' + keySuffix,seller,buyer,property:propertyKey,search:searchKey,size:10}], activityScenarios};
+  return {users, fixtures, feedbackScenarios:[{key:'feedback-first-pass' + keySuffix,seller,buyer,property:propertyKey,search:searchKey,size:10}], activityScenarios, lifecycleScenarios};
 }
 
 const defaultCatalog = createDemoCatalog();
@@ -798,3 +865,5 @@ export const FEEDBACK_TEST_SCENARIO = Object.freeze(defaultCatalog.feedbackScena
 export const DEMO_FEEDBACK_SCENARIOS = defaultCatalog.feedbackScenarios;
 
 export const DEMO_ACTIVITY_SCENARIOS = defaultCatalog.activityScenarios;
+
+export const DEMO_LIFECYCLE_SCENARIOS = defaultCatalog.lifecycleScenarios;

@@ -19,12 +19,15 @@ public static class RecommendationSql
         bool LikedYou, decimal ValueForMoney, int Specificity, double DistanceSquared, double LocationDistanceKm);
 
     public sealed record Query(string Text, IReadOnlyDictionary<string, object?> Parameters);
+    public sealed record ReviewAfter(DateTime Snapshot, bool Exact, int Score, bool LikedYou,
+        decimal ValueForMoney, int Specificity, Guid PropertyId, Guid SearchRequestId);
     public sealed record OwnedProfileSelection(int Offset = 0, int Limit = 50, string Query = "", bool Summary = false, bool ForDecision = false);
     public sealed record RankedOwnedProfile(Guid Id, int Score, bool IsExact, bool Compatible, bool AlreadyConnected, double? LocationDistanceKm);
 
     public static Query Build(User user, Property? property = null, SearchRequest? search = null,
         bool exact = true, bool existsOnly = false, string[]? boundingBoxesWkt = null, double? radiusKm = null,
-        OwnedProfileSelection? ownedProfiles = null)
+        OwnedProfileSelection? ownedProfiles = null, bool reviewRejected = false,
+        IReadOnlyCollection<Guid>? candidateIds = null, Guid? alertSubscriptionId = null, Guid? alertEpoch = null, bool allEligible = false, ReviewAfter? reviewAfter = null, DateTime? reviewSnapshot = null)
     {
         if ((property is null) == (search is null)) throw new ArgumentException("Supply exactly one active entity.");
         if (ownedProfiles is not null) exact = false;
@@ -152,7 +155,7 @@ public static class RecommendationSql
         var specificity = buyer ? "@specificity" : SpecificitySql(maxPrice, house, flat, land, conditionMin);
         var extraLocationGate = exact ? $"AND {exactLocation}" : "";
         var activeGate = buyer ? "s.`Id`=@activeId" : "p.`Id`=@activeId";
-        var selectedColumns = $"p.`Id` AS PropertyId,s.`Id` AS SearchRequestId,{exactLocation} AS ExactLocation,{geo} AS LocationDistanceKm,EXISTS(SELECT 1 FROM `Decisions` incoming WHERE incoming.`PropertyId`=p.`Id` AND incoming.`SearchRequestId`=s.`Id` AND incoming.`ActorKind`='{opposite}' AND incoming.`Liked` AND incoming.`ActorUserId`={oppositeOwner}) AS LikedYou,{ValueForMoneySql()} AS ValueForMoney,{specificity} AS Specificity";
+        var selectedColumns = $"p.`Id` AS PropertyId,s.`Id` AS SearchRequestId,{exactLocation} AS ExactLocation,{geo} AS LocationDistanceKm,EXISTS(SELECT 1 FROM `Decisions` incoming WHERE incoming.`RetiredAt` IS NULL AND incoming.`PropertyId`=p.`Id` AND incoming.`SearchRequestId`=s.`Id` AND incoming.`ActorKind`='{opposite}' AND incoming.`Liked` AND incoming.`ActorUserId`={oppositeOwner}) AS LikedYou,{ValueForMoneySql()} AS ValueForMoney,{specificity} AS Specificity";
         var features = string.Join(",\n", terms.Select(term => $"({term.Loss}) AS {term.Alias}"));
         var exactPredicate = "(ExactLocation AND DistanceSquared=0)";
         var score = $"CASE WHEN {exactPredicate} THEN 100 ELSE LEAST(99,GREATEST(0,ROUND(CAST(100.0*EXP(-SQRT(DistanceSquared)) AS DECIMAL(30,12)),0))) END";
@@ -160,6 +163,35 @@ public static class RecommendationSql
             : "LikedYou DESC,Score DESC,Specificity DESC,PropertyId,SearchRequestId";
         var final = existsOnly ? "SELECT 1 FROM ranked WHERE Score>=@minimumScore LIMIT 1"
             : $"SELECT PropertyId,SearchRequestId,Score,IsExact,LikedYou,ValueForMoney,Specificity,DistanceSquared,LocationDistanceKm FROM ranked WHERE Score>=@minimumScore ORDER BY {order} LIMIT {RecommendationFeed.PageSize}";
+        if (reviewRejected && reviewSnapshot is DateTime snapshot)
+            parameters["reviewSnapshot"] = snapshot;
+        if (reviewAfter is not null)
+        {
+            parameters["reviewScore"] = reviewAfter.Score; parameters["reviewLiked"] = reviewAfter.LikedYou;
+            parameters["reviewValue"] = reviewAfter.ValueForMoney; parameters["reviewSpecificity"] = reviewAfter.Specificity;
+            parameters["reviewProperty"] = reviewAfter.PropertyId.ToString("D"); parameters["reviewSearch"] = reviewAfter.SearchRequestId.ToString("D");
+            var idsAfter = "(PropertyId>@reviewProperty OR PropertyId=@reviewProperty AND SearchRequestId>@reviewSearch)";
+            var seek = buyer
+                ? $"(Score<@reviewScore OR Score=@reviewScore AND (LikedYou<@reviewLiked OR LikedYou=@reviewLiked AND (ValueForMoney<@reviewValue OR ValueForMoney=@reviewValue AND {idsAfter})))"
+                : $"(LikedYou<@reviewLiked OR LikedYou=@reviewLiked AND (Score<@reviewScore OR Score=@reviewScore AND (Specificity<@reviewSpecificity OR Specificity=@reviewSpecificity AND {idsAfter})))";
+            final = $"SELECT PropertyId,SearchRequestId,Score,IsExact,LikedYou,ValueForMoney,Specificity,DistanceSquared,LocationDistanceKm FROM ranked WHERE Score>=@minimumScore AND {seek} ORDER BY {order} LIMIT {RecommendationFeed.PageSize}";
+        }
+        var candidateGate = "";
+        if (candidateIds is not null)
+        {
+            if (candidateIds.Count > 500) throw new ArgumentException("At most 500 candidates are allowed.");
+            parameters["candidateIds"] = JsonSerializer.Serialize(candidateIds.Distinct().Select(id => id.ToString("D")));
+            candidateGate = $"AND {(buyer ? "p" : "s")}.`Id` IN (SELECT CONVERT(ids.id USING ascii) COLLATE ascii_general_ci FROM JSON_TABLE(@candidateIds,'$[*]' COLUMNS(id CHAR(36) PATH '$')) ids)";
+        }
+        if (alertSubscriptionId is Guid subscription && alertEpoch is Guid epoch)
+        {
+            parameters["alertSubscriptionId"] = subscription.ToString("D"); parameters["alertEpoch"] = epoch.ToString("D");
+            candidateGate += $" AND NOT EXISTS (SELECT 1 FROM `DiscoveryAlertObservations` ao WHERE ao.`SubscriptionId`=@alertSubscriptionId AND ao.`Epoch`=@alertEpoch AND ao.`CounterpartId`={(buyer ? "p" : "s")}.`Id`)";
+        }
+        var decisionGate = reviewRejected
+            ? $"EXISTS (SELECT 1 FROM `Decisions` d WHERE d.`RetiredAt` IS NULL AND d.`PropertyId`=p.`Id` AND d.`SearchRequestId`=s.`Id` AND d.`ActorKind`='{actorKind}' AND d.`Liked`=0{(reviewSnapshot is null ? "" : " AND d.`CreatedAt`<=@reviewSnapshot")})"
+            : $"NOT EXISTS (SELECT 1 FROM `Decisions` d WHERE d.`RetiredAt` IS NULL AND d.`PropertyId`=p.`Id` AND d.`SearchRequestId`=s.`Id` AND d.`ActorKind`='{actorKind}')";
+        if (allEligible) final = $"SELECT PropertyId,SearchRequestId,Score,IsExact,LikedYou,ValueForMoney,Specificity,DistanceSquared,LocationDistanceKm FROM ranked WHERE Score>=@minimumScore ORDER BY {order} LIMIT 500";
         var coarseCte="";var coarseJoin="";var coarseSearchJoin="";
         if(buyer && (exact || boundingBoxesWkt is {Length:>0}))
         {
@@ -213,7 +245,7 @@ public static class RecommendationSql
             var decisionAlternatives = ownedProfiles.ForDecision ? $"""
                 AND Compatible AND NOT AlreadyConnected AND NOT EXISTS (
                     SELECT 1 FROM `Decisions` previous
-                    WHERE previous.`ActorUserId`=@userId AND previous.`ActorKind`='{(buyer ? "property" : "search")}'
+                    WHERE previous.`RetiredAt` IS NULL AND previous.`ActorUserId`=@userId AND previous.`ActorKind`='{(buyer ? "property" : "search")}'
                         AND previous.`{ownKey}`=ranked_profiles.ProfileId AND previous.`{foreignKey}`=@activeId
                 )
                 """ : "";
@@ -288,7 +320,8 @@ public static class RecommendationSql
                 WHERE p.`Archived`=0 AND s.`Archived`=0 AND p.`OwnerId`<>s.`OwnerId`
                     AND {activeOwner}.`OwnerId`=@userId AND {owner}.`OwnerId`<>@userId AND (s.`Type`='' OR p.`Type`=s.`Type`)
                     AND (NOT @userIsAgent OR owner.`AccountType`<>@agent)
-                    AND NOT EXISTS (SELECT 1 FROM `Decisions` d WHERE d.`PropertyId`=p.`Id` AND d.`SearchRequestId`=s.`Id` AND d.`ActorKind`='{actorKind}')
+                    AND {decisionGate}
+                    {candidateGate}
                     {ConnectedCandidateGate(buyer)}
                     {extraLocationGate}
             ), distances AS (
@@ -296,7 +329,7 @@ public static class RecommendationSql
                 FROM features WHERE LocationDistanceKm IS NOT NULL
             ), ranked AS (
                 SELECT PropertyId,SearchRequestId,LocationDistanceKm,LikedYou,ValueForMoney,Specificity,DistanceSquared,{exactPredicate} AS IsExact,{score} AS Score
-                FROM distances WHERE {(exact ? exactPredicate : "NOT " + exactPredicate)}
+                FROM distances WHERE {(allEligible ? "1=1" : exact ? exactPredicate : "NOT " + exactPredicate)}
             )
             {final}
             """;
@@ -304,8 +337,11 @@ public static class RecommendationSql
     }
 
     public static async Task<RankedPair[]> SelectAsync(AppDb db, User user, Property? property, SearchRequest? search,
-        bool exact, CancellationToken cancellationToken = default)
+        bool exact, CancellationToken cancellationToken = default, bool reviewRejected = false,
+        ReviewAfter? reviewAfter = null, DateTime? reviewSnapshot = null)
     {
+        if (reviewRejected) return await ReadRankedAsync(db, Build(user, property, search, exact, reviewRejected: true,
+            reviewAfter: reviewAfter, reviewSnapshot: reviewSnapshot), cancellationToken);
         if(!exact && search is not null && MatchingRanking.Prepare(search).HasNonStreetLocations)
         {
             var bounds=await ReadBoundsAsync(db,MatchingGeography.SelectedAreaIds(search),cancellationToken);
@@ -314,7 +350,7 @@ public static class RecommendationSql
                 {
                     var boxes=ExpandedBoxes(bounds,radius);
                     if(boxes.Length==0)break;
-                    var partial=await ReadRankedAsync(db,Build(user,property,search,exact:false,boundingBoxesWkt:boxes),cancellationToken);
+                    var partial=await ReadRankedAsync(db,Build(user,property,search,exact:false,boundingBoxesWkt:boxes,reviewRejected:reviewRejected),cancellationToken);
                     // Strict inequality preserves every rounded-score tie and
                     // its incoming-like/value tie breakers. At equal scores we
                     // expand, rather than silently using a nearest-N shortcut.
@@ -333,14 +369,30 @@ public static class RecommendationSql
             foreach(var radius in NearbyWindowsKm)
             {
                 if(ExpandedRectangle(new Bounds(longitude,latitude,longitude,latitude),radius) is null)break;
-                var partial=await ReadRankedAsync(db,Build(user,property,search,exact:false,radiusKm:radius),cancellationToken);
+                var partial=await ReadRankedAsync(db,Build(user,property,search,exact:false,radiusKm:radius,reviewRejected:reviewRejected),cancellationToken);
                 var outsideUpperScore=OutsideLocationUpperScore(radius);
                 if(outsideUpperScore<RecommendationFeed.MinimumScore
                     || partial.Length==RecommendationFeed.PageSize && outsideUpperScore<partial[^1].Score
                         && (partial[^1].LikedYou || partial.Count(candidate=>candidate.LikedYou)>=incomingCount))return partial;
             }
         }
-        return await ReadRankedAsync(db,Build(user,property,search,exact),cancellationToken);
+        return await ReadRankedAsync(db,Build(user,property,search,exact,reviewRejected:reviewRejected),cancellationToken);
+    }
+
+
+    public static async Task<Guid[]> FindEligibleCandidateIdsAsync(AppDb db, User owner, Property? property, SearchRequest? search,
+        IReadOnlyCollection<Guid> candidateIds, CancellationToken ct = default)
+    {
+        if (candidateIds.Count == 0) return [];
+        var pairs = await ReadRankedAsync(db, Build(owner, property, search, exact: false, candidateIds: candidateIds, allEligible: true), ct);
+        return pairs.Select(pair => search is not null ? pair.PropertyId : pair.SearchRequestId).ToArray();
+    }
+    public static async Task<Guid[]> FindUnobservedEligibleCandidateIdsAsync(AppDb db, User owner, Property? property, SearchRequest? search,
+        Guid subscriptionId, Guid epoch, CancellationToken ct = default)
+    {
+        var pairs = await ReadRankedAsync(db, Build(owner, property, search, exact: false,
+            alertSubscriptionId: subscriptionId, alertEpoch: epoch, allEligible: true), ct);
+        return pairs.Select(pair => search is not null ? pair.PropertyId : pair.SearchRequestId).ToArray();
     }
 
     private static async Task<RankedPair[]> ReadRankedAsync(AppDb db,Query query,CancellationToken cancellationToken)
@@ -374,10 +426,10 @@ public static class RecommendationSql
             SELECT COUNT(DISTINCT s.`Id`) FROM `Decisions` incoming
             JOIN `SearchRequests` s ON s.`Id`=incoming.`SearchRequestId`
             JOIN `Users` owner ON owner.`Id`=s.`OwnerId`
-            WHERE incoming.`PropertyId`=@propertyId AND incoming.`ActorKind`='search' AND incoming.`Liked`=1
+            WHERE incoming.`RetiredAt` IS NULL AND incoming.`PropertyId`=@propertyId AND incoming.`ActorKind`='search' AND incoming.`Liked`=1
                 AND incoming.`ActorUserId`=s.`OwnerId` AND s.`OwnerId`<>@userId AND s.`Archived`=0
                 AND (s.`Type`='' OR s.`Type`=@type) AND (NOT @agent OR owner.`AccountType`<>@agentType)
-                AND NOT EXISTS(SELECT 1 FROM `Decisions` previous WHERE previous.`PropertyId`=@propertyId
+                AND NOT EXISTS(SELECT 1 FROM `Decisions` previous WHERE previous.`RetiredAt` IS NULL AND previous.`PropertyId`=@propertyId
                     AND previous.`SearchRequestId`=s.`Id` AND previous.`ActorKind`='property')
                 {ConnectedCandidateGate(false)}
             """,new Dictionary<string,object?>{["propertyId"]=property.Id.ToString("D"),["userId"]=user.Id.ToString("D"),["type"]=property.Type,

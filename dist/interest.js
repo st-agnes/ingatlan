@@ -26,6 +26,10 @@ export function interestIconMarkup(className = '') {
 }
 
 /** One shared two-choice presentation for discovery, listing pages and incoming interests. */
+export function decisionCreditMarkup(value){
+ const charge=Number.isFinite(Number(value))?Math.max(0,Number(value)):0;
+ return charge?` <span class="decision-credit-cost" role="img" aria-label="${charge} kredit"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle class="decision-credit-rim" cx="12" cy="12" r="7.6"/><text x="12" y="12" dominant-baseline="central" text-anchor="middle">${charge}</text></svg></span>`:'';
+}
 export function decisionDockMarkup({className='',passAction='pass',likeAction='like',data={},passData={},likeData={},
   passClass='',likeClass='',disabled=false,passDisabled=disabled,likeDisabled=disabled,decision=null,cost=0,
   message='',messageClass='',label='Döntés a hirdetésről',passLabel=null,likeLabel=null,incomingRequest=null,advanceAfterPass=false}={}) {
@@ -38,7 +42,7 @@ export function decisionDockMarkup({className='',passAction='pass',likeAction='l
     .map(([key,value])=>` data-${key}="${escapeAttribute(value)}"`).join('');
   const caption=value=>escapeAttribute(value).replace(/\n/g,'<br>\n');
   const accessibleCaption=value=>String(value).replace(/\s+/g,' ').trim();
-  const credit=charge?` <span class="decision-credit-cost" role="img" aria-label="${charge} kredit"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle class="decision-credit-rim" cx="12" cy="12" r="7.6"/><text x="12" y="12" dominant-baseline="central" text-anchor="middle">${charge}</text></svg></span>`:'';
+  const credit=decisionCreditMarkup(charge);
   const button=(liked,action,extra,extraClass,unavailable)=>`<button type="button" class="decision${liked?' like':''}${extraClass?' '+escapeAttribute(extraClass):''}${selected===(liked?'liked':'passed')?' is-selected':''}" data-action="${escapeAttribute(action)}"${attributes({...data,...extra})} aria-label="${escapeAttribute(liked?accessibleCaption(likeCaption)+(charge?', '+charge+' kredit':''):accessibleCaption(passCaption))}" aria-pressed="${selected===(liked?'liked':'passed')}"${unavailable||terminal?' disabled':''}>${liked?interestIconMarkup():'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg>'}</button>`;
   const senderName=String(request?.senderName||'Hirdető').trim()||'Hirdető';
   const requestTab=request?`<button type="button" class="decision-incoming-request" data-action="${escapeAttribute(request.action)}"${attributes(request.data||{})} aria-haspopup="dialog" aria-label="${escapeAttribute(senderName)} fel szeretné venni veled a kapcsolatot. Elfogadod?"${disabled?' disabled':''}><span class="decision-incoming-first-line"><span class="decision-incoming-sender" title="${escapeAttribute(senderName)}">${escapeAttribute(senderName)}</span><span>fel szeretné venni</span></span><span class="decision-incoming-second-line">veled a kapcsolatot. Elfogadod?</span></button>`:'';

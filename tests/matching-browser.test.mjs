@@ -45,6 +45,9 @@ async function configure(page,kind){
 }
 async function interestNotice(page,name){
  const notice=page.locator('#discovery-interest-feedback');await notice.waitFor();
+ // Geometry is checked after the entrance animation settles; its initial
+ // translate/scale intentionally does not represent the final stacked layout.
+ await page.waitForFunction(()=>{const element=document.getElementById('discovery-interest-feedback');if(!element)return false;const style=getComputedStyle(element),matrix=new DOMMatrixReadOnly(style.transform);return Number(style.opacity)>=.99&&Math.abs(matrix.m41)<.1&&Math.abs(matrix.m42)<.1&&Math.abs(matrix.m11-1)<.001&&Math.abs(matrix.m22-1)<.001;});
  assert.equal((await notice.innerText()).replace(/\s+/gu,' ').trim(),`Elküldtük a kapcsolatfelvételi kérelmedet ${name} számára. Most rajta a sor, hogy reagáljon.`);
  assert.equal(await notice.getAttribute('role'),'status','A successful ordinary interest is announced without moving focus');
  const placement=await notice.evaluate(element=>{const box=element.getBoundingClientRect(),style=getComputedStyle(element);return{bodyChild:element.parentElement===document.body,position:style.position,top:box.top,right:box.right,width:box.width,viewportWidth:innerWidth,viewportHeight:innerHeight,fontSize:parseFloat(style.fontSize),zIndex:Number(style.zIndex)};});
@@ -165,7 +168,7 @@ async function verify(browser,viewport,kind){
    // below20 result instead of displaying an irrelevant partial card.
    const zeroScore=await page.evaluate(async()=>{const {STORAGE_KEY}=await import('/model.js');const {evaluateMatch}=await import('/matching.js');const raw=JSON.parse(localStorage.getItem(STORAGE_KEY));const search=raw.searches.find(item=>item.id===raw.active.id),property=raw.properties.find(item=>item.id==='p2');Object.assign(search,{maxPrice:1,minArea:1000000,maxArea:null,minRooms:1000,maxRooms:null,floors:[],conditions:['Átlagos'],buildings:['Tégla']});Object.assign(property,{condition:'Jó',building:'Tégla',hideStreet:true,hideHouseNumber:true,street:'PRIVATE ZERO STREET',houseNumber:'PRIVATE ZERO HOUSE'});localStorage.setItem(STORAGE_KEY,JSON.stringify(raw));return evaluateMatch(property,search).score;});
    assert.equal(zeroScore,0,'The display regression must receive a real zero score from the matching algorithm');
-   await page.reload({waitUntil:'domcontentloaded'});await page.getByRole('heading',{name:'Nincs több ajánlás egyelőre.',exact:true}).waitFor();assert.equal(await page.locator('#candidate').count(),0,'Real zero-percent results stay out of discovery');assert.equal(await page.locator('[data-action="approximate-accept"]').count(),0,'Below20 candidates must not trigger a phantom partial offer');
+   await page.reload({waitUntil:'domcontentloaded'});await page.getByRole('heading',{name:'Minden, a keresésed alapján szóba jöhető ingatlant végignéztél egyelőre',exact:true}).waitFor();assert.equal(await page.locator('#candidate').count(),0,'Real zero-percent results stay out of discovery');assert.equal(await page.locator('[data-action="approximate-accept"]').count(),0,'Below20 candidates must not trigger a phantom partial offer');
    // The static browser harness proxies clean document entries to the .NET
    // server. Re-enter through the supported SPA route to restore this demo's
    // edited local state without depending on an unrelated API process.
@@ -312,8 +315,8 @@ async function verifyDecisionFeedback(browser){
    }
    await advance('pass');assert.equal(await page.locator('#discovery-interest-feedback').count(),0,'Passing has no text confirmation');
    await advance('like');const notice=await interestNotice(page,'Éva');assert.doesNotMatch(await notice.innerText(),/Titkosvezetéknév/);
-   const style=await notice.evaluate(element=>({color:getComputedStyle(element).color,pointerEvents:getComputedStyle(element).pointerEvents,duration:getComputedStyle(element).animationDuration}));
-   const channels=style.color.match(/\d+/g).map(Number);assert.ok(channels[0]>channels[1]*2&&channels[0]>channels[2]*2,'The prominent notice uses red');assert.equal(style.pointerEvents,'none');assert.equal(style.duration,'5s');
+   const style=await notice.evaluate(element=>({color:getComputedStyle(element).color,background:getComputedStyle(element).backgroundColor,checkColor:getComputedStyle(element.querySelector('svg')).color,pointerEvents:getComputedStyle(element).pointerEvents,duration:getComputedStyle(element).animationDuration}));
+   assert.equal(style.background,'rgb(223, 120, 85)','The confirmation uses the contact action orange');assert.equal(style.color,'rgb(255, 255, 255)','Confirmation text stays white');const checkChannels=style.checkColor.match(/\d+/g).map(Number);assert.ok(checkChannels[1]>checkChannels[0]&&checkChannels[1]>checkChannels[2],'The success check is green');assert.equal(style.pointerEvents,'none');assert.equal(style.duration,'5s');
    await notice.evaluate(element=>window.firstDiscoveryReceipt=element);
    await advance('like',{selector:descriptionSelector});
    assert.equal(await page.evaluate(()=>window.firstDiscoveryReceipt.isConnected),false,'A new decision replaces the still-visible receipt');
@@ -343,7 +346,7 @@ async function verifyDecisionFeedback(browser){
    await page.locator('[data-page="messages"]').first().evaluate(element=>element.click());await page.locator('#discovery-interest-feedback').waitFor({state:'detached'});
    assert.equal(new URL(page.url()).hash,'#messages');
   }
-  assert.deepEqual(errors,[]);console.log('Discovery gestures: native touch on photos/text/links, finite directional exits, growing replacements, uninterrupted red receipts, cancellation, scroll, reduced motion and exactly-once billing passed.');
+  assert.deepEqual(errors,[]);console.log('Discovery gestures: native touch on photos/text/links, finite directional exits, growing replacements, uninterrupted orange receipts, cancellation, scroll, reduced motion and exactly-once billing passed.');
  }catch(error){await mkdir(screenshots,{recursive:true});await page.screenshot({path:resolve(screenshots,'decision-feedback-mobile-failure.png'),fullPage:true}).catch(()=>{});throw error;}finally{await context.close();}
 }
 const browser=await chromium.launch({headless:true});

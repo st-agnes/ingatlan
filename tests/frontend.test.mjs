@@ -306,7 +306,7 @@ async function setup(options={}){
  });
  const body=source.replace(/^import[^\n]+\n/gm,'').replaceAll("import('./location-map.js')",options.mockMaps?'Promise.resolve({createLocationMap: __createLocationMap,mountPropertyPointPicker:__mountPropertyPointPicker})':"import('./location-map.js')");
  options.onDocument?.(document,windowEvents);
- await vm.runInContext(`(async()=>{${body}\nglobalThis.ui={nativeFormValidationMessage,clearNativeFormValidation,checkInformalValidity,reportInformalValidity,requestTimestamp,incomingRequestTimes,captureDecisionScope,loadMoreIncoming,loadMoreMatches,markRenderedIncomingSeen,getIncomingSeenReceipts:()=>[...incomingSeenReceipts],profileCounterVersion,mergeProfileActivityRead,acceptSentMessage,applyIncomingSeenReceipt,applyFinancialReceipt,applyMatchSeenReceipt,applyNotificationReceipt,applyDecisionReceipt,consumeDiscoveryPair,repaintCachedDiscovery,refillRecommendations,markDiscoveryStale,getRecommendations:()=>feed,getRecommendationPage:()=>recommendationPage,getMatches:()=>matches,render,changePage,openConversation,openMessagesList,parseMessagesRoute,startOnboarding,openEditor,openDetails,openModal,closeModal,openActivation,openMessageProfiles,matchingTags,openFeedbackPackages,openFeedbackPurchase,openFeedbackPrompt,propertyInsightsPage,getFeedbackPrompt:()=>feedbackPrompt,getModelState:()=>state};})()`,ctx);
+ await vm.runInContext(`(async()=>{${body}\nglobalThis.ui={nativeFormValidationMessage,clearNativeFormValidation,checkInformalValidity,reportInformalValidity,requestTimestamp,incomingRequestTimes,captureDecisionScope,loadMoreIncoming,loadMoreMatches,markRenderedIncomingSeen,getIncomingSeenReceipts:()=>[...incomingSeenReceipts],profileCounterVersion,mergeProfileActivityRead,acceptSentMessage,applyIncomingSeenReceipt,applyFinancialReceipt,applyMatchSeenReceipt,applyNotificationReceipt,applyDecisionReceipt,consumeDiscoveryPair,repaintCachedDiscovery,refillRecommendations,markDiscoveryStale,getRecommendations:()=>feed,getRecommendationPage:()=>recommendationPage,getMatches:()=>matches,render,changePage,openConversation,openMessagesList,parseMessagesRoute,startOnboarding,openEditor,openDetails,openModal,closeModal,openActivation,openMessageProfiles,matchingTags,openFeedbackPackages,openFeedbackPurchase,openFeedbackPrompt,propertyInsightsPage,getFeedbackPrompt:()=>feedbackPrompt,getModelState:()=>state,getPublicListingContext:()=>publicListingView?.context};})()`,ctx);
  const click=async(dataset)=>{const target={dataset,closest:()=>target};await document.handlers.click({target,preventDefault(){}})};
  return{model:options.hosted?apiModel:demoModel,document,ctx,click,ui:ctx.ui,connected,disconnected,getSelectedModel:()=>selected,landingCalls,landingSignals,regionStorage,windowEvents,windowListenerCount:type=>(windowListeners.get(type)||[]).length,timers,maps,pointPickers,photoGalleries,carouselMounts,landingBatchCalls,runAnimationFrame:()=>{const pending=[...animationFrames.values()];animationFrames.clear();for(const callback of pending)callback();},runNextTimer:()=>timers.shift()?.callback(),runTimers:()=>{for(const timer of timers.splice(0))timer.callback();}};
 }
@@ -1717,7 +1717,7 @@ test('Kedveltek uses the active profile and reciprocal actions target the chosen
  const t=await setup({initialRaw:incomingFixture()});await t.click({page:'incoming'});let html=t.document.getElementById('app').innerHTML;assert.match(html,/Kapcsolatfelvételi kérelmek/);assert.match(html,/incoming-card/);assert.match(html,/data-id="p1"/);assert.match(html,/data-id="p2"/);assert.doesNotMatch(html,/peter@example.hu|eszter@example.hu|\+36 30/);
  const before=t.model.getState();assert.equal(t.model.feed()[0].id,'p1');await t.click({action:'incoming-details',kind:'property',id:'p2'});await settle();assert.match(t.ctx.location.pathname,/^\/ingatlan\//);assert.match(t.document.getElementById('app').innerHTML,/Zöldre néző otthon/);assert.equal(t.document.getElementById('modal-root').innerHTML,'');await t.click({action:'public-listing-back'});await settle();assert.equal(t.ctx.location.hash,'#incoming');
  await t.click({action:'incoming-like',kind:'property',id:'p2'});assert.equal(t.model.getState().credits,before.credits);assert.ok(t.model.getState().decisions.some(decision=>decision.actorKind==='search'&&decision.propertyId==='p2'&&decision.liked));assert.equal(t.model.getState().decisions.some(decision=>decision.actorKind==='search'&&decision.propertyId==='p1'),false);assert.match(t.document.getElementById('modal-root').innerHTML,/Kölcsönös az érdeklődés/);assert.notEqual(t.document.getElementById('toast').textContent,interestHelpers.INTEREST_SENT_MESSAGE);await t.click({action:'close'});assert.doesNotMatch(t.document.getElementById('app').innerHTML,/incoming-card\b[^>]*data-id="p2"/);assert.equal(t.model.incomingLikes().items.some(item=>item.id==='p2'),false);assert.ok(t.model.matches().some(match=>match.propertyId==='p2'&&match.searchId==='own-s1'));await t.click({page:'matches'});assert.match(t.document.getElementById('app').innerHTML,/Zöldre néző otthon/);await t.click({page:'incoming'});
- await t.click({action:'incoming-pass',kind:'property',id:'p1'});html=t.document.getElementById('app').innerHTML;assert.doesNotMatch(html,/incoming-card\b[^>]*data-id="p1"|korábban elutasítottad/);assert.equal(t.model.incomingLikes().items.some(item=>item.id==='p1'),false);assert.ok(t.model.getState().decisions.some(decision=>decision.actorKind==='search'&&decision.propertyId==='p1'&&!decision.liked));
+ await t.click({action:'incoming-pass',kind:'property',id:'p1'});html=t.document.getElementById('app').innerHTML;assert.match(html,/Elutasított kérelmek/);assert.match(html,/is-rejected/);assert.equal(t.model.incomingLikes().items.some(item=>item.id==='p1'&&item.status==='rejected'),true);assert.ok(t.model.getState().decisions.some(decision=>decision.actorKind==='search'&&decision.propertyId==='p1'&&!decision.liked));
  await t.click({action:'activate-one',kind:'search',id:'own-s2'});assert.equal(t.ctx.location.hash,'#incoming');assert.match(t.document.getElementById('app').innerHTML,/data-id="p4"/);assert.doesNotMatch(t.document.getElementById('app').innerHTML,/incoming-card\b[^>]*data-id="p1"/);
  await t.click({action:'activate-one',kind:'property',id:'own-p1'});assert.match(t.document.getElementById('app').innerHTML,/incoming-card\b[^>]*data-id="s1"/);await t.click({action:'incoming-like',kind:'search',id:'s1'});assert.equal(t.model.getState().credits,before.credits-2);assert.match(t.document.getElementById('modal-root').innerHTML,/Kölcsönös az érdeklődés/);assert.notEqual(t.document.getElementById('toast').textContent,interestHelpers.INTEREST_SENT_MESSAGE);
 });
@@ -2216,7 +2216,7 @@ test('buffered discovery automatically continues after a short exact batch and l
  t.setFailed(true);await t.click({action:'pass'});assert.equal(t.ui.getRecommendations()[0].id,first);assert.equal(t.document.getElementById('toast').textContent,'Átmeneti mentési hiba');assert.deepEqual(t.calls,{...initial,writes:1},'A failed mutation neither consumes nor triggers reads');
  t.setFailed(false);for(let index=0;index<3;index++)await t.click({action:'pass'});
  await settle();assert.equal(t.ui.getRecommendations().length,1);assert.equal(t.ui.getRecommendations()[0].title,'Automatikus részleges ajánlat');assert.equal(t.calls.feed,initial.feed+1,'Exact exhaustion fetches one partial batch without another user action');assert.equal(t.calls.state,initial.state);assert.equal(t.calls.pending,initial.pending);assert.doesNotMatch(t.document.getElementById('app').innerHTML,/Elfogytak a tökéletes egyezések|data-action="approximate-accept"/);
- await t.click({action:'pass'});await settle();assert.equal(t.ui.getRecommendations().length,0);assert.equal(t.calls.feed,initial.feed+1,'A short exhausted partial batch does not trigger a repeat request');assert.match(t.document.getElementById('app').innerHTML,/Nincs több ajánlás egyelőre/);
+ await t.click({action:'pass'});await settle();assert.equal(t.ui.getRecommendations().length,0);assert.equal(t.calls.feed,initial.feed+1,'A short exhausted partial batch does not trigger a repeat request');assert.match(t.document.getElementById('app').innerHTML,/Minden, a keresésed alapján szóba jöhető ingatlant végignéztél egyelőre|Még nincs a keresésed alapján szóba jöhető ingatlan/);
 });
 
 test('a late exact refill whose snapshot was consumed continues once into partial discovery',async()=>{
@@ -2377,7 +2377,7 @@ test('a late automatic partial response cannot transfer recommendations to anoth
   const snapshot={active,items:[{...seed,score:75,isExact:false}],stage:'approximate'};return held?pending.then(()=>snapshot):snapshot;
  }}});
  held=true;t.ui.markDiscoveryStale();const loading=t.ui.render();await settle();local.activate('search','own-s2');await t.ui.render();release();await loading;
- assert.equal(t.ui.getModelState().active.id,'own-s2');assert.equal(t.document.getElementById('candidate'),null);assert.match(t.document.getElementById('app').innerHTML,/Nincs több ajánlás egyelőre/);assert.doesNotMatch(t.document.getElementById('app').innerHTML,/approximate-accept/);
+ assert.equal(t.ui.getModelState().active.id,'own-s2');assert.equal(t.document.getElementById('candidate'),null);assert.match(t.document.getElementById('app').innerHTML,/Minden, a keresésed alapján szóba jöhető ingatlant végignéztél egyelőre|Még nincs a keresésed alapján szóba jöhető ingatlan/);assert.doesNotMatch(t.document.getElementById('app').innerHTML,/approximate-accept/);
 });
 
 test('search specialization stays on seller recommendations and is omitted from owned search cards',async()=>{
@@ -5142,4 +5142,110 @@ test('incoming and mutual-interest empty states follow the active profile kind',
   assert.match(t.document.getElementById('matches-nav-button').getAttribute('aria-label'),/^Kölcsönös érdeklődés/);
   assert.doesNotMatch(t.document.getElementById('app').innerHTML,/Itt kezdődnek az igazi beszélgetések\./);
  }
+});
+
+test('empty discovery distinguishes initially empty and exhausted profiles and exposes private per-profile alert settings',async()=>{
+ const baseline=createModel({getItem:()=>null,setItem(){}}).getState();
+ for(const kind of ['search','property']){
+  const active={kind,id:kind==='search'?'own-s1':'own-p1'},snapshot={...baseline,active},writes=[];let reads=0;
+  const ui=await setup({hosted:true,authenticated:true,hash:'#discover',apiOverrides:{getState:async()=>{reads++;return structuredClone(snapshot);},recommendations:async()=>({active,items:[],stage:'empty',hasJudged:false,hasRejected:false}),setDiscoveryAlerts:async(k,id,enabled)=>{writes.push({k,id,enabled});snapshot[k==='property'?'properties':'searches'].find(row=>row.id===id).discoveryAlertsEnabled=enabled;return {kind:k,id,enabled};}}});
+  let html=ui.document.getElementById('app').innerHTML;
+  assert.ok(html.includes(kind==='search'?'Még nincs a keresésed alapján szóba jöhető ingatlan.':'Még nincs olyan, aki a te ingatlanodhoz hasonlót keres.'));
+  assert.match(html,/data-action="discovery-alert-toggle"/);assert.doesNotMatch(html,/data-action="review-rejected"/);
+  const initialReads=reads;await ui.click({action:'discovery-alert-toggle',kind,id:active.id,enabled:'true'});
+  assert.deepEqual(writes,[{k:kind,id:active.id,enabled:true}]);assert.equal(reads,initialReads,'Subscription preferences do not reread the workspace or rankings');
+  assert.match(ui.document.getElementById('app').innerHTML,/Értesítünk, ha új ajánlások érkeznek/);
+  await ui.click({page:kind==='search'?'searches':'properties'});
+  assert.match(ui.document.getElementById('app').innerHTML,/Ajánlásértesítések kikapcsolása/);
+  await ui.click({action:'discovery-alert-toggle',kind,id:active.id,enabled:'false'});assert.equal(writes.at(-1).enabled,false);
+ }
+});
+test('rejected discovery uses bounded review continuation, local skip and explicit rejection release',async()=>{
+ const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState(),active=snapshot.active,original=local.feed()[0],reads=[],writes=[];let ordinary=0;
+ const rejected={...original,myDecision:'passed',myDecisionId:'11111111-1111-4111-8111-111111111111',myDecisionAt:new Date(Date.now()-86400000).toISOString(),oppositeDecisionLiked:null};
+ const ui=await setup({hosted:true,authenticated:true,hash:'#discover',apiOverrides:{getState:async()=>snapshot,recommendations:async options=>{reads.push(options);return options?.reviewRejected?{active,items:options.cursor?[]:[rejected],stage:options.cursor?'empty':'exact',hasJudged:true,hasRejected:true,reviewRejected:true,nextCursor:options.cursor?null:'next-rejected-page'}:{active,items:[],stage:'empty',hasJudged:true,hasRejected:true};},decide:async()=>{ordinary++;return {recorded:true};},changeDecision:async(item,action,options)=>{writes.push({item,action,options});return {recorded:true,sourceDecisionId:item.myDecisionId,myDecision:null,decisionId:null,charged:0,credits:snapshot.credits,hasRejected:false};}}});
+ assert.match(ui.document.getElementById('app').innerHTML,/Minden, a keresésed alapján szóba jöhető ingatlant végignéztél egyelőre/);
+ await ui.click({action:'review-rejected'});assert.equal(reads.at(-1).reviewRejected,true);assert.match(ui.document.getElementById('app').innerHTML,/Elutasítás feloldása/);
+ await ui.click({action:'review-rejected-next'});await settle();assert.equal(ordinary,0);assert.equal(writes.length,0);assert.equal(reads.at(-1).cursor,'next-rejected-page');
+ const second=await setup({hosted:true,authenticated:true,hash:'#discover',apiOverrides:{getState:async()=>snapshot,recommendations:async options=>options?.reviewRejected?{active,items:[rejected],stage:'exact',reviewRejected:true}:{active,items:[],stage:'empty',hasJudged:true,hasRejected:true},decide:async(item,liked,options)=>{writes.push({item,action:'normal-interest',options});return {recorded:true,myDecision:liked?'liked':'passed',charged:0,credits:snapshot.credits};},changeDecision:async(item,action,options)=>{writes.push({item,action,options});return {recorded:true,sourceDecisionId:item.myDecisionId,myDecision:null,decisionId:null,charged:0,credits:snapshot.credits,hasRejected:false};}}});
+ await second.click({action:'review-rejected'});const priorWrites=writes.length;await second.click({action:'decision-change',kind:rejected.kind,id:rejected.id,change:'release',decisionId:'retired-negative'});assert.equal(writes.length,priorWrites,'A stale source button cannot change a replacement judgment');await second.click({action:'decision-change',kind:rejected.kind,id:rejected.id,change:'release',decisionId:rejected.myDecisionId});
+ assert.equal(writes.at(-1).action,'release');assert.match(writes.at(-1).options.requestId,/^[a-f0-9-]{36}$/i);assert.equal(second.ui.getRecommendations()[0].myDecision,null);assert.match(second.document.getElementById('app').innerHTML,/data-action="like"/);
+ await second.click({action:'like'});assert.equal(writes.at(-1).action,'normal-interest');assert.equal(writes.at(-1).options.listingKey,rejected.publicListingKey,'A deliberately reviewed, released listing uses its verified direct-listing identity');
+});
+test('incoming history separates rejected requests after expired requests and keeps expired new labels muted',async()=>{
+ const local=createModel({getItem:()=>JSON.stringify(incomingFixture()),setItem(){}}),snapshot=local.getState(),rows=local.incomingLikes().items,at=new Date().toISOString();
+ const items=[{...rows[0],status:'pending',isExpired:false,expiresAt:new Date(Date.now()+86400000).toISOString()},{...rows[1],status:'expired',isExpired:true,expiresAt:new Date(Date.now()-86400000).toISOString()},{...rows[0],id:'rejected-history',status:'rejected',myDecision:'passed',myDecisionAt:at,rejectedAt:at}];
+ const ui=await setup({hosted:true,authenticated:true,apiOverrides:{getState:async()=>snapshot,incomingLikes:async()=>({active:snapshot.active,items,total:3,hasMore:false})}});await ui.click({page:'incoming'});
+ const html=ui.document.getElementById('app').innerHTML;assert.ok(html.indexOf('Lejárt kérelmek')<html.indexOf('Elutasított kérelmek'));assert.match(html,/is-rejected/);assert.match(html,/Elutasítva/);
+ const css=await fs.readFile(new URL('../dist/style.css',import.meta.url),'utf8');assert.match(css,/\.connection-card\.is-expired \.activity-new-label\{[^}]*background:#dfe2dc/);
+});
+
+test('the last rejected review card with no continuation leaves an actionable empty discovery',async()=>{
+ const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState(),active=snapshot.active,item={...local.feed()[0],myDecision:'passed',myDecisionId:'11111111-1111-4111-8111-111111111111',myDecisionAt:new Date().toISOString()};
+ const ui=await setup({hosted:true,authenticated:true,hash:'#discover',apiOverrides:{getState:async()=>snapshot,recommendations:async options=>options?.reviewRejected?{active,items:[item],stage:'exact',reviewRejected:true,nextCursor:null}:{active,items:[],stage:'empty',hasJudged:true,hasRejected:true}}});
+ await ui.click({action:'review-rejected'});await ui.click({action:'review-rejected-next'});await settle();
+ const html=ui.document.getElementById('app').innerHTML;assert.match(html,/data-action="discovery-alert-toggle"/);assert.doesNotMatch(html,/Ajánlatok frissítése…/);assert.equal(ui.ui.getRecommendations().length,0);
+});
+
+test('releasing an API already_passed context restores normal detail decisions without another listing read',async()=>{
+ const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState(),candidate=local.feed()[0],key=candidate.publicListingKey;let writes=0,contextReads=0;
+ const prior={...candidate,myDecision:'passed',myDecisionId:'11111111-1111-4111-8111-111111111111',myDecisionAt:new Date(Date.now()-86400000).toISOString(),oppositeDecisionLiked:null};
+ const context={available:true,active:snapshot.active,item:prior,myDecision:'passed',myDecisionId:prior.myDecisionId,myDecisionAt:prior.myDecisionAt,compatible:true,canDecide:false,unavailableReason:'already_passed',credits:snapshot.credits,likeCost:0};
+ const ui=await setup({hosted:true,authenticated:true,hash:'#listing/property/'+key,getListingContext:async()=>{contextReads++;return context;},apiOverrides:{getState:async()=>snapshot,changeDecision:async()=>{writes++;return {recorded:true,sourceDecisionId:prior.myDecisionId,decisionId:null,myDecision:null,charged:0,credits:snapshot.credits,hasRejected:false};}}});
+ assert.match(ui.document.getElementById('app').innerHTML,/Elutasítás feloldása/);
+ const initial=contextReads;await ui.click({action:'decision-change',kind:'property',id:candidate.id,change:'release'});
+ assert.equal(writes,1);assert.equal(contextReads,initial);const released=ui.ui.getPublicListingContext();assert.equal(released.myDecision,null);assert.equal(released.myDecisionId,null);assert.equal(released.unavailableReason,null);assert.equal(released.canDecide,true);assert.match(publicListingHelpers.listingDecisionMarkup(released,{kind:'property'}),/data-action="public-listing-decision"/);
+});
+
+test('a replayed release reconciles only its pair instead of erasing a newer judgment from another tab',async()=>{
+ for(const choice of ['passed','liked']){
+  const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState(),active=snapshot.active,original=local.feed()[0],at=new Date().toISOString();
+  const old={...original,myDecision:'passed',myDecisionId:'11111111-1111-4111-8111-111111111111',myDecisionAt:at},fresh={...original,myDecision:choice,myDecisionId:'22222222-2222-4222-8222-222222222222',myDecisionAt:at};
+  let reads=0,writes=0;
+  const ui=await setup({hosted:true,authenticated:true,hash:'#discover',apiOverrides:{getState:async()=>snapshot,recommendations:async options=>options?.reviewRejected?{active,items:[old],stage:'exact',reviewRejected:true,nextCursor:null}:{active,items:[],stage:'empty',hasJudged:true,hasRejected:true},changeDecision:async()=>{writes++;return {recorded:false,sourceDecisionId:old.myDecisionId,decisionId:null,myDecision:null,charged:0,credits:snapshot.credits,hasRejected:choice==='passed'};},getListingContext:async()=>{reads++;return {available:true,active,item:fresh,myDecision:choice,myDecisionId:fresh.myDecisionId,myDecisionAt:at,compatible:true,compatibilityScore:100,unavailableReason:'already_'+choice,canDecide:false};}}});
+  await ui.click({action:'review-rejected'});await ui.click({action:'decision-change',kind:old.kind,id:old.id,change:'release',decisionId:old.myDecisionId});
+  assert.equal(writes,1);assert.equal(reads,1,'Only an idempotent replay needs one current pair context');
+  if(choice==='passed'){assert.equal(ui.ui.getRecommendations()[0].myDecisionId,fresh.myDecisionId);assert.equal(ui.ui.getRecommendations()[0].myDecision,'passed');}
+  else assert.equal(ui.ui.getRecommendations().length,0,'A newer positive judgment removes the stale rejected card');
+ }
+});
+
+test('a public rejection release updates its buffered review card before returning to discovery',async()=>{
+ const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState(),active=snapshot.active,original=local.feed()[0],at=new Date().toISOString();
+ const prior={...original,likedYou:false,myDecision:'passed',myDecisionId:'11111111-1111-4111-8111-111111111111',myDecisionAt:at,oppositeDecisionLiked:null};
+ const context={available:true,active,item:prior,myDecision:'passed',myDecisionId:prior.myDecisionId,myDecisionAt:at,compatible:true,compatibilityScore:100,canDecide:false,unavailableReason:'already_passed',credits:snapshot.credits,likeCost:0};
+ let writes=0,ordinary=0,contextReads=0,released=false,holdReturnRead=false,releaseReturnRead;const readContext=async()=>{contextReads++;return context;};
+ const ui=await setup({hosted:true,authenticated:true,hash:'#discover',getListingContext:readContext,apiOverrides:{getState:async()=>{if(holdReturnRead)await new Promise(resolve=>{releaseReturnRead=resolve;});return snapshot;},recommendations:async options=>options?.reviewRejected?{active,items:released?[]:[prior],stage:released?'empty':'exact',hasJudged:!released,hasRejected:!released,reviewRejected:true,nextCursor:null}:{active,items:[],stage:'empty',hasJudged:true,hasRejected:true},decide:async()=>{ordinary++;return {recorded:true};},changeDecision:async()=>{writes++;released=true;return {recorded:true,sourceDecisionId:prior.myDecisionId,decisionId:null,myDecision:null,myDecisionAt:null,decidedAt:at,charged:0,credits:snapshot.credits,hasRejected:false};},getListingContext:readContext}});
+ await ui.click({action:'review-rejected'});ui.ui.openDetails();await settle();assert.ok(ui.document.getElementById('public-listing'));const initialReads=contextReads;
+ await ui.click({action:'decision-change',kind:prior.kind,id:prior.id,change:'release',decisionId:prior.myDecisionId});assert.equal(writes,1);assert.equal(contextReads,initialReads,'A fresh acknowledged release performs no pair reread');assert.equal(ui.ui.getRecommendations()[0].myDecision,null);assert.equal(ui.ui.getRecommendations()[0].myDecisionId,null);assert.equal(ui.ui.getRecommendations()[0].myDecisionAt,null);
+ holdReturnRead=true;try{await ui.click({action:'public-listing-back'});await settle();assert.equal(ui.ctx.location.hash,'#discover');await ui.ui.repaintCachedDiscovery({refill:false});const html=ui.document.getElementById('app').innerHTML;assert.match(html,/data-action="like"/);assert.match(html,/data-action="pass"/);assert.doesNotMatch(html,/data-action="decision-change"|Elutasítás feloldása/);assert.equal(writes,1);assert.equal(ordinary,0,'Returning to discovery never submits another decision');}finally{holdReturnRead=false;releaseReturnRead?.();await settle();}assert.doesNotMatch(ui.document.getElementById('app').innerHTML,/data-decision-id="11111111-1111-4111-8111-111111111111"/,'The authoritative Back refresh cannot restore a retired decision');
+});
+
+test('public replay reconciliation updates or consumes the buffered source using the current pair judgment',async()=>{
+ for(const choice of [null,'passed','liked']){
+  const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState(),active=snapshot.active,original=local.feed()[0],at=new Date().toISOString();
+  const prior={...original,likedYou:false,myDecision:'passed',myDecisionId:'11111111-1111-4111-8111-111111111111',myDecisionAt:at,oppositeDecisionLiked:null},fresh={...original,myDecision:choice,myDecisionId:choice?'22222222-2222-4222-8222-222222222222':null,myDecisionAt:choice?at:null};
+  const context=item=>({available:true,active,item,myDecision:item.myDecision,myDecisionId:item.myDecisionId,myDecisionAt:item.myDecisionAt,compatible:true,compatibilityScore:100,canDecide:!item.myDecision,unavailableReason:item.myDecision?'already_'+item.myDecision:null,credits:snapshot.credits,likeCost:0});
+  let reads=0,writes=0;const readContext=async()=>context(++reads===1?prior:fresh);
+  const ui=await setup({hosted:true,authenticated:true,hash:'#discover',getListingContext:readContext,apiOverrides:{getState:async()=>snapshot,recommendations:async options=>options?.reviewRejected?{active,items:[prior],stage:'exact',hasJudged:true,hasRejected:true,reviewRejected:true,nextCursor:null}:{active,items:[],stage:'empty',hasJudged:true,hasRejected:true},changeDecision:async()=>{writes++;return {recorded:false,sourceDecisionId:prior.myDecisionId,decisionId:null,myDecision:null,charged:0,credits:snapshot.credits};},getListingContext:readContext}});
+  await ui.click({action:'review-rejected'});ui.ui.openDetails();await settle();await ui.click({action:'decision-change',kind:prior.kind,id:prior.id,change:'release',decisionId:prior.myDecisionId});
+  assert.equal(writes,1);assert.equal(reads,2,'A replay reads exactly one fresh pair after opening the detail');
+  if(choice==='liked')assert.equal(ui.ui.getRecommendations().length,0,'A current positive judgment consumes the buffered rejected source');
+  else{assert.equal(ui.ui.getRecommendations()[0].myDecision,choice);assert.equal(ui.ui.getRecommendations()[0].myDecisionId,fresh.myDecisionId);assert.equal(ui.ui.getRecommendationPage().items[0].myDecisionId,fresh.myDecisionId);}
+ }
+});
+
+test('an explicit resend retry reuses its receipt after a balance refresh while a new zero-credit action remains blocked',async()=>{
+ const local=createModel({getItem:()=>null,setItem(){}});local.activate('property','own-p1');
+ const snapshot={...local.getState(),credits:2},active=snapshot.active,original=local.feed().find(item=>!item.likedYou),at=new Date().toISOString();
+ const prior={...original,likedYou:false,myDecision:'liked',myDecisionId:'11111111-1111-4111-8111-111111111111',myDecisionAt:new Date(Date.now()-15*86400000).toISOString(),oppositeDecisionLiked:null},fresh={...prior,myDecisionId:'22222222-2222-4222-8222-222222222222',myDecisionAt:at};
+ const context=item=>({available:true,active,item,myDecision:item.myDecision,myDecisionId:item.myDecisionId,myDecisionAt:item.myDecisionAt,compatible:true,compatibilityScore:100,canDecide:false,unavailableReason:'already_liked',credits:snapshot.credits,likeCost:2});
+ let reads=0;const calls=[],readContext=async()=>context(++reads===1?prior:fresh);
+ const ui=await setup({hosted:true,authenticated:true,hash:'#listing/search/'+prior.publicListingKey,getListingContext:readContext,apiOverrides:{getState:async()=>snapshot,getListingContext:readContext,changeDecision:async(item,action,options)=>{calls.push({item,action,options});if(calls.length===1)throw new Error('Az elfogadott kérés válasza elveszett.');return {recorded:false,sourceDecisionId:prior.myDecisionId,decisionId:fresh.myDecisionId,myDecisionId:fresh.myDecisionId,myDecision:'liked',myDecisionAt:at,charged:0,credits:0};}}});
+ const initialReads=reads;await ui.click({action:'decision-change',kind:prior.kind,id:prior.id,change:'resend',decisionId:prior.myDecisionId});assert.equal(calls.length,1);assert.equal(reads,initialReads);
+ ui.ui.getModelState().credits=0; // A compact authoritative balance refresh can arrive before an explicit retry.
+ await ui.click({action:'decision-change',kind:prior.kind,id:prior.id,change:'resend',decisionId:prior.myDecisionId});
+ assert.equal(calls.length,2,'A known request identity can reconcile without buying credits again');assert.equal(calls[0].options.requestId,calls[1].options.requestId);assert.match(calls[1].options.requestId,/^[a-f0-9-]{36}$/i);assert.equal(reads,initialReads+1,'Only the replay reads its current pair context');assert.equal(ui.ui.getPublicListingContext().myDecisionId,fresh.myDecisionId);assert.equal(ui.ui.getModelState().credits,0);assert.doesNotMatch(ui.document.getElementById('modal-root').innerHTML,/Kreditekre van szükséged/);
+ let newWrites=0;const empty=await setup({hosted:true,authenticated:true,hash:'#listing/search/'+prior.publicListingKey,getListingContext:async()=>context(prior),apiOverrides:{getState:async()=>({...snapshot,credits:0}),changeDecision:async()=>{newWrites++;return {recorded:true};}}});
+ await empty.click({action:'decision-change',kind:prior.kind,id:prior.id,change:'resend',decisionId:prior.myDecisionId});assert.equal(newWrites,0,'A new paid action still checks its zero balance before a POST');assert.match(empty.document.getElementById('modal-root').innerHTML,/Kreditekre van szükséged/);
 });

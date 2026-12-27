@@ -46,6 +46,7 @@ public static class SchemaUpgrade
     public const string ConstructionYearVersion = "20261221-construction-year-and-lift-floors";
     public const string LandProfilesVersion = "20261226-land-property-profiles";
     public const string CommercialProfilesVersion = "20261227-commercial-property-profiles";
+    public const string ContactRequestLifecycleVersion = "20261227-contact-request-lifecycle";
     public const string LandMapLocationVersion = "20261226-land-map-location";
     public const string DisposableResetPendingVersion = "20261129-location-reseed-pending";
     private static readonly (string Table, string Column, string Definition)[] Additions =
@@ -161,6 +162,8 @@ public static class SchemaUpgrade
                 if (!exists)
                     await Execute(connection, $"ALTER TABLE `{addition.Table}` ADD COLUMN `{addition.Column}` {addition.Definition}", cancellationToken);
             }
+            await UpgradeContactRequestLifecycle(connection, cancellationToken);
+            await DiscoveryAlerts.EnsureSchemaAsync(db, cancellationToken);
             await Execute(connection, """
                 CREATE TABLE IF NOT EXISTS `PropertyPhotoAssets` (
                     `Id` char(36) COLLATE ascii_general_ci NOT NULL PRIMARY KEY,
@@ -450,6 +453,45 @@ public static class SchemaUpgrade
             }
             finally { if (openedHere) await db.Database.CloseConnectionAsync(); }
         }
+    }
+
+    private static async Task UpgradeContactRequestLifecycle(DbConnection connection, CancellationToken ct)
+    {
+        // Deploy before any current-model EF work. Existing decisions all remain current;
+        // nullable generated slots enforce uniqueness without rewriting historical receipts.
+        await EnsureColumn(connection, "Decisions", "RetiredAt", "datetime(6) NULL", ct);
+        await EnsureColumn(connection, "Decisions", "CurrentSlot",
+            "int GENERATED ALWAYS AS (CASE WHEN `RetiredAt` IS NULL THEN 1 ELSE NULL END) STORED", ct);
+        await EnsureIndex(connection, "Decisions", "IX_Decisions_PropertyId_SearchRequestId_ActorKind_CurrentSlot",
+            "CREATE UNIQUE INDEX `IX_Decisions_PropertyId_SearchRequestId_ActorKind_CurrentSlot` ON `Decisions` (`PropertyId`,`SearchRequestId`,`ActorKind`,`CurrentSlot`)", ct);
+        const string legacy = "IX_Decisions_PropertyId_SearchRequestId_ActorKind";
+        if (Convert.ToInt32(await Scalar(connection,
+            "SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Decisions' AND INDEX_NAME=@name",
+            ct, ("name", legacy))) != 0)
+            await Execute(connection, "DROP INDEX `" + legacy + "` ON `Decisions`", ct);
+        await EnsureIndex(connection, "Decisions", "IX_Decisions_PropertyCurrent",
+            "CREATE INDEX `IX_Decisions_PropertyCurrent` ON `Decisions` (`PropertyId`,`ActorKind`,`RetiredAt`,`SearchRequestId`)", ct);
+        await EnsureIndex(connection, "Decisions", "IX_Decisions_SearchCurrent",
+            "CREATE INDEX `IX_Decisions_SearchCurrent` ON `Decisions` (`SearchRequestId`,`ActorKind`,`RetiredAt`,`PropertyId`)", ct);
+        await Execute(connection, """
+            CREATE TABLE IF NOT EXISTS `DecisionChangeReceipts` (
+                `Id` char(36) COLLATE ascii_general_ci NOT NULL PRIMARY KEY,
+                `ActorUserId` char(36) COLLATE ascii_general_ci NOT NULL,
+                `SourceDecisionId` char(36) COLLATE ascii_general_ci NOT NULL,
+                `Action` varchar(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `CreatedDecisionId` char(36) COLLATE ascii_general_ci NULL,
+                `CreatedAt` datetime(6) NOT NULL,
+                KEY `IX_DecisionChangeReceipts_ActorUserId` (`ActorUserId`),
+                KEY `IX_DecisionChangeReceipts_SourceDecisionId` (`SourceDecisionId`),
+                KEY `IX_DecisionChangeReceipts_CreatedDecisionId` (`CreatedDecisionId`),
+                CONSTRAINT `FK_DecisionChangeReceipts_Users_ActorUserId` FOREIGN KEY (`ActorUserId`) REFERENCES `Users` (`Id`) ON DELETE RESTRICT,
+                CONSTRAINT `FK_DecisionChangeReceipts_Decisions_SourceDecisionId` FOREIGN KEY (`SourceDecisionId`) REFERENCES `Decisions` (`Id`) ON DELETE RESTRICT,
+                CONSTRAINT `FK_DecisionChangeReceipts_Decisions_CreatedDecisionId` FOREIGN KEY (`CreatedDecisionId`) REFERENCES `Decisions` (`Id`) ON DELETE RESTRICT,
+                CONSTRAINT `CK_DecisionChangeReceipt_Action` CHECK (`Action` IN ('resend','accept','release'))
+            ) ENGINE=InnoDB
+            """, ct);
+        await Execute(connection, "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`,`AppliedAt`) VALUES (@version,UTC_TIMESTAMP(6))",
+            ct, ("version", ContactRequestLifecycleVersion));
     }
 
     private static async Task UpgradeCommercialProfiles(DbConnection connection, CancellationToken ct)

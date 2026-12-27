@@ -152,6 +152,8 @@ if (databaseDeployment is null && builder.Configuration.GetValue<bool>("Database
         testDataVersion = TestDataSeed.CatalogVersion;
     }
     else if (development && builder.Configuration.GetValue<bool>("Database:SeedDemo")) await Seed.Run(db);
+    // Disposable local/CI resets clear mapped rows, including the publication clock.
+    await DiscoveryAlerts.EnsureSchemaAsync(db);
     await ActivityNotificationBackfill.RunAsync(db, deployment.IsTest ? builder.Configuration["K_REVISION"] ?? TestDataSeed.CatalogVersion : "existing");
     if (app.Services.GetRequiredService<PropertyImageSettings>().Enabled && await PropertyPhotos.BackfillFingerprintsAsync(db,
         app.Services.GetRequiredService<R2PhotoStorage>(), app.Services.GetRequiredService<PropertyImageProcessor>()))
@@ -215,6 +217,11 @@ auth.MapPost("/login", async (LoginInput input, AppDb db) =>
 });
 var api = app.MapGroup("/api").RequireAuthorization();
 api.MapNotifications();
+api.MapDiscoveryAlertEndpoints();
+// Explicitly opted-in disposable integration checks; absent from normal TEST and production deployments.
+if (deployment.IsTest && builder.Configuration.GetValue<bool>("Tests:EnableDiscoveryChecks"))
+    api.MapPost("/test/activity/discovery-alerts/run", async (DiscoveryAlertService alerts, CancellationToken ct) =>
+        Results.Ok(new { emitted = await alerts.RunAsync(ct) }));
 api.MapPropertyPhotos();
 api.MapSellerFeedback();
 if (deployment.IsTest && builder.Configuration.GetValue<bool>("Database:SeedTestFixtures")) api.MapFeedbackTestScenario();
@@ -268,7 +275,8 @@ api.MapGet("/me/entities", async (bool? includeDecisions, AppDb db, ClaimsPrinci
         .Select(report => new { report.ReportedUserId, report.EntityKind, report.EntityId, report.Reason }).ToListAsync(cancellationToken);
     var reportedOwnerIds = reports.Select(report => report.ReportedUserId).Distinct().ToArray();
     var reportedEntities = reports.Select(report => new { report.EntityKind, report.EntityId, report.Reason }).ToArray();
-    return Results.Ok(new { properties = properties.Select(p => Dto.Property(p, true, user.AccountType, ownerGivenName: user.FirstName)), searchRequests = searches.Select(s => Dto.Search(s, user.AccountType, own: true, ownerGivenName: user.FirstName)), decisions, decisionsIncluded, reportedOwnerIds, reportedEntities, active = user.ActiveKind is null ? null : new { kind = user.ActiveKind, id = user.ActiveEntityId } });
+    var discoveryAlerts = await DiscoveryAlerts.SnapshotEnabledAsync(db, user.Id, properties.Select(item => item.Id).ToArray(), searches.Select(item => item.Id).ToArray(), cancellationToken);
+    return Results.Ok(new { properties = properties.Select(p => Dto.Property(p, true, user.AccountType, ownerGivenName: user.FirstName, discoveryAlertsEnabled: discoveryAlerts.Contains(("property", p.Id)))), searchRequests = searches.Select(s => Dto.Search(s, user.AccountType, own: true, ownerGivenName: user.FirstName, discoveryAlertsEnabled: discoveryAlerts.Contains(("search", s.Id)))), decisions, decisionsIncluded, reportedOwnerIds, reportedEntities, active = user.ActiveKind is null ? null : new { kind = user.ActiveKind, id = user.ActiveEntityId } });
 });
 api.MapPut("/me/active", async (ActiveInput input, AppDb db, ClaimsPrincipal principal) =>
 {
@@ -403,10 +411,10 @@ api.MapDelete("/searches/{id:guid}", async (Guid id, AppDb db, ClaimsPrincipal p
     var uid = principal.UserId(); var s = await db.SearchRequests.SingleOrDefaultAsync(x => x.Id == id && x.OwnerId == uid) ?? throw new ApiException(404, "A keresés nem található.");
     s.Archived = true; await ClearArchivedActive(db, uid, id, true); await db.SaveChangesAsync(); return Results.NoContent();
 });
-api.MapGet("/feed", async (bool? includeApproximate, AppDb db, ClaimsPrincipal principal, CancellationToken cancellationToken) =>
+api.MapGet("/feed", async (bool? includeApproximate, bool? reviewRejected, string? cursor, AppDb db, ClaimsPrincipal principal, CancellationToken cancellationToken) =>
 {
     var user = await CurrentUser(db, principal);
-    return Results.Ok(await RecommendationFeed.GetAsync(db, user, includeApproximate ?? false, cancellationToken));
+    return Results.Ok(await RecommendationFeed.GetAsync(db, user, includeApproximate ?? false, cancellationToken, reviewRejected ?? false, cursor));
 });
 api.MapOutgoingRequests();
 api.MapGet("/incoming-likes", async (int? offset, int? limit, string? cursor, AppDb db, ClaimsPrincipal principal, TimeProvider clock, CancellationToken cancellationToken) =>
@@ -425,10 +433,10 @@ api.MapGet("/incoming-likes", async (int? offset, int? limit, string? cursor, Ap
         return Results.Ok(new { active = (object?)null, items = Array.Empty<IncomingLikeItem>(), total = 0,
             offset = page.Offset, limit = page.Limit, hasMore = false, likeCost = 0, nextCursor = (string?)null, snapshotAt = now });
     var position = ListingPageCursor.Read(cursor, "incoming", user.Id, kind!, activeId!.Value, now);
-    var incoming = IncomingLikes.Awaiting(db, user).Where(row => row.Decision.CreatedAt <= position.Snapshot);
+    var incoming = IncomingLikes.Listed(db, user, position.Snapshot).Where(row => row.Decision.CreatedAt <= position.Snapshot);
     var total = await incoming.CountAsync(cancellationToken);
-    var after = cursor is null ? incoming : IncomingLikes.After(incoming, position);
-    var rows = await IncomingLikes.Ordered(after, position.Snapshot).Skip(cursor is null ? page.Offset : 0)
+    var after = cursor is null ? incoming : IncomingLikes.AfterListed(incoming, position);
+    var rows = await IncomingLikes.OrderedListed(after, position.Snapshot).Skip(cursor is null ? page.Offset : 0)
         .Take(page.Limit + 1).ToListAsync(cancellationToken);
     var hasMore = rows.Count > page.Limit;
     if (hasMore) rows.RemoveAt(rows.Count - 1);
@@ -442,13 +450,16 @@ api.MapGet("/incoming-likes", async (int? offset, int? limit, string? cursor, Ap
             Dto.Search(row.Search, row.SearchOwnerType, ownerGivenName: row.SearchOwnerFirstName, own: kind == "search"), row.Property.Id, row.Search.Id,
             compatible ? evaluation.Score : 0,
             compatible ? evaluation.Reasons : [], true, row.Decision.CreatedAt,
-            null, null, compatible,
+            row.OwnDecision is null ? null : "passed", null, compatible,
             evaluation.IsExact, MatchingRanking.ValueForMoney(row.Property), prepared.Specificity,
             evaluation.MatchDetails, row.Decision.Id, row.Decision.RecipientSeenAt,
-            LikeRefundPolicy.Deadline(row.Decision), IncomingLikes.IsExpired(row.Decision, now));
+            LikeRefundPolicy.Deadline(row.Decision), IncomingLikes.IsExpired(row.Decision, now),
+            row.OwnDecision?.Id, row.OwnDecision?.CreatedAt, row.Decision.Id, row.Decision.CreatedAt, true,
+            row.OwnDecision is not null ? "rejected" : IncomingLikes.IsExpired(row.Decision, now) ? "expired" : "pending",
+            row.OwnDecision?.CreatedAt);
     }).ToArray();
     var nextCursor = hasMore ? position.Encode(rows[^1].Decision.CreatedAt, rows[^1].Decision.Id,
-        IncomingLikes.DisplayRank(rows[^1].Decision, position.Snapshot)) : null;
+        IncomingLikes.DisplayRank(rows[^1], position.Snapshot)) : null;
     await snapshot.CommitAsync(cancellationToken);
     return Results.Ok(new { active = (object)new { kind, id = activeId }, items, total,
         offset = page.Offset, limit = page.Limit, hasMore, nextCursor, snapshotAt = position.Snapshot,
@@ -468,7 +479,7 @@ api.MapPost("/incoming-likes/seen", async (IncomingSeenInput input, AppDb db, Cl
     // At most500 scalar IDs, never cards. Locking this recipient serializes
     // decisions/matches and activation; a separate conditional update avoids
     // MySQL's target-table restriction on the pending query's self-subqueries.
-    Guid[] eligible = displayed.Length == 0 ? [] : await IncomingLikeViews.PendingDisplayed(db, user, displayed)
+    Guid[] eligible = displayed.Length == 0 ? [] : await IncomingLikeViews.PendingDisplayed(db, user, displayed, clock.GetUtcNow().UtcDateTime)
         .Select(row => row.Decision.Id).ToArrayAsync(cancellationToken);
     var now = clock.GetUtcNow().UtcDateTime;
     if (eligible.Length > 0) await db.Decisions.Where(row => eligible.Contains(row.Id) && row.RecipientSeenAt == null)
@@ -479,99 +490,7 @@ api.MapPost("/incoming-likes/seen", async (IncomingSeenInput input, AppDb db, Cl
     await tx.CommitAsync(cancellationToken);
     return Results.Ok(new { items, activity = new DecisionActivityReceipt(input.Kind, input.Id, UnseenIncomingLikeCount: unseen) });
 });
-api.MapPost("/decisions", async (DecisionInput input, AppDb db, ClaimsPrincipal principal, TimeProvider clock, CancellationToken cancellationToken) =>
-{
-    var uid = principal.UserId();
-    var propertyOwnerId = await db.Properties.AsNoTracking().Where(p => p.Id == input.PropertyId).Select(p => (Guid?)p.OwnerId).SingleOrDefaultAsync(cancellationToken)
-        ?? throw new ApiException(404, "Az ingatlan nem található.");
-    var searchOwnerId = await db.SearchRequests.AsNoTracking().Where(s => s.Id == input.SearchRequestId).Select(s => (Guid?)s.OwnerId).SingleOrDefaultAsync(cancellationToken)
-        ?? throw new ApiException(404, "A keresés nem található.");
-    await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
-    // Account locks precede pair locks, including the notification recipient's FK lock.
-    // Stable ordering also keeps reciprocal likes and feedback answers deadlock-free.
-    var pairUsers = await ActivityNotifications.LockUsersAsync(db, new[] { uid, propertyOwnerId, searchOwnerId }, cancellationToken);
-    var user = pairUsers.Single(row => row.Id == uid);
-    var p = (await db.Properties.FromSqlInterpolated($"SELECT * FROM `Properties` WHERE `Id` = {input.PropertyId} FOR UPDATE").ToListAsync()).SingleOrDefault() ?? throw new ApiException(404, "Az ingatlan nem található.");
-    var s = (await db.SearchRequests.FromSqlInterpolated($"SELECT * FROM `SearchRequests` WHERE `Id` = {input.SearchRequestId} FOR UPDATE").ToListAsync()).SingleOrDefault() ?? throw new ApiException(404, "A keresés nem található.");
-    if (p.OwnerId != propertyOwnerId || s.OwnerId != searchOwnerId) throw new ApiException(409, "A profil közben megváltozott. Frissítsd az oldalt.");
-    var kind = user.ActiveKind;
-    var ownsActive = kind == "property" && p.OwnerId == uid && user.ActiveEntityId == p.Id || kind == "search" && s.OwnerId == uid && user.ActiveEntityId == s.Id;
-    if (!ownsActive) throw new ApiException(403, "A döntéshez előbb aktiváld a saját ingatlanodat vagy keresésedet.");
-    var directListing = PublicListingContext.IsDirectDecision(input.ListingKey, kind, p, s);
-    var counterpartId = kind == "property" ? s.OwnerId : p.OwnerId;
-    var counterpartType = pairUsers.Single(owner => owner.Id == counterpartId).AccountType;
-    if (!AccountTypes.CanInteract(user.AccountType, counterpartType))
-        throw new ApiException(400, "Ingatlanközvetítők egymás profiljára nem adhatnak visszajelzést.");
-    // The pair is locked and its unique actor-kind key permits at most two
-    // decisions. Reuse this one lookup for replay and reciprocal interest.
-    var pairDecisions = await db.Decisions.Where(x => x.PropertyId == p.Id && x.SearchRequestId == s.Id).ToArrayAsync(cancellationToken);
-    var prior = pairDecisions.SingleOrDefault(x => x.ActorKind == kind);
-    if (prior is not null)
-    {
-        if (prior.Liked != input.Liked) throw new ApiException(409, "Ezt a párost már elbíráltad. A döntés végleges.");
-        var previousMatch = await db.Matches.SingleOrDefaultAsync(x => x.PropertyId == p.Id && x.SearchRequestId == s.Id);
-        var previousPrompt = await SellerFeedback.PendingAsync(db, uid, clock.GetUtcNow().UtcDateTime, cancellationToken);
-        var previousReceipt = previousMatch is null ? null : await DecisionMatchReceipt(db, previousMatch, p, s, user, pairUsers, cancellationToken);
-        await tx.CommitAsync(); return Results.Ok(new { matchId = previousMatch?.Id, match = previousReceipt, recorded = false, matchCreated = false, charged = 0, credits = user.Credits, feedbackPrompt = previousPrompt,
-            activity = (DecisionActivityReceipt?)null, notificationSummary = (NotificationSummaryReceipt?)null });
-    }
-    if (p.OwnerId == s.OwnerId) throw new ApiException(400, "Saját ingatlanod és saját keresésed között nem hozhatsz létre érdeklődést.");
-    // Both participants' account rows are already locked. Cross-profile
-    // decisions by either side therefore serialize with the same owner pair;
-    // checking after immutable replay prevents a second connection without
-    // adding denormalized owner columns or weakening accepted receipts.
-    if (await PublicListingConnections.HasConnectionAsync(db, p, s, cancellationToken))
-        throw new ApiException(409, "Ezzel a hirdetővel ehhez az ingatlanhoz vagy kereséshez már kapcsolatban vagytok. Nyisd meg a meglévő kapcsolatot.");
-    var evaluation = await MatchingPairEvaluation.EvaluateAsync(db, p, s,
-        sellerPerspective: kind == "property", includeReasons: false, cancellationToken: cancellationToken);
-    if (!evaluation.Eligible) throw new ApiException(400, "Az ingatlan helyszíne vagy típusa nem felel meg az aktív keresésnek.");
-    if (!evaluation.IsExact && !directListing)
-    {
-        if (await RecommendationFeed.HasExactUnseenAsync(db, user, cancellationToken))
-            throw new ApiException(400, "Előbb nézd végig a teljes egyezésű találatokat.");
-    }
-    var charge = AccountTypes.DecisionCost(user.AccountType, kind, input.Liked);
-    if (user.Credits < charge) throw new ApiException(402, "Nincs elegendő kredited az ajánláshoz.");
-    var now = clock.GetUtcNow().UtcDateTime;
-    var decision = new Decision { PropertyId = p.Id, SearchRequestId = s.Id, ActorKind = kind!, ActorUserId = uid, Liked = input.Liked, Charged = charge, CreatedAt = now };
-    db.Decisions.Add(decision);
-    if (charge > 0) { user.Credits -= charge; db.CreditEntries.Add(new CreditEntry { UserId = uid, Amount = -charge, Description = kind == "search" ? "Ingatlan kedvelése közvetítőként" : "Ingatlan ajánlása egy keresőnek", DecisionId = decision.Id }); }
-    Match? match = null;
-    var oppositeLike = pairDecisions.SingleOrDefault(row => row.ActorKind != kind && row.Liked);
-    if (input.Liked && oppositeLike is not null)
-    {
-        match = new Match { PropertyId = p.Id, SearchRequestId = s.Id };
-        match.CreatedAt = NotificationVisits.Normalize(match.CreatedAt);
-        db.Matches.Add(match);
-    }
-    var feedbackPrompt = kind == "search" && !input.Liked
-        ? await SellerFeedback.OnPassAsync(db, user, p, decision, now, cancellationToken)
-        : await SellerFeedback.PendingAsync(db, uid, now, cancellationToken);
-    await db.SaveChangesAsync(cancellationToken);
-    var matchReceipt = match is null ? null : await DecisionMatchReceipt(db, match, p, s, user, pairUsers, cancellationToken, evaluation);
-    // Return only counters affected by this write. Unrelated ordinary decisions
-    // issue no activity/notification count query and never load other profiles.
-    var answeredIncoming = oppositeLike?.ActorUserId == counterpartId;
-    DecisionActivityReceipt? activity = null;
-    if (answeredIncoming || match is not null)
-    {
-        var pendingCounts = answeredIncoming ? await IncomingLikes.Awaiting(db, user).GroupBy(_ => 1)
-            .Select(group => new { Total = group.Count(), Unseen = group.Count(row => row.Decision.RecipientSeenAt == null && row.Decision.CreatedAt > now.AddDays(-LikeRefundPolicy.ResponseDays)) })
-            .SingleOrDefaultAsync(cancellationToken) : null;
-        var activeId = kind == "property" ? p.Id : s.Id;
-        var matchCounts = match is null ? null : await db.Matches.AsNoTracking()
-            .Where(row => kind == "property" && row.PropertyId == activeId || kind == "search" && row.SearchRequestId == activeId)
-            .GroupBy(_ => 1).Select(group => new { Total = group.Count(),
-                Unseen = group.Count(row => kind == "property" ? row.SellerSeenAt == null : row.BuyerSeenAt == null) })
-            .SingleOrDefaultAsync(cancellationToken);
-        activity = new(kind!, activeId, answeredIncoming ? pendingCounts?.Total ?? 0 : null,
-            match is null ? null : matchCounts?.Unseen ?? 0,
-            answeredIncoming ? pendingCounts?.Unseen ?? 0 : null, match is null ? null : matchCounts?.Total ?? 0);
-    }
-    var notificationSummary = match is null ? null : await DecisionNotificationSummary(db, user, cancellationToken);
-    await tx.CommitAsync(cancellationToken); return Results.Ok(new { matchId = match?.Id, match = matchReceipt, recorded = true, matchCreated = match is not null, charged = charge, credits = user.Credits, feedbackPrompt,
-        activity, notificationSummary });
-});
+api.MapDecisionLifecycle();
 api.MapGet("/matches", async (bool? activeOnly, string? messageMode, string? matchId, bool? paged, int? limit, string? cursor,
     AppDb db, ClaimsPrincipal principal, HttpContext http, TimeProvider clock, CancellationToken cancellationToken) =>
 {
@@ -799,35 +718,6 @@ static async Task ClearArchivedActive(AppDb db, Guid uid, Guid entityId, bool ar
     var user = await db.Users.SingleAsync(x => x.Id == uid);
     if (user.ActiveEntityId == entityId) { user.ActiveEntityId = null; user.ActiveKind = null; }
 }
-static async Task<NotificationSummaryReceipt> DecisionNotificationSummary(AppDb db, User user, CancellationToken cancellationToken)
-{
-    // The existing actor account lock covers the new match notification and
-    // its menu-visit boundary. One aggregate reads only this user's scalars.
-    var owned = db.UserNotifications.AsNoTracking().Where(item => item.UserId == user.Id).GroupBy(item => item.UserId);
-    var visitedAt = NotificationVisits.Normalize(user.NotificationLastVisitAt);
-    var counts = visitedAt is DateTime boundary
-        ? await owned.Select(group => new { Unread = group.Count(item => item.ReadAt == null), New = group.Count(item => item.CreatedAt > boundary) }).SingleOrDefaultAsync(cancellationToken)
-        : await owned.Select(group => new { Unread = group.Count(item => item.ReadAt == null), New = group.Count() }).SingleOrDefaultAsync(cancellationToken);
-    return new(counts?.Unread ?? 0, counts?.New ?? 0, visitedAt);
-}
-static async Task<object> DecisionMatchReceipt(AppDb db, Match match, Property property, SearchRequest search,
-    User viewer, User[] participants, CancellationToken cancellationToken, MatchEvaluation? evaluation = null)
-{
-    // A replay can refer to an older conversation. Read only this match's
-    // unread scalar and pair score, never the inbox or any message bodies.
-    var fresh = evaluation is not null;
-    evaluation ??= await MatchingPairEvaluation.EvaluateAsync(db, property, search,
-        sellerPerspective: property.OwnerId == viewer.Id, includeReasons: false, cancellationToken: cancellationToken);
-    var unread = fresh ? 0 : await ConversationMessages.UnreadInMatches(db.Messages.AsNoTracking(), [match.Id], viewer.Id)
-        .CountAsync(cancellationToken);
-    var seller = participants.Single(user => user.Id == property.OwnerId);
-    var buyer = participants.Single(user => user.Id == search.OwnerId);
-    var partner = property.OwnerId == viewer.Id ? buyer : seller;
-    return Dto.Match(match, property, search, viewer.Id,
-        new ListingConnectionContact(partner.Id, partner.Name, partner.Email, partner.Phone, partner.AccountType),
-        new PublicOwnerSummary(seller.AccountType, seller.FirstName),
-        new PublicOwnerSummary(buyer.AccountType, buyer.FirstName), evaluation, unread);
-}
 static async Task<Dictionary<Guid, PublicOwnerSummary>> OwnerProfiles(AppDb db, IEnumerable<Guid> ownerIds)
 {
     var ids = ownerIds.Distinct().ToArray();
@@ -840,9 +730,12 @@ public sealed record PublicOwnerSummary(string AccountType, string FirstName);
 public record FeedItem(object Property, object SearchRequest, Guid PropertyId, Guid SearchRequestId, int CompatibilityScore,
     string[] Reasons, bool LikedYou, bool IsExact = true, decimal ValueForMoney = 0, int SearchSpecificity = 0, MatchCriterion[]? MatchDetails = null,
     Guid? IncomingDecisionId = null, DateTime? IncomingSeenAt = null, DateTime? ExpiresAt = null, bool IsExpired = false,
-    DateTime? LikedAt = null);
+    DateTime? LikedAt = null, Guid? MyDecisionId = null, DateTime? MyDecisionAt = null, string? MyDecision = null,
+    Guid? OppositeDecisionId = null, DateTime? OppositeDecisionAt = null, bool? OppositeDecisionLiked = null);
 public record IncomingLikeItem(object Property, object SearchRequest, Guid PropertyId, Guid SearchRequestId,
     int CompatibilityScore, string[] Reasons, bool LikedYou, DateTime LikedAt, string? MyDecision, Guid? MatchId, bool Compatible,
     bool IsExact = true, decimal ValueForMoney = 0, int SearchSpecificity = 0, MatchCriterion[]? MatchDetails = null,
-    Guid? IncomingDecisionId = null, DateTime? IncomingSeenAt = null, DateTime? ExpiresAt = null, bool IsExpired = false);
+    Guid? IncomingDecisionId = null, DateTime? IncomingSeenAt = null, DateTime? ExpiresAt = null, bool IsExpired = false,
+    Guid? MyDecisionId = null, DateTime? MyDecisionAt = null, Guid? OppositeDecisionId = null, DateTime? OppositeDecisionAt = null,
+    bool? OppositeDecisionLiked = null, string? Status = null, DateTime? RejectedAt = null);
 public partial class Program { }
