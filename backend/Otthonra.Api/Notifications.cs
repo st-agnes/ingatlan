@@ -140,7 +140,7 @@ public static class RefundEndpoints
             : row.EntityKind == "search" && search?.OwnerId == userId && search.Id == row.EntityId;
         if (!owned) return Result(false);
         var canActivate = row.EntityKind == "property" ? !property!.Archived : !search!.Archived;
-        if (target.Page is "insights" or "photos") return Result(canActivate, canActivate);
+        if (target.Page is "insights" or "photos" or "discover") return Result(canActivate, canActivate);
         if (target.Page == "messages")
         {
             var exists = property is not null && search is not null && row.MatchId is { } matchId
