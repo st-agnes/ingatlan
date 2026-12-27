@@ -152,6 +152,22 @@ if(mode==='--setup'){
  const f=JSON.parse(await readFile(fixturePath,'utf8'));
  if(mode==='--verify'){
   const inbox=await api('/incoming-likes?limit=50',{token:f.tokens.buyer});
+  assert.equal(inbox.items.length,inbox.total,'This isolated fixture fits in one page, including rejected history');
+  const rejectedInbox=inbox.items.filter(item=>item.status==='rejected');
+  const rejectedCases=[f.cases.timelyPass,f.cases.latePass];
+  assert.deepEqual(rejectedInbox.map(item=>item.incomingDecisionId).sort(),rejectedCases.map(item=>item.decisionId).sort(),
+   'Timely and late rejections remain visible as history of their original requests');
+  const ownDecisions=(await api('/me/entities',{token:f.tokens.buyer})).decisions;
+  for(const item of rejectedInbox){
+   const source=rejectedCases.find(c=>c.decisionId===item.incomingDecisionId);
+   assert.equal(item.propertyId,source.propertyId);assert.equal(item.searchRequestId,source.searchId);
+   assert.equal(item.myDecision,'passed');assert.equal(item.oppositeDecisionId,source.decisionId);assert.equal(item.oppositeDecisionLiked,true);
+   const own=ownDecisions.find(row=>row.propertyId===source.propertyId&&row.searchRequestId===source.searchId&&row.actorKind==='search');
+   assert.ok(own);assert.equal(own.liked,false);assert.equal(item.myDecisionId,own.id);
+   assert.equal(item.myDecisionAt,own.createdAt);assert.equal(item.rejectedAt,own.createdAt);
+  }
+  const pendingInbox=inbox.items.filter(item=>item.status!=='rejected');
+  assert.ok(pendingInbox.every(item=>item.myDecision===null),'Only unanswered requests contribute to pending activity');
   const expired=inbox.items.find(item=>item.incomingDecisionId===f.cases.due.decisionId);
   assert.ok(expired,'Expired unanswered requests remain in the recipient history');assert.equal(expired.isExpired,true);assert.equal(expired.incomingSeenAt,null);
   assert.equal(Date.parse(expired.expiresAt)-Date.parse(f.originalCreatedAt[f.cases.due.decisionId]),14*24*60*60*1000,'The deadline is derived from the immutable original request time');
@@ -164,7 +180,7 @@ if(mode==='--setup'){
   await Promise.all(Array.from({length:6},()=>api('/notifications',{token:f.tokens.buyer})));
   for(const [key,expectedRefund,count,warnings] of [['seller',8,4,1],['agent',1,1,0],['buyer',0,0,2]]){
    const token=f.tokens[key],profile=await api('/me',{token}),baseline=f.notificationBaselines[key];assert.equal(profile.credits,f.balances[key]+expectedRefund);assert.equal(profile.unreadNotificationCount,baseline.unreadCount+count+warnings);
-   if(key==='buyer'){const counts=profile.profileActivity.find(item=>item.kind==='search'&&item.id===f.search.id);assert.equal(counts.pendingIncomingLikeCount,inbox.total,'TOTAL includes the expired retained cards');assert.equal(counts.unseenIncomingLikeCount,2,'Only the young and last-day unseen requests count as NEW; expired unseen rows do not');}
+   if(key==='buyer'){const counts=profile.profileActivity.find(item=>item.kind==='search'&&item.id===f.search.id);assert.equal(counts.pendingIncomingLikeCount,pendingInbox.length,'Pending activity includes expired unanswered requests and excludes rejected history');assert.equal(counts.unseenIncomingLikeCount,2,'Only the young and last-day unseen requests count as NEW; expired unseen rows do not');}
    const notifications=await api('/notifications',{token});assert.equal(notifications.total,baseline.total+count+warnings);assert.equal(notifications.unreadCount,baseline.unreadCount+count+warnings);assert.equal(notifications.items.length,notifications.total);
    const refundItems=notifications.items.filter(item=>item.kind==='like_refund');assert.equal(refundItems.length,count);
    const expiring=notifications.items.filter(item=>item.kind==='incoming_expiring');assert.equal(expiring.length,warnings,'Only still-pending requests inside their last24h receive a once-only warning, irrespective of seen state or price');

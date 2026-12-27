@@ -535,8 +535,9 @@ function showDiscoveryInterestFeedback(candidate,liked=true){
  if(!liked||page!=='discover'||isOnboarding()||isPublicListing()||document.visibilityState==='hidden')return;
  const element=document.createElement('div');element.id='discovery-interest-feedback';element.className='discovery-interest-feedback';
  element.setAttribute('role','status');element.setAttribute('aria-live','polite');element.setAttribute('aria-atomic','true');
- const creditBounds=document.getElementById('workspace-credit-feedback')?.getBoundingClientRect?.();
- if(creditBounds?.bottom>0)element.style.setProperty('--discovery-feedback-top',Math.ceil(creditBounds.bottom+6)+'px');
+ const credit=document.getElementById('workspace-credit-feedback'),creditBounds=credit?.getBoundingClientRect?.();
+ const creditBottom=Math.max(creditBounds?.bottom||0,(credit?.offsetTop||0)+(credit?.offsetHeight||0));
+ if(creditBottom>0)element.style.setProperty('--discovery-feedback-top',Math.ceil(creditBottom+6)+'px');
  element.innerHTML=`${icon('check')}<p>Elküldtük a kapcsolatfelvételi kérelmedet <strong>${esc(incomingRequestName(candidate))}</strong> számára. Most rajta a sor, hogy reagáljon.</p>`;
  document.body.appendChild(element);
  const feedback={element,model,session:onboardingSessionKey(),route:routeLocation.hash,active:{...state.active},timer:null};discoveryInterestFeedback=feedback;
@@ -884,8 +885,9 @@ async function confirmPublicDecisionProfile(kind,id){
  });
 }
 const decisionChangeRequests=new Map();
-function decisionChangeRequestId(item,action){
+function decisionChangeRequestId(item,action,{create=true}={}){
  const key=JSON.stringify([onboardingSessionKey(),state?.user?.id,state?.active?.kind,state?.active?.id,item.myDecisionId,action]);
+ if(!create&&!decisionChangeRequests.has(key))return null;
  if(!decisionChangeRequests.has(key)){const id=globalThis.crypto?.randomUUID?.()||'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{const n=Math.floor(Math.random()*16);return(c==='x'?n:(n&3|8)).toString(16);});decisionChangeRequests.set(key,id);while(decisionChangeRequests.size>100)decisionChangeRequests.delete(decisionChangeRequests.keys().next().value);}
  return decisionChangeRequests.get(key);
 }
@@ -920,8 +922,8 @@ async function changeRequestDecision(kind,id,action,{gesture=null,expectedSource
  if(busy||!ensureWorkspaceSession()||!['resend','accept','release'].includes(action)||typeof model?.changeDecision!=='function')return;
  const view=isPublicListing()?publicListingView:null,context=view?.context,item=view?{...context?.item,...(context?.myDecisionId?{myDecisionId:context.myDecisionId,myDecision:context.myDecision,myDecisionAt:context.myDecisionAt}:{})}:feed[0];
  if(!item||item.kind!==kind||item.id!==id||!item.myDecisionId||expectedSourceId&&expectedSourceId!==item.myDecisionId||view&&!currentListingConnectionView(view)||!view&&(page!=='discover'||!discoveryReady)||gesture&&!discoveryGestureCurrent(gesture))return;
- const cost=action==='release'?0:currentLikeCost();if(cost>Number(state.credits)){resetDiscoveryDrag();openCreditsNeeded({cost,credits:state.credits});return;}
- const scope={...captureDecisionScope(item),decisionLiked:action==='release'?undefined:true},requestId=decisionChangeRequestId(item,action),originModal=document.querySelector('.modal'),presentation=++discoveryDecisionSequence;
+ const existingRequestId=decisionChangeRequestId(item,action,{create:false}),cost=action==='release'?0:currentLikeCost();if(!existingRequestId&&cost>Number(state.credits)){resetDiscoveryDrag();openCreditsNeeded({cost,credits:state.credits});return;}
+ const scope={...captureDecisionScope(item),decisionLiked:action==='release'?undefined:true},requestId=existingRequestId||decisionChangeRequestId(item,action),originModal=document.querySelector('.modal'),presentation=++discoveryDecisionSequence;
  let motion=null;
  try{await run(async release=>{
   if(!view&&action==='accept')motion=startDiscoveryExit(true);
@@ -4255,7 +4257,7 @@ async function decide(liked,{gesture=null}={}){
  try{await run(async release=>{
   motion=startDiscoveryExit(liked);
   let result;
-  try{result=await submitInterestDecision(candidate,liked,{resolveMatch:false},release);}
+  try{result=await submitInterestDecision(candidate,liked,{resolveMatch:false,...(recommendationReview&&candidate.publicListingKey?{listingKey:candidate.publicListingKey}:{})},release);}
   catch(error){
    if(![400,404,409,410].includes(error.status)||!currentDecisionScope(scope,{criteria:true,view:true})||!release())throw error;
    // A definite validation rejection may mean the queued listing changed or

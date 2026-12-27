@@ -45,6 +45,9 @@ async function configure(page,kind){
 }
 async function interestNotice(page,name){
  const notice=page.locator('#discovery-interest-feedback');await notice.waitFor();
+ // Geometry is checked after the entrance animation settles; its initial
+ // translate/scale intentionally does not represent the final stacked layout.
+ await page.waitForFunction(()=>{const element=document.getElementById('discovery-interest-feedback');if(!element)return false;const style=getComputedStyle(element),matrix=new DOMMatrixReadOnly(style.transform);return Number(style.opacity)>=.99&&Math.abs(matrix.m41)<.1&&Math.abs(matrix.m42)<.1&&Math.abs(matrix.m11-1)<.001&&Math.abs(matrix.m22-1)<.001;});
  assert.equal((await notice.innerText()).replace(/\s+/gu,' ').trim(),`Elküldtük a kapcsolatfelvételi kérelmedet ${name} számára. Most rajta a sor, hogy reagáljon.`);
  assert.equal(await notice.getAttribute('role'),'status','A successful ordinary interest is announced without moving focus');
  const placement=await notice.evaluate(element=>{const box=element.getBoundingClientRect(),style=getComputedStyle(element);return{bodyChild:element.parentElement===document.body,position:style.position,top:box.top,right:box.right,width:box.width,viewportWidth:innerWidth,viewportHeight:innerHeight,fontSize:parseFloat(style.fontSize),zIndex:Number(style.zIndex)};});

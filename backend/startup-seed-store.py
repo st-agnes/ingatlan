@@ -97,6 +97,8 @@ expected = {
 for name, value in expected.items():
     assert actual[name] == value, f'Incorrect startup fixture {name}: expected {value}, received {actual[name]}.'
 
+assert query('SELECT COUNT(*) FROM DiscoveryAlertClocks WHERE Id=1') == '1', 'A TEST reset must restore its publication clock before serving.'
+
 # Coordinates are synthetic fixture points in their own municipality, never
 # Google-validated addresses. Zero quarter memberships are valid where the
 # source has no neighborhood coverage (for example Abádszalók).

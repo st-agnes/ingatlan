@@ -152,6 +152,8 @@ if (databaseDeployment is null && builder.Configuration.GetValue<bool>("Database
         testDataVersion = TestDataSeed.CatalogVersion;
     }
     else if (development && builder.Configuration.GetValue<bool>("Database:SeedDemo")) await Seed.Run(db);
+    // Disposable local/CI resets clear mapped rows, including the publication clock.
+    await DiscoveryAlerts.EnsureSchemaAsync(db);
     await ActivityNotificationBackfill.RunAsync(db, deployment.IsTest ? builder.Configuration["K_REVISION"] ?? TestDataSeed.CatalogVersion : "existing");
     if (app.Services.GetRequiredService<PropertyImageSettings>().Enabled && await PropertyPhotos.BackfillFingerprintsAsync(db,
         app.Services.GetRequiredService<R2PhotoStorage>(), app.Services.GetRequiredService<PropertyImageProcessor>()))
