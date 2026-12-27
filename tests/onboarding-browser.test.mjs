@@ -194,7 +194,15 @@ async function verifyWizardAuth(browser,viewport){
   await interact(viewport,page.locator('[data-action="discover-search"]'));await page.waitForFunction(()=>location.hash==='#discover');assert.equal(server.active.kind,'search');assert.deepEqual(await page.evaluate(()=>{globalThis.firstActivationObserver.disconnect();return globalThis.firstActivationProgress;}),[],'The first active profile never flashes an old-to-new switch popup');
   await page.reload({waitUntil:'domcontentloaded'});await page.locator('#workspace-active-profile').waitFor();assert.equal(server.rows.size,1);assert.equal(server.creates.length,2);assert.equal(await rawDraft(page),null);
   await page.goto(origin+'/#landing');await assertFreshLanding(page);assert.equal(await rawDraft(page),null);assert.equal(await page.locator('#landing-recent-search').count(),0);
-  await page.goto(origin+'/#settings');await page.locator('#profile-form').waitFor();await interact(viewport,page.locator('[data-action="disconnect"]').first());await assertFreshLanding(page);
+  await page.goto(origin+'/#settings');await page.locator('#profile-form').waitFor();
+   const privacy=await page.locator('#profile-form').evaluate(form=>{
+    const notice=form.querySelector('.registration-privacy-notice'),label=form.querySelector('label[for="f-phone"]');
+    return{locks:['f-lastName','f-email','f-phone'].map(id=>{const input=form.querySelector('#'+id),hint=form.querySelector('#'+id+'-privacy');return{described:input.getAttribute('aria-describedby'),id,inline:hint.classList.contains('phone-privacy-inline'),color:getComputedStyle(hint).color,icon:!!hint.querySelector('svg')};}),notice:notice.innerText,color:getComputedStyle(notice).color,noticeSize:parseFloat(getComputedStyle(notice).fontSize),labelSize:parseFloat(getComputedStyle(label).fontSize),accountChoices:form.querySelectorAll('[name="accountType"]').length};
+   });
+   assert.equal(privacy.notice,'Elérhetőségeid rejtve maradnak. Te döntöd el, hogy kivel akarod felvenni a kapcsolatot. Adataidat sem ingatlanirodának, sem egyéb harmadik félnek nem adjuk ki.');assert.equal(privacy.accountChoices,0);assert.ok(privacy.noticeSize>=13&&privacy.noticeSize<privacy.labelSize);
+   const red=privacy.color.match(/\d+/g).map(Number);assert.ok(red[0]>red[1]*2&&red[0]>red[2]*2);
+   for(const lock of privacy.locks){assert.equal(lock.described,lock.id+'-privacy');assert.ok(lock.inline&&lock.icon);assert.equal(lock.color,privacy.color);}
+   await interact(viewport,page.locator('[data-action="disconnect"]').first());await assertFreshLanding(page);
   await page.reload({waitUntil:'domcontentloaded'});await assertFreshLanding(page);assert.equal(await page.locator('#landing-recent-search').count(),0);assert.equal(await rawDraft(page),null,'Leaving the workspace and page lifecycle cannot resurrect a saved draft');
   assert.ok(server.lookupRequests.length>0&&server.lookupRequests.every(request=>!request.authorization),'Anonymous picker calls use the normal canonical API without a session');assert.deepEqual(server.unhandled,[]);assert.deepEqual(errors,[]);
   console.log(`Onboarding ${viewport.name}: canonical picker, six steps, range validation, editable title, cross-tab/reload persistence, auth failure/account guard, lost-response resume and discovery passed.`);

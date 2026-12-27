@@ -227,7 +227,7 @@ const coreState=value=>({active:value.active,credits:value.credits,properties:va
 async function summaryValue(page,key){const row=page.locator(`.criteria-summary-row[data-summary-field="${key}"]`);assert.equal(await row.count(),1,`Configured ${key} must appear once in the summary`);return row.locator('dd').innerText();}
 async function summaryIncludes(page,key,...values){const text=await summaryValue(page,key);for(const value of values){if(value instanceof RegExp)assert.match(text,value,`${key}: ${text}`);else assert.ok(text.includes(value),`${key} must contain ${value}; received ${text}`);}}
 async function openSummary(page,interact,kind,id){
- const trigger=page.locator('.filter-button');assert.equal(await trigger.getAttribute('data-action'),'active-criteria-summary');
+ const trigger=page.locator('#workspace-profile-summary');assert.equal(await trigger.getAttribute('data-action'),'active-criteria-summary');
  await interact(trigger);const summary=page.locator('.criteria-summary');await summary.waitFor();
  assert.equal(await summary.getAttribute('data-kind'),kind);assert.equal(await summary.getAttribute('data-id'),id);
  const detailLink=summary.locator('.criteria-summary-title a.own-profile-link');assert.match(await detailLink.getAttribute('href'),kind==='property'?/^\/ingatlan\/property-/:/^\/kereses\/search-/);assert.match(await detailLink.evaluate(element=>getComputedStyle(element).textDecorationLine),/underline/);
@@ -259,7 +259,7 @@ async function verifyCriteriaSummary(page,interact,kind,viewport){
   });
   localStorage.setItem(STORAGE_KEY,JSON.stringify(raw));
  },kind);
- await page.reload({waitUntil:'domcontentloaded'});await page.locator('.filter-button').waitFor();
+ await page.reload({waitUntil:'domcontentloaded'});await page.locator('#workspace-profile-summary').waitFor();
  const before=await state(page),id=kind==='property'?'own-p1':'own-s1',edit=await openSummary(page,interact,kind,id);
  await summaryIncludes(page,'type','Lakás');
  if(kind==='property'){
@@ -293,7 +293,7 @@ async function verifyCriteriaSummary(page,interact,kind,viewport){
  }
  if(kind==='property'){
   await page.evaluate(async()=>{const {STORAGE_KEY}=await import('/model.js'),raw=JSON.parse(localStorage.getItem(STORAGE_KEY));Object.assign(raw.properties.find(item=>item.id==='own-p1'),{type:'Ház',lotArea:640.5,floor:null,balcony:false,elevator:false});localStorage.setItem(STORAGE_KEY,JSON.stringify(raw));});
-  await page.reload({waitUntil:'domcontentloaded'});await page.locator('.filter-button').waitFor();await openSummary(page,interact,kind,id);await summaryIncludes(page,'lotArea',/640[,.]5/,'m²');await interact(page.locator('.criteria-summary-actions [data-action="close"]'));
+  await page.reload({waitUntil:'domcontentloaded'});await page.locator('#workspace-profile-summary').waitFor();await openSummary(page,interact,kind,id);await summaryIncludes(page,'lotArea',/640[,.]5/,'m²');await interact(page.locator('.criteria-summary-actions [data-action="close"]'));
  }
  console.log(`Criteria overview ${kind} ${viewport.name}: all configured values, zero/false distinctions, read-only state, explicit editing, preserved legacy values and aligned bounds passed.`);
 }
