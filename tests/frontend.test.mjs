@@ -5208,3 +5208,28 @@ test('a replayed release reconciles only its pair instead of erasing a newer jud
   else assert.equal(ui.ui.getRecommendations().length,0,'A newer positive judgment removes the stale rejected card');
  }
 });
+
+test('a public rejection release updates its buffered review card before returning to discovery',async()=>{
+ const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState(),active=snapshot.active,original=local.feed()[0],at=new Date().toISOString();
+ const prior={...original,likedYou:false,myDecision:'passed',myDecisionId:'11111111-1111-4111-8111-111111111111',myDecisionAt:at,oppositeDecisionLiked:null};
+ const context={available:true,active,item:prior,myDecision:'passed',myDecisionId:prior.myDecisionId,myDecisionAt:at,compatible:true,compatibilityScore:100,canDecide:false,unavailableReason:'already_passed',credits:snapshot.credits,likeCost:0};
+ let writes=0,ordinary=0,contextReads=0,released=false,holdReturnRead=false,releaseReturnRead;const readContext=async()=>{contextReads++;return context;};
+ const ui=await setup({hosted:true,authenticated:true,hash:'#discover',getListingContext:readContext,apiOverrides:{getState:async()=>{if(holdReturnRead)await new Promise(resolve=>{releaseReturnRead=resolve;});return snapshot;},recommendations:async options=>options?.reviewRejected?{active,items:released?[]:[prior],stage:released?'empty':'exact',hasJudged:!released,hasRejected:!released,reviewRejected:true,nextCursor:null}:{active,items:[],stage:'empty',hasJudged:true,hasRejected:true},decide:async()=>{ordinary++;return {recorded:true};},changeDecision:async()=>{writes++;released=true;return {recorded:true,sourceDecisionId:prior.myDecisionId,decisionId:null,myDecision:null,myDecisionAt:null,decidedAt:at,charged:0,credits:snapshot.credits,hasRejected:false};},getListingContext:readContext}});
+ await ui.click({action:'review-rejected'});ui.ui.openDetails();await settle();assert.ok(ui.document.getElementById('public-listing'));const initialReads=contextReads;
+ await ui.click({action:'decision-change',kind:prior.kind,id:prior.id,change:'release',decisionId:prior.myDecisionId});assert.equal(writes,1);assert.equal(contextReads,initialReads,'A fresh acknowledged release performs no pair reread');assert.equal(ui.ui.getRecommendations()[0].myDecision,null);assert.equal(ui.ui.getRecommendations()[0].myDecisionId,null);assert.equal(ui.ui.getRecommendations()[0].myDecisionAt,null);
+ holdReturnRead=true;try{await ui.click({action:'public-listing-back'});await settle();assert.equal(ui.ctx.location.hash,'#discover');await ui.ui.repaintCachedDiscovery({refill:false});const html=ui.document.getElementById('app').innerHTML;assert.match(html,/data-action="like"/);assert.match(html,/data-action="pass"/);assert.doesNotMatch(html,/data-action="decision-change"|Elutasítás feloldása/);assert.equal(writes,1);assert.equal(ordinary,0,'Returning to discovery never submits another decision');}finally{holdReturnRead=false;releaseReturnRead?.();await settle();}assert.doesNotMatch(ui.document.getElementById('app').innerHTML,/data-decision-id="11111111-1111-4111-8111-111111111111"/,'The authoritative Back refresh cannot restore a retired decision');
+});
+
+test('public replay reconciliation updates or consumes the buffered source using the current pair judgment',async()=>{
+ for(const choice of [null,'passed','liked']){
+  const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState(),active=snapshot.active,original=local.feed()[0],at=new Date().toISOString();
+  const prior={...original,likedYou:false,myDecision:'passed',myDecisionId:'11111111-1111-4111-8111-111111111111',myDecisionAt:at,oppositeDecisionLiked:null},fresh={...original,myDecision:choice,myDecisionId:choice?'22222222-2222-4222-8222-222222222222':null,myDecisionAt:choice?at:null};
+  const context=item=>({available:true,active,item,myDecision:item.myDecision,myDecisionId:item.myDecisionId,myDecisionAt:item.myDecisionAt,compatible:true,compatibilityScore:100,canDecide:!item.myDecision,unavailableReason:item.myDecision?'already_'+item.myDecision:null,credits:snapshot.credits,likeCost:0});
+  let reads=0,writes=0;const readContext=async()=>context(++reads===1?prior:fresh);
+  const ui=await setup({hosted:true,authenticated:true,hash:'#discover',getListingContext:readContext,apiOverrides:{getState:async()=>snapshot,recommendations:async options=>options?.reviewRejected?{active,items:[prior],stage:'exact',hasJudged:true,hasRejected:true,reviewRejected:true,nextCursor:null}:{active,items:[],stage:'empty',hasJudged:true,hasRejected:true},changeDecision:async()=>{writes++;return {recorded:false,sourceDecisionId:prior.myDecisionId,decisionId:null,myDecision:null,charged:0,credits:snapshot.credits};},getListingContext:readContext}});
+  await ui.click({action:'review-rejected'});ui.ui.openDetails();await settle();await ui.click({action:'decision-change',kind:prior.kind,id:prior.id,change:'release',decisionId:prior.myDecisionId});
+  assert.equal(writes,1);assert.equal(reads,2,'A replay reads exactly one fresh pair after opening the detail');
+  if(choice==='liked')assert.equal(ui.ui.getRecommendations().length,0,'A current positive judgment consumes the buffered rejected source');
+  else{assert.equal(ui.ui.getRecommendations()[0].myDecision,choice);assert.equal(ui.ui.getRecommendations()[0].myDecisionId,fresh.myDecisionId);assert.equal(ui.ui.getRecommendationPage().items[0].myDecisionId,fresh.myDecisionId);}
+ }
+});

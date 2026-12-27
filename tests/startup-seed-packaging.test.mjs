@@ -101,6 +101,6 @@ print(json.dumps(results))`;
  for(const [phase,rows] of Object.entries(values)){
   assert.deepEqual(Object.fromEntries(Object.entries(rows).filter(([key])=>key!=='expected')),{seed_interests:280,seed_decisions:288,seed_charges:383,seed_entries:229,seed_balance:2513,seed_notices:334});
   const changed=phase==='changed';
-  assert.deepEqual(rows.expected,{users:17,agents:4,properties:539,searches:557,decisions:changed?291:289,matches:changed?9:8,messages:changed?17:16,reports:changed?1:0,credit_entries:changed?231:230,sum_credits:changed?2510:2512,archived_properties:changed?1:0,payment_orders:0,feedback_packages:1,feedback_invitations:0,feedback_ready_buyers:1,notifications:changed?340:335,read_notifications:22});
+  assert.deepEqual(rows.expected,{users:17,agents:4,properties:539,searches:557,decisions:changed?291:289,matches:changed?9:8,messages:changed?17:16,reports:changed?1:0,credit_entries:changed?231:230,sum_credits:changed?2510:2512,archived_properties:changed?1:0,payment_orders:0,feedback_packages:1,feedback_invitations:0,feedback_ready_buyers:1,notifications:changed?340:335,discovery_subscriptions:6,discovery_enabled:3,discovery_observations:2,read_notifications:22});
  }
 });

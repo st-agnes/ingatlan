@@ -905,15 +905,16 @@ async function reconcileDecisionChangeReplay(scope,item,view,context,result){
  if(!latest||!sameActive(latest.active,scope.active)||decisionPairKey(latest.item)!==decisionPairKey(item)){workspaceNeedsRefresh=true;throw new Error('A profil vagy a hirdetés időközben megváltozott. Frissítsd az oldalt.');}
  const choice=Object.hasOwn(latest,'myDecision')?latest.myDecision:latest.item.myDecision??null;
  const fresh={...latest.item,myDecision:choice,myDecisionId:latest.myDecisionId??latest.item.myDecisionId??null,myDecisionAt:latest.myDecisionAt??latest.item.myDecisionAt??null};
+ const blocked=latest.matchId||latest.existingConnection?.connected||['already_connected','own_listing','agent_pair_forbidden'].includes(latest.unavailableReason);
+ const consumed=choice==='liked'||blocked||latest.compatible!==true||Number(latest.compatibilityScore??fresh.score??0)<20;
+ if(consumed)consumeDiscoveryPair(item);
+ else{feed=feed.map(row=>decisionPairKey(row)===decisionPairKey(item)?fresh:row);if(recommendationPage)recommendationPage={...recommendationPage,items:feed};}
  if(view){
   const receipt={...result,myDecision:choice,myDecisionId:fresh.myDecisionId,decisionId:fresh.myDecisionId,myDecisionAt:fresh.myDecisionAt,decidedAt:fresh.myDecisionAt,matchId:latest.matchId??null};
   view.connection=latest.existingConnection?.connected?latest.existingConnection:null;
   patchPublicDecision(view,{...latest,item:fresh},receipt,choice==='liked',null);
- }else{
-  const blocked=latest.matchId||latest.existingConnection?.connected||['already_connected','own_listing','agent_pair_forbidden'].includes(latest.unavailableReason);
-  if(choice==='liked'||blocked||latest.compatible!==true||Number(latest.compatibilityScore??fresh.score??0)<20){consumeDiscoveryPair(item);await repaintCachedDiscovery({animate:true});}
-  else{feed=feed.map(row=>decisionPairKey(row)===decisionPairKey(item)?fresh:row);if(recommendationPage)recommendationPage={...recommendationPage,items:feed};drawWorkspace();}
- }
+ }else if(consumed)await repaintCachedDiscovery({animate:true});
+ else drawWorkspace();
 }
 async function changeRequestDecision(kind,id,action,{gesture=null,expectedSourceId=null}={}){
  if(busy||!ensureWorkspaceSession()||!['resend','accept','release'].includes(action)||typeof model?.changeDecision!=='function')return;
@@ -931,11 +932,12 @@ async function changeRequestDecision(kind,id,action,{gesture=null,expectedSource
   if(!result||!release()||!applyDecisionReceipt(result,scope))return;
   if(result.recorded===false){await reconcileDecisionChangeReplay(scope,item,view,context,result);return;}
   const myDecision=Object.hasOwn(result,'myDecision')?result.myDecision:action==='release'?null:'liked';
-  const patched={...item,myDecision,myDecisionId:result.myDecisionId||result.decisionId||null,myDecisionAt:result.myDecisionAt||result.decidedAt||null};
+  const patched={...item,myDecision,myDecisionId:myDecision===null?null:result.myDecisionId||result.decisionId||null,myDecisionAt:myDecision===null?null:result.myDecisionAt||result.decidedAt||null};
   if(!currentDecisionScope(scope,{criteria:true,view:true})||view&&view.context!==context)return;
   if(action==='release'){
+   feed=feed.map(row=>decisionPairKey(row)===decisionPairKey(item)?patched:row);if(recommendationPage)recommendationPage={...recommendationPage,items:feed};
    if(view)patchPublicDecision(view,context,{...result,myDecision:null,myDecisionId:null},false,null);
-   else{feed=feed.map(row=>decisionPairKey(row)===decisionPairKey(item)?patched:row);if(recommendationPage)recommendationPage={...recommendationPage,items:feed};drawWorkspace();}
+   else drawWorkspace();
    return;
   }
   consumeDiscoveryPair(item);imageIndex=0;const match=await resolveDecisionMatch(result,scope);
