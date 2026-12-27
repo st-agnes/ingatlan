@@ -154,13 +154,40 @@ export function listingOtherConnectionMarkup(){
  // explaining which of the viewer's own profiles originally connected.
  return '';
 }
+export function requestDecisionPanelMarkup(context,{className='',reviewRejected=false,cost,at=Date.now()}={}) {
+ const item=context?.item||context||{},mine=Object.hasOwn(context||{},'myDecision')?context.myDecision:item.myDecision;
+ if(context?.unavailableReason==='own_listing'||context?.matchId||item.matchId||context?.existingConnection?.connected||!['liked','passed'].includes(mine))return '';
+ const ownId=context?.myDecisionId??item.myDecisionId,ownAt=context?.myDecisionAt??item.myDecisionAt??(mine==='liked'?item.sentAt??item.likedAt:null),
+   otherLiked=context?.oppositeDecisionLiked??item.oppositeDecisionLiked,otherAt=context?.oppositeDecisionAt??item.oppositeDecisionAt,
+   incomingAt=otherLiked===true?otherAt??item.likedAt:null,now=typeof at==='number'?at:Date.parse(at),
+   ownTime=Date.parse(ownAt||''),incomingTime=Date.parse(incomingAt||''),days=Number.isFinite(ownTime)?Math.max(0,Math.floor((now-ownTime)/86400000)):0,
+   expired=Number.isFinite(ownTime)&&now>=ownTime+14*86400000,validIncoming=otherLiked===true&&Number.isFinite(incomingTime)&&now<incomingTime+14*86400000,
+   date=value=>Number.isFinite(Date.parse(value||''))?new Intl.DateTimeFormat('hu-HU',{year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(value)):'ismeretlen időpont',
+   name=publicUserFirstName({firstName:item.ownerFirstName})||'A hirdető',kind=item.kind||(context?.active?.kind==='property'?'search':'property');
+ if(!ownId)return '';
+ let message='',status='',action=null,label='';
+ if(mine==='liked'){
+   if(otherLiked===false){message=`Kapcsolatfelvételi kérelmed elutasítva: ${date(otherAt)}`;status='Visszautasított kérelem';}
+   else if(expired){message=`Kapcsolatfelvételi kérelem elküldve: ${date(ownAt)}`;status='Lejárt';if(otherLiked==null){action='resend';label='Újraküldés';}}
+   else message=Number.isFinite(ownTime)?`Kapcsolatfelvételi kérelem elküldve ${days} napja`:INTEREST_SENT_MESSAGE;
+ }else{
+   message=otherLiked===true?`${name} kapcsolatfelvételi kérelmét elutasítottad: ${date(ownAt)}`:`Ezt az ajánlatot elutasítottad: ${date(ownAt)}`;
+   action=validIncoming?'accept':'release';label=validIncoming?'Mégis elfogadom':'Elutasítás feloldása';
+ }
+ const price=Math.max(0,Number(cost??context?.likeCost)||0),paid=action&&action!=='release'&&price>0?` <span class="decision-credit-cost">${esc(price)} kredit</span>`:'',
+   button=action&&ownId?`<button type="button" class="btn btn-orange request-decision-change" data-action="decision-change" data-change="${esc(action)}" data-kind="${esc(kind)}" data-id="${esc(item.id)}" data-decision-id="${esc(ownId)}">${esc(label)}${paid}</button>`:'',
+   next=reviewRejected&&mine==='passed'?'<button type="button" class="btn btn-outline" data-action="review-rejected-next">Marad az elutasítás, lássuk a következőt!</button>':'';
+ return `<div class="decision-dock request-status-panel request-decision-panel${className?' '+esc(className):''}" role="group" aria-label="Kapcsolatfelvételi kérelem" data-decision="${esc(mine)}"><p class="decision-dock-message request-decision-message" role="status">${esc(message)}</p>${status?`<p class="request-decision-status">${esc(status)}</p>`:''}${button||next?`<div class="request-decision-actions">${button}${next}</div>`:''}</div>`;
+}
 export function listingDecisionMarkup(context,{kind,connection,returnPage=null}={}){
  if(!['property','search'].includes(kind)||context?.unavailableReason==='own_listing')return '';
  const scoped=listingScopedConnection(context,{kind,connection}),matchId=context?.matchId||scoped?.matchId;
  if(matchId)return connectionQuickActionsMarkup({id:matchId,partner:scoped?.contact||{},unread:scoped?.unread},{chatAction:'public-listing-open-chat',className:'public-listing-decision-dock public-listing-decisions public-listing-mutual-dock'});
  const active=context?.active;
  if(context?.unavailableReason==='own_listing'||!active||active.kind!==(kind==='property'?'search':'property')||!context.item)return '';
- const chosen=context.myDecision||(context.matchId?'liked':null);
+ const chosen=Object.hasOwn(context,'myDecision')?context.myDecision:context.item.myDecision||(context.matchId?'liked':null);
+ const requestPanel=requestDecisionPanelMarkup(context,{className:'public-listing-decision-dock public-listing-decisions'});
+ if(requestPanel)return requestPanel;
  if(!chosen&&(!context.compatible||!context.canDecide))return '';
  const cost=Math.max(0,Number(context.likeCost)||0);
  const message=context.matchId?'Már kapcsolatban vagytok.':chosen==='liked'?INTEREST_SENT_MESSAGE:chosen==='passed'?'Ezt az ajánlatot már elutasítottad.':'';
