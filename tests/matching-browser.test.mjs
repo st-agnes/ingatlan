@@ -317,6 +317,8 @@ async function verifyDecisionFeedback(browser){
    if(kind==='search'){
     await advance('like',{selector:'#candidate .property-photo-tile img'});
     const writes=await page.evaluate(()=>window.discoveryWrites);
+    await touchDrag(page,'#candidate .property-photo-tile img',30);
+    assert.equal(await page.evaluate(()=>window.discoveryWrites),writes,'A short drag does not decide');
     await page.locator('#candidate .property-photo-tile').first().tap();await page.locator('.property-photo-lightbox[open]').waitFor();
     await page.locator('.property-photo-lightbox-close').tap();assert.equal(await page.evaluate(()=>window.discoveryWrites),writes,'A normal photo tap retains its gallery behavior');
    }

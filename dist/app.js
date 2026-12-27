@@ -4160,7 +4160,7 @@ async function decide(liked,{gesture=null}={}){
   // Retire a refresh started before this acknowledged decision. Its older
   // account/feed snapshot must not restore the card or pre-charge balance.
   cancelWorkspaceRead();workspaceLoading=false;workspaceError='';
-  if(document.querySelector('.modal')===originModal)closeModal(true);
+  if(originModal&&document.querySelector('.modal')===originModal)closeModal(true);
   acceptFeedbackPrompt(normalizeFeedbackPrompt(result.feedbackPrompt));await repaintCachedDiscovery({animate:true});
   if(!currentDecisionScope(scope,{view:true})||document.querySelector('.modal')&&document.querySelector('.modal')!==originModal||feedbackPrompt||deferredFeedbackPrompt)return;
   const match=await resolveDecisionMatch(result,scope);if(presentation!==discoveryDecisionSequence||!currentDecisionScope(scope,{view:true}))return;
@@ -4218,7 +4218,7 @@ document.addEventListener('pointerdown',event=>{
  if(event.isPrimary===false||event.button!==undefined&&event.button!==0||!discoveryGestureReady())return;
  const card=event.target.closest?.('#candidate');
  if(!card||event.target.closest('input,textarea,select,[contenteditable="true"]')||!feed[0])return;
- resetDiscoveryDrag();stopRecommendationArrival(card);
+ discoverySuppressedClick=null;resetDiscoveryDrag();stopRecommendationArrival(card);
  discoveryDrag={card,scope:captureDecisionScope(feed[0]),id:event.pointerId,x:event.clientX,y:event.clientY,locked:false};
 });
 document.addEventListener('pointermove',event=>{
