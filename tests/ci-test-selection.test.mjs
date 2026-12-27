@@ -179,6 +179,22 @@ test('test-only changes select each actual owner, including dual-use offline sui
   assert.deepEqual(selected('backend/onboarding-store.py').jobs, ['onboarding-integration', 'build-and-test']);
 });
 
+test('decision lifecycle and discovery alert tests select only their .NET and MySQL owner', () => {
+  const paths=['backend/Otthonra.Tests/DecisionLifecycleTests.cs','backend/Otthonra.Tests/DiscoveryAlertsTests.cs'];
+  for(const path of paths){
+    assert.equal(classifyPath(path).kind,'selected',path);
+    assert.deepEqual(TEST_OWNERS[path].jobs,['build-and-test'],path);
+    assert.deepEqual(TEST_OWNERS[path].browserGroups,[],path);
+    const plan=selected(path);assert.equal(plan.mode,'selected');assert.deepEqual(plan.jobs,['build-and-test']);assert.deepEqual(plan.browserGroups,[]);
+  }
+  assert.deepEqual(selected(...paths).jobs,['build-and-test']);
+  assert.deepEqual(selected(...paths).browserGroups,[]);
+  for(const path of ['backend/Otthonra.Api/DecisionLifecycle.cs','backend/Otthonra.Api/DiscoveryAlerts.cs']){
+    assert.equal(classifyPath(path).kind,'full',path);
+    fullCoverage(selected(path));
+  }
+});
+
 test('shared test helpers retain all consumers including actual hosted browsers', () => {
   for (const path of ['tests/editor-browser-helpers.mjs', 'tests/map-browser-network.mjs']) {
     const plan = selected(path);
