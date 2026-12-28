@@ -25,6 +25,7 @@ const profileActivityVersion='20261212-profile-activity-and-match-views';
 const activityStatisticsVersion='20261213-profile-activity-statistics';
 const wholeSearchRoomsVersion='20261221-whole-search-room-bounds';
 const constructionYearVersion='20261221-construction-year-and-lift-floors';
+const reconsiderVersion='20261228-decision-reconsideration';
 const requestedAt=new Date(Date.now()-60000),timestamp=offset=>new Date(requestedAt.getTime()+offset).toISOString();
 const readUser='otthonra_init_readonly_ci',readPassword='ci-only-deployment-read-password';
 const children=new Set(),pause=milliseconds=>new Promise(done=>setTimeout(done,milliseconds));
@@ -260,6 +261,18 @@ function locationStorage(){
   selections:query('SELECT SearchRequestId,LocationId,SortOrder FROM SearchLocations ORDER BY SearchRequestId,SortOrder,LocationId')
  };
 }
+function decisionReconsiderationStorage(){
+ const clause=query("SELECT CHECK_CLAUSE FROM information_schema.CHECK_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_NAME='CK_DecisionChangeReceipt_Action'");
+ assert.match(clause,/reconsider/,'Fresh and upgraded receipt CHECKs must permit atomic reconsideration.');
+ assert.equal(query(`SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='${reconsiderVersion}'`),'1','Serving requires the completed receipt-action upgrade.');
+ return query(`SELECT AppliedAt FROM __OtthonraSchemaVersions WHERE Version='${reconsiderVersion}'`);
+}
+function legacyReconsiderationFixture(){
+ query(`ALTER TABLE DecisionChangeReceipts DROP CHECK CK_DecisionChangeReceipt_Action,
+  ADD CONSTRAINT CK_DecisionChangeReceipt_Action CHECK (Action IN ('resend','accept','release'));
+  DELETE FROM __OtthonraSchemaVersions WHERE Version='${reconsiderVersion}'`);
+ assert.doesNotMatch(query("SELECT CHECK_CLAUSE FROM information_schema.CHECK_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_NAME='CK_DecisionChangeReceipt_Action'"),/reconsider/);
+}
 function legacyNeighborhoodFixture(id){
  // This smoke owns a stopped disposable CI database. Normal application starts
  // never add the retired column; only this pre-upgrade fixture reconstructs it.
@@ -430,6 +443,14 @@ try{
  assert.equal(sentinel(),'ci recovered deployment sentinel\t775','Ordinary Production must ignore the enabled disposable-seed flag.');
  assert.equal(query("SELECT COUNT(*) FROM __OtthonraTestSeeds WHERE RevisionId='ci-deployment-production'"),'0');
  assert.equal(query("SELECT CONCAT(SeedTestFixtures,':',SeedDemo) FROM __OtthonraDeploymentInitializations WHERE DeploymentId='ci-deployment-production'"),'0:0');
+ decisionReconsiderationStorage();
+ const reconsiderReceipts=()=>query("SELECT Id,ActorUserId,SourceDecisionId,Action,IFNULL(CreatedDecisionId,'NULL'),CreatedAt FROM DecisionChangeReceipts ORDER BY Id");
+ const originalReconsiderReceipts=reconsiderReceipts();
+ legacyReconsiderationFixture();
+ await rejectsServing({...production,ConnectionStrings__MySql:readOnly.ConnectionStrings__MySql});
+ assert.equal(query(`SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='${reconsiderVersion}'`),'0','Read-only serving cannot apply the missing action upgrade.');
+ assert.doesNotMatch(query("SELECT CHECK_CLAUSE FROM information_schema.CHECK_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_NAME='CK_DecisionChangeReceipt_Action'"),/reconsider/);
+ assert.equal(reconsiderReceipts(),originalReconsiderReceipts,'An unavailable schema must leave all source and billing receipts unchanged.');
  const beforeDerivedDrop=locationStorage();
  legacyNeighborhoodFixture(receiptProperty.id);
  const beforeRejectedServing=locationStorage(),beforeRejectedReceipts=receipts();
@@ -463,12 +484,16 @@ DELIMITER ;
  }finally{query('DROP TRIGGER ci_neighborhood_label_drop_failure',{admin:true});}
  await Promise.all([initialize(derivedDeployment),initialize(derivedDeployment,{port:5001})]);
  const derivedAppliedAt=derivedNeighborhoodStorage();
+ const reconsiderAppliedAt=decisionReconsiderationStorage();
+ assert.equal(reconsiderReceipts(),originalReconsiderReceipts,'Extending the CHECK must retain immutable decision-change receipts.');
  assert.deepEqual(locationStorage(),beforeDerivedDrop,'Dropping legacy display text must preserve all IDs, points, memberships, ordered choices and original creation receipts.');
  assert.equal(query("SELECT COUNT(*) FROM __OtthonraDeploymentInitializations WHERE DeploymentId='ci-deployment-derived-neighborhoods'"),'1');
  assert.equal(sentinel(),'ci recovered deployment sentinel\t775','An ordinary Production upgrade must preserve existing accounts and credits.');
  const derivedReceipts=receipts(),derivedArtifacts=artifacts();
  await initialize(derivedDeployment);
  assert.equal(derivedNeighborhoodStorage(),derivedAppliedAt);
+ assert.equal(decisionReconsiderationStorage(),reconsiderAppliedAt,'Repeated initialization preserves the completed action upgrade receipt.');
+ assert.equal(reconsiderReceipts(),originalReconsiderReceipts);
  assert.equal(receipts(),derivedReceipts);assert.equal(artifacts(),derivedArtifacts);
  await serve(derivedDeployment,async({origin})=>{
   const replay=await api(origin,'/api/properties',{token:receiptToken,method:'POST',body:receiptInput});
@@ -683,7 +708,7 @@ DELIMITER ;
  const recoveredArtifacts=artifacts();
  await serve(local,async()=>assert.equal(sentinel(),'ci migration recovery sentinel\t774','A restart after successful reseeding must preserve subsequent edits.'));
  assert.equal(artifacts(),recoveredArtifacts,'Recovery must finish once; the next same-revision start must preserve all initialization markers.');
- console.log('Deployment initialization passed: concurrent exactly-once completion, read-only serving/restarts, immutable receipts, mismatch failures, new-deployment reset, retry/old-deployment safety, Production seed guards, legacy neighborhood-column removal with preserved points/memberships/keyed retries, additive message-read upgrade with interrupted receipt/restart preservation, canonical geometry repair and durable same-revision TEST migration recovery.');
+ console.log('Deployment initialization passed: concurrent exactly-once completion, read-only serving/restarts, immutable receipts, mismatch failures, new-deployment reset, retry/old-deployment safety, Production seed guards, legacy reconsideration-CHECK upgrade without receipt changes, legacy neighborhood-column removal with preserved points/memberships/keyed retries, additive message-read upgrade with interrupted receipt/restart preservation, canonical geometry repair and durable same-revision TEST migration recovery.');
 }finally{
  await Promise.allSettled([...children].map(stop));
  if(readUserCreated)query(`DROP USER '${readUser}'@'%'`,{admin:true});

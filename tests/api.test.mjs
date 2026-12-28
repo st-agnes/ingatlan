@@ -1739,6 +1739,15 @@ test('decision changes capture the source decision and request identity without 
  globalThis.fetch=async()=>response({sourceDecisionId:item.myDecisionId,decisionId:null,myDecision:null,myDecisionAt:null,decidedAt:at,action:'release',charged:0,credits:23,recorded:true,matchCreated:false});const released=await api.changeDecision(item,'release',{requestId});assert.equal(released.myDecision,null);assert.equal(released.myDecisionId,null);assert.equal(released.myDecisionAt,null);assert.equal(released.decisionId,null);
 });
 
+test('reconsider posts a single explicit source-bound change and keeps its credit and match receipt',async()=>{
+ const api=adapter(),item={kind:'property',myDecisionId:'source-negative',pair:{propertyId:ids.property,searchId:ids.search}},requestId='cfca6d4c-e23f-4d4a-9b1d-0616ec9a7124',calls=[];
+ globalThis.fetch=async(url,options)=>{calls.push({url,options});return response({sourceDecisionId:item.myDecisionId,decisionId:'new-positive',myDecision:'liked',decidedAt:'2026-12-01T10:00:00Z',charged:1,credits:23,recorded:true,matchCreated:false});};
+ const result=await api.changeDecision(item,'reconsider',{requestId,resolveMatch:false});
+ assert.equal(calls.length,1);assert.equal(calls[0].url,'https://api.example.hu/api/decisions/source-negative/change');assert.deepEqual(JSON.parse(calls[0].options.body),{action:'reconsider',requestId});
+ assert.equal(result.myDecision,'liked');assert.equal(result.myDecisionId,'new-positive');assert.equal(result.charged,1);assert.equal(result.credits,23);assert.equal(result.action,'reconsider');
+ globalThis.fetch=async()=>{calls.push({lost:true});return response({message:'Bizonytalan válasz'},503);};await assert.rejects(api.changeDecision(item,'reconsider',{requestId}),/Bizonytalan/);assert.equal(calls.length,2,'A paid reconsideration is never automatically retried');
+});
+
 test('reviewRejected feed and listing contexts preserve current own and opposite decision metadata with safe public entities',async()=>{
  const api=adapter(),at='2026-12-01T10:00:00Z',metadata={myDecisionId:'own-negative',myDecisionAt:at,myDecision:'passed',oppositeDecisionId:'other-positive',oppositeDecisionAt:at,oppositeDecisionLiked:true},raw={property:{...property,email:'PRIVATE_EMAIL',phone:'PRIVATE_PHONE'},searchRequest:search,...metadata,likedYou:true,incomingDecisionId:'other-positive',likedAt:at,compatibilityScore:83},urls=[];
  api.active={kind:'search',id:ids.search};

@@ -885,10 +885,10 @@ test('messages list contains only real exchanges, sorted by actual latest messag
 });
 
 test('new message searches all active matches and an empty match enters the inbox only after its first send',async()=>{
- const t=await setup({captureAnimationFrames:true}),empty=t.model.matches({activeOnly:true}).find(row=>!row.messages.length),state=t.model.getState();await t.click({page:'messages'});
+ const t=await setup({captureAnimationFrames:true,captureTimers:true}),empty=t.model.matches({activeOnly:true}).find(row=>!row.messages.length),state=t.model.getState();await t.click({page:'messages'});
  assert.doesNotMatch(t.document.getElementById('app').innerHTML,new RegExp('data-conversation-id="'+empty.id+'"'));await t.click({action:'new-message'});let modal=t.document.getElementById('modal-root').innerHTML;
  for(const row of t.model.matches({activeOnly:true}))assert.ok(modal.includes('data-action="start-chat" data-id="'+row.id+'"'));
- const query=t.document.getElementById('new-message-search');query.value=empty.partner.name;query.handlers.input({currentTarget:query});modal=t.document.getElementById('new-message-results').innerHTML;assert.ok(modal.includes('data-id="'+empty.id+'"'));
+ const query=t.document.getElementById('new-message-search');assert.notEqual(t.document.activeElement,query);for(const timer of t.timers.filter(row=>row.delay===30))timer.callback();assert.notEqual(t.document.activeElement,query,'Opening a new-message picker never raises the mobile keyboard');query.value=empty.partner.name;query.handlers.input({currentTarget:query});modal=t.document.getElementById('new-message-results').innerHTML;assert.ok(modal.includes('data-id="'+empty.id+'"'));
  query.value='Nincs ilyen hirdetés 987';query.handlers.input({currentTarget:query});assert.equal(t.document.getElementById('new-message-results').innerHTML,'');assert.equal(t.document.getElementById('new-message-empty').hidden,false);
  query.value='';query.handlers.input({currentTarget:query});await t.click({action:'start-chat',id:empty.id});assert.equal(t.ctx.location.hash,'#messages/chat/'+empty.id);assert.equal(t.document.getElementById('chat-messages').dataset.matchId,empty.id);assert.doesNotMatch(t.document.getElementById('app').innerHTML,/data-conversation-id=/);assert.deepEqual(t.model.getState().active,state.active);assert.equal(t.model.getState().credits,state.credits);
  const form=t.document.getElementById('chat-form'),input=t.document.getElementById('chat-message-input');input.value='Első üzenet';form.values={message:input.value};await form.handlers.submit({preventDefault(){},currentTarget:form});await settle();assert.equal(t.document.getElementById('chat-form'),form,'Sending preserves the mounted composer');assert.equal(input.value,'');assert.match(t.document.getElementById('chat-messages').innerHTML,/Első üzenet/);
@@ -1746,10 +1746,35 @@ test('owned search cards use the discovery hierarchy and preserve private criter
  for(const [index,id] of ['own-s1','own-s2'].entries()){
   const card=cards[index],footer=card.slice(card.indexOf('<footer class="owned-search-actions">'));assert.match(card,/data-owned-profile-title=/);assert.ok(card.indexOf('owned-search-facts')<card.indexOf('owned-search-actions'));
   for(const action of ['property-insights','activate-one','edit','delete'])assert.ok(footer.includes('data-action="'+action+'" data-kind="search" data-id="'+id+'"'));
-  assert.ok(footer.indexOf('property-insights-button')<footer.indexOf('entity-actions'),'Statistics and other actions occupy the two footer rows');assert.match(footer,index===0?/>Felfedezés<\/button>/:/>Aktiválás<\/button>/);
+  assert.ok(footer.indexOf('property-insights-button')<footer.indexOf('entity-actions'),'Statistics and other actions occupy the two footer rows');assert.match(footer,/>Felfedezés<\/button>/);assert.doesNotMatch(footer,/>Aktiválás<\/button>/);
  }
  const owned=t.model.getState().searches.find(item=>item.id==='own-s1');assert.equal(owned.minPrice,0);assert.equal(owned.maxPrice,80);assert.equal(owned.publicMaxPrice,70);assert.equal(owned.balcony,false);assert.equal(owned.elevator,false,'Rendering never rewrites false or optional criteria');
  await t.click({page:'properties'});const propertyHtml=t.document.getElementById('app').innerHTML;assert.doesNotMatch(propertyHtml,/owned-search-card|owned-search-actions/);assert.match(propertyHtml,/<article class="entity-card" data-owned-profile-title=/);assert.match(propertyHtml,/<div class="entity-card-image"><img/);assert.match(propertyHtml,/<div class="entity-card-content">[\s\S]*?<h3><a class="own-profile-link"/);
+});
+
+test('owned profile header bells expose both subscription states without rereading the workspace',async()=>{
+ for(const kind of ['property','search']){
+  const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState(),owned=snapshot[kind==='property'?'properties':'searches'].find(row=>row.ownerId===snapshot.user.id&&!row.archived),writes=[];owned.discoveryAlertsEnabled=false;let reads=0;
+  const ui=await setup({hosted:true,authenticated:true,apiOverrides:{getState:async()=>{reads++;return structuredClone(snapshot);},setDiscoveryAlerts:async(k,id,enabled)=>{writes.push({kind:k,id,enabled});return {kind:k,id,enabled};}}});
+  await ui.click({page:kind==='property'?'properties':'searches'});const initialReads=reads;
+  let html=ui.document.getElementById('app').innerHTML,card=[...html.matchAll(/<article class="entity-card[^>]*[\s\S]*?<\/article>/g)].map(match=>match[0]).find(markup=>markup.includes('data-id="'+owned.id+'"'));
+  assert.ok(card);const headerEnd=card.indexOf('<div class="entity-card-content">');assert.ok(card.indexOf('owned-profile-alert')<headerEnd,'Notification preferences live in the header, above the body and management actions');
+  assert.match(card,/owned-profile-alert is-disabled/);assert.match(card,/aria-label="Ajánlásértesítések bekapcsolása"/);assert.match(card,/aria-pressed="false"/);assert.doesNotMatch(card,/owned-profile-settings/);
+  assert.match(html,new RegExp('data-action="new" data-kind="'+kind+'"[^>]*>[\\s\\S]*?Új '+(kind==='property'?'ingatlan':'keresés')+'<\\/button>'));assert.match(html,/page-heading owned-profiles-heading/);
+  await ui.click({action:'discovery-alert-toggle',kind,id:owned.id,enabled:'true'});
+  assert.deepEqual(writes,[{kind,id:owned.id,enabled:true}]);assert.equal(reads,initialReads,'Changing a profile notification preference does not reload the workspace');
+  html=ui.document.getElementById('app').innerHTML;card=[...html.matchAll(/<article class="entity-card[^>]*[\s\S]*?<\/article>/g)].map(match=>match[0]).find(markup=>markup.includes('data-id="'+owned.id+'"'));
+  assert.match(card,/owned-profile-alert is-enabled/);assert.match(card,/aria-pressed="true"/);assert.match(card,/aria-label="Ajánlásértesítések kikapcsolása"/);
+  await ui.click({action:'discovery-alert-toggle',kind,id:owned.id,enabled:'false'});assert.equal(writes.at(-1).enabled,false);assert.equal(reads,initialReads);
+ }
+ const css=await fs.readFile(new URL('../dist/style.css',import.meta.url),'utf8');assert.match(css,/\.owned-profiles \.own-profile-link\{[^}]*text-decoration:underline/);assert.match(css,/\.owned-profile-alert\.is-disabled \.owned-profile-alert-icon::after/);
+});
+test('owned profile discovery actions open recommendations for both the current and another profile',async()=>{
+ const raw=accountFixture(()=>{}),ui=await setup({initialRaw:raw});
+ for(const id of ['own-s1','own-s2']){
+  await ui.click({page:'searches'});await ui.click({action:'activate-one',kind:'search',id});assert.equal(ui.ctx.location.hash,'#discover');assert.equal(ui.model.getState().active.id,id);
+ }
+ await ui.click({page:'properties'});await ui.click({action:'activate-one',kind:'property',id:'own-p1'});assert.equal(ui.ctx.location.hash,'#discover');assert.equal(ui.model.getState().active.id,'own-p1');
 });
 
 test('matched search titles remain linked in their cover without duplicating the title in the card body',async()=>{
@@ -2216,7 +2241,7 @@ test('buffered discovery automatically continues after a short exact batch and l
  t.setFailed(true);await t.click({action:'pass'});assert.equal(t.ui.getRecommendations()[0].id,first);assert.equal(t.document.getElementById('toast').textContent,'Átmeneti mentési hiba');assert.deepEqual(t.calls,{...initial,writes:1},'A failed mutation neither consumes nor triggers reads');
  t.setFailed(false);for(let index=0;index<3;index++)await t.click({action:'pass'});
  await settle();assert.equal(t.ui.getRecommendations().length,1);assert.equal(t.ui.getRecommendations()[0].title,'Automatikus részleges ajánlat');assert.equal(t.calls.feed,initial.feed+1,'Exact exhaustion fetches one partial batch without another user action');assert.equal(t.calls.state,initial.state);assert.equal(t.calls.pending,initial.pending);assert.doesNotMatch(t.document.getElementById('app').innerHTML,/Elfogytak a tökéletes egyezések|data-action="approximate-accept"/);
- await t.click({action:'pass'});await settle();assert.equal(t.ui.getRecommendations().length,0);assert.equal(t.calls.feed,initial.feed+1,'A short exhausted partial batch does not trigger a repeat request');assert.match(t.document.getElementById('app').innerHTML,/Minden, a keresésed alapján szóba jöhető ingatlant végignéztél egyelőre|Még nincs a keresésed alapján szóba jöhető ingatlan/);
+ await t.click({action:'pass'});await settle();assert.equal(t.ui.getRecommendations().length,0);assert.equal(t.calls.feed,initial.feed+1,'A short exhausted partial batch does not trigger a repeat request');assert.match(t.document.getElementById('app').innerHTML,/Egyelőre minden, a keresésed alapján szóba jöhető ingatlant végignéztél|Még nincs a keresésed alapján szóba jöhető ingatlan/);
 });
 
 test('a late exact refill whose snapshot was consumed continues once into partial discovery',async()=>{
@@ -2377,7 +2402,7 @@ test('a late automatic partial response cannot transfer recommendations to anoth
   const snapshot={active,items:[{...seed,score:75,isExact:false}],stage:'approximate'};return held?pending.then(()=>snapshot):snapshot;
  }}});
  held=true;t.ui.markDiscoveryStale();const loading=t.ui.render();await settle();local.activate('search','own-s2');await t.ui.render();release();await loading;
- assert.equal(t.ui.getModelState().active.id,'own-s2');assert.equal(t.document.getElementById('candidate'),null);assert.match(t.document.getElementById('app').innerHTML,/Minden, a keresésed alapján szóba jöhető ingatlant végignéztél egyelőre|Még nincs a keresésed alapján szóba jöhető ingatlan/);assert.doesNotMatch(t.document.getElementById('app').innerHTML,/approximate-accept/);
+ assert.equal(t.ui.getModelState().active.id,'own-s2');assert.equal(t.document.getElementById('candidate'),null);assert.match(t.document.getElementById('app').innerHTML,/Egyelőre minden, a keresésed alapján szóba jöhető ingatlant végignéztél|Még nincs a keresésed alapján szóba jöhető ingatlan/);assert.doesNotMatch(t.document.getElementById('app').innerHTML,/approximate-accept/);
 });
 
 test('search specialization stays on seller recommendations and is omitted from owned search cards',async()=>{
@@ -5164,8 +5189,8 @@ test('rejected discovery uses bounded review continuation, local skip and explic
  const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState(),active=snapshot.active,original=local.feed()[0],reads=[],writes=[];let ordinary=0;
  const rejected={...original,myDecision:'passed',myDecisionId:'11111111-1111-4111-8111-111111111111',myDecisionAt:new Date(Date.now()-86400000).toISOString(),oppositeDecisionLiked:null};
  const ui=await setup({hosted:true,authenticated:true,hash:'#discover',apiOverrides:{getState:async()=>snapshot,recommendations:async options=>{reads.push(options);return options?.reviewRejected?{active,items:options.cursor?[]:[rejected],stage:options.cursor?'empty':'exact',hasJudged:true,hasRejected:true,reviewRejected:true,nextCursor:options.cursor?null:'next-rejected-page'}:{active,items:[],stage:'empty',hasJudged:true,hasRejected:true};},decide:async()=>{ordinary++;return {recorded:true};},changeDecision:async(item,action,options)=>{writes.push({item,action,options});return {recorded:true,sourceDecisionId:item.myDecisionId,myDecision:null,decisionId:null,charged:0,credits:snapshot.credits,hasRejected:false};}}});
- assert.match(ui.document.getElementById('app').innerHTML,/Minden, a keresésed alapján szóba jöhető ingatlant végignéztél egyelőre/);
- await ui.click({action:'review-rejected'});assert.equal(reads.at(-1).reviewRejected,true);assert.match(ui.document.getElementById('app').innerHTML,/Elutasítás feloldása/);
+ assert.match(ui.document.getElementById('app').innerHTML,/Egyelőre minden, a keresésed alapján szóba jöhető ingatlant végignéztél/);
+ await ui.click({action:'review-rejected'});assert.equal(reads.at(-1).reviewRejected,true);assert.match(ui.document.getElementById('app').innerHTML,/Mégis vegyük fel/);
  await ui.click({action:'review-rejected-next'});await settle();assert.equal(ordinary,0);assert.equal(writes.length,0);assert.equal(reads.at(-1).cursor,'next-rejected-page');
  const second=await setup({hosted:true,authenticated:true,hash:'#discover',apiOverrides:{getState:async()=>snapshot,recommendations:async options=>options?.reviewRejected?{active,items:[rejected],stage:'exact',reviewRejected:true}:{active,items:[],stage:'empty',hasJudged:true,hasRejected:true},decide:async(item,liked,options)=>{writes.push({item,action:'normal-interest',options});return {recorded:true,myDecision:liked?'liked':'passed',charged:0,credits:snapshot.credits};},changeDecision:async(item,action,options)=>{writes.push({item,action,options});return {recorded:true,sourceDecisionId:item.myDecisionId,myDecision:null,decisionId:null,charged:0,credits:snapshot.credits,hasRejected:false};}}});
  await second.click({action:'review-rejected'});const priorWrites=writes.length;await second.click({action:'decision-change',kind:rejected.kind,id:rejected.id,change:'release',decisionId:'retired-negative'});assert.equal(writes.length,priorWrites,'A stale source button cannot change a replacement judgment');await second.click({action:'decision-change',kind:rejected.kind,id:rejected.id,change:'release',decisionId:rejected.myDecisionId});
@@ -5176,7 +5201,7 @@ test('incoming history separates rejected requests after expired requests and ke
  const local=createModel({getItem:()=>JSON.stringify(incomingFixture()),setItem(){}}),snapshot=local.getState(),rows=local.incomingLikes().items,at=new Date().toISOString();
  const items=[{...rows[0],status:'pending',isExpired:false,expiresAt:new Date(Date.now()+86400000).toISOString()},{...rows[1],status:'expired',isExpired:true,expiresAt:new Date(Date.now()-86400000).toISOString()},{...rows[0],id:'rejected-history',status:'rejected',myDecision:'passed',myDecisionAt:at,rejectedAt:at}];
  const ui=await setup({hosted:true,authenticated:true,apiOverrides:{getState:async()=>snapshot,incomingLikes:async()=>({active:snapshot.active,items,total:3,hasMore:false})}});await ui.click({page:'incoming'});
- const html=ui.document.getElementById('app').innerHTML;assert.ok(html.indexOf('Lejárt kérelmek')<html.indexOf('Elutasított kérelmek'));assert.match(html,/is-rejected/);assert.match(html,/Elutasítva/);
+ const html=ui.document.getElementById('app').innerHTML;assert.ok(html.indexOf('Lejárt kérelmek')<html.indexOf('Elutasított kérelmek'));assert.match(html,/is-rejected/);assert.match(html,/Elutasítva/);assert.match(html,/<span>Lejárt:<\/span> <time/,'The expiry prefix and its date keep a visible separator');
  const css=await fs.readFile(new URL('../dist/style.css',import.meta.url),'utf8');assert.match(css,/\.connection-card\.is-expired \.activity-new-label\{[^}]*background:#dfe2dc/);
 });
 
@@ -5192,7 +5217,7 @@ test('releasing an API already_passed context restores normal detail decisions w
  const prior={...candidate,myDecision:'passed',myDecisionId:'11111111-1111-4111-8111-111111111111',myDecisionAt:new Date(Date.now()-86400000).toISOString(),oppositeDecisionLiked:null};
  const context={available:true,active:snapshot.active,item:prior,myDecision:'passed',myDecisionId:prior.myDecisionId,myDecisionAt:prior.myDecisionAt,compatible:true,canDecide:false,unavailableReason:'already_passed',credits:snapshot.credits,likeCost:0};
  const ui=await setup({hosted:true,authenticated:true,hash:'#listing/property/'+key,getListingContext:async()=>{contextReads++;return context;},apiOverrides:{getState:async()=>snapshot,changeDecision:async()=>{writes++;return {recorded:true,sourceDecisionId:prior.myDecisionId,decisionId:null,myDecision:null,charged:0,credits:snapshot.credits,hasRejected:false};}}});
- assert.match(ui.document.getElementById('app').innerHTML,/Elutasítás feloldása/);
+ assert.match(ui.document.getElementById('app').innerHTML,/Mégis vegyük fel/);
  const initial=contextReads;await ui.click({action:'decision-change',kind:'property',id:candidate.id,change:'release'});
  assert.equal(writes,1);assert.equal(contextReads,initial);const released=ui.ui.getPublicListingContext();assert.equal(released.myDecision,null);assert.equal(released.myDecisionId,null);assert.equal(released.unavailableReason,null);assert.equal(released.canDecide,true);assert.match(publicListingHelpers.listingDecisionMarkup(released,{kind:'property'}),/data-action="public-listing-decision"/);
 });
@@ -5248,4 +5273,68 @@ test('an explicit resend retry reuses its receipt after a balance refresh while 
  assert.equal(calls.length,2,'A known request identity can reconcile without buying credits again');assert.equal(calls[0].options.requestId,calls[1].options.requestId);assert.match(calls[1].options.requestId,/^[a-f0-9-]{36}$/i);assert.equal(reads,initialReads+1,'Only the replay reads its current pair context');assert.equal(ui.ui.getPublicListingContext().myDecisionId,fresh.myDecisionId);assert.equal(ui.ui.getModelState().credits,0);assert.doesNotMatch(ui.document.getElementById('modal-root').innerHTML,/Kreditekre van szükséged/);
  let newWrites=0;const empty=await setup({hosted:true,authenticated:true,hash:'#listing/search/'+prior.publicListingKey,getListingContext:async()=>context(prior),apiOverrides:{getState:async()=>({...snapshot,credits:0}),changeDecision:async()=>{newWrites++;return {recorded:true};}}});
  await empty.click({action:'decision-change',kind:prior.kind,id:prior.id,change:'resend',decisionId:prior.myDecisionId});assert.equal(newWrites,0,'A new paid action still checks its zero balance before a POST');assert.match(empty.document.getElementById('modal-root').innerHTML,/Kreditekre van szükséged/);
+});
+
+test('touch discovery confirmations dismiss horizontally without deciding or retiring a newer receipt',async()=>{
+ let writes=0;const t=await setup({hosted:true,authenticated:true,hash:'#discover',captureTimers:true,apiOverrides:{decide:async()=>{writes++;return {recorded:true,charged:0,feedbackPrompt:null};}}});
+ const pointer=(element,type,x,y,{id=7,pointerType='touch'}={})=>element.dispatchEvent({type,pointerId:id,pointerType,isPrimary:true,button:0,clientX:x,clientY:y,cancelable:true,preventDefault(){this.defaultPrevented=true;}});
+ await t.click({action:'like'});const first=t.document.getElementById('discovery-interest-feedback'),firstExpiry=t.timers.findLast(timer=>timer.delay===5000);
+ pointer(first,'pointerdown',100,100,{pointerType:'mouse'});pointer(first,'pointermove',180,100,{pointerType:'mouse'});pointer(first,'pointerup',180,100,{pointerType:'mouse'});
+ assert.equal(t.document.getElementById('discovery-interest-feedback'),first,'A mouse drag does not add a desktop dismissal gesture');
+ pointer(first,'pointerdown',100,100);pointer(first,'pointermove',105,170);pointer(first,'pointerup',105,170);
+ assert.equal(t.document.getElementById('discovery-interest-feedback'),first,'Vertical page scrolling never dismisses a receipt');
+ pointer(first,'pointerdown',100,100);pointer(first,'pointermove',120,100);pointer(first,'pointerup',120,100);
+ assert.ok(!first.classList.contains('is-dismissed'),'A short tap jitter leaves the message readable');
+ pointer(first,'pointerdown',100,100);pointer(first,'pointermove',160,100);pointer(first,'pointercancel',160,100);
+ assert.ok(!first.classList.contains('is-swipe-dragging'));assert.ok(!first.classList.contains('is-dismissed'),'A canceled gesture restores its receipt');
+ pointer(first,'pointerdown',100,100);pointer(first,'pointermove',45,102);assert.equal(first.style['--discovery-feedback-drag'],'-55px');pointer(first,'pointerup',45,102);
+ const dismissed=t.timers.findLast(timer=>timer.delay===180);assert.ok(dismissed);assert.ok(first.classList.contains('is-dismissed'));assert.match(first.style['--discovery-feedback-dismiss'],/^-/);
+ assert.equal(writes,1,'Swiping a receipt never answers the next recommendation');
+ await t.click({action:'like'});const latest=t.document.getElementById('discovery-interest-feedback');assert.notEqual(latest,first);
+ dismissed.callback();firstExpiry.callback();assert.equal(t.document.getElementById('discovery-interest-feedback'),latest,'The dismissed receipt and its old timer cannot remove a new acknowledgement');
+ pointer(latest,'pointerdown',100,100,{pointerType:'pen'});pointer(latest,'pointermove',175,102,{pointerType:'pen'});pointer(latest,'pointerup',175,102,{pointerType:'pen'});
+ assert.match(latest.style['--discovery-feedback-dismiss'],/^[1-9]/);t.timers.findLast(timer=>timer.delay===180).callback();
+ assert.equal(t.document.getElementById('discovery-interest-feedback'),null);assert.equal(writes,2);
+});
+test('reduced-motion touch dismissal removes only its current receipt without waiting for an exit animation',async()=>{
+ const t=await setup({hosted:true,authenticated:true,hash:'#discover',mobile:true,captureTimers:true,apiOverrides:{decide:async()=>({recorded:true,charged:0,feedbackPrompt:null})}});
+ await t.click({action:'like'});const notice=t.document.getElementById('discovery-interest-feedback'),before=t.timers.length;
+ for(const [type,x]of [['pointerdown',120],['pointermove',175],['pointerup',175]])notice.dispatchEvent({type,pointerId:2,pointerType:'touch',isPrimary:true,button:0,clientX:x,clientY:100,cancelable:true,preventDefault(){}});
+ assert.equal(t.document.getElementById('discovery-interest-feedback'),null);assert.ok(t.timers.slice(before).every(timer=>timer.delay!==180));
+});
+test('both exhausted discovery headings start with Egyelőre and use a circular refresh icon',async()=>{
+ const baseline=createModel({getItem:()=>null,setItem(){}}).getState();
+ for(const kind of ['search','property']){
+  const active={kind,id:kind==='search'?'own-s1':'own-p1'},snapshot={...baseline,active};
+  const t=await setup({hosted:true,authenticated:true,hash:'#discover',apiOverrides:{getState:async()=>structuredClone(snapshot),recommendations:async()=>({active,items:[],stage:'empty',hasJudged:true,hasRejected:true})}});
+  const html=t.document.getElementById('app').innerHTML;
+  assert.ok(html.includes(kind==='search'?'Egyelőre minden, a keresésed alapján szóba jöhető ingatlant végignéztél':'Egyelőre minden potenciális érdeklődőt végignéztél az ingatlanodra'));
+  assert.doesNotMatch(html,/végignéztél egyelőre/);
+  const review=html.match(/<button class="discovery-review-button"[\s\S]*?<\/button>/)?.[0];assert.ok(review);
+  assert.match(review,/<path d="M23 4v6h-6M1 20v-6h6/,'Review has its own refresh path instead of falling back to the house icon');
+ }
+});
+
+
+test('rejected discovery sends a contact request directly from its button or positive gesture path and advances once',async()=>{
+ for(const method of ['button','gesture-path']){
+  const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState(),active=snapshot.active,original=local.feed()[0],at=new Date().toISOString(),changes=[];let ordinary=0,stateReads=0,pairReads=0;
+  const first={...original,myDecision:'passed',myDecisionId:'11111111-1111-4111-8111-111111111111',myDecisionAt:at,oppositeDecisionLiked:null},second={...first,id:'next-rejected',myDecisionId:'22222222-2222-4222-8222-222222222222'};
+  const ui=await setup({hosted:true,authenticated:true,hash:'#discover',captureTimers:true,apiOverrides:{getState:async()=>{stateReads++;return snapshot;},recommendations:async options=>options?.reviewRejected?{active,items:[first,second],stage:'exact',hasJudged:true,hasRejected:true,reviewRejected:true,nextCursor:null}:{active,items:[],stage:'empty',hasJudged:true,hasRejected:true},decide:async()=>{ordinary++;return {recorded:true};},getListingContext:async()=>{pairReads++;throw new Error('Unexpected pair read');},changeDecision:async(item,action,options)=>{changes.push({item,action,options});return {recorded:true,sourceDecisionId:item.myDecisionId,decisionId:'33333333-3333-4333-8333-333333333333',myDecision:'liked',myDecisionAt:at,charged:0,credits:snapshot.credits};}}});
+  await ui.click({action:'review-rejected'});const reads=stateReads,html=ui.document.getElementById('app').innerHTML;
+  assert.match(html,/data-change="reconsider"/);assert.match(html,/Lássuk a<br>\nkövetkezőt/);assert.match(html,/Mégis vegyük fel<br>\na kapcsolatot!/);
+  await ui.click(method==='button'?{action:'decision-change',kind:first.kind,id:first.id,change:'reconsider',decisionId:first.myDecisionId}:{action:'like'});
+  assert.equal(changes.length,1);assert.equal(changes[0].action,'reconsider');assert.equal(changes[0].item.myDecisionId,first.myDecisionId);assert.match(changes[0].options.requestId,/^[a-f0-9-]{36}$/i);assert.equal(ordinary,0,'The positive change is one atomic mutation, never release plus ordinary decide');assert.equal(stateReads,reads);assert.equal(pairReads,0);assert.equal(ui.ui.getRecommendations()[0].id,second.id);
+  assert.match(ui.document.getElementById('discovery-interest-feedback').innerHTML,/Elküldtük a kapcsolatfelvételi kérelmedet/);
+  await ui.click({action:'decision-change',kind:first.kind,id:first.id,change:'reconsider',decisionId:first.myDecisionId});assert.equal(changes.length,1,'A stale source cannot send for the next recommendation');
+ }
+});
+
+test('keeping a rejection from its detail returns to the next review card without changing the saved decision',async()=>{
+ const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState(),active=snapshot.active,original=local.feed()[0],at=new Date().toISOString();let writes=0;
+ const prior={...original,myDecision:'passed',myDecisionId:'11111111-1111-4111-8111-111111111111',myDecisionAt:at,oppositeDecisionLiked:null},second={...prior,id:'next-review',myDecisionId:'22222222-2222-4222-8222-222222222222'};
+ const context={available:true,active,item:prior,myDecision:'passed',myDecisionId:prior.myDecisionId,myDecisionAt:at,compatible:true,compatibilityScore:100,canDecide:false,unavailableReason:'already_passed',credits:snapshot.credits,likeCost:0};
+ const ui=await setup({hosted:true,authenticated:true,hash:'#discover',getListingContext:async()=>context,apiOverrides:{getState:async()=>snapshot,recommendations:async options=>options?.reviewRejected?{active,items:[prior,second],stage:'exact',hasJudged:true,hasRejected:true,reviewRejected:true,nextCursor:null}:{active,items:[],stage:'empty',hasJudged:true,hasRejected:true},changeDecision:async()=>{writes++;throw new Error('Unexpected mutation');},decide:async()=>{writes++;throw new Error('Unexpected mutation');}}});
+ await ui.click({action:'review-rejected'});ui.ui.openDetails();await settle();assert.ok(ui.document.getElementById('public-listing'));
+ await ui.click({action:'review-rejected-next'});assert.equal(ui.ctx.location.hash,'#discover');assert.equal(ui.ui.getRecommendations()[0].id,second.id);assert.equal(writes,0);assert.equal(prior.myDecision,'passed');
 });

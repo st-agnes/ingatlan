@@ -453,7 +453,7 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
         b.Entity<DecisionChangeReceipt>().HasOne<User>().WithMany().HasForeignKey(receipt => receipt.ActorUserId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<DecisionChangeReceipt>().HasOne<Decision>().WithMany().HasForeignKey(receipt => receipt.SourceDecisionId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<DecisionChangeReceipt>().HasOne<Decision>().WithMany().HasForeignKey(receipt => receipt.CreatedDecisionId).OnDelete(DeleteBehavior.Restrict);
-        b.Entity<DecisionChangeReceipt>().ToTable(table => table.HasCheckConstraint("CK_DecisionChangeReceipt_Action", "`Action` IN ('resend','accept','release')"));
+        b.Entity<DecisionChangeReceipt>().ToTable(table => table.HasCheckConstraint(DecisionLifecycle.ActionConstraint, DecisionLifecycle.ActionSql));
         b.Entity<Match>().ToTable("Matches");
         b.Entity<Message>().ToTable("Messages");
         b.Entity<CreditEntry>().ToTable("CreditEntries");
