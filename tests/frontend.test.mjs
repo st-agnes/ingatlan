@@ -2216,7 +2216,7 @@ test('buffered discovery automatically continues after a short exact batch and l
  t.setFailed(true);await t.click({action:'pass'});assert.equal(t.ui.getRecommendations()[0].id,first);assert.equal(t.document.getElementById('toast').textContent,'Átmeneti mentési hiba');assert.deepEqual(t.calls,{...initial,writes:1},'A failed mutation neither consumes nor triggers reads');
  t.setFailed(false);for(let index=0;index<3;index++)await t.click({action:'pass'});
  await settle();assert.equal(t.ui.getRecommendations().length,1);assert.equal(t.ui.getRecommendations()[0].title,'Automatikus részleges ajánlat');assert.equal(t.calls.feed,initial.feed+1,'Exact exhaustion fetches one partial batch without another user action');assert.equal(t.calls.state,initial.state);assert.equal(t.calls.pending,initial.pending);assert.doesNotMatch(t.document.getElementById('app').innerHTML,/Elfogytak a tökéletes egyezések|data-action="approximate-accept"/);
- await t.click({action:'pass'});await settle();assert.equal(t.ui.getRecommendations().length,0);assert.equal(t.calls.feed,initial.feed+1,'A short exhausted partial batch does not trigger a repeat request');assert.match(t.document.getElementById('app').innerHTML,/Minden, a keresésed alapján szóba jöhető ingatlant végignéztél egyelőre|Még nincs a keresésed alapján szóba jöhető ingatlan/);
+ await t.click({action:'pass'});await settle();assert.equal(t.ui.getRecommendations().length,0);assert.equal(t.calls.feed,initial.feed+1,'A short exhausted partial batch does not trigger a repeat request');assert.match(t.document.getElementById('app').innerHTML,/Egyelőre minden, a keresésed alapján szóba jöhető ingatlant végignéztél|Még nincs a keresésed alapján szóba jöhető ingatlan/);
 });
 
 test('a late exact refill whose snapshot was consumed continues once into partial discovery',async()=>{
@@ -2377,7 +2377,7 @@ test('a late automatic partial response cannot transfer recommendations to anoth
   const snapshot={active,items:[{...seed,score:75,isExact:false}],stage:'approximate'};return held?pending.then(()=>snapshot):snapshot;
  }}});
  held=true;t.ui.markDiscoveryStale();const loading=t.ui.render();await settle();local.activate('search','own-s2');await t.ui.render();release();await loading;
- assert.equal(t.ui.getModelState().active.id,'own-s2');assert.equal(t.document.getElementById('candidate'),null);assert.match(t.document.getElementById('app').innerHTML,/Minden, a keresésed alapján szóba jöhető ingatlant végignéztél egyelőre|Még nincs a keresésed alapján szóba jöhető ingatlan/);assert.doesNotMatch(t.document.getElementById('app').innerHTML,/approximate-accept/);
+ assert.equal(t.ui.getModelState().active.id,'own-s2');assert.equal(t.document.getElementById('candidate'),null);assert.match(t.document.getElementById('app').innerHTML,/Egyelőre minden, a keresésed alapján szóba jöhető ingatlant végignéztél|Még nincs a keresésed alapján szóba jöhető ingatlan/);assert.doesNotMatch(t.document.getElementById('app').innerHTML,/approximate-accept/);
 });
 
 test('search specialization stays on seller recommendations and is omitted from owned search cards',async()=>{
@@ -5164,7 +5164,7 @@ test('rejected discovery uses bounded review continuation, local skip and explic
  const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState(),active=snapshot.active,original=local.feed()[0],reads=[],writes=[];let ordinary=0;
  const rejected={...original,myDecision:'passed',myDecisionId:'11111111-1111-4111-8111-111111111111',myDecisionAt:new Date(Date.now()-86400000).toISOString(),oppositeDecisionLiked:null};
  const ui=await setup({hosted:true,authenticated:true,hash:'#discover',apiOverrides:{getState:async()=>snapshot,recommendations:async options=>{reads.push(options);return options?.reviewRejected?{active,items:options.cursor?[]:[rejected],stage:options.cursor?'empty':'exact',hasJudged:true,hasRejected:true,reviewRejected:true,nextCursor:options.cursor?null:'next-rejected-page'}:{active,items:[],stage:'empty',hasJudged:true,hasRejected:true};},decide:async()=>{ordinary++;return {recorded:true};},changeDecision:async(item,action,options)=>{writes.push({item,action,options});return {recorded:true,sourceDecisionId:item.myDecisionId,myDecision:null,decisionId:null,charged:0,credits:snapshot.credits,hasRejected:false};}}});
- assert.match(ui.document.getElementById('app').innerHTML,/Minden, a keresésed alapján szóba jöhető ingatlant végignéztél egyelőre/);
+ assert.match(ui.document.getElementById('app').innerHTML,/Egyelőre minden, a keresésed alapján szóba jöhető ingatlant végignéztél/);
  await ui.click({action:'review-rejected'});assert.equal(reads.at(-1).reviewRejected,true);assert.match(ui.document.getElementById('app').innerHTML,/Elutasítás feloldása/);
  await ui.click({action:'review-rejected-next'});await settle();assert.equal(ordinary,0);assert.equal(writes.length,0);assert.equal(reads.at(-1).cursor,'next-rejected-page');
  const second=await setup({hosted:true,authenticated:true,hash:'#discover',apiOverrides:{getState:async()=>snapshot,recommendations:async options=>options?.reviewRejected?{active,items:[rejected],stage:'exact',reviewRejected:true}:{active,items:[],stage:'empty',hasJudged:true,hasRejected:true},decide:async(item,liked,options)=>{writes.push({item,action:'normal-interest',options});return {recorded:true,myDecision:liked?'liked':'passed',charged:0,credits:snapshot.credits};},changeDecision:async(item,action,options)=>{writes.push({item,action,options});return {recorded:true,sourceDecisionId:item.myDecisionId,myDecision:null,decisionId:null,charged:0,credits:snapshot.credits,hasRejected:false};}}});
@@ -5248,4 +5248,44 @@ test('an explicit resend retry reuses its receipt after a balance refresh while 
  assert.equal(calls.length,2,'A known request identity can reconcile without buying credits again');assert.equal(calls[0].options.requestId,calls[1].options.requestId);assert.match(calls[1].options.requestId,/^[a-f0-9-]{36}$/i);assert.equal(reads,initialReads+1,'Only the replay reads its current pair context');assert.equal(ui.ui.getPublicListingContext().myDecisionId,fresh.myDecisionId);assert.equal(ui.ui.getModelState().credits,0);assert.doesNotMatch(ui.document.getElementById('modal-root').innerHTML,/Kreditekre van szükséged/);
  let newWrites=0;const empty=await setup({hosted:true,authenticated:true,hash:'#listing/search/'+prior.publicListingKey,getListingContext:async()=>context(prior),apiOverrides:{getState:async()=>({...snapshot,credits:0}),changeDecision:async()=>{newWrites++;return {recorded:true};}}});
  await empty.click({action:'decision-change',kind:prior.kind,id:prior.id,change:'resend',decisionId:prior.myDecisionId});assert.equal(newWrites,0,'A new paid action still checks its zero balance before a POST');assert.match(empty.document.getElementById('modal-root').innerHTML,/Kreditekre van szükséged/);
+});
+
+test('touch discovery confirmations dismiss horizontally without deciding or retiring a newer receipt',async()=>{
+ let writes=0;const t=await setup({hosted:true,authenticated:true,hash:'#discover',captureTimers:true,apiOverrides:{decide:async()=>{writes++;return {recorded:true,charged:0,feedbackPrompt:null};}}});
+ const pointer=(element,type,x,y,{id=7,pointerType='touch'}={})=>element.dispatchEvent({type,pointerId:id,pointerType,isPrimary:true,button:0,clientX:x,clientY:y,cancelable:true,preventDefault(){this.defaultPrevented=true;}});
+ await t.click({action:'like'});const first=t.document.getElementById('discovery-interest-feedback'),firstExpiry=t.timers.findLast(timer=>timer.delay===5000);
+ pointer(first,'pointerdown',100,100,{pointerType:'mouse'});pointer(first,'pointermove',180,100,{pointerType:'mouse'});pointer(first,'pointerup',180,100,{pointerType:'mouse'});
+ assert.equal(t.document.getElementById('discovery-interest-feedback'),first,'A mouse drag does not add a desktop dismissal gesture');
+ pointer(first,'pointerdown',100,100);pointer(first,'pointermove',105,170);pointer(first,'pointerup',105,170);
+ assert.equal(t.document.getElementById('discovery-interest-feedback'),first,'Vertical page scrolling never dismisses a receipt');
+ pointer(first,'pointerdown',100,100);pointer(first,'pointermove',120,100);pointer(first,'pointerup',120,100);
+ assert.ok(!first.classList.contains('is-dismissed'),'A short tap jitter leaves the message readable');
+ pointer(first,'pointerdown',100,100);pointer(first,'pointermove',160,100);pointer(first,'pointercancel',160,100);
+ assert.ok(!first.classList.contains('is-swipe-dragging'));assert.ok(!first.classList.contains('is-dismissed'),'A canceled gesture restores its receipt');
+ pointer(first,'pointerdown',100,100);pointer(first,'pointermove',45,102);assert.equal(first.style['--discovery-feedback-drag'],'-55px');pointer(first,'pointerup',45,102);
+ const dismissed=t.timers.findLast(timer=>timer.delay===180);assert.ok(dismissed);assert.ok(first.classList.contains('is-dismissed'));assert.match(first.style['--discovery-feedback-dismiss'],/^-/);
+ assert.equal(writes,1,'Swiping a receipt never answers the next recommendation');
+ await t.click({action:'like'});const latest=t.document.getElementById('discovery-interest-feedback');assert.notEqual(latest,first);
+ dismissed.callback();firstExpiry.callback();assert.equal(t.document.getElementById('discovery-interest-feedback'),latest,'The dismissed receipt and its old timer cannot remove a new acknowledgement');
+ pointer(latest,'pointerdown',100,100,{pointerType:'pen'});pointer(latest,'pointermove',175,102,{pointerType:'pen'});pointer(latest,'pointerup',175,102,{pointerType:'pen'});
+ assert.match(latest.style['--discovery-feedback-dismiss'],/^[1-9]/);t.timers.findLast(timer=>timer.delay===180).callback();
+ assert.equal(t.document.getElementById('discovery-interest-feedback'),null);assert.equal(writes,2);
+});
+test('reduced-motion touch dismissal removes only its current receipt without waiting for an exit animation',async()=>{
+ const t=await setup({hosted:true,authenticated:true,hash:'#discover',mobile:true,captureTimers:true,apiOverrides:{decide:async()=>({recorded:true,charged:0,feedbackPrompt:null})}});
+ await t.click({action:'like'});const notice=t.document.getElementById('discovery-interest-feedback'),before=t.timers.length;
+ for(const [type,x]of [['pointerdown',120],['pointermove',175],['pointerup',175]])notice.dispatchEvent({type,pointerId:2,pointerType:'touch',isPrimary:true,button:0,clientX:x,clientY:100,cancelable:true,preventDefault(){}});
+ assert.equal(t.document.getElementById('discovery-interest-feedback'),null);assert.ok(t.timers.slice(before).every(timer=>timer.delay!==180));
+});
+test('both exhausted discovery headings start with Egyelőre and use a circular refresh icon',async()=>{
+ const baseline=createModel({getItem:()=>null,setItem(){}}).getState();
+ for(const kind of ['search','property']){
+  const active={kind,id:kind==='search'?'own-s1':'own-p1'},snapshot={...baseline,active};
+  const t=await setup({hosted:true,authenticated:true,hash:'#discover',apiOverrides:{getState:async()=>structuredClone(snapshot),recommendations:async()=>({active,items:[],stage:'empty',hasJudged:true,hasRejected:true})}});
+  const html=t.document.getElementById('app').innerHTML;
+  assert.ok(html.includes(kind==='search'?'Egyelőre minden, a keresésed alapján szóba jöhető ingatlant végignéztél':'Egyelőre minden potenciális érdeklődőt végignéztél az ingatlanodra'));
+  assert.doesNotMatch(html,/végignéztél egyelőre/);
+  const review=html.match(/<button class="discovery-review-button"[\s\S]*?<\/button>/)?.[0];assert.ok(review);
+  assert.match(review,/<path d="M23 4v6h-6M1 20v-6h6/,'Review has its own refresh path instead of falling back to the house icon');
+ }
 });

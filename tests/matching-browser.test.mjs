@@ -109,13 +109,32 @@ async function discoveryCardPresentation(page,interact,activeKind){
   assert.equal(await hero.locator('.save-note').count(),0,'The owner replaces the old image information action');if(await page.evaluate(()=>innerWidth<=720))assert.ok(geometry.price.top-geometry.title.contentBottom<=32,'The mobile property price follows the visible title without a large empty gap');assert.ok(geometry.title.top<geometry.locationTop&&geometry.price.top<geometry.locationTop,'The listing title and price precede the location');
  }
 }
+async function emptyDiscoveryTileGeometry(page,initialRaw,kind){
+ await page.evaluate(async initialRaw=>{
+  const {createModel,STORAGE_KEY}=await import('/model.js');let raw=JSON.parse(initialRaw);raw.feedbackPackages=[];raw.feedbackInvitations=[];
+  const fixture=createModel({getItem:()=>JSON.stringify(raw),setItem:(_key,value)=>{raw=JSON.parse(value);}});
+  for(let count=0;count<50;count++){const item=fixture.feed()[0];if(!item)break;fixture.decide(item,false);}
+  localStorage.setItem(STORAGE_KEY,JSON.stringify(raw));
+ },initialRaw);
+ await page.goto(origin+'/#discover',{waitUntil:'domcontentloaded'});await page.locator('.discovery-review-button').waitFor();
+ const heading=await page.locator('.discovery-empty-state h2').innerText();assert.ok(heading.startsWith('Egyelőre '));assert.ok(!heading.toLowerCase().endsWith('egyelőre'));
+ const tiles=await page.locator('.discovery-empty-actions>button').evaluateAll(elements=>elements.map(element=>{const box=element.getBoundingClientRect(),icon=element.querySelector('svg').getBoundingClientRect(),label=element.querySelector('span').getBoundingClientRect();return{x:box.x,y:box.y,width:box.width,height:box.height,iconBottom:icon.bottom,labelTop:label.top,scrollWidth:element.scrollWidth,clientWidth:element.clientWidth};}));
+ assert.equal(tiles.length,2,'Exhausted discovery offers notification and rejected-review tiles');assert.ok(Math.abs(tiles[0].y-tiles[1].y)<=1,'Both options stay beside each other');
+ for(const tile of tiles){assert.ok(Math.abs(tile.width-tile.height)<=3,'Each action is square');assert.ok(tile.iconBottom<=tile.labelTop,'The icon sits above its caption');assert.ok(tile.scrollWidth<=tile.clientWidth+1,'The complete caption fits the tile');}
+ assert.ok(tiles[0].x+tiles[0].width<=tiles[1].x,'The options do not overlap');
+ assert.match(await page.locator('.discovery-review-button path').getAttribute('d'),/^M23 4v6h-6M1 20v-6h6/,'Review uses a circular refresh icon');
+ // The initial-empty branch is covered by the model/UI suite. Removing the
+ // optional second action checks the same single production tile's centering.
+ await page.locator('.discovery-review-button').evaluate(element=>element.remove());
+ const single=await page.locator('.discovery-empty-actions').evaluate(element=>{const outer=element.getBoundingClientRect(),tile=element.querySelector('button').getBoundingClientRect();return{outerCenter:outer.x+outer.width/2,tileCenter:tile.x+tile.width/2};});assert.ok(Math.abs(single.outerCenter-single.tileCenter)<=1,'A lone action is centered');
+}
 async function verify(browser,viewport,kind){
  const context=await browser.newContext({viewport:{width:viewport.width,height:viewport.height},hasTouch:viewport.touch,reducedMotion:'reduce'});
  await mockMapTiles(context);
  await context.route('https://fonts.googleapis.com/**',route=>route.abort());await context.route('https://fonts.gstatic.com/**',route=>route.abort());
  const page=await context.newPage();page.setDefaultTimeout(10000);const errors=[];page.on('pageerror',error=>errors.push(error.message));const interact=locator=>viewport.touch?locator.tap():locator.click();
  try{
-  await configure(page,kind);
+  await configure(page,kind);const initialMatchingRaw=await page.evaluate(async()=>localStorage.getItem((await import('/model.js')).STORAGE_KEY));
   await activeHeaderGeometry(page,interact);
   await discoveryCardPresentation(page,interact,kind);
   assert.match(await page.locator('#candidate .score').innerText(),/100%/);assert.doesNotMatch(await page.locator('#app').innerText(),/Másik város/);
@@ -168,7 +187,7 @@ async function verify(browser,viewport,kind){
    // below20 result instead of displaying an irrelevant partial card.
    const zeroScore=await page.evaluate(async()=>{const {STORAGE_KEY}=await import('/model.js');const {evaluateMatch}=await import('/matching.js');const raw=JSON.parse(localStorage.getItem(STORAGE_KEY));const search=raw.searches.find(item=>item.id===raw.active.id),property=raw.properties.find(item=>item.id==='p2');Object.assign(search,{maxPrice:1,minArea:1000000,maxArea:null,minRooms:1000,maxRooms:null,floors:[],conditions:['Átlagos'],buildings:['Tégla']});Object.assign(property,{condition:'Jó',building:'Tégla',hideStreet:true,hideHouseNumber:true,street:'PRIVATE ZERO STREET',houseNumber:'PRIVATE ZERO HOUSE'});localStorage.setItem(STORAGE_KEY,JSON.stringify(raw));return evaluateMatch(property,search).score;});
    assert.equal(zeroScore,0,'The display regression must receive a real zero score from the matching algorithm');
-   await page.reload({waitUntil:'domcontentloaded'});await page.getByRole('heading',{name:'Minden, a keresésed alapján szóba jöhető ingatlant végignéztél egyelőre',exact:true}).waitFor();assert.equal(await page.locator('#candidate').count(),0,'Real zero-percent results stay out of discovery');assert.equal(await page.locator('[data-action="approximate-accept"]').count(),0,'Below20 candidates must not trigger a phantom partial offer');
+   await page.reload({waitUntil:'domcontentloaded'});await page.getByRole('heading',{name:'Egyelőre minden, a keresésed alapján szóba jöhető ingatlant végignéztél',exact:true}).waitFor();assert.equal(await page.locator('#candidate').count(),0,'Real zero-percent results stay out of discovery');assert.equal(await page.locator('[data-action="approximate-accept"]').count(),0,'Below20 candidates must not trigger a phantom partial offer');
    // The static browser harness proxies clean document entries to the .NET
    // server. Re-enter through the supported SPA route to restore this demo's
    // edited local state without depending on an unrelated API process.
@@ -195,6 +214,7 @@ async function verify(browser,viewport,kind){
    await page.locator('#candidate').getByRole('heading',{name:'Tökéletes tesztotthon',exact:true}).waitFor();assert.match(await page.locator('#candidate .score').innerText(),/100%/);
    await interact(page.locator('.card-actions [data-action="pass"]'));await page.getByRole('heading',{name:'Részleges tesztotthon',exact:true}).waitFor();assert.equal(await page.locator('.approximate-offer').count(),0,'The new role automatically continues after its own exact stage');
   }
+  await emptyDiscoveryTileGeometry(page,initialMatchingRaw,kind);
   assert.deepEqual(errors,[]);console.log(`Matching ${kind} ${viewport.name}: automatic exact-first discovery, concise fulfilled criteria and counterpart-only mismatch values, first names, partial percentages, refreshed profile criteria and specialization passed.`);
  }catch(error){await mkdir(screenshots,{recursive:true});await page.screenshot({path:resolve(screenshots,`matching-${kind}-${viewport.name}-failure.png`),fullPage:true}).catch(()=>{});throw error;}
  finally{await context.close();}
@@ -241,11 +261,11 @@ async function verifyPublicBudget(browser,viewport){
 
 async function startDecisionMotionSample(page){
  await page.evaluate(()=>{
-  const old=document.getElementById('candidate'),sample={old,out:[],incoming:[],started:performance.now()};window.decisionMotion=sample;
+  const old=document.getElementById('candidate'),sample={old,out:[],incoming:[],incomingY:[],started:performance.now()};window.decisionMotion=sample;
   const frame=()=>{
    const candidate=document.getElementById('candidate');
    if(old?.isConnected){const matrix=new DOMMatrixReadOnly(getComputedStyle(old).transform);sample.out.push(matrix.m41);}
-   if(candidate&&candidate!==old){const matrix=new DOMMatrixReadOnly(getComputedStyle(candidate).transform);sample.incoming.push(Math.hypot(matrix.m11,matrix.m12));}
+   if(candidate&&candidate!==old){const matrix=new DOMMatrixReadOnly(getComputedStyle(candidate).transform);sample.incoming.push(Math.hypot(matrix.m11,matrix.m12));sample.incomingY.push(matrix.m42);}
    if(window.decisionMotion===sample&&performance.now()-sample.started<3000)requestAnimationFrame(frame);
   };requestAnimationFrame(frame);
  });
@@ -303,21 +323,27 @@ async function verifyDecisionFeedback(browser){
      throw new Error('Discovery did not advance: '+JSON.stringify({kind,action,reduced,selector,before,diagnostics}),{cause:error});
     });
     await page.waitForFunction(()=>window.decisionMotion.incoming.some(scale=>scale>=.999));
-    const sample=await page.evaluate(()=>({out:window.decisionMotion.out,incoming:window.decisionMotion.incoming,scrollY,writes:window.discoveryWrites,hash:location.hash,galleries:document.querySelectorAll('.property-photo-lightbox[open]').length}));
+    const sample=await page.evaluate(()=>({out:window.decisionMotion.out,incoming:window.decisionMotion.incoming,incomingY:window.decisionMotion.incomingY,scrollY,writes:window.discoveryWrites,hash:location.hash,galleries:document.querySelectorAll('.property-photo-lightbox[open]').length}));
     assert.equal(sample.writes,before.writes+1,'Each gesture or button commits exactly once');
     assert.equal(sample.hash,'#discover');assert.equal(sample.galleries,0,'A dragged photo cannot also open its gallery');
     assert.ok(Math.abs(sample.scrollY-scrollBeforeSwap)<=3,'Replacement preserves the current reading position');
-    if(reduced){if(!selector)assert.ok(sample.out.every(x=>Math.abs(x)<1));assert.ok(sample.incoming.every(scale=>Math.abs(scale-1)<.001));}
+    if(reduced){if(!selector)assert.ok(sample.out.every(x=>Math.abs(x)<1));assert.ok(sample.incoming.every(scale=>Math.abs(scale-1)<.001));assert.ok(sample.incomingY.every(y=>Math.abs(y)<1));}
     else{
      assert.ok(sample.out.some(x=>action==='like'?x>40:x< -40),'The outgoing card visibly leaves in the decision direction');
-     assert.ok(sample.incoming.some(scale=>scale<.97),'The replacement visibly grows into position');
+     assert.ok(sample.incomingY.some(y=>y>60),'The replacement visibly comes up from below');
     }
    }
    await advance('pass');assert.equal(await page.locator('#discovery-interest-feedback').count(),0,'Passing has no text confirmation');
    await advance('like');const notice=await interestNotice(page,'Éva');assert.doesNotMatch(await notice.innerText(),/Titkosvezetéknév/);
    const style=await notice.evaluate(element=>({color:getComputedStyle(element).color,background:getComputedStyle(element).backgroundColor,checkColor:getComputedStyle(element.querySelector('svg')).color,pointerEvents:getComputedStyle(element).pointerEvents,duration:getComputedStyle(element).animationDuration}));
-   assert.equal(style.background,'rgb(223, 120, 85)','The confirmation uses the contact action orange');assert.equal(style.color,'rgb(255, 255, 255)','Confirmation text stays white');const checkChannels=style.checkColor.match(/\d+/g).map(Number);assert.ok(checkChannels[1]>checkChannels[0]&&checkChannels[1]>checkChannels[2],'The success check is green');assert.equal(style.pointerEvents,'none');assert.equal(style.duration,'5s');
-   await notice.evaluate(element=>window.firstDiscoveryReceipt=element);
+   assert.equal(style.background,'rgb(223, 120, 85)','The confirmation uses the contact action orange');assert.equal(style.color,'rgb(255, 255, 255)','Confirmation text stays white');const checkChannels=style.checkColor.match(/\d+/g).map(Number);assert.ok(checkChannels[1]>checkChannels[0]&&checkChannels[1]>checkChannels[2],'The success check is green');assert.equal(style.pointerEvents,'auto','The receipt accepts its own touch dismissal while the next card remains interactive');assert.equal(style.duration,'5s');
+   const beforeDismiss=await page.evaluate(()=>window.discoveryWrites);
+   await touchDrag(page,'#discovery-interest-feedback',20);assert.equal(await page.locator('#discovery-interest-feedback').count(),1,'A short touch jitter does not dismiss the receipt');
+   await touchDrag(page,'#discovery-interest-feedback',5,-80,{cancel:true});assert.equal(await page.locator('#discovery-interest-feedback').count(),1,'A vertical/canceled touch keeps the receipt');
+   await touchDrag(page,'#discovery-interest-feedback',70);await page.locator('#discovery-interest-feedback').waitFor({state:'detached'});
+   assert.equal(await page.evaluate(()=>window.discoveryWrites),beforeDismiss,'Dismissing a receipt never answers the next card');
+   await advance('like');const replacementNotice=await interestNotice(page,'Éva');
+   await replacementNotice.evaluate(element=>window.firstDiscoveryReceipt=element);
    await advance('like',{selector:descriptionSelector});
    assert.equal(await page.evaluate(()=>window.firstDiscoveryReceipt.isConnected),false,'A new decision replaces the still-visible receipt');
    assert.equal(await page.locator('#discovery-interest-feedback').count(),1);await interestNotice(page,'Éva');
@@ -346,7 +372,7 @@ async function verifyDecisionFeedback(browser){
    await page.locator('[data-page="messages"]').first().evaluate(element=>element.click());await page.locator('#discovery-interest-feedback').waitFor({state:'detached'});
    assert.equal(new URL(page.url()).hash,'#messages');
   }
-  assert.deepEqual(errors,[]);console.log('Discovery gestures: native touch on photos/text/links, finite directional exits, growing replacements, uninterrupted orange receipts, cancellation, scroll, reduced motion and exactly-once billing passed.');
+  assert.deepEqual(errors,[]);console.log('Discovery gestures: native touch on photos/text/links, finite directional exits, upward replacements, touch-dismissible orange receipts, cancellation, scroll, reduced motion and exactly-once billing passed.');
  }catch(error){await mkdir(screenshots,{recursive:true});await page.screenshot({path:resolve(screenshots,'decision-feedback-mobile-failure.png'),fullPage:true}).catch(()=>{});throw error;}finally{await context.close();}
 }
 const browser=await chromium.launch({headless:true});

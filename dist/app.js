@@ -76,6 +76,7 @@ const paths = {
  chart:'M3 3v18h18M7 17v-5M12 17V8M17 17V4',
  wallet:'M3 6h17v15H3ZM3 6l15-4v4M15 11h7v6h-7ZM18 14h.01',
  clock:'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
+ refresh:'M23 4v6h-6M1 20v-6h6M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15',
  sparkle:'m12 3 2.7 6.3L21 12l-6.3 2.7L12 21l-2.7-6.3L3 12l6.3-2.7ZM20 2v4M18 4h4',
  balcony:'M3 12h18M4 12v9h16v-9M8 12v9M12 12v9M16 12v9M7 12V3h10v9M12 3v9',
  tools:'m4 20 7-7M14 3a5 5 0 0 0-3 8l-8 8 2 2 8-8a5 5 0 0 0 8-3l-4 2-3-3 2-4Z',
@@ -523,7 +524,7 @@ function toast(message,error=false){const el=document.getElementById('toast');el
 // Decision feedback is independent of the replaced recommendation DOM.
 function clearDiscoveryInterestFeedback(){
  const feedback=discoveryInterestFeedback;discoveryInterestFeedback=null;
- if(feedback){clearTimeout(feedback.timer);feedback.element.remove();}
+ if(feedback){clearTimeout(feedback.timer);clearTimeout(feedback.dismissTimer);feedback.cleanup?.();feedback.element.remove();}
 }
 function syncDiscoveryInterestFeedback(){
  const feedback=discoveryInterestFeedback;if(!feedback)return;
@@ -540,8 +541,45 @@ function showDiscoveryInterestFeedback(candidate,liked=true){
  if(creditBottom>0)element.style.setProperty('--discovery-feedback-top',Math.ceil(creditBottom+6)+'px');
  element.innerHTML=`${icon('check')}<p>Elküldtük a kapcsolatfelvételi kérelmedet <strong>${esc(incomingRequestName(candidate))}</strong> számára. Most rajta a sor, hogy reagáljon.</p>`;
  document.body.appendChild(element);
- const feedback={element,model,session:onboardingSessionKey(),route:routeLocation.hash,active:{...state.active},timer:null};discoveryInterestFeedback=feedback;
+ const feedback={element,model,session:onboardingSessionKey(),route:routeLocation.hash,active:{...state.active},timer:null,dismissTimer:null};discoveryInterestFeedback=feedback;
+ attachDiscoveryFeedbackDismiss(feedback);
  feedback.timer=setTimeout(()=>{if(discoveryInterestFeedback===feedback)clearDiscoveryInterestFeedback();},5000);
+}
+function dismissDiscoveryInterestFeedback(feedback,direction){
+ if(discoveryInterestFeedback!==feedback||feedback.dismissing)return;
+ feedback.dismissing=true;clearTimeout(feedback.timer);feedback.cleanup?.();
+ if(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches){clearDiscoveryInterestFeedback();return;}
+ const width=feedback.element.getBoundingClientRect?.().width||440,distance=Math.max(window.innerWidth||0,width)+32;
+ feedback.element.style.setProperty('--discovery-feedback-dismiss-start',Number(direction||0)+'px');
+ feedback.element.style.setProperty('--discovery-feedback-dismiss',Math.sign(direction||1)*distance+'px');
+ feedback.element.classList.add('is-dismissed');
+ feedback.dismissTimer=setTimeout(()=>{if(discoveryInterestFeedback===feedback)clearDiscoveryInterestFeedback();},180);
+}
+function attachDiscoveryFeedbackDismiss(feedback){
+ const element=feedback.element;let gesture=null;
+ const reset=()=>{
+  const pointer=gesture?.id;gesture=null;element.classList.remove('is-swipe-dragging');element.style.removeProperty?.('--discovery-feedback-drag');
+  if(pointer!==undefined&&element.hasPointerCapture?.(pointer))element.releasePointerCapture(pointer);
+ };
+ feedback.cleanup=reset;
+ element.addEventListener('pointerdown',event=>{
+  if(discoveryInterestFeedback!==feedback||feedback.dismissing||event.isPrimary===false||!['touch','pen'].includes(event.pointerType)||event.button>0)return;
+  gesture={id:event.pointerId,x:event.clientX,y:event.clientY,horizontal:false};element.setPointerCapture?.(event.pointerId);
+ });
+ element.addEventListener('pointermove',event=>{
+  if(discoveryInterestFeedback!==feedback||!gesture||event.pointerId!==gesture.id)return;
+  const dx=event.clientX-gesture.x,dy=event.clientY-gesture.y;
+  if(!gesture.horizontal){if(Math.abs(dy)>10&&Math.abs(dy)>Math.abs(dx)){reset();return;}if(Math.abs(dx)<8||Math.abs(dx)<Math.abs(dy)*1.3)return;gesture.horizontal=true;}
+  if(event.cancelable)event.preventDefault();
+  element.classList.add('is-swipe-dragging');element.style.setProperty('--discovery-feedback-drag',dx+'px');
+ });
+ element.addEventListener('pointerup',event=>{
+  if(discoveryInterestFeedback!==feedback||!gesture||event.pointerId!==gesture.id)return;
+  const dx=event.clientX-gesture.x,dy=event.clientY-gesture.y,dismiss=Math.abs(dx)>=36&&Math.abs(dx)>Math.abs(dy)*1.3;
+  reset();if(dismiss)dismissDiscoveryInterestFeedback(feedback,dx);
+ });
+ element.addEventListener('pointercancel',event=>{if(gesture?.id===event.pointerId)reset();});
+ element.addEventListener('lostpointercapture',event=>{if(gesture?.id===event.pointerId)reset();});
 }
 function animateNextRecommendation(){
  const arrival=recommendationArrivalScope;if(!arrival)return;
@@ -2151,7 +2189,7 @@ function recommendationContent(){
  if(feed.length)return candidateCard(feed[0]);
  if(!discoveryReady&&workspaceLoading)return '<p class="workspace-candidates-loading" role="status">Ajánlatok frissítése…</p>';
  const property=state?.active?.kind==='property',judged=recommendationPage?.hasJudged===true||recommendationConsumed.size>0;
- const title=judged?(property?'Minden potenciális érdeklődőt végignéztél az ingatlanodra':'Minden, a keresésed alapján szóba jöhető ingatlant végignéztél egyelőre'):(property?'Még nincs olyan, aki a te ingatlanodhoz hasonlót keres.':'Még nincs a keresésed alapján szóba jöhető ingatlan.');
+ const title=judged?(property?'Egyelőre minden potenciális érdeklődőt végignéztél az ingatlanodra':'Egyelőre minden, a keresésed alapján szóba jöhető ingatlant végignéztél'):(property?'Még nincs olyan, aki a te ingatlanodhoz hasonlót keres.':'Még nincs a keresésed alapján szóba jöhető ingatlan.');
  const enabled=activeEntity()?.discoveryAlertsEnabled===true,label=property?'Értesítést kérek, ha új potenciális érdeklődők jelennek meg':'Értesítést kérek, ha számomra megfelelő ingatlanok jelennek meg';
  return `<section class="empty-state discovery-empty-state"><h2>${esc(title)}</h2><div class="discovery-empty-actions"><button type="button" class="discovery-alert-button${enabled?' is-enabled':''}" data-action="discovery-alert-toggle" data-kind="${esc(state?.active?.kind)}" data-id="${esc(state?.active?.id)}" data-enabled="${enabled?'false':'true'}" aria-pressed="${enabled}">${icon(enabled?'check':'bell')}<span>${enabled?'Értesítünk, ha új ajánlások érkeznek':esc(label)}</span></button>${recommendationPage?.hasRejected&&!recommendationReview?`<button class="discovery-review-button" type="button" data-action="review-rejected">${icon('refresh')}<span>Újra megnézem az elutasított hirdetéseket</span></button>`:''}</div>${enabled?'<p class="detail-copy">Az értesítést a saját profiljaidnál bármikor kikapcsolhatod.</p>':''}</section>`;
 }
