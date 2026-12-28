@@ -403,6 +403,7 @@ form label[for],.entity-wizard .location-search-controls>label{font-size:14px}
 .decision-dock .decision-choice-mark{color:#3e5834;font-weight:650}
 .decision-dock .decision-labels>span>.decision-caption-text{min-width:0;max-width:100%;padding:0;white-space:normal;overflow-wrap:normal;hyphens:none;line-height:1.35}
 .decision-dock .decision-labels .decision-credit-cost{display:inline-block;min-width:0;width:18px;height:18px;margin-left:1px;vertical-align:-5px;line-height:1;white-space:nowrap}
+.decision-credit-cost{display:inline-block;flex:none;width:18px;height:18px;min-width:0;line-height:1;vertical-align:-4px;white-space:nowrap}
 .decision-credit-cost>svg{display:block;width:100%;height:100%;overflow:visible}.decision-credit-cost circle{fill:#f4cb69;stroke:#aa7724;stroke-width:1.2}.decision-credit-cost .decision-credit-rim{fill:none;stroke:#d69e3c;stroke-width:.7}.decision-credit-cost text{fill:#654317;stroke:none;font-family:inherit;font-size:14px;font-weight:800}
 .decision-dock.has-incoming-request{isolation:isolate}
 body:has(.discovery-decision-dock.has-incoming-request) .content{padding-bottom:185px}
@@ -1385,9 +1386,9 @@ button.public-author-name:focus-visible{outline:3px solid #cc996d;outline-offset
 
 /* Request history keeps prior decisions readable without offering duplicate charges. */
 .connection-card.is-expired .activity-new-label{background:#dfe2dc;color:#737b70;border-color:#cdd2c8}
-.request-status-panel{display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center;padding:15px 20px;font-size:15px;line-height:1.5}
+.request-status-panel{display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center;padding:12px 14px;font-size:14px;line-height:1.45}
 .request-status-panel p{margin:0}.request-status-label{display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border-radius:6px;background:#eeece7;color:#665d50;font-size:13px;font-weight:700}
-.request-status-panel .btn{width:auto;min-width:150px}
+.request-status-panel .btn{width:auto;min-width:0;max-width:100%}
 .discovery-empty-state{padding:34px 18px;text-align:center}
 .discovery-empty-state h2{max-width:760px;margin:0 auto 22px;font-size:26px;line-height:1.28}
 .discovery-empty-state .detail-copy{max-width:540px;margin:16px auto 0;font-size:14px;line-height:1.4}
@@ -1418,4 +1419,21 @@ button.public-author-name:focus-visible{outline:3px solid #cc996d;outline-offset
 .owned-profiles-heading>.btn{flex:none;white-space:nowrap}
 @media(max-width:720px){.owned-profiles-heading{gap:12px;align-items:center}.owned-profiles-heading h1{font-size:19px;line-height:1.35;letter-spacing:-.55px}.owned-profiles-heading>.btn{font-size:13px;line-height:1.25;padding:11px 12px;gap:6px}.owned-profiles-heading>.btn>svg{width:16px;height:16px}}
 
-.request-decision-status{display:inline-flex!important;padding:4px 9px;border-radius:6px;background:#eeece7;color:#665d50;font-size:13px;font-weight:700}.request-decision-actions{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px}.request-status-panel .request-decision-message{font-size:15px;line-height:1.5}.discovery-rejected-controls .request-decision-actions{flex-direction:column}
+/* A saved request is a compact status card, separate from the decision buttons. */
+.request-decision-summary{position:relative;align-self:stretch;width:100%;min-width:0;padding:11px 12px;border:1px solid #dfe4d8;border-radius:9px;background:#f1f4ec;color:#4f6048;text-align:center}
+.request-status-panel.is-expired .request-decision-summary,.request-status-panel.is-rejected .request-decision-summary{padding-top:35px}
+.request-status-panel .request-decision-message{margin:0;font-size:14px;line-height:1.45;overflow-wrap:anywhere}
+.request-decision-message strong{font-weight:800}
+.request-decision-status{position:absolute;top:7px;right:8px;display:inline-flex;align-items:center;justify-content:flex-end;gap:3px;max-width:calc(100% - 16px);padding:3px 7px;border:1px solid #dfd6c6;border-radius:6px;background:#f5ecde;color:#74644b;font-size:11px;line-height:1.3;font-weight:700;text-align:right}
+.request-status-panel.is-rejected .request-decision-status{border-color:#e7c9c1;background:#faeae5;color:#8b5147}
+.request-decision-actions{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px;width:100%}
+.request-status-panel .request-decision-change{flex:none;display:inline-flex;align-items:center;justify-content:center;width:auto;min-width:0;max-width:100%;min-height:40px;padding:9px 16px;font-size:14px;line-height:1.35;white-space:normal}
+.request-decision-change .decision-credit-cost{width:18px;height:18px;margin:0;vertical-align:middle}
+.request-decision-change .decision-credit-cost>svg{width:18px;height:18px}
+.request-reconsider-panel .request-reconsider-note{margin:0 0 9px;padding:8px 10px;border:1px solid #e6dbc5;border-radius:9px;background:#faf3e6;color:#6b5b3e;font-size:13px;line-height:1.4;overflow-wrap:anywhere}
+.decision-dock .decision-labels>.is-disabled{color:#8e9589;opacity:.5}
+.request-reconsider-panel .decision:disabled{background:#f0f2ec;border-color:#d6dbd0;color:#969f8f;opacity:.55}
+.incoming-history-section,.outgoing-group-section{margin-top:30px}
+.incoming-history-section>h2,.outgoing-group-section>h2{display:flex;align-items:center;justify-content:center;gap:14px;margin:0 0 22px;color:#7a8273;font-size:18px;line-height:1.4;text-align:center}
+.incoming-history-section>h2::before,.incoming-history-section>h2::after,.outgoing-group-section>h2::before,.outgoing-group-section>h2::after{content:'';flex:1;min-width:14px;border-top:1px solid #d9dcd5}
+@media(max-width:720px){.request-status-panel{padding:10px 12px}.request-status-panel .request-decision-message{font-size:13px}.request-reconsider-panel .request-reconsider-note{font-size:12px;line-height:1.4}.incoming-history-section,.outgoing-group-section{margin-top:26px}.incoming-history-section>h2,.outgoing-group-section>h2{gap:10px;margin-bottom:20px;font-size:16px}}

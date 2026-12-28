@@ -5211,7 +5211,7 @@ test('empty discovery distinguishes initially empty and exhausted profiles and e
   assert.match(html,/data-action="discovery-alert-toggle"/);assert.doesNotMatch(html,/data-action="review-rejected"/);
   const initialReads=reads;await ui.click({action:'discovery-alert-toggle',kind,id:active.id,enabled:'true'});
   assert.deepEqual(writes,[{k:kind,id:active.id,enabled:true}]);assert.equal(reads,initialReads,'Subscription preferences do not reread the workspace or rankings');
-  assert.match(ui.document.getElementById('app').innerHTML,/Értesítünk, ha új ajánlások érkeznek/);
+  assert.match(ui.document.getElementById('app').innerHTML,/Értesítünk, ha új ajánlások érkeznek/);assert.doesNotMatch(ui.document.getElementById('app').innerHTML,/Az értesítést a saját profiljaidnál bármikor kikapcsolhatod\./,'Enabled alerts omit the redundant settings reminder');
   await ui.click({page:kind==='search'?'searches':'properties'});
   assert.match(ui.document.getElementById('app').innerHTML,/Ajánlásértesítések kikapcsolása/);
   await ui.click({action:'discovery-alert-toggle',kind,id:active.id,enabled:'false'});assert.equal(writes.at(-1).enabled,false);
@@ -5222,7 +5222,7 @@ test('rejected discovery uses bounded review continuation, local skip and explic
  const rejected={...original,myDecision:'passed',myDecisionId:'11111111-1111-4111-8111-111111111111',myDecisionAt:new Date(Date.now()-86400000).toISOString(),oppositeDecisionLiked:null};
  const ui=await setup({hosted:true,authenticated:true,hash:'#discover',apiOverrides:{getState:async()=>snapshot,recommendations:async options=>{reads.push(options);return options?.reviewRejected?{active,items:options.cursor?[]:[rejected],stage:options.cursor?'empty':'exact',hasJudged:true,hasRejected:true,reviewRejected:true,nextCursor:options.cursor?null:'next-rejected-page'}:{active,items:[],stage:'empty',hasJudged:true,hasRejected:true};},decide:async()=>{ordinary++;return {recorded:true};},changeDecision:async(item,action,options)=>{writes.push({item,action,options});return {recorded:true,sourceDecisionId:item.myDecisionId,myDecision:null,decisionId:null,charged:0,credits:snapshot.credits,hasRejected:false};}}});
  assert.match(ui.document.getElementById('app').innerHTML,/Egyelőre minden, a keresésed alapján szóba jöhető ingatlant végignéztél/);
- await ui.click({action:'review-rejected'});assert.equal(reads.at(-1).reviewRejected,true);assert.match(ui.document.getElementById('app').innerHTML,/Mégis vegyük fel/);
+ await ui.click({action:'review-rejected'});assert.equal(reads.at(-1).reviewRejected,true);assert.match(ui.document.getElementById('app').innerHTML,/Vegyük fel/);
  await ui.click({action:'review-rejected-next'});await settle();assert.equal(ordinary,0);assert.equal(writes.length,0);assert.equal(reads.at(-1).cursor,'next-rejected-page');
  const second=await setup({hosted:true,authenticated:true,hash:'#discover',apiOverrides:{getState:async()=>snapshot,recommendations:async options=>options?.reviewRejected?{active,items:[rejected],stage:'exact',reviewRejected:true}:{active,items:[],stage:'empty',hasJudged:true,hasRejected:true},decide:async(item,liked,options)=>{writes.push({item,action:'normal-interest',options});return {recorded:true,myDecision:liked?'liked':'passed',charged:0,credits:snapshot.credits};},changeDecision:async(item,action,options)=>{writes.push({item,action,options});return {recorded:true,sourceDecisionId:item.myDecisionId,myDecision:null,decisionId:null,charged:0,credits:snapshot.credits,hasRejected:false};}}});
  await second.click({action:'review-rejected'});const priorWrites=writes.length;await second.click({action:'decision-change',kind:rejected.kind,id:rejected.id,change:'release',decisionId:'retired-negative'});assert.equal(writes.length,priorWrites,'A stale source button cannot change a replacement judgment');await second.click({action:'decision-change',kind:rejected.kind,id:rejected.id,change:'release',decisionId:rejected.myDecisionId});
@@ -5249,7 +5249,7 @@ test('releasing an API already_passed context restores normal detail decisions w
  const prior={...candidate,myDecision:'passed',myDecisionId:'11111111-1111-4111-8111-111111111111',myDecisionAt:new Date(Date.now()-86400000).toISOString(),oppositeDecisionLiked:null};
  const context={available:true,active:snapshot.active,item:prior,myDecision:'passed',myDecisionId:prior.myDecisionId,myDecisionAt:prior.myDecisionAt,compatible:true,canDecide:false,unavailableReason:'already_passed',credits:snapshot.credits,likeCost:0};
  const ui=await setup({hosted:true,authenticated:true,hash:'#listing/property/'+key,getListingContext:async()=>{contextReads++;return context;},apiOverrides:{getState:async()=>snapshot,changeDecision:async()=>{writes++;return {recorded:true,sourceDecisionId:prior.myDecisionId,decisionId:null,myDecision:null,charged:0,credits:snapshot.credits,hasRejected:false};}}});
- assert.match(ui.document.getElementById('app').innerHTML,/Mégis vegyük fel/);
+ assert.match(ui.document.getElementById('app').innerHTML,/Vegyük fel/);
  const initial=contextReads;await ui.click({action:'decision-change',kind:'property',id:candidate.id,change:'release'});
  assert.equal(writes,1);assert.equal(contextReads,initial);const released=ui.ui.getPublicListingContext();assert.equal(released.myDecision,null);assert.equal(released.myDecisionId,null);assert.equal(released.unavailableReason,null);assert.equal(released.canDecide,true);assert.match(publicListingHelpers.listingDecisionMarkup(released,{kind:'property'}),/data-action="public-listing-decision"/);
 });
@@ -5354,7 +5354,7 @@ test('rejected discovery sends a contact request directly from its button or pos
   const first={...original,myDecision:'passed',myDecisionId:'11111111-1111-4111-8111-111111111111',myDecisionAt:at,oppositeDecisionLiked:null},second={...first,id:'next-rejected',pair:{...first.pair,[first.kind==='property'?'propertyId':'searchId']:'next-rejected'},myDecisionId:'22222222-2222-4222-8222-222222222222'};
   const ui=await setup({hosted:true,authenticated:true,hash:'#discover',captureTimers:true,apiOverrides:{getState:async()=>{stateReads++;return snapshot;},recommendations:async options=>options?.reviewRejected?{active,items:[first,second],stage:'exact',hasJudged:true,hasRejected:true,reviewRejected:true,nextCursor:null}:{active,items:[],stage:'empty',hasJudged:true,hasRejected:true},decide:async()=>{ordinary++;return {recorded:true};},getListingContext:async()=>{pairReads++;throw new Error('Unexpected pair read');},changeDecision:async(item,action,options)=>{changes.push({item,action,options});return {recorded:true,sourceDecisionId:item.myDecisionId,decisionId:'33333333-3333-4333-8333-333333333333',myDecision:'liked',myDecisionAt:at,charged:0,credits:snapshot.credits};}}});
   await ui.click({action:'review-rejected'});const reads=stateReads,html=ui.document.getElementById('app').innerHTML;
-  assert.match(html,/data-change="reconsider"/);assert.match(html,/Lássuk a<br>\nkövetkezőt/);assert.match(html,/Mégis vegyük fel<br>\na kapcsolatot!/);
+  assert.match(html,/data-change="reconsider"/);assert.match(html,/Lássuk a<br>\nkövetkezőt!/);assert.match(html,/Vegyük fel<br>\na kapcsolatot!/);assert.doesNotMatch(html,/class="decision is-selected"/,'A previous rejection is context, not a preselected new decision');
   await ui.click(method==='button'?{action:'decision-change',kind:first.kind,id:first.id,change:'reconsider',decisionId:first.myDecisionId}:{action:'like'});
   assert.equal(changes.length,1);assert.equal(changes[0].action,'reconsider');assert.equal(changes[0].item.myDecisionId,first.myDecisionId);assert.match(changes[0].options.requestId,/^[a-f0-9-]{36}$/i);assert.equal(ordinary,0,'The positive change is one atomic mutation, never release plus ordinary decide');assert.equal(stateReads,reads);assert.equal(pairReads,0);assert.equal(ui.ui.getRecommendations()[0].id,second.id);
   assert.match(ui.document.getElementById('discovery-interest-feedback').innerHTML,/Elküldtük a kapcsolatfelvételi kérelmedet/);
@@ -5362,11 +5362,34 @@ test('rejected discovery sends a contact request directly from its button or pos
  }
 });
 
-test('keeping a rejection from its detail returns to the next review card without changing the saved decision',async()=>{
+test('a rejected detail opened from discovery keeps its negative action disabled and cannot consume the next review card',async()=>{
  const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState(),active=snapshot.active,original=local.feed()[0],at=new Date().toISOString();let writes=0;
  const prior={...original,myDecision:'passed',myDecisionId:'11111111-1111-4111-8111-111111111111',myDecisionAt:at,oppositeDecisionLiked:null},second={...prior,id:'next-review',pair:{...prior.pair,[prior.kind==='property'?'propertyId':'searchId']:'next-review'},myDecisionId:'22222222-2222-4222-8222-222222222222'};
  const context={available:true,active,item:prior,myDecision:'passed',myDecisionId:prior.myDecisionId,myDecisionAt:at,compatible:true,compatibilityScore:100,canDecide:false,unavailableReason:'already_passed',credits:snapshot.credits,likeCost:0};
  const ui=await setup({hosted:true,authenticated:true,hash:'#discover',getListingContext:async()=>context,apiOverrides:{getState:async()=>snapshot,recommendations:async options=>options?.reviewRejected?{active,items:[prior,second],stage:'exact',hasJudged:true,hasRejected:true,reviewRejected:true,nextCursor:null}:{active,items:[],stage:'empty',hasJudged:true,hasRejected:true},changeDecision:async()=>{writes++;throw new Error('Unexpected mutation');},decide:async()=>{writes++;throw new Error('Unexpected mutation');}}});
  await ui.click({action:'review-rejected'});ui.ui.openDetails();await settle();assert.ok(ui.document.getElementById('public-listing'));
- await ui.click({action:'review-rejected-next'});assert.equal(ui.ctx.location.hash,'#discover');assert.equal(ui.ui.getRecommendations()[0].id,second.id);assert.equal(writes,0);assert.equal(prior.myDecision,'passed');
+ const route=ui.ctx.location.hash,markup=ui.document.getElementById('app').innerHTML;assert.match(markup,/aria-label="Nem az igazi"[^>]* disabled/);assert.match(markup,/decision-pass-caption is-disabled/);assert.doesNotMatch(markup,/class="decision is-selected"/);
+ await ui.click({action:'review-rejected-next'});assert.equal(ui.ctx.location.hash,route);assert.ok(ui.document.getElementById('public-listing'));assert.equal(ui.ui.getRecommendations()[0].id,prior.id);assert.equal(ui.ui.getRecommendations()[1].id,second.id);assert.equal(writes,0);assert.equal(prior.myDecision,'passed');
+});
+
+
+test('rejected discovery and detail panels distinguish live request age from rejection age without selecting a new decision',async()=>{
+ const plain=value=>String(value).replace(/<svg\b[\s\S]*?<\/svg>/g,'').replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim();
+ const buttons=markup=>[...markup.matchAll(/<button\b[^>]*data-action="(?:review-rejected-next|decision-change)"[^>]*>/g)].map(match=>match[0]);
+ const captions=markup=>[...markup.matchAll(/<span class="decision-caption-text">([\s\S]*?)<\/span>/g)].map(match=>plain(match[1]));
+ for(const candidateKind of ['property','search'])for(const status of ['live','expired','none']){
+  const local=createModel({getItem:()=>null,setItem(){}});if(candidateKind==='search')local.activate('property','own-p1');
+  const snapshot=local.getState(),active=snapshot.active,original=local.feed()[0],at=Date.now(),rejectAt=new Date(at-2*86400000).toISOString(),sentAt=status==='none'?null:new Date(at-(status==='live'?10:15)*86400000).toISOString();let writes=0;
+  assert.equal(original.kind,candidateKind);
+  const prior={...original,ownerFirstName:'Anna',myDecision:'passed',myDecisionId:'11111111-1111-4111-8111-111111111111',myDecisionAt:rejectAt,oppositeDecisionLiked:status==='none'?null:true,oppositeDecisionAt:sentAt};
+  const context={available:true,active,item:prior,myDecision:'passed',myDecisionId:prior.myDecisionId,myDecisionAt:rejectAt,compatible:true,compatibilityScore:100,canDecide:false,unavailableReason:'already_passed',credits:snapshot.credits,likeCost:candidateKind==='property'?0:2};
+  const ui=await setup({hosted:true,authenticated:true,hash:'#discover',captureTimers:true,getListingContext:async()=>context,apiOverrides:{getState:async()=>snapshot,recommendations:async options=>options?.reviewRejected?{active,items:[prior],stage:'exact',hasJudged:true,hasRejected:true,reviewRejected:true,nextCursor:null}:{active,items:[],stage:'empty',hasJudged:true,hasRejected:true},changeDecision:async()=>{writes++;throw new Error('Displaying a previous rejection must not change it');},decide:async()=>{writes++;throw new Error('Displaying a previous rejection must not submit another decision');}}});
+  await ui.click({action:'review-rejected'});let markup=ui.document.getElementById('app').innerHTML,choices=buttons(markup),labels=captions(markup);
+  assert.equal(choices.length,2);for(const button of choices){assert.match(button,/aria-pressed="false"/);assert.doesNotMatch(button,/is-selected| disabled/);}assert.equal(labels[0],'Lássuk a következőt!');
+  if(status==='live'){assert.match(markup,/Anna kapcsolatfelvételi kérelmét 2 napja elutasítottad\./,'The banner describes the rejection age, not the ten-day-old sending date');assert.equal(labels[1],'Mégis elfogadom, vegyük fel a kapcsolatot!');}
+  else{assert.ok(plain(markup).includes(candidateKind==='property'?'Ez az ingatlan nem tetszett neked.':'Ez a keresés nem tetszett neked.'));assert.equal(labels[1],'Vegyük fel a kapcsolatot!');assert.doesNotMatch(markup,/kérelmét 2 napja elutasítottad/);}
+  ui.ui.openDetails();await settle();assert.ok(ui.document.getElementById('public-listing'));markup=ui.document.getElementById('app').innerHTML;choices=buttons(markup);labels=captions(markup);
+  assert.equal(choices.length,2);assert.match(choices[0],/ disabled/);assert.match(choices[0],/aria-pressed="false"/);assert.doesNotMatch(choices[1],/ disabled|is-selected/);assert.match(choices[1],/data-change="reconsider"/);assert.match(markup,/decision-pass-caption is-disabled/);assert.equal(labels[0],status==='live'?'Elutasítottad':'Nem az igazi');assert.equal(labels[1],status==='live'?'Mégis elfogadom, vegyük fel a kapcsolatot!':'Vegyük fel a kapcsolatot!');
+  assert.equal(writes,0,'Rendering discovery and its detail is read-only for decisions and credits');assert.equal(ui.ui.getModelState().credits,snapshot.credits);assert.equal(context.myDecision,'passed');
+ }
 });
