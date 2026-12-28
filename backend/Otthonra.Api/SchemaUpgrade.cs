@@ -47,6 +47,7 @@ public static class SchemaUpgrade
     public const string LandProfilesVersion = "20261226-land-property-profiles";
     public const string CommercialProfilesVersion = "20261227-commercial-property-profiles";
     public const string ContactRequestLifecycleVersion = "20261227-contact-request-lifecycle";
+    public const string DecisionReconsiderationVersion = "20261228-decision-reconsideration";
     public const string LandMapLocationVersion = "20261226-land-map-location";
     public const string DisposableResetPendingVersion = "20261129-location-reseed-pending";
     private static readonly (string Table, string Column, string Definition)[] Additions =
@@ -163,6 +164,7 @@ public static class SchemaUpgrade
                     await Execute(connection, $"ALTER TABLE `{addition.Table}` ADD COLUMN `{addition.Column}` {addition.Definition}", cancellationToken);
             }
             await UpgradeContactRequestLifecycle(connection, cancellationToken);
+            await UpgradeDecisionReconsideration(connection, cancellationToken);
             await DiscoveryAlerts.EnsureSchemaAsync(db, cancellationToken);
             await Execute(connection, """
                 CREATE TABLE IF NOT EXISTS `PropertyPhotoAssets` (
@@ -487,11 +489,28 @@ public static class SchemaUpgrade
                 CONSTRAINT `FK_DecisionChangeReceipts_Users_ActorUserId` FOREIGN KEY (`ActorUserId`) REFERENCES `Users` (`Id`) ON DELETE RESTRICT,
                 CONSTRAINT `FK_DecisionChangeReceipts_Decisions_SourceDecisionId` FOREIGN KEY (`SourceDecisionId`) REFERENCES `Decisions` (`Id`) ON DELETE RESTRICT,
                 CONSTRAINT `FK_DecisionChangeReceipts_Decisions_CreatedDecisionId` FOREIGN KEY (`CreatedDecisionId`) REFERENCES `Decisions` (`Id`) ON DELETE RESTRICT,
-                CONSTRAINT `CK_DecisionChangeReceipt_Action` CHECK (`Action` IN ('resend','accept','release'))
+                CONSTRAINT `CK_DecisionChangeReceipt_Action` CHECK (`Action` IN ('resend','accept','release','reconsider'))
             ) ENGINE=InnoDB
             """, ct);
         await Execute(connection, "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`,`AppliedAt`) VALUES (@version,UTC_TIMESTAMP(6))",
             ct, ("version", ContactRequestLifecycleVersion));
+    }
+
+    private static async Task UpgradeDecisionReconsideration(DbConnection connection, CancellationToken ct)
+    {
+        if (Convert.ToInt32(await Scalar(connection,
+            "SELECT COUNT(*) FROM `__OtthonraSchemaVersions` WHERE `Version`=@version", ct,
+            ("version", DecisionReconsiderationVersion))) != 0) return;
+        var exists = Convert.ToInt32(await Scalar(connection,
+            "SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME='DecisionChangeReceipts' AND CONSTRAINT_NAME=@name AND CONSTRAINT_TYPE='CHECK'",
+            ct, ("name", DecisionLifecycle.ActionConstraint))) != 0;
+        // One atomic DDL replacement leaves receipts and their financial/source
+        // identities unchanged. A missing CHECK after an earlier interruption
+        // is repaired by the same marker-free retry.
+        var drop = exists ? $"DROP CHECK `{DecisionLifecycle.ActionConstraint}`, " : "";
+        await Execute(connection, $"ALTER TABLE `DecisionChangeReceipts` {drop}ADD CONSTRAINT `{DecisionLifecycle.ActionConstraint}` CHECK ({DecisionLifecycle.ActionSql})", ct);
+        await Execute(connection, "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`,`AppliedAt`) VALUES (@version,UTC_TIMESTAMP(6))",
+            ct, ("version", DecisionReconsiderationVersion));
     }
 
     private static async Task UpgradeCommercialProfiles(DbConnection connection, CancellationToken ct)

@@ -46,12 +46,13 @@ if mode.startswith('--lifecycle'):
 
     if mode == '--lifecycle-prepare':
         # All mutations are confined to explicit, freshly created disposable source GUIDs.
-        for key in ['resend', 'blocked', 'late']:
+        for key in ['resend', 'blocked', 'late', 'reconsiderLate']:
             source = guid(cases[key]['sent']['decisionId'])
             assert query(f"SELECT COUNT(*) FROM Decisions WHERE Id='{source}' AND ActorUserId='{seller}' AND Liked=1 AND Charged=2 AND RetiredAt IS NULL") == ['1']
             query(f"UPDATE Decisions SET CreatedAt=UTC_TIMESTAMP(6)-INTERVAL 15 DAY WHERE Id='{source}'")
-        rejection = guid(cases['blocked']['negative']['decisionId'])
-        query(f"UPDATE Decisions SET CreatedAt=UTC_TIMESTAMP(6)-INTERVAL 14 DAY WHERE Id='{rejection}'")
+        for key in ['blocked', 'reconsiderLate']:
+            rejection = guid(cases[key]['negative']['decisionId'])
+            query(f"UPDATE Decisions SET CreatedAt=UTC_TIMESTAMP(6)-INTERVAL 14 DAY WHERE Id='{rejection}'")
         ids = {guid(row[name]['decisionId']) for row in cases.values() for name in ['sent', 'negative'] if name in row}
         fixture['originalRows'] = {source: decision_rows(source) for source in ids}
         fixture['initialBuyerFeedbackCounter'] = int(query(f"SELECT FeedbackPassCounter FROM Users WHERE Id='{buyer}'")[0])
@@ -63,6 +64,8 @@ if mode.startswith('--lifecycle'):
         for source, expected in fixture['originalRows'].items():
             assert decision_rows(source) == expected, 'A lifecycle command must never rewrite the original judgment, price or creation time.'
         assert query("SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='20261227-contact-request-lifecycle'") == ['1']
+        assert query("SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='20261228-decision-reconsideration'") == ['1']
+        assert query("SELECT COUNT(*) FROM information_schema.CHECK_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_NAME='CK_DecisionChangeReceipt_Action' AND CHECK_CLAUSE LIKE '%reconsider%'") == ['1']
         current = query("SELECT COUNT(*) FROM (SELECT PropertyId,SearchRequestId,ActorKind FROM Decisions WHERE RetiredAt IS NULL "
                         "GROUP BY PropertyId,SearchRequestId,ActorKind HAVING COUNT(*)>1) duplicate_current")
         assert current == ['0']
@@ -71,12 +74,15 @@ if mode.startswith('--lifecycle'):
             actor, source, request = (guid(receipt[name]) for name in ['actorUserId', 'sourceDecisionId', 'requestId'])
             created = guid(receipt['createdDecisionId']) if receipt['createdDecisionId'] else 'NULL'
             action = receipt['action']
-            assert action in ['resend', 'accept', 'release']
+            assert action in ['resend', 'accept', 'release', 'reconsider']
             assert query(f"SELECT ActorUserId,SourceDecisionId,Action,IFNULL(CreatedDecisionId,'NULL') FROM DecisionChangeReceipts WHERE Id='{request}'") == [f'{actor}\t{source}\t{action}\t{created}']
             assert query(f"SELECT COUNT(*) FROM Decisions WHERE Id='{source}' AND RetiredAt IS NOT NULL AND CurrentSlot IS NULL") == ['1']
             if created != 'NULL':
                 assert query(f"SELECT COUNT(*) FROM Decisions WHERE Id='{created}' AND RetiredAt IS NULL AND CurrentSlot=1 AND Liked=1") == ['1']
-                assert query(f"SELECT COUNT(*) FROM CreditEntries WHERE DecisionId='{created}' AND Amount=-2") == ['1']
+                charge = int(query(f"SELECT Charged FROM Decisions WHERE Id='{created}'")[0])
+                assert query(f"SELECT COUNT(*) FROM CreditEntries WHERE DecisionId='{created}'") == ['1' if charge else '0']
+                if charge:
+                    assert query(f"SELECT COUNT(*) FROM CreditEntries WHERE DecisionId='{created}' AND Amount={-charge}") == ['1']
         for key in ['resend', 'late']:
             source = guid(cases[key]['sent']['decisionId'])
             assert query(f"SELECT COUNT(*) FROM CreditEntries WHERE RefundedDecisionId='{source}' AND Amount=2") == ['1']
@@ -84,6 +90,13 @@ if mode.startswith('--lifecycle'):
         assert query(f"SELECT COUNT(*) FROM CreditEntries WHERE RefundedDecisionId='{blocked}'") == ['0'], 'A response in its original round must still suppress its original refund after release.'
         for source in [guid(row['sent']['decisionId']) for row in cases.values() if 'sent' in row]:
             assert query(f"SELECT COUNT(*) FROM CreditEntries WHERE DecisionId='{source}'") == ['1' if source != guid(cases['accept']['sent']['decisionId']) else '0']
+        reconsidered = cases['reconsider']['reconsidered']
+        sent = guid(reconsidered['decisionId'])
+        assert query(f"SELECT Liked,Charged FROM Decisions WHERE Id='{sent}' AND RetiredAt IS NULL") == ['1\t2']
+        assert query(f"SELECT COUNT(*) FROM CreditEntries WHERE DecisionId='{sent}' AND Amount=-2") == ['1']
+        late = guid(cases['reconsiderLate']['reconsidered']['decisionId'])
+        assert query(f"SELECT COUNT(*) FROM Decisions WHERE Id='{late}' AND RetiredAt IS NULL AND Liked=1 AND Charged=0") == ['1']
+        assert query(f"SELECT COUNT(*) FROM CreditEntries WHERE RefundedDecisionId='{guid(cases['reconsiderLate']['sent']['decisionId'])}'") == ['0'], 'Reconsidering later cannot invent a refund for an originally timely answered request.'
         assert len(set(fixture['review']['firstPage'] + fixture['review']['secondPage'])) == 52
         review = guid(fixture['review']['search']['id'])
         assert query(f"SELECT COUNT(*) FROM Decisions WHERE SearchRequestId='{review}' AND ActorKind='search' AND Liked=0 AND RetiredAt IS NULL") == ['51']

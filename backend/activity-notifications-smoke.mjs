@@ -58,25 +58,27 @@ async function runLifecycleMode(){
   const [seller,buyer,outsider]=owners;
   await api('/credits/demo-topup',{token:seller.token,method:'POST',body:{amount:20}});
   const cases={};
-  for(const key of ['resend','blocked','accept','release','late']){
+  for(const key of ['resend','blocked','accept','release','late','reconsider','reconsiderLate']){
    const property=await makeProperty(seller,'Életciklus '+key),search=await makeSearch(buyer,'Életciklus '+key);
    cases[key]={property,search};
   }
-  for(const key of ['resend','blocked','late']){
+  for(const key of ['resend','blocked','late','reconsiderLate']){
    const row=cases[key];await active(seller,'property',row.property.id);
    row.sent=await decide(seller,row.property,row.search);guid(row.sent.decisionId);assert.equal(row.sent.charged,2);
   }
-  for(const key of ['blocked','release']){
+  for(const key of ['blocked','release','reconsiderLate']){
    const row=cases[key];await active(buyer,'search',row.search.id);
    row.negative=await decide(buyer,row.property,row.search,false);guid(row.negative.decisionId);
   }
   const accepted=cases.accept;
   await active(buyer,'search',accepted.search.id);accepted.sent=await decide(buyer,accepted.property,accepted.search);
   await active(seller,'property',accepted.property.id);accepted.negative=await decide(seller,accepted.property,accepted.search,false);
+  const reconsider=cases.reconsider;await active(seller,'property',reconsider.property.id);
+  reconsider.negative=await decide(seller,reconsider.property,reconsider.search,false);
   const reviewSearch=await makeSearch(outsider,'Ötvennél több korábbi elutasítás');
   const f={owners,seller,buyer,outsider,cases,review:{search:reviewSearch},changes:[],createdAt:new Date().toISOString()};
   await saveLifecycle(f);
-  console.log('Lifecycle MySQL fixture: five isolated real API pairs, immutable current decisions and paid original ledger sources prepared.');
+  console.log('Lifecycle MySQL fixture: seven isolated real API pairs, immutable current decisions and paid original ledger sources prepared.');
   return;
  }
  const f=await loadLifecycle(),{seller,buyer,outsider,cases}=f;
@@ -129,6 +131,28 @@ async function runLifecycleMode(){
   assert.ok(accepted.every(item=>item.matchId===accepted[0].matchId&&item.matchId));
   assert.equal((await profile(seller)).credits,acceptCredits-2);
   row.accepted=remember(seller,row.negative.decisionId,'accept',acceptKey,accepted[0]);
+  row=cases.reconsider;await active(seller,'property',row.property.id);
+  const reconsiderCredits=(await profile(seller)).credits,reconsiderKey=randomUUID();
+  await change(outsider,row.negative.decisionId,'reconsider',randomUUID(),404);
+  const reconsidered=await Promise.all(Array.from({length:6},()=>change(seller,row.negative.decisionId,'reconsider',reconsiderKey)));
+  assert.equal(reconsidered.filter(item=>item.recorded).length,1);assert.equal(reconsidered.filter(item=>item.charged===2).length,1);
+  assert.ok(reconsidered.every(item=>item.decisionId===reconsidered[0].decisionId&&!item.matchId));
+  assert.equal((await profile(seller)).credits,reconsiderCredits-2,'Reconsidering a rejected recommendation sends one normally priced request');
+  row.reconsidered=remember(seller,row.negative.decisionId,'reconsider',reconsiderKey,reconsidered.find(item=>item.recorded));
+  const reconsiderOutbound=(await api('/outgoing-likes',{token:seller.token})).items.find(item=>item.outgoingDecisionId===row.reconsidered.decisionId);
+  assert.ok(reconsiderOutbound);assert.equal(reconsiderOutbound.status,'pending');freshDeadline(reconsiderOutbound.sentAt,reconsiderOutbound.expiresAt);
+  await active(buyer,'search',row.search.id);
+  const reconsiderIncoming=(await api('/incoming-likes',{token:buyer.token})).items.find(item=>item.incomingDecisionId===row.reconsidered.decisionId);
+  assert.ok(reconsiderIncoming,'The action must deliver an actual incoming request, not merely clear the old rejection');
+  await active(seller,'property',row.property.id);
+  await change(seller,row.negative.decisionId,'reconsider',randomUUID(),409);
+  await change(seller,row.reconsidered.decisionId,'reconsider',randomUUID(),409);
+  await change(seller,row.negative.decisionId,'accept',reconsiderKey,409);
+  row=cases.reconsiderLate;await active(buyer,'search',row.search.id);
+  await change(buyer,row.negative.decisionId,'accept',randomUUID(),409);
+  const lateKey=randomUUID();row.reconsidered=remember(buyer,row.negative.decisionId,'reconsider',lateKey,await change(buyer,row.negative.decisionId,'reconsider',lateKey));
+  assert.ok(row.reconsidered.matchId,'Explicit reconsideration can accept still-present consent after the old request deadline');
+  assert.equal(row.reconsidered.charged,0);assert.notEqual(row.reconsidered.decisionId,row.negative.decisionId);
   row=cases.late;await active(buyer,'search',row.search.id);
   row.accepted=await decide(buyer,row.property,row.search);assert.ok(row.accepted.matchId,'Expired sender consent remains valid for late ordinary acceptance');
   assert.equal(row.accepted.charged,0);
@@ -137,6 +161,10 @@ async function runLifecycleMode(){
   assert.equal(row.released.hasRejected,false);
   row.repeatedPass=await decide(buyer,row.property,row.search,false);assert.notEqual(row.repeatedPass.decisionId,row.negative.decisionId);
   assert.equal(row.repeatedPass.charged,0);
+  const freeKey=randomUUID(),freeReconsider=await Promise.all(Array.from({length:4},()=>change(buyer,row.repeatedPass.decisionId,'reconsider',freeKey)));
+  assert.equal(freeReconsider.filter(item=>item.recorded).length,1);assert.ok(freeReconsider.every(item=>item.charged===0&&!item.matchId&&item.myDecision==='liked'));
+  row.reconsidered=remember(buyer,row.repeatedPass.decisionId,'reconsider',freeKey,freeReconsider.find(item=>item.recorded));
+  assert.notEqual(row.reconsidered.decisionId,row.repeatedPass.decisionId);
   // A full first page must not trap review in the same first fifty rejected cards.
   await active(outsider,'search',f.review.search.id);
   f.review.properties=[];f.review.decisions=[];
@@ -174,6 +202,14 @@ async function runLifecycleMode(){
  if(mode==='--lifecycle-alerts-create'){
   const search=await makeSearch(buyer,'Értesítést váró külön keresés');
   await active(buyer,'search',search.id);
+  // Owned-profile bells work before the owner has exhausted existing results.
+  const alertPath='/discovery-alerts/search/'+search.id;
+  assert.ok((await api('/feed',{token:buyer.token})).items.length>0,'The owned-profile toggle must be exercised with existing results');
+  const noticesBeforeEnable=(await page(buyer)).items.filter(item=>item.kind==='discovery_available'&&hasTarget(item,'search',search.id)).length;
+  assert.equal((await api(alertPath,{token:buyer.token,method:'PUT',body:{enabled:true}})).enabled,true);
+  assert.equal((await api(alertPath,{token:buyer.token})).enabled,true);
+  assert.equal((await page(buyer)).items.filter(item=>item.kind==='discovery_available'&&hasTarget(item,'search',search.id)).length,noticesBeforeEnable,'Enabling alerts is a settings write, not an immediate old-stock notification');
+  assert.equal((await api(alertPath,{token:buyer.token,method:'PUT',body:{enabled:false}})).enabled,false);
   // Exhaust the small isolated CI catalogue through ordinary real decisions.
   let drained=0;
   while(true){
@@ -183,7 +219,6 @@ async function runLifecycleMode(){
     assert.ok(++drained<=500,'Disposable alert setup unexpectedly exceeds its bounded catalogue');
    }
   }
-  const alertPath='/discovery-alerts/search/'+search.id;
   await api(alertPath,{method:'PUT',body:{enabled:true},status:401});
   await api(alertPath,{token:outsider.token,method:'PUT',body:{enabled:true},status:404});
   const enabled=await api(alertPath,{token:buyer.token,method:'PUT',body:{enabled:true}});
@@ -195,7 +230,7 @@ async function runLifecycleMode(){
   assert.ok((await api('/feed',{token:buyer.token})).items.some(item=>item.propertyId===property.id),'The new source must satisfy the ordinary canonical feed before checking alerts');
   f.alerts={search,property,drained,path:alertPath,before:(await page(buyer)).items.filter(item=>item.kind==='discovery_available'&&hasTarget(item,'search',search.id)).length};
   await saveLifecycle(f);
-  console.log('Discovery alert MySQL fixture: exhausted owner feed, foreign/anonymous guards and one idempotent subscription prepared with a new compatible source.');
+  console.log('Discovery alert MySQL fixture: live-feed and exhausted-feed toggles, foreign/anonymous guards and one idempotent subscription prepared with a new compatible source.');
   return;
  }
  if(mode==='--lifecycle-alerts-run'){

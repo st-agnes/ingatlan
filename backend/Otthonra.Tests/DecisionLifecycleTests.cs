@@ -42,10 +42,21 @@ public sealed class DecisionLifecycleTests
     }
 
     [Fact]
+    public void ExplicitReconsiderationCreatesInterestFromAnyCurrentNegativeJudgment()
+    {
+        var source = Row(false, Now.AddDays(-40));
+        foreach (var opposite in new Decision?[] { null, Row(false, Now.AddDays(-2)), Row(true, Now.AddDays(-2)), Row(true, Now.AddDays(-20)) })
+            DecisionLifecycle.ValidateChange(source, opposite, "reconsider", Now);
+        Assert.False(source.Liked); Assert.Null(source.RetiredAt);
+        Assert.Equal(Now.AddDays(-40), source.CreatedAt);
+        Assert.Throws<ApiException>(() => DecisionLifecycle.ValidateChange(Row(true, Now.AddDays(-20)), null, "reconsider", Now));
+    }
+
+    [Fact]
     public void RetiredVersionsCannotBeChangedAgain()
     {
         var source = Row(false, Now.AddDays(-1)); source.RetiredAt = Now;
-        foreach (var action in new[] { "accept", "release", "resend" })
+        foreach (var action in new[] { "accept", "release", "resend", "reconsider" })
             Assert.Throws<ApiException>(() => DecisionLifecycle.ValidateChange(source, Row(true, Now.AddDays(-1)), action, Now));
     }
     [Theory]
