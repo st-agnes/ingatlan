@@ -170,6 +170,29 @@ async function incomingPresentation(page,activeKind,interact){
 async function enterIncoming(page,interact){const menu=page.locator('.mobile-menu');if(await menu.isVisible())await interact(menu);await interact(page.locator('#incoming-nav-button'));await page.waitForFunction(()=>location.hash==='#incoming');await page.locator('#incoming-feed,.empty-state,.empty').first().waitFor().catch(()=>{});}
 async function switchIncoming(page,interact,kind,id){await interact(page.locator('[data-action="activate"]').first());await interact(page.locator(`.modal [data-action="activate-one"][data-kind="${kind}"][data-id="${id}"]`));await page.waitForFunction(()=>location.hash==='#incoming'&&!document.querySelector('.modal'));await finishProfileSwitch(page);}
 async function report(page,interact,kind,id,label){await interact(page.locator(`[data-action="report-account"][data-kind="${kind}"][data-id="${id}"]`).first());await page.getByRole('heading',{name:'Milyen szabálytalanságot tapasztaltál?',exact:true}).waitFor();const radio=page.getByRole('radio',{name:label,exact:true});await interact(radio);assert.equal(await radio.isChecked(),true);const reason=await radio.getAttribute('value');await interact(page.locator('.modal [data-action="confirm-report"]'));await page.locator('.modal').waitFor({state:'detached'});await page.waitForTimeout(30);return reason;}
+async function requestSectionHeadingGeometry(page,selector,expected){
+ const headings=page.locator(selector);await headings.first().waitFor();assert.equal(await headings.count(),expected);
+ for(const heading of await headings.all()){
+  const layout=await heading.evaluate(element=>{const box=element.getBoundingClientRect(),range=document.createRange();range.selectNodeContents(element);const text=range.getBoundingClientRect(),style=getComputedStyle(element),before=getComputedStyle(element,'::before'),after=getComputedStyle(element,'::after');return{align:style.textAlign,textCenter:text.x+text.width/2,center:box.x+box.width/2,bottom:parseFloat(style.marginBottom),above:parseFloat(getComputedStyle(element.parentElement).marginTop),beforeLine:parseFloat(before.borderTopWidth)>=1&&before.borderTopStyle==='solid'&&before.content!=='none',afterLine:parseFloat(after.borderTopWidth)>=1&&after.borderTopStyle==='solid'&&after.content!=='none',fit:box.left>=0&&box.right<=innerWidth+1};});
+  assert.equal(layout.align,'center');assert.ok(Math.abs(layout.textCenter-layout.center)<=2,'The section title itself stays centered between its divider lines');assert.ok(layout.beforeLine&&layout.afterLine,'Request section titles retain a divider on both sides');assert.ok(layout.above>=24&&layout.bottom>=18,'Request sections keep readable spacing above and below their titles');assert.ok(layout.fit);
+ }
+}
+async function verifyRequestSectionHeadings(browser,viewport){
+ const context=await createContext(browser,viewport),page=await context.newPage();page.setDefaultTimeout(10000);
+ try{
+  await configure(page);await page.evaluate(async()=>{
+   const {STORAGE_KEY}=await import('/model.js'),fixture=JSON.parse(localStorage.getItem(STORAGE_KEY)),at=days=>new Date(Date.now()-days*86400000).toISOString();
+   fixture.active={kind:'search',id:'own-s1'};fixture.matches=[];fixture.feedbackPackages=[];fixture.feedbackInvitations=[];
+   fixture.decisions=[{id:'heading-incoming-expired',actorKind:'property',actorId:'p1',propertyId:'p1',searchId:'own-s1',actorUserId:'u1',liked:true,charged:0,createdAt:at(45)},{id:'heading-incoming-rejected',actorKind:'property',actorId:'p2',propertyId:'p2',searchId:'own-s1',actorUserId:'u2',liked:true,charged:0,createdAt:at(5)},{id:'heading-own-rejection',actorKind:'search',actorId:'own-s1',propertyId:'p2',searchId:'own-s1',actorUserId:'me',liked:false,charged:0,createdAt:at(2)}];localStorage.setItem(STORAGE_KEY,JSON.stringify(fixture));
+  });await go(page,'incoming');await page.locator('#incoming-expired-grid .incoming-card').waitFor();await page.locator('#incoming-rejected-grid .incoming-card').waitFor();await requestSectionHeadingGeometry(page,'.incoming-history-section:not([hidden])>h2',2);
+  await page.evaluate(async()=>{
+   const {STORAGE_KEY}=await import('/model.js'),fixture=JSON.parse(localStorage.getItem(STORAGE_KEY)),at=days=>new Date(Date.now()-days*86400000).toISOString();
+   fixture.decisions=[{id:'heading-outgoing-expired',actorKind:'search',actorId:'own-s1',propertyId:'p1',searchId:'own-s1',actorUserId:'me',liked:true,charged:0,createdAt:at(45)},{id:'heading-outgoing-rejected',actorKind:'search',actorId:'own-s1',propertyId:'p2',searchId:'own-s1',actorUserId:'me',liked:true,charged:0,createdAt:at(5)},{id:'heading-other-rejection',actorKind:'property',actorId:'p2',propertyId:'p2',searchId:'own-s1',actorUserId:'u2',liked:false,charged:0,createdAt:at(2)}];localStorage.setItem(STORAGE_KEY,JSON.stringify(fixture));
+  });await go(page,'outgoing');await page.locator('#outgoing-section-rejected').waitFor();await page.locator('#outgoing-section-expired').waitFor();await requestSectionHeadingGeometry(page,'.outgoing-group-section:not([hidden])>h2',2);
+  await page.locator('#outgoing-sort').selectOption('date');await page.locator('.outgoing-month-section').first().waitFor();await requestSectionHeadingGeometry(page,'.outgoing-month-section:not([hidden])>h2',2);
+  console.log(`Request section headings ${viewport.name}: incoming and outgoing rejected/expired groups and monthly groups are centered, divided and evenly spaced.`);
+ }catch(error){await screenshot(page,`interaction-request-headings-${viewport.name}-failure.png`);throw error;}finally{await context.close();}
+}
 async function verifyReports(browser,viewport){
  const context=await createContext(browser,viewport),page=await context.newPage(),errors=[];page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(10000);const interact=locator=>viewport.touch?locator.tap():locator.click();
  try{
@@ -259,4 +282,4 @@ async function verifyInsufficientCreditChoices(browser,viewport){
  }catch(error){await screenshot(page,`interaction-insufficient-credits-${viewport.name}-failure.png`);throw error;}finally{await context.close();}
 }
 const browser=await chromium.launch({headless:true});
-try{for(const viewport of viewports){await verifyReports(browser,viewport);await verifyPrivateIncoming(browser,viewport);await verifyAgentIncoming(browser,viewport);await verifyNoProfileChoices(browser,viewport);await verifyInsufficientCreditChoices(browser,viewport);}}finally{await browser.close();}
+try{for(const viewport of viewports){await verifyReports(browser,viewport);await verifyPrivateIncoming(browser,viewport);await verifyAgentIncoming(browser,viewport);await verifyNoProfileChoices(browser,viewport);await verifyInsufficientCreditChoices(browser,viewport);await verifyRequestSectionHeadings(browser,viewport);}}finally{await browser.close();}

@@ -930,12 +930,7 @@ function decisionChangeRequestId(item,action,{create=true}={}){
  return decisionChangeRequests.get(key);
 }
 async function skipRejectedRecommendation(){
- if(busy||!ensureWorkspaceSession())return;
- if(isPublicListing()){
-  const view=publicListingView,context=view?.context,item=context?.item;
-  if(!view||listingReturnPage()!=='discover'||!currentListingConnectionView(view)||!item||(context.myDecision??item.myDecision)!=='passed')return;
-  consumeDiscoveryPair(item);cancelPublicListingRequest();publicListingView=null;history.replaceState(null,'','/'+(location.search||'')+'#discover');page='discover';tab='recommended';imageIndex=0;await repaintCachedDiscovery({animate:true});return;
- }
+ if(busy||isPublicListing()||!ensureWorkspaceSession())return;
  if(!discoveryReady||page!=='discover'||feed[0]?.myDecision!=='passed')return;
  const item=feed[0],scope=captureDecisionScope(item),presentation=++discoveryDecisionSequence,motion=startDiscoveryExit(false);
  if(motion)await motion.finished;
@@ -2197,7 +2192,7 @@ function recommendationContent(){
  const property=state?.active?.kind==='property',judged=recommendationPage?.hasJudged===true||recommendationConsumed.size>0;
  const title=judged?(property?'Egyelőre minden potenciális érdeklődőt végignéztél az ingatlanodra':'Egyelőre minden, a keresésed alapján szóba jöhető ingatlant végignéztél'):(property?'Még nincs olyan, aki a te ingatlanodhoz hasonlót keres.':'Még nincs a keresésed alapján szóba jöhető ingatlan.');
  const enabled=activeEntity()?.discoveryAlertsEnabled===true,label=property?'Értesítést kérek, ha új potenciális érdeklődők jelennek meg':'Értesítést kérek, ha számomra megfelelő ingatlanok jelennek meg';
- return `<section class="empty-state discovery-empty-state"><h2>${esc(title)}</h2><div class="discovery-empty-actions"><button type="button" class="discovery-alert-button${enabled?' is-enabled':''}" data-action="discovery-alert-toggle" data-kind="${esc(state?.active?.kind)}" data-id="${esc(state?.active?.id)}" data-enabled="${enabled?'false':'true'}" aria-pressed="${enabled}">${icon(enabled?'check':'bell')}<span>${enabled?'Értesítünk, ha új ajánlások érkeznek':esc(label)}</span></button>${recommendationPage?.hasRejected&&!recommendationReview?`<button class="discovery-review-button" type="button" data-action="review-rejected">${icon('refresh')}<span>Újra megnézem az elutasított hirdetéseket</span></button>`:''}</div>${enabled?'<p class="detail-copy">Az értesítést a saját profiljaidnál bármikor kikapcsolhatod.</p>':''}</section>`;
+ return `<section class="empty-state discovery-empty-state"><h2>${esc(title)}</h2><div class="discovery-empty-actions"><button type="button" class="discovery-alert-button${enabled?' is-enabled':''}" data-action="discovery-alert-toggle" data-kind="${esc(state?.active?.kind)}" data-id="${esc(state?.active?.id)}" data-enabled="${enabled?'false':'true'}" aria-pressed="${enabled}">${icon(enabled?'check':'bell')}<span>${enabled?'Értesítünk, ha új ajánlások érkeznek':esc(label)}</span></button>${recommendationPage?.hasRejected&&!recommendationReview?`<button class="discovery-review-button" type="button" data-action="review-rejected">${icon('refresh')}<span>Újra megnézem az elutasított hirdetéseket</span></button>`:''}</div></section>`;
 }
 async function startRejectedReview(){
  if(busy||!ensureWorkspaceSession()||!activeEntity()||page!=='discover'||!recommendationPage?.hasRejected)return;
