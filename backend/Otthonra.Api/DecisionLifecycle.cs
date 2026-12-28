@@ -9,6 +9,8 @@ public sealed record DecisionChangeInput(string Action, Guid RequestId);
 /// <summary>Pair-locked append-only judgments and explicit idempotent lifecycle transitions.</summary>
 public static class DecisionLifecycle
 {
+    public const string ActionConstraint = "CK_DecisionChangeReceipt_Action";
+    public const string ActionSql = "`Action` IN ('resend','accept','release','reconsider')";
     public static RouteGroupBuilder MapDecisionLifecycle(this RouteGroupBuilder api)
     {
         api.MapPost("/decisions", (DecisionInput input, AppDb db, ClaimsPrincipal principal, TimeProvider clock, CancellationToken ct) =>
@@ -16,7 +18,7 @@ public static class DecisionLifecycle
         api.MapPost("/decisions/{id:guid}/change", async (Guid id, DecisionChangeInput input, AppDb db,
             ClaimsPrincipal principal, TimeProvider clock, CancellationToken ct) =>
         {
-            if (input.RequestId == Guid.Empty || input.Action is not ("resend" or "accept" or "release"))
+            if (input.RequestId == Guid.Empty || input.Action is not ("resend" or "accept" or "release" or "reconsider"))
                 throw new ApiException(400, "Érvénytelen döntésmódosítás.");
             var source = await db.Decisions.IgnoreQueryFilters().AsNoTracking()
                 .SingleOrDefaultAsync(row => row.Id == id && row.ActorUserId == principal.UserId(), ct)
@@ -40,6 +42,12 @@ public static class DecisionLifecycle
         {
             if (source.Liked || opposite is not { Liked: true } || LikeRefundPolicy.Deadline(opposite) <= now)
                 throw new ApiException(409, "Ezt a kérelmet már nem fogadhatod el innen.");
+        }
+        else if (action == "reconsider")
+        {
+            // Explicit reconsideration is a new positive judgment, not a
+            // release followed by a separately billed/unlocked decision.
+            if (source.Liked) throw new ApiException(409, "Csak korábban elutasított ajánlatnál gondolhatod meg magad.");
         }
         else if (action == "release")
         {

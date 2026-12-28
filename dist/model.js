@@ -1055,14 +1055,13 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
         const entity=own(s,kind,id);if(!entity||entity.archived)throw new Error('A profil nem található.');
         let subscription=s.discoveryAlerts.find(row=>row.ownerId===s.userId&&row.kind===kind&&row.id===id);
         if(subscription?.enabled===enabled)return {kind,id,enabled};
-        if(enabled&&discoveryCandidates(s,kind,entity,kind==='property'?s.searches:s.properties).length)throw Object.assign(new Error('Még vannak megtekinthető ajánlatok ehhez a profilhoz.'),{status:409});
         if(!subscription){subscription={ownerId:s.userId,kind,id,enabled:false};s.discoveryAlerts.push(subscription);}
         subscription.enabled=enabled;if(enabled)subscription.epoch=uid('discovery-alert');
         return {kind,id,enabled};
       },latestReceiptState());
     },
     changeDecision(item,action,{requestId}={}) {
-      if(!['resend','accept','release'].includes(action)||typeof item?.myDecisionId!=='string'||!item.myDecisionId||!item?.pair?.propertyId||!item.pair.searchId)throw new Error('Érvénytelen döntésmódosítás.');
+      if(!['resend','accept','release','reconsider'].includes(action)||typeof item?.myDecisionId!=='string'||!item.myDecisionId||!item?.pair?.propertyId||!item.pair.searchId)throw new Error('Érvénytelen döntésmódosítás.');
       if(typeof requestId!=='string'||!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(requestId)||/^0{8}-(?:0{4}-){3}0{12}$/.test(requestId))throw new Error('Érvénytelen döntésmódosítási azonosító.');
       state=latestReceiptState();processRefunds();requestId=requestId.toLowerCase();
       return transact(s=>{
@@ -1083,10 +1082,11 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
         if(action==='resend'&&(!source.liked||!incomingExpiry(source,at).isExpired||other))conflict('Ez a kérelem jelenleg nem küldhető újra.');
         if(action==='accept'&&(source.liked||!validIncoming))conflict('Ez a kérelem jelenleg nem fogadható el.');
         if(action==='release'&&(source.liked||validIncoming))conflict('Ez az elutasítás jelenleg nem oldható fel.');
+        if(action==='reconsider'&&source.liked)conflict('Ezt a döntést jelenleg nem gondolhatod újra.');
         let charged=0,decision=null,match=null,matchCreated=false;
         if(action!=='release'){
           const evaluation=evaluateDemoMatch(property,prepareSearch(search,{perspective:source.actorKind==='property'?'seller':'buyer'}));
-          if(!evaluation.eligible||evaluation.score<20)conflict('Ez az ajánlás már nem érhető el az aktív profilodhoz.');
+          if(!evaluation.eligible||action!=='reconsider'&&evaluation.score<20)conflict('Ez az ajánlás már nem érhető el az aktív profilodhoz.');
           charged=likeCost(s.users.find(row=>row.id===s.userId)?.accountType,source.actorKind);
           if(s.credits<charged)throw new Error(`Nincs elegendő kredited. A kedveléshez ${charged} kredit szükséges.`);
           s.credits-=charged;

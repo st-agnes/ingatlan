@@ -1606,8 +1606,8 @@ test('rejected discovery reuses hard gates and current metadata while released d
  m.decide(item,false);const raw=JSON.parse(memory.getItem(STORAGE_KEY));raw.properties.find(row=>row.id===item.id).archived=true;memory.setItem(STORAGE_KEY,JSON.stringify(raw));page=createModel(memory,()=>REFUND_START).recommendations({reviewRejected:true});assert.equal(page.hasRejected,true);assert.equal(page.items.length,0,'Archived rejected profiles do not become review candidates');
 });
 
-test('discovery alerts require an empty ordinary feed, persist per owned profile and notify once per new eligible counterpart and epoch',()=>{
- const memory=store();let m=createModel(memory,()=>REFUND_START);assert.throws(()=>m.setDiscoveryAlerts('search','own-s1',true),error=>error.status===409);
+test('discovery alerts can be enabled from owned profiles with existing results and notify only on later eligible changes',()=>{
+ const memory=store();let m=createModel(memory,()=>REFUND_START);assert.ok(m.feed().length);assert.deepEqual(m.setDiscoveryAlerts('search','own-s1',true),{kind:'search',id:'own-s1',enabled:true});assert.equal(m.notifications().items.filter(row=>row.kind==='discovery_available').length,0,'Enabling alerts never notifies about existing inventory');m.setDiscoveryAlerts('search','own-s1',false);
  let count=0;while(m.feed().length){m.decide(m.feed()[0],false);assert.ok(++count<100);}
  assert.deepEqual(m.setDiscoveryAlerts('search','own-s1',true),{kind:'search',id:'own-s1',enabled:true});assert.deepEqual(m.setDiscoveryAlerts('search','own-s1',true),{kind:'search',id:'own-s1',enabled:true});
  assert.equal(m.getState().searches.find(row=>row.id==='own-s1').discoveryAlertsEnabled,true);assert.deepEqual(m.getDiscoveryAlerts().items,[{kind:'search',id:'own-s1',enabled:true}]);
@@ -1615,7 +1615,7 @@ test('discovery alerts require an empty ordinary feed, persist per owned profile
  const created=m.saveEntity('property',{...template,title:'Új ajánlat üres kereséshez',street:template.addressDetails.street,streetId:template.addressDetails.streetId,houseNumber:template.addressDetails.houseNumber,postalCode:template.addressDetails.postalCode});
  m.saveEntity('property',{price:created.price+1},created.id);raw=JSON.parse(memory.getItem(STORAGE_KEY));let notifications=raw.notifications.filter(row=>row.kind==='discovery_available');assert.equal(notifications.length,1);assert.deepEqual(notifications[0].target,{page:'discover',entityKind:'search',entityId:'own-s1',propertyId:null,searchRequestId:'own-s1',matchId:null});assert.doesNotMatch(JSON.stringify(notifications),/email|phone|street|addressDetails|mapLatitude/);
  raw.userId='me';raw.active={kind:'search',id:'own-s1'};memory.setItem(STORAGE_KEY,JSON.stringify(raw));m=createModel(memory,()=>REFUND_START);const context=m.getNotificationContext(notifications[0].id);assert.equal(context.available,true);assert.equal(context.canActivate,true);assert.equal(context.item,null);
- m.setDiscoveryAlerts('search','own-s1',false);assert.throws(()=>m.setDiscoveryAlerts('search','own-s1',true),error=>error.status===409);
+ m.setDiscoveryAlerts('search','own-s1',false);assert.ok(m.feed().length);assert.deepEqual(m.setDiscoveryAlerts('search','own-s1',true),{kind:'search',id:'own-s1',enabled:true});m.setDiscoveryAlerts('search','own-s1',false);
  m.decide(m.feed()[0],false);m.setDiscoveryAlerts('search','own-s1',true);assert.equal(m.getDiscoveryAlerts('search','own-s1').enabled,true);assert.equal(m.getDiscoveryAlerts('search','own-s2').enabled,false);
  assert.equal(m.getState().properties.some(row=>Object.hasOwn(row,'email')),false);assert.equal(JSON.parse(memory.getItem(STORAGE_KEY)).notifications.filter(row=>row.kind==='discovery_available').length,1,'Reads and toggles do not emit candidate alerts');
 });
@@ -1636,4 +1636,24 @@ test('decision change replay reports current credits without changing the immuta
  assert.equal(replay.recorded,false);assert.equal(replay.charged,0);assert.equal(replay.credits,before.credits);assert.equal(replay.credits,first.credits+3);
  for(const field of ['sourceDecisionId','decisionId','myDecisionId','myDecision','myDecisionAt','decidedAt','action'])assert.equal(replay[field],first[field],field);
  assert.equal(after.credits,before.credits);assert.deepEqual(after.ledger,before.ledger);assert.deepEqual(JSON.parse(t.storage.getItem(STORAGE_KEY)).decisionChangeReceipts.find(row=>row.requestId===requestId),audit,'The original action receipt retains its first charge, balance and audit identity');
+});
+
+
+test('reconsidering a rejected recommendation sends one paid request atomically and preserves the old judgment',()=>{
+ const memory=store();let at=REFUND_START,m=createModel(memory,()=>at);m.activate('property','own-p1');
+ const candidate=m.feed().find(row=>!row.likedYou);assert.ok(candidate);const negative=m.decide(candidate,false),context=m.getListingContext(candidate.kind,candidate.publicListingKey),source=context.item,key='cfca6d4c-e23f-4d4a-9b1d-0616ec9a7121';
+ const original=m.getState().decisions.find(row=>row.id===negative.decisionId);assert.ok(original);at='2026-12-01T12:00:00.000Z';const before=m.getState().credits;
+ const result=m.changeDecision(source,'reconsider',{requestId:key});assert.equal(result.myDecision,'liked');assert.equal(result.charged,2);assert.equal(result.match,null);assert.equal(result.credits,before-2);assert.notEqual(result.decisionId,negative.decisionId);
+ const after=m.getState(),retired=after.decisions.find(row=>row.id===negative.decisionId),positive=after.decisions.find(row=>row.id===result.decisionId);
+ assert.equal(retired.liked,false);assert.equal(retired.createdAt,original.createdAt);assert.equal(retired.retiredAt,at);assert.equal(positive.createdAt,at);assert.equal(positive.liked,true);
+ assert.equal(m.recommendations({reviewRejected:true}).items.some(row=>row.id===candidate.id),false);assert.ok(m.outgoingRequests().items.some(row=>row.id===candidate.id));
+ const rows=after.ledger.length,replay=m.changeDecision(source,'reconsider',{requestId:key});assert.equal(replay.recorded,false);assert.equal(replay.charged,0);assert.equal(replay.credits,before-2);assert.equal(m.getState().ledger.length,rows);
+ assert.throws(()=>m.changeDecision(m.getListingContext(candidate.kind,candidate.publicListingKey).item,'reconsider',{requestId:'cfca6d4c-e23f-4d4a-9b1d-0616ec9a7122'}),error=>error.status===409,'An existing positive cannot use reconsider to send again');
+});
+
+test('reconsidering a rejection can use the original incoming consent after its request deadline',()=>{
+ const memory=store();let at=REFUND_START;const m=createModel(memory,()=>at),candidate=m.feed().find(row=>row.likedYou);assert.ok(candidate);
+ m.decide(candidate,false);const item=m.getListingContext(candidate.kind,candidate.publicListingKey).item,oldCount=m.matches().length;at='2026-12-01T12:00:00.000Z';
+ const receipt=m.changeDecision(item,'reconsider',{requestId:'cfca6d4c-e23f-4d4a-9b1d-0616ec9a7123'});
+ assert.equal(receipt.myDecision,'liked');assert.equal(receipt.matchCreated,true);assert.ok(receipt.match);assert.equal(m.matches().length,oldCount+1);
 });

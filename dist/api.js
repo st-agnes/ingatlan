@@ -712,7 +712,7 @@ export class ApiModel {
       feedbackPrompt:feedbackPromptFromApi(result.feedbackPrompt) };
   }
   async changeDecision(item,action,{requestId,resolveMatch=true,signal}={}) {
-    if(!['resend','accept','release'].includes(action)||typeof item?.myDecisionId!=='string'||!item.myDecisionId.trim()||item.myDecisionId.length>200||!item?.pair?.propertyId||!item.pair.searchId)throw new Error('Érvénytelen döntésmódosítás.');
+    if(!['resend','accept','release','reconsider'].includes(action)||typeof item?.myDecisionId!=='string'||!item.myDecisionId.trim()||item.myDecisionId.length>200||!item?.pair?.propertyId||!item.pair.searchId)throw new Error('Érvénytelen döntésmódosítás.');
     if(typeof requestId!=='string'||!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(requestId)||/^0{8}-(?:0{4}-){3}0{12}$/.test(requestId))throw new Error('Érvénytelen döntésmódosítási azonosító.');
     const counterpartKind=item.kind||(this.active?.kind==='property'?'search':'property'),actorKind=counterpartKind==='property'?'search':'property';
     const result=await this.call(`/decisions/${encodeURIComponent(item.myDecisionId)}/change`,'POST',{action,requestId:requestId.toLowerCase()},{signal});

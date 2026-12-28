@@ -240,10 +240,11 @@ public static class DiscoveryAlerts
         DateTime now, CancellationToken ct = default)
     {
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
-        var owner = (await ActivityNotifications.LockUsersAsync(db, [userId], ct)).SingleOrDefault()
+        _ = (await ActivityNotifications.LockUsersAsync(db, [userId], ct)).SingleOrDefault()
             ?? throw new ApiException(404, "A felhasználó nem található.");
-        // The publication lock is acquired before the empty-feed observation.
-        // A source committed afterwards cannot be swallowed by the baseline.
+        // Keep the committed-publication watermark without matching the current
+        // inventory. Enabling an owned profile is a bounded settings write;
+        // unpublished or later source changes are handled by the normal worker.
         var publication = (await db.Set<DiscoveryAlertClock>().FromSqlRaw(
             "SELECT * FROM DiscoveryAlertClocks WHERE Id=1 FOR UPDATE").ToListAsync(ct)).Single();
         var owned = await OwnedAsync(db, userId, kind, id, ct);
@@ -253,9 +254,6 @@ public static class DiscoveryAlerts
             await tx.CommitAsync(ct);
             return new(kind, id, enabled);
         }
-        if (enabled && (await RecommendationSql.ExistsAsync(db, owner, owned.Property, owned.Search, exact: true, ct)
-            || await RecommendationSql.ExistsAsync(db, owner, owned.Property, owned.Search, exact: false, ct)))
-            throw new ApiException(409, "Az értesítés akkor kapcsolható be, amikor nincs több ajánlás.");
         if (row is null)
         {
             row = new() { UserId = userId, PropertyId = owned.Property?.Id, SearchRequestId = owned.Search?.Id };
