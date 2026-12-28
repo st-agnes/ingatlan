@@ -6,6 +6,7 @@ import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {Readable} from 'node:stream';
 import {createDeflate} from 'node:zlib';
+import {createHash} from 'node:crypto';
 import {mockMapTiles} from './map-browser-network.mjs';
 
 const modulePath=process.env.PLAYWRIGHT_MODULE;
@@ -198,8 +199,11 @@ async function fixture(browser,viewport,{authenticated=false,owned=false,expired
   if(path==='/property-photos'&&method==='POST'){
    assert.match(request.headers().authorization||'',/^Bearer /,'Files upload only after authentication');
    const multipart=request.postDataBuffer().toString('latin1'),id=multipart.match(/name="requestId"\r\n\r\n([a-f0-9-]{36})/i)?.[1],name=multipart.match(/name="file"; filename="([^"]+)"/)?.[1],mimeType=multipart.match(/name="file"; filename="[^"]+"\r\nContent-Type: ([^\r\n]+)/)?.[1];assert.ok(id&&name,'The file and stable UUID use multipart form data');
-   server.uploadRequests.push({id,name,mimeType});if(server.uploadGate){const pending=server.uploadGate;pending.started=true;await pending.promise;}let asset=server.assets.get(id);if(asset)assert.equal(asset.name,name,'A retried file keeps its original upload identity');
+   const boundary=request.headers()['content-type'].match(/boundary=(?:"([^"]+)"|([^;]+))/),part=multipart.split('--'+(boundary?.[1]||boundary?.[2])).find(value=>value.includes('name="file"; filename='));assert.ok(part,'The selected photo has its own multipart part');
+   const bytes=part.slice(part.indexOf('\r\n\r\n')+4,-2),fileHash=createHash('sha256').update(bytes,'latin1').digest('hex');
+   server.uploadRequests.push({id,name,mimeType,fileHash});if(server.uploadGate){const pending=server.uploadGate;pending.started=true;await pending.promise;}let asset=server.assets.get(id);if(asset)assert.equal(asset.name,name,'A retried file keeps its original upload identity');
    else{asset={id,name,url:photoUrl(id),thumbnailUrl:photoUrl(id,'thumb.webp'),previewUrl:photoUrl(id,'preview.jpg'),width:1,height:1};server.assets.set(id,asset);}
+   if(server.uploadFailures?.name===name&&server.uploadFailures.responses.length){const status=server.uploadFailures.responses.shift();if(status===503)return route.fulfill({status,contentType:'text/html',body:'<html><body>The upstream connection was interrupted.</body></html>'});if(status===429)return json({message:'A képfeldolgozás folyamatban van.'},429);}
    if(server.failUpload-->0)return json({message:'A képfeltöltés válasza megszakadt.'},503);return json(asset);
   }
   const renewal=path.match(/^\/properties\/([^/]+)\/photo-slots\/([^/]+)\/renew$/);
@@ -278,9 +282,13 @@ async function verifyProgressLifecycle(browser,viewport){
    const late=document.createElement('button');document.body.append(late);await Promise.resolve();const lateLocked=late.inert;
    progress.update({phase:'selection-done'});const restored=!app.inert&&already.inert&&already.getAttribute('aria-hidden')==='false'&&document.activeElement===previous&&!late.inert;
    const after=new Event('beforeunload',{cancelable:true});dispatchEvent(after);
+   progress.update({phase:'uploading',total:8,completed:6,current:7,name:'hetedik-<img src=x>.jpg'});
+   const network=document.querySelector('[data-photo-upload-progress]'),currentFile=/7\. kép feltöltése/.test(network.querySelector('.photo-upload-progress-status').textContent)&&network.querySelector('.photo-upload-progress-file').textContent==='hetedik-<img src=x>.jpg'&&network.querySelectorAll('img').length===0;
+   progress.update({phase:'uploading',total:8,completed:6,current:7,name:'hetedik-<img src=x>.jpg',retryAttempt:2,retryLimit:4});const retrying=/Újrapróbáljuk a feltöltést \(2\/4\)/.test(network.querySelector('.photo-upload-progress-status').textContent)&&network.querySelector('progress').value===6&&network.querySelector('.photo-upload-progress-file').textContent==='hetedik-<img src=x>.jpg';
+   progress.update({phase:'error',total:8,completed:6,current:7,name:'hetedik-<img src=x>.jpg'});const failedReleased=!document.querySelector('[data-photo-upload-progress]')&&!app.inert&&already.inert&&document.activeElement===previous;
    progress.update({phase:'uploading',total:2,completed:0});progress.saving();const saving=!!document.querySelector('[data-photo-upload-progress][data-photo-progress-phase="saving"]');const dataOnly=new Event('beforeunload',{cancelable:true});dispatchEvent(dataOnly);
    live=false;dispatchEvent(new Event('storage'));const retired=!document.querySelector('[data-photo-upload-progress]')&&!app.inert;progress.update({phase:'uploading',total:2,completed:1});const fenced=!document.querySelector('[data-photo-upload-progress]');
-   previous.remove();already.remove();late.remove();return{empty,locked,focused,trapped,clicks,tab:tab.defaultPrevented,escape:escape.defaultPrevented,protects,safe,lateLocked,restored,released:!after.defaultPrevented,saving,dataOnly:!dataOnly.defaultPrevented,retired,fenced};
+   previous.remove();already.remove();late.remove();return{empty,locked,focused,trapped,clicks,tab:tab.defaultPrevented,escape:escape.defaultPrevented,protects,safe,lateLocked,restored,released:!after.defaultPrevented,currentFile,retrying,failedReleased,saving,dataOnly:!dataOnly.defaultPrevented,retired,fenced};
   });
   for(const [name,value]of Object.entries(proof))if(name==='clicks')assert.equal(value,0,'The background cannot receive actions');else assert.equal(value,true,'Progress dialog lifecycle: '+name);
  });console.log(`Photo progress lifecycle ${viewport.name}: synchronous blocking, focus trap/restore, safe text, inert restoration, nonclosable dialog, beforeunload and stale-session fencing passed.`);
@@ -366,6 +374,23 @@ async function verifyAnonymousRecovery(browser,viewport){
  });console.log(`Anonymous property photos ${viewport.name}: real IndexedDB files survive wizard/auth reloads, stable upload/property receipts reconcile lost responses and clear only after acknowledgement.`);
 }
 
+async function verifyTransientUploadRecovery(browser,viewport){
+ const t=await fixture(browser,viewport),{page,server}=t;
+ await inspect(t,viewport,'transient-upload-recovery',async()=>{
+  await page.goto(origin+'/#landing',{waitUntil:'domcontentloaded'});await page.locator('#landing-search-form').waitFor();
+  const scope=await page.evaluate(async data=>{const drafts=await import('/onboarding.js'),places=await import('/locations.js');const value=drafts.updateDraft(drafts.createDraft('property',{...data,price:50},{editor:{locations:[places.getLocation('city:Debrecen')],titleGenerated:false,completedSteps:[0,1,2,3,4]}}),{step:5});drafts.saveDraft(value);return value.id;},propertyData());
+  await page.goto(origin+'/#onboarding',{waitUntil:'domcontentloaded'});const names=Array.from({length:10},(_,i)=>`retry-${i+1}.png`);await page.locator('[data-photo-files]').setInputFiles(names.map(file));await photoCount(page,10);
+  const originals=await page.evaluate(async scope=>(await(await import('/property-photo-drafts.js')).loadPropertyPhotoDraft(scope)).photos.map(photo=>({id:photo.id,name:photo.name})),scope);
+  const receipt=(await draft(page)).creationRequestId;await save(page,viewport);await page.locator('#hosted-auth-form').waitFor();server.uploadFailures={name:names[6],responses:[503,429]};
+  await page.locator('#f-name').fill('Anna');await page.locator('#f-lastName').fill('Teszt');await page.locator('#f-phone').fill('+36 30 555 0148');await page.locator('#f-email').fill(server.user.email);await page.locator('#f-password').fill('PropertyPhotos2026!');await interact(viewport,page.locator('#hosted-auth-form button[type="submit"]'));
+  const retry=page.locator('.photo-upload-progress-status').filter({hasText:'Újrapróbáljuk a feltöltést'});await retry.waitFor();assert.match(await retry.innerText(),/7\. kép feltöltése/);assert.match(await retry.innerText(),/6 \/ 10 kép feltöltve/);assert.equal(await page.locator('.photo-upload-progress-file').innerText(),names[6]);assert.equal(server.creates.length,0);
+  await page.locator('[data-action="discover-property"]').waitFor();
+  assert.equal(await page.locator('#onboarding-save-error').count(),0);assert.equal(await page.locator('[data-photo-upload-progress]').count(),0);assert.equal(await draft(page),null);assert.equal(server.auth.length,1);assert.equal(server.creates.length,1);assert.equal(server.rows.size,1);assert.equal(server.assets.size,10);assert.equal(server.uploadRequests.length,12);assert.equal(server.creates[0].creationRequestId,receipt);assert.equal(server.creates[0].images.length,10);assert.deepEqual(server.charges,[]);assert.equal(server.credits,50);
+  for(const [index,name]of names.entries()){const attempts=server.uploadRequests.filter(value=>value.name===name);assert.equal(attempts.length,index===6?3:1,'Only the seventh photo repeats after its opaque503 and busy429');assert.ok(attempts.every(value=>value.id===originals[index].id));assert.equal(new Set(attempts.map(value=>value.fileHash)).size,1,'An upload retry preserves the exact selected bytes');}
+  assert.deepEqual([...new Set(server.uploadRequests.map(value=>value.id))],originals.map(photo=>photo.id));assert.deepEqual(server.uploadFailures.responses,[]);
+ });console.log(`Transient photo upload ${viewport.name}: six acknowledged files remain single uploads, seventh HTML503/429 retries retain UUID/bytes and all ten create one property automatically.`);
+}
+
 const browser=await chromium.launch({headless:true});let failures=0;
-try{for(const viewport of viewports)for(const verify of [verifyProgressLifecycle,verifyGallery,verifyOwnedCapacity,verifyExpiredRenewal,verifyAnonymousRecovery,verifyDiscoveryHeader])try{await verify(browser,viewport);}catch(error){failures++;console.error(`${verify.name} ${viewport.name}: ${error.stack||error}`);}}finally{await browser.close();}
+try{for(const viewport of viewports)for(const verify of [verifyProgressLifecycle,verifyGallery,verifyOwnedCapacity,verifyExpiredRenewal,verifyAnonymousRecovery,verifyDiscoveryHeader])try{await verify(browser,viewport);}catch(error){failures++;console.error(`${verify.name} ${viewport.name}: ${error.stack||error}`);}try{await verifyTransientUploadRecovery(browser,viewports.find(viewport=>viewport.name==='mobile'));}catch(error){failures++;console.error(`verifyTransientUploadRecovery mobile: ${error.stack||error}`);}}finally{await browser.close();}
 if(failures)process.exitCode=1;

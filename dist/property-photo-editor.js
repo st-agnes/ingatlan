@@ -12,6 +12,15 @@ function capacity(value){return normalizePhotoCapacity(value??DEFAULT_PHOTO_CAPA
 const date=value=>Number.isFinite(Date.parse(value))?new Date(value).toISOString():null;
 const expired=(slot,now)=>slot?.expired===true||!!slot?.expiresAt&&Date.parse(slot.expiresAt)<=now;
 const normalizeSlots=value=>Array.isArray(value)?value.filter(slot=>slot&&typeof slot.id==='string'&&date(slot.expiresAt)).map(slot=>({id:slot.id,url:safeUrl(slot.url),expiresAt:date(slot.expiresAt),expired:slot.expired===true,isFree:false})):null;
+function uploadFailure(reason,detail){
+ if(!detail||['PHOTO_EDITOR_STALE','API_READ_CANCELLED'].includes(reason?.code))return reason;
+ const name=String(detail.name||'Fénykép').replace(/[\u0000-\u001f\u007f]/g,'').slice(0,255);
+ const propertyPhotoUpload={completed:detail.completed,total:detail.total,current:detail.current,name};
+ const kept=detail.completed?`Az eddig feltöltött ${detail.completed} kép megmaradt; újrapróbáláskor csak a hiányzó képeket töltjük fel.`:'A kiválasztott képek megmaradtak; újra megpróbálhatod a feltöltést.';
+ const message=`A(z) ${detail.current}. kép (${name}) feltöltése nem sikerült. ${reason?.message||'Próbáld újra.'} ${kept}`;
+ return Object.assign(new Error(message,{cause:reason}),reason,{message,propertyPhotoUpload});
+}
+
 
 export function propertyPhotoCapacityPlan(count,currentCapacity=10,requestedCapacity=currentCapacity){
  if(!Number.isInteger(count)||count<0||count>MAX_PROPERTY_PHOTOS)throw error(`Legfeljebb ${MAX_PROPERTY_PHOTOS} fényképet választhatsz.`, 'PHOTO_LIMIT');
@@ -25,6 +34,8 @@ export const MAX_PROPERTY_PHOTO_BYTES=MAX_PHOTO_UPLOAD_BYTES;
 // Only the older Image fallback needs this decoding bound; originals are resized without a pixel limit.
 export const MAX_PROPERTY_PHOTO_PIXELS=40_000_000;
 export const MAX_PROPERTY_PHOTO_EDGE=1920;
+// Even a modest-size PNG can otherwise take a minute to upload on mobile.
+const propertyPhotoOriginalByteLimit=1024*1024;
 const propertyPhotoQuality=.85;
 const acceptedTypes=new Set(['image/jpeg','image/png','image/webp']);
 const error=(message,code)=>Object.assign(new Error(message),{code});
@@ -160,7 +171,7 @@ export async function inspectPropertyPhoto(file){
  try{
   const header=await propertyPhotoHeader(file);decoded=await propertyPhotoDecode(file,header);
   if(!photoDimensions(decoded.width,decoded.height))throw photoDecodeError();
-  if(Math.max(header.width,header.height,decoded.width,decoded.height)<=MAX_PROPERTY_PHOTO_EDGE&&file.size<=MAX_PROPERTY_PHOTO_BYTES)return {width:decoded.width,height:decoded.height};
+  if(Math.max(header.width,header.height,decoded.width,decoded.height)<=MAX_PROPERTY_PHOTO_EDGE&&file.size<=propertyPhotoOriginalByteLimit)return {width:decoded.width,height:decoded.height};
   return await propertyPhotoEncode(decoded);
  }catch(reason){if(reason?.code)throw reason;throw photoDecodeError();}
  finally{decoded?.release();}
@@ -265,17 +276,23 @@ export function createPropertyPhotoSession({scopeId,images=[],photoCapacity=10,b
   prepareForSave(){const operation=chain.then(async()=>{
    await ready;assertCurrent();if(lastMutationError)throw lastMutationError;const desired=plan();if(desired.cost>0&&(consented!==desired.photoCapacity||consentedCredits!==desired.cost))throw report(error(`A fizetett képekhez ${desired.cost} kredit (${formatCreditPrice(desired.cost)}) szükséges. Válaszd ki újra a fizetett képeket.`,'PHOTO_CAPACITY_CONSENT_REQUIRED'));
    if(photos.some(photo=>photo.file)&&(!currentOwner||typeof upload!=='function'))throw report(error('A fényképek feltöltéséhez jelentkezz be. A kiválasztott képeket megőriztük.','PHOTO_AUTH_REQUIRED'));
-   preparing=true;pendingController=new AbortController();const abort=()=>pendingController?.abort();signal?.addEventListener('abort',abort,{once:true});const capturedOwner=currentOwner,total=photos.filter(photo=>photo.file).length;let completed=photos.filter(photo=>photo.file&&photo.url&&photo.uploadedOwnerKey===capturedOwner).length;
-   progressTo({completed,total,current:Math.min(completed+1,total),percent:total?Math.round(completed/total*100):100,phase:'uploading'});
+   preparing=true;pendingController=new AbortController();const abort=()=>pendingController?.abort();signal?.addEventListener('abort',abort,{once:true});const capturedOwner=currentOwner,total=photos.filter(photo=>photo.file).length;let completed=photos.filter(photo=>photo.file&&photo.url&&photo.uploadedOwnerKey===capturedOwner).length,pendingPhoto=null;
+   const nextPhoto=()=>photos.find(photo=>photo.file&&(!photo.url||photo.uploadedOwnerKey!==capturedOwner));
+   progressTo({completed,total,current:Math.min(completed+1,total),name:nextPhoto()?.name||'',percent:total?Math.round(completed/total*100):100,phase:'uploading'});
    try{for(let index=0;index<photos.length;index++){
      assertCurrent();if(currentOwner!==capturedOwner)throw cancelled();const photo=photos[index];if(!photo.file||photo.url&&photo.uploadedOwnerKey===capturedOwner)continue;
-     progressTo({completed,total,current:completed+1,percent:Math.round(completed/total*100),phase:'uploading'});
+     const uploadProgress={completed,total,current:completed+1,name:photo.name};pendingPhoto=uploadProgress;
+     progressTo({...pendingPhoto,percent:Math.round(completed/total*100),phase:'uploading'});
      const uploadFile=typeof globalThis.File==='function'&&photo.file.name!==photo.name?new File([photo.file],photo.name,{type:photo.type||photo.file.type}):photo.file;
-     const uploaded=await upload(uploadFile,{requestId:photo.id,signal:pendingController.signal});assertCurrent();if(currentOwner!==capturedOwner)throw cancelled();const url=safeUrl(uploaded?.url);if(!url)throw error('A fényképfeltöltés nem adott használható képcímet. Próbáld újra.','PHOTO_UPLOAD_INVALID');
-     const next=[...photos];next[index]={...photo,url,thumbnailUrl:safeUrl(uploaded.thumbnailUrl)||url,previewUrl:safeUrl(uploaded.previewUrl)||url,width:uploaded.width??photo.width,height:uploaded.height??photo.height,uploadedOwnerKey:capturedOwner};await persist(next);completed++;progressTo({completed,total,current:Math.min(completed+1,total),percent:Math.round(completed/total*100),phase:'uploading'});
+     const onRetry=({attempt,maxAttempts}={})=>{
+      if(pendingPhoto!==uploadProgress||!current()||currentOwner!==capturedOwner||pendingController?.signal.aborted||!Number.isSafeInteger(attempt)||!Number.isSafeInteger(maxAttempts)||attempt<2||maxAttempts<attempt)return;
+      progressTo({...uploadProgress,percent:Math.round(completed/total*100),phase:'uploading',retryAttempt:attempt,retryLimit:maxAttempts});
+     };
+     const uploaded=await upload(uploadFile,{requestId:photo.id,signal:pendingController.signal,onRetry});assertCurrent();if(currentOwner!==capturedOwner)throw cancelled();const url=safeUrl(uploaded?.url);if(!url)throw error('A fényképfeltöltés nem adott használható képcímet. Próbáld újra.','PHOTO_UPLOAD_INVALID');
+     const next=[...photos];next[index]={...photo,url,thumbnailUrl:safeUrl(uploaded.thumbnailUrl)||url,previewUrl:safeUrl(uploaded.previewUrl)||url,width:uploaded.width??photo.width,height:uploaded.height??photo.height,uploadedOwnerKey:capturedOwner};await persist(next);completed++;pendingPhoto=null;progressTo({completed,total,current:Math.min(completed+1,total),name:nextPhoto()?.name||'',percent:Math.round(completed/total*100),phase:'uploading'});
     }
     assertCurrent();preparedRevision=revision;progressTo({completed:total,total,current:total,percent:100,phase:'saving'});return {images:photos.map(photo=>photo.url),photoCapacity:desired.photoCapacity,photoPurchaseCredits:desired.cost,revision};
-   }catch(reason){progressTo({...progress,phase:'error'});throw report(reason);}finally{signal?.removeEventListener('abort',abort);preparing=false;pendingController=null;if(current())viewChanged();}
+   }catch(reason){progressTo({...progress,phase:'error'});throw report(uploadFailure(reason,pendingPhoto));}finally{signal?.removeEventListener('abort',abort);preparing=false;pendingController=null;if(current())viewChanged();}
    });chain=operation.catch(()=>{});return operation;},
   async commit(){await chain;await ready;assertCurrent();await store.clear(scopeId,{ownerKey:currentOwner,revision:preparedRevision??revision});revision=0;preparedRevision=null;},
   onViewChange(callback){viewChanged=callback;},cleanup(){if(current()&&selectionCount>0)onProgress({phase:'selection-done',completed:0,total:0});disposed=true;pendingController?.abort();for(const url of viewUrls.values())objectUrls.revokeObjectURL(url);viewUrls.clear();viewChanged=()=>{};},dispose(){api.cleanup();}
