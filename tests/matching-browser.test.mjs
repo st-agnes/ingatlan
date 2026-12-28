@@ -116,7 +116,7 @@ async function emptyDiscoveryTileGeometry(page,initialRaw,kind){
   for(let count=0;count<50;count++){const item=fixture.feed()[0];if(!item)break;fixture.decide(item,false);}
   localStorage.setItem(STORAGE_KEY,JSON.stringify(raw));
  },initialRaw);
- await page.goto(origin+'/#discover',{waitUntil:'domcontentloaded'});await page.locator('.discovery-review-button').waitFor();
+ await page.goto(origin+'/?discovery-empty-fixture='+encodeURIComponent(kind)+'#discover',{waitUntil:'domcontentloaded'});await page.locator('.discovery-review-button').waitFor();
  const heading=await page.locator('.discovery-empty-state h2').innerText();assert.ok(heading.startsWith('Egyelőre '));assert.ok(!heading.toLowerCase().endsWith('egyelőre'));
  const tiles=await page.locator('.discovery-empty-actions>button').evaluateAll(elements=>elements.map(element=>{const box=element.getBoundingClientRect(),icon=element.querySelector('svg').getBoundingClientRect(),label=element.querySelector('span').getBoundingClientRect();return{x:box.x,y:box.y,width:box.width,height:box.height,iconBottom:icon.bottom,labelTop:label.top,scrollWidth:element.scrollWidth,clientWidth:element.clientWidth};}));
  assert.equal(tiles.length,2,'Exhausted discovery offers notification and rejected-review tiles');assert.ok(Math.abs(tiles[0].y-tiles[1].y)<=1,'Both options stay beside each other');

@@ -2555,7 +2555,7 @@ function incomingIsExpired(item,now=Date.now()){const deadline=incomingDeadline(
 function incomingExpiryMarkup(item,now=Date.now()){
  if(incomingIsRejected(item))return `<span class="incoming-expiry-label">Elutasítva${item.rejectedAt||item.myDecisionAt?`: <time>${esc(new Date(item.rejectedAt||item.myDecisionAt).toLocaleDateString('hu-HU'))}</time>`:''}</span>`;
  const deadline=incomingDeadline(item);if(deadline===null)return '';const remaining=deadline-now,expired=incomingIsExpired(item,now),urgent=!expired&&remaining<=86400000;
- const label=expired?`<span>Lejárt:</span> <time datetime="${esc(new Date(deadline).toISOString())}">${esc(new Date(deadline).toLocaleDateString('hu-HU',{year:'numeric',month:'short',day:'numeric'}))}</time>`:remaining<=86400000?'1 napon belül lejár':`${num(Math.ceil(remaining/86400000))} nap múlva lejár`;
+ const label=expired?`Lejárt: <time datetime="${esc(new Date(deadline).toISOString())}">${esc(new Date(deadline).toLocaleDateString('hu-HU',{year:'numeric',month:'short',day:'numeric'}))}</time>`:remaining<=86400000?'1 napon belül lejár':`${num(Math.ceil(remaining/86400000))} nap múlva lejár`;
  return `<span class="incoming-expiry-label${urgent?' is-urgent':''}" data-expires-at="${esc(new Date(deadline).toISOString())}"${expired?' data-expired="true"':''}>${label}</span>`;
 }
 function activityPageMeta(category){return category==='incoming'?incomingPage:category==='outgoing'?outgoingPage:matchesPageState;}
