@@ -1396,6 +1396,20 @@ button.public-author-name:focus-visible{outline:3px solid #cc996d;outline-offset
 .discovery-rejected-controls>.btn{font-size:12px;min-height:34px;background:#fff}
 @media(max-width:720px){.discovery-empty-state{padding:25px 12px}.discovery-empty-state h2{font-size:23px}.discovery-empty-actions{gap:12px}.discovery-empty-actions>button{width:100%;padding:17px;font-size:16px;flex-direction:row;text-align:left}.discovery-empty-actions>button>svg{flex:none;width:40px;height:40px}.discovery-rejected-controls{bottom:max(10px,env(safe-area-inset-bottom,0px))}}
 
-.owned-profile-settings{display:flex;align-items:stretch;gap:8px}.owned-profile-settings>.property-insights-button{flex:1;min-width:0}.owned-profile-settings>.discovery-alert-settings{flex:none;width:38px;padding:8px}
+/* Owned profile subscriptions stay visible in the card header. */
+.owned-profiles .entity-card-image,.owned-profiles .owned-search-cover{position:relative}
+.owned-search-card .owned-search-cover{padding-top:62px;padding-bottom:12px}
+.owned-profiles .owned-profile-alert{position:absolute;top:10px;right:10px;z-index:3;display:grid;place-items:center;width:42px;height:42px;min-height:42px;padding:0;border:1px solid #bec7b7;border-radius:10px;background:#fff;color:#6b7565;box-shadow:0 3px 12px #25322926;cursor:pointer}
+.owned-profiles .owned-profile-alert.is-enabled{border-color:#d09260;background:#fff1df;color:#a55425}
+.owned-profile-alert-icon{position:relative;display:grid;place-items:center;width:24px;height:24px}
+.owned-profile-alert-icon>svg{width:24px;height:24px;stroke-width:2}
+.owned-profile-alert.is-disabled .owned-profile-alert-icon::after{content:'';position:absolute;left:1px;top:11px;width:23px;border-top:2px solid currentColor;transform:rotate(-45deg);box-shadow:0 0 0 1px #fff}
+.owned-profiles .owned-profile-alert:focus-visible{outline:3px solid #df7855;outline-offset:3px}
+.owned-profiles .entity-card-image>.score{left:10px;right:auto}
+.owned-profiles .entity-card-image:has(.owned-profile-alert)>.expired-property-photos{top:60px}
+.owned-profiles .own-profile-link{color:#365330;text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:1px}
+.owned-profiles-heading>div{min-width:0}
+.owned-profiles-heading>.btn{flex:none;white-space:nowrap}
+@media(max-width:720px){.owned-profiles-heading{gap:12px;align-items:center}.owned-profiles-heading h1{font-size:19px;line-height:1.35;letter-spacing:-.55px}.owned-profiles-heading>.btn{font-size:13px;line-height:1.25;padding:11px 12px;gap:6px}.owned-profiles-heading>.btn>svg{width:16px;height:16px}}
 
 .request-decision-status{display:inline-flex!important;padding:4px 9px;border-radius:6px;background:#eeece7;color:#665d50;font-size:13px;font-weight:700}.request-decision-actions{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px}.request-status-panel .request-decision-message{font-size:15px;line-height:1.5}.discovery-rejected-controls .request-decision-actions{flex-direction:column}

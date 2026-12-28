@@ -1746,10 +1746,35 @@ test('owned search cards use the discovery hierarchy and preserve private criter
  for(const [index,id] of ['own-s1','own-s2'].entries()){
   const card=cards[index],footer=card.slice(card.indexOf('<footer class="owned-search-actions">'));assert.match(card,/data-owned-profile-title=/);assert.ok(card.indexOf('owned-search-facts')<card.indexOf('owned-search-actions'));
   for(const action of ['property-insights','activate-one','edit','delete'])assert.ok(footer.includes('data-action="'+action+'" data-kind="search" data-id="'+id+'"'));
-  assert.ok(footer.indexOf('property-insights-button')<footer.indexOf('entity-actions'),'Statistics and other actions occupy the two footer rows');assert.match(footer,index===0?/>Felfedezés<\/button>/:/>Aktiválás<\/button>/);
+  assert.ok(footer.indexOf('property-insights-button')<footer.indexOf('entity-actions'),'Statistics and other actions occupy the two footer rows');assert.match(footer,/>Felfedezés<\/button>/);assert.doesNotMatch(footer,/>Aktiválás<\/button>/);
  }
  const owned=t.model.getState().searches.find(item=>item.id==='own-s1');assert.equal(owned.minPrice,0);assert.equal(owned.maxPrice,80);assert.equal(owned.publicMaxPrice,70);assert.equal(owned.balcony,false);assert.equal(owned.elevator,false,'Rendering never rewrites false or optional criteria');
  await t.click({page:'properties'});const propertyHtml=t.document.getElementById('app').innerHTML;assert.doesNotMatch(propertyHtml,/owned-search-card|owned-search-actions/);assert.match(propertyHtml,/<article class="entity-card" data-owned-profile-title=/);assert.match(propertyHtml,/<div class="entity-card-image"><img/);assert.match(propertyHtml,/<div class="entity-card-content">[\s\S]*?<h3><a class="own-profile-link"/);
+});
+
+test('owned profile header bells expose both subscription states without rereading the workspace',async()=>{
+ for(const kind of ['property','search']){
+  const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState(),owned=snapshot[kind==='property'?'properties':'searches'].find(row=>row.ownerId===snapshot.user.id&&!row.archived),writes=[];owned.discoveryAlertsEnabled=false;let reads=0;
+  const ui=await setup({hosted:true,authenticated:true,apiOverrides:{getState:async()=>{reads++;return structuredClone(snapshot);},setDiscoveryAlerts:async(k,id,enabled)=>{writes.push({kind:k,id,enabled});return {kind:k,id,enabled};}}});
+  await ui.click({page:kind==='property'?'properties':'searches'});const initialReads=reads;
+  let html=ui.document.getElementById('app').innerHTML,card=[...html.matchAll(/<article class="entity-card[^>]*[\s\S]*?<\/article>/g)].map(match=>match[0]).find(markup=>markup.includes('data-id="'+owned.id+'"'));
+  assert.ok(card);const headerEnd=card.indexOf('<div class="entity-card-content">');assert.ok(card.indexOf('owned-profile-alert')<headerEnd,'Notification preferences live in the header, above the body and management actions');
+  assert.match(card,/owned-profile-alert is-disabled/);assert.match(card,/aria-label="Ajánlásértesítések bekapcsolása"/);assert.match(card,/aria-pressed="false"/);assert.doesNotMatch(card,/owned-profile-settings/);
+  assert.match(html,new RegExp('data-action="new" data-kind="'+kind+'"[^>]*>[\\s\\S]*?Új '+(kind==='property'?'ingatlan':'keresés')+'<\\/button>'));assert.match(html,/page-heading owned-profiles-heading/);
+  await ui.click({action:'discovery-alert-toggle',kind,id:owned.id,enabled:'true'});
+  assert.deepEqual(writes,[{kind,id:owned.id,enabled:true}]);assert.equal(reads,initialReads,'Changing a profile notification preference does not reload the workspace');
+  html=ui.document.getElementById('app').innerHTML;card=[...html.matchAll(/<article class="entity-card[^>]*[\s\S]*?<\/article>/g)].map(match=>match[0]).find(markup=>markup.includes('data-id="'+owned.id+'"'));
+  assert.match(card,/owned-profile-alert is-enabled/);assert.match(card,/aria-pressed="true"/);assert.match(card,/aria-label="Ajánlásértesítések kikapcsolása"/);
+  await ui.click({action:'discovery-alert-toggle',kind,id:owned.id,enabled:'false'});assert.equal(writes.at(-1).enabled,false);assert.equal(reads,initialReads);
+ }
+ const css=await fs.readFile(new URL('../dist/style.css',import.meta.url),'utf8');assert.match(css,/\.owned-profiles \.own-profile-link\{[^}]*text-decoration:underline/);assert.match(css,/\.owned-profile-alert\.is-disabled \.owned-profile-alert-icon::after/);
+});
+test('owned profile discovery actions open recommendations for both the current and another profile',async()=>{
+ const raw=accountFixture(()=>{}),ui=await setup({initialRaw:raw});
+ for(const id of ['own-s1','own-s2']){
+  await ui.click({page:'searches'});await ui.click({action:'activate-one',kind:'search',id});assert.equal(ui.ctx.location.hash,'#discover');assert.equal(ui.model.getState().active.id,id);
+ }
+ await ui.click({page:'properties'});await ui.click({action:'activate-one',kind:'property',id:'own-p1'});assert.equal(ui.ctx.location.hash,'#discover');assert.equal(ui.model.getState().active.id,'own-p1');
 });
 
 test('matched search titles remain linked in their cover without duplicating the title in the card body',async()=>{
