@@ -247,7 +247,7 @@ async function verifyCrossTabAuth(browser,viewport){
   assert.equal(server.rows.size,1);assert.ok(server.creates.length>=1);assert.ok(server.creates.every(request=>request.body.creationRequestId===key));assert.equal(server.authRequests.length,1,'A session established in another tab resumes the saved draft');
   assert.equal(await draft(second),null);assert.equal(await rawDraft(first),null);assert.equal(await rawDraft(second),null);await first.reload({waitUntil:'domcontentloaded'});await first.locator('.page-heading').waitFor();assert.equal(await rawDraft(first),null,'An older open tab cannot restore a consumed draft');assert.deepEqual(server.unhandled,[]);
   console.log(`Onboarding session ${viewport.name}: registration/login in another tab resumes one stable owned creation and clears the completed draft.`);
- }catch(error){await screenshot(first,`onboarding-tabs-${viewport.name}-failure.png`);throw error;}finally{await context.close();}
+ }catch(error){console.error('Cross-tab recovery state:',JSON.stringify({route:new URL(first.url()).hash,body:(await first.locator('#app').innerText()).slice(0,800),creates:server.creates.length,unhandled:server.unhandled}));await screenshot(first,`onboarding-tabs-${viewport.name}-failure.png`);throw error;}finally{await context.close();}
 }
 
 async function verifySignedInCreation(browser,viewport){

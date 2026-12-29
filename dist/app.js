@@ -1630,6 +1630,9 @@ async function completeOnboardingDraft({editorScope=null}={}){
    const claim=()=>{
     if(!sameSession()||routeLocation.hash!==route)return null;
     const current=readOnboardingDraft();if(!current||JSON.stringify(current)!==JSON.stringify(latest))return null;
+    // Replaying an immutable receipt must not invalidate a sibling's matching
+    // save by touching its timestamp while that same POST is in flight.
+    if(current.phase==='saving')return current;
     const owned=bindDraft(current,next.user,{allowOwnerChange:['editing','awaiting-auth'].includes(current.phase)});
     return saveDraft(prepareDraftSave(editorScope?prepareDraftForAuth(owned):owned,next.user,{photoTerms}));
    };
