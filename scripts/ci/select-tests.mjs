@@ -189,6 +189,7 @@ export const FULL_VALIDATION_PATHS = Object.freeze([
   'backend/Otthonra.Api/ProfileActivity.cs', 'backend/Otthonra.Api/MatchViews.cs',
   'backend/Otthonra.Api/OutgoingRequests.cs',
   'backend/Otthonra.Api/DecisionLifecycle.cs', 'backend/Otthonra.Api/DiscoveryAlerts.cs',
+  'backend/Otthonra.Api/ListingPause.cs',
   'dist/index.html', 'dist/runtime-config.js',
   'tests/map-label-visibility.test.py', 'tests/neighborhood-barriers.test.py',
   'tests/neighborhood-country.test.py', 'tests/neighborhood-estimates.test.py',

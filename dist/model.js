@@ -26,6 +26,7 @@ const userProfile=user=>user?{...user,...normalizeUserNames(user),name:userDispl
 const photos = ['/assets/home.jpg','/assets/living.jpg','/assets/bedroom.jpg','/assets/kitchen.jpg','/assets/terrace.jpg','/assets/living.jpg'];
 const numeric = (value, fallback) => value === '' || value == null ? fallback : typeof value === 'boolean' ? NaN : Number(value);
 const currentDecision=row=>!row.retiredAt;
+const listingPausedError=()=>Object.assign(new Error('Ez a hirdetés jelenleg szünetel.'),{status:409,code:'LISTING_PAUSED'});
 const decisionMetadata=(mine,opposite)=>({myDecisionId:mine?.id??null,myDecisionAt:mine?.createdAt??null,myDecision:mine?(mine.liked?'liked':'passed'):null,oppositeDecisionId:opposite?.id??null,oppositeDecisionAt:opposite?.createdAt??null,oppositeDecisionLiked:typeof opposite?.liked==='boolean'?opposite.liked:null});
 const storedInstant = value => typeof value==='string'&&value.trim()?Date.parse(value):NaN;
 const incomingExpiry=(decision,at)=>{const created=storedInstant(decision?.createdAt),deadline=created+LIKE_RESPONSE_WINDOW;return Number.isFinite(created)?{expiresAt:new Date(deadline).toISOString(),isExpired:storedInstant(at)>=deadline}:{};};
@@ -34,7 +35,7 @@ function demoPageSnapshot(options,type,userId,active,at){
  const cursor=options?.cursor;if(cursor==null)return {snapshotAt:at,last:null};
  let data;try{if(typeof cursor!=='string'||cursor.length>4096||!cursor.startsWith('demo:'))throw new Error();data=JSON.parse(decodeURIComponent(cursor.slice(5)));}catch{throw new Error('Érvénytelen lapozási kurzor.');}
  const elapsed=storedInstant(at)-storedInstant(data.snapshotAt);
- if(data.version!==1||data.type!==type||data.userId!==userId||data.kind!==active?.kind||data.id!==active?.id||!Number.isFinite(elapsed)||elapsed<0||elapsed>86400000||typeof data.lastId!=='string'||!Number.isFinite(storedInstant(data.lastAt))||['incoming','outgoing-status'].includes(type)&&![0,1,2,...(type==='incoming'?[3]:[])].includes(data.lastGroup))throw new Error('Érvénytelen vagy lejárt lapozási kurzor.');
+ if(data.version!==1||data.type!==type||data.userId!==userId||data.kind!==active?.kind||data.id!==active?.id||!Number.isFinite(elapsed)||elapsed<0||elapsed>86400000||typeof data.lastId!=='string'||!Number.isFinite(storedInstant(data.lastAt))||['incoming','outgoing-status'].includes(type)&&![0,1,2,...(type==='incoming'?[3,4]:[])].includes(data.lastGroup))throw new Error('Érvénytelen vagy lejárt lapozási kurzor.');
  return {snapshotAt:data.snapshotAt,last:data};
 }
 const createdOrder=(a,b)=>String(a.createdAt)===String(b.createdAt)?(String(a.id)===String(b.id)?0:String(a.id)>String(b.id)?-1:1):String(a.createdAt)>String(b.createdAt)?-1:1;
@@ -90,7 +91,7 @@ function migrateLocations(state) {
   // Saved search metadata is the bounded subset chosen from the demo's public catalogue.
   for (const search of state.searches) registerLocations(search.locations);
   state.properties = state.properties.map(entity=>{
-    const property=normalizePropertyAttributes(withLocations(entity, 'property'));
+    const property=normalizePropertyAttributes(withLocations({...entity,paused:entity.paused===true}, 'property'));
     const details=property.addressDetails;
     if(isLandProperty(property)&&details?.noPostalAddress===true){property.streetId=null;property.address='';property.hideStreet=property.hideHouseNumber=true;Object.assign(details,{street:'',streetId:null,houseNumber:'',postalCode:''});return property;}
     const savedId=details?.streetId ?? property.streetId;
@@ -102,7 +103,7 @@ function migrateLocations(state) {
     if(details)details.streetId=property.streetId;
     return property;
   });
-  state.searches = state.searches.map(entity=>normalizeSearchAttributes(withLocations(entity, 'search')));
+  state.searches = state.searches.map(entity=>normalizeSearchAttributes(withLocations({...entity,paused:entity.paused===true}, 'search')));
   for(const match of state.matches){
     const received=(match.messages||[]).filter(message=>message.senderId!==state.userId&&!Object.hasOwn(message,'readAt'));
     const legacyUnread=Math.max(0,Math.floor(Number(match.unread)||0)),unread=new Set(received.slice(Math.max(0,received.length-legacyUnread)).map(message=>message.id));
@@ -406,7 +407,7 @@ function synchronizeActivityNotifications(s) {
 }
 
 export function isCompatible(property,search,options) {
-  if (!property || !search || property.archived || search.archived || property.ownerId===search.ownerId) return false;
+  if (!property || !search || property.archived || search.archived || property.paused || search.paused || property.ownerId===search.ownerId) return false;
   return evaluateMatch(property,prepareSearch(search,options)).isExact;
 }
 
@@ -467,8 +468,10 @@ function pendingIncomingLikeCount(s,profile=s.active,index=connectionIndex(s),un
    const kind=row.actorKind==='property'?'search':'property',property=index.properties.get(row.propertyId),search=index.searches.get(row.searchId),recipient=kind==='property'?property:search;
    if(!property||!search||!recipient||recipient.ownerId!==s.userId||property.archived||search.archived||property.ownerId===search.ownerId||index.judged[kind].has(connectedPairKey(row))||connectedPair(index,property,search)||!canInteract(index.users.get(property.ownerId)?.accountType,index.users.get(search.ownerId)?.accountType))continue;
    const key=kind+':'+recipient.id;index.pendingCounts.set(key,(index.pendingCounts.get(key)||0)+1);
-   if(!Number.isFinite(storedInstant(row.recipientSeenAt))&&!incomingExpiry(row,at).isExpired)index.unseenPendingCounts.set(key,(index.unseenPendingCounts.get(key)||0)+1);
-   if(typeof row.id==='string'&&row.id)index.pendingDecisions.set(row.id,{decision:row,kind,id:recipient.id});
+   if(!property.paused&&!search.paused){
+    if(!Number.isFinite(storedInstant(row.recipientSeenAt))&&!incomingExpiry(row,at).isExpired)index.unseenPendingCounts.set(key,(index.unseenPendingCounts.get(key)||0)+1);
+    if(typeof row.id==='string'&&row.id)index.pendingDecisions.set(row.id,{decision:row,kind,id:recipient.id});
+   }
   }
  }
  return (unseenOnly?index.unseenPendingCounts:index.pendingCounts).get(profile.kind+':'+profile.id)||0;
@@ -506,6 +509,21 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
   synchronizeActivityNotifications(state);
   const own = (s,kind,id) => (kind==='property'?s.properties:s.searches).find(e=>e.id===id&&e.ownerId===s.userId);
   const ownersCanInteract=(s,property,search)=>canInteract(s.users.find(user=>user.id===property?.ownerId)?.accountType,s.users.find(user=>user.id===search?.ownerId)?.accountType);
+  const pendingPauseRequests=(s,kind,id,at)=>{
+    const index=connectionIndex(s),entity=own(s,kind,id);
+    if(!entity||entity.archived)return [];
+    return s.decisions.filter(decision=>{
+      const expiry=incomingExpiry(decision,at);
+      if(!currentDecision(decision)||!decision.liked||decision.actorKind===kind||!['property','search'].includes(decision.actorKind)||(kind==='property'?decision.propertyId:decision.searchId)!==id||!expiry.expiresAt||expiry.isExpired)return false;
+      const property=index.properties.get(decision.propertyId),search=index.searches.get(decision.searchId);
+      return !!property&&!!search&&!property.archived&&!search.archived&&property.ownerId!==search.ownerId&&ownersCanInteract(s,property,search)&&!index.judged[kind].has(connectedPairKey(decision))&&!connectedPair(index,property,search);
+    });
+  };
+  const rejectPauseRequests=(s,kind,id,at)=>{
+    const pending=pendingPauseRequests(s,kind,id,at);
+    for(const request of pending)s.decisions.push({id:uid('decision'),actorKind:kind,actorId:id,propertyId:request.propertyId,searchId:request.searchId,liked:false,charged:0,createdAt:at});
+    return pending.length;
+  };
   let demoGeography=null;
   const distanceCache=new Map();
   const demoLocationDistance=(property,prepared)=>{
@@ -554,7 +572,7 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
     for(const decision of s.decisions){
       const created=storedInstant(decision.createdAt),deadline=created+LIKE_RESPONSE_WINDOW;if(!currentDecision(decision)||!decision.liked||!Number.isFinite(created)||timestamp<deadline-86400000||timestamp>=deadline||!['property','search'].includes(decision.actorKind))continue;
       const property=index.properties.get(decision.propertyId),search=index.searches.get(decision.searchId),kind=decision.actorKind==='property'?'search':'property',recipient=kind==='property'?property:search;
-      if(!property||!search||!recipient||property.archived||search.archived||property.ownerId===search.ownerId||!ownersCanInteract(s,property,search)||index.judged[kind].has(connectedPairKey(decision))||connectedPair(index,property,search))continue;
+      if(!property||!search||!recipient||property.archived||search.archived||property.paused||search.paused||property.ownerId===search.ownerId||!ownersCanInteract(s,property,search)||index.judged[kind].has(connectedPairKey(decision))||connectedPair(index,property,search))continue;
       const eventKey='incoming_expiring:'+decision.id,key=recipient.ownerId+':'+eventKey;if(existing.has(key))continue;existing.add(key);
       warnings.push({id:uid('notification'),userId:recipient.ownerId,eventKey,decisionId:decision.id,kind:'incoming_expiring',amount:0,text:`A(z) „${recipient.title}” profilodra érkezett kapcsolatfelvételi kérelem 24 órán belül lejár.`,createdAt:at,readAt:null,target:notificationTarget('incoming',kind,recipient.id,property.id,search.id)});
     }
@@ -664,12 +682,13 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
     const data=photoVisibleEntity(candidate,s.users,specificity);
     const mine=s.decisions.find(item=>currentDecision(item)&&item.propertyId===property.id&&item.searchId===search.id&&item.actorKind===kind);
     const evaluation=evaluateDemoMatch(property,prepared),match=s.matches.find(item=>item.propertyId===property.id&&item.searchId===search.id);
-    return {...data,kind:kind==='search'?'property':'search',pair:{propertyId:property.id,searchId:search.id},score:evaluation.score,isExact:evaluation.isExact,reasons:evaluation.reasons,matchDetails:evaluation.matchDetails,searchSpecificity:specificity,valueForMoney:valueForMoney(property),likedYou:true,likedAt:decision.createdAt,incomingDecisionId:decision.id,incomingSeenAt:Number.isFinite(storedInstant(decision.recipientSeenAt))?decision.recipientSeenAt:null,...incomingExpiry(decision,now()),...decisionMetadata(mine,decision),...(mine?.liked===false?{status:'rejected',rejectedAt:mine.createdAt}:{}),matchId:match&&getMatch(s,match)?match.id:null,compatible:evaluation.eligible};
+    const expiry=incomingExpiry(decision,now()),status=mine?.liked===false?'rejected':expiry.isExpired?'expired':candidate.paused?'inactive':'pending';
+    return {...data,kind:kind==='search'?'property':'search',pair:{propertyId:property.id,searchId:search.id},score:evaluation.score,isExact:evaluation.isExact,reasons:evaluation.reasons,matchDetails:evaluation.matchDetails,searchSpecificity:specificity,valueForMoney:valueForMoney(property),likedYou:true,likedAt:decision.createdAt,incomingDecisionId:decision.id,incomingSeenAt:Number.isFinite(storedInstant(decision.recipientSeenAt))?decision.recipientSeenAt:null,...expiry,...decisionMetadata(mine,decision),status,...(mine?.liked===false?{rejectedAt:mine.createdAt}:{}),matchId:match&&getMatch(s,match)?match.id:null,compatible:evaluation.eligible};
   };
   const recommendationSnapshot = (s, options={}) => {
     const active=own(s,s.active?.kind,s.active?.id);
     const empty={items:[],hasApproximate:false,requiresApproximateConsent:false,stage:'empty',hasJudged:false,hasRejected:false,reviewRejected:options.reviewRejected===true};
-    if(!active||active.archived)return empty;
+    if(!active||active.archived||active.paused)return empty;
     const buyer=s.active.kind==='search',connections=connectionIndex(s),review=options.reviewRejected===true;
     const reviewScope=review?demoSourceKey('review-scope',stablePayload(active)):null;
     let reviewCursor=null,snapshotAt=now();
@@ -694,7 +713,7 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
     const activeValue=buyer?null:valueForMoney(active);
     const exact=[],approximate=[];
     for(const candidate of candidates){
-      if(candidate.ownerId===s.userId||candidate.archived||(options.reviewRejected===true?!rejected.has(candidate.id):seen.has(candidate.id)))continue;
+      if(candidate.ownerId===s.userId||candidate.archived||candidate.paused||(options.reviewRejected===true?!rejected.has(candidate.id):seen.has(candidate.id)))continue;
       const property=buyer?candidate:active,search=buyer?active:candidate;
       if(connectedPair(connections,property,search)||!canInteract(connections.users.get(property.ownerId)?.accountType,connections.users.get(search.ownerId)?.accountType))continue;
       const preparedCandidate=prepared||prepareSearch(search,{perspective:buyer?'buyer':'seller'});
@@ -736,9 +755,10 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
       stage};
   };
   const discoveryCandidates=(s,kind,entity,candidates)=>{
+    if(entity.paused)return [];
     const index=connectionIndex(s),otherKind=kind==='property'?'search':'property';
     return candidates.filter(candidate=>{
-      if(!candidate||candidate.archived||candidate.ownerId===entity.ownerId)return false;
+      if(!candidate||candidate.archived||candidate.paused||candidate.ownerId===entity.ownerId)return false;
       const property=kind==='property'?entity:candidate,search=kind==='search'?entity:candidate;
       if(!canInteract(index.users.get(property.ownerId)?.accountType,index.users.get(search.ownerId)?.accountType)||index.judged[kind].has(connectedPairKey({propertyId:property.id,searchId:search.id}))||connectedPair(index,property,search))return false;
       const evaluation=evaluateDemoMatch(property,prepareSearch(search,{perspective:kind==='property'?'seller':'buyer'}),{includeReasons:false});
@@ -750,7 +770,7 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
     for(const subscription of s.discoveryAlerts){
       if(!subscription.enabled)continue;
       const entity=(subscription.kind==='property'?s.properties:s.searches).find(row=>row.id===subscription.id&&row.ownerId===subscription.ownerId&&!row.archived);
-      if(!entity)continue;
+      if(!entity||entity.paused)continue;
       const others=subscription.kind==='property'?s.searches:s.properties;
       const candidates=change.kind===subscription.kind?(change.id===entity.id?others:[]):others.filter(row=>row.id===change.id);
       for(const candidate of discoveryCandidates(s,subscription.kind,entity,candidates)){
@@ -774,11 +794,11 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
       if(options.signal?.aborted)return false;
       if(geographyLoader===loadDemoMatchingGeography&&typeof window==='undefined')return false;
       const active=own(state,state.active?.kind,state.active?.id);
-      if(!active||active.archived)return false;
+      if(!active||active.archived||active.paused)return false;
       const buyer=state.active.kind==='search',targets=new Set(),activePrepared=buyer?prepareSearch(active):null,connections=connectionIndex(state);
       for(const candidate of buyer?state.properties:state.searches){
         const property=buyer?candidate:active,search=buyer?active:candidate;
-        if(candidate.archived||candidate.ownerId===state.userId||connectedPair(connections,property,search)||!canInteract(connections.users.get(property.ownerId)?.accountType,connections.users.get(search.ownerId)?.accountType)||!demoCoordinates(property))continue;
+        if(candidate.archived||candidate.paused||candidate.ownerId===state.userId||connectedPair(connections,property,search)||!canInteract(connections.users.get(property.ownerId)?.accountType,connections.users.get(search.ownerId)?.accountType)||!demoCoordinates(property))continue;
         const prepared=activePrepared||prepareSearch(search,{perspective:'seller'});
         if(prepared.type&&prepared.type!==String(property.type??'').normalize('NFD').replace(/\p{M}/gu,'').trim().toUpperCase())continue;
         if(!prepared.hasNonStreetLocations||exactLocationMatch(property,prepared))continue;
@@ -861,7 +881,8 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
       const connected=connectionIndex(state),blocker=match||connectedPair(connected,property,search),blocked=!!blocker;
       const existingConnection=blocker&&!match?connectionFromMatch(state,blocker):null;
       if(other?.liked&&!blocked)Object.assign(item,{incomingDecisionId:other.id,likedAt:other.createdAt,incomingSeenAt:Number.isFinite(storedInstant(other.recipientSeenAt))?other.recipientSeenAt:null,...incomingExpiry(other,now())});
-      return {...empty,active:activeView,item,...decisionMetadata(mine,other),matchId:match&&getMatch(state,match)?match.id:null,compatible:evaluation.eligible,isExact:evaluation.isExact,compatibilityScore:evaluation.score,likeCost:cost,canDecide:evaluation.eligible&&!mine&&!blocked,...(existingConnection?{existingConnection}:{}),...(blocked&&!match?{unavailableReason:'already_connected'}:{})};
+      const paused=property.paused||search.paused;
+      return {...empty,active:activeView,item,...decisionMetadata(mine,other),matchId:match&&getMatch(state,match)?match.id:null,compatible:evaluation.eligible,isExact:evaluation.isExact,compatibilityScore:evaluation.score,likeCost:cost,canDecide:!paused&&evaluation.eligible&&!mine&&!blocked,...(existingConnection?{existingConnection}:{}),...(paused?{unavailableReason:'paused'}:blocked&&!match?{unavailableReason:'already_connected'}:{})};
     },
     getListingConnection(kind,key) {
       processRefunds();
@@ -901,7 +922,7 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
       if(candidate.ownerId===state.userId)return {...empty,unavailableReason:'own_listing'};
       const viewer=state.users.find(user=>user.id===state.userId),owner=state.users.find(user=>user.id===candidate.ownerId);
       if(!canInteract(viewer?.accountType,owner?.accountType))return {...empty,unavailableReason:'agent_pair_forbidden'};
-      const owned=(opposite==='property'?state.properties:state.searches).filter(entity=>entity.ownerId===state.userId&&!entity.archived)
+      const owned=(opposite==='property'?state.properties:state.searches).filter(entity=>entity.ownerId===state.userId&&!entity.archived&&!entity.paused)
         .sort((a,b)=>Number(state.active?.kind===opposite&&b.id===state.active.id)-Number(state.active?.kind===opposite&&a.id===state.active.id)||String(a.title).localeCompare(String(b.title),'hu')||String(a.id).localeCompare(String(b.id)));
       const filtered=normalizedQuery?owned.filter(entity=>String(entity.title||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('hu').includes(normalizedQuery)):owned;
       const ranked=options.rank===true,connections=ranked?connectionIndex(state):null;
@@ -920,7 +941,7 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
       if(!candidate)throw new Error('A hirdetés már nem érhető el.');
       const empty={kind:opposite,active:null,alternatives:[],total:0,connection:null,unavailableReason:null};
       if(candidate.ownerId===state.userId)return {...empty,unavailableReason:'own_listing'};
-      const owned=(opposite==='property'?state.properties:state.searches).filter(entity=>entity.ownerId===state.userId&&!entity.archived),connection=this.getListingConnection(kind,key);
+      const owned=(opposite==='property'?state.properties:state.searches).filter(entity=>entity.ownerId===state.userId&&!entity.archived&&!entity.paused),connection=this.getListingConnection(kind,key);
       if(connection.connected)return {...empty,total:owned.length,connection};
       if(!ownersCanInteract(state,kind==='property'?candidate:{ownerId:state.userId},kind==='search'?candidate:{ownerId:state.userId}))return {...empty,unavailableReason:'agent_pair_forbidden'};
       const connections=connectionIndex(state),rows=owned.map(entity=>listingProfileOption(entity,opposite,candidate,connections)).sort((a,b)=>b.score-a.score||String(a.profile.title).localeCompare(String(b.profile.title),'hu')||String(a.profile.id).localeCompare(String(b.profile.id)));
@@ -952,10 +973,10 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
          if(mine?.liked||connectedPair(connections,property,search))return null;
         const prepared=preparedActive||prepareSearch(search,{perspective:activeKind==='property'?'seller':'buyer'}),specificity=searchSpecificity(prepared);
         const data=photoVisibleEntity(candidate,state.users,specificity);
-        const evaluation=evaluateDemoMatch(property,prepared),compatible=evaluation.eligible;
+        const evaluation=evaluateDemoMatch(property,prepared),compatible=evaluation.eligible,expiry=incomingExpiry(decision,at),status=mine?.liked===false?'rejected':expiry.isExpired?'expired':candidate.paused?'inactive':'pending';
         return {...data,kind:activeKind==='search'?'property':'search',pair:{propertyId:property.id,searchId:search.id},
           score:evaluation.score,isExact:evaluation.isExact,reasons:evaluation.reasons,matchDetails:evaluation.matchDetails,searchSpecificity:specificity,valueForMoney:valueForMoney(property),
-          likedYou:true,likedAt:decision.createdAt,incomingDecisionId:decision.id,incomingSeenAt:Number.isFinite(storedInstant(decision.recipientSeenAt))?decision.recipientSeenAt:null,...incomingExpiry(decision,at),...decisionMetadata(mine,decision),...(mine?.liked===false?{status:'rejected',rejectedAt:mine.createdAt}:{}),matchId:null,compatible,_decisionId:String(decision.id),_group:mine?.liked===false?3:incomingExpiry(decision,snapshot.snapshotAt).isExpired?2:storedInstant(decision.recipientSeenAt)<snapshotTime?1:0};
+          likedYou:true,likedAt:decision.createdAt,incomingDecisionId:decision.id,incomingSeenAt:Number.isFinite(storedInstant(decision.recipientSeenAt))?decision.recipientSeenAt:null,...expiry,...decisionMetadata(mine,decision),status,...(mine?.liked===false?{rejectedAt:mine.createdAt}:{}),matchId:null,compatible,_decisionId:String(decision.id),_group:mine?.liked===false?3:incomingExpiry(decision,snapshot.snapshotAt).isExpired?2:candidate.paused?4:storedInstant(decision.recipientSeenAt)<snapshotTime?1:0};
       }).filter(Boolean).sort((a,b)=>a._group-b._group||createdOrder({createdAt:a.likedAt,id:a._decisionId},{createdAt:b.likedAt,id:b._decisionId}));
       const remaining=snapshot.last?items.filter(item=>item._group>snapshot.last.lastGroup||item._group===snapshot.last.lastGroup&&createdOrder({createdAt:item.likedAt,id:item._decisionId},{createdAt:snapshot.last.lastAt,id:snapshot.last.lastId})>0):items.slice(offset),selected=remaining.slice(0,limit),hasMore=remaining.length>selected.length,last=selected.at(-1),nextCursor=hasMore&&last?pageCursor('incoming',state.userId,state.active,snapshot.snapshotAt,{lastGroup:last._group,lastAt:last.likedAt,lastId:last._decisionId}):null;
       return {active:{kind:activeKind,id:active.id},items:selected.map(({_decisionId,_group,...item})=>item),total:items.length,offset,limit,hasMore,nextCursor,snapshotAt:snapshot.snapshotAt,likeCost:likeCost(state.users.find(user=>user.id===state.userId)?.accountType,activeKind)};
@@ -1009,6 +1030,7 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
       const receipt=transact(s=>{
         const active=own(s,s.active.kind,s.active.id);
         const property=s.properties.find(p=>p.id===pair.propertyId),search=s.searches.find(q=>q.id===pair.searchId);
+        if(property?.paused||search?.paused)throw listingPausedError();
         if(!active||active.archived||!property||!search||property.archived||search.archived
           ||(s.active.kind==='property'?property.id:search.id)!==active.id||!ownersCanInteract(s,property,search))throw new Error('Ez az ajánlás már nem érhető el az aktív profilodhoz.');
         const counterpartKind=s.active.kind==='property'?'search':'property',counterpart=counterpartKind==='property'?property:search;
@@ -1075,6 +1097,7 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
           return {...previous.receipt,recorded:false,charged:0,credits:s.credits,match:record?getMatch(s,record):null};
         }
         const active=own(s,s.active?.kind,s.active?.id),property=s.properties.find(row=>row.id===source.propertyId),search=s.searches.find(row=>row.id===source.searchId);
+        if(property?.paused||search?.paused)throw listingPausedError();
         if(!currentDecision(source)||!active||active.archived||s.active.kind!==source.actorKind||active.id!==source.actorId||!property||!search||property.archived||search.archived||!ownersCanInteract(s,property,search))conflict('Ez a döntés már nem módosítható az aktív profilodhoz.');
         const index=connectionIndex(s);if(connectedPair(index,property,search))conflict('Ezzel a hirdetővel ehhez a profilhoz már kapcsolatban vagytok.');
         const other=s.decisions.find(row=>currentDecision(row)&&row.propertyId===property.id&&row.searchId===search.id&&row.actorKind!==source.actorKind),at=now(),time=storedInstant(at);
@@ -1243,6 +1266,23 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
       return clone({...result,available:!!item,canActivate:!!item,item});
     },
 
+    getListingPauseInfo(kind,id,{signal}={}) {
+      if(signal?.aborted)throw Object.assign(new Error('Az elavult adatlekérést megszakítottuk.'),{code:'API_READ_CANCELLED'});
+      if(!['property','search'].includes(kind)||typeof id!=='string'||!id)throw new Error('Érvénytelen profil.');
+      state=latestReceiptState();const entity=own(state,kind,id);
+      if(!entity||entity.archived)throw Object.assign(new Error('A profil nem található.'),{status:404});
+      return {kind,id,paused:entity.paused===true,pendingIncomingCount:pendingPauseRequests(state,kind,id,now()).length};
+    },
+    setListingPaused(kind,id,paused,{signal}={}) {
+      if(signal?.aborted)throw Object.assign(new Error('Az elavult adatlekérést megszakítottuk.'),{code:'API_READ_CANCELLED'});
+      if(!['property','search'].includes(kind)||typeof id!=='string'||!id||typeof paused!=='boolean')throw new Error('Érvénytelen szüneteltetési beállítás.');
+      return transact(s=>{
+        const entity=own(s,kind,id);if(!entity||entity.archived)throw Object.assign(new Error('A profil nem található.'),{status:404});
+        const changed=entity.paused!==paused,at=now(),rejectedIncomingCount=changed&&paused?rejectPauseRequests(s,kind,id,at):0;
+        entity.paused=paused;if(changed&&!paused)processDiscoveryAlerts(s,{kind,id});
+        return {kind,id,paused,pendingIncomingCount:pendingPauseRequests(s,kind,id,at).length,rejectedIncomingCount,entity:photoVisibleEntity(entity,s.users,undefined,s.userId)};
+      },latestReceiptState());
+    },
     activate(kind,id) {
       if(!['property','search'].includes(kind))throw new Error('Érvénytelen profiltípus.');
       return transact(s=>{const entity=own(s,kind,id);if(!entity||entity.archived)throw new Error('Ez a profil nem aktiválható.');s.active={kind,id};return s.active;});
@@ -1282,7 +1322,7 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
         const title=String(data.title??existing?.title??'').trim();
         if(title.length<3||title.length>150)throw new Error('Adj meg egy 3–150 karakteres nevet.');
         const incoming=clone(data);delete incoming.ownerAccountType;delete incoming.ownerFirstName;for(const field of ['photoSlots','expiredPhotoCount','availablePhotoSlots'])delete incoming[field];
-        for(const field of ['searchSpecificity','valueForMoney','isExact','score','discoveryAlertsEnabled'])delete incoming[field];
+        for(const field of ['searchSpecificity','valueForMoney','isExact','score','discoveryAlertsEnabled','paused'])delete incoming[field];
         if(kind==='property'){
           for(const field of [...privatePropertyFields,'neighborhoodIds','neighborhood'])delete incoming[field];
           const countsSupplied=[incoming.wholeRooms,incoming.halfRooms].some(count=>count!=null&&String(count).trim()!=='');
@@ -1293,7 +1333,7 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
           }else if(Object.hasOwn(incoming,'rooms')){incoming.wholeRooms=null;incoming.halfRooms=null;}
           if(!Object.hasOwn(incoming,'parkingTypes')&&Object.hasOwn(incoming,'parkingType'))incoming.parkingTypes=null;
         }
-        const entity=withLocations({...existing,...incoming,id:existing?.id||uid(kind==='property'?'p':'s'),ownerId:s.userId,title,type:String(data.type??existing?.type??'Lakás'),archived:existing?.archived??false,createdAt:existing?.createdAt||now()},kind,true);
+        const entity=withLocations({...existing,...incoming,id:existing?.id||uid(kind==='property'?'p':'s'),ownerId:s.userId,title,type:String(data.type??existing?.type??'Lakás'),archived:existing?.archived??false,paused:existing?.paused===true,createdAt:existing?.createdAt||now()},kind,true);
         Object.assign(entity,kind==='property'?normalizePropertyAttributes(entity,{strict:true,previous:existing}):normalizeSearchAttributes(entity,{strict:true}));
         delete entity.secondaryHeatingType; delete entity.sharedGarden;
         if(kind==='property'){
@@ -1415,7 +1455,7 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
       return this.reportAccount(kind,entity.id,reason);
     },
     deleteEntity(kind,id) {
-      return transact(s=>{const entity=own(s,kind,id);if(!entity)throw new Error('A profil nem található.');entity.archived=true;if(s.active.kind===kind&&s.active.id===id){const next=s.searches.find(e=>e.ownerId===s.userId&&!e.archived)||s.properties.find(e=>e.ownerId===s.userId&&!e.archived);s.active=next?{kind:s.searches.includes(next)?'search':'property',id:next.id}:{kind:'search',id:null};}return true;});
+      return transact(s=>{const entity=own(s,kind,id);if(!entity)throw new Error('A profil nem található.');rejectPauseRequests(s,kind,id,now());entity.archived=true;if(s.active.kind===kind&&s.active.id===id){const next=s.searches.find(e=>e.ownerId===s.userId&&!e.archived)||s.properties.find(e=>e.ownerId===s.userId&&!e.archived);s.active=next?{kind:s.searches.includes(next)?'search':'property',id:next.id}:{kind:'search',id:null};}return true;},latestReceiptState());
     },
     updateProfile(data) {
       return transact(s=>{const user=s.users.find(u=>u.id===s.userId),structured=Object.hasOwn(data,'firstName')||Object.hasOwn(data,'lastName');const names=normalizeUserNames(structured?{firstName:user.firstName,lastName:user.lastName,...data}:Object.hasOwn(data,'name')?{name:data.name}:user,{strict:true}),name=userDisplayName(names),email=String(data.email??user.email).trim(),phone=normalizeHungarianPhone(data.phone??user.phone);if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))throw new Error('Érvényes e-mail-címet adj meg.');Object.assign(user,{...names,email,phone,avatar:name.split(/\s+/).map(n=>n[0]).slice(0,2).join('').toUpperCase()});delete user.name;delete user.displayName;return userProfile(user);});

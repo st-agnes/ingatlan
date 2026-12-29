@@ -67,10 +67,10 @@ public static class RecommendationSql
             // Each branch can start from an existing location-first index;
             // wrapping the property LocationId in a legacy CASE for every row
             // would otherwise prevent this cheap candidate lookup.
-            buyerExactBranches.Add($"SELECT p.`Id` FROM `Properties` p WHERE p.`Archived`=0 {typeGate} AND p.`LocationId` IN ({places})");
+            buyerExactBranches.Add($"SELECT p.`Id` FROM `Properties` p WHERE p.`Archived`=0 AND p.`Paused`=0 {typeGate} AND p.`LocationId` IN ({places})");
             buyerExactBranches.Add($"SELECT pn.`PropertyId` AS `Id` FROM `PropertyNeighborhoods` pn WHERE pn.`NeighborhoodId` IN ({neighborhoods})");
-            buyerExactBranches.Add($"SELECT p.`Id` FROM `Properties` p WHERE p.`Archived`=0 {typeGate} AND NOT p.`HideStreet` AND p.`StreetId` IN ({streets})");
-            buyerExactBranches.Add($"SELECT p.`Id` FROM `Properties` p JOIN `MatchingLocationAreas` place ON place.`Id`=({PropertyLocationSql()}) COLLATE utf8mb4_bin AND place.`Kind` IN ('city','district') WHERE p.`Archived`=0 {typeGate} AND TRIM(COALESCE(p.`LocationId`,''))='' AND {exactLocation}");
+            buyerExactBranches.Add($"SELECT p.`Id` FROM `Properties` p WHERE p.`Archived`=0 AND p.`Paused`=0 {typeGate} AND NOT p.`HideStreet` AND p.`StreetId` IN ({streets})");
+            buyerExactBranches.Add($"SELECT p.`Id` FROM `Properties` p JOIN `MatchingLocationAreas` place ON place.`Id`=({PropertyLocationSql()}) COLLATE utf8mb4_bin AND place.`Kind` IN ('city','district') WHERE p.`Archived`=0 AND p.`Paused`=0 {typeGate} AND TRIM(COALESCE(p.`LocationId`,''))='' AND {exactLocation}");
             var targets = Array("targetAreas", MatchingGeography.SelectedAreaIds(search!));
             geography = $"(SELECT MIN(ST_Distance({PointSql}, a.`Boundary`))/1000.0 FROM `MatchingLocationAreas` a WHERE a.`Id` IN ({targets}))";
             parameters["specificity"] = prepared.Specificity;
@@ -200,7 +200,7 @@ public static class RecommendationSql
             // selected polygon. Only foreign-location candidates use the box.
             var pointBranches=(boundingBoxesWkt??[]).Select((box,index)=>{
                 parameters["box"+index]=box;
-                return $"SELECT boxpoint.`Id` FROM `Properties` boxpoint WHERE boxpoint.`Archived`=0 AND MBRIntersects(boxpoint.`Position`,ST_GeomFromText(@box{index},4326,'axis-order=long-lat'))";
+                return $"SELECT boxpoint.`Id` FROM `Properties` boxpoint WHERE boxpoint.`Archived`=0 AND boxpoint.`Paused`=0 AND MBRIntersects(boxpoint.`Position`,ST_GeomFromText(@box{index},4326,'axis-order=long-lat'))";
             });
             var branches=buyerExactBranches.Concat(pointBranches).ToList();
             coarseCte=$"""
@@ -289,7 +289,7 @@ public static class RecommendationSql
                     FROM `Properties` p JOIN `SearchRequests` s ON {activeGate}
                     JOIN `Users` owner ON owner.`Id`={activeOwner}.`OwnerId`
                     JOIN `MatchingLocationAreas` place ON place.`Id`=({PropertyLocationSql()}) COLLATE utf8mb4_bin AND place.`Kind` IN ('city','district')
-                    WHERE p.`Archived`=0 AND s.`Archived`=0 AND {candidate}.`OwnerId`=@userId
+                    WHERE p.`Archived`=0 AND p.`Paused`=0 AND s.`Archived`=0 AND s.`Paused`=0 AND {candidate}.`OwnerId`=@userId
                         AND {activeOwner}.`OwnerId`<>@userId AND (NOT @userIsAgent OR owner.`AccountType`<>@agent)
                         AND (@profileQuery='' OR LOCATE(@profileQuery,{candidate}.`Title`)>0)
                 ), distances AS (
@@ -317,7 +317,7 @@ public static class RecommendationSql
                 {coarseSearchJoin}
                 JOIN `Users` owner ON owner.`Id`={owner}.`OwnerId`
                 JOIN `MatchingLocationAreas` place ON place.`Id`=({PropertyLocationSql()}) COLLATE utf8mb4_bin AND place.`Kind` IN ('city','district')
-                WHERE p.`Archived`=0 AND s.`Archived`=0 AND p.`OwnerId`<>s.`OwnerId`
+                WHERE p.`Archived`=0 AND p.`Paused`=0 AND s.`Archived`=0 AND s.`Paused`=0 AND p.`OwnerId`<>s.`OwnerId`
                     AND {activeOwner}.`OwnerId`=@userId AND {owner}.`OwnerId`<>@userId AND (s.`Type`='' OR p.`Type`=s.`Type`)
                     AND (NOT @userIsAgent OR owner.`AccountType`<>@agent)
                     AND {decisionGate}
@@ -427,7 +427,7 @@ public static class RecommendationSql
             JOIN `SearchRequests` s ON s.`Id`=incoming.`SearchRequestId`
             JOIN `Users` owner ON owner.`Id`=s.`OwnerId`
             WHERE incoming.`RetiredAt` IS NULL AND incoming.`PropertyId`=@propertyId AND incoming.`ActorKind`='search' AND incoming.`Liked`=1
-                AND incoming.`ActorUserId`=s.`OwnerId` AND s.`OwnerId`<>@userId AND s.`Archived`=0
+                AND incoming.`ActorUserId`=s.`OwnerId` AND s.`OwnerId`<>@userId AND s.`Archived`=0 AND s.`Paused`=0
                 AND (s.`Type`='' OR s.`Type`=@type) AND (NOT @agent OR owner.`AccountType`<>@agentType)
                 AND NOT EXISTS(SELECT 1 FROM `Decisions` previous WHERE previous.`RetiredAt` IS NULL AND previous.`PropertyId`=@propertyId
                     AND previous.`SearchRequestId`=s.`Id` AND previous.`ActorKind`='property')

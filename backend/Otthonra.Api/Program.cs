@@ -118,7 +118,7 @@ app.Use(async (context, next) =>
     // explicitly enabled production public-HTML endpoints override this default.
     context.Response.Headers["X-Robots-Tag"] = PublicSeo.ExcludedRobots;
     try { await next(); }
-    catch (ApiException e) { context.Response.StatusCode = e.Status; await context.Response.WriteAsJsonAsync(new { message = e.Message }); }
+    catch (ApiException e) { context.Response.StatusCode = e.Status; if (e.Code is null) await context.Response.WriteAsJsonAsync(new { message = e.Message }); else await context.Response.WriteAsJsonAsync(new { message = e.Message, code = e.Code }); }
     catch (DbUpdateException e) { app.Logger.LogWarning(e, "Database write rejected"); context.Response.StatusCode = 409; await context.Response.WriteAsJsonAsync(new { message = "Az adat közben megváltozott, vagy már létezik. Frissítsd az oldalt, és próbáld újra." }); }
 });
 app.UseCors();
@@ -352,6 +352,8 @@ api.MapPut("/properties/{id:guid}", async (Guid id, PropertyInput input, AppDb d
     var p = (await db.Properties.FromSqlInterpolated($"SELECT * FROM `Properties` WHERE `Id` = {id} FOR UPDATE").ToListAsync(cancellationToken))
         .SingleOrDefault(row => row.OwnerId == uid && !row.Archived) ?? throw new ApiException(404, "Az ingatlan nem található.");
     var now = clock.GetUtcNow().UtcDateTime;
+    proposed.Paused = p.Paused; // A stale ordinary editor cannot resume a concurrently paused listing.
+    if (proposed.Archived) await ListingPause.RejectPendingAsync(db, uid, "property", id, now, cancellationToken);
     var materialChange = await PropertyParameterEdits.EnforceAndRecordAsync(db, p, proposed, now, cancellationToken);
     var photosChanged = !Dto.Strings(p.ImagesJson).Order(StringComparer.Ordinal)
         .SequenceEqual(Dto.Strings(proposed.ImagesJson).Order(StringComparer.Ordinal));
@@ -402,16 +404,9 @@ api.MapPut("/properties/{id:guid}/photos", async (Guid id, PropertyPhotoAttachme
     await tx.CommitAsync(cancellationToken);
     return Results.Ok(Dto.Property(property, true, owner.AccountType, ownerGivenName: owner.FirstName));
 }).RequireRateLimiting("property-write");
-api.MapDelete("/properties/{id:guid}", async (Guid id, AppDb db, ClaimsPrincipal principal, CancellationToken cancellationToken) =>
+api.MapDelete("/properties/{id:guid}", async (Guid id, AppDb db, ClaimsPrincipal principal, TimeProvider clock, CancellationToken ct) =>
 {
-    var uid = principal.UserId();
-    await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
-    _ = await ActivityNotifications.LockUsersAsync(db, [uid], cancellationToken);
-    await PropertyDuplicates.AcquireAsync(db, cancellationToken);
-    var p = (await db.Properties.FromSqlInterpolated($"SELECT * FROM `Properties` WHERE `Id` = {id} FOR UPDATE").ToListAsync(cancellationToken))
-        .SingleOrDefault(row => row.OwnerId == uid) ?? throw new ApiException(404, "Az ingatlan nem található.");
-    p.Archived = true; await ClearArchivedActive(db, uid, id, true); await db.SaveChangesAsync(cancellationToken);
-    await transaction.CommitAsync(cancellationToken);
+    await ListingPause.ChangeAsync(db, principal.UserId(), "property", id, false, true, clock.GetUtcNow().UtcDateTime, ct);
     return Results.NoContent();
 });
 api.MapGet("/searches", async (AppDb db, ClaimsPrincipal principal) => { var user = await CurrentUser(db, principal); var items = await db.SearchRequests.AsNoTracking().Where(x => x.OwnerId == user.Id && !x.Archived).ToListAsync(); return Results.Ok(items.Select(s => Dto.Search(s, user.AccountType, own: true, ownerGivenName: user.FirstName))); });
@@ -436,16 +431,25 @@ api.MapPost("/searches", async (SearchInput input, AppDb db, ClaimsPrincipal pri
     await creation.CommitAsync(cancellationToken);
     return Results.Created($"/api/searches/{s.Id}", Dto.Search(s, owner.AccountType, own: true, ownerGivenName: owner.FirstName));
 });
-api.MapPut("/searches/{id:guid}", async (Guid id, SearchInput input, AppDb db, ClaimsPrincipal principal) =>
+api.MapPut("/searches/{id:guid}", async (Guid id, SearchInput input, AppDb db, ClaimsPrincipal principal, TimeProvider clock, CancellationToken ct) =>
 {
-    var uid = principal.UserId(); var s = await db.SearchRequests.SingleOrDefaultAsync(x => x.Id == id && x.OwnerId == uid && !x.Archived) ?? throw new ApiException(404, "A keresés nem található.");
-    Rules.Apply(s, input); await ClearArchivedActive(db, uid, id, s.Archived); await db.SaveChangesAsync(); var owner = await CurrentUser(db, principal); return Results.Ok(Dto.Search(s, owner.AccountType, own: true, ownerGivenName: owner.FirstName));
+    var uid = principal.UserId();
+    await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+    var owner = (await ActivityNotifications.LockUsersAsync(db, [uid], ct)).Single();
+    var s = (await db.SearchRequests.FromSqlInterpolated($"SELECT * FROM `SearchRequests` WHERE `Id`={id} FOR UPDATE").ToListAsync(ct))
+        .SingleOrDefault(row => row.OwnerId == uid && !row.Archived) ?? throw new ApiException(404, "A keresés nem található.");
+    if (input.Archived) await ListingPause.RejectPendingAsync(db, uid, "search", id, clock.GetUtcNow().UtcDateTime, ct);
+    Rules.Apply(s, input);
+    await ClearArchivedActive(db, uid, id, s.Archived); await db.SaveChangesAsync(ct);
+    await tx.CommitAsync(ct);
+    return Results.Ok(Dto.Search(s, owner.AccountType, own: true, ownerGivenName: owner.FirstName));
 });
-api.MapDelete("/searches/{id:guid}", async (Guid id, AppDb db, ClaimsPrincipal principal) =>
+api.MapDelete("/searches/{id:guid}", async (Guid id, AppDb db, ClaimsPrincipal principal, TimeProvider clock, CancellationToken ct) =>
 {
-    var uid = principal.UserId(); var s = await db.SearchRequests.SingleOrDefaultAsync(x => x.Id == id && x.OwnerId == uid) ?? throw new ApiException(404, "A keresés nem található.");
-    s.Archived = true; await ClearArchivedActive(db, uid, id, true); await db.SaveChangesAsync(); return Results.NoContent();
+    await ListingPause.ChangeAsync(db, principal.UserId(), "search", id, false, true, clock.GetUtcNow().UtcDateTime, ct);
+    return Results.NoContent();
 });
+api.MapListingPause();
 api.MapGet("/feed", async (bool? includeApproximate, bool? reviewRejected, string? cursor, AppDb db, ClaimsPrincipal principal, CancellationToken cancellationToken) =>
 {
     var user = await CurrentUser(db, principal);
@@ -490,7 +494,7 @@ api.MapGet("/incoming-likes", async (int? offset, int? limit, string? cursor, Ap
             evaluation.MatchDetails, row.Decision.Id, row.Decision.RecipientSeenAt,
             LikeRefundPolicy.Deadline(row.Decision), IncomingLikes.IsExpired(row.Decision, now),
             row.OwnDecision?.Id, row.OwnDecision?.CreatedAt, row.Decision.Id, row.Decision.CreatedAt, true,
-            row.OwnDecision is not null ? "rejected" : IncomingLikes.IsExpired(row.Decision, now) ? "expired" : "pending",
+            row.OwnDecision is not null ? "rejected" : IncomingLikes.IsExpired(row.Decision, now) ? "expired" : row.Property.Paused || row.Search.Paused ? "inactive" : "pending",
             row.OwnDecision?.CreatedAt);
     }).ToArray();
     var nextCursor = hasMore ? position.Encode(rows[^1].Decision.CreatedAt, rows[^1].Decision.Id,

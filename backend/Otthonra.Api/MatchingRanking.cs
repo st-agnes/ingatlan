@@ -48,7 +48,7 @@ public sealed class CompiledSearch
     {
         NormalizedType = Rules.Normalize(input.Type);
         Source = new SearchRequest {
-            Id = input.Id, OwnerId = input.OwnerId, Type = input.Type, Archived = input.Archived,
+            Id = input.Id, OwnerId = input.OwnerId, Type = input.Type, Archived = input.Archived, Paused = input.Paused,
             City = input.City, DistrictsJson = input.DistrictsJson, LocationIdsJson = input.LocationIdsJson,
             MinPrice = input.MinPrice, MaxPrice = sellerPerspective ? SearchBudgets.PublicMaximum(input) : input.MaxPrice,
             MinArea = input.MinArea, MaxArea = input.MaxArea,
@@ -176,7 +176,7 @@ public static class MatchingRanking
 
     public static bool BaseEligible(Property property, CompiledSearch search)
     {
-        if (property.Archived || search.Source.Archived || property.OwnerId == search.Source.OwnerId) return false;
+        if (property.Archived || search.Source.Archived || property.Paused || search.Source.Paused || property.OwnerId == search.Source.OwnerId) return false;
         if (search.NormalizedType.Length > 0 && Rules.Normalize(property.Type) != search.NormalizedType) return false;
         if (!string.IsNullOrWhiteSpace(property.LocationId) && LocationCatalog.Get(property.LocationId) is null) return false;
         var location = LocationCatalog.ForProperty(property);

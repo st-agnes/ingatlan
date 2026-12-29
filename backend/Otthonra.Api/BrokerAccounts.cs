@@ -111,7 +111,7 @@ public static class IncomingLikes
             join searchOwner in db.Users.AsNoTracking() on search.OwnerId equals searchOwner.Id
             where decision.Liked && decision.ActorKind == opposite
                 && decision.ActorUserId == (opposite == "property" ? property.OwnerId : search.OwnerId)
-                && property.OwnerId != search.OwnerId && !property.Archived && !search.Archived
+                && property.OwnerId != search.OwnerId && !property.Archived && !search.Archived && !property.Paused && !search.Paused
                 && !(propertyOwner.AccountType == AccountTypes.Agent && searchOwner.AccountType == AccountTypes.Agent)
                 && !db.Decisions.Any(own => own.PropertyId == property.Id && own.SearchRequestId == search.Id
                     && own.ActorKind == kind && own.ActorUserId == (kind == "property" ? property.OwnerId : search.OwnerId))
@@ -132,11 +132,11 @@ public static class IncomingLikes
             (user.ActiveKind == "property" && row.Property.Id == user.ActiveEntityId && row.Property.OwnerId == user.Id
             || user.ActiveKind == "search" && row.Search.Id == user.ActiveEntityId && row.Search.OwnerId == user.Id)
             && (row.OwnDecision == null || row.OwnDecision.CreatedAt <= snapshot));
-    public static int DisplayRank(IncomingLikeRow row, DateTime snapshot) => row.OwnDecision != null ? 3 : DisplayRank(row.Decision, snapshot);
+    public static int DisplayRank(IncomingLikeRow row, DateTime snapshot) => row.OwnDecision != null ? 3 : IsExpired(row.Decision, snapshot) ? 2 : row.Property.Paused || row.Search.Paused ? 4 : DisplayRank(row.Decision, snapshot);
     public static IOrderedQueryable<IncomingLikeRow> OrderedListed(IQueryable<IncomingLikeRow> query, DateTime snapshot)
     {
         var cutoff = snapshot.AddDays(-LikeRefundPolicy.ResponseDays);
-        return query.OrderBy(row => row.OwnDecision != null ? 3 : row.Decision.CreatedAt <= cutoff ? 2
+        return query.OrderBy(row => row.OwnDecision != null ? 3 : row.Decision.CreatedAt <= cutoff ? 2 : row.Property.Paused || row.Search.Paused ? 4
             : row.Decision.RecipientSeenAt != null && row.Decision.RecipientSeenAt < snapshot ? 1 : 0)
             .ThenByDescending(row => row.Decision.CreatedAt).ThenByDescending(row => row.Decision.Id);
     }
@@ -144,8 +144,8 @@ public static class IncomingLikes
     {
         var cutoff = cursor.Snapshot.AddDays(-LikeRefundPolicy.ResponseDays); var lastId = cursor.Last.ToString("D");
         return query.Where(row =>
-            (row.OwnDecision != null ? 3 : row.Decision.CreatedAt <= cutoff ? 2 : row.Decision.RecipientSeenAt != null && row.Decision.RecipientSeenAt < cursor.Snapshot ? 1 : 0) > cursor.Rank
-            || (row.OwnDecision != null ? 3 : row.Decision.CreatedAt <= cutoff ? 2 : row.Decision.RecipientSeenAt != null && row.Decision.RecipientSeenAt < cursor.Snapshot ? 1 : 0) == cursor.Rank
+            (row.OwnDecision != null ? 3 : row.Decision.CreatedAt <= cutoff ? 2 : row.Property.Paused || row.Search.Paused ? 4 : row.Decision.RecipientSeenAt != null && row.Decision.RecipientSeenAt < cursor.Snapshot ? 1 : 0) > cursor.Rank
+            || (row.OwnDecision != null ? 3 : row.Decision.CreatedAt <= cutoff ? 2 : row.Property.Paused || row.Search.Paused ? 4 : row.Decision.RecipientSeenAt != null && row.Decision.RecipientSeenAt < cursor.Snapshot ? 1 : 0) == cursor.Rank
                 && (row.Decision.CreatedAt < cursor.Created || row.Decision.CreatedAt == cursor.Created
                     && string.Compare(row.Decision.Id.ToString(), lastId) < 0));
     }
@@ -208,7 +208,7 @@ public sealed record ListingPageCursor(int Version, string List, Guid Owner, str
             throw new ApiException(409, "A lista aktív profilja időközben megváltozott. Nyisd meg újra a listát.");
         if (cursor.Snapshot.Kind != DateTimeKind.Utc || cursor.Created.Kind != DateTimeKind.Utc || cursor.Snapshot > now
             || cursor.Snapshot < now.AddDays(-1) || cursor.Created > cursor.Snapshot || cursor.Created < DateTime.UnixEpoch
-            || cursor.Last == Guid.Empty || cursor.Rank is < 0 or > 3) throw Invalid();
+            || cursor.Last == Guid.Empty || cursor.Rank is < 0 or > 4) throw Invalid();
         return cursor;
     }
     public string Encode(DateTime created, Guid last, int rank = 0) => Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(

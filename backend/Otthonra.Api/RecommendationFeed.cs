@@ -35,6 +35,9 @@ public static class RecommendationFeed
         if(active.Property is null && active.Search is null)
             return new(null,[],false,false,"empty",Rules.SellerLikeCost,0);
         var buyer=active.Search is not null;
+        if (active.Property?.Paused == true || active.Search?.Paused == true)
+            return new(new(buyer ? "search" : "property", buyer ? active.Search!.Id : active.Property!.Id), [], false, false,
+                "paused", Rules.SellerLikeCost, AccountTypes.LikeCost(user.AccountType, user.ActiveKind));
         if (!reviewRejected && !string.IsNullOrEmpty(cursor)) throw new ApiException(400, "A lapozó csak az elutasított találatokhoz használható.");
         var position = DecodeReviewCursor(cursor, user);
         var reviewSnapshot = position?.Snapshot ?? NotificationVisits.Normalize(DateTime.UtcNow);

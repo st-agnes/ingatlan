@@ -67,10 +67,10 @@ test('a grammatical author label changes visible text while retaining the origin
  const markup=publicAuthorMarkup({kind:'property',publicListingKey:key,ownerFirstName:'Péter',ownerAccountType:'private'},{displayName:'Péternek <üzenet> & adat'});
  assert.match(markup,/data-owner-name="Péter"/);assert.match(markup,/aria-label="Péter adatai"/);assert.match(markup,/>Péternek &lt;üzenet&gt; &amp; adat<svg/);assert.doesNotMatch(markup,/data-owner-name="Péternek|<üzenet>/);
 });
-test('search teaser cards keep their separate prominent creation action',()=>{
+test('search teaser cards open their detail without a separate creation action',()=>{
  const markup=publicSearchCard({key:searchKey,sourceKey:searchKey,title:'Kertes otthont keresek',ownerFirstName:'Anna',locations:['Debrecen'],type:'Ház',maxPrice:95,minArea:85,minRooms:3});
  assert.match(markup,/h3 class="landing-ad-title"><a class="landing-title-link" href="\/kereses\/[^" ]+">Kertes otthont keresek<\/a><\/h3>/);assert.match(markup,/class="landing-card-open"[^>]*tabindex="-1" aria-hidden="true"/);assert.match(markup,/href="\/kereses\//);
- assert.match(markup,/data-action="onboarding-start" data-kind="property"/);assert.match(markup,/Ilyen ingatlanom van/);
+ assert.doesNotMatch(markup,/data-action="onboarding-start"|Ilyen ingatlanom van/);
  assert.doesNotMatch(markup,/Anna házat keres/);assert.match(markup,/listing-card-owner/);
 });
 test('teaser titles remain escaped inside their explicit listing links',()=>{
@@ -323,12 +323,12 @@ test('authenticated foreign listing details offer one discreet report by public 
  }
  for(const options of [{signedIn:false},{signedIn:true,context:null},{signedIn:true,context:{unavailableReason:'own_listing'}}])assert.doesNotMatch(publicListingMarkup(property,options),/data-action="public-listing-report"/,'Own, anonymous and unknown-owner contexts expose no report action');
 });
-test('search detail reporting shares the copy-search action row without duplicate moderation actions',()=>{
+test('search detail reporting follows every content section immediately above the footer',()=>{
  const detail={kind:'search',key:searchKey,sourceKey:searchKey,title:'Lakást keresek',listing:{type:'Lakás',maxPrice:85}};
  const context={unavailableReason:'opposite_profile_required',active:{kind:'search',id:'own-search'},item:null};
  const markup=publicListingMarkup(detail,{signedIn:true,context});
- const row=markup.match(/<section class="public-listing-invitation public-listing-search-tools"[^>]*>([\s\S]*?)<\/section>/)?.[1];
- assert.ok(row,'The search-copy and report choices belong to one row');assert.match(row,/data-action="onboarding-copy-search"/);assert.match(row,/data-action="public-listing-report"/);assert.equal((markup.match(/data-action="public-listing-report"/g)||[]).length,1);
+ const row=markup.match(/<section class="public-listing-invitation"[^>]*>([\s\S]*?)<\/section>/)?.[1];
+ assert.ok(row);assert.match(row,/data-action="onboarding-copy-search"/);assert.doesNotMatch(row,/data-action="public-listing-report"/);assert.ok(markup.indexOf('public-listing-report-tools')>markup.indexOf('public-listing-connection-context'));assert.match(markup,/public-listing-report-tools[\s\S]*?<\/div><\/main>/);assert.equal((markup.match(/data-action="public-listing-report"/g)||[]).length,1);
  for(const options of [{signedIn:false},{signedIn:true,context:null},{signedIn:true,context:{unavailableReason:'own_listing'}}])assert.doesNotMatch(publicListingMarkup(detail,options),/data-action="public-listing-report"/);
 });
 test('own listing details replace creation and profile options with their notice and exact owned actions',()=>{
@@ -526,4 +526,17 @@ test('rejected request docks are unselected and distinguish live incoming reques
  for(const returnPage of [undefined,'discover','incoming']){
   const dock=listingDecisionMarkup({...activeContext,myDecision:'passed',item:fresh},{kind:'property',returnPage});assert.match(dock,/public-listing-decision-dock public-listing-decisions/);assert.match(dock,/data-change="reconsider"/);assert.match(dock,/class="decision-pass-caption is-disabled"/);assert.match(dock,/aria-label="Elutasítottad"[^>]* disabled/);assert.doesNotMatch(dock,/Lássuk a|is-selected|aria-pressed="true"/,'Public details never behave as the discovery page');
  }
+});
+
+
+test('paused listings retain a grey public detail and functional photos and copy actions without new contact',()=>{
+ for(const detail of [property,{kind:'search',key:searchKey,sourceKey:searchKey,title:'Telket keresek',listing:{type:'Telek',maxPrice:85}}]){
+  const paused={...detail,listing:{...detail.listing,paused:true}},active={...activeContext,active:{...activeContext.active,kind:detail.kind==='property'?'search':'property'},item:{...activeContext.item,kind:detail.kind,paused:true}};
+  const markup=publicListingMarkup(paused,{signedIn:true,context:active});
+  assert.match(markup,/class="public-listing-main is-paused"/);assert.match(markup,/Ez a hirdetés jelenleg szünetel\./);assert.ok(markup.indexOf('public-listing-paused-label')<markup.indexOf('<h1>'));assert.match(markup,/data-action="onboarding-start"/);assert.doesNotMatch(markup,/data-action="public-listing-decision"|data-action="decision-change"/);
+  if(detail.kind==='property')assert.match(markup,/public-listing-gallery/);else assert.match(markup,/data-action="onboarding-copy-search"/);
+ }
+ assert.doesNotMatch(listingDecisionMarkup({...activeContext,active:{...activeContext.active,paused:true}},{kind:'property'}),/public-listing-decision/,'A paused owned active profile cannot initiate contact with a live listing');
+ assert.doesNotMatch(listingDecisionMarkup({...activeContext,unavailableReason:'paused',myDecision:'passed'},{kind:'property'}),/data-action="decision-change"|data-action="public-listing-decision"/,'The authoritative pause reason blocks old request panels even without repeated raw flags');
+ const mutual=publicListingMarkup({...property,listing:{...property.listing,paused:true}},{signedIn:true,context:{...activeContext,matchId:'existing-match'},connection:{connected:true,matchId:'existing-match',contact:{phone:'+36305550111',email:'already@example.test'}}});assert.match(mutual,/public-listing-open-chat/,'Already authorized conversations remain accessible');
 });

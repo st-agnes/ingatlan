@@ -92,7 +92,7 @@ public static class PublicListings
 
     public static PublicListingDetail? Property(Property property, string? accountType, string? ownerName = null, string? ownerGivenName = null)
     {
-        var teaser = PublicLanding.PropertyTeaser(property, accountType, ownerName, ownerGivenName)?.Teaser;
+        var teaser = PublicLanding.PropertyTeaser(property, accountType, ownerName, ownerGivenName, includePaused: true)?.Teaser;
         if (teaser?.Prefill is not { } seed) return null;
         var location = LocationCatalog.ForProperty(property)!;
         var house = teaser.Type == "Ház";
@@ -119,14 +119,14 @@ public static class PublicListings
             privateGarden = teaser.Type == "Lakás" ? property.PrivateGarden : null,
             heatingType = Text(PropertyAttributes.NormalizeHeating(property.HeatingType)), insulated = property.Insulated,
             energyRating = Text(property.EnergyRating), energyRatingScheme = property.EnergyRatingScheme == "2023" ? "2023" : "",
-            solarPanels = property.SolarPanels, parkingTypes = Parking(property), images = PropertyPhotoTerms.VisibleImages(property), property.CreatedAt
+            solarPanels = property.SolarPanels, parkingTypes = Parking(property), images = PropertyPhotoTerms.VisibleImages(property), property.CreatedAt, property.Paused
         };
         return new("property", teaser.SourceKey, teaser.SourceKey, teaser.Title, teaser.OwnerFirstName, teaser.OwnerAccountType, listing, seed);
     }
 
     public static PublicListingDetail? Search(SearchRequest search, string? accountType, string? ownerName = null, string? ownerGivenName = null)
     {
-        var teaser = PublicLanding.SearchTeaser(search, accountType, ownerName, ownerGivenName)?.Teaser;
+        var teaser = PublicLanding.SearchTeaser(search, accountType, ownerName, ownerGivenName, includePaused: true)?.Teaser;
         if (teaser?.Prefill is not { } seed) return null;
         var description = Description(search.Description);
         var moveIn = Text(search.MoveIn); var financing = Text(search.Financing);
@@ -146,7 +146,7 @@ public static class PublicListings
             excludeTopFloor = seed.ExcludeTopFloor, excludeGroundFloorAndBelow = seed.ExcludeGroundFloorAndBelow,
             airConditioning = seed.AirConditioning, privateGarden = seed.PrivateGarden,
             atticPreference = seed.AtticPreference, minEnergyRating = seed.MinEnergyRating, higherFloorWithElevator = seed.HigherFloorWithElevator,
-            moveIn, financing, search.CreatedAt
+            moveIn, financing, search.CreatedAt, search.Paused
         };
         var clone = JsonSerializer.SerializeToElement(seed, WebJson).EnumerateObject()
             .ToDictionary(value => value.Name, value => (object?)value.Value.Clone(), StringComparer.Ordinal);

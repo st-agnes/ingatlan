@@ -77,7 +77,7 @@ public static partial class PublicSitemaps
     // addresses, images and spatial columns are never selected.
     public static IQueryable<SitemapPropertyRow> PropertyRows(AppDb db) =>
         db.Properties.AsNoTracking().IgnoreAutoIncludes()
-            .Where(property => !property.Archived && property.Price > 0 && property.Area > 0 && property.Rooms >= 0
+            .Where(property => !property.Archived && !property.Paused && property.Price > 0 && property.Area > 0 && property.Rooms >= 0
                 && property.PublicListingKey != null && property.PublicListingKey.Length == 73
                 && property.PublicListingKey.StartsWith("property-")
                 && (property.LocationId.StartsWith("city:") || property.LocationId.StartsWith("district:"))
@@ -86,7 +86,7 @@ public static partial class PublicSitemaps
 
     public static IQueryable<string> SearchRows(AppDb db) =>
         db.SearchRequests.AsNoTracking().IgnoreAutoIncludes()
-            .Where(search => !search.Archived && search.PublicListingKey != null && search.PublicListingKey.Length == 71
+            .Where(search => !search.Archived && !search.Paused && search.PublicListingKey != null && search.PublicListingKey.Length == 71
                 && search.PublicListingKey.StartsWith("search-")
                 && db.Users.Any(owner => owner.Id == search.OwnerId)
                 && db.SearchLocations.Any(location => location.SearchRequestId == search.Id))

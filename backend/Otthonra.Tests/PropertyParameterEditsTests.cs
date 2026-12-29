@@ -87,7 +87,7 @@ public sealed class PropertyParameterEditsTests
         proposed.GeocodingPlaceId = "place"; proposed.GeocodingQuality = "ROOFTOP"; proposed.GeocodingAddressKey = "key";
         proposed.NeighborhoodIdsJson = "[\"neighborhood:derived\"]";
         proposed.PhotoWorkAt = DateTime.UtcNow;
-        proposed.PhotoSlotsJson = "[{\"id\":\"server-only\"}]"; proposed.Archived = true;
+        proposed.PhotoSlotsJson = "[{\"id\":\"server-only\"}]"; proposed.Archived = true; proposed.Paused = true;
         Assert.False(PropertyParameterEdits.HasMaterialChanges(current, proposed));
     }
 
@@ -178,7 +178,7 @@ public sealed class PropertyParameterEditsTests
             nameof(Property.GeocodedAt), nameof(Property.GeocodingProvider), nameof(Property.GeocodingPlaceId),
             nameof(Property.GeocodingQuality), nameof(Property.GeocodingAddressKey), nameof(Property.ParkingType),
             nameof(Property.Price), nameof(Property.Description), nameof(Property.ImagesJson), nameof(Property.PhotoSlotsJson),
-            nameof(Property.PhotoWorkAt), nameof(Property.Archived), nameof(Property.CreatedAt) };
+            nameof(Property.PhotoWorkAt), nameof(Property.Archived), nameof(Property.Paused), nameof(Property.CreatedAt) };
         var persisted = db.Model.FindEntityType(typeof(Property))!.GetProperties().Select(member => member.Name);
         Assert.Equal(persisted.Order(StringComparer.Ordinal),
             PropertyParameterEdits.MaterialPropertyNames.Concat(exempt).Order(StringComparer.Ordinal));

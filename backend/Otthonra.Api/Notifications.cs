@@ -181,7 +181,7 @@ public static class RefundEndpoints
             compatible, evaluation.IsExact, MatchingRanking.ValueForMoney(property), prepared.Specificity, evaluation.MatchDetails,
             incoming.Id, incoming.RecipientSeenAt, LikeRefundPolicy.Deadline(incoming), IncomingLikes.IsExpired(incoming, now),
             own?.Id, own?.CreatedAt, incoming.Id, incoming.CreatedAt, true,
-            own is { Liked: false } ? "rejected" : IncomingLikes.IsExpired(incoming, now) ? "expired" : "pending",
+            own is { Liked: false } ? "rejected" : IncomingLikes.IsExpired(incoming, now) ? "expired" : property.Paused || search.Paused ? "inactive" : "pending",
             own is { Liked: false } ? own.CreatedAt : null);
         return Result(true, true, item);
     }

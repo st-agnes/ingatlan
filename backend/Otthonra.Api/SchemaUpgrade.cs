@@ -13,6 +13,7 @@ namespace Otthonra.Api;
 /// </summary>
 public static class SchemaUpgrade
 {
+    public const string ListingPauseVersion = ListingPause.Version;
     public const string LocationsVersion = "20261102-locations-and-lot-area";
     public const string PropertyAttributesVersion = "20261105-property-attributes";
     public const string SellerFormDetailsVersion = "20261106-seller-form-details";
@@ -52,6 +53,8 @@ public static class SchemaUpgrade
     public const string DisposableResetPendingVersion = "20261129-location-reseed-pending";
     private static readonly (string Table, string Column, string Definition)[] Additions =
     [
+        ("Properties", "Paused", "tinyint(1) NOT NULL DEFAULT FALSE"),
+        ("SearchRequests", "Paused", "tinyint(1) NOT NULL DEFAULT FALSE"),
         ("Properties", "LocationId", "varchar(255) NOT NULL DEFAULT ''"),
         ("Properties", "NoPostalAddress", "tinyint(1) NOT NULL DEFAULT FALSE"),
         ("Properties", "PhotoSlotsJson", "longtext NULL"),
@@ -199,6 +202,7 @@ public static class SchemaUpgrade
             await Execute(connection, "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`,`AppliedAt`) VALUES (@version,UTC_TIMESTAMP(6))", cancellationToken, ("version", PropertyImagesVersion));
             await UpgradePhotoTerms(connection, repairSyntheticPropertyAttributes, cancellationToken);
             await UpgradePhotoPurchases(connection, cancellationToken);
+            await Execute(connection, "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`,`AppliedAt`) VALUES (@version,UTC_TIMESTAMP(6))", cancellationToken, ("version", ListingPauseVersion));
             await UpgradeUserNames(connection, cancellationToken);
             // Must precede any EF backfill: the current model reads Position
             // directly and no longer maps the two legacy scalar columns.

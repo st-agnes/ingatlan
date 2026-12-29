@@ -53,6 +53,8 @@ for table, fields in [('Properties', ['MaxBuildability', 'MaxBuildingHeight']), 
     assert actual == [fields[0] + '\t5\t2', fields[1] + '\t6\t2'], 'Land numeric storage must match the validated API bounds.'
 if len(sys.argv) == 3:
     assert query("SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='20270105-photo-purchase-activation'") == ['1']
+    assert query("SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='20270106-paused-listings'") == ['1']
+    assert query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('Properties','SearchRequests') AND COLUMN_NAME='Paused' AND IS_NULLABLE='NO'") == ['2']
     assert query("SELECT COLUMN_DEFAULT FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Users' AND COLUMN_NAME='PhotoWalletEnabled'") == ['1'], 'The additive wallet flag must default every existing user to eligible.'
     assert query("SELECT COUNT(*) FROM Users WHERE PhotoWalletEnabled<>1") == ['0'], 'All users from the downgraded schema must retain the existing-user policy.'
     assert query("SELECT COLUMN_NAME,IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='PaymentOrders' AND COLUMN_NAME IN ('Purpose','PhotoPurchaseId','CheckoutUrl') ORDER BY COLUMN_NAME") == ['CheckoutUrl\tYES', 'PhotoPurchaseId\tYES', 'Purpose\tNO']

@@ -43,7 +43,9 @@ public class MatchingRankingTests
         p.LocationId = "city:Debrecen"; p.OwnerId = Buyer; Assert.False(Match(p, q).Eligible);
         p.OwnerId = Seller; p.Archived = true; Assert.False(Match(p, q).Eligible);
         p.Archived = false; q.Archived = true; Assert.False(Match(p, q).Eligible);
-        q.Archived = false; q.Type = "Bármilyen"; Assert.False(Match(p, q).Eligible);
+        q.Archived = false; p.Paused = true; Assert.False(Match(p, q).Eligible);
+        p.Paused = false; q.Paused = true; Assert.False(Match(p, q).Eligible);
+        q.Paused = false; q.Type = "Bármilyen"; Assert.False(Match(p, q).Eligible);
     }
 
     [Fact]
