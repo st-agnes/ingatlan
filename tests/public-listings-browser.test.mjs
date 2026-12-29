@@ -85,14 +85,11 @@ async function startNewSourceDraft(page,interact,control){
 }
 async function openSourceEntryFromLanding(page,interact,sourceKind,sourceKey){
  await page.goto(origin+'/#landing',{waitUntil:'domcontentloaded'});await page.locator(`.landing-${sourceKind}-card`).first().waitFor();const returnUrl=page.url();
- if(sourceKind==='property'){
-  // The removed property teaser action is still available on anonymous detail
-  // pages. Preserve signed-in chooser coverage through its real login-return
-  // intent, followed by the remaining visible title link.
-  assert.equal(await page.locator('.landing-property-card [data-action="onboarding-start"]').count(),0);
-  await page.evaluate(async({sourceKind,sourceKey})=>{const entry=await import('/listing-entry.js');entry.saveListingEntryIntent(entry.createListingEntryIntent(sourceKind,sourceKey,'search'));},{sourceKind,sourceKey});
-  await interact(page.locator('.landing-property-card .landing-title-link').first());
- }else await interact(page.locator('.landing-search-card [data-action="onboarding-start"]').first());
+ // Teasers now open details. Preserve both signed-in chooser paths through
+ // the real login-return intent, then use the visible linked source title.
+ assert.equal(await page.locator(`.landing-${sourceKind}-card [data-action="onboarding-start"]`).count(),0);
+ await page.evaluate(async({sourceKind,sourceKey})=>{const entry=await import('/listing-entry.js');entry.saveListingEntryIntent(entry.createListingEntryIntent(sourceKind,sourceKey,sourceKind==='property'?'search':'property'));},{sourceKind,sourceKey});
+ await interact(page.locator(`.landing-${sourceKind}-card .landing-title-link[href="/${sourceKind==='property'?'ingatlan':'kereses'}/${sourceKey}"]`).first());
  await page.locator('.listing-entry-dialog').waitFor();return returnUrl;
 }
 async function compactSavedRequestGeometry(dock,{resend=false}={}){
@@ -387,7 +384,7 @@ async function verifySignedIn(browser,viewport){
   const locationStyle=await page.locator('#candidate .listing-location-name').evaluate(element=>({size:parseFloat(getComputedStyle(element).fontSize),underline:getComputedStyle(element).textDecorationLine}));assert.ok(locationStyle.size>=14);assert.match(locationStyle.underline,/underline/);assert.match(await page.locator('#candidate .listing-location-link').innerText(),/Térképen/);
   server.connectionGate=new Promise(resolve=>{server.releaseConnection=resolve;});await interact(discoveryTitle);await page.locator('.public-listing-context').waitFor();assert.equal(await page.locator('.public-listing-contact').isEnabled(),true,'A slow optional connection lookup cannot block the listing or decision controls');server.releaseConnection();server.connectionGate=null;server.releaseConnection=null;
   assert.deepEqual(listingRoute(page),{kind:'property',key:propertyKey});assert.match(await page.locator('.public-listing-context').innerText(),/Saját aktív keresésem/);assert.match(await page.locator('.public-listing-match-score').innerText(),/100%/);
-  assert.deepEqual(await page.locator('#public-listing').evaluate(element=>[...element.children].slice(-2).map(child=>child.id)),['public-listing-profile','public-listing-connection-context'],'The active profile follows the entire advertisement, followed only by the separately scoped existing-contact notice');
+  assert.deepEqual(await page.locator('#public-listing').evaluate(element=>[...element.children].slice(-3).map(child=>child.id||child.className)),['public-listing-profile','public-listing-connection-context','public-listing-report-tools'],'The active profile follows the advertisement; the scoped contact notice follows it, and reporting is the final content above the footer');
   assert.equal(await page.locator('.public-listing-heading .public-listing-context').count(),0);
   assert.match(await page.locator('.public-listing-relevance-header h3').innerText(),/Relevancia ehhez az ingatlanhoz/);
   assert.match(await page.locator('.public-listing-relevance .match-passed').innerText(),/Megfelelő szobaszám/);
