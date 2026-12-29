@@ -103,6 +103,14 @@ for kind, table in [('property', 'Properties'), ('search', 'SearchRequests')]:
         assert int(archived) == int(row['archived'])
         assert key == (str(uuid.UUID(row['creationRequestId'])) if row['creationRequestId'] else 'NULL')
         assert int(hash_length) == (64 if row['creationRequestId'] else 0)
+        if kind == 'property' and row.get('photoSlotIds'):
+            slots = json.loads(query(f"SELECT PhotoSlotsJson FROM Properties WHERE Id='{entity_id}'")[0])
+            assert sorted(slot['id'] for slot in slots) == sorted(str(uuid.UUID(slot_id)) for slot_id in row['photoSlotIds']), 'Retries must preserve the originally purchased rights.'
+            assert len(slots) == 2, 'The initial empty-photo property creation must purchase both approved places atomically.'
+for owner in fixture['owners']:
+    owner_id = str(uuid.UUID(owner['id']))
+    assert query(f"SELECT Credits FROM Users WHERE Id='{owner_id}'") == [str(owner['credits'])]
+    assert query(f"SELECT COUNT(*),SUM(Amount) FROM CreditEntries WHERE UserId='{owner_id}' AND Amount<0") == ['1\t-2'], 'The original photo purchase must have exactly one durable debit.'
 providers = query(f"SELECT DISTINCT GeocodingProvider FROM Properties WHERE OwnerId IN ('{owners[0]}','{owners[1]}')")
 assert providers == ['test-fixture'], 'Fictional onboarding properties must use the reserved TEST provider.'
 print('Onboarding MySQL store: exact row counts, archive state, owner-scoped unique indexes, SHA256 receipts and TEST geocoding passed.')

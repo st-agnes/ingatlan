@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createDraft,updateDraft,saveDraft,loadDraft,clearDraft,prepareDraftForAuth,releaseDraftAuthEmail,bindDraft,prepareDraftSave,markDraftSaved,prefillFromTeaser,suggestEntityTitle,sanitizeTeaserPrefill,normalizeDraftOrigin,originFromListing,originFromSearchCopy,prefillFromSearchClone,originFromLocations,originBlank,sameDraftOrigin,isEmptySearchDraft,DRAFT_STORAGE_KEY,DRAFT_TTL_MS,DRAFT_EDITOR_LAYOUT_VERSION} from '../dist/onboarding.js';
+import {createDraft,updateDraft,saveDraft,loadDraft,clearDraft,prepareDraftForAuth,bindDraft,prepareDraftSave,acknowledgeDraftCreation,prepareDraftPhotos,markDraftSaved,prefillFromTeaser,suggestEntityTitle,sanitizeTeaserPrefill,normalizeDraftOrigin,originFromListing,originFromSearchCopy,prefillFromSearchClone,originFromLocations,originBlank,sameDraftOrigin,isEmptySearchDraft,DRAFT_STORAGE_KEY,DRAFT_TTL_MS,DRAFT_EDITOR_LAYOUT_VERSION} from '../dist/onboarding.js';
 import {getLocation,locations,MAX_SEARCH_LOCATIONS} from '../dist/locations.js';
 import {createModel,STORAGE_KEY,demoLanding} from '../dist/model.js';
 import {ApiModel,findPublicLocations,findPublicStreets,fetchLanding,getModel,connectApi,disconnectApi,API_CONFIG_KEY,AUTH_ATTEMPT_KEY} from '../dist/api.js';
@@ -68,7 +68,7 @@ test('empty cleanup never removes a replacement or a frozen creation receipt fro
   saveDraft(first,storage);saveDraft(replacement,storage);
   saveDraft(updateDraft(first,{data:{locationIds:[]},editor:{titleGenerated:true}},{now:NOW}),storage);
   assert.equal(loadDraft(storage,{now:NOW}).id,replacement.id);
-  const completed=prepareDraftForAuth(createDraft('search',{}, {now:NOW}),USER.email,{now:NOW});
+  const completed=prepareDraftForAuth(createDraft('search',{}, {now:NOW}),{now:NOW});
   for(const pending of [completed,prepareDraftSave(completed,USER,{now:NOW}),markDraftSaved(prepareDraftSave(completed,USER,{now:NOW}),'created-search',{now:NOW})]){
     saveDraft(pending,storage);const restored=loadDraft(storage,{now:NOW});
     assert.equal(restored.id,pending.id);assert.equal(restored.phase,pending.phase);assert.deepEqual(restored.completedData,pending.completedData);assert.equal(restored.creationRequestId,pending.creationRequestId);
@@ -139,14 +139,15 @@ test('legacy completed and pending drafts keep frozen input, account binding and
   const data={title:'Mentésre váró keresés',type:'Lakás',locationIds:[city.id],maxPrice:'80',minRooms:'2'};
   const origin=originFromListing('property','property-'+'a'.repeat(64));
   const editing=updateDraft(createDraft('search',data,{now:NOW,origin}),{step:5,editor:{completedSteps:[0,1,2,3,4,5]}},{now:NOW});
-  const authenticating=prepareDraftForAuth(editing,USER.email,{now:NOW}),saving=prepareDraftSave(authenticating,USER,{now:NOW}),saved=markDraftSaved(saving,'existing-search',{now:NOW});
+  const authenticating=prepareDraftForAuth(editing,{now:NOW}),saving=prepareDraftSave(authenticating,USER,{now:NOW}),saved=markDraftSaved(saving,'existing-search',{now:NOW});
   for(const original of [authenticating,saving,saved]){
     const storage=store(),legacy=structuredClone(original);delete legacy.editor.layoutVersion;legacy.step=4;legacy.editor.completedSteps=[0,1,2,3,4];
     storage.setItem(DRAFT_STORAGE_KEY,JSON.stringify(legacy));const restored=loadDraft(storage,{now:NOW});
     assert.equal(restored.step,5);assert.deepEqual(restored.editor.completedSteps,[0,1,2,3,4,5]);
-    for(const field of ['id','creationRequestId','phase','expectedEmail','ownerId','savedEntityId','origin','data','completedData','createdAt','updatedAt','expiresAt'])assert.deepEqual(restored[field],original[field],field+' must not change for '+original.phase);
+    for(const field of ['id','creationRequestId','phase','ownerId','savedEntityId','origin','data','completedData','createdAt','updatedAt','expiresAt'])assert.deepEqual(restored[field],original[field],field+' must not change for '+original.phase);
     assert.equal(Object.isFrozen(restored.completedData),true);
-    assert.throws(()=>prepareDraftSave(restored,{id:'other',email:'other@example.hu'},{now:NOW}),/másik fiók/);
+    if(restored.ownerId)assert.throws(()=>prepareDraftSave(restored,{id:'other'},{now:NOW}),/másik fiók/);
+    else assert.equal(prepareDraftSave(restored,{id:'other'},{now:NOW}).ownerId,'other');
     const retry=prepareDraftSave(restored,USER,{now:NOW});assert.equal(retry.creationRequestId,original.creationRequestId);assert.deepEqual(retry.completedData,original.completedData);
     saveDraft(restored,storage);assert.deepEqual(loadDraft(storage,{now:NOW}),restored);
   }
@@ -172,7 +173,7 @@ test('owned map-point land drafts retain editable coordinates without admitting 
     for(const field of ['mapLatitude','mapLongitude'])assert.equal(Object.hasOwn(draft.data,field),false);
   for(const source of [sanitizeTeaserPrefill('property',input),prefillFromTeaser('property',input)])
     for(const field of ['noPostalAddress','mapLatitude','mapLongitude','latitude','longitude'])assert.equal(Object.hasOwn(source,field),false,field);
-  const frozen=prepareDraftForAuth(original,USER.email,{now:NOW});saveDraft(frozen,storage);const pending=loadDraft(storage,{now:NOW});
+  const frozen=prepareDraftForAuth(original,{now:NOW});saveDraft(frozen,storage);const pending=loadDraft(storage,{now:NOW});
   assert.deepEqual(pending.completedData,prepareDraftSave(frozen,USER,{now:NOW}).completedData);assert.equal(pending.completedData.mapLatitude,input.mapLatitude);assert.equal(pending.completedData.mapLongitude,input.mapLongitude);assert.equal(pending.creationRequestId,original.creationRequestId);assert.equal(Object.isFrozen(pending.completedData),true);
 });
 
@@ -193,13 +194,13 @@ test('corrupt/expired drafts recover safely and cleanup cannot erase a replaceme
 
 test('completed draft freezes its payload and creation identity across reload, retry and auth interruption',()=>{
   const storage=store();let draft=createDraft('search',{title:'Lakás keresés',locationIds:[city.id],maxPrice:'80',minRooms:null},{now:NOW});
-  draft=prepareDraftForAuth(draft,' ANNA@EXAMPLE.HU ',{now:NOW});
-  assert.equal(draft.phase,'awaiting-auth');assert.equal(draft.expectedEmail,USER.email);assert.equal(Object.isFrozen(draft.completedData),true);
+  draft=prepareDraftForAuth(draft,{now:NOW});
+  assert.equal(draft.phase,'awaiting-auth');assert.equal(Object.hasOwn(draft,'expectedEmail'),false);assert.equal(Object.isFrozen(draft.completedData),true);
   const identity=draft.creationRequestId;saveDraft(draft,storage);draft=loadDraft(storage,{now:NOW});
   assert.throws(()=>{draft.completedData.maxPrice=90;},TypeError);
   assert.throws(()=>updateDraft(draft,{data:{maxPrice:90}},{now:NOW}),/lezárt/);
   draft=prepareDraftSave(draft,USER,{now:NOW});assert.equal(draft.phase,'saving');assert.equal(draft.ownerId,USER.id);assert.equal(draft.creationRequestId,identity);
-  draft=prepareDraftForAuth(draft,USER.email,{now:NOW});draft=prepareDraftSave(draft,USER,{now:NOW});assert.equal(draft.creationRequestId,identity);assert.equal(draft.completedData.maxPrice,'80');
+  draft=prepareDraftForAuth(draft,{now:NOW});draft=prepareDraftSave(draft,USER,{now:NOW});assert.equal(draft.creationRequestId,identity);assert.equal(draft.completedData.maxPrice,'80');
   const saved=markDraftSaved(draft,'saved-search',{now:NOW});assert.equal(saved.phase,'saved');assert.equal(saved.savedEntityId,'saved-search');
   const reopened=updateDraft(draft,{phase:'editing',data:{maxPrice:90}},{now:NOW});assert.equal(reopened.creationRequestId,identity);assert.equal(reopened.completedData,undefined);
   assert.equal(prepareDraftSave(reopened,USER,{now:NOW}).creationRequestId,identity);
@@ -214,28 +215,155 @@ test('editing after an uncertain creation retains the lifetime request ID and ca
   // The response was lost: reopening and reloading may change the form, never its creation identity.
   draft=updateDraft(draft,{phase:'editing',data:{maxPrice:81}},{now:NOW});saveDraft(draft,storage);draft=loadDraft(storage,{now:NOW});
   assert.equal(draft.completedData,undefined);assert.equal(draft.creationRequestId,identity);
-  draft=prepareDraftSave(prepareDraftForAuth(draft,user.email,{now:NOW}),user,{now:NOW});
+  draft=prepareDraftSave(prepareDraftForAuth(draft,{now:NOW}),user,{now:NOW});
   assert.equal(draft.creationRequestId,identity);
   assert.throws(()=>model.saveEntity(draft.kind,draft.completedData,undefined,{creationRequestId:draft.creationRequestId}),/másik kitöltés/);
   assert.equal(model.getState().searches.length,before+1);assert.equal(model.getState().searches.filter(item=>item.id===saved.id).length,1);
   assert.notEqual(createDraft('search',{}, {now:NOW}).creationRequestId,identity);
 });
 
-test('draft binding refuses another account or another registration address',()=>{
-  const draft=prepareDraftForAuth(createDraft('search',{}, {now:NOW}),USER.email,{now:NOW});
-  assert.throws(()=>prepareDraftSave(draft,{id:'other',email:'other@example.hu'},{now:NOW}),/másik fiók/);
-  assert.throws(()=>prepareDraftForAuth(draft,'other@example.hu',{now:NOW}),/másik e-mail/);
-  const bound=bindDraft(draft,USER,{now:NOW});assert.throws(()=>prepareDraftSave(bound,{id:'different-account',email:USER.email},{now:NOW}),/másik fiók/);
+test('authentication freezes the draft without selecting an email or an account',()=>{
+  const draft=prepareDraftForAuth(createDraft('search',{title:'Bármely saját fiókba menthető',locationIds:[city.id],maxPrice:80},{now:NOW}),{now:NOW});
+  const retried=prepareDraftForAuth(draft,{now:Date.parse(NOW)+1000});
+  for(const candidate of [draft,retried]){
+    assert.equal(Object.hasOwn(candidate,'expectedEmail'),false);assert.equal(Object.hasOwn(candidate,'ownerId'),false);
+    assert.equal(candidate.creationRequestId,draft.creationRequestId);assert.deepEqual(candidate.completedData,draft.completedData);
+    assert.equal(prepareDraftSave(candidate,{id:'other-account'},{now:Date.parse(NOW)+1000}).ownerId,'other-account');
+    assert.equal(prepareDraftSave(candidate,USER,{now:Date.parse(NOW)+1000}).ownerId,USER.id);
+  }
+  assert.throws(()=>bindDraft(draft,{email:USER.email},{now:NOW}),/jelentkezz be/);
 });
 
-test('a definite rejected registration can release only its unowned tentative email without changing the creation receipt',()=>{
-  const original=prepareDraftForAuth(createDraft('search',{title:'Megőrzött keresés',locationIds:[city.id],maxPrice:80},{now:NOW}),USER.email,{now:NOW});
-  const released=releaseDraftAuthEmail(original,' ANNA@EXAMPLE.HU ',{now:NOW});
-  assert.equal(released.expectedEmail,undefined);assert.equal(released.phase,'awaiting-auth');assert.equal(released.id,original.id);assert.equal(released.creationRequestId,original.creationRequestId);assert.deepEqual(released.completedData,original.completedData);assert.equal(original.expectedEmail,USER.email);
-  assert.equal(prepareDraftForAuth(released,'corrected@example.hu',{now:NOW}).expectedEmail,'corrected@example.hu');
-  assert.throws(()=>releaseDraftAuthEmail(original,'another@example.hu',{now:NOW}),/fiókhoz/);
-  assert.throws(()=>releaseDraftAuthEmail(bindDraft(original,USER,{now:NOW}),USER.email,{now:NOW}),/fiókhoz/);
-  assert.throws(()=>releaseDraftAuthEmail(prepareDraftSave(original,USER,{now:NOW}),USER.email,{now:NOW}),/fiókhoz/);
+test('legacy email hints are discarded without losing data or a pending creation receipt',()=>{
+  const original=prepareDraftForAuth(createDraft('search',{title:'Megőrzött keresés',locationIds:[city.id],maxPrice:80},{now:NOW}),{now:NOW});
+  for(const pending of [original,prepareDraftSave(original,USER,{now:NOW})]){
+    const storage=store(),legacy={...pending,expectedEmail:'original@example.hu'};
+    storage.setItem(DRAFT_STORAGE_KEY,JSON.stringify(legacy));
+    const restored=loadDraft(storage,{now:NOW});
+    assert.equal(Object.hasOwn(restored,'expectedEmail'),false);assert.equal(restored.ownerId,pending.ownerId);
+    assert.equal(restored.id,original.id);assert.equal(restored.creationRequestId,original.creationRequestId);
+    assert.equal(restored.phase,pending.phase);assert.deepEqual(restored.completedData,original.completedData);
+    const migrated=JSON.parse(storage.getItem(DRAFT_STORAGE_KEY));
+    assert.equal(Object.hasOwn(migrated,'expectedEmail'),false);assert.deepEqual(migrated,pending,'Loading drops only the retired hint from storage');
+    if(pending.ownerId)assert.throws(()=>prepareDraftSave(restored,{id:'different-account'},{now:NOW}),/másik fiók/);
+    else assert.equal(prepareDraftSave(restored,{id:'different-account'},{now:NOW}).ownerId,'different-account');
+    saveDraft(restored,storage);assert.equal(Object.hasOwn(JSON.parse(storage.getItem(DRAFT_STORAGE_KEY)),'expectedEmail'),false);
+  }
+});
+
+test('ordinary reads never rewrite storage and retiring an email hint cannot replace a sibling draft',()=>{
+  const original=prepareDraftForAuth(createDraft('search',{title:'Régi helyi keresés',locationIds:[city.id],maxPrice:80},{now:NOW}),{now:NOW});
+  const replacement=createDraft('search',{title:'Másik lap keresése',locationIds:[city.id],maxPrice:95},{now:NOW});
+  for(const legacy of [false,true]){
+    let raw=JSON.stringify({...original,...(legacy?{expectedEmail:'old@example.hu'}:{})}),reads=0,writes=0;
+    const storage={getItem:()=>{if(legacy&&++reads===2)raw=JSON.stringify(replacement);return raw;},setItem:(_key,value)=>{writes++;raw=value;}};
+    assert.equal(loadDraft(storage,{now:NOW}).id,original.id);
+    assert.equal(writes,0,'A normal read or detected sibling replacement must not write storage');
+    assert.equal(JSON.parse(raw).id,legacy?replacement.id:original.id);
+  }
+});
+
+test('a newly frozen land payload remains identical through save, reload and failed authentication retries',()=>{
+  const storage=store(),original=createDraft('property',{title:'Megőrzött telek',type:'Telek',locationId:city.id,price:30,area:450,images:[]},{now:NOW});
+  let pending=prepareDraftForAuth(original,{now:NOW});
+  const frozen=structuredClone(pending.completedData);
+  for(let attempt=0;attempt<3;attempt++){
+    saveDraft(pending,storage);pending=loadDraft(storage,{now:NOW});
+    assert.deepEqual(pending.completedData,frozen);assert.deepEqual(JSON.parse(storage.getItem(DRAFT_STORAGE_KEY)).completedData,frozen);
+    pending=prepareDraftForAuth(pending,{now:NOW});assert.deepEqual(pending.completedData,frozen);
+  }
+});
+
+test('verified ownership remains stable across saving retries without retaining an email',()=>{
+  const original=prepareDraftForAuth(createDraft('search',{title:'Bizonytalan mentés',locationIds:[city.id],maxPrice:80},{now:NOW}),{now:NOW});
+  const saving=prepareDraftSave(original,{id:USER.id},{now:NOW});
+  assert.equal(saving.ownerId,USER.id);assert.equal(Object.hasOwn(saving,'expectedEmail'),false);
+  const storage=store();saveDraft(saving,storage);const restored=loadDraft(storage,{now:NOW});
+  assert.throws(()=>prepareDraftSave(restored,{id:'different-account',email:USER.email},{now:NOW}),/másik fiók/);
+  const retry=prepareDraftSave(restored,{id:USER.id,email:'changed-address@example.hu'},{now:NOW});
+  assert.equal(retry.creationRequestId,saving.creationRequestId);assert.deepEqual(retry.completedData,saving.completedData);
+  assert.equal(retry.ownerId,USER.id);assert.equal(Object.hasOwn(retry,'expectedEmail'),false);
+});
+
+test('an explicit uncommitted account handoff preserves input while saving receipts remain owner-bound',()=>{
+  const original=createDraft('property',{title:'Félbehagyott telek',type:'Telek',locationId:city.id,price:50,area:600},{now:NOW});
+  for(const initial of [original,prepareDraftForAuth(original,{now:NOW})]){
+    const claimed=bindDraft(initial,{id:'previous-account'},{now:NOW});
+    assert.throws(()=>bindDraft(claimed,{id:'new-account'},{now:NOW}),/másik fiók/);
+    const transferred=bindDraft(claimed,{id:'new-account'},{now:NOW,allowOwnerChange:true});
+    assert.equal(transferred.ownerId,'new-account');assert.equal(transferred.phase,claimed.phase);
+    assert.equal(transferred.creationRequestId,claimed.creationRequestId);assert.deepEqual(transferred.data,claimed.data);
+    assert.deepEqual(transferred.completedData,claimed.completedData);
+  }
+  const saving=prepareDraftSave(original,{id:'previous-account'},{now:NOW});
+  for(const immutable of [saving,markDraftSaved(saving,'created-property',{now:NOW})]){
+    assert.throws(()=>bindDraft(immutable,{id:'new-account'},{now:NOW,allowOwnerChange:true}),/másik fiók/);
+    const awaiting=prepareDraftForAuth(immutable,{now:NOW});
+    assert.equal(awaiting.phase,immutable.phase,'Authentication cannot downgrade an immutable save receipt');
+    assert.throws(()=>bindDraft(awaiting,{id:'new-account'},{now:NOW,allowOwnerChange:true}),/másik fiók/);
+  }
+});
+
+test('new property creation freezes approved paid places with an empty-photo request before uploads',()=>{
+  const storage=store(),images=['https://images.example.test/first.webp','https://images.example.test/second.webp'];
+  const original=prepareDraftForAuth(createDraft('property',{title:'Fényképes telek',type:'Telek',locationId:city.id,price:50,area:600,images,photoCapacity:12,photoPurchaseCredits:2},{now:NOW}),{now:NOW});
+  const saving=prepareDraftSave(original,USER,{now:NOW}),expected={...original.completedData,images:[],photoCapacity:12,photoPurchaseCredits:2};
+  assert.equal(saving.phase,'saving');assert.deepEqual(saving.creationData,expected);assert.deepEqual(saving.completedData,original.completedData);
+  assert.equal(Object.isFrozen(saving.creationData),true);assert.equal(Object.isFrozen(saving.creationData.images),true);
+  // A lost creation acknowledgement must replay the same empty-photo POST.
+  saveDraft(saving,storage);const retry=prepareDraftSave(loadDraft(storage,{now:NOW}),USER,{now:NOW});
+  assert.equal(retry.creationRequestId,original.creationRequestId);assert.deepEqual(retry.creationData,expected);assert.deepEqual(retry.completedData.images,images);
+  assert.throws(()=>bindDraft(retry,{id:'different-account'},{now:NOW,allowOwnerChange:true}),/másik fiók/);
+  const search=prepareDraftSave(createDraft('search',{title:'Keresésem',locationIds:[city.id],maxPrice:70},{now:NOW}),USER,{now:NOW});
+  assert.equal(Object.hasOwn(search,'creationData'),false,'Search creation retains its single-request contract');
+  const terms={photoCapacity:11,photoPurchaseCredits:1};
+  const withTerms=prepareDraftSave(original,USER,{now:NOW,photoTerms:terms});
+  assert.equal(withTerms.creationData.photoCapacity,11);assert.equal(withTerms.creationData.photoPurchaseCredits,1);
+  assert.deepEqual(withTerms.completedData,original.completedData,'Reading consent does not rewrite the original form');
+  const fixed=prepareDraftSave(withTerms,USER,{now:NOW,photoTerms:{photoCapacity:20,photoPurchaseCredits:10}});
+  assert.deepEqual(fixed.creationData,withTerms.creationData,'A retry cannot change the approved creation charge');
+});
+
+test('legacy uncertain property creation replays its original full photo payload without inventing a new request',()=>{
+  const storage=store(),original=prepareDraftSave(createDraft('property',{title:'Korábbi fényképes ingatlan',type:'Telek',locationId:city.id,price:50,area:600,images:['https://images.example.test/accepted.webp'],photoCapacity:11,photoPurchaseCredits:1},{now:NOW}),USER,{now:NOW});
+  const legacy=structuredClone(original);delete legacy.creationData;
+  storage.setItem(DRAFT_STORAGE_KEY,JSON.stringify(legacy));const restored=loadDraft(storage,{now:NOW}),retry=prepareDraftSave(restored,USER,{now:NOW});
+  assert.equal(Object.hasOwn(retry,'creationData'),false);assert.equal(retry.creationRequestId,legacy.creationRequestId);assert.deepEqual(retry.completedData,legacy.completedData);
+});
+
+test('a created-property checkpoint survives reload and cannot be reassigned or reopened',()=>{
+  const storage=store(),saving=prepareDraftSave(createDraft('property',{title:'Már létrehozott telek',type:'Telek',locationId:city.id,price:50,area:600,images:[]},{now:NOW}),USER,{now:NOW});
+  const checkpoint=acknowledgeDraftCreation(saving,'created-property',{now:NOW});
+  saveDraft(checkpoint,storage);const restored=loadDraft(storage,{now:NOW});
+  assert.equal(restored.phase,'uploading-photos');assert.equal(restored.savedEntityId,'created-property');assert.equal(restored.ownerId,USER.id);
+  assert.equal(restored.creationRequestId,saving.creationRequestId);assert.deepEqual(restored.creationData,saving.creationData);assert.deepEqual(restored.completedData,saving.completedData);
+  assert.equal(prepareDraftForAuth(restored,{now:NOW}).phase,'uploading-photos');assert.equal(prepareDraftSave(restored,USER,{now:NOW}).phase,'uploading-photos');
+  assert.throws(()=>bindDraft(restored,{id:'other-account'},{now:NOW,allowOwnerChange:true}),/másik fiók/);
+  assert.throws(()=>updateDraft(restored,{phase:'editing'},{now:NOW}),/már létrejött/);
+  assert.deepEqual(acknowledgeDraftCreation(restored,'created-property',{now:NOW}),restored);
+  assert.throws(()=>acknowledgeDraftCreation(restored,'different-property',{now:NOW}),/azonosítója/);
+  for(const invalid of [{...checkpoint,savedEntityId:''},{...checkpoint,ownerId:null},{...checkpoint,kind:'search'}]){
+    storage.setItem(DRAFT_STORAGE_KEY,JSON.stringify(invalid));assert.equal(loadDraft(storage,{now:NOW}),null,'Invalid checkpoints must not resume photo writes');
+  }
+});
+
+test('photo attachment freezes only photo fields and retries the same created entity',()=>{
+  const storage=store(),saving=prepareDraftSave(createDraft('property',{title:'Készülő képgaléria',type:'Telek',locationId:city.id,price:50,area:600},{now:NOW}),USER,{now:NOW});
+  const checkpoint=acknowledgeDraftCreation(saving,'created-property',{now:NOW});
+  const receipt={images:['https://images.example.test/uploaded.webp'],photoCapacity:11,photoPurchaseCredits:1,ownerId:'forged-owner',title:'Nem fotóadat',slotId:'private'};
+  const pending=prepareDraftPhotos(checkpoint,receipt,{now:NOW});
+  assert.deepEqual(pending.photoData,{images:receipt.images,photoCapacity:11,photoPurchaseCredits:1});
+  assert.equal(Object.isFrozen(pending.photoData),true);assert.equal(Object.isFrozen(pending.photoData.images),true);
+  assert.deepEqual(pending.creationData,saving.creationData);assert.deepEqual(pending.completedData,saving.completedData);
+  saveDraft(pending,storage);const restored=loadDraft(storage,{now:NOW});
+  assert.deepEqual(prepareDraftPhotos(restored,receipt,{now:NOW}),restored);assert.equal(restored.savedEntityId,'created-property');
+  assert.throws(()=>prepareDraftPhotos(restored,{...receipt,images:[]},{now:NOW}),/már nem módosíthatók/);
+  assert.throws(()=>prepareDraftPhotos(saving,receipt,{now:NOW}),/Előbb hozd létre/);
+  assert.throws(()=>prepareDraftPhotos(checkpoint,{...receipt,photoPurchaseCredits:-1},{now:NOW}),/érvénytelenek/);
+  const saved=markDraftSaved(restored,'created-property',{now:NOW});
+  assert.equal(saved.phase,'saved');assert.deepEqual(saved.creationData,restored.creationData);assert.deepEqual(saved.photoData,restored.photoData);
+  assert.equal(saved.creationRequestId,restored.creationRequestId);assert.equal(saved.ownerId,restored.ownerId);
+  assert.throws(()=>markDraftSaved(restored,'different-property',{now:NOW}),/azonosítója eltér/);
 });
 
 test('listing-origin drafts retain one opaque source identity across edits, reload and authentication',()=>{
@@ -252,7 +380,7 @@ test('listing-origin drafts retain one opaque source identity across edits, relo
   assert.equal(sameDraftOrigin(draft,'property',origin),false);
   saveDraft(draft,storage);draft=loadDraft(storage,{now:NOW});
   assert.deepEqual(draft.origin,origin);assert.equal(draft.step,3);assert.equal(draft.creationRequestId,identity);
-  draft=prepareDraftSave(prepareDraftForAuth(draft,USER.email,{now:NOW}),USER,{now:NOW});
+  draft=prepareDraftSave(prepareDraftForAuth(draft,{now:NOW}),USER,{now:NOW});
   assert.deepEqual(draft.origin,origin);assert.equal(draft.creationRequestId,identity);
   assert.equal('origin' in draft.data,false);assert.equal('origin' in draft.completedData,false);assert.equal('sourceKey' in draft.completedData,false);
   assert.equal(JSON.stringify(draft.completedData).includes(propertyKey),false,'Public source identity is local draft metadata, never creation input');
@@ -299,7 +427,7 @@ test('blank-origin drafts resume only the same empty-start flow and retain their
   assert.deepEqual(origin,{kind:'blank',entityKind:'search'});assert.equal(sameDraftOrigin(draft,'search',origin),true);
   assert.equal(sameDraftOrigin(draft,'property',originBlank('property')),false);
   assert.equal(sameDraftOrigin(draft,'search',originFromListing('property','property-'+'f'.repeat(64))),false);
-  const reopened=updateDraft(prepareDraftForAuth(draft,USER.email,{now:NOW}),{phase:'editing',data:{maxPrice:90}},{now:NOW});
+  const reopened=updateDraft(prepareDraftForAuth(draft,{now:NOW}),{phase:'editing',data:{maxPrice:90}},{now:NOW});
   assert.equal(reopened.creationRequestId,draft.creationRequestId);assert.deepEqual(reopened.origin,origin);
   assert.equal(originBlank('unknown'),null);assert.equal(normalizeDraftOrigin({kind:'blank',entityKind:'property'},'search'),null);
 });
@@ -465,7 +593,7 @@ test('new floor and garden fields survive draft reload and completed payload fre
  const restored=loadDraft(storage,{now:NOW});
  assert.deepEqual([restored.data.buildingFloors,restored.data.privateGarden,restored.data.sharedGarden],['5',false,true]);
  assert.equal('ownerId' in restored.data,false);assert.equal('accessToken' in restored.data,false);
- const pending=prepareDraftForAuth(restored,'new@example.test',{now:NOW});assert.equal(pending.completedData.buildingFloors,'5');assert.equal(pending.completedData.privateGarden,false);assert.equal(pending.completedData.sharedGarden,true,'Retain retired fields in an old frozen creation receipt without using them as an active criterion');
+ const pending=prepareDraftForAuth(restored,{now:NOW});assert.equal(pending.completedData.buildingFloors,'5');assert.equal(pending.completedData.privateGarden,false);assert.equal(pending.completedData.sharedGarden,true,'Retain retired fields in an old frozen creation receipt without using them as an active criterion');
  const search=createDraft('search',data,{now:NOW});saveDraft(search,storage);const q=loadDraft(storage,{now:NOW});
  assert.deepEqual([q.data.excludeTopFloor,q.data.excludeGroundFloorAndBelow,q.data.airConditioning,q.data.privateGarden,q.data.sharedGarden],[true,false,true,false,true]);
 });
@@ -494,7 +622,7 @@ test('public prefills bound building heights, keep false distinct from unknown a
 test('raised and upper-range floor metadata persist in drafts while interval-only search seeds never invent an exact upper floor',()=>{
  const storage=store(),data={title:'Magas emeleti otthon',type:'Lakás',floor:9,floorIsUpperRange:true,buildingFloors:12};
  const d=saveDraft(createDraft('property',data,{now:NOW}),storage);const restored=loadDraft(storage,{now:NOW});assert.equal(restored.data.floorIsUpperRange,true);
- const frozen=prepareDraftForAuth(restored,USER.email,{now:NOW});assert.equal(frozen.completedData.floorIsUpperRange,true);
+ const frozen=prepareDraftForAuth(restored,{now:NOW});assert.equal(frozen.completedData.floorIsUpperRange,true);
  const raised=sanitizeTeaserPrefill('property',{type:'Lakás',locations:[city],floor:0.5,buildingFloors:0});assert.equal(raised.floor,0.5);assert.equal(raised.buildingFloors,0);
  assert.deepEqual(prefillFromTeaser('search',{prefill:{...raised,rooms:2}}).floors,[0.5]);
  assert.deepEqual(prefillFromTeaser('search',{prefill:{type:'Lakás',locations:[city],floor:12,floorIsUpperRange:false}}).floors,[8]);
@@ -546,7 +674,7 @@ test('new privacy, certificate and attic fields plus incomplete other-floor choi
  const storage=store(),draft=createDraft('property',{type:'Lakás',locationId:city.id,hideStreet:false,hideHouseNumber:true,balcony:null,isAttic:false,energyRating:'A+',energyRatingScheme:'2023'},{now:NOW,editor:{floorMode:'other',floorOther:'1',buildingFloorsMode:'other',buildingFloorsOther:'20'}});
  saveDraft(draft,storage);const saved=loadDraft(storage,{now:NOW});assert.deepEqual(saved.data,draft.data);
  assert.equal(saved.editor.floorMode,'other');assert.equal(saved.editor.floorOther,'1');assert.equal(saved.editor.buildingFloorsOther,'20');
- const completed=prepareDraftSave(prepareDraftForAuth(saved,USER.email,{now:NOW}),USER,{now:NOW});assert.equal(completed.completedData.balcony,null);assert.equal(completed.completedData.isAttic,false);assert.equal(completed.completedData.hideStreet,false);
+ const completed=prepareDraftSave(prepareDraftForAuth(saved,{now:NOW}),USER,{now:NOW});assert.equal(completed.completedData.balcony,null);assert.equal(completed.completedData.isAttic,false);assert.equal(completed.completedData.hideStreet,false);
 });
 
 

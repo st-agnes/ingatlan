@@ -77,6 +77,7 @@ async function createFixture(browser,viewport){
   if(path==='/feed')return json({active:server.active,items:[],stage:'empty',hasApproximate:false});
   if(path==='/me/active'&&method==='PUT'){server.active=request.postDataJSON();server.activations.push(server.active);return json(server.active);}
   if(['/searches','/properties'].includes(path)&&method==='POST'){
+   assert.equal(request.headers().authorization,'Bearer browser-session','Entity creation must wait for successful authentication');
    const body=request.postDataJSON(),kind=path==='/searches'?'search':'property';server.creates.push({kind,body});
    assert.match(body.creationRequestId,/^[a-f0-9-]{36}$/,'The completed draft must send its stable creation key');
    const key=kind+':'+body.creationRequestId;let row=server.rows.get(key);const created=!row;
@@ -182,11 +183,11 @@ async function verifyWizardAuth(browser,viewport){
   const rejected=await draft(page);assert.equal(rejected.expectedEmail,undefined);assert.equal(rejected.creationRequestId,changedCompleted.creationRequestId);assert.deepEqual(rejected.completedData,changedCompleted.completedData);assert.equal(server.creates.length,0);
   assert.ok(await page.locator('#auth-error').evaluate(element=>{const style=getComputedStyle(element);return parseFloat(style.fontSize)>=16&&parseFloat(style.paddingTop)>=10&&style.backgroundColor!=='rgba(0, 0, 0, 0)'&&element===document.activeElement;}),'Authentication errors are large, framed and focused rather than tiny helper text');
   await page.locator('#f-email').fill(server.user.email);await interact(viewport,page.locator('#hosted-auth-form button[type="submit"]'));
-  await page.waitForFunction(()=>document.querySelector('#auth-error')?.textContent.includes('regisztráció most'));const pending=await draft(page);assert.equal(pending.expectedEmail,server.user.email);assert.ok(pending.creationRequestId);
-  await page.reload({waitUntil:'domcontentloaded'});await page.locator('#hosted-auth-form').waitFor();assert.equal(await page.locator('#f-email').inputValue(),server.user.email);
-  await page.locator('#f-name').fill('Fiók');await page.locator('#f-lastName').fill('Saját');await page.locator('#f-phone').fill('+36 30 555 0148');await page.locator('#f-password').fill('BrowserOnboarding2026!');await page.locator('#f-email').fill('different-account@example.test');await interact(viewport,page.locator('#hosted-auth-form button[type="submit"]'));
-  await page.waitForFunction(()=>document.querySelector('#auth-error')?.textContent.includes('eredetileg'));assert.equal(server.authRequests.length,2,'After a definite conflict the same form accepts a corrected email; an uncertain error still prevents a changed account');assert.equal(server.authRequests[0].phone,'+36305550148','The required private phone must accompany registration in canonical form');assert.equal(server.authRequests[0].firstName,'Fiók');assert.equal(server.authRequests[0].lastName,'Saját');assert.equal(Object.hasOwn(server.authRequests[0],'name'),false,'Registration sends separate names without a legacy full-name input');assert.equal(server.creates.length,0);
-  await page.locator('#f-email').fill(server.user.email);server.failSave=1;await interact(viewport,page.locator('#hosted-auth-form button[type="submit"]'));
+  await page.waitForFunction(()=>document.querySelector('#auth-error')?.textContent.includes('regisztráció most'));const pending=await draft(page);assert.equal(pending.expectedEmail,undefined);assert.ok(pending.creationRequestId);
+  await page.evaluate(()=>{const key='otthonra.onboarding.v1',value=JSON.parse(localStorage.getItem(key));value.expectedEmail='abandoned-legacy-account@example.test';localStorage.setItem(key,JSON.stringify(value));});
+  await page.reload({waitUntil:'domcontentloaded'});await page.locator('#hosted-auth-form').waitFor();assert.equal(await page.locator('#f-email').inputValue(),'','Returning to a draft cannot restore an abandoned account email');assert.equal((await draft(page)).expectedEmail,undefined);
+  assert.equal(server.authRequests.length,2);assert.equal(server.authRequests[0].phone,'+36305550148','The required private phone must accompany registration in canonical form');assert.equal(server.authRequests[0].firstName,'Fiók');assert.equal(server.authRequests[0].lastName,'Saját');assert.equal(Object.hasOwn(server.authRequests[0],'name'),false,'Registration sends separate names without a legacy full-name input');assert.equal(server.creates.length,0);
+  await page.locator('#f-name').fill('Fiók');await page.locator('#f-lastName').fill('Saját');await page.locator('#f-phone').fill('+36 30 555 0148');await page.locator('#f-password').fill('BrowserOnboarding2026!');await page.locator('#f-email').fill('different-account@example.test');server.failSave=1;await interact(viewport,page.locator('#hosted-auth-form button[type="submit"]'));
   await page.locator('#onboarding-save-error').waitFor();assert.equal((await draft(page)).phase,'saving');assert.equal(server.rows.size,1,'The accepted save with a lost response must remain retryable');
   await page.reload({waitUntil:'domcontentloaded'});await page.locator('[data-action="discover-search"]').waitFor();assert.equal(new URL(page.url()).hash,'#searches');assert.equal(await draft(page),null);assert.equal(await rawDraft(page),null,'Successful creation removes the storage key, not just hides the draft');
   assert.equal(server.rows.size,1);assert.ok(server.creates.length>=2);assert.ok(server.creates.every(request=>request.body.creationRequestId===pending.creationRequestId));assert.equal([...server.rows.values()][0].title,title);assert.equal([...server.rows.values()][0].maxPrice,80000000);assert.equal([...server.rows.values()][0].publicMaxPrice,70000000,'Registration saves both budgets once, with HUF API units');assert.equal(server.active,null,'Creation waits for the ordinary discovery choice before activation');
@@ -205,7 +206,7 @@ async function verifyWizardAuth(browser,viewport){
    await interact(viewport,page.locator('[data-action="disconnect"]').first());await assertFreshLanding(page);
   await page.reload({waitUntil:'domcontentloaded'});await assertFreshLanding(page);assert.equal(await page.locator('#landing-recent-search').count(),0);assert.equal(await rawDraft(page),null,'Leaving the workspace and page lifecycle cannot resurrect a saved draft');
   assert.ok(server.lookupRequests.length>0&&server.lookupRequests.every(request=>!request.authorization),'Anonymous picker calls use the normal canonical API without a session');assert.deepEqual(server.unhandled,[]);assert.deepEqual(errors,[]);
-  console.log(`Onboarding ${viewport.name}: canonical picker, six steps, range validation, editable title, cross-tab/reload persistence, auth failure/account guard, lost-response resume and discovery passed.`);
+  console.log(`Onboarding ${viewport.name}: canonical picker, six steps, range validation, editable title, cross-tab/reload persistence, account-neutral auth retries, lost-response resume and discovery passed.`);
  }catch(error){await screenshot(page,`onboarding-wizard-${viewport.name}-failure.png`);throw error;}finally{await context.close();}
 }
 
@@ -237,7 +238,7 @@ async function verifyCrossTabAuth(browser,viewport){
  const {context,server}=await createFixture(browser,viewport),first=await context.newPage();first.setDefaultTimeout(10000);let second;
  try{
   await first.goto(origin+'/',{waitUntil:'domcontentloaded'});await first.locator('.landing-property-card').first().waitFor();
-  await first.evaluate(async({city,email})=>{const {createDraft,saveDraft,prepareDraftForAuth}=await import('/onboarding.js');saveDraft(prepareDraftForAuth(createDraft('search',{title:'Több lapon folytatott keresés',type:'Lakás',locationIds:[city.id],locations:[city],minPrice:null,maxPrice:80,minArea:50,maxArea:null,minRooms:null,maxRooms:null,balcony:false,elevator:false},{editor:{locations:[city]}}),email));},{city,email:server.user.email});
+  await first.evaluate(async city=>{const {createDraft,saveDraft,prepareDraftForAuth}=await import('/onboarding.js');saveDraft(prepareDraftForAuth(createDraft('search',{title:'Több lapon folytatott keresés',type:'Lakás',locationIds:[city.id],locations:[city],minPrice:null,maxPrice:80,minArea:50,maxArea:null,minRooms:null,maxRooms:null,balcony:false,elevator:false},{editor:{locations:[city]}})));},city);
   await first.goto(origin+'/#register');await first.locator('#hosted-auth-form').waitFor();second=await context.newPage();await second.goto(origin+'/#register');await second.locator('#hosted-auth-form').waitFor();
   const key=(await draft(first)).creationRequestId;
   await second.evaluate(async()=>{const {connectApi}=await import('/api.js');await connectApi(location.origin,'onboarding-browser@example.test','BrowserOnboarding2026!');});
@@ -275,7 +276,7 @@ async function verifySignedInCreation(browser,viewport){
    const uncertain=entry==='public'&&kind==='search';if(uncertain)server.failSave=1;
    await interact(viewport,page.locator('#editor-save-top'));
    if(uncertain){
-    await page.locator('#onboarding-save-error').waitFor();const pending=await draft(page);assert.equal(pending.phase,'saving');assert.equal(pending.ownerId,server.user.id);assert.equal(pending.expectedEmail,server.user.email);assert.equal(pending.creationRequestId,prepared.creationRequestId);assert.equal(server.rows.size,1);assert.equal(await page.locator('#hosted-auth-form').count(),0);
+    await page.locator('#onboarding-save-error').waitFor();const pending=await draft(page);assert.equal(pending.phase,'saving');assert.equal(pending.ownerId,server.user.id);assert.equal(pending.expectedEmail,undefined);assert.equal(pending.creationRequestId,prepared.creationRequestId);assert.equal(server.rows.size,1);assert.equal(await page.locator('#hosted-auth-form').count(),0);
     // The browser's pageshow event resumes the same authenticated receipt.
     await page.reload({waitUntil:'domcontentloaded'});
    }
@@ -296,7 +297,7 @@ async function verifyListingEntryAuth(browser,viewport){
   server.entries.set(sourceKind+':'+key,{kind:targetKind,active:null,alternatives:[option],total:1,connection:null,unavailableReason:null});
   try{
    await page.goto(origin+'/#landing',{waitUntil:'domcontentloaded'});await page.locator('.landing-property-card').first().waitFor();
-   const savedDraft=await page.evaluate(async pending=>{const drafts=await import('/onboarding.js');let value=drafts.createDraft('search',{title:'Másik, változatlan piszkozat',type:'Lakás',locationIds:['city:Szeged'],maxPrice:90});if(pending)value=drafts.prepareDraftForAuth(value,'onboarding-browser@example.test');drafts.saveDraft(value);return localStorage.getItem('otthonra.onboarding.v1');},sourceKind==='property');
+   const savedDraft=await page.evaluate(async pending=>{const drafts=await import('/onboarding.js');let value=drafts.createDraft('search',{title:'Másik, változatlan piszkozat',type:'Lakás',locationIds:['city:Szeged'],maxPrice:90});if(pending)value=drafts.prepareDraftForAuth(value);drafts.saveDraft(value);return localStorage.getItem('otthonra.onboarding.v1');},sourceKind==='property');
    const open=async()=>{if(sourceKind==='property'){await openPropertyDetail(page,viewport,key);await interact(viewport,page.locator('#public-listing .public-listing-actions [data-action="onboarding-start"]').first());}else await interact(viewport,page.locator('.landing-search-card [data-action="onboarding-start"]').first());await page.locator('.listing-entry-dialog').waitFor();};
    await open();const guest=page.locator('.listing-entry-dialog');
    assert.equal((await guest.locator('[data-action="listing-entry-login"]').innerText()).trim(),sourceKind==='search'?'Az ingatlanom már szerepel a lakáspiac.com-on.':'Már regisztráltam a keresésemet a lakáspiac.com-on');
@@ -383,6 +384,13 @@ async function verifyDraftOrigins(browser,viewport){
   console.log(`Onboarding origins ${viewport.name}: stable entity/source identity, automatic same-source resume and replacement, current location-set matching, recent search layout/resume, cross-tab updates and expiry passed.`);
  }catch(error){await screenshot(page,`onboarding-origins-${viewport.name}-failure.png`);throw error;}finally{await context.close();}
 }
+function selectedScenarios(variable,values,key){
+ const requested=process.env[variable];if(requested===undefined)return values;
+ const names=new Set(requested.split(',').map(value=>value.trim()).filter(Boolean)),known=new Set(values.map(key));
+ if(!names.size||[...names].some(name=>!known.has(name)))throw new Error(`${variable} must list known names: ${[...known].join(', ')}`);
+ return values.filter(value=>names.has(key(value)));
+}
+const selectedViewports=selectedScenarios('ONBOARDING_VIEWPORTS',viewports,value=>value.name),selectedVerifications=selectedScenarios('ONBOARDING_CASES',[verifyWizardAuth,verifyTeaserSeeds,verifyCrossTabAuth,verifyDraftOrigins,verifyListingEntryAuth,verifySignedInCreation],value=>value.name);
 const browser=await chromium.launch({headless:true});let failures=0;
-try{for(const viewport of viewports)for(const verify of [verifyWizardAuth,verifyTeaserSeeds,verifyCrossTabAuth,verifyDraftOrigins,verifyListingEntryAuth,verifySignedInCreation]){try{await verify(browser,viewport);}catch(error){failures++;console.error(`${verify.name} ${viewport.name}: ${error.stack||error}`);}}}finally{await browser.close();}
+try{for(const viewport of selectedViewports)for(const verify of selectedVerifications){try{await verify(browser,viewport);}catch(error){failures++;console.error(`${verify.name} ${viewport.name}: ${error.stack||error}`);}}}finally{await browser.close();}
 if(failures)process.exitCode=1;

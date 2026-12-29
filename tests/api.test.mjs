@@ -223,44 +223,48 @@ test('authentication verifies the account before publishing its token without fe
  assert.deepEqual(JSON.parse(globalThis.localStorage.getItem(API_CONFIG_KEY)),{baseUrl:'https://api.example.hu',token:'verified-lean-token'});
 });
 
-test('only a current rejected registration response proves that an unowned draft email can be corrected',async()=>{
+test('failed registration, login and account verification never publish an unverified session',async()=>{
   globalThis.localStorage=storage();
   const registration={firstName:'Anna',phone:'+36301234567'};
   routes({'/api/auth/register':()=>response({message:'Ezzel az e-mail-címmel már létezik fiók.'},409)});
-  await assert.rejects(connectApi('https://api.example.hu','existing@example.hu','password123',registration),error=>error.status===409&&error.registrationRejected===true);
+  await assert.rejects(connectApi('https://api.example.hu','existing@example.hu','password123',registration),error=>error.status===409);
   assert.equal(globalThis.localStorage.getItem(API_CONFIG_KEY),null);
   routes({'/api/auth/register':()=>response({message:'Bizonytalan szerverhiba'},503)});
-  await assert.rejects(connectApi('https://api.example.hu','anna@example.hu','password123',registration),error=>error.status===503&&!error.registrationRejected);
+  await assert.rejects(connectApi('https://api.example.hu','anna@example.hu','password123',registration),error=>error.status===503);
+  assert.equal(globalThis.localStorage.getItem(API_CONFIG_KEY),null);
   routes(accountRoutes({'/api/auth/register':{accessToken:'registered-token'},'/api/me':()=>response({message:'Account lookup conflict'},409)}));
-  await assert.rejects(connectApi('https://api.example.hu','anna@example.hu','password123',registration),error=>error.status===409&&!error.registrationRejected);
+  await assert.rejects(connectApi('https://api.example.hu','anna@example.hu','password123',registration),error=>error.status===409);
   assert.equal(globalThis.localStorage.getItem(API_CONFIG_KEY),null,'A failed verification must not publish the unverified session');
   routes({'/api/auth/login':()=>response({message:'Login conflict'},409)});
-  await assert.rejects(connectApi('https://api.example.hu','anna@example.hu','password123'),error=>error.status===409&&!error.registrationRejected);
+  await assert.rejects(connectApi('https://api.example.hu','anna@example.hu','password123'),error=>error.status===409);
+  assert.equal(globalThis.localStorage.getItem(API_CONFIG_KEY),null);
 });
 
-test('a stale rejected registration cannot release another tab’s newer authentication binding',async()=>{
+test('a stale rejected registration cannot invalidate a newer verified session',async()=>{
   globalThis.localStorage=storage();let rejectOld;
   routes(accountRoutes({'/api/auth/register':()=>new Promise(resolve=>{rejectOld=()=>resolve(response({message:'Email already exists'},409));}),'/api/auth/login':{accessToken:'new-session'}}));
   const old=connectApi('https://api.example.hu','old@example.hu','password123',{firstName:'Anna',phone:'+36301234567'});
   await connectApi('https://api.example.hu','anna@example.hu','password123');rejectOld();
-  await assert.rejects(old,error=>error.code==='AUTH_ATTEMPT_SUPERSEDED'&&!error.registrationRejected);
+  await assert.rejects(old,error=>error.code==='AUTH_ATTEMPT_SUPERSEDED');
   assert.equal(JSON.parse(globalThis.localStorage.getItem(API_CONFIG_KEY)).token,'new-session');
 });
 
-test('only definitive auth endpoint failures allow correcting a tentative draft email',async()=>{
+test('authentication errors retain their status without publishing failed or uncertain credentials',async()=>{
  const registration={firstName:'Anna',phone:'+36301234567'};
- for(const [register,status,rejected] of [[true,400,true],[true,409,true],[true,401,false],[true,429,false],[true,503,false],[false,400,true],[false,401,true],[false,409,false],[false,503,false]]){
+ for(const [register,status] of [[true,400],[true,409],[true,401],[true,429],[true,503],[false,400],[false,401],[false,409],[false,503]]){
   globalThis.localStorage=storage();const endpoint=register?'/api/auth/register':'/api/auth/login';
   routes({[endpoint]:()=>response({message:'Elutasított hitelesítés'},status)});
-  await assert.rejects(connectApi('https://api.example.hu','anna@example.hu','password123',register?registration:undefined),error=>error.status===status&&!!error.authenticationRejected===rejected,`${endpoint}: ${status}`);
+  await assert.rejects(connectApi('https://api.example.hu','anna@example.hu','password123',register?registration:undefined),error=>error.status===status,`${endpoint}: ${status}`);
   assert.equal(globalThis.localStorage.getItem(API_CONFIG_KEY),null);
  }
  for(const status of [400,401,409]){
   globalThis.localStorage=storage();routes(accountRoutes({'/api/auth/register':{accessToken:'registered-token'},'/api/me':()=>response({message:'Account verification failed'},status)}));
-  await assert.rejects(connectApi('https://api.example.hu','anna@example.hu','password123',registration),error=>error.status===status&&!error.authenticationRejected,'A post-authentication lookup failure never releases the draft owner binding');
+  await assert.rejects(connectApi('https://api.example.hu','anna@example.hu','password123',registration),error=>error.status===status,'Account verification must preserve its actual error status');
+  assert.equal(globalThis.localStorage.getItem(API_CONFIG_KEY),null,'A failed account lookup must not publish the token');
  }
  globalThis.localStorage=storage();globalThis.fetch=async()=>{throw new TypeError('Network interrupted');};
- await assert.rejects(connectApi('https://api.example.hu','anna@example.hu','password123',registration),error=>!error.authenticationRejected);
+ await assert.rejects(connectApi('https://api.example.hu','anna@example.hu','password123',registration));
+ assert.equal(globalThis.localStorage.getItem(API_CONFIG_KEY),null,'An uncertain network outcome must not publish credentials');
 });
 
 test('invalid login credentials and an expired authenticated session have distinct messages',async()=>{

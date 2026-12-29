@@ -1100,11 +1100,6 @@ export async function connectApi(baseUrl, email, password, registerData) {
   try { result = await request(base, null, registerData ? '/auth/register' : '/auth/login', 'POST', { ...registration, email: String(email).trim(), password: String(password) }); }
   catch (error) {
     requireCurrentAuthAttempt(attempt);
-    // Only definitive rejection by the authentication endpoint proves that an
-    // unowned draft may release its tentative email. A later account lookup or
-    // an uncertain transport/server failure cannot provide that proof.
-    if (registerData ? [400,409].includes(error.status) : [400,401].includes(error.status)) error.authenticationRejected=true;
-    if (registerData && error.status===409) error.registrationRejected=true;
     throw error;
   }
   requireCurrentAuthAttempt(attempt);

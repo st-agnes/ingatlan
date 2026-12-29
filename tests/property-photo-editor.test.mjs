@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createPropertyPhotoSession,propertyPhotoCapacityPlan,validatePropertyPhotoFile,inspectPropertyPhoto,prepareStoredPropertyPhotos,MAX_PROPERTY_PHOTO_BYTES} from '../dist/property-photo-editor.js';
+import {createPropertyPhotoSession,propertyPhotoCapacityPlan,validatePropertyPhotoFile,inspectPropertyPhoto,prepareStoredPropertyPhotoTerms,prepareStoredPropertyPhotos,MAX_PROPERTY_PHOTO_BYTES} from '../dist/property-photo-editor.js';
 
 const file=(name='otthon.jpg',type='image/jpeg')=>Object.assign(new Blob(['photo'],{type}),{name});
 const png=(width,height)=>{const bytes=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGOQr7f/DwADewHd7G6LTwAAAABJRU5ErkJggg==','base64');bytes.writeUInt32BE(width,16);bytes.writeUInt32BE(height,20);return Object.assign(new Blob([bytes],{type:'image/png'}),{name:'original.png'});};
@@ -421,3 +421,30 @@ test('legacy Image load listener is installed before src and its URL is released
  test('empty selections never start progress and disposal releases held local preparation',async()=>{
  const f=fixture(),held=deferred(),started=deferred(),updates=[],session=createPropertyPhotoSession({...f.options,onProgress:value=>updates.push(value),inspect:()=>{started.resolve();return held.promise;}});await session.ready;await session.addFiles([]);assert.deepEqual(updates,[]);const adding=session.addFiles([file()]);await started.promise;session.cleanup();assert.equal(updates.at(-1).phase,'selection-done');held.resolve({width:20,height:10});await assert.rejects(adding,reason=>reason.code==='PHOTO_EDITOR_STALE');assert.equal(updates.at(-1).phase,'selection-done','A stale async result cannot reactivate a retired overlay');assert.equal(f.record,null);
  });
+
+
+test('authenticated photo terms validate the exact paid selection before property creation without uploads',async()=>{
+ const f=fixture(),session=createPropertyPhotoSession(f.options);await session.ready;
+ await session.addFiles(Array.from({length:10},(_,i)=>file(`free-${i}.jpg`)));await session.addPaidFiles([file('paid-a.jpg'),file('paid-b.jpg')]);session.cleanup();
+ const terms=await prepareStoredPropertyPhotoTerms('draft-a',{...f.options,ownerKey:'owner-a',photoCapacity:12,basePhotoCapacity:10});
+ assert.deepEqual(terms,{photoCapacity:12,photoPurchaseCredits:2});assert.equal(f.uploads.length,0);assert.equal(f.record.photos.length,12);assert.ok(f.record.photos.every(photo=>photo.file instanceof Blob&&!photo.url));assert.equal(f.record.consentedCredits,2);assert.equal(f.clears,0);
+ const slots=[1,2].map(n=>({id:`80000000-0000-4000-8000-${String(n).padStart(12,'0')}`,url:null,expiresAt:'2099-01-01T00:00:00Z',expired:false}));
+ const prepared=await prepareStoredPropertyPhotos('draft-a',{...f.options,ownerKey:'owner-a',photoCapacity:12,basePhotoCapacity:12,photoSlots:slots});
+ assert.equal(f.uploads.length,12);assert.equal(prepared.photoCapacity,12);assert.equal(prepared.photoPurchaseCredits,0,'Already purchased empty places are reused without a second purchase');assert.equal(f.record.basePhotoCapacity,12);assert.equal(f.record.consentedCredits,0);
+});
+
+test('photo term validation requires authentication and durable approval but never calls the upload adapter',async()=>{
+ const f=fixture(),session=createPropertyPhotoSession(f.options);await session.ready;await session.addFiles(Array.from({length:10},(_,i)=>file(`free-${i}.jpg`)));await session.addPaidFiles([file('paid.jpg')]);session.cleanup();
+ await assert.rejects(prepareStoredPropertyPhotoTerms('draft-a',{...f.options}),error=>error.code==='PHOTO_AUTH_REQUIRED');
+ f.record.consentedCapacity=null;f.record.consentedCredits=null;
+ await assert.rejects(prepareStoredPropertyPhotoTerms('draft-a',{...f.options,ownerKey:'owner-a',photoCapacity:11}),error=>error.code==='PHOTO_CAPACITY_CONSENT_REQUIRED');assert.equal(f.uploads.length,0);assert.equal(f.clears,0);
+ const prior=globalThis.indexedDB;try{delete globalThis.indexedDB;await assert.rejects(prepareStoredPropertyPhotoTerms('missing',{ownerKey:'owner-a',photoCapacity:11,basePhotoCapacity:10}),error=>error.code==='PHOTO_CAPACITY_CONSENT_REQUIRED');assert.deepEqual(await prepareStoredPropertyPhotoTerms('missing',{ownerKey:'owner-a',photoCapacity:10,basePhotoCapacity:10}),{photoCapacity:10,photoPurchaseCredits:0});}finally{if(prior!==undefined)globalThis.indexedDB=prior;else delete globalThis.indexedDB;}
+});
+
+
+test('acknowledged purchased capacity survives a photo-draft reload when the created-property slot DTO is unavailable',async()=>{
+ const f=fixture(),session=createPropertyPhotoSession(f.options);await session.ready;await session.addFiles(Array.from({length:10},(_,i)=>file(`free-${i}.jpg`)));await session.addPaidFiles([file('paid.jpg')]);session.cleanup();
+ assert.equal(f.record.basePhotoCapacity,10);assert.equal(f.record.consentedCredits,1);
+ const prepared=await prepareStoredPropertyPhotos('draft-a',{...f.options,ownerKey:'owner-a',photoCapacity:11,basePhotoCapacity:11});
+ assert.equal(prepared.photoCapacity,11);assert.equal(prepared.photoPurchaseCredits,0);assert.equal(f.uploads.length,11);assert.equal(f.record.basePhotoCapacity,11);assert.equal(f.record.consentedCredits,0);
+});

@@ -81,13 +81,14 @@ public static class PropertyPhotoTerms
         var empty = slots.Where(s => s.ExpiresAt > now && s.Url is null).ToArray();
         var activeCount = slots.Count(s => s.ExpiresAt > now);
         var needed = Math.Max(0, unassigned.Length - empty.Length);
-        // Capacity is a bound, not consent to spend: a previously live empty slot
-        // may expire while the browser is uploading. Only an explicit credit budget authorizes new purchases.
+        // Capacity alone is a bound, not consent to spend: a previously live
+        // empty slot may expire while uploading. An explicit budget can also
+        // purchase the requested empty rights before the first photo uploads.
         if (needed > 0 && requestedCapacity is null) throw new ApiException(400, "A fizetett fényképekhez hagyd jóvá a kreditfelhasználást.");
         var requested = Math.Max(activeCount, (requestedCapacity ?? (Free + activeCount)) - Free);
         if (needed > requested - activeCount) throw new ApiException(400, "A kiválasztott fényképekhez szükséges új képhelyeket hagyd jóvá.");
         if (approvedCredits is < 0 or > PaidMaximum) throw new ApiException(400, "Érvénytelen fényképfeltöltési kreditkeret.");
-        var buy = needed;
+        var buy = Math.Max(needed, Math.Min(requested - activeCount, approvedCredits ?? 0));
         if (buy > (approvedCredits ?? 0)) throw new ApiException(409, "A fényképhelyek időközben változtak. Ellenőrizd és hagyd jóvá a fizetett képek árát.");
         if (slots.Count + buy > PaidMaximum) throw new ApiException(400, "Legfeljebb 100 fizetett fényképhelyed lehet ennél az ingatlannál.");
         if (owner.Credits < buy) throw new ApiException(402, "Nincs elegendő kredited a fizetett fényképekhez.");

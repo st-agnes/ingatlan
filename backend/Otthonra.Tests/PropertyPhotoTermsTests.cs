@@ -34,6 +34,55 @@ public sealed class PropertyPhotoTermsTests
         Assert.Equal(-1, Assert.Single(db.CreditEntries.Local).Amount);
     }
     [Fact]
+    public void ApprovedEmptyPlacesArePurchasedBeforeUploadingAndReusedWithoutAnotherCharge()
+    {
+        using var db = Context(); var owner = new User { Credits = 5 }; var property = Property(owner);
+        var now = new DateTime(2026, 8, 31, 12, 0, 0, DateTimeKind.Utc);
+        Assert.Equal(2, PropertyPhotoTerms.Assign(property, owner, 12, db, now, 2));
+        var slots = PropertyPhotoTerms.Read(property);
+        Assert.Equal(2, slots.Length); Assert.All(slots, slot => {
+            Assert.Null(slot.Url); Assert.Equal(new DateTime(2027, 2, 28, 12, 0, 0, DateTimeKind.Utc), slot.ExpiresAt);
+        });
+        Assert.Equal(3, owner.Credits); Assert.Equal(12, PropertyPhotoTerms.Available(property, now));
+        Assert.Equal(-2, Assert.Single(db.CreditEntries.Local).Amount);
+        // A failed upload leaves the purchased empty rights and their expiry intact.
+        Assert.Equal(0, PropertyPhotoTerms.Assign(property, owner, 12, db, now.AddMinutes(1), 2));
+        Assert.Equal(slots, PropertyPhotoTerms.Read(property)); Assert.Equal(3, owner.Credits);
+        property.ImagesJson = JsonSerializer.Serialize(Images(12));
+        Assert.Equal(0, PropertyPhotoTerms.Assign(property, owner, 12, db, now.AddMinutes(2), 0));
+        var populated = PropertyPhotoTerms.Read(property);
+        Assert.Equal(slots.Select(slot => slot.Id), populated.Select(slot => slot.Id));
+        Assert.Equal(slots.Select(slot => slot.ExpiresAt), populated.Select(slot => slot.ExpiresAt));
+        Assert.Equal(Images(12).Skip(10), populated.Select(slot => slot.Url));
+        Assert.Equal(0, PropertyPhotoTerms.Assign(property, owner, 12, db, now.AddMinutes(3), 0));
+        Assert.Equal(3, owner.Credits); Assert.Single(db.CreditEntries.Local);
+    }
+    [Theory]
+    [InlineData(12, null)]
+    [InlineData(12, 0)]
+    [InlineData(null, 2)]
+    public void AnEmptyCapacityBoundWithoutAnExplicitPurchaseDoesNotSpendCredits(int? capacity, int? approved)
+    {
+        using var db = Context(); var owner = new User { Credits = 5 }; var property = Property(owner); var now = DateTime.UtcNow;
+        Assert.Equal(0, PropertyPhotoTerms.Assign(property, owner, capacity, db, now, approved));
+        Assert.Equal(5, owner.Credits); Assert.Empty(db.CreditEntries.Local); Assert.Empty(PropertyPhotoTerms.Read(property));
+        Assert.Equal(10, PropertyPhotoTerms.Capacity(property, now));
+    }
+    [Fact]
+    public void EmptyPlacePurchasesNeverExceedTheApprovedBudgetAndUnaffordablePurchasesAreAtomic()
+    {
+        using var db = Context(); var owner = new User { Credits = 1 }; var property = Property(owner); var now = DateTime.UtcNow;
+        var before = property.PhotoSlotsJson; var workAt = property.PhotoWorkAt;
+        Assert.Equal(402, Assert.Throws<ApiException>(() => PropertyPhotoTerms.Assign(property, owner, 12, db, now, 2)).Status);
+        Assert.Equal(before, property.PhotoSlotsJson); Assert.Equal(workAt, property.PhotoWorkAt);
+        Assert.Equal(1, owner.Credits); Assert.Empty(db.CreditEntries.Local);
+        Assert.Equal(400, Assert.Throws<ApiException>(() => PropertyPhotoTerms.Assign(property, owner, 12, db, now, 101)).Status);
+        Assert.Equal(before, property.PhotoSlotsJson); Assert.Equal(1, owner.Credits); Assert.Empty(db.CreditEntries.Local);
+        Assert.Equal(1, PropertyPhotoTerms.Assign(property, owner, 12, db, now, 1));
+        Assert.Equal(11, PropertyPhotoTerms.Capacity(property, now)); Assert.Null(Assert.Single(PropertyPhotoTerms.Read(property)).Url);
+        Assert.Equal(0, owner.Credits); Assert.Equal(-1, Assert.Single(db.CreditEntries.Local).Amount);
+    }
+    [Fact]
     public void ExistingPaidIdentitySurvivesReorderAndAnEmptyPaidRightCanBeReusedUntilExpiry()
     {
         using var db = Context(); var owner = new User { Credits = 8 }; var all = Images(11); var property = Property(owner, all); var now = DateTime.UtcNow;
