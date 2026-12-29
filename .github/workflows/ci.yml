@@ -472,6 +472,8 @@ jobs:
       - name: Verify anonymous drafts and authenticated creation before the legacy suite
         run: |
           node scripts/dev.mjs --background
+          node backend/onboarding-smoke.mjs http://127.0.0.1:3000 --prepare
+          python3 backend/onboarding-store.py "${{ job.services.mysql.id }}" --enable-photo-wallets
           node backend/onboarding-smoke.mjs http://127.0.0.1:3000
           python3 backend/onboarding-store.py "${{ job.services.mysql.id }}"
           node scripts/dev.mjs --restart

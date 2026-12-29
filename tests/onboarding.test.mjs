@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createDraft,updateDraft,saveDraft,loadDraft,clearDraft,prepareDraftForAuth,bindDraft,prepareDraftSave,acknowledgeDraftCreation,prepareDraftPhotos,markDraftSaved,prefillFromTeaser,suggestEntityTitle,sanitizeTeaserPrefill,normalizeDraftOrigin,originFromListing,originFromSearchCopy,prefillFromSearchClone,originFromLocations,originBlank,sameDraftOrigin,isEmptySearchDraft,DRAFT_STORAGE_KEY,DRAFT_TTL_MS,DRAFT_EDITOR_LAYOUT_VERSION} from '../dist/onboarding.js';
+import {createDraft,updateDraft,saveDraft,loadDraft,clearDraft,prepareDraftForAuth,bindDraft,prepareDraftSave,prepareLegacyDraftCreation,acknowledgeDraftCreation,acknowledgeDraftPhotoPayment,prepareDraftPhotos,markDraftSaved,prefillFromTeaser,suggestEntityTitle,sanitizeTeaserPrefill,normalizeDraftOrigin,originFromListing,originFromSearchCopy,prefillFromSearchClone,originFromLocations,originBlank,sameDraftOrigin,isEmptySearchDraft,DRAFT_STORAGE_KEY,DRAFT_TTL_MS,DRAFT_EDITOR_LAYOUT_VERSION} from '../dist/onboarding.js';
 import {getLocation,locations,MAX_SEARCH_LOCATIONS} from '../dist/locations.js';
 import {createModel,STORAGE_KEY,demoLanding} from '../dist/model.js';
 import {ApiModel,findPublicLocations,findPublicStreets,fetchLanding,getModel,connectApi,disconnectApi,API_CONFIG_KEY,AUTH_ATTEMPT_KEY} from '../dist/api.js';
@@ -304,7 +304,7 @@ test('an explicit uncommitted account handoff preserves input while saving recei
   }
 });
 
-test('new property creation freezes approved paid places with an empty-photo request before uploads',()=>{
+test('new property creation freezes requested unpaid places with an empty-photo request before uploads',()=>{
   const storage=store(),images=['https://images.example.test/first.webp','https://images.example.test/second.webp'];
   const original=prepareDraftForAuth(createDraft('property',{title:'Fényképes telek',type:'Telek',locationId:city.id,price:50,area:600,images,photoCapacity:12,photoPurchaseCredits:2},{now:NOW}),{now:NOW});
   const saving=prepareDraftSave(original,USER,{now:NOW}),expected={...original.completedData,images:[],photoCapacity:12,photoPurchaseCredits:2};
@@ -321,7 +321,7 @@ test('new property creation freezes approved paid places with an empty-photo req
   assert.equal(withTerms.creationData.photoCapacity,11);assert.equal(withTerms.creationData.photoPurchaseCredits,1);
   assert.deepEqual(withTerms.completedData,original.completedData,'Reading consent does not rewrite the original form');
   const fixed=prepareDraftSave(withTerms,USER,{now:NOW,photoTerms:{photoCapacity:20,photoPurchaseCredits:10}});
-  assert.deepEqual(fixed.creationData,withTerms.creationData,'A retry cannot change the approved creation charge');
+  assert.deepEqual(fixed.creationData,withTerms.creationData,'A retry cannot change the initial reservation quote');
 });
 
 test('legacy uncertain property creation replays its original full photo payload without inventing a new request',()=>{
@@ -349,10 +349,10 @@ test('a created-property checkpoint survives reload and cannot be reassigned or 
 
 test('photo attachment freezes only photo fields and retries the same created entity',()=>{
   const storage=store(),saving=prepareDraftSave(createDraft('property',{title:'Készülő képgaléria',type:'Telek',locationId:city.id,price:50,area:600},{now:NOW}),USER,{now:NOW});
-  const checkpoint=acknowledgeDraftCreation(saving,'created-property',{now:NOW});
-  const receipt={images:['https://images.example.test/uploaded.webp'],photoCapacity:11,photoPurchaseCredits:1,ownerId:'forged-owner',title:'Nem fotóadat',slotId:'private'};
+  const checkpoint=acknowledgeDraftCreation(saving,'created-property',{now:NOW,property:{id:'created-property',ownerId:USER.id,photoCapacity:11,photoSlots:[{id:'80000000-0000-4000-8000-000000000001',url:null,expiresAt:'2027-01-01T00:00:00Z',expired:false}]}});
+  const receipt={images:['https://images.example.test/uploaded.webp'],photoCapacity:11,photoPurchaseCredits:0,ownerId:'forged-owner',title:'Nem fotóadat',slotId:'private'};
   const pending=prepareDraftPhotos(checkpoint,receipt,{now:NOW});
-  assert.deepEqual(pending.photoData,{images:receipt.images,photoCapacity:11,photoPurchaseCredits:1});
+  assert.deepEqual(pending.photoData,{images:receipt.images,photoCapacity:11,photoPurchaseCredits:0});
   assert.equal(Object.isFrozen(pending.photoData),true);assert.equal(Object.isFrozen(pending.photoData.images),true);
   assert.deepEqual(pending.creationData,saving.creationData);assert.deepEqual(pending.completedData,saving.completedData);
   saveDraft(pending,storage);const restored=loadDraft(storage,{now:NOW});
@@ -743,4 +743,33 @@ test('commercial drafts and safe prefills retain optional subtypes without rooms
  const switched=updateDraft(restored,{data:{type:'Lakás'}},{now:NOW});assert.equal(Object.hasOwn(switched.data,'commercialType'),false);assert.equal(Object.hasOwn(switched.data,'commercialTypes'),false);
  const oldData={title:'Korábbi üzlethelyiség',type:'Üzlethelyiség',locationId:city.id,rooms:2.5,wholeRooms:2,halfRooms:1},legacy={...createDraft('property',oldData,{now:NOW}),phase:'awaiting-auth',expectedEmail:USER.email,completedData:oldData};
  storage.setItem(DRAFT_STORAGE_KEY,JSON.stringify(legacy));const pending=loadDraft(storage,{now:NOW});assert.deepEqual(pending.completedData,oldData);assert.equal(pending.creationRequestId,legacy.creationRequestId);assert.equal(Object.hasOwn(pending.completedData,'commercialType'),false,'Frozen pre-subtype receipts keep their original field set');
+});
+
+const purchaseIds=['90000000-0000-4000-8000-000000000001','90000000-0000-4000-8000-000000000002'];
+const activatedSlots=count=>Array.from({length:count},(_,index)=>({id:`80000000-0000-4000-8000-${String(index+1).padStart(12,'0')}`,url:null,expiresAt:'2027-01-20T10:00:00.000Z',expired:false}));
+function pendingPhotoDraft({quantity=2,editingExisting=false}={}){
+ const original=prepareDraftSave(createDraft('property',{title:'Fizetésre váró telek',type:'Telek',locationId:city.id,price:50,area:600,photoCapacity:10+quantity,images:[]},{now:NOW}),USER,{now:NOW,photoTerms:{photoCapacity:10+quantity,photoPurchaseCredits:quantity}});
+ return acknowledgeDraftCreation(original,'created-property',{now:NOW,purchaseId:purchaseIds[0],property:{id:'created-property',ownerId:USER.id,photoCapacity:10,photoSlots:[],pendingPhotoPurchaseIds:[purchaseIds[0]]},...(editingExisting?{editingExisting:true,photoScopeId:`property:${USER.id}:created-property`}:{})});
+}
+test('unpaid server reservations retain their property and stable payment identity without granting upload rights',()=>{
+ const memory=store(),pending=pendingPhotoDraft();assert.equal(pending.phase,'awaiting-photo-payment');assert.equal(pending.savedEntityId,'created-property');assert.equal(pending.photoPurchaseId,purchaseIds[0]);assert.match(pending.paymentRequestId,/^[a-f0-9-]{36}$/);assert.equal(pending.activePhotoCapacity,10);assert.deepEqual(pending.activePhotoSlots,[]);
+ saveDraft(pending,memory);const restored=loadDraft(memory,{now:NOW});assert.equal(restored.paymentRequestId,pending.paymentRequestId);assert.equal(restored.creationRequestId,pending.creationRequestId);assert.equal(prepareDraftForAuth(restored,{now:NOW}).phase,'awaiting-photo-payment');assert.equal(prepareDraftSave(restored,USER,{now:NOW}).phase,'awaiting-photo-payment');assert.throws(()=>bindDraft(restored,{id:'other'},{allowOwnerChange:true,now:NOW}),/másik fiók/);assert.throws(()=>updateDraft(restored,{phase:'editing'},{now:NOW}),/már létrejött/);assert.throws(()=>prepareDraftPhotos(restored,{images:[],photoCapacity:12,photoPurchaseCredits:0},{now:NOW}));assert.throws(()=>markDraftSaved(restored,'created-property',{now:NOW}),/fizetés/);
+ const active={purchase:{id:purchaseIds[0],propertyId:'created-property',status:'active'},property:{id:'created-property',ownerId:USER.id,photoCapacity:12,photoSlots:activatedSlots(2)}};
+ for(const invalid of [{...active,purchase:{...active.purchase,status:'pending'}},{...active,purchase:{...active.purchase,id:purchaseIds[1]}},{...active,property:{...active.property,ownerId:'other'}},{...active,property:{...active.property,photoCapacity:20}}])assert.throws(()=>acknowledgeDraftPhotoPayment(restored,invalid,{now:NOW}));
+ const paid=acknowledgeDraftPhotoPayment(restored,active,{now:NOW});assert.equal(paid.phase,'uploading-photos');assert.equal(paid.activePhotoCapacity,12);assert.deepEqual(paid.activePhotoSlots,activatedSlots(2).map(slot=>({...slot,isFree:false})));assert.equal(paid.paymentRequestId,pending.paymentRequestId);assert.equal(prepareDraftPhotos(paid,{images:['https://images.example.test/photo.webp'],photoCapacity:12,photoPurchaseCredits:0},{now:NOW}).photoData.photoCapacity,12);assert.throws(()=>prepareDraftPhotos(paid,{images:[],photoCapacity:12,photoPurchaseCredits:2},{now:NOW}),/aktiváld/);
+});
+test('separate pending photo purchases advance only until the desired capacity is active',()=>{
+ const pending=pendingPhotoDraft(),first={purchase:{id:purchaseIds[0],propertyId:'created-property',status:'active'},property:{id:'created-property',ownerId:USER.id,photoCapacity:11,photoSlots:activatedSlots(1),pendingPhotoPurchaseIds:[purchaseIds[1]]}};
+ const next=acknowledgeDraftPhotoPayment(pending,first,{now:NOW});assert.equal(next.phase,'awaiting-photo-payment');assert.equal(next.photoPurchaseId,purchaseIds[1]);assert.notEqual(next.paymentRequestId,pending.paymentRequestId);assert.equal(next.ownerId,USER.id);
+ const enough=acknowledgeDraftPhotoPayment(pending,{...first,property:{...first.property,photoCapacity:12,photoSlots:activatedSlots(2)}},{now:NOW});assert.equal(enough.phase,'uploading-photos');assert.equal(enough.photoPurchaseId,purchaseIds[0]);
+});
+test('existing-editor payment checkpoints accept only the exact owned photo scope',()=>{
+ const memory=store(),pending=pendingPhotoDraft({editingExisting:true});saveDraft(pending,memory);const restored=loadDraft(memory,{now:NOW});assert.equal(restored.editingExisting,true);assert.equal(restored.photoScopeId,`property:${USER.id}:created-property`);
+ for(const photoScopeId of ['property:other:created-property',`property:${USER.id}:different`, 'unrelated']){assert.throws(()=>acknowledgeDraftCreation(prepareDraftSave(createDraft('property',{title:'Tulajdonolt telek'},{now:NOW}),USER,{now:NOW}),'created-property',{now:NOW,photoScopeId}));memory.setItem(DRAFT_STORAGE_KEY,JSON.stringify({...pending,photoScopeId}));assert.equal(loadDraft(memory,{now:NOW}),null);}
+});
+
+test('a server-confirmed missing legacy creation adopts the new empty-image request with its original receipt and owner',()=>{
+ const original=prepareDraftSave(createDraft('property',{title:'Régi lezárt képes hirdetés',type:'Telek',photoCapacity:12,photoPurchaseCredits:2,images:['https://images.example.test/legacy.webp']},{now:NOW}),USER,{now:NOW}),legacy={...original};delete legacy.creationData;
+ const migrated=prepareLegacyDraftCreation(legacy,{now:NOW});assert.equal(migrated.phase,'saving');assert.equal(migrated.creationRequestId,legacy.creationRequestId);assert.equal(migrated.id,legacy.id);assert.equal(migrated.ownerId,legacy.ownerId);assert.deepEqual(migrated.completedData,legacy.completedData);assert.deepEqual(migrated.creationData.images,[]);assert.equal(migrated.creationData.photoCapacity,12);assert.equal(migrated.creationData.photoPurchaseCredits,2);assert.equal(Object.isFrozen(migrated.creationData),true);
+ assert.throws(()=>prepareLegacyDraftCreation(migrated,{now:NOW}));assert.throws(()=>prepareLegacyDraftCreation(prepareDraftForAuth(createDraft('property',{title:'Még nem mentett'},{now:NOW}),{now:NOW}),{now:NOW}));
 });

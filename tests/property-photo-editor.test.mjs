@@ -12,7 +12,7 @@ function fixture(initial=null){
   async save(scopeId,value){if(value.revision!==(record?.revision||0))throw new Error('revision conflict');record=structuredClone({...value,scopeId,revision:value.revision+1});return structuredClone(record);},
   async clear(_scope,{revision}={}){if(record&&revision!==record.revision)throw new Error('revision conflict');record=null;clears++;}
  };
- const options={scopeId:'draft-a',store,inspect:async()=>({width:200,height:100}),objectUrls:{createObjectURL:()=>'blob:test-'+(++urlSequence),revokeObjectURL:url=>revoked.push(url)},upload:async(photo,{requestId})=>{uploads.push({photo,requestId});return {url:'https://photos.test/'+requestId,thumbnailUrl:'https://photos.test/thumb/'+requestId};},onChange:value=>changes.push(value)};
+ const options={scopeId:'draft-a',store,basePhotoCapacity:10,photoSlots:[],inspect:async()=>({width:200,height:100}),objectUrls:{createObjectURL:()=>'blob:test-'+(++urlSequence),revokeObjectURL:url=>revoked.push(url)},upload:async(photo,{requestId})=>{uploads.push({photo,requestId});return {url:'https://photos.test/'+requestId,thumbnailUrl:'https://photos.test/thumb/'+requestId};},onChange:value=>changes.push(value)};
  return {store,options,uploads,changes,revoked,get record(){return record;},get clears(){return clears;}};
 }
 
@@ -121,8 +121,10 @@ test('paid selection approval is durable, distinct from the unpaid baseline and 
  const f=fixture(),session=createPropertyPhotoSession(f.options);await session.ready;await session.addFiles(Array.from({length:10},(_,i)=>file(`free-${i}.jpg`)));await session.addPaidFiles([file('paid-a.jpg'),file('paid-b.jpg')]);
  assert.equal((await session.validateForSave()).confirmed,true);assert.equal(f.record.basePhotoCapacity,10);assert.equal(f.record.consentedCapacity,12);assert.equal(f.record.consentedCredits,2);
  await session.flush();session.cleanup();
- const prepared=await prepareStoredPropertyPhotos('draft-a',{...f.options,photoCapacity:12,basePhotoCapacity:10,ownerKey:'owner-a'});
- assert.equal(prepared.photoCapacity,12);assert.equal(prepared.images.length,12);assert.equal(f.uploads.length,12);assert.equal(f.record.basePhotoCapacity,10);assert.equal(f.record.consentedCapacity,12);assert.ok(f.record.photos[0].file instanceof Blob);assert.equal(f.clears,0);
+ await assert.rejects(prepareStoredPropertyPhotos('draft-a',{...f.options,photoCapacity:12,basePhotoCapacity:10,ownerKey:'owner-a'}),error=>error.code==='PHOTO_PAYMENT_REQUIRED');assert.equal(f.uploads.length,0);
+ const slots=Array.from({length:2},(_,i)=>({id:'activated-'+i,url:null,expiresAt:'2099-01-01T00:00:00Z',expired:false}));
+ const prepared=await prepareStoredPropertyPhotos('draft-a',{...f.options,photoCapacity:12,basePhotoCapacity:12,photoSlots:slots,ownerKey:'owner-a'});
+ assert.equal(prepared.photoCapacity,12);assert.equal(prepared.photoPurchaseCredits,0);assert.equal(prepared.images.length,12);assert.equal(f.uploads.length,12);assert.equal(f.record.basePhotoCapacity,12);assert.equal(f.record.consentedCapacity,12);assert.ok(f.record.photos[0].file instanceof Blob);assert.equal(f.clears,0);
 });
 
 test('an unpaid desired capacity cannot become paid merely by reloading its draft value',async()=>{
@@ -442,9 +444,15 @@ test('photo term validation requires authentication and durable approval but nev
 });
 
 
-test('acknowledged purchased capacity survives a photo-draft reload when the created-property slot DTO is unavailable',async()=>{
+test('a cached or requested paid capacity cannot grant upload rights without server-confirmed active slots',async()=>{
  const f=fixture(),session=createPropertyPhotoSession(f.options);await session.ready;await session.addFiles(Array.from({length:10},(_,i)=>file(`free-${i}.jpg`)));await session.addPaidFiles([file('paid.jpg')]);session.cleanup();
- assert.equal(f.record.basePhotoCapacity,10);assert.equal(f.record.consentedCredits,1);
- const prepared=await prepareStoredPropertyPhotos('draft-a',{...f.options,ownerKey:'owner-a',photoCapacity:11,basePhotoCapacity:11});
- assert.equal(prepared.photoCapacity,11);assert.equal(prepared.photoPurchaseCredits,0);assert.equal(f.uploads.length,11);assert.equal(f.record.basePhotoCapacity,11);assert.equal(f.record.consentedCredits,0);
+ f.record.basePhotoCapacity=11;f.record.photoCapacity=11;f.record.photoSlots=[{id:'cached-unpaid',url:null,expiresAt:'2099-01-01T00:00:00Z',expired:false}];
+ await assert.rejects(prepareStoredPropertyPhotos('draft-a',{...f.options,ownerKey:'owner-a',photoCapacity:11,basePhotoCapacity:11}),error=>error.code==='PHOTO_PAYMENT_REQUIRED');assert.equal(f.uploads.length,0);
+ const restored=createPropertyPhotoSession({...f.options,ownerKey:'owner-a',photoSlots:null,basePhotoCapacity:11});await restored.ready;assert.equal(restored.getPlan().currentCapacity,10);await assert.rejects(restored.prepareForSave(),error=>error.code==='PHOTO_PAYMENT_REQUIRED');assert.equal(f.uploads.length,0);restored.cleanup();
+});
+
+test('an existing editor accepts authoritative activation before uploading a previously approved paid selection',async()=>{
+ const f=fixture(),session=createPropertyPhotoSession({...f.options,ownerKey:'owner-a'});await session.ready;await session.addFiles(Array.from({length:10},(_,i)=>file(`free-${i}.jpg`)));await session.addPaidFiles([file('paid.jpg')]);await assert.rejects(session.prepareForSave(),error=>error.code==='PHOTO_PAYMENT_REQUIRED');assert.equal(f.uploads.length,0);
+ const property={id:'existing-property',ownerId:'owner-a',photoCapacity:11,photoSlots:[{id:'active-after-payment',url:null,expiresAt:'2099-01-01T00:00:00Z',expired:false}]};await assert.rejects(session.setActivePhotoRights({...property,ownerId:'other'}),error=>error.code==='PHOTO_PAYMENT_REQUIRED');
+ await session.setActivePhotoRights(property);const receipt=await session.prepareForSave();assert.equal(receipt.photoCapacity,11);assert.equal(receipt.photoPurchaseCredits,0);assert.equal(f.uploads.length,11);session.cleanup();
 });

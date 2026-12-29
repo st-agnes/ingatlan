@@ -41,7 +41,7 @@ public sealed record DatabaseInitializationReceipt(string DeploymentId, string D
 /// <summary>One deployment-time writer; serving replicas only verify a few indexed receipt/metadata rows.</summary>
 public static class DatabaseDeployment
 {
-    public const string ProtocolVersion = "20261228-deployment-initialization-v18-reconsider";
+    public const string ProtocolVersion = "20270105-deployment-initialization-v19-photo-purchases";
     public const string ReceiptTable = "__OtthonraDeploymentInitializations";
     // Packaging tests keep this tiny serving contract aligned with the embedded fixture header.
     public const string ExpectedTestDataVersion = "20261227-test-fixtures-v24";
@@ -242,7 +242,8 @@ public static class DatabaseDeployment
                     AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@decisionReconsiderationSchema)
                     AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@discoveryAlertsSchema)
                     AND EXISTS (SELECT 1 FROM `PropertyDuplicateBackfill` WHERE `Id`=1 AND `AlgorithmVersion`=@duplicateVersion AND `CompletedAt` IS NOT NULL)
-                    AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@photoTermsSchema)) AS `ArtifactsCurrent`
+                    AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@photoTermsSchema)
+                    AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@photoPurchasesSchema)) AS `ArtifactsCurrent`
             FROM `__OtthonraDeploymentInitializations` r
             LEFT JOIN `__OtthonraNeighborhoodDataset` n ON n.`Id`=1
             LEFT JOIN `__OtthonraNeighborhoodMembership` m ON m.`Id`=1
@@ -273,6 +274,7 @@ public static class DatabaseDeployment
         command.Parameters.AddWithValue("@discoveryAlertsSchema", DiscoveryAlerts.Version);
         command.Parameters.AddWithValue("@duplicateVersion", PropertyDuplicates.Version);
         command.Parameters.AddWithValue("@photoTermsSchema", PropertyPhotoTerms.Version);
+        command.Parameters.AddWithValue("@photoPurchasesSchema", PhotoPurchases.Version);
         await using var reader = await command.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct)) throw new InvalidOperationException("The requested database deployment has not completed initialization.");
         var receipt = new DatabaseInitializationReceipt(reader.GetString(0), reader.GetString(1), reader.GetString(2),

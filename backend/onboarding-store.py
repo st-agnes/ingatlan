@@ -7,7 +7,7 @@ import subprocess
 import sys
 import uuid
 
-if os.environ.get('CI') != 'true' or len(sys.argv) not in (2, 3) or not re.fullmatch(r'[a-f0-9]{12,64}', sys.argv[1]) or len(sys.argv) == 3 and sys.argv[2] != '--schema-only':
+if os.environ.get('CI') != 'true' or len(sys.argv) not in (2, 3) or not re.fullmatch(r'[a-f0-9]{12,64}', sys.argv[1]) or len(sys.argv) == 3 and sys.argv[2] not in ('--schema-only', '--enable-photo-wallets'):
     raise SystemExit('Use only a disposable GitHub CI MySQL container.')
 
 
@@ -18,6 +18,18 @@ def query(sql):
     if result.returncode:
         raise SystemExit('The disposable onboarding database assertion failed; SQL and credentials were not printed.')
     return result.stdout.strip().splitlines()
+
+
+if len(sys.argv) == 3 and sys.argv[2] == '--enable-photo-wallets':
+    prepared = json.loads(Path('.local/onboarding-fixture.json').read_text())
+    owner_ids = [str(uuid.UUID(owner['id'])) for owner in prepared['owners']]
+    assert len(owner_ids) == 2 and len(set(owner_ids)) == 2
+    scoped = "','".join(owner_ids)
+    assert query(f"SELECT COUNT(*) FROM Users WHERE Id IN ('{scoped}') AND Email LIKE 'onboarding-%@example.test'") == ['2']
+    assert query(f"SELECT COUNT(*) FROM Users WHERE Id IN ('{scoped}') AND PhotoWalletEnabled=0") == ['2'], 'New registration must persist card-first policy even though old users default to wallet eligibility.'
+    query(f"UPDATE Users SET PhotoWalletEnabled=1 WHERE Id IN ('{scoped}') AND Email LIKE 'onboarding-%@example.test'")
+    print('Explicitly enabled wallet payment only for the two disposable onboarding SQL fixtures.')
+    raise SystemExit(0)
 
 
 for table in ['Properties', 'SearchRequests']:
@@ -40,6 +52,13 @@ for table, fields in [('Properties', ['MaxBuildability', 'MaxBuildingHeight']), 
     actual = query(f"SELECT COLUMN_NAME,NUMERIC_PRECISION,NUMERIC_SCALE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='{table}' AND COLUMN_NAME IN ('{fields[0]}','{fields[1]}') ORDER BY COLUMN_NAME")
     assert actual == [fields[0] + '\t5\t2', fields[1] + '\t6\t2'], 'Land numeric storage must match the validated API bounds.'
 if len(sys.argv) == 3:
+    assert query("SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='20270105-photo-purchase-activation'") == ['1']
+    assert query("SELECT COLUMN_DEFAULT FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Users' AND COLUMN_NAME='PhotoWalletEnabled'") == ['1'], 'The additive wallet flag must default every existing user to eligible.'
+    assert query("SELECT COUNT(*) FROM Users WHERE PhotoWalletEnabled<>1") == ['0'], 'All users from the downgraded schema must retain the existing-user policy.'
+    assert query("SELECT COLUMN_NAME,IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='PaymentOrders' AND COLUMN_NAME IN ('Purpose','PhotoPurchaseId','CheckoutUrl') ORDER BY COLUMN_NAME") == ['CheckoutUrl\tYES', 'PhotoPurchaseId\tYES', 'Purpose\tNO']
+    assert query("SELECT Credits,AmountMinor,Currency,Status,Purpose,COALESCE(PhotoPurchaseId,'NULL'),COALESCE(CheckoutUrl,'NULL') FROM PaymentOrders WHERE Id='00000000-0000-4000-8000-000000000136'") == ['20\t500000\thuf\tpending\tcredits\tNULL\tNULL'], 'Existing credit-order identity, value and status must survive both upgrade and restart.'
+    assert query("SELECT NON_UNIQUE,GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='PhotoPurchases' AND INDEX_NAME='IX_PhotoPurchases_OwnerId_RequestId' GROUP BY NON_UNIQUE") == ['0\tOwnerId,RequestId']
+    assert query("SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_NAME IN ('FK_PhotoPurchases_Users_OwnerId','FK_PhotoPurchases_Properties_PropertyId','FK_PaymentOrders_PhotoPurchases_PhotoPurchaseId')") == ['3']
     for table in ['Properties', 'SearchRequests']:
         assert query(f"SELECT COUNT(*) FROM {table}")[0] != '0', 'The legacy upgrade must retain existing entities.'
         assert query(f"SELECT COUNT(*) FROM {table} WHERE CreationRequestId IS NOT NULL OR CreationRequestHash IS NOT NULL") == ['0'], 'Existing entities must keep nullable creation receipts.'
@@ -107,6 +126,8 @@ for kind, table in [('property', 'Properties'), ('search', 'SearchRequests')]:
             slots = json.loads(query(f"SELECT PhotoSlotsJson FROM Properties WHERE Id='{entity_id}'")[0])
             assert sorted(slot['id'] for slot in slots) == sorted(str(uuid.UUID(slot_id)) for slot_id in row['photoSlotIds']), 'Retries must preserve the originally purchased rights.'
             assert len(slots) == 2, 'The initial empty-photo property creation must purchase both approved places atomically.'
+            expected_edits = 1 if row['archived'] else 0
+            assert query(f"SELECT COUNT(*) FROM PropertyParameterEdits WHERE PropertyId='{entity_id}'") == [str(expected_edits)], 'Photo-only attachment/retry must not consume the material-parameter edit allowance.'
 for owner in fixture['owners']:
     owner_id = str(uuid.UUID(owner['id']))
     assert query(f"SELECT Credits FROM Users WHERE Id='{owner_id}'") == [str(owner['credits'])]

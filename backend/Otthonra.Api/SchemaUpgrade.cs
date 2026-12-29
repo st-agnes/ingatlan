@@ -97,6 +97,10 @@ public static class SchemaUpgrade
         ("Properties", "HalfRooms", "int NULL"),
         ("Properties", "ParkingTypesJson", "longtext NULL"),
         ("SearchRequests", "HeatingTypesJson", "longtext NULL"),
+        ("Users", "PhotoWalletEnabled", "tinyint(1) NOT NULL DEFAULT TRUE"),
+        ("PaymentOrders", "Purpose", "varchar(32) NOT NULL DEFAULT 'credits'"),
+        ("PaymentOrders", "PhotoPurchaseId", "char(36) COLLATE ascii_general_ci NULL"),
+        ("PaymentOrders", "CheckoutUrl", "varchar(2048) NULL"),
         ("Users", "FirstName", "varchar(100) NOT NULL DEFAULT ''"),
         ("Users", "LastName", "varchar(100) NOT NULL DEFAULT ''"),
         ("Users", "AccountType", "varchar(20) NOT NULL DEFAULT 'private'"),
@@ -194,6 +198,7 @@ public static class SchemaUpgrade
             await UpgradePropertyDuplicates(connection, cancellationToken);
             await Execute(connection, "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`,`AppliedAt`) VALUES (@version,UTC_TIMESTAMP(6))", cancellationToken, ("version", PropertyImagesVersion));
             await UpgradePhotoTerms(connection, repairSyntheticPropertyAttributes, cancellationToken);
+            await UpgradePhotoPurchases(connection, cancellationToken);
             await UpgradeUserNames(connection, cancellationToken);
             // Must precede any EF backfill: the current model reads Position
             // directly and no longer maps the two legacy scalar columns.
@@ -739,6 +744,32 @@ public static class SchemaUpgrade
         }
         await Execute(connection, "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`,`AppliedAt`) VALUES (@version,UTC_TIMESTAMP(6))",
             cancellationToken, ("version", RequiredPropertyAttributesVersion));
+    }
+
+    private static async Task UpgradePhotoPurchases(DbConnection connection, CancellationToken ct)
+    {
+        await Execute(connection, """
+            CREATE TABLE IF NOT EXISTS `PhotoPurchases` (
+                `Id` char(36) COLLATE ascii_general_ci NOT NULL PRIMARY KEY,
+                `OwnerId` char(36) COLLATE ascii_general_ci NOT NULL,
+                `PropertyId` char(36) COLLATE ascii_general_ci NOT NULL,
+                `RequestId` char(36) COLLATE ascii_general_ci NOT NULL,
+                `Quantity` int NOT NULL, `CreditsRequired` int NOT NULL, `AmountMinor` bigint NOT NULL,
+                `Currency` varchar(10) NOT NULL, `Status` varchar(20) NOT NULL, `PaymentMethod` varchar(20) NULL,
+                `CreatedAt` datetime(6) NOT NULL, `ActivatedAt` datetime(6) NULL,
+                UNIQUE KEY `IX_PhotoPurchases_OwnerId_RequestId` (`OwnerId`,`RequestId`),
+                KEY `IX_PhotoPurchases_PropertyId_Status` (`PropertyId`,`Status`),
+                CONSTRAINT `FK_PhotoPurchases_Users_OwnerId` FOREIGN KEY (`OwnerId`) REFERENCES `Users` (`Id`) ON DELETE RESTRICT,
+                CONSTRAINT `FK_PhotoPurchases_Properties_PropertyId` FOREIGN KEY (`PropertyId`) REFERENCES `Properties` (`Id`) ON DELETE RESTRICT,
+                CONSTRAINT `CK_PhotoPurchases_Quantity` CHECK (`Quantity` BETWEEN 1 AND 100 AND `CreditsRequired`=`Quantity` AND `AmountMinor`>0)
+            ) CHARACTER SET=utf8mb4
+            """, ct);
+        await EnsureIndex(connection, "PaymentOrders", "IXPaymentOrdersPhotoPurchaseId", "CREATE INDEX `IXPaymentOrdersPhotoPurchaseId` ON `PaymentOrders` (`PhotoPurchaseId`)", ct);
+        var oldUnique = Convert.ToInt32(await Scalar(connection, "SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='PaymentOrders' AND INDEX_NAME='UXPaymentOrdersPhotoPurchaseId'", ct));
+        if (oldUnique != 0) await Execute(connection, "ALTER TABLE `PaymentOrders` DROP INDEX `UXPaymentOrdersPhotoPurchaseId`", ct);
+        var fk = Convert.ToInt32(await Scalar(connection, "SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_NAME='FK_PaymentOrders_PhotoPurchases_PhotoPurchaseId'", ct));
+        if (fk == 0) await Execute(connection, "ALTER TABLE `PaymentOrders` ADD CONSTRAINT `FK_PaymentOrders_PhotoPurchases_PhotoPurchaseId` FOREIGN KEY (`PhotoPurchaseId`) REFERENCES `PhotoPurchases` (`Id`) ON DELETE RESTRICT", ct);
+        await Execute(connection, "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`,`AppliedAt`) VALUES (@version,UTC_TIMESTAMP(6))", ct, ("version", PhotoPurchases.Version));
     }
 
     private static async Task UpgradePhotoTerms(DbConnection connection, bool repairSynthetic, CancellationToken ct)

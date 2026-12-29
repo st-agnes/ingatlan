@@ -204,7 +204,8 @@ test('an uncommitted onboarding draft can recover anonymously and upload every o
  await assert.rejects(anonymous.prepareForSave(),error=>error.code==='PHOTO_AUTH_REQUIRED');anonymous.cleanup();
  const recovered=await store.load('onboarding-handoff');assert.equal(recovered.ownerKey,null);assert.equal(await recovered.photos[1].file.text(),'original 1');
  const options={scopeId:'onboarding-handoff',store,allowOwnerChange:true,ownerKey:'owner-b',objectUrls,upload:async(file,request)=>{uploads.push({id:request.requestId,bytes:await file.text()});return {url:'https://photos.example/owner-b/'+request.requestId};}};
- const prepared=await prepareStoredPropertyPhotos('onboarding-handoff',options);
+ await assert.rejects(prepareStoredPropertyPhotos('onboarding-handoff',options),error=>error.code==='PHOTO_PAYMENT_REQUIRED');assert.equal(uploads.length,0);
+ const prepared=await prepareStoredPropertyPhotos('onboarding-handoff',{...options,basePhotoCapacity:10,photoSlots:[]});
  assert.deepEqual(uploads,[{id:id(2),bytes:'original 2'},{id:id(1),bytes:'original 1'}]);
  assert.deepEqual(prepared.images,[id(2),id(1)].map(value=>'https://photos.example/owner-b/'+value));
  assert.ok((await store.load('onboarding-handoff',{ownerKey:'owner-b'})).photos.every(row=>row.uploadedOwnerKey==='owner-b'));

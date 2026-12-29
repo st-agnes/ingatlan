@@ -32,49 +32,72 @@ if(process.argv.includes('--verify')){
  console.log('Onboarding retries preserve their exact owned entities after API restart.');
  process.exit(0);
 }
-const suffix=randomUUID(),owners=[];
+if(process.argv.includes('--prepare')){
+ const suffix=randomUUID(),owners=[];
 for(let index=0;index<2;index++){
  const session=(await api('/auth/register',{method:'POST',body:{name:`Onboarding ${index}`,email:`onboarding-${index}-${suffix}@example.test`,password:'OnboardingIntegration2026!',phone:'+36 30 555 0181',accountType:'private'}})).data;
  assert.ok(session.accessToken,'Registration must immediately return the current authenticated session');
  owners.push({id:session.user.id,token:session.accessToken});
  assert.equal((await entities(session.accessToken)).properties.length,0);assert.equal((await entities(session.accessToken)).searchRequests.length,0);
 }
+ await mkdir(resolve('.local'),{recursive:true});await writeFile(fixturePath,JSON.stringify({suffix,owners}),{mode:0o600});await chmod(fixturePath,0o600);
+ console.log('Registered only the two disposable onboarding test owners for explicit SQL wallet eligibility setup.');process.exit(0);
+}
+const {suffix,owners}=JSON.parse(await readFile(fixturePath,'utf8'));
 const creationRequestId=randomUUID(),rows=[];
 const property={condition:'Jó',floor:1,buildingFloors:3,hideStreet:true,hideHouseNumber:true,title:'Saját szerkeszthető otthon',locationId:'city:Debrecen',city:'Debrecen',district:'',type:'Lakás',price:50000000,area:60,wholeRooms:2,halfRooms:1,rooms:2.5,images:[],balcony:false,elevator:false,description:'PRIVATE-ONBOARDING-DESCRIPTION',street:'OTTHONRA TEST',houseNumber:'1',postalCode:null};
 const search={title:'Saját szerkeszthető keresés',locationIds:['city:Debrecen'],city:'Debrecen',type:'Lakás',minPrice:null,maxPrice:55000000,minArea:54,maxArea:66,minRooms:null,maxRooms:3,balcony:false,elevator:false,description:'PRIVATE-ONBOARDING-DESCRIPTION'};
 for(const [kind,path,body,field] of [['property','/properties',property,'properties'],['search','/searches',search,'searchRequests']]){
  const token=owners[0].token,keyed={...body,creationRequestId,...(kind==='property'?{photoCapacity:12,photoPurchaseCredits:2}:{})};
- if(kind==='property'){
-  for(const owner of owners)await api('/credits/demo-topup',{token:owner.token,method:'POST',body:{amount:20}});
-  const before=(await api('/me',{token})).data.credits,ledger=(await api('/credits/ledger',{token})).data;
-  await api(path,{token,method:'POST',body:{...keyed,creationRequestId:randomUUID(),photoCapacity:110,photoPurchaseCredits:100},status:402});
-  assert.equal((await entities(token)).properties.length,0,'An unaffordable initial purchase must roll back the property');
-  assert.equal((await api('/me',{token})).data.credits,before);assert.deepEqual((await api('/credits/ledger',{token})).data,ledger,'An unaffordable initial purchase must not persist a charge');
- }
  const beforeCredits=(await api('/me',{token})).data.credits;
  await api(path,{method:'POST',body:keyed,status:401});
  const concurrent=await Promise.all(Array.from({length:8},()=>api(path,{token,method:'POST',body:keyed,status:[200,201]})));
  assert.equal(concurrent.filter(result=>result.status===201).length,1,'One concurrent request must perform creation');
  const ids=new Set(concurrent.map(result=>result.data.id));assert.equal(ids.size,1,'Concurrent retry must return one entity ID');
- const id=concurrent[0].data.id,photoSlots=kind==='property'?concurrent[0].data.photoSlots:null;
- if(photoSlots){
-  assert.equal(photoSlots.length,2);assert.ok(photoSlots.every(slot=>slot.url===null&&!slot.expired));
-  assert.equal(concurrent[0].data.images.length,0,'The initial paid-right purchase must not require uploaded images');
-  assert.equal(concurrent[0].data.availablePhotoSlots,12);
- }
- rows.push({kind,id,ownerId:owners[0].id,creationRequestId,archived:true,...(photoSlots?{photoSlotIds:photoSlots.map(slot=>slot.id)}:{})});
+ const id=concurrent[0].data.id;let photoSlots=null,changedAttributes=null;
  assert.equal((await entities(token))[field].length,1,'Concurrent retry must create exactly one owned row');
  assert.equal((await api(path,{token,method:'POST',body:keyed})).data.id,id);
- assert.equal((await api('/me',{token})).data.credits,beforeCredits-(kind==='property'?2:0),'Concurrent and repeated creation must charge approved empty rights exactly once');
+ if(kind==='property'){
+  assert.equal((await api(`/properties/creation-receipts/${creationRequestId}`,{token})).data.id,id,'An authenticated receipt lookup must recover this owner’s already committed creation');
+  await api(`/properties/creation-receipts/${creationRequestId}`,{token:owners[1].token,status:404});
+  await api(`/properties/creation-receipts/${randomUUID()}`,{token,status:404});
+  await api(`/properties/creation-receipts/${creationRequestId}`,{status:401});
+ }
+
+ assert.equal((await api('/me',{token})).data.credits,beforeCredits,'Creating a pending purchase must never debit credits');
+ if(kind==='property'){
+  const created=concurrent[0].data;
+  assert.equal(created.photoSlots.length,0);assert.equal(created.pendingPhotoSlotCount,2);assert.equal(created.images.length,0);assert.equal(created.availablePhotoSlots,10);
+  assert.equal(created.pendingPhotoPurchaseIds.length,1);const purchaseId=created.pendingPhotoPurchaseIds[0],purchasePath=`${path}/${id}/photo-purchases/${purchaseId}`;
+  const pending=(await api(purchasePath,{token})).data;assert.equal(pending.purchase.status,'pending');assert.equal(pending.purchase.creditPaymentAllowed,true);
+  const unpaidPhotos=Array.from({length:12},(_,index)=>`https://photos.example.test/onboarding/${suffix}/${index}.webp`);
+  await api(`${path}/${id}/photos`,{token,method:'PUT',body:{images:unpaidPhotos},status:409});
+  await api(`${path}/${id}/photos`,{token:owners[1].token,method:'PUT',body:{images:unpaidPhotos},status:404});
+  changedAttributes={title:'Másik lapon időközben módosított hirdetés',price:body.price+1000000,area:65};
+  await api(`${path}/${id}`,{token,method:'PUT',body:{...body,...changedAttributes,images:[]}});
+
+  await api(purchasePath+'/credits',{token,method:'POST',body:{requestId:randomUUID()},status:402});
+  assert.equal((await entities(token)).properties.length,1,'A payment failure must preserve the created property');
+  assert.equal((await api('/me',{token})).data.credits,beforeCredits);assert.equal((await api(purchasePath,{token})).data.purchase.status,'pending');
+  assert.equal((await api('/credits/ledger',{token})).data.length,0,'An unaffordable payment must persist no debit');
+  for(const owner of owners)await api('/credits/demo-topup',{token:owner.token,method:'POST',body:{amount:20}});
+  const paid=await Promise.all(Array.from({length:8},()=>api(purchasePath+'/credits',{token,method:'POST',body:{requestId:randomUUID()}})));
+  assert.ok(paid.every(result=>result.data.purchase.status==='active'));photoSlots=paid[0].data.property.photoSlots;
+  assert.equal(photoSlots.length,2);assert.ok(photoSlots.every(slot=>slot.url===null&&!slot.expired));
+  assert.ok(paid.every(result=>JSON.stringify(result.data.property.photoSlots)===JSON.stringify(photoSlots)),'Concurrent payment retries retain the original slot identities/expiry');
+  assert.equal((await api('/me',{token})).data.credits,18,'Only a confirmed payment may debit credits, exactly once');
+ }
+ rows.push({kind,id,ownerId:owners[0].id,creationRequestId,archived:true,...(photoSlots?{photoSlotIds:photoSlots.map(slot=>slot.id)}:{})});
  if(photoSlots){
   const photos=Array.from({length:12},(_,index)=>`https://photos.example.test/onboarding/${suffix}/${index}.webp`);
-  const attached=(await api(`${path}/${id}`,{token,method:'PUT',body:{...body,images:photos,photoCapacity:12,photoPurchaseCredits:0}})).data;
+  const attached=(await api(`${path}/${id}/photos`,{token,method:'PUT',body:{images:photos}})).data;
+  for(const [key,value]of Object.entries(changedAttributes))assert.equal(attached[key],value,'Finishing old photo work must preserve newer property '+key);
   assert.deepEqual(attached.images,photos);assert.deepEqual(attached.photoSlots.map(slot=>slot.id),photoSlots.map(slot=>slot.id));
   assert.deepEqual(attached.photoSlots.map(slot=>slot.expiresAt),photoSlots.map(slot=>slot.expiresAt));
-  await api(`${path}/${id}`,{token,method:'PUT',body:{...body,images:photos,photoCapacity:12,photoPurchaseCredits:0}});
+  await api(`${path}/${id}/photos`,{token,method:'PUT',body:{images:photos}});
   const replay=(await api(path,{token,method:'POST',body:keyed})).data;
   assert.equal(replay.id,id);assert.deepEqual(replay.images,photos,'Replaying the original empty-photo creation receipt must preserve later attachments');
-  assert.equal((await api('/me',{token})).data.credits,beforeCredits-2,'Attaching or retrying images must reuse purchased rights without another debit');
+  assert.equal((await api('/me',{token})).data.credits,18,'Attaching or retrying images must reuse purchased rights without another debit');
   const charges=(await api('/credits/ledger',{token})).data.filter(entry=>entry.amount<0);
   assert.equal(charges.length,1);assert.equal(charges[0].amount,-2);
  }
@@ -84,8 +107,11 @@ for(const [kind,path,body,field] of [['property','/properties',property,'propert
  await api(`${path}/${id}`,{token:owners[1].token,method:'DELETE',status:404});
  await api(`${path}/${id}`,{token,method:'DELETE',status:204});
  const archived=(await api(path,{token,method:'POST',body:keyed})).data;assert.equal(archived.id,id);assert.equal(archived.archived,true,'A retry must preserve the original archive state');
+ if(kind==='property')assert.equal((await api(`/properties/creation-receipts/${creationRequestId}`,{token})).data.archived,true,'An archived creation receipt must remain recoverable without recreating the ad');
  assert.equal((await entities(token))[field].length,0,'Replaying an archived receipt must not recreate an active entity');
- const other=(await api(path,{token:owners[1].token,method:'POST',body:keyed,status:201})).data;assert.notEqual(other.id,id,'The creation key must be scoped to its owner');rows.push({kind,id:other.id,ownerId:owners[1].id,creationRequestId,archived:false,...(kind==='property'?{photoSlotIds:other.photoSlots.map(slot=>slot.id)}:{})});
+ let other=(await api(path,{token:owners[1].token,method:'POST',body:keyed,status:201})).data;assert.notEqual(other.id,id,'The creation key must be scoped to its owner');
+ if(kind==='property')other=(await api(`${path}/${other.id}/photo-purchases/${other.pendingPhotoPurchaseIds[0]}/credits`,{token:owners[1].token,method:'POST',body:{requestId:randomUUID()}})).data.property;
+ rows.push({kind,id:other.id,ownerId:owners[1].id,creationRequestId,archived:false,...(kind==='property'?{photoSlotIds:other.photoSlots.map(slot=>slot.id)}:{})});
  for(const legacyBody of [body,body,{...body,creationRequestId:null},{...body,creationRequestId:null}]){
   const fresh=(await api(path,{token,method:'POST',body:legacyBody,status:201})).data;
   assert.ok(!rows.some(row=>row.id===fresh.id),'Old clients without a key must still create independent entities');rows.push({kind,id:fresh.id,ownerId:owners[0].id,creationRequestId:null,archived:false});
@@ -97,4 +123,4 @@ const serialized=JSON.stringify(landing);assert.ok(!serialized.includes(creation
 for(const row of rows)assert.ok(!serialized.includes(row.id),'Anonymous teasers must not reveal source entity IDs');
 for(const owner of owners)owner.credits=(await api('/me',{token:owner.token})).data.credits;
 await mkdir(resolve('.local'),{recursive:true});await writeFile(fixturePath,JSON.stringify({owners,rows}),{mode:0o600});await chmod(fixturePath,0o600);
-console.log('Onboarding MySQL API: concurrent/repeated creation, atomic empty paid-place purchase, insufficient-credit rollback, attachment/replay without extra billing, archived replay, conflict rejection, empty key, owner/kind scoping, old clients, immediate registration and DTO privacy passed.');
+console.log('Onboarding MySQL API: concurrent/repeated creation, atomic inactive paid-place allocation, payment-only debit, insufficient-payment preservation, attachment/replay without extra billing, archived replay, conflict rejection, empty key, owner/kind scoping, old clients, immediate registration and DTO privacy passed.');

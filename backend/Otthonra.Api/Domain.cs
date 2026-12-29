@@ -142,13 +142,18 @@ public static class Rules
         else { LandAttributes.Clear(p); PropertyAttributes.Apply(p, i); p.Balcony = house ? null : i.Balcony; p.Elevator = !house && i.Elevator; }
         CommercialAttributes.Apply(p, i);
         p.Archived = i.Archived;
-        var images = i.Images ?? [];
+        p.ImagesJson = ValidateImages(i.Images);
+    }
+    public static string ValidateImages(string[]? supplied)
+    {
+        var images = supplied ?? [];
         var photoCapacity = PropertyPhotoCapacity.Maximum;
         if (images.Length > photoCapacity || images.Distinct(StringComparer.Ordinal).Count() != images.Length
             || images.Any(x => !Uri.TryCreate(x, UriKind.Absolute, out var uri) || uri.Scheme != "https" || uri.UserInfo.Length > 0 || x.Length > 2000))
             throw new ApiException(400, $"Legfeljebb {photoCapacity} különböző HTTPS-kép adható meg.");
-        p.ImagesJson = System.Text.Json.JsonSerializer.Serialize(images);
-        if (p.ImagesJson.Length > 65536) throw new ApiException(400, "A képhivatkozások összesen legfeljebb 64 KiB hosszúak lehetnek.");
+        var json = System.Text.Json.JsonSerializer.Serialize(images);
+        if (json.Length > 65536) throw new ApiException(400, "A képhivatkozások összesen legfeljebb 64 KiB hosszúak lehetnek.");
+        return json;
     }
     public static void Apply(SearchRequest s, SearchInput i)
     {

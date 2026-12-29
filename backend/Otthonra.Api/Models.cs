@@ -25,6 +25,7 @@ public sealed class User
     public string PasswordHash { get; set; } = "";
     public string AccountType { get; set; } = AccountTypes.Private;
     public int Credits { get; set; }
+    public bool PhotoWalletEnabled { get; set; } = true;
     public int FeedbackPassCounter { get; set; }
     public string? ActiveKind { get; set; }
     public Guid? ActiveEntityId { get; set; }
@@ -409,6 +410,7 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
     protected override void OnModelCreating(ModelBuilder b)
     {
         Payments.Configure(b);
+        PhotoPurchases.Configure(b);
         SellerFeedbackSchema.Configure(b);
         DiscoveryAlerts.ConfigureModel(b);
         b.Entity<User>().ToTable("Users");
@@ -603,6 +605,8 @@ public static class Dto
         var owned = JsonSerializer.SerializeToElement(result, new JsonSerializerOptions(JsonSerializerDefaults.Web))
             .EnumerateObject().ToDictionary(field => field.Name, field => (object?)field.Value.Clone(), StringComparer.Ordinal);
         var photoNow = DateTime.UtcNow;
+        owned["pendingPhotoPurchaseIds"] = PropertyPhotoTerms.Read(p).Where(slot => slot.ExpiresAt is null).Select(slot => slot.PurchaseId!.Value).Distinct().ToArray();
+        owned["pendingPhotoSlotCount"] = PropertyPhotoTerms.Read(p).Count(slot => slot.ExpiresAt is null);
         owned["photoCapacity"] = PropertyPhotoTerms.Capacity(p, photoNow);
         owned["photoSlots"] = PropertyPhotoTerms.OwnedSlots(p, photoNow);
         owned["expiredPhotoCount"] = PropertyPhotoTerms.ExpiredCount(p, photoNow);

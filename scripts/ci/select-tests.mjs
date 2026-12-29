@@ -106,7 +106,7 @@ assign([
   'LocationRelationshipConcurrencyTests', 'LocationStorageSchemaTests', 'LocationTests',
   'MatchingGeographyTests', 'MatchingRankingTests', 'MatchingTests',
   'NeighborhoodMatchingTests', 'NeighborhoodRuntimeDataTests', 'NotificationVisitsTests',
-  'PasswordValidationTests', 'PaymentSignatureTests', 'PhoneRequirementTests', 'PrebuiltStreetCatalogParityTests',
+  'PasswordValidationTests', 'PaymentSignatureTests', 'PhotoPaymentTests', 'PhoneRequirementTests', 'PrebuiltStreetCatalogParityTests',
   'PrebuiltStreetIndexFormatTests', 'PropertyAddressValidationTests', 'PropertyAttributeTests', 'PropertyGeocodingTests', 'PropertyMapLocationTests', 'CommercialAttributesTests',
   'PublicBudgetPublicTests', 'PublicBudgetTests', 'PublicLandingTests',
   'PublicListingConnectionsTests', 'PublicListingContextTests', 'PublicListingsTests',
@@ -181,7 +181,7 @@ export const FULL_VALIDATION_PATHS = Object.freeze([
   'backend/Otthonra.Api/PropertyMapLocation.cs',
   'backend/Otthonra.Api/CommercialAttributes.cs',
   'backend/Otthonra.Api/Data/test-property-addresses.json',
-  'backend/Otthonra.Api/CreditPricing.cs', 'backend/Otthonra.Api/PropertyPhotoTerms.cs',
+  'backend/Otthonra.Api/CreditPricing.cs', 'backend/Otthonra.Api/PropertyPhotoTerms.cs', 'backend/Otthonra.Api/PropertyPhotoPurchases.cs',
   'backend/Otthonra.Api/PropertyPhotos.cs', 'backend/Otthonra.Api/R2PhotoStorage.cs', 'backend/Otthonra.Api/PropertyImageProcessor.cs',
   'backend/Otthonra.Api/PropertyImageFingerprint.cs', 'backend/Otthonra.Api/PropertyDuplicates.cs', 'backend/Otthonra.Api/PropertyParameterEdits.cs',
   // Shared persisted conversation read contract and deployment schema.

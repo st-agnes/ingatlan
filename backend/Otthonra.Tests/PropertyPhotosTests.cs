@@ -68,20 +68,12 @@ public sealed class PropertyPhotosTests
         => Assert.Equal(400, Assert.Throws<ApiException>(() => PropertyPhotoCapacity.Resolve(current, requested)).Status);
 
     [Fact]
-    public void BillingOnlyDebitsTheDeltaAndCannotPartiallyApplyAnUnaffordableExpansion()
+    public void AttachmentCannotPurchaseOrSpendCreditsBeforeASeparatePayment()
     {
         using var db = Context(); var owner = new User { Credits = 25 }; var property = new Property { OwnerId = owner.Id };
         property.ImagesJson = JsonSerializer.Serialize(Enumerable.Range(0, 11).Select(i => $"https://photos.example.test/{i}.webp"));
-        Assert.Equal(1, PropertyPhotoCapacity.Apply(property, owner, 11, db));
-        Assert.Equal(11, property.PhotoCapacity); Assert.Equal(24, owner.Credits);
-        Assert.Equal(0, PropertyPhotoCapacity.Apply(property, owner, 11, db));
-        property.ImagesJson = JsonSerializer.Serialize(Enumerable.Range(0, 16).Select(i => $"https://photos.example.test/{i}.webp"));
-        Assert.Equal(5, PropertyPhotoCapacity.Apply(property, owner, 16, db));
-        Assert.Equal(16, property.PhotoCapacity); Assert.Equal(19, owner.Credits);
-        Assert.Equal(-6, db.CreditEntries.Local.Sum(e => e.Amount)); Assert.Equal(2, db.CreditEntries.Local.Count);
-        property.ImagesJson = JsonSerializer.Serialize(Enumerable.Range(0, 40).Select(i => $"https://photos.example.test/{i}.webp"));
-        Assert.Equal(402, Assert.Throws<ApiException>(() => PropertyPhotoCapacity.Apply(property, owner, 40, db)).Status);
-        Assert.Equal(16, property.PhotoCapacity); Assert.Equal(19, owner.Credits);
+        Assert.Equal(409, Assert.Throws<ApiException>(() => PropertyPhotoTerms.Assign(property, owner, 11, db, DateTime.UtcNow, 1)).Status);
+        Assert.Equal(10, property.PhotoCapacity); Assert.Equal(25, owner.Credits); Assert.Empty(db.CreditEntries.Local);
     }
 
     [Fact]
@@ -122,7 +114,7 @@ public sealed class PropertyPhotosTests
         var connection = Environment.GetEnvironmentVariable("ConnectionStrings__MySql")!;
         Assert.Equal("otthonra_ci", new MySqlConnectionStringBuilder(connection).Database);
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(2)); var ct = deadline.Token;
-        var owner = new User { Credits = 100, Email = "photos-" + Guid.NewGuid().ToString("N") + "@example.test", Name = "Teszt Anna" };
+        var owner = new User { PhotoWalletEnabled = false, Credits = 100, Email = "photos-" + Guid.NewGuid().ToString("N") + "@example.test", Name = "Teszt Anna" };
         var foreign = new User { Email = "photos-" + Guid.NewGuid().ToString("N") + "@example.test", Name = "Teszt Péter" };
         var property = new Property { OwnerId = owner.Id, Title = "Képes ingatlan", City = "Debrecen", LocationId = "city:Debrecen", StreetId = "street:aae22ff8e2d0fa698c0291dc", HouseNumber = "1",
             Latitude = 47.53, Longitude = 21.62, Price = 60_000_000, Area = 60, Rooms = 3, Floor = 2, BuildingFloors = 5, Condition = "Jó", Building = "Tégla", HeatingType = "Gázkazán" };
@@ -149,6 +141,34 @@ public sealed class PropertyPhotosTests
                 await PropertyPhotos.BindAsync(db, row, Input(capacity), user, settings, DateTime.UtcNow, ct);
                 await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
             }
+            async Task ReserveAndPay(int capacity)
+            {
+                Guid purchaseId;
+                await using (var reserve = Context(connection))
+                {
+                    await using var tx = await reserve.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+                    var user = (await ActivityNotifications.LockUsersAsync(reserve, [owner.Id], ct)).Single();
+                    var row = (await reserve.Properties.FromSqlInterpolated($"SELECT * FROM `Properties` WHERE `Id`={property.Id} FOR UPDATE").ToListAsync(ct)).Single();
+                    var purchase = await PhotoPurchases.ReserveAsync(reserve, row, user, capacity, capacity - 10, Guid.NewGuid(), DateTime.UtcNow, ct);
+                    Assert.NotNull(purchase);purchaseId = purchase.Id;
+                    await reserve.SaveChangesAsync(ct);await tx.CommitAsync(ct);
+                }
+                if (capacity == 20)
+                {
+                    await using var denied = Context(connection);
+                    Assert.Equal(409, (await Assert.ThrowsAsync<ApiException>(() => PhotoPurchases.PayCreditsAsync(denied, owner.Id, property.Id, purchaseId, Guid.NewGuid(), DateTime.UtcNow, ct))).Status);
+                    Assert.Equal(100, (await denied.Users.AsNoTracking().SingleAsync(u => u.Id == owner.Id, ct)).Credits);
+                    Assert.Equal("pending", (await denied.Set<PhotoPurchase>().AsNoTracking().SingleAsync(p => p.Id == purchaseId, ct)).Status);
+                    Assert.Empty(await denied.CreditEntries.Where(e => e.UserId == owner.Id).ToArrayAsync(ct));
+                    // Only the disposable fixture is switched to the existing-user policy for the independent wallet concurrency proof.
+                    await setup.Database.ExecuteSqlInterpolatedAsync($"UPDATE Users SET PhotoWalletEnabled=TRUE WHERE Id={owner.Id}", ct);
+                }
+                await Task.WhenAll(Enumerable.Range(0, 8).Select(async _ => {
+                    await using var pay = Context(connection);
+                    await PhotoPurchases.PayCreditsAsync(pay, owner.Id, property.Id, purchaseId, Guid.NewGuid(), DateTime.UtcNow, ct);
+                }));
+            }
+            await ReserveAndPay(20);
             await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Save(20, asset.Url)));
             await using (var verify = Context(connection))
             {
@@ -160,7 +180,7 @@ public sealed class PropertyPhotosTests
             }
             Assert.Equal(403, (await Assert.ThrowsAsync<ApiException>(() => Save(25, stolen.Url))).Status);
             Assert.Equal(400, (await Assert.ThrowsAsync<ApiException>(() => Save(25, storage.Urls(Guid.NewGuid()).Gallery))).Status);
-            await Save(25, asset.Url); await Save(25, asset.Url);
+            await ReserveAndPay(25);await Save(25, asset.Url); await Save(25, asset.Url);
             await using (var verify = Context(connection))
             {
                 Assert.Equal(85, (await verify.Users.SingleAsync(u => u.Id == owner.Id, ct)).Credits);
@@ -168,6 +188,48 @@ public sealed class PropertyPhotosTests
                 Assert.Equal(2, await verify.CreditEntries.CountAsync(e => e.UserId == owner.Id, ct));
                 Assert.Equal(25, Dto.Strings((await verify.Properties.SingleAsync(p => p.Id == property.Id, ct)).ImagesJson).Length);
                 Assert.Contains(asset.Url, Dto.Strings((await verify.Properties.SingleAsync(p => p.Id == property.Id, ct)).ImagesJson));
+            }
+            // The first direct-card photo purchase buys and redeems the full
+            // credit amount atomically, retaining this user's prior balance.
+            Guid cardPurchaseId; Guid cardOrderId; Guid reservedSlotId;
+            var cardAt = NotificationVisits.Normalize(DateTime.UtcNow);
+            await using (var reserve = Context(connection))
+            {
+                await using var tx = await reserve.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+                var user = (await ActivityNotifications.LockUsersAsync(reserve, [owner.Id], ct)).Single();user.PhotoWalletEnabled = false;
+                var row = (await reserve.Properties.FromSqlInterpolated($"SELECT * FROM `Properties` WHERE `Id`={property.Id} FOR UPDATE").ToListAsync(ct)).Single();
+                var purchase = PhotoPurchases.Reserve(row, user, 1, Guid.NewGuid(), cardAt);purchase.PaymentMethod = "card";
+                cardPurchaseId = purchase.Id;reservedSlotId = PropertyPhotoTerms.Read(row).Single(slot => slot.PurchaseId == purchase.Id).Id;
+                var order = new PaymentOrder { UserId = user.Id, Purpose = "photo", PhotoPurchaseId = purchase.Id, Credits = 1,
+                    AmountMinor = purchase.AmountMinor, Currency = purchase.Currency, StripeSessionId = "cs_disposable_photo" };
+                cardOrderId = order.Id;reserve.AddRange(purchase, order);await reserve.SaveChangesAsync(ct);await tx.CommitAsync(ct);
+            }
+            var paidSession = JsonSerializer.SerializeToElement(new { id = "cs_disposable_photo", mode = "payment", payment_status = "paid",
+                client_reference_id = cardOrderId.ToString(), currency = CreditPricing.Currency, amount_total = CreditPricing.AmountMinor(1),
+                metadata = new { orderId = cardOrderId.ToString(), userId = owner.Id.ToString(), purpose = "photo", photoPurchaseId = cardPurchaseId.ToString(), propertyId = property.Id.ToString() } });
+            async Task<bool> ConfirmCard(bool rollback = false)
+            {
+                await using var pay = Context(connection);await using var tx = await pay.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+                var (user, row, purchase) = await PhotoPurchases.LockAsync(pay, owner.Id, property.Id, cardPurchaseId, ct);
+                var order = (await pay.Set<PaymentOrder>().FromSqlInterpolated($"SELECT * FROM `PaymentOrders` WHERE `Id`={cardOrderId} FOR UPDATE").ToListAsync(ct)).Single();
+                var changed = await Payments.ApplyPhotoPaymentLockedAsync(pay, user, row, purchase, order, paidSession, cardAt, ct);
+                await pay.SaveChangesAsync(ct);if (rollback) await tx.RollbackAsync(ct);else await tx.CommitAsync(ct);return changed;
+            }
+            Assert.True(await ConfirmCard(rollback: true));
+            await using (var rolledBack = Context(connection))
+            {
+                var user = await rolledBack.Users.SingleAsync(u => u.Id == owner.Id, ct);Assert.Equal(85, user.Credits);Assert.False(user.PhotoWalletEnabled);
+                Assert.Equal("pending", (await rolledBack.Set<PhotoPurchase>().SingleAsync(p => p.Id == cardPurchaseId, ct)).Status);
+                Assert.Null(PropertyPhotoTerms.Read(await rolledBack.Properties.SingleAsync(p => p.Id == property.Id, ct)).Single(slot => slot.Id == reservedSlotId).ExpiresAt);
+                Assert.False(await rolledBack.CreditEntries.AnyAsync(entry => entry.Id == cardOrderId || entry.Id == cardPurchaseId, ct));
+            }
+            var confirmations = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => ConfirmCard()));Assert.Single(confirmations.Where(changed => changed));
+            await using (var confirmed = Context(connection))
+            {
+                var user = await confirmed.Users.SingleAsync(u => u.Id == owner.Id, ct);Assert.Equal(85, user.Credits);Assert.True(user.PhotoWalletEnabled);
+                var ledger = await confirmed.CreditEntries.Where(entry => entry.Id == cardOrderId || entry.Id == cardPurchaseId).ToArrayAsync(ct);
+                Assert.Equal(2, ledger.Length);Assert.Equal(0, ledger.Sum(entry => entry.Amount));Assert.Contains(ledger, entry => entry.Id == cardOrderId && entry.Amount == 1);Assert.Contains(ledger, entry => entry.Id == cardPurchaseId && entry.Amount == -1);
+                Assert.Equal(cardAt.AddMonths(6), PropertyPhotoTerms.Read(await confirmed.Properties.SingleAsync(p => p.Id == property.Id, ct)).Single(slot => slot.Id == reservedSlotId).ExpiresAt);
             }
             // Simulate an old instance completing a PUT after a reset cleanup
             // finished its DELETEs but before that cleanup removes the receipt.
@@ -253,6 +315,8 @@ public sealed class PropertyPhotosTests
             await cleanup.UserNotifications.Where(n => n.UserId == owner.Id || n.UserId == foreign.Id).ExecuteDeleteAsync(ct);
             await cleanup.CreditEntries.Where(e => e.UserId == owner.Id).ExecuteDeleteAsync(ct);
             await cleanup.PropertyNeighborhoods.Where(n => n.PropertyId == property.Id).ExecuteDeleteAsync(ct);
+            await cleanup.Set<PaymentOrder>().Where(p => p.UserId == owner.Id).ExecuteDeleteAsync(ct);
+            await cleanup.Set<PhotoPurchase>().Where(p => p.OwnerId == owner.Id).ExecuteDeleteAsync(ct);
             await cleanup.Properties.Where(p => p.Id == property.Id).ExecuteDeleteAsync(ct);
             await cleanup.Users.Where(u => u.Id == owner.Id || u.Id == foreign.Id).ExecuteDeleteAsync(ct);
         }

@@ -204,7 +204,7 @@ auth.MapPost("/register", async (RegisterInput input, AppDb db) =>
     var names = UserNames.Input(input.FirstName, input.LastName, input.Name);
     var email = Rules.Email(input.Email);
     if (await db.Users.AnyAsync(x => x.Email == email)) throw new ApiException(409, "Ezzel az e-mail-címmel már létezik fiók.");
-    var user = new User { FirstName = names.FirstName, LastName = names.LastName, Email = email, Phone = phone, PasswordHash = Passwords.Hash(input.Password), AccountType = AccountTypes.RegistrationType(input.AccountType) };
+    var user = new User { PhotoWalletEnabled = false, FirstName = names.FirstName, LastName = names.LastName, Email = email, Phone = phone, PasswordHash = Passwords.Hash(input.Password), AccountType = AccountTypes.RegistrationType(input.AccountType) };
     db.Users.Add(user); await db.SaveChangesAsync(); return Results.Ok(Session(user));
 });
 auth.MapPost("/login", async (LoginInput input, AppDb db) =>
@@ -223,6 +223,7 @@ if (deployment.IsTest && builder.Configuration.GetValue<bool>("Tests:EnableDisco
     api.MapPost("/test/activity/discovery-alerts/run", async (DiscoveryAlertService alerts, CancellationToken ct) =>
         Results.Ok(new { emitted = await alerts.RunAsync(ct) }));
 api.MapPropertyPhotos();
+PhotoPurchases.Map(api);
 api.MapSellerFeedback();
 if (deployment.IsTest && builder.Configuration.GetValue<bool>("Database:SeedTestFixtures")) api.MapFeedbackTestScenario();
 api.MapGet("/me", async (AppDb db, ClaimsPrincipal principal, LikeRefundService refunds, TimeProvider clock, CancellationToken cancellationToken) =>
@@ -286,6 +287,20 @@ api.MapPut("/me/active", async (ActiveInput input, AppDb db, ClaimsPrincipal pri
     user.ActiveKind = kind; user.ActiveEntityId = input.Id; await db.SaveChangesAsync(); return Results.Ok(new { kind, id = input.Id });
 });
 api.MapGet("/properties", async (AppDb db, ClaimsPrincipal principal) => { var user = await CurrentUser(db, principal); var items = await db.Properties.AsNoTracking().Where(x => x.OwnerId == user.Id && !x.Archived).ToListAsync(); return Results.Ok(items.Select(p => Dto.Property(p, true, user.AccountType, ownerGivenName: user.FirstName))); });
+// Legacy browser saves may have lost the creation response. Wait behind the
+// original owner's transaction before authoritatively returning its receipt.
+api.MapGet("/properties/creation-receipts/{requestId:guid}", async Task<IResult> (Guid requestId, AppDb db, ClaimsPrincipal principal, CancellationToken cancellationToken) =>
+{
+    EntityCreation.ValidateRequestId(requestId);
+    await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
+    var owner = (await ActivityNotifications.LockUsersAsync(db, [principal.UserId()], cancellationToken)).SingleOrDefault()
+        ?? throw new ApiException(401, "A fiók nem található.");
+    var previous = await db.Properties.AsNoTracking().SingleOrDefaultAsync(property => property.OwnerId == owner.Id
+        && property.CreationRequestId == requestId, cancellationToken);
+    await tx.CommitAsync(cancellationToken);
+    return previous is null ? Results.NotFound(new { message = "A létrehozott ingatlan nem található." })
+        : Results.Ok(Dto.Property(previous, true, owner.AccountType, ownerGivenName: owner.FirstName));
+});
 api.MapPost("/properties", async (PropertyInput input, AppDb db, ClaimsPrincipal principal, PropertyGeocodingService geocoding, TimeProvider clock, CancellationToken cancellationToken) =>
 {
     await using var creation = await EntityCreation.BeginAsync(db, principal.UserId(), input, cancellationToken);
@@ -312,6 +327,7 @@ api.MapPost("/properties", async (PropertyInput input, AppDb db, ClaimsPrincipal
     db.Properties.Add(p);
     var now = clock.GetUtcNow().UtcDateTime;
     await PropertyPhotos.BindAsync(db, p, input, owner, app.Services.GetRequiredService<PropertyImageSettings>(), now, cancellationToken);
+    await PhotoPurchases.ReserveAsync(db, p, owner, input.PhotoCapacity, input.PhotoPurchaseCredits, creation.RequestId ?? Guid.NewGuid(), now, cancellationToken);
     await db.SaveChangesAsync(cancellationToken);
     await PropertyDuplicates.DetectAsync(db, p, now, cancellationToken);
     await creation.CommitAsync(cancellationToken);
@@ -356,6 +372,7 @@ api.MapPut("/properties/{id:guid}", async (Guid id, PropertyInput input, AppDb d
     p.CreationRequestHashVersion = creationRequestHashVersion;
     p.PublicListingKey = publicListingKey;
     await PropertyPhotos.BindAsync(db, p, input, owner, app.Services.GetRequiredService<PropertyImageSettings>(), now, cancellationToken);
+    await PhotoPurchases.ReserveAsync(db, p, owner, input.PhotoCapacity, input.PhotoPurchaseCredits, Guid.NewGuid(), now, cancellationToken);
     // Address, coordinates and memberships are one value, even when a concurrent
     // editor changed the row while this request was waiting on the provider.
     foreach (var field in new[] { nameof(Property.NoPostalAddress), nameof(Property.StreetId), nameof(Property.HouseNumber), nameof(Property.PostalCode),
@@ -366,6 +383,24 @@ api.MapPut("/properties/{id:guid}", async (Guid id, PropertyInput input, AppDb d
     if (materialChange || photosChanged) await PropertyDuplicates.DetectAsync(db, p, now, cancellationToken);
     await transaction.CommitAsync(cancellationToken);
     return Results.Ok(Dto.Property(p, true, owner.AccountType, ownerGivenName: owner.FirstName));
+}).RequireRateLimiting("property-write");
+// A resumed upload must not replay old property parameters over newer edits.
+api.MapPut("/properties/{id:guid}/photos", async (Guid id, PropertyPhotoAttachmentInput input, AppDb db, ClaimsPrincipal principal, TimeProvider clock, CancellationToken cancellationToken) =>
+{
+    if (input.Images is null) throw new ApiException(400, "Add meg a fényképek listáját.");
+    var images = Rules.ValidateImages(input.Images);var uid = principal.UserId();
+    await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
+    var owner = (await ActivityNotifications.LockUsersAsync(db, [uid], cancellationToken)).Single();
+    await PropertyDuplicates.AcquireAsync(db, cancellationToken);
+    var property = (await db.Properties.FromSqlInterpolated($"SELECT * FROM `Properties` WHERE `Id`={id} FOR UPDATE").ToListAsync(cancellationToken))
+        .SingleOrDefault(p => p.OwnerId == uid && !p.Archived) ?? throw new ApiException(404, "Az ingatlan nem található.");
+    var changed = !Dto.Strings(property.ImagesJson).Order(StringComparer.Ordinal).SequenceEqual(Dto.Strings(images).Order(StringComparer.Ordinal));
+    property.ImagesJson = images;var now = clock.GetUtcNow().UtcDateTime;
+    await PropertyPhotos.BindImagesAsync(db, property, owner, app.Services.GetRequiredService<PropertyImageSettings>(), now, cancellationToken);
+    await db.SaveChangesAsync(cancellationToken);
+    if (changed) await PropertyDuplicates.DetectAsync(db, property, now, cancellationToken);
+    await tx.CommitAsync(cancellationToken);
+    return Results.Ok(Dto.Property(property, true, owner.AccountType, ownerGivenName: owner.FirstName));
 }).RequireRateLimiting("property-write");
 api.MapDelete("/properties/{id:guid}", async (Guid id, AppDb db, ClaimsPrincipal principal, CancellationToken cancellationToken) =>
 {

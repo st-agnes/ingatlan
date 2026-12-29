@@ -404,6 +404,10 @@ public class TestDataSeedTests
         var tables = db.Model.GetEntityTypes().Select(entity => entity.GetTableName()!).Distinct().ToArray();
         Assert.Equal(tables.Length, order.Count);
         Assert.Contains("PaymentOrders", order); Assert.Contains("UserReports", order);
+        Assert.Contains("PhotoPurchases", order);
+        Assert.True(order.IndexOf("PaymentOrders") < order.IndexOf("PhotoPurchases"));
+        Assert.True(order.IndexOf("PhotoPurchases") < order.IndexOf("Properties"));
+        Assert.True(order.IndexOf("PhotoPurchases") < order.IndexOf("Users"));
         Assert.Contains("PropertyNeighborhoods", order);
         Assert.True(order.IndexOf("PropertyNeighborhoods") < order.IndexOf("Properties"));
         Assert.DoesNotContain("__OtthonraTestSeeds", order); Assert.DoesNotContain("__OtthonraSchemaVersions", order);

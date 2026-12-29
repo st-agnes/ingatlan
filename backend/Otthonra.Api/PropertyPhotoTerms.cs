@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Otthonra.Api;
 
 /// <summary>Paid rights are distinct from the ordered image list. Their identities survive rearranging/replacing images.</summary>
-public sealed record PaidPhotoSlot(Guid Id, string? Url, DateTime ExpiresAt, bool ExpiryNotified = false);
+public sealed record PaidPhotoSlot(Guid Id, string? Url, DateTime? ExpiresAt, bool ExpiryNotified = false, Guid? PurchaseId = null);
 public sealed record PhotoSlotDto(Guid Id, string? Url, DateTime ExpiresAt, bool Expired, bool IsFree = false);
 public sealed class PhotoRenewalReceipt
 {
@@ -31,20 +31,20 @@ public static class PropertyPhotoTerms
         if (string.IsNullOrWhiteSpace(property.PhotoSlotsJson)) return [];
         if (property.PhotoSlotsJson.Length > 131072) throw new InvalidOperationException("Invalid paid photo metadata.");
         var slots = JsonSerializer.Deserialize<PaidPhotoSlot[]>(property.PhotoSlotsJson, Json) ?? [];
-        if (slots.Length > PaidMaximum || slots.Any(s => s.Id == Guid.Empty || s.ExpiresAt == default || s.Url is { Length: > 2000 })
+        if (slots.Length > PaidMaximum || slots.Any(s => s.Id == Guid.Empty || s.ExpiresAt == DateTime.MinValue || s.Url is { Length: > 2000 } || s.ExpiresAt is null && (s.Url is not null || !s.PurchaseId.HasValue || s.PurchaseId == Guid.Empty))
             || slots.Select(s => s.Id).Distinct().Count() != slots.Length
             || slots.Where(s => s.Url is not null).Select(s => s.Url).Distinct(StringComparer.Ordinal).Count() != slots.Count(s => s.Url is not null))
             throw new InvalidOperationException("Invalid paid photo metadata.");
-        return slots.Select(s => s with { ExpiresAt = DateTime.SpecifyKind(s.ExpiresAt, DateTimeKind.Utc) }).ToArray();
+        return slots.Select(s => s with { ExpiresAt = s.ExpiresAt.HasValue ? DateTime.SpecifyKind(s.ExpiresAt.Value, DateTimeKind.Utc) : null }).ToArray();
     }
     public static void Write(Property property, IEnumerable<PaidPhotoSlot> value)
     {
         var slots = value.ToArray();
         property.PhotoSlotsJson = JsonSerializer.Serialize(slots, Json);
-        property.PhotoWorkAt = slots.Select(s => (DateTime?)(s.ExpiryNotified ? s.ExpiresAt + Grace : s.ExpiresAt)).Min();
+        property.PhotoWorkAt = slots.Where(s => s.ExpiresAt.HasValue).Select(s => s.ExpiryNotified ? s.ExpiresAt + Grace : s.ExpiresAt).Min();
     }
     public static PhotoSlotDto[] OwnedSlots(Property property, DateTime now) => Read(property)
-        .Select(s => new PhotoSlotDto(s.Id, s.Url, s.ExpiresAt, s.ExpiresAt <= now)).ToArray();
+        .Where(s => s.ExpiresAt.HasValue).Select(s => new PhotoSlotDto(s.Id, s.Url, s.ExpiresAt!.Value, s.ExpiresAt <= now)).ToArray();
     public static int Capacity(Property property, DateTime now) => Free + Read(property).Count(s => s.ExpiresAt > now);
     public static int ExpiredCount(Property property, DateTime now) => Read(property).Count(s => s.Url is not null && s.ExpiresAt <= now);
     public static int Available(Property property, DateTime now)
@@ -75,35 +75,17 @@ public static class PropertyPhotoTerms
         if (requestedCapacity is < Free or > Maximum) throw new ApiException(400, "Érvénytelen fényképhely-keret.");
         var supplied = urls.ToHashSet(StringComparer.Ordinal);
         var slots = Read(property).Select(s => s.Url is not null && !supplied.Contains(s.Url) ? s with { Url = null } : s)
-            .Where(s => s.Url is not null || s.ExpiresAt > now).ToList();
+            .Where(s => s.ExpiresAt is null || s.Url is not null || s.ExpiresAt > now).ToList();
         var paidUrls = slots.Where(s => s.Url is not null).Select(s => s.Url!).ToHashSet(StringComparer.Ordinal);
         var unassigned = urls.Where(url => !paidUrls.Contains(url)).Skip(Free).ToArray();
         var empty = slots.Where(s => s.ExpiresAt > now && s.Url is null).ToArray();
-        var activeCount = slots.Count(s => s.ExpiresAt > now);
-        var needed = Math.Max(0, unassigned.Length - empty.Length);
-        // Capacity alone is a bound, not consent to spend: a previously live
-        // empty slot may expire while uploading. An explicit budget can also
-        // purchase the requested empty rights before the first photo uploads.
-        if (needed > 0 && requestedCapacity is null) throw new ApiException(400, "A fizetett fényképekhez hagyd jóvá a kreditfelhasználást.");
-        var requested = Math.Max(activeCount, (requestedCapacity ?? (Free + activeCount)) - Free);
-        if (needed > requested - activeCount) throw new ApiException(400, "A kiválasztott fényképekhez szükséges új képhelyeket hagyd jóvá.");
         if (approvedCredits is < 0 or > PaidMaximum) throw new ApiException(400, "Érvénytelen fényképfeltöltési kreditkeret.");
-        var buy = Math.Max(needed, Math.Min(requested - activeCount, approvedCredits ?? 0));
-        if (buy > (approvedCredits ?? 0)) throw new ApiException(409, "A fényképhelyek időközben változtak. Ellenőrizd és hagyd jóvá a fizetett képek árát.");
-        if (slots.Count + buy > PaidMaximum) throw new ApiException(400, "Legfeljebb 100 fizetett fényképhelyed lehet ennél az ingatlannál.");
-        if (owner.Credits < buy) throw new ApiException(402, "Nincs elegendő kredited a fizetett fényképekhez.");
+        if (unassigned.Length > empty.Length) throw new ApiException(409, "Előbb fizesd ki a fényképekhez szükséges képhelyeket.");
         var toAssign = new Queue<string>(unassigned);
         for (var index = 0; index < slots.Count && toAssign.Count > 0; index++)
             if (slots[index].ExpiresAt > now && slots[index].Url is null) slots[index] = slots[index] with { Url = toAssign.Dequeue() };
-        for (var index = 0; index < buy; index++) slots.Add(new(Guid.NewGuid(), toAssign.Count > 0 ? toAssign.Dequeue() : null, now.AddMonths(6)));
-        if (buy > 0)
-        {
-            owner.Credits -= buy;
-            db.CreditEntries.Add(new CreditEntry { UserId = owner.Id, Amount = -buy, CreatedAt = now,
-                Description = $"{buy} fizetett fényképhely, fél évre" });
-        }
         Write(property, slots);
-        return buy;
+        return 0;
     }
     public static void Configure(ModelBuilder builder)
     {
@@ -150,10 +132,10 @@ public static class PropertyPhotoTerms
         Write(property, slots);
         db.CreditEntries.Add(new CreditEntry { UserId = uid, Amount = -1, CreatedAt = now, Description = "Lejárt fénykép újravásárlása, fél évre" });
         db.Set<PhotoRenewalReceipt>().Add(new() { OwnerId = uid, RequestId = requestId, PropertyId = propertyId, SlotId = slotId,
-            ExpiresAt = renewed.ExpiresAt, CreatedAt = now });
+            ExpiresAt = renewed.ExpiresAt!.Value, CreatedAt = now });
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return new { property = Dto.Property(property, true, owner.AccountType, ownerGivenName: owner.FirstName), owner.Credits, charged = 1,
-            slot = new PhotoSlotDto(renewed.Id, renewed.Url, renewed.ExpiresAt, false) };
+            slot = new PhotoSlotDto(renewed.Id, renewed.Url, renewed.ExpiresAt!.Value, false) };
     }
     /// <summary>Indexed bounded catch-up. The same owner/property lock order as writes prevents renewal/purge races.</summary>
     public static async Task<int> ProcessDueAsync(AppDb db, DateTime now, Guid? ownerId = null, CancellationToken cancellationToken = default)
@@ -184,7 +166,7 @@ public static class PropertyPhotoTerms
     {
         var slots = Read(property).ToList();
         var newlyExpired = slots.Where(s => s.Url is not null && s.ExpiresAt <= now && !s.ExpiryNotified).ToArray();
-        foreach (var group in newlyExpired.GroupBy(s => s.ExpiresAt))
+        foreach (var group in newlyExpired.GroupBy(s => s.ExpiresAt!.Value))
         {
             var key = "photo_expired:" + property.Id.ToString("D") + ":" + group.Key.Ticks;
             if (!db.UserNotifications.Local.Any(n => n.UserId == property.OwnerId && n.EventKey == key)
@@ -200,7 +182,7 @@ public static class PropertyPhotoTerms
             var assets = await db.PropertyPhotoAssets.Where(a => a.PropertyId == property.Id && purgedUrls.Contains(a.Url)).ToListAsync(ct);
             foreach (var asset in assets) { asset.PropertyId = null; asset.ExpiresAt = now; }
         }
-        Write(property, slots.Where(s => s.ExpiresAt > now || s.Url is not null && s.ExpiresAt + Grace > now)
+        Write(property, slots.Where(s => s.ExpiresAt is null || s.ExpiresAt > now || s.Url is not null && s.ExpiresAt + Grace > now)
             .Select(s => s.ExpiresAt <= now ? s with { ExpiryNotified = true } : s));
     }
 
