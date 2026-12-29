@@ -268,17 +268,19 @@ async function verifySignedInCreation(browser,viewport){
    await page.reload({waitUntil:'domcontentloaded'});await page.locator('.landing-property-card').first().waitFor();assert.equal(server.authRequests.length,1);
    if(entry==='public'){
     if(kind==='search'){await openPropertyDetail(page,viewport);await interact(viewport,page.locator('#public-listing [data-action="public-listing-new-profile"][data-kind="search"]').first());}
-    else{await startSearchSourceDraft(page,viewport);assert.equal(server.entryRequests.at(-1).kind,'search');assert.equal(server.entryRequests.at(-1).key,searchSource);}
+    else{
+     await openSearchDetail(page,viewport);await interact(viewport,page.locator('#public-listing .public-listing-actions [data-action="onboarding-start"][data-kind="property"]').first());const chooser=page.locator('.listing-entry-dialog');await chooser.waitFor();assert.equal(await chooser.locator('#listing-entry-title').innerText(),'Melyik ingatlanod lehet megfelelő ehhez a kereséshez?');assert.equal(server.entryRequests.at(-1).kind,'search');assert.equal(server.entryRequests.at(-1).key,searchSource);assert.equal(await page.locator('#entity-form').count(),0);assert.equal(server.creates.length,0);assert.deepEqual(server.activations,[]);await interact(viewport,chooser.locator('[data-action="close"]').last());await chooser.waitFor({state:'detached'});
+     await interact(viewport,page.locator('#public-listing [data-action="public-listing-new-profile"][data-kind="property"]').first());
+    }
    }
    else{
     await page.goto(origin+'/#'+(kind==='search'?'searches':'properties'),{waitUntil:'domcontentloaded'});const create=page.locator(`.page-heading [data-action="new"][data-kind="${kind}"]`);await create.waitFor();await interact(viewport,create);
    }
    await progress(page,0);assert.equal(new URL(page.url()).hash,'#onboarding');assert.equal(await page.locator('#onboarding-page #entity-form').count(),1);assert.equal(await page.locator('.modal,#sidebar,#hosted-auth-form').count(),0,'Every signed-in creation entry uses the standalone wizard');
    if(kind==='property')await choosePropertyType(page,'Lakás',locator=>interact(viewport,locator));
-   // Public search details now use their source chooser; its new-property
-   // action keeps the selected town while requiring the seller's own address.
-   if(entry==='public'&&kind==='property'){assert.match(await page.locator('#location-chips').innerText(),/Debrecen/);assert.equal(await page.locator('#f-street').inputValue(),'');assert.equal(await page.locator('#f-houseNumber').inputValue(),'');}
-   else await pickLocation(page,viewport,'location','Debrecen',city.id);
+   // The retained generic creation control opens a blank standalone wizard;
+   // the independent source chooser above must not activate or save anything.
+   await pickLocation(page,viewport,'location','Debrecen',city.id);
    if(kind==='property'){await page.locator('#f-street').fill('Böszörményi út');await page.locator('#f-houseNumber').fill('12');}
    if(kind==='search')await choosePropertyType(page,'Lakás',locator=>interact(viewport,locator));else await next(page,viewport,2);await progress(page,2);
    if(kind==='search'){await page.locator('#f-maxPrice').fill('80');await page.locator('#f-minArea').fill('50');}

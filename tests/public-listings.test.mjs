@@ -132,7 +132,8 @@ test('signed-in viewers without an active property can start the same seller cho
  for(const active of [null,{kind:'search',id:'my-search',title:'Saját keresésem'}]){
   const context={unavailableReason:active?'opposite_profile_required':'no_active_profile',active,item:null},markup=publicListingMarkup(detail,{signedIn:true,context});
   assert.ok(markup.includes(action),'The same opaque source and opposite-kind action open the existing entry chooser');
-  assert.doesNotMatch(markup,/Melyik ingatlanoddal érdeklődnél|data-action="public-listing-profiles"/,'No second incompatible-profile prompt duplicates the source chooser');
+  assert.match(markup,/Melyik ingatlanoddal érdeklődnél/);assert.match(markup,/data-action="public-listing-profiles"/);assert.match(markup,/data-action="public-listing-new-profile" data-kind="property"/,'The existing profile controls remain available beside the added source action');
+  assert.equal((markup.match(/data-action="onboarding-start"/g)||[]).length,2,'The source chooser action stays at the guest header and bottom invitation positions');assert.equal((markup.match(/id="public-listing-profile"/g)||[]).length,1);
  }
  assert.doesNotMatch(publicListingMarkup(detail,{signedIn:true}),/data-action="onboarding-start"/,'An unverified/loading context never flashes creation actions');
  assert.doesNotMatch(publicListingMarkup(detail,{signedIn:true,context:{unavailableReason:'own_listing',active:null}}),/data-action="onboarding-start"/,'Own listings retain only their existing owner actions');
