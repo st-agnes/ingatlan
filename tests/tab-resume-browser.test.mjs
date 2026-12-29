@@ -48,7 +48,7 @@ async function fixture(browser,viewport,{guest=false}={}){
   if(path==='/locations')return json({items:/Debrecen/i.test(url.searchParams.get('q')||'')?[city]:[]});
   if(path==='/property-address/validate'&&method==='POST'){const value=propertyAddressResponse(request.postDataJSON());return json(value.body,value.status);}
   if(path==='/streets')return json({items:[]});
-  if(path==='/me'&&method==='PUT'){const body=request.postDataJSON(),{firstName,lastName,email,phone}=body;server.profiles[b?'b':'a']={firstName,lastName,name:[lastName,firstName].filter(Boolean).join(' '),email,phone};return json({id:userId,...server.profiles[b?'b':'a'],accountType:'private'});}
+  if(path==='/me'&&method==='PUT'){const body=request.postDataJSON(),{firstName,lastName,email,phone}=body;server.profiles[b?'b':'a']={firstName,lastName,name:[lastName,firstName].filter(Boolean).join(' '),email,phone};return json({id:userId,...server.profiles[b?'b':'a'],accountType:'private',emailVerified:true});}
   if(path==='/email/settings'&&method==='GET')response={email:profile.email,emailVerified:true,deliveryAvailable:false,preferences:{contactRequests:true,matches:true,messages:true,discovery:true,accountActivity:true}};
   else if(path==='/me'&&method==='GET')response={id:userId,...profile,accountType:'private',credits:100,unreadNotificationCount:0};
   else if(path==='/me/entities')response={properties:[property(id.owned,userId,b?'NEW_ACCOUNT_PROPERTY_CANARY':'OLD_ACCOUNT_PROPERTY_CANARY')],searchRequests:[search(userId)],active:{kind:'search',id:id.search},decisions:[],reportedOwnerIds:[],reportedEntities:[]};
@@ -113,8 +113,8 @@ async function readResponsiveness(browser,viewport){
   assert.equal(await page.locator('#f-name').inputValue(),'Még nem mentett név','Late readonly data must preserve a dirty settings form');
   assert.equal(await page.locator('#f-lastName').inputValue(),'Megőrzendő vezetéknév','Late readonly data must preserve the separate family name too');
   assert.equal(await page.evaluate(()=>globalThis.profileNode===document.getElementById('profile-form')),true,'Refreshing must preserve input focus and mounted form nodes');
-  const profileSaved=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/me'&&response.request().method()==='PUT');
-  await interact(viewport,page.locator('#profile-form button[type="submit"]'));assert.equal((await profileSaved).status(),200);
+  await page.waitForFunction(()=>typeof document.getElementById('email-preferences-form')?.matches==='function');
+  const [profileSaved]=await Promise.all([page.waitForResponse(response=>new URL(response.url()).pathname==='/api/me'&&response.request().method()==='PUT'),interact(viewport,page.locator('#profile-form button[type="submit"]'))]);assert.equal(profileSaved.status(),200);
   await page.locator('#workspace-refresh-status').waitFor({state:'hidden',timeout:5000});
   const profileWrites=server.posts.filter(item=>item.path==='/me'&&item.method==='PUT');assert.equal(profileWrites.length,1);assert.deepEqual(profileWrites[0].body,{firstName:'Még nem mentett név',lastName:'Megőrzendő vezetéknév',email:'a@example.test',phone:'+36305550149'});assert.equal(server.profiles.a.name,'Megőrzendő vezetéknév Még nem mentett név','A real submit Event must retain both name fields before awaiting refresh');
   assert.equal(await page.locator('#f-name').inputValue(),'Még nem mentett név');

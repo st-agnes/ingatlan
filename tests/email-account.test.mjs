@@ -23,8 +23,9 @@ test('account pages require an explicit action and never echo a private link tok
 });
 test('settings preserve separate notification categories and show disabled delivery honestly',()=>{
  const markup=emailSettingsMarkup({settings:{email:'pelda@example.test',emailVerified:false,deliveryAvailable:false,preferences}});
- assert.match(markup,/levélküldés.*nincs bekapcsolva/);assert.match(markup,/data-action="email-resend-verification" disabled/);assert.match(markup,/name="messages">/);assert.match(markup,/name="contactRequests" checked/);
+ assert.match(markup,/levélküldés.*nincs bekapcsolva/);assert.match(markup,/data-action="email-resend-verification" disabled/);assert.match(markup,/name="emailPreference-messages" data-email-preference="messages">/);assert.match(markup,/name="emailPreference-contactRequests" data-email-preference="contactRequests" checked/);
  assert.doesNotMatch(emailSettingsMarkup({settings:{emailVerified:true,deliveryAvailable:true,preferences}}),/data-action="email-resend-verification"/);
+ assert.doesNotMatch(markup,/name="(?:matches|submit|reset|elements)"/,'Preference controls cannot shadow HTMLFormElement methods');
 });
 
 test('email verification is an explicit six-digit same-tab code form with gesture-only paste',()=>{
