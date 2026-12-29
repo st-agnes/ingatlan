@@ -31,7 +31,7 @@ A fizetés elindításának hálózati ismétléseihez a Stripe-kérés rendelé
 
 A sémát új adatbázisnál az EF `EnsureCreated` hozza létre; a meglévő adatbázis bővítését a verziózott `SchemaUpgrade` végzi a telepítési inicializálóban. A kiszolgáló példányok induláskor nem alakítják át a sémát.
 
-Saját Stripe tesztmódban ellenőrizendő: sikeres fizetés egyszeri jóváírással, visszamondott fizetés jóváírás nélkül, hibás/lejárt aláírás elutasítása, ugyanazon esemény ismételt és párhuzamos kézbesítése, eltérő összeg elutasítása. A munkakörnyezetben nem állt rendelkezésre Stripe-kulcs vagy futó .NET/MySQL, ezért élő vagy tesztmódú Stripe-végpontot nem hívtunk, és fizetés nem történt.
+Saját Stripe tesztmódban ellenőrizendő: sikeres fizetés egyszeri jóváírással, visszamondott fizetés jóváírás nélkül, hibás/lejárt aláírás elutasítása, ugyanazon esemény ismételt és párhuzamos kézbesítése, eltérő összeg elutasítása. Az automatizált tesztek a fizetési szolgáltatót helyettesített HTTP-válaszokkal ellenőrzik. Saját Stripe-kulcs nélkül külső Stripe-végpontot nem hívtunk, és fizetés nem történt.
 
 
 ## Fizetett fényképhelyek

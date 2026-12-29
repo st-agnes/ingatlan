@@ -2684,7 +2684,7 @@ test('search editor exposes named stages, validates the current topic and retain
 });
 
 test('seller wizard preserves required house plot, nullable amenities, image URLs and multiple parking choices through backtracking',async()=>{
- const t=await setup(),before=t.model.getState(),saved=[],save=t.model.saveEntity;t.model.saveEntity=(...args)=>{saved.push(args);return save(...args);};
+ const t=await setup(),before=t.model.getState(),saved=[],attached=[],writes=[],save=t.model.saveEntity,attach=t.model.attachPropertyPhotos;t.model.saveEntity=(...args)=>{writes.push('create');saved.push(args);return save(...args);};t.model.attachPropertyPhotos=(...args)=>{writes.push('attach');attached.push(args);return attach(...args);};
  t.ui.openEditor('property');const html=t.document.getElementById('app').innerHTML;
  await chooseEditorType(t,'Ház');
  for(const label of ['Helyszín','Ingatlan típusa','Ár és méret','Ingatlanjellemzők','Felszereltség','Képek és leírás'])assert.ok(html.includes(label),label);
@@ -2703,8 +2703,8 @@ test('seller wizard preserves required house plot, nullable amenities, image URL
  await editorAction(t,'editor-step-button-2');assert.equal(editorStep(t),2);assert.equal(t.document.getElementById('f-lotArea').value,'720');
  await editorAction(t,'editor-step-button-4');assert.equal(t.document.getElementById('f-insulated').value,'false');assert.equal(t.document.getElementById('f-solarPanels').value,'');assert.equal(editorChoice(t,'parkingTypes','Garázs').checked,true);
  await editorAction(t,'editor-step-button-5');assert.match(t.document.getElementById('property-images').value,/kert\.jpg/);assert.equal(saved.length,0);
- submitEditor(t);await settle();assert.equal(saved.length,2);assert.equal(saved[0][2],undefined);assert.deepEqual(saved[0][1].images,[],'Property creation precedes attaching the selected images');
- const result=t.model.getState().properties.find(item=>item.title==='Lépésenként megőrzött családi ház');assert.ok(result);assert.equal(saved[1][2],result.id,'The second save attaches images to the created property');assert.equal(t.model.getState().properties.filter(item=>item.title===result.title).length,1);assert.equal(result.lotArea,720);assert.equal(result.insulated,false);assert.equal(result.airConditioning,true);assert.equal(result.solarPanels,null);assert.equal(result.wholeRooms,3);assert.equal(result.halfRooms,1);
+ submitEditor(t);await settle();assert.equal(saved.length,1);assert.equal(attached.length,1);assert.deepEqual(writes,['create','attach']);assert.equal(saved[0][2],undefined);assert.deepEqual(saved[0][1].images,[],'Property creation precedes attaching the selected images');
+ const result=t.model.getState().properties.find(item=>item.title==='Lépésenként megőrzött családi ház');assert.ok(result);assert.equal(attached[0][0],result.id,'Photo-only attachment targets the created property');assert.deepEqual(Object.keys(attached[0][1]),['images']);assert.equal(t.model.getState().properties.filter(item=>item.title===result.title).length,1);assert.equal(result.lotArea,720);assert.equal(result.insulated,false);assert.equal(result.airConditioning,true);assert.equal(result.solarPanels,null);assert.equal(result.wholeRooms,3);assert.equal(result.halfRooms,1);
  assert.deepEqual([...result.parkingTypes],['Udvari beálló','Garázs']);assert.deepEqual([...result.images],['https://example.test/elol.jpg','https://example.test/kert.jpg']);assert.equal(result.floor,null);assert.equal(result.balcony,null);assert.equal(result.elevator,false);
  assert.deepEqual(t.model.getState().active,before.active);
 });
