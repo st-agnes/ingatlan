@@ -1362,6 +1362,18 @@ export function createModel(storage=globalThis.localStorage, now=()=>new Date().
         return photoVisibleEntity(entity,s.users,undefined,s.userId);
       });
     },
+    attachPropertyPhotos(id,{images}={}) {
+      if(!Array.isArray(images)||images.length>MAX_PROPERTY_PHOTOS||images.some(url=>typeof url!=='string'||!url||!/^(https?:\/\/|\/assets\/|data:image\/(png|jpe?g|webp|gif);base64,)/i.test(url)))throw new Error(`Legfeljebb ${MAX_PROPERTY_PHOTOS} érvényes fényképet adj meg.`);
+      if(new Set(images).size!==images.length)throw new Error('Egy fénykép csak egyszer szerepelhet.');
+      return transact(s=>{
+        const property=own(s,'property',id);if(!property||property.archived)throw new Error('Ez az ingatlan nem szerkeszthető.');
+        const time=storedInstant(now()),selected=new Set(images),slots=paidPhotoSlots(property).map(slot=>({...slot,url:slot.url&&selected.has(slot.url)?slot.url:null})).filter(slot=>slot.url||storedInstant(slot.expiresAt)>time);
+        const assigned=new Set(slots.map(slot=>slot.url).filter(Boolean)),extra=images.filter(url=>!assigned.has(url)).slice(10),empty=slots.filter(slot=>!slot.url&&storedInstant(slot.expiresAt)>time);
+        if(extra.length>empty.length)throw new Error('Előbb aktiváld a szükséges fényképhelyeket.');
+        extra.forEach((url,index)=>{empty[index].url=url;});property.images=[...images];property.photoSlots=slots;
+        return photoVisibleEntity(property,s.users,undefined,s.userId);
+      });
+    },
     renewPropertyPhotoSlot(id,slotId,{requestId}={}) {
       if(typeof id!=='string'||!id||typeof slotId!=='string'||!slotId)throw new Error('Érvénytelen ingatlan- vagy fényképazonosító.');
       if(typeof requestId!=='string'||!/^([\da-f]{8}-([\da-f]{4}-){3}[\da-f]{12})$/i.test(requestId)||/^0{8}-(?:0{4}-){3}0{12}$/.test(requestId))throw new Error('Érvénytelen újravásárlási azonosító.');

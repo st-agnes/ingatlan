@@ -248,12 +248,13 @@ async function setup(options={}){
  delete demoModel.findLocations;delete demoModel.findStreets;
  const apiModel=Object.assign({...demoModel},{mode:'api'},options.apiOverrides||{});
  let fixtureAccountSnapshot=null;const fixtureStateReader=apiModel.getState;apiModel.getState=(...args)=>{const response=fixtureStateReader(...args);if(response?.then)return response.then(value=>{fixtureAccountSnapshot=value;return value;});fixtureAccountSnapshot=response;return response;};
+ const fixtureSaveEntity=apiModel.saveEntity;apiModel.saveEntity=async(...args)=>{const saved=await fixtureSaveEntity(...args);return args[0]==='property'&&saved?{ownerId:fixtureAccountSnapshot?.user?.id||demoModel.userId,photoCapacity:10,photoSlots:[],pendingPhotoPurchaseIds:[],pendingPhotoSlotCount:0,...saved}:saved;};
  if(options.apiOverrides?.feed&&!options.apiOverrides?.recommendations)apiModel.recommendations=async request=>{const items=await apiModel.feed(request);return {items,stage:items.length?'exact':'empty'};};
  if(options.apiOverrides?.matches&&!options.apiOverrides?.matchesPage)apiModel.matchesPage=async({limit=50,cursor=null,signal}={})=>{const rows=await apiModel.matches({activeOnly:true,messageMode:'none',...(signal?{signal}:{})}),items=Array.isArray(rows)?rows:rows?.items||[],offset=cursor?Number(cursor.replace('fixture-match-offset-','')):0;return {active:fixtureAccountSnapshot?.active||demoModel.getState().active,items:items.slice(offset,offset+limit),total:items.length,offset,limit,hasMore:offset+limit<items.length,nextCursor:offset+limit<items.length?'fixture-match-offset-'+(offset+limit):null,snapshotAt:new Date().toISOString()};};
 
  let selected=options.hosted?(options.authenticated?apiModel:null):demoModel;
  const animationFrames=new Map();let animationFrameSerial=0;const photoGalleries=[],carouselMounts=[],landingBatchCalls=[];
- const timers=[],connected=[],disconnected=[],landingCalls=[],landingSignals=[],windowEvents={},windowListeners=new Map(),regionStorage=options.regionStorage instanceof Map?options.regionStorage:new Map(Object.entries(options.regionStorage||{})),maps=[],pointPickers=[];
+ const timers=[],connected=[],disconnected=[],navigations=[],landingCalls=[],landingSignals=[],windowEvents={},windowListeners=new Map(),regionStorage=options.regionStorage instanceof Map?options.regionStorage:new Map(Object.entries(options.regionStorage||{})),maps=[],pointPickers=[];
  const tabStorage=options.sessionStorage instanceof Map?options.sessionStorage:new Map(Object.entries(options.sessionStorage||{}));
  const entrySessionStorage={getItem:key=>tabStorage.get(key)||null,setItem:(key,value)=>tabStorage.set(key,value),removeItem:key=>tabStorage.delete(key)};
  let currentHash=options.hash??(options.pathname&&options.pathname!=='/'?'':options.hosted&&!options.authenticated?'#login':'');
@@ -274,8 +275,9 @@ async function setup(options={}){
   // File/IndexedDB behavior belongs to property-photo-browser. This fixture
   // retains legacy image serialization without pretending to implement files.
   openPropertyPhotoGallery:options=>{const call={...options,closed:false};photoGalleries.push(call);return()=>{if(call.closed)return;call.closed=true;options.onClose?.();};},
-  attachPropertyPhotoEditor:async(_container,options)=>{const images=()=>{const field=document.getElementById('property-images');return field?String(field.value||'').split('\n').map(value=>value.trim()).filter(Boolean):[...(options.images||[])];},serialize=()=>({images:images(),photoCapacity:options.photoCapacity??10});return{getImages:images,getStoredImages:images,getPhotoCapacity:()=>options.photoCapacity??10,serialize,flush:async()=>{},validateForSave:async()=>{},prepareForSave:async()=>serialize(),setOwnerKey:async()=>{},commit:async()=>{},cleanup(){},dispose(){}};},
+  attachPropertyPhotoEditor:async(_container,options)=>{let currentCapacity=options.basePhotoCapacity??options.photoCapacity??10;const images=()=>{const field=document.getElementById('property-images');return field?String(field.value||'').split('\n').map(value=>value.trim()).filter(Boolean):[...(options.images||[])];},plan=()=>({count:images().length,currentCapacity,photoCapacity:Math.max(currentCapacity,images().length),cost:Math.max(0,images().length-currentCapacity)}),serialize=()=>({images:images(),photoCapacity:plan().photoCapacity,photoPurchaseCredits:plan().cost});return{getImages:images,getStoredImages:images,getPhotoCapacity:()=>plan().photoCapacity,getPlan:plan,serialize,flush:async()=>{},validateForSave:async()=>plan(),prepareForSave:async()=>serialize(),setOwnerKey:async()=>{},setActivePhotoRights:async property=>{currentCapacity=property.photoCapacity;},commit:async()=>{},cleanup(){},dispose(){}};},
   createPhotoUploadProgress:options.createPhotoUploadProgress||(()=>({clear(){},update(){},saving(){}})),
+  prepareStoredPropertyPhotoTerms:options.prepareStoredPropertyPhotoTerms||(async(_scope,options)=>({photoCapacity:options.photoCapacity??10,photoPurchaseCredits:Math.max(0,(options.photoCapacity??10)-10)})),
   prepareStoredPropertyPhotos:options.prepareStoredPropertyPhotos||(async(_scope,options)=>({images:[...(options.images||[])],photoCapacity:options.photoCapacity??10})),commitStoredPropertyPhotos:async()=>{},
   loadDraft:()=>onboardingHelpers.loadDraft(ctx.localStorage),saveDraft:draft=>onboardingHelpers.saveDraft(draft,ctx.localStorage),clearDraft:id=>onboardingHelpers.clearDraft(id,ctx.localStorage),
   ...listingEntryHelpers,...activityPresentation,loadListingEntryIntent:()=>listingEntryHelpers.loadListingEntryIntent(entrySessionStorage),saveListingEntryIntent:intent=>listingEntryHelpers.saveListingEntryIntent(intent,entrySessionStorage),clearListingEntryIntent:id=>listingEntryHelpers.clearListingEntryIntent(id,entrySessionStorage),pauseEntryDraftAuth:paused=>listingEntryHelpers.pauseEntryDraftAuth(paused,entrySessionStorage),entryDraftAuthPaused:()=>listingEntryHelpers.entryDraftAuthPaused(entrySessionStorage),sessionStorage:entrySessionStorage,
@@ -305,10 +307,12 @@ async function setup(options={}){
   FormData:class {constructor(form){this.values=form.values===undefined?mountedFormValues(document,form):Array.isArray(form.values)?form.values:Object.entries(form.values||{});}get(k){return this.values.find(([key])=>key===k)?.[1]}getAll(k){return this.values.filter(([key])=>key===k).map(([_key,value])=>value)}has(k){return this.values.some(([key])=>key===k)}[Symbol.iterator](){return this.values[Symbol.iterator]()}}
  });
  const body=source.replace(/^import[^\n]+\n/gm,'').replaceAll("import('./location-map.js')",options.mockMaps?'Promise.resolve({createLocationMap: __createLocationMap,mountPropertyPointPicker:__mountPropertyPointPicker})':"import('./location-map.js')");
+ if(!options.apiOverrides?.attachPropertyPhotos)apiModel.attachPropertyPhotos=async(id,{images})=>{const pending=onboardingHelpers.loadDraft(ctx.localStorage),base=pending?.completedData||fixtureAccountSnapshot?.properties?.find(item=>item.id===id)||{};return apiModel.saveEntity('property',{...base,images,photoCapacity:pending?.activePhotoCapacity??base.photoCapacity??10,photoPurchaseCredits:0},id);};
+ ctx.window.location=ctx.location;ctx.location.assign=url=>{navigations.push(url);};
  options.onDocument?.(document,windowEvents);
  await vm.runInContext(`(async()=>{${body}\nglobalThis.ui={nativeFormValidationMessage,clearNativeFormValidation,checkInformalValidity,reportInformalValidity,requestTimestamp,incomingRequestTimes,captureDecisionScope,loadMoreIncoming,loadMoreMatches,markRenderedIncomingSeen,getIncomingSeenReceipts:()=>[...incomingSeenReceipts],profileCounterVersion,mergeProfileActivityRead,acceptSentMessage,applyIncomingSeenReceipt,applyFinancialReceipt,applyMatchSeenReceipt,applyNotificationReceipt,applyDecisionReceipt,consumeDiscoveryPair,repaintCachedDiscovery,refillRecommendations,markDiscoveryStale,getRecommendations:()=>feed,getRecommendationPage:()=>recommendationPage,getMatches:()=>matches,render,changePage,openConversation,openMessagesList,parseMessagesRoute,startOnboarding,openEditor,openDetails,openModal,closeModal,openActivation,openMessageProfiles,matchingTags,openFeedbackPackages,openFeedbackPurchase,openFeedbackPrompt,propertyInsightsPage,getFeedbackPrompt:()=>feedbackPrompt,getModelState:()=>state,getPublicListingContext:()=>publicListingView?.context};})()`,ctx);
  const click=async(dataset)=>{const target={dataset,closest:()=>target};await document.handlers.click({target,preventDefault(){}})};
- return{model:options.hosted?apiModel:demoModel,document,ctx,click,ui:ctx.ui,connected,disconnected,getSelectedModel:()=>selected,landingCalls,landingSignals,regionStorage,windowEvents,windowListenerCount:type=>(windowListeners.get(type)||[]).length,timers,maps,pointPickers,photoGalleries,carouselMounts,landingBatchCalls,runAnimationFrame:()=>{const pending=[...animationFrames.values()];animationFrames.clear();for(const callback of pending)callback();},runNextTimer:()=>timers.shift()?.callback(),runTimers:()=>{for(const timer of timers.splice(0))timer.callback();}};
+ return{model:options.hosted?apiModel:demoModel,document,ctx,click,ui:ctx.ui,connected,disconnected,navigations,getSelectedModel:()=>selected,landingCalls,landingSignals,regionStorage,windowEvents,windowListenerCount:type=>(windowListeners.get(type)||[]).length,timers,maps,pointPickers,photoGalleries,carouselMounts,landingBatchCalls,runAnimationFrame:()=>{const pending=[...animationFrames.values()];animationFrames.clear();for(const callback of pending)callback();},runNextTimer:()=>timers.shift()?.callback(),runTimers:()=>{for(const timer of timers.splice(0))timer.callback();}};
 }
 const settle=async()=>{for(let i=0;i<32;i++)await Promise.resolve();};
 function assertDockCost(markup,cost){
@@ -2680,7 +2684,7 @@ test('search editor exposes named stages, validates the current topic and retain
 });
 
 test('seller wizard preserves required house plot, nullable amenities, image URLs and multiple parking choices through backtracking',async()=>{
- const t=await setup(),before=t.model.getState(),saved=[],save=t.model.saveEntity;t.model.saveEntity=(...args)=>{saved.push(args);return save(...args);};
+ const t=await setup(),before=t.model.getState(),saved=[],attached=[],writes=[],save=t.model.saveEntity,attach=t.model.attachPropertyPhotos;t.model.saveEntity=(...args)=>{writes.push('create');saved.push(args);return save(...args);};t.model.attachPropertyPhotos=(...args)=>{writes.push('attach');attached.push(args);return attach(...args);};
  t.ui.openEditor('property');const html=t.document.getElementById('app').innerHTML;
  await chooseEditorType(t,'Ház');
  for(const label of ['Helyszín','Ingatlan típusa','Ár és méret','Ingatlanjellemzők','Felszereltség','Képek és leírás'])assert.ok(html.includes(label),label);
@@ -2699,8 +2703,8 @@ test('seller wizard preserves required house plot, nullable amenities, image URL
  await editorAction(t,'editor-step-button-2');assert.equal(editorStep(t),2);assert.equal(t.document.getElementById('f-lotArea').value,'720');
  await editorAction(t,'editor-step-button-4');assert.equal(t.document.getElementById('f-insulated').value,'false');assert.equal(t.document.getElementById('f-solarPanels').value,'');assert.equal(editorChoice(t,'parkingTypes','Garázs').checked,true);
  await editorAction(t,'editor-step-button-5');assert.match(t.document.getElementById('property-images').value,/kert\.jpg/);assert.equal(saved.length,0);
- submitEditor(t);await settle();assert.equal(saved.length,1);
- const result=t.model.getState().properties.find(item=>item.title==='Lépésenként megőrzött családi ház');assert.ok(result);assert.equal(result.lotArea,720);assert.equal(result.insulated,false);assert.equal(result.airConditioning,true);assert.equal(result.solarPanels,null);assert.equal(result.wholeRooms,3);assert.equal(result.halfRooms,1);
+ submitEditor(t);await settle();assert.equal(saved.length,1);assert.equal(attached.length,1);assert.deepEqual(writes,['create','attach']);assert.equal(saved[0][2],undefined);assert.deepEqual(saved[0][1].images,[],'Property creation precedes attaching the selected images');
+ const result=t.model.getState().properties.find(item=>item.title==='Lépésenként megőrzött családi ház');assert.ok(result);assert.equal(attached[0][0],result.id,'Photo-only attachment targets the created property');assert.deepEqual(Object.keys(attached[0][1]),['images']);assert.equal(t.model.getState().properties.filter(item=>item.title===result.title).length,1);assert.equal(result.lotArea,720);assert.equal(result.insulated,false);assert.equal(result.airConditioning,true);assert.equal(result.solarPanels,null);assert.equal(result.wholeRooms,3);assert.equal(result.halfRooms,1);
  assert.deepEqual([...result.parkingTypes],['Udvari beálló','Garázs']);assert.deepEqual([...result.images],['https://example.test/elol.jpg','https://example.test/kert.jpg']);assert.equal(result.floor,null);assert.equal(result.balcony,null);assert.equal(result.elevator,false);
  assert.deepEqual(t.model.getState().active,before.active);
 });
@@ -2954,7 +2958,7 @@ test('authenticated public wizards create each profile directly with one receipt
   const draft=onboardingHelpers.updateDraft(onboardingHelpers.createDraft(kind,data,{editor:{locations:[getLocation('city:Debrecen')],titleGenerated:false,completedSteps:[0,1,2,3,4]}}),{step:5}),local=createModel({getItem:()=>null,setItem(){}}),before=local.getState(),requests=[];let releaseSave;
   const t=await setup({hosted:true,authenticated:true,hash:'#onboarding',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},apiOverrides:{getState:()=>local.getState(),saveEntity:async(...args)=>{requests.push(args);await new Promise(resolve=>{releaseSave=resolve;});return local.saveEntity(...args);},activate:(...args)=>local.activate(...args)}});
   assert.ok(t.document.getElementById('onboarding-page'));assert.equal(t.document.currentModal,null);for(const id of ['editor-save','editor-save-top'])assert.match(t.document.getElementById('app').innerHTML,new RegExp('id="'+id+'"[^>]*>[\\s\\S]*?Létrehozás<\\/button>'));
-  const pending=submitEditor(t);await settle();assert.equal(requests.length,1);const receipt=storedOnboarding(t);assert.equal(receipt.phase,'saving');assert.equal(receipt.ownerId,before.user.id);assert.equal(receipt.expectedEmail,before.user.email);assert.equal(receipt.creationRequestId,draft.creationRequestId);assert.equal(t.document.getElementById('hosted-auth-form'),null,'A current authenticated user never returns to registration');
+  const pending=submitEditor(t);await settle();assert.equal(requests.length,1);const receipt=storedOnboarding(t);assert.equal(receipt.phase,'saving');assert.equal(receipt.ownerId,before.user.id);assert.equal(receipt.expectedEmail,undefined);assert.equal(receipt.creationRequestId,draft.creationRequestId);assert.equal(t.document.getElementById('hosted-auth-form'),null,'A current authenticated user never returns to registration');
   assert.equal(requests[0][0],kind);assert.equal(requests[0][2],undefined);assert.equal(requests[0][3].creationRequestId,draft.creationRequestId);assert.equal(requests[0][1].title,data.title);
   releaseSave();await pending;await settle();
   const saved=local.getState()[kind==='property'?'properties':'searches'].find(row=>row.title===data.title);assert.ok(saved);assert.equal(requests.length,1);assert.equal(storedOnboarding(t),null);assert.equal(t.ctx.location.hash,kind==='property'?'#properties':'#searches');assert.deepEqual(local.getState().active,before.active,'Creation keeps the previous profile until discovery is chosen');assert.equal(local.getState().credits,before.credits);
@@ -3014,52 +3018,105 @@ test('a first profile selected during onboarding creation loads normally without
 
 test('failed completed-draft save preserves a stable request and retries only for its bound account',async()=>{
  const data={title:'Biztosan megmaradó keresés',type:'Lakás',locationIds:['city:Debrecen'],minPrice:null,maxPrice:90,minArea:40,maxArea:null,minRooms:null,maxRooms:3};
- const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',data),'anna@example.hu');
+ const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',data));
  const requests=[];let fail=true;
  const t=await setup({hosted:true,hash:'#register',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},apiOverrides:{saveEntity:async(kind,payload,id,options)=>{requests.push(options.creationRequestId);if(fail)throw new Error('Ideiglenes hiba');return{id:'retry-saved',...payload};}}});
  const form=t.document.getElementById('hosted-auth-form');form.values={firstName:'Anna',lastName:'Nagy',phone:'+36 30 555 0197',email:'anna@example.hu',password:'secret-password-123',accountType:'private'};
  await form.handlers.submit({preventDefault(){},currentTarget:form});
  assert.match(t.document.getElementById('onboarding-save-error').innerHTML||t.document.getElementById('app').innerHTML,/Ideiglenes hiba/);
- const pending=JSON.parse(t.regionStorage.get(onboardingHelpers.DRAFT_STORAGE_KEY));assert.equal(pending.phase,'saving');assert.equal(pending.ownerId,'me');assert.equal(pending.expectedEmail,'anna@example.hu');
+ const pending=JSON.parse(t.regionStorage.get(onboardingHelpers.DRAFT_STORAGE_KEY));assert.equal(pending.phase,'saving');assert.equal(pending.ownerId,'me');assert.equal(pending.expectedEmail,undefined);
  fail=false;await t.click({action:'onboarding-save-retry'});
  assert.deepEqual(requests,[draft.creationRequestId,draft.creationRequestId]);assert.equal(t.regionStorage.has(onboardingHelpers.DRAFT_STORAGE_KEY),false);
 });
 
-test('a registered seller keeps its completed draft and releases progress after a partial photo upload failure',async()=>{
- const data={title:'Nyolc képpel előkészített telek',type:'Telek',locationId:'city:Debrecen',price:30,lotArea:450,images:[],photoCapacity:10};
- const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.updateDraft(onboardingHelpers.createDraft('property',data,{editor:{locations:[getLocation('city:Debrecen')],titleGenerated:false,completedSteps:[0,1,2,3,4]}}),{step:3}),'anna@example.hu');
- const requests=[],photoAttempts=[],progress={active:false,cleared:0,updates:[],update(value){this.active=true;this.updates.push({...value});},saving(){throw new Error('Creation must wait for all photo acknowledgements');},clear(){this.active=false;this.cleared++;}};
+test('a registered seller creates the property before uploading photos and retries a failed upload without another property',async()=>{
+ const data={title:'Nyolc képpel előkészített telek',type:'Telek',locationId:'city:Debrecen',price:30,area:450,images:[],photoCapacity:10};
+ const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.updateDraft(onboardingHelpers.createDraft('property',data,{editor:{locations:[getLocation('city:Debrecen')],titleGenerated:false,completedSteps:[0,1,2,3,4]}}),{step:3}));
+ const requests=[],photoAttempts=[],events=[],progress={active:false,cleared:0,updates:[],update(value){this.active=true;this.updates.push({...value});},saving(){this.active=true;},clear(){this.active=false;this.cleared++;}};let failPhotos=true;
  const failed=Object.assign(apiError('A 7. fénykép (hetedik.jpg) feltöltése nem sikerült. 6 kép feltöltve; a képeket megőriztük.',503),{propertyPhotoUpload:{completed:6,total:8,current:7,name:'hetedik.jpg'}});
  const t=await setup({hosted:true,hash:'#register',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},
-  createPhotoUploadProgress:()=>progress,prepareStoredPropertyPhotos:async(scope,options)=>{photoAttempts.push({scope,owner:options.ownerKey});options.onProgress({phase:'uploading',...failed.propertyPhotoUpload});throw failed;},
-  apiOverrides:{saveEntity:async(...args)=>{requests.push(args);throw new Error('A failed photo must not create the property');}}});
+  createPhotoUploadProgress:()=>progress,prepareStoredPropertyPhotos:async(scope,options)=>{events.push('upload');photoAttempts.push({scope,owner:options.ownerKey});const current=storedOnboarding(t);assert.equal(current.phase,'uploading-photos');assert.equal(current.savedEntityId,'photo-owner-property');assert.equal(current.ownerId,'me');if(failPhotos){options.onProgress({phase:'uploading',...failed.propertyPhotoUpload});throw failed;}return{images:['https://photos.example.test/verified.webp'],photoCapacity:10,photoPurchaseCredits:0};},
+  apiOverrides:{saveEntity:async(kind,payload,id,options)=>{requests.push({kind,payload:structuredClone(payload),id,key:options?.creationRequestId});events.push(id?'attach':'create');return{id:id||'photo-owner-property',ownerId:'me',...payload};}}});
  const prepared=onboardingHelpers.loadDraft(t.ctx.localStorage),auth=t.document.getElementById('hosted-auth-form');auth.values={firstName:'Anna',lastName:'Nagy',phone:'+36 30 555 0197',email:'anna@example.hu',password:'secret-password-123',accountType:'private'};
  await auth.handlers.submit({preventDefault(){},currentTarget:auth});await settle();
- assert.deepEqual(photoAttempts,[{scope:draft.id,owner:'me'}]);assert.equal(requests.length,0);assert.equal(progress.active,false);assert.ok(progress.cleared>0,'Failure must release the blocking photo dialog before showing recovery controls');assert.equal(progress.updates.at(-1).current,7);
+ assert.deepEqual(events,['create','upload']);assert.deepEqual(photoAttempts,[{scope:draft.id,owner:'me'}]);assert.equal(requests.length,1);assert.deepEqual(requests[0].payload.images,[]);assert.equal(requests[0].payload.photoCapacity,10);assert.equal(progress.active,false);assert.ok(progress.cleared>0,'Failure must release the blocking photo dialog before showing recovery controls');assert.equal(progress.updates.at(-1).current,7);
  const error=t.document.getElementById('onboarding-save-error');assert.ok(error);assert.equal(error.getAttribute('role'),'alert');assert.match(t.document.getElementById('app').innerHTML,/7\. fénykép[\s\S]*hetedik\.jpg[\s\S]*6 kép/);assert.doesNotMatch(t.document.getElementById('app').innerHTML,/data-action="onboarding-edit"/);assert.match(t.document.getElementById('app').innerHTML,/data-action="onboarding-save-retry"/);
- const retained=storedOnboarding(t);assert.equal(retained.phase,'awaiting-auth');assert.equal(retained.id,draft.id);assert.equal(retained.creationRequestId,draft.creationRequestId);assert.deepEqual(retained.completedData,prepared.completedData);assert.equal(retained.step,draft.step,'A failed upload cannot introduce an editor navigation or change the completed topic');assert.equal(t.document.getElementById('entity-form'),null);assert.equal(t.connected.length,1);
+ const retained=storedOnboarding(t);assert.equal(retained.phase,'uploading-photos');assert.equal(retained.savedEntityId,'photo-owner-property');assert.equal(retained.id,draft.id);assert.equal(retained.creationRequestId,draft.creationRequestId);assert.deepEqual(retained.completedData,prepared.completedData);assert.equal(retained.step,draft.step,'A failed upload cannot introduce an editor navigation or change the completed topic');assert.equal(t.document.getElementById('entity-form'),null);assert.equal(t.connected.length,1);
+ failPhotos=false;await t.click({action:'onboarding-save-retry'});await settle();assert.deepEqual(events,['create','upload','upload','attach']);assert.equal(requests.filter(request=>!request.id).length,1);assert.equal(requests.at(-1).id,'photo-owner-property');assert.deepEqual(requests.at(-1).payload.images,['https://photos.example.test/verified.webp']);assert.equal(storedOnboarding(t),null);
 });
 
-test('an uncertain property creation response keeps its completed photo URLs and creation receipt frozen',async()=>{
+test('uncertain creation and photo attachment responses retry their own immutable checkpoint without duplicate properties or uploads',async()=>{
  const images=Array.from({length:8},(_,index)=>'https://photos.example.test/acknowledged-'+index+'.webp');
- const data={title:'Már feltöltött fényképes ingatlan',type:'Ház',locationId:'city:Debrecen',street:testStreetName(),houseNumber:'12',price:70,area:90,lotArea:450,rooms:3,condition:'Jó',images:[]};
- const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('property',data),'anna@example.hu'),requests=[];let photoAttempts=0;
+ const data={title:'Lépésenként mentett fényképes ingatlan',type:'Ház',locationId:'city:Debrecen',street:testStreetName(),houseNumber:'12',price:70,area:90,lotArea:450,rooms:3,condition:'Jó',images:[]};
+ const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('property',data)),requests=[],events=[];let photoAttempts=0,failCreate=true,failAttach=true,creatingSnapshot=null;
  const progress={active:false,update(){this.active=true;},saving(){this.active=true;},clear(){this.active=false;}};
  const t=await setup({hosted:true,hash:'#register',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},createPhotoUploadProgress:()=>progress,
-  prepareStoredPropertyPhotos:async(_scope,options)=>{photoAttempts++;options.onProgress({phase:'saving',completed:8,total:8,current:8});return {images,photoCapacity:10,photoPurchaseCredits:0,revision:9};},
-  apiOverrides:{saveEntity:async(kind,payload,id,options)=>{requests.push({kind,payload:structuredClone(payload),id,receipt:options.creationRequestId});throw apiError('A létrehozás visszaigazolása nem érkezett meg.',503);}}});
+  prepareStoredPropertyPhotos:async(_scope,options)=>{photoAttempts++;events.push('upload');assert.equal(storedOnboarding(t).savedEntityId,'created-before-photos');options.onProgress({phase:'saving',completed:8,total:8,current:8});return {images,photoCapacity:10,photoPurchaseCredits:0,revision:9};},
+  apiOverrides:{saveEntity:async(kind,payload,id,options)=>{requests.push({kind,payload:structuredClone(payload),id,receipt:options?.creationRequestId});events.push(id?'attach':'create');if(!id&&creatingSnapshot)assert.equal(storedOnboarding(t).updatedAt,creatingSnapshot.updatedAt,'Replaying a submitted creation must not rewrite its checkpoint timestamp and invalidate a sibling tab');if(!id&&failCreate)throw apiError('A létrehozás visszaigazolása nem érkezett meg.',503);if(id&&failAttach)throw apiError('A képek hozzárendelésének visszaigazolása nem érkezett meg.',503);return{id:id||'created-before-photos',ownerId:'me',...payload};}}});
  const auth=t.document.getElementById('hosted-auth-form');auth.values={firstName:'Anna',lastName:'Nagy',phone:'+36 30 555 0197',email:'anna@example.hu',password:'secret-password-123',accountType:'private'};
  await auth.handlers.submit({preventDefault(){},currentTarget:auth});await settle();
- assert.equal(photoAttempts,1);assert.equal(requests.length,1);assert.equal(progress.active,false);assert.equal(t.document.getElementById('onboarding-save-error').getAttribute('role'),'alert');assert.doesNotMatch(t.document.getElementById('app').innerHTML,/data-action="onboarding-edit"/);
- const frozen=storedOnboarding(t);assert.equal(frozen.phase,'saving');assert.equal(frozen.creationRequestId,draft.creationRequestId);assert.deepEqual(frozen.completedData.images,images);assert.deepEqual(requests[0].payload,frozen.completedData);
- await t.click({action:'onboarding-edit'});await settle();assert.equal(t.document.getElementById('entity-form'),null);assert.deepEqual(storedOnboarding(t),frozen,'Even a stale edit action cannot unfreeze an uncertain creation');
- await t.click({action:'onboarding-save-retry'});await settle();assert.equal(photoAttempts,1,'An uncertain creation retries its complete immutable payload, without uploading photos again');assert.equal(requests.length,2);assert.deepEqual(requests[1],requests[0]);assert.deepEqual(storedOnboarding(t).completedData,frozen.completedData);assert.equal(storedOnboarding(t).creationRequestId,frozen.creationRequestId);assert.doesNotMatch(t.document.getElementById('app').innerHTML,/data-action="onboarding-edit"/);
+ assert.deepEqual(events,['create']);assert.equal(photoAttempts,0,'A lost property-creation acknowledgement cannot start photo uploads');assert.equal(progress.active,false);assert.equal(t.document.getElementById('onboarding-save-error').getAttribute('role'),'alert');assert.doesNotMatch(t.document.getElementById('app').innerHTML,/data-action="onboarding-edit"/);
+ const creating=storedOnboarding(t);creatingSnapshot=creating;assert.equal(creating.phase,'saving');assert.equal(creating.creationRequestId,draft.creationRequestId);assert.deepEqual(creating.creationData.images,[]);assert.deepEqual(requests[0].payload,creating.creationData);
+ await t.click({action:'onboarding-edit'});await settle();assert.equal(t.document.getElementById('entity-form'),null);assert.deepEqual(storedOnboarding(t),creating,'Even a stale edit action cannot unfreeze an uncertain creation');
+ failCreate=false;await t.click({action:'onboarding-save-retry'});await settle();assert.deepEqual(events,['create','create','upload','attach']);assert.equal(photoAttempts,1);assert.deepEqual(requests[0],requests[1]);
+ const attaching=storedOnboarding(t);assert.equal(attaching.phase,'uploading-photos');assert.equal(attaching.savedEntityId,'created-before-photos');assert.deepEqual(attaching.photoData.images,images);const attachment=requests.at(-1);assert.equal(attachment.id,'created-before-photos');assert.deepEqual(attachment.payload.images,images);
+ failAttach=false;await t.click({action:'onboarding-save-retry'});await settle();assert.deepEqual(events,['create','create','upload','attach','attach']);assert.equal(photoAttempts,1,'A lost attachment response retries its acknowledged URLs instead of uploading again');assert.deepEqual(requests.at(-1),attachment);assert.equal(requests.filter(request=>!request.id).length,2);assert.equal(storedOnboarding(t),null);
+});
+
+async function pendingPhotoPaymentFixture({balance=2,cardRequired=false,lostCreation=false,lostWallet=false}={}){
+ const purchaseId='90000000-0000-4000-8000-000000000001',orderId='70000000-0000-4000-8000-000000000001',baseline=createModel({getItem:()=>null,setItem(){}}).getState(),data={title:'Fizetésre váró fényképes telek',type:'Telek',locationId:'city:Debrecen',price:30,area:450,images:[],photoCapacity:12},draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('property',data)),images=Array.from({length:12},(_,i)=>'https://photos.example.test/paid-'+i+'.webp'),events=[],writes=[],payments=[],ledger=[];let credits=balance,status='pending',method=null,row=null,uploads=0,terms=0;
+ const activate=paymentMethod=>{if(status==='active')return;method=paymentMethod;if(paymentMethod==='card'){credits+=2;ledger.push(2);}else if(cardRequired||credits<2)throw apiError('Nincs elegendő kredited vagy ez a fizetési mód nem használható.',402);credits-=2;ledger.push(-2);status='active';row={...row,photoCapacity:12,photoSlots:[1,2].map(n=>({id:`80000000-0000-4000-8000-${String(n).padStart(12,'0')}`,url:null,expiresAt:'2099-01-01T00:00:00.000Z',expired:false})),pendingPhotoPurchaseIds:[],pendingPhotoSlotCount:0};};
+ const receipt=()=>({purchase:{id:purchaseId,propertyId:'reserved-property',status,quantity:2,creditsRequired:2,amountMinor:50000,currency:'huf',creditPaymentAllowed:!cardRequired,cardRequired,paymentMethod:method},property:structuredClone(row),credits});
+ const t=await setup({hosted:true,hash:'#register',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},connectApi:async()=>events.push('auth'),prepareStoredPropertyPhotoTerms:async()=>{terms++;events.push('terms');assert.equal(t.getSelectedModel(),t.model);return{photoCapacity:12,photoPurchaseCredits:2};},prepareStoredPropertyPhotos:async(_scope,options)=>{uploads++;events.push('upload');assert.equal(status,'active');assert.equal(options.basePhotoCapacity,12);assert.equal(options.photoSlots.length,2);assert.equal(storedOnboarding(t).phase,'uploading-photos');return{images,photoCapacity:12,photoPurchaseCredits:0};},apiOverrides:{getState:()=>({...baseline,credits,properties:[...baseline.properties,...(row?[row]:[])]}),saveEntity:async(kind,payload,id,options)=>{events.push(id?'attach':'create');writes.push({kind,payload:structuredClone(payload),id,key:options?.creationRequestId});if(!id){assert.deepEqual(payload.images,[]);if(!row)row={...payload,id:'reserved-property',ownerId:baseline.user.id,photoCapacity:10,photoSlots:[],pendingPhotoPurchaseIds:[purchaseId],pendingPhotoSlotCount:2};if(lostCreation){lostCreation=false;throw apiError('A hirdetés mentésének válasza elveszett.',503);}return structuredClone(row);}assert.equal(status,'active');assert.equal(id,'reserved-property');assert.equal(payload.photoPurchaseCredits,0);row={...row,...payload};return structuredClone(row);},attachPropertyPhotos:async(id,payload)=>{events.push('attach');assert.deepEqual(Object.keys(payload),['images']);assert.equal(status,'active');assert.equal(id,'reserved-property');writes.push({kind:'property',payload:structuredClone(payload),id});row={...row,images:[...payload.images]};return structuredClone(row);},getPhotoPurchase:async(id,key)=>{events.push('status');assert.equal(id,'reserved-property');assert.equal(key,purchaseId);return receipt();},payPhotoPurchaseCredits:async(id,key,{requestId})=>{payments.push({id,key,requestId});events.push('wallet');activate('credits');if(lostWallet){lostWallet=false;throw apiError('A fizetés visszaigazolása elveszett.',503);}return receipt();},checkoutPhotoPurchase:async(id,key,{requestId})=>{payments.push({id,key,requestId});events.push('checkout');return{purchaseId,orderId,paid:false,checkoutUrl:'https://checkout.stripe.com/c/photo-credit-purchase'};}}});
+ const authenticate=async()=>{const form=t.document.getElementById('hosted-auth-form');form.values={...hostedCredentials,email:'paid-owner@example.hu',firstName:'Anna',phone:'+36 30 555 0197'};await form.handlers.submit({preventDefault(){},currentTarget:form});await settle();};
+ return{t,draft,images,events,writes,payments,ledger,authenticate,completeCard:()=>activate('card'),editProperty:patch=>{row={...row,...patch};},setBalance:value=>{credits=value;},get credits(){return credits;},get uploads(){return uploads;},get terms(){return terms;},get row(){return row;}};
+}
+test('an existing account creates the ad and unpaid places before choosing wallet payment and uploading',async()=>{
+ const f=await pendingPhotoPaymentFixture();assert.deepEqual(f.events,[]);await f.authenticate();const pending=storedOnboarding(f.t);assert.equal(pending.phase,'awaiting-photo-payment');assert.equal(pending.savedEntityId,'reserved-property');assert.equal(f.credits,2);assert.equal(f.uploads,0);assert.deepEqual(f.ledger,[]);assert.equal(f.writes.length,1);assert.equal(f.row.photoCapacity,10);assert.equal(f.row.pendingPhotoSlotCount,2);assert.match(f.t.document.getElementById('app').innerHTML,/data-action="onboarding-pay-credits"/);
+ await f.t.click({action:'onboarding-pay-credits'});await settle();assert.equal(f.credits,0);assert.deepEqual(f.ledger,[-2]);assert.equal(f.uploads,1);assert.equal(f.writes.length,2);assert.equal(f.writes[1].id,'reserved-property');assert.deepEqual(f.writes[1].payload.images,f.images);assert.equal(f.payments[0].requestId,pending.paymentRequestId);assert.equal(storedOnboarding(f.t),null);
+});
+test('new-account card payment preserves starter credits and only server activation releases uploads',async()=>{
+ const f=await pendingPhotoPaymentFixture({balance:5,cardRequired:true});await f.authenticate();assert.doesNotMatch(f.t.document.getElementById('app').innerHTML,/data-action="onboarding-pay-credits"/);const pending=storedOnboarding(f.t);await f.t.click({action:'onboarding-pay-card'});assert.deepEqual(f.t.navigations,['https://checkout.stripe.com/c/photo-credit-purchase']);assert.equal(f.credits,5);assert.equal(f.uploads,0);assert.deepEqual(f.ledger,[]);
+ // Returning from checkout still sees a pending backend receipt and cannot grant rights.
+ await f.t.click({action:'onboarding-save-retry'});await settle();assert.equal(storedOnboarding(f.t).phase,'awaiting-photo-payment');assert.equal(f.uploads,0);assert.equal(storedOnboarding(f.t).paymentRequestId,pending.paymentRequestId);
+ f.editProperty({title:'Közben másik lapon átírt cím',price:71});f.completeCard();await f.t.click({action:'onboarding-save-retry'});await settle();assert.equal(f.row.title,'Közben másik lapon átírt cím');assert.equal(f.row.price,71);assert.equal(f.credits,5);assert.deepEqual(f.ledger,[2,-2]);assert.equal(f.uploads,1);assert.equal(f.writes.length,2);assert.equal(storedOnboarding(f.t),null);
+});
+test('insufficient credit retains the created ad and reservation until later payment',async()=>{
+ const f=await pendingPhotoPaymentFixture({balance:0});await f.authenticate();const pending=storedOnboarding(f.t);assert.equal(pending.phase,'awaiting-photo-payment');assert.equal(f.writes.length,1);assert.equal(f.uploads,0);assert.equal(f.row.pendingPhotoSlotCount,2);assert.equal(f.row.photoSlots.length,0);assert.deepEqual(f.ledger,[]);assert.doesNotMatch(f.t.document.getElementById('app').innerHTML,/data-action="onboarding-pay-credits"/);assert.match(f.t.document.getElementById('app').innerHTML,/data-action="onboarding-pay-card"/);
+ f.setBalance(2);await f.t.click({action:'onboarding-save-retry'});await f.t.click({action:'onboarding-pay-credits'});await settle();assert.equal(f.credits,0);assert.equal(f.writes.filter(write=>!write.id).length,1);assert.equal(f.payments[0].requestId,pending.paymentRequestId);assert.equal(f.uploads,1);assert.equal(storedOnboarding(f.t),null);
+});
+test('a lost creation reply replays the same unpaid reservation without another quote or upload',async()=>{
+ const f=await pendingPhotoPaymentFixture({balance:0,lostCreation:true});await f.authenticate();const pending=storedOnboarding(f.t);assert.equal(pending.phase,'saving');assert.equal(f.credits,0);assert.equal(f.uploads,0);assert.deepEqual(f.ledger,[]);assert.equal(f.terms,1);await f.t.click({action:'onboarding-save-retry'});await settle();assert.equal(f.terms,1);assert.equal(f.writes.length,2);assert.deepEqual(f.writes[0],f.writes[1]);assert.equal(storedOnboarding(f.t).phase,'awaiting-photo-payment');assert.equal(f.row.pendingPhotoSlotCount,2);assert.equal(f.uploads,0);assert.equal(f.credits,0);
+});
+test('a lost wallet confirmation retries its stable payment request without a second debit',async()=>{
+ const f=await pendingPhotoPaymentFixture({lostWallet:true});await f.authenticate();const pending=storedOnboarding(f.t);await f.t.click({action:'onboarding-pay-credits'});assert.equal(f.credits,0);assert.deepEqual(f.ledger,[-2]);assert.equal(f.uploads,0);assert.equal(storedOnboarding(f.t).phase,'awaiting-photo-payment');await f.t.click({action:'onboarding-pay-credits'});await settle();assert.equal(f.payments.length,2);assert.equal(f.payments[0].requestId,pending.paymentRequestId);assert.equal(f.payments[1].requestId,pending.paymentRequestId);assert.deepEqual(f.ledger,[-2]);assert.equal(f.uploads,1);assert.equal(storedOnboarding(f.t),null);
+});
+
+test('late photo-payment responses and focus events cannot replace another page or launch an abandoned checkout',async context=>{
+ for(const method of ['credits','card'])await context.test(method,async()=>{
+  const f=await pendingPhotoPaymentFixture();await f.authenticate();const old=f.t.model[method==='credits'?'payPhotoPurchaseCredits':'checkoutPhotoPurchase'];let release;f.t.model[method==='credits'?'payPhotoPurchaseCredits':'checkoutPhotoPurchase']=async(...args)=>{const receipt=await old(...args);await new Promise(resolve=>{release=resolve;});return receipt;};
+  const pending=f.t.click({action:method==='credits'?'onboarding-pay-credits':'onboarding-pay-card'});await settle();await f.t.click({page:'settings'});const settings=f.t.document.getElementById('profile-form'),name=f.t.document.getElementById('f-name');name.value='A most szerkesztett név';formInputEvent(f.t,name,'input');await f.t.windowEvents.focus({type:'focus'});await settle();assert.equal(f.t.document.getElementById('profile-form'),settings);
+  release();await pending;await settle();assert.equal(f.t.ctx.location.hash,'#settings');assert.equal(f.t.document.getElementById('profile-form'),settings);assert.equal(name.value,'A most szerkesztett név');assert.equal(f.uploads,0);assert.deepEqual(f.t.navigations,[]);assert.equal(storedOnboarding(f.t).phase,'awaiting-photo-payment');
+ });
+});
+
+test('late property creation, upload errors and attachment acknowledgements preserve a newly opened page',async context=>{
+ for(const stage of ['create','upload','attach'])await context.test(stage,async()=>{
+  const data={title:'Az előző oldal fényképes telke',type:'Telek',locationId:'city:Debrecen',price:30,area:450,images:[],photoCapacity:10},draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('property',data)),images=['https://photos.example.test/late-ack.webp'],writes=[];let release,reject,uploads=0;
+  const wait=()=>new Promise((resolve,rejectOperation)=>{release=resolve;reject=rejectOperation;});
+  const t=await setup({hosted:true,hash:'#register',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},prepareStoredPropertyPhotos:async()=>{uploads++;if(stage==='upload')return await wait();return{images,photoCapacity:10,photoPurchaseCredits:0};},apiOverrides:{saveEntity:async(kind,payload,id,options)=>{writes.push({kind,payload:structuredClone(payload),id,key:options?.creationRequestId});if(!id&&stage!=='create')return{id:'late-property',ownerId:'me',...payload};return await wait();}}});
+  const auth=t.document.getElementById('hosted-auth-form');auth.values={...hostedCredentials,email:'anna@example.hu',firstName:'Anna',phone:'+36 30 555 0197'};const submitted=auth.handlers.submit({preventDefault(){},currentTarget:auth});await settle();assert.equal(typeof release,'function');assert.equal(storedOnboarding(t).phase,stage==='create'?'saving':'uploading-photos');
+  await t.click({page:'settings'});const settings=t.document.getElementById('profile-form'),name=t.document.getElementById('f-name');assert.ok(settings);name.value='Az új oldalon szerkesztett név';formInputEvent(t,name,'input');
+  if(stage==='upload')reject(apiError('Későn beérkező feltöltési hiba',503));else release({id:'late-property',ownerId:'me',...data,...(stage==='attach'?{images}:{})});await submitted;await settle();
+  assert.equal(t.ctx.location.hash,'#settings');assert.equal(t.document.getElementById('profile-form'),settings);assert.equal(t.document.getElementById('f-name'),name);assert.equal(name.value,'Az új oldalon szerkesztett név');assert.equal(t.document.getElementById('onboarding-save-panel'),null);assert.equal(t.document.getElementById('hosted-auth-form'),null);assert.equal(t.document.getElementById('modal-root').innerHTML,'');assert.equal(writes.filter(request=>!request.id).length,1);
+  const retained=storedOnboarding(t);if(stage==='attach')assert.equal(retained,null,'An acknowledged final attachment clears its receipt without redirecting the new page');else{assert.equal(retained.phase,'uploading-photos');assert.equal(retained.savedEntityId,'late-property');assert.equal(retained.creationRequestId,draft.creationRequestId);assert.equal(retained.ownerId,'me');}if(stage==='create')assert.equal(uploads,0,'A late property acknowledgement records the ID but cannot start off-page photo uploads');
+ });
 });
 
 test('registration conflict lets the same form correct its email and save its unchanged draft exactly once',async()=>{
  const data={title:'Az eredeti keresésem',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:80,minArea:40};
  const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',data));let auths=0;const saves=[];
- const t=await setup({hosted:true,hash:'#register',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},connectApi:async()=>{if(++auths===1)throw Object.assign(apiError('Ezzel az e-mail-címmel már létezik fiók.',409),{registrationRejected:true});},apiOverrides:{saveEntity:async(kind,payload,id,options)=>{saves.push({kind,payload,key:options.creationRequestId});return{id:'corrected-email-search',...payload};}}});
+ const t=await setup({hosted:true,hash:'#register',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},connectApi:async()=>{if(++auths===1)throw apiError('Ezzel az e-mail-címmel már létezik fiók.',409);},apiOverrides:{saveEntity:async(kind,payload,id,options)=>{saves.push({kind,payload,key:options.creationRequestId});return{id:'corrected-email-search',...payload};}}});
  const form=t.document.getElementById('hosted-auth-form');form.values={...hostedCredentials,email:'existing@example.hu',firstName:'Anna',phone:'+36 30 555 0197'};
  await form.handlers.submit({preventDefault(){},currentTarget:form});
  const error=t.document.getElementById('auth-error');assert.equal(error.getAttribute('class'),'auth-error');assert.equal(error.getAttribute('role'),'alert');assert.equal(t.document.activeElement,error);assert.match(error.textContent,/már létezik/);
@@ -3070,14 +3127,14 @@ test('registration conflict lets the same form correct its email and save its un
 
 for(const [mode,status] of [['register',400],['login',400],['login',401]])test(`a definitive ${mode} ${status} permits correcting email without replacing the draft`,async()=>{
  const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',{title:'Változatlan keresésem',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:80}));let auths=0;const saves=[];
- const t=await setup({hosted:true,hash:'#'+mode,regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},connectApi:async()=>{if(++auths===1)throw Object.assign(apiError(mode==='login'?'Hibás e-mail-cím vagy jelszó.':'Érvénytelen regisztráció.',status),{authenticationRejected:true});},apiOverrides:{saveEntity:async(kind,payload,id,options)=>{saves.push(options.creationRequestId);return{id:'corrected-auth-draft',...payload};}}});
+ const t=await setup({hosted:true,hash:'#'+mode,regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},connectApi:async()=>{if(++auths===1)throw apiError(mode==='login'?'Hibás e-mail-cím vagy jelszó.':'Érvénytelen regisztráció.',status);},apiOverrides:{saveEntity:async(kind,payload,id,options)=>{saves.push(options.creationRequestId);return{id:'corrected-auth-draft',...payload};}}});
  const form=t.document.getElementById('hosted-auth-form');form.values={...hostedCredentials,email:'incorrect@example.hu',firstName:'Anna',phone:'+36 30 555 0197'};
  await form.handlers.submit({preventDefault(){},currentTarget:form});assert.equal(storedOnboarding(t).expectedEmail,undefined);assert.equal(storedOnboarding(t).creationRequestId,draft.creationRequestId);
  form.values.email='anna@example.hu';await form.handlers.submit({preventDefault(){},currentTarget:form});
  assert.equal(auths,2);assert.deepEqual(saves,[draft.creationRequestId]);assert.equal(storedOnboarding(t),null);
 });
 
-test('locally invalid registration never binds its draft to the attempted email',async()=>{
+test('locally invalid registration leaves its draft unchanged and never starts authentication',async()=>{
  const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',{title:'Még nem hitelesített keresés',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:80}));
  const t=await setup({hosted:true,hash:'#register',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)}}),form=t.document.getElementById('hosted-auth-form');
  for(const invalid of [{firstName:'   ',phone:'+36 30 555 0197'},{firstName:'Anna',phone:'+44 7700 900123'},{firstName:'Anna',phone:'+36 30 555 0197',accountType:'unsupported'}]){
@@ -3089,7 +3146,7 @@ test('locally invalid registration never binds its draft to the attempted email'
 
 for(const navigation of ['mode','leave-and-return'])test(`late auth rejection allows an email correction after ${navigation} without overwriting the new form`,async()=>{
  const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',{title:'Visszatérve is folytatható',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:80}));let reject,auths=0;
- const t=await setup({hosted:true,hash:'#register',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},connectApi:async()=>{if(++auths===1)await new Promise((resolve,rejectRequest)=>{reject=()=>rejectRequest(Object.assign(apiError('Ezzel az e-mail-címmel már létezik fiók.',409),{authenticationRejected:true}));});}});
+ const t=await setup({hosted:true,hash:'#register',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},connectApi:async()=>{if(++auths===1)await new Promise((resolve,rejectRequest)=>{reject=()=>rejectRequest(apiError('Ezzel az e-mail-címmel már létezik fiók.',409));});}});
  const old=t.document.getElementById('hosted-auth-form');old.values={...hostedCredentials,email:'incorrect@example.hu',firstName:'Anna',phone:'+36 30 555 0197'};const submitted=old.handlers.submit({preventDefault(){},currentTarget:old});await settle();
  if(navigation==='leave-and-return')await t.click({action:'landing'});
  await t.click({action:'auth-mode',mode:'login'});const current=t.document.getElementById('hosted-auth-form');assert.notEqual(current,old);current.values={...hostedCredentials,email:'anna@example.hu'};
@@ -3097,33 +3154,73 @@ for(const navigation of ['mode','leave-and-return'])test(`late auth rejection al
  await current.handlers.submit({preventDefault(){},currentTarget:current});assert.equal(auths,2);assert.equal(storedOnboarding(t),null);
 });
 
-test('a post-authentication lookup failure retains the original draft binding',async()=>{
- const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',{title:'Ellenőrzésre váró keresés',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:80}));let calls=0;
- const t=await setup({hosted:true,hash:'#register',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},connectApi:async()=>{calls++;throw apiError('A fiók ellenőrzése nem sikerült.',400);}}),form=t.document.getElementById('hosted-auth-form');
- form.values={...hostedCredentials,email:'original@example.hu',firstName:'Anna',phone:'+36 30 555 0197'};await form.handlers.submit({preventDefault(){},currentTarget:form});
- assert.equal(storedOnboarding(t).expectedEmail,'original@example.hu');form.values.email='different@example.hu';await form.handlers.submit({preventDefault(){},currentTarget:form});assert.equal(calls,1);assert.match(t.document.getElementById('auth-error').textContent,/eredetileg/);
+for(const [mode,status,label] of [['register',400,'post-authentication lookup failure'],['login',503,'uncertain login response'],['register',503,'uncertain registration response']])test(`${label} leaves the draft account-neutral and permits a different email`,async()=>{
+ const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',{title:'Bármely saját fiókba menthető keresés',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:80}));let auths=0;const saves=[];
+ const t=await setup({hosted:true,hash:'#'+mode,regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},connectApi:async()=>{if(++auths===1)throw apiError('A hitelesítés ellenőrzése most nem sikerült.',status);},apiOverrides:{saveEntity:async(kind,payload,id,options)=>{saves.push({kind,payload,key:options.creationRequestId,ownerId:storedOnboarding(t).ownerId});return{id:'changed-auth-account',...payload};}}});
+ const form=t.document.getElementById('hosted-auth-form');form.values={...hostedCredentials,email:'original@example.hu',firstName:'Anna',phone:'+36 30 555 0197'};await form.handlers.submit({preventDefault(){},currentTarget:form});
+ assert.equal(storedOnboarding(t).expectedEmail,undefined);assert.equal(storedOnboarding(t).ownerId,undefined);assert.deepEqual(storedOnboarding(t).completedData,draft.completedData);assert.equal(saves.length,0);
+ form.values.email='different@example.hu';await form.handlers.submit({preventDefault(){},currentTarget:form});
+ assert.equal(auths,2);assert.equal(t.connected[1][1],'different@example.hu');assert.equal(saves.length,1);assert.equal(saves[0].ownerId,'me');assert.equal(saves[0].key,draft.creationRequestId);assert.deepEqual(saves[0].payload,draft.completedData);assert.equal(storedOnboarding(t),null);
 });
 
-test('the same auth form can retry an uncertain error with its original email without accepting another account',async()=>{
- const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',{title:'Megmaradt keresés',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:80}));let auths=0,saves=0;
- const t=await setup({hosted:true,hash:'#register',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},connectApi:async()=>{if(++auths===1)throw apiError('Átmeneti hiba',503);},apiOverrides:{saveEntity:async(kind,payload)=>{saves++;return{id:'same-email-retry',...payload};}}});
- const form=t.document.getElementById('hosted-auth-form');form.values={...hostedCredentials,firstName:'Anna',phone:'+36 30 555 0197',email:'anna@example.hu'};await form.handlers.submit({preventDefault(){},currentTarget:form});assert.equal(storedOnboarding(t).expectedEmail,'anna@example.hu');
- form.values.email='another@example.hu';await form.handlers.submit({preventDefault(){},currentTarget:form});assert.equal(auths,1);assert.match(t.document.getElementById('auth-error').textContent,/eredetileg/);assert.doesNotMatch(t.document.getElementById('auth-error').textContent,/másik lapon/);
- form.values.email='anna@example.hu';await form.handlers.submit({preventDefault(){},currentTarget:form});assert.equal(auths,2);assert.equal(saves,1);assert.equal(storedOnboarding(t),null);
+test('returning to a legacy email-pinned draft logs into the chosen account instead of restoring the abandoned email',async()=>{
+ const draft={...onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',{title:'Régi lapon félbehagyott keresés',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:80})),expectedEmail:'abandoned@example.hu'};const saves=[];
+ const t=await setup({hosted:true,hash:'#login',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},apiOverrides:{saveEntity:async(kind,payload,id,options)=>{saves.push({kind,payload,key:options.creationRequestId});return{id:'resumed-neutral-draft',...payload};}}});
+ assert.equal(t.document.getElementById('f-email').value,'');assert.equal(onboardingHelpers.loadDraft(t.ctx.localStorage).expectedEmail,undefined);assert.equal(saves.length,0);
+ const form=t.document.getElementById('hosted-auth-form');form.values={...hostedCredentials,email:'chosen-account@example.hu'};await form.handlers.submit({preventDefault(){},currentTarget:form});
+ assert.equal(t.connected.length,1);assert.equal(t.connected[0][1],'chosen-account@example.hu');assert.equal(saves.length,1);assert.equal(saves[0].key,draft.creationRequestId);assert.deepEqual(saves[0].payload,draft.completedData);assert.equal(storedOnboarding(t),null);
+});
+
+test('an authenticated but not yet submitted draft can be saved under a newly authenticated account',async()=>{
+ const draft=onboardingHelpers.bindDraft(onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',{title:'Másik saját fiókhoz választott keresés',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:80})),{id:'previous-account'});const owners=[];
+ const t=await setup({hosted:true,hash:'#login',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},apiOverrides:{saveEntity:async(kind,payload,id,options)=>{owners.push(storedOnboarding(t).ownerId);assert.equal(options.creationRequestId,draft.creationRequestId);return{id:'new-owner-search',...payload};}}});
+ const form=t.document.getElementById('hosted-auth-form');form.values={...hostedCredentials,email:'new-account@example.hu'};await form.handlers.submit({preventDefault(){},currentTarget:form});
+ assert.deepEqual(owners,['me']);assert.equal(storedOnboarding(t),null);
+});
+
+test('a submitted creation receipt cannot be retried under another authenticated account',async()=>{
+ const draft=onboardingHelpers.prepareDraftSave(onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',{title:'Válaszra váró eredeti mentés',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:80})),{id:'previous-account'});let saves=0;
+ const t=await setup({hosted:true,hash:'#login',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},apiOverrides:{saveEntity:async()=>{saves++;throw new Error('Another account must not replay a submitted creation');}}});
+ const form=t.document.getElementById('hosted-auth-form');form.values={...hostedCredentials,email:'new-account@example.hu'};await form.handlers.submit({preventDefault(){},currentTarget:form});
+ assert.equal(t.connected.length,1);assert.equal(saves,0);const retained=storedOnboarding(t);assert.equal(retained.ownerId,draft.ownerId);assert.equal(retained.phase,'saving');assert.equal(retained.creationRequestId,draft.creationRequestId);assert.deepEqual(retained.completedData,draft.completedData);assert.match(t.document.getElementById('app').innerHTML,/másik fiókhoz|mentést elkezdted|mentését másik fiókkal/);
+});
+
+test('a created property awaiting photos cannot be resumed under another authenticated account',async()=>{
+ const creating=onboardingHelpers.prepareDraftSave(onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('property',{title:'Már létrehozott fényképes telek',type:'Telek',locationId:'city:Debrecen',price:30,area:450,images:[]})),{id:'previous-account'}),draft=onboardingHelpers.acknowledgeDraftCreation(creating,'previous-account-property');let saves=0,uploads=0;
+ const t=await setup({hosted:true,hash:'#login',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},prepareStoredPropertyPhotos:async()=>{uploads++;throw new Error('Another account must not upload to this property');},apiOverrides:{saveEntity:async()=>{saves++;throw new Error('Another account must not update this property');}}});
+ const form=t.document.getElementById('hosted-auth-form');form.values={...hostedCredentials,email:'new-account@example.hu'};await form.handlers.submit({preventDefault(){},currentTarget:form});
+ const retained=storedOnboarding(t);assert.equal(t.connected.length,1);assert.equal(saves,0);assert.equal(uploads,0);assert.equal(retained.phase,'uploading-photos');assert.equal(retained.ownerId,'previous-account');assert.equal(retained.savedEntityId,'previous-account-property');assert.equal(retained.creationRequestId,draft.creationRequestId);assert.match(t.document.getElementById('app').innerHTML,/másik fiókhoz|mentést elkezdted|mentését másik fiókkal/);
+});
+
+test('photo uploads and property creation wait for successful authentication after a failed attempt',async()=>{
+ const data={title:'Hitelesítésre váró fényképes telek',type:'Telek',locationId:'city:Debrecen',price:30,area:450,images:[],photoCapacity:10},draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('property',data));let auths=0,releaseAuth;const uploads=[],saves=[];
+ const t=await setup({hosted:true,hash:'#register',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},connectApi:async()=>{if(++auths===1)throw apiError('Átmeneti hitelesítési hiba',503);await new Promise(resolve=>{releaseAuth=resolve;});},prepareStoredPropertyPhotos:async(scope,options)=>{uploads.push({scope,owner:options.ownerKey});assert.equal(t.getSelectedModel(),t.model);return{images:['https://photos.example.test/verified-owner.webp'],photoCapacity:10};},apiOverrides:{saveEntity:async(kind,payload,id)=>{saves.push({kind,payload,id});return{id:id||'authenticated-photos-property',...payload};}}});
+ assert.equal(uploads.length,0);assert.equal(saves.length,0);
+ const form=t.document.getElementById('hosted-auth-form');form.values={...hostedCredentials,email:'first@example.hu',firstName:'Anna',phone:'+36 30 555 0197'};await form.handlers.submit({preventDefault(){},currentTarget:form});assert.equal(uploads.length,0);assert.equal(saves.length,0);
+ form.values.email='second@example.hu';const pending=form.handlers.submit({preventDefault(){},currentTarget:form});await settle();assert.equal(uploads.length,0);assert.equal(saves.length,0);assert.equal(storedOnboarding(t).ownerId,undefined);
+ releaseAuth();await pending;assert.deepEqual(uploads,[{scope:draft.id,owner:'me'}]);assert.equal(saves.length,2);assert.deepEqual(saves[0].payload.images,[]);assert.equal(saves[1].id,'authenticated-photos-property');assert.deepEqual(saves[1].payload.images,['https://photos.example.test/verified-owner.webp']);assert.equal(storedOnboarding(t),null);
+});
+
+test('a successful authentication cannot save a replacement draft written by another tab while login was pending',async()=>{
+ const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',{title:'Belépés előtt lezárt keresés',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:80}));let releaseAuth,saves=0;
+ const t=await setup({hosted:true,hash:'#login',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},connectApi:async()=>await new Promise(resolve=>{releaseAuth=resolve;}),apiOverrides:{saveEntity:async()=>{saves++;throw new Error('Pending authentication must not submit another tab’s draft');}}});
+ const form=t.document.getElementById('hosted-auth-form');form.values={...hostedCredentials,email:'chosen@example.hu'};const submitted=form.handlers.submit({preventDefault(){},currentTarget:form});await settle();
+ const replacement=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',{title:'Másik lapon elkészített új keresés',type:'Lakás',locationIds:['city:Szeged'],maxPrice:95}));t.regionStorage.set(onboardingHelpers.DRAFT_STORAGE_KEY,JSON.stringify(replacement));releaseAuth();await submitted;
+ assert.equal(t.connected.length,1);assert.equal(saves,0);assert.deepEqual(storedOnboarding(t),replacement);assert.match(t.document.getElementById('auth-error').textContent,/másik lapon megváltozott/);
 });
 
 test('a late registration conflict preserves a same-identity draft edited in another tab',async()=>{
  const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',{title:'Eredeti keresés',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:80}));let reject;
- const t=await setup({hosted:true,hash:'#register',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},connectApi:async()=>await new Promise((resolve,rejectRequest)=>{reject=()=>rejectRequest(Object.assign(apiError('Ezzel az e-mail-címmel már létezik fiók.',409),{registrationRejected:true}));})});
+ const t=await setup({hosted:true,hash:'#register',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},connectApi:async()=>await new Promise((resolve,rejectRequest)=>{reject=()=>rejectRequest(apiError('Ezzel az e-mail-címmel már létezik fiók.',409));})});
  const form=t.document.getElementById('hosted-auth-form');form.values={...hostedCredentials,firstName:'Anna',phone:'+36 30 555 0197'};const submitted=form.handlers.submit({preventDefault(){},currentTarget:form});await settle();
- const latest=storedOnboarding(t),updated=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.updateDraft(latest,{phase:'editing',data:{title:'Másik lapon javított keresés'}}),hostedCredentials.email);t.regionStorage.set(onboardingHelpers.DRAFT_STORAGE_KEY,JSON.stringify(updated));reject();await submitted;
+ const latest=storedOnboarding(t),updated=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.updateDraft(latest,{phase:'editing',data:{title:'Másik lapon javított keresés'}}));t.regionStorage.set(onboardingHelpers.DRAFT_STORAGE_KEY,JSON.stringify(updated));reject();await submitted;
  assert.deepEqual(storedOnboarding(t),updated);await form.handlers.submit({preventDefault(){},currentTarget:form});assert.equal(t.connected.length,1);assert.match(t.document.getElementById('auth-error').textContent,/másik lapon megváltozott/);assert.deepEqual(storedOnboarding(t),updated);
 });
 
 test('a stale guest editor cannot overwrite a draft completed in another tab',async()=>{
  const draft=onboardingHelpers.createDraft('search',{title:'Eredeti piszkozat',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:90,minArea:40,minRooms:null},{editor:{locations:[getLocation('city:Debrecen')],titleGenerated:false}});
  const t=await setup({hosted:true,hash:'#onboarding',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)}});
- const completed=onboardingHelpers.prepareDraftForAuth(draft,'anna@example.hu');t.regionStorage.set(onboardingHelpers.DRAFT_STORAGE_KEY,JSON.stringify(completed));
+ const completed=onboardingHelpers.prepareDraftForAuth(draft);t.regionStorage.set(onboardingHelpers.DRAFT_STORAGE_KEY,JSON.stringify(completed));
  t.document.getElementById('f-title').value='Késői szerkesztés';t.document.getElementById('entity-form').handlers.input({});
  assert.deepEqual(JSON.parse(t.regionStorage.get(onboardingHelpers.DRAFT_STORAGE_KEY)),completed);
  await t.click({action:'landing'});assert.deepEqual(JSON.parse(t.regionStorage.get(onboardingHelpers.DRAFT_STORAGE_KEY)),completed);
@@ -3131,7 +3228,7 @@ test('a stale guest editor cannot overwrite a draft completed in another tab',as
 
 test('an account change during draft save retains the bound receipt and hides the old-account result',async()=>{
  const data={title:'Fiókhoz kötött mentés',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:90,minArea:40,minRooms:null};
- const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',data),'anna@example.hu');
+ const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',data));
  let resolveSave,started=false;
  const t=await setup({hosted:true,hash:'#register',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},apiOverrides:{saveEntity:async()=>{started=true;return await new Promise(resolve=>{resolveSave=resolve;});}}});
  const form=t.document.getElementById('hosted-auth-form');form.values={firstName:'Anna',lastName:'Nagy',phone:'+36 30 555 0197',email:'anna@example.hu',password:'secret-password-123',accountType:'private'};
@@ -3166,7 +3263,7 @@ test('an empty guest search remains editable without persisting or appearing as 
 test('empty guest autosave cannot erase or resurrect a finalized or replaced search from another tab',async()=>{
  const t=await setup({hosted:true,hash:'#onboarding'}),form=t.document.getElementById('entity-form'),description=t.document.getElementById('f-description');
  assert.equal(storedOnboarding(t),null);
- const pending=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',{title:'Másik lapon lezárt keresés',type:'Lakás',locationIds:['city:Szeged'],maxPrice:90,minArea:40}),'anna@example.hu');
+ const pending=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',{title:'Másik lapon lezárt keresés',type:'Lakás',locationIds:['city:Szeged'],maxPrice:90,minArea:40}));
  t.regionStorage.set(onboardingHelpers.DRAFT_STORAGE_KEY,JSON.stringify(pending));
  description.value='Ez a régi űrlap már nem menthet.';form.handlers.input({target:description});
  assert.deepEqual(storedOnboarding(t),pending);await t.click({action:'landing'});assert.deepEqual(storedOnboarding(t),pending);
@@ -3187,7 +3284,7 @@ test('landing text Search keeps captured locations, opens the type topic and cle
 
 test('restarting a location search keeps finalized authentication and uncertain-save receipts frozen',async()=>{
  const data={title:'Lezárt helyszínes keresés',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:90,minArea:40};
- const completed=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.updateDraft(onboardingHelpers.createDraft('search',data,{editor:{locations:[getLocation('city:Debrecen')]}}),{step:5}),'anna@example.hu');
+ const completed=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.updateDraft(onboardingHelpers.createDraft('search',data,{editor:{locations:[getLocation('city:Debrecen')]}}),{step:5}));
  for(const pending of [completed,onboardingHelpers.prepareDraftSave(completed,{id:'original-owner',email:'anna@example.hu'})]){
   const t=await setup({hosted:true,hash:'#landing',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(pending)}});
   t.ui.startOnboarding('search',null,[getLocation('city:Debrecen')]);
@@ -3239,7 +3336,7 @@ test('identical-looking listings have separate origins and an opposite-kind teas
 
 test('the same source resumes finalized authentication and uncertain-save phases with the original receipt',async()=>{
  const source=onboardingProperty();
- const base=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',{title:'Befejezett saját keresésem',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:85,minArea:45},{origin:onboardingHelpers.originFromListing('property',source.sourceKey)}),'anna@example.hu');
+ const base=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',{title:'Befejezett saját keresésem',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:85,minArea:45},{origin:onboardingHelpers.originFromListing('property',source.sourceKey)}));
  for(const pending of [base,onboardingHelpers.prepareDraftSave(base,{id:'original-owner',email:'anna@example.hu'})]){
   const t=await setup({hosted:true,hash:'#landing',fetchLanding:async()=>({...landingFixture(''),properties:[source]}),regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(pending)}});
   await beginNewListingDraft(t,{action:'onboarding-start',kind:'search',source:source.key});const resumed=storedOnboarding(t);
@@ -3251,7 +3348,7 @@ test('the same source resumes finalized authentication and uncertain-save phases
 
 test('changing a pending source starts a new unbound draft without carrying the old frozen request or credentials',async()=>{
  const first=onboardingProperty('first'),second=onboardingProperty('second',publicSourceKey('property','d'));
- const completed=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',{title:'Régi lezárt keresés',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:85,minArea:45},{origin:onboardingHelpers.originFromListing('property',first.sourceKey)}),'anna@example.hu');
+ const completed=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',{title:'Régi lezárt keresés',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:85,minArea:45},{origin:onboardingHelpers.originFromListing('property',first.sourceKey)}));
  const pending=onboardingHelpers.prepareDraftSave(completed,{id:'original-owner',email:'anna@example.hu'});
  const t=await setup({hosted:true,hash:'#landing',fetchLanding:async()=>({...landingFixture(''),properties:[first,second]}),regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(pending)}});
  await beginNewListingDraft(t,{action:'onboarding-start',kind:'search',source:second.key});const replacement=storedOnboarding(t);
@@ -3315,7 +3412,7 @@ test('recent search follows cross-tab storage, focus and pageshow without showin
 
 test('an uncertain save result keeps the completed payload frozen when browser navigation revisits the wizard',async()=>{
  const data={title:'Bizonytalan válaszú keresés',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:90,minArea:40,minRooms:null};
- const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',data),'anna@example.hu');
+ const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',data));
  const t=await setup({hosted:true,hash:'#register',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},apiOverrides:{saveEntity:async()=>{throw Object.assign(new Error('A válasz elveszett'),{status:503});}}});
  const form=t.document.getElementById('hosted-auth-form');form.values={firstName:'Anna',lastName:'Nagy',phone:'+36 30 555 0197',email:'anna@example.hu',password:'secret-password-123',accountType:'private'};await form.handlers.submit({preventDefault(){},currentTarget:form});
  assert.doesNotMatch(t.document.getElementById('app').innerHTML,/data-action="onboarding-edit"/);
@@ -3342,17 +3439,17 @@ test('a stale authentication form cannot replace a newer draft from another tab'
 
 test('a completed draft changed during account lookup is never replaced by its older callback',async()=>{
  const data={title:'Régi lezárt keresés',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:90,minArea:40,minRooms:null};
- const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',data),'anna@example.hu');
+ const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',data));
  const baseline=await createModel({getItem:()=>null,setItem:()=>{}}).getState();let resolveState,reads=0,writes=0;
  const t=await setup({hosted:true,hash:'#register',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},apiOverrides:{getState:async()=>++reads===1?await new Promise(resolve=>{resolveState=resolve;}):baseline,saveEntity:async()=>{writes++;return{id:'unexpected',...data};}}});
  const form=t.document.getElementById('hosted-auth-form');form.values={firstName:'Anna',lastName:'Nagy',phone:'+36 30 555 0197',email:'anna@example.hu',password:'secret-password-123',accountType:'private'};const submitted=form.handlers.submit({preventDefault(){},currentTarget:form});await settle();
- const current=JSON.parse(t.regionStorage.get(onboardingHelpers.DRAFT_STORAGE_KEY));const updated=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.updateDraft(current,{phase:'editing',data:{title:'Másik lapon javított keresés'}}),'anna@example.hu');t.regionStorage.set(onboardingHelpers.DRAFT_STORAGE_KEY,JSON.stringify(updated));resolveState(baseline);await submitted;
+ const current=JSON.parse(t.regionStorage.get(onboardingHelpers.DRAFT_STORAGE_KEY));const updated=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.updateDraft(current,{phase:'editing',data:{title:'Másik lapon javított keresés'}}));t.regionStorage.set(onboardingHelpers.DRAFT_STORAGE_KEY,JSON.stringify(updated));resolveState(baseline);await submitted;
  assert.equal(writes,0);assert.deepEqual(JSON.parse(t.regionStorage.get(onboardingHelpers.DRAFT_STORAGE_KEY)),updated);
 });
 
 test('a successful old save cannot clear a newly reopened same-key editing draft',async()=>{
  const data={title:'Mentés közben javított keresés',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:90,minArea:40,minRooms:null};
- const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',data),'anna@example.hu');let resolveSave;
+ const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',data));let resolveSave;
  const t=await setup({hosted:true,hash:'#register',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},apiOverrides:{saveEntity:async()=>await new Promise(resolve=>{resolveSave=resolve;})}});
  const form=t.document.getElementById('hosted-auth-form');form.values={firstName:'Anna',lastName:'Nagy',phone:'+36 30 555 0197',email:'anna@example.hu',password:'secret-password-123',accountType:'private'};const submitted=form.handlers.submit({preventDefault(){},currentTarget:form});await settle();
  const pending=JSON.parse(t.regionStorage.get(onboardingHelpers.DRAFT_STORAGE_KEY));const editing=onboardingHelpers.updateDraft(pending,{phase:'editing',data:{title:'Új, megőrzendő szerkesztés'}});t.regionStorage.set(onboardingHelpers.DRAFT_STORAGE_KEY,JSON.stringify(editing));resolveSave({id:'old-success',...data});await submitted;
@@ -3361,7 +3458,7 @@ test('a successful old save cannot clear a newly reopened same-key editing draft
 
 test('an expired session during draft saving requests login and preserves the completed request for retry',async()=>{
  const data={title:'Lejárt munkamenettel mentett keresés',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:90,minArea:40,minRooms:null};
- const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',data),'anna@example.hu');
+ const draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',data));
  const t=await setup({hosted:true,hash:'#register',regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},apiOverrides:{saveEntity:async()=>{throw Object.assign(new Error('A munkameneted lejárt.'),{status:401});}}});
  const form=t.document.getElementById('hosted-auth-form');form.values={firstName:'Anna',lastName:'Nagy',phone:'+36 30 555 0197',email:'anna@example.hu',password:'secret-password-123',accountType:'private'};await form.handlers.submit({preventDefault(){},currentTarget:form});
  assert.equal(t.ctx.location.hash,'#login');assert.equal(t.disconnected.length,1);assert.ok(t.document.getElementById('hosted-auth-form'));assert.match(t.document.getElementById('app').innerHTML,/munkameneted lejárt/);
@@ -3370,7 +3467,7 @@ test('an expired session during draft saving requests login and preserves the co
 
 test('reload completion coalesces hash navigation and presents discovery only after its workspace read commits',async()=>{
  const data={title:'Újratöltés után is visszaigazolt keresés',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:90,minArea:40,minRooms:null};
- const initial=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',data),'anna@example.hu');
+ const initial=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',data));
  const baseline=await createModel({getItem:()=>null,setItem:()=>{}}).getState();const draft=onboardingHelpers.prepareDraftSave(initial,baseline.user);
  let reads=0,resolveCommitted,writes=0,mounted;
  const pending=setup({hosted:true,authenticated:true,hash:'#register',dispatchHashChanges:true,onDocument:document=>{mounted=document;},regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},apiOverrides:{getState:async()=>{reads++;if(reads===2)return await new Promise(resolve=>{resolveCommitted=resolve;});return baseline;},saveEntity:async()=>{writes++;return{id:'reload-confirmed',...data};}}});
@@ -3426,7 +3523,7 @@ test('an abandoned POST response cannot block, clear or navigate over a complete
  for(const outcome of ['success','failure']){
   const first=onboardingProperty('first'),second=onboardingProperty('second',publicSourceKey('property','f'));
   const data={title:'Régi, lecserélt keresés',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:85,minArea:45};
-  const initial=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',data,{origin:onboardingHelpers.originFromListing('property',first.sourceKey)}),'anna@example.hu');
+  const initial=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',data,{origin:onboardingHelpers.originFromListing('property',first.sourceKey)}));
   let resolveOld,rejectOld;const writes=[];
   const t=await setup({hosted:true,hash:'#register',fetchLanding:async()=>({...landingFixture(''),properties:[first,second]}),regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(initial)},apiOverrides:{saveEntity:async(kind,payload,id,options)=>{
    writes.push(options.creationRequestId);if(options.creationRequestId===initial.creationRequestId)return await new Promise((resolve,reject)=>{resolveOld=resolve;rejectOld=reject;});return{id:'new-source-saved',...payload};
@@ -3443,7 +3540,7 @@ test('an abandoned POST response cannot block, clear or navigate over a complete
 test('an abandoned account lookup cannot create or disturb the replacement saved before its result arrives',async()=>{
  const first=onboardingProperty('first'),second=onboardingProperty('second',publicSourceKey('property','d'));
  const data={title:'Lecserélt, még be sem küldött keresés',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:85,minArea:45};
- const initial=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',data,{origin:onboardingHelpers.originFromListing('property',first.sourceKey)}),'anna@example.hu');
+ const initial=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',data,{origin:onboardingHelpers.originFromListing('property',first.sourceKey)}));
  const baseline=await createModel({getItem:()=>null,setItem:()=>{}}).getState();let reads=0,resolveOld;const writes=[];
  const t=await setup({hosted:true,hash:'#register',fetchLanding:async()=>({...landingFixture(''),properties:[first,second]}),regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(initial)},apiOverrides:{getState:async()=>++reads===1?await new Promise(resolve=>{resolveOld=resolve;}):baseline,saveEntity:async(kind,payload,id,options)=>{writes.push(options.creationRequestId);return{id:'replacement-after-lookup',...payload};}}});
  const form=t.document.getElementById('hosted-auth-form');form.values={firstName:'Anna',lastName:'Nagy',phone:'+36 30 555 0197',email:'anna@example.hu',password:'secret-password-123',accountType:'private'};const submitted=form.handlers.submit({preventDefault(){},currentTarget:form});await settle();assert.equal(typeof resolveOld,'function');
@@ -3455,7 +3552,7 @@ test('an abandoned save completion cannot unlock a replacement account check or 
  for(const stage of ['account-check','save'])for(const outcome of ['success','failure']){
   const first=onboardingProperty('first'),second=onboardingProperty('second',publicSourceKey('property','9'));
   const data={title:'Lecserélt, késleltetett régi mentés',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:85,minArea:45};
-  const initial=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',data,{origin:onboardingHelpers.originFromListing('property',first.sourceKey)}),'anna@example.hu');
+  const initial=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',data,{origin:onboardingHelpers.originFromListing('property',first.sourceKey)}));
   let resolveOld,rejectOld,releaseAccount,resolveNew,holdAccount=false,accountChecks=0,authCount=0;const writes=[],baseline=createModel({getItem:()=>null,setItem(){}}).getState();
   const t=await setup({hosted:true,hash:'#register',fetchLanding:async()=>({...landingFixture(''),properties:[first,second]}),regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(initial)},connectApi:async()=>{authCount++;},apiOverrides:{getState:async()=>{if(holdAccount){accountChecks++;return await new Promise(resolve=>{releaseAccount=()=>{holdAccount=false;resolve(baseline);};});}return baseline;},saveEntity:async(kind,payload,id,options)=>{
    writes.push(options.creationRequestId);if(options.creationRequestId===initial.creationRequestId)return await new Promise((resolve,reject)=>{resolveOld=resolve;rejectOld=reject;});return await new Promise(resolve=>{resolveNew=()=>resolve({id:'current-pending-source-saved',...payload});});
@@ -3972,7 +4069,7 @@ test('a late same-session save receipt leaves the saving screen after another ta
  for(const deliverStorageEvent of [false,true]){
   const data={title:'Két fülből ugyanazzal a nyugtával mentett keresés',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:90,minArea:40,minRooms:null};
   const account=createModel({getItem:()=>null,setItem:()=>{}}).getState().user;
-  const draft=onboardingHelpers.prepareDraftSave(onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',data),account.email),account);
+  const draft=onboardingHelpers.prepareDraftSave(onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',data)),account);
   const sharedStorage=new Map([[onboardingHelpers.DRAFT_STORAGE_KEY,JSON.stringify(draft)],['otthonra.api','same-auth-session']]),requests=[];
   let releaseFirst,releaseSecond,secondDocument,secondWindowEvents;
   const secondPending=setup({hosted:true,authenticated:true,hash:'#register',regionStorage:sharedStorage,onDocument:(document,events)=>{secondDocument=document;secondWindowEvents=events;},apiOverrides:{saveEntity:async(kind,payload,id,options)=>{requests.push({tab:'second',receipt:options.creationRequestId});return await new Promise(resolve=>{releaseSecond=()=>resolve({id:'shared-receipt-search',...payload});});}}});
@@ -3994,7 +4091,7 @@ test('a late same-session save receipt leaves the saving screen after another ta
 test('a same-session account lookup completing after another tab saved the draft opens the workspace without a new POST',async()=>{
  for(const deliverStorageEvent of [false,true]){
   const data={title:'Másik fülön már elmentett keresés',type:'Lakás',locationIds:['city:Debrecen'],maxPrice:90,minArea:40,minRooms:null};
-  const baseline=createModel({getItem:()=>null,setItem:()=>{}}).getState(),draft=onboardingHelpers.prepareDraftSave(onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',data),baseline.user.email),baseline.user);
+  const baseline=createModel({getItem:()=>null,setItem:()=>{}}).getState(),draft=onboardingHelpers.prepareDraftSave(onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',data)),baseline.user);
   const sharedStorage=new Map([[onboardingHelpers.DRAFT_STORAGE_KEY,JSON.stringify(draft)],['otthonra.api','same-auth-session']]),requests=[];
   let releaseLookup,reads=0,secondDocument,secondWindowEvents;
   const secondPending=setup({hosted:true,authenticated:true,hash:'#register',regionStorage:sharedStorage,onDocument:(document,events)=>{secondDocument=document;secondWindowEvents=events;},apiOverrides:{getState:async()=>++reads===1?await new Promise(resolve=>{releaseLookup=()=>resolve(baseline);}):baseline,saveEntity:async()=>{requests.push('unexpected-second-post');throw new Error('The cleared draft must never be posted again');}}});
@@ -4930,7 +5027,7 @@ test('owned editors retain their native form and step across unrelated guest dra
   const title=t.document.getElementById('f-title'),description=t.document.getElementById('f-description');title.value='A saját szerkesztés még nem mentett címe';description.value='A saját szerkesztés nyers mezőértéke maradjon meg.';
   const listeners=Object.fromEntries(['pointerdown','focusin'].map(type=>[type,t.document.listenerCount(type)]));
   let guest=onboardingHelpers.createDraft('search',{title:'Másik lapon kitöltött vendégkeresés',description:'Az önálló vendégpiszkozat.',type:'Lakás',locationIds:['city:Szeged'],minPrice:null,maxPrice:70,minArea:45,maxArea:null,minRooms:null,maxRooms:3},{editor:{locations:[getLocation('city:Szeged')],titleGenerated:false}});
-  if(phase!=='editing')guest=onboardingHelpers.prepareDraftForAuth(guest,before.user.email);if(phase==='saving')guest=onboardingHelpers.prepareDraftSave(guest,before.user);
+  if(phase!=='editing')guest=onboardingHelpers.prepareDraftForAuth(guest);if(phase==='saving')guest=onboardingHelpers.prepareDraftSave(guest,before.user);
   const raw=JSON.stringify(guest);t.regionStorage.set(onboardingHelpers.DRAFT_STORAGE_KEY,raw);await t.windowEvents.storage({type:'storage',key:onboardingHelpers.DRAFT_STORAGE_KEY,newValue:raw});await settle();
   await t.windowEvents.pagehide({type:'pagehide',persisted:true});await t.windowEvents.pageshow({type:'pageshow',persisted:true});await settle();
   assert.equal(t.ctx.location.hash,'#editor/search/own-s1');assert.equal(t.document.getElementById('entity-form'),form,'Guest draft and lifecycle events retain the mounted owned editor');assert.equal(t.document.getElementById('f-title'),title);assert.equal(t.document.getElementById('f-description'),description);assert.equal(title.value,'A saját szerkesztés még nem mentett címe');assert.equal(description.value,'A saját szerkesztés nyers mezőértéke maradjon meg.');assert.equal(editorStep(t),3);assert.equal(t.document.getElementById('editor-step-button-3').getAttribute('aria-current'),'step');

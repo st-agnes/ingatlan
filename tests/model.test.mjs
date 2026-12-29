@@ -1657,3 +1657,11 @@ test('reconsidering a rejection can use the original incoming consent after its 
  const receipt=m.changeDecision(item,'reconsider',{requestId:'cfca6d4c-e23f-4d4a-9b1d-0616ec9a7123'});
  assert.equal(receipt.myDecision,'liked');assert.equal(receipt.matchCreated,true);assert.ok(receipt.match);assert.equal(m.matches().length,oldCount+1);
 });
+
+test('demo photo-only attachment preserves the current listing attributes and never purchases places',()=>{
+ const memory=store(),m=createModel(memory),base=m.getState().properties[0],current=m.saveEntity('property',{...base,title:'A közben átírt aktuális cím',price:base.price+1},base.id),before=m.getState(),images=['https://photos.example.test/first.webp','https://photos.example.test/second.webp'];
+ const result=m.attachPropertyPhotos(base.id,{images,title:'Régi cím',price:1,photoPurchaseCredits:100});assert.deepEqual(result.images,images);assert.equal(result.title,current.title);assert.equal(result.price,current.price);assert.equal(result.ownerId,current.ownerId);assert.equal(m.getState().credits,before.credits);assert.deepEqual(m.getState().ledger,before.ledger);assert.deepEqual(m.getState().active,before.active);
+});
+test('demo photo-only attachment rejects foreign profiles and unpaid capacity without changing data',()=>{
+ const memory=store(),m=createModel(memory),base=m.getState().properties[0],before=memory.getItem(STORAGE_KEY);assert.throws(()=>m.attachPropertyPhotos('foreign-or-missing',{images:[]}),/nem szerkeszthető/);assert.throws(()=>m.attachPropertyPhotos(base.id,{images:Array.from({length:11},(_,i)=>'https://photos.example.test/'+i)}),/aktiváld/);assert.equal(memory.getItem(STORAGE_KEY),before);assert.throws(()=>m.attachPropertyPhotos(base.id,{images:['invalid']}),/érvényes fényképet/);
+});

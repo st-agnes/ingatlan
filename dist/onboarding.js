@@ -15,12 +15,11 @@ const MAX_BYTES = 100000;
 const uuidPattern = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 const validUuid = value => typeof value === 'string' && uuidPattern.test(value) && !/^0{8}-(?:0{4}-){3}0{12}$/.test(value);
 const kinds = ['property','search'];
-const phases = ['editing','awaiting-auth','saving','saved'];
+const phases = ['editing','awaiting-auth','saving','awaiting-photo-payment','uploading-photos','saved'];
 const publicSourceKeyPattern = /^(property|search)-[a-f0-9]{64}$/;
 const clone = value => JSON.parse(JSON.stringify(value));
 const text = (value, limit) => typeof value === 'string' ? value.slice(0,limit) : '';
 const clock = value => { const result = typeof value === 'function' ? value() : value ?? Date.now(); const time = new Date(result).getTime(); if (!Number.isFinite(time)) throw new Error('Érvénytelen időpont.'); return time; };
-const email = value => text(value,254).trim().toLowerCase();
 function newUuid() {
   if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
   const bytes = new Uint8Array(16);
@@ -144,12 +143,24 @@ function normalizedDraft(value) {
     for (const field of ['minRooms','maxRooms']) if (Object.hasOwn(result.data,field)) result.data[field]=normalizeSearchRoomBound(result.data[field]);
   if (result.kind==='property' && result.phase==='editing' && !value.completedData && (Object.hasOwn(result.data,'constructionYear') || Object.hasOwn(result.data,'constructionAge'))) {Object.assign(result.data,normalizeConstructionYear(result.data));delete result.data.constructionAge;}
   const origin=normalizeDraftOrigin(value.origin,value.kind);if (origin) result.origin=origin;
-  if (typeof value.expectedEmail === 'string' && email(value.expectedEmail)) result.expectedEmail=email(value.expectedEmail);
   if (typeof value.ownerId === 'string' && value.ownerId.trim()) result.ownerId=value.ownerId.slice(0,100);
   result.creationRequestId=validUuid(value.creationRequestId)?value.creationRequestId.toLowerCase():result.id;
   if (value.completedData && typeof value.completedData === 'object') result.completedData=freeze(sanitizeDraftData(value.completedData,value.kind));
-  if (typeof value.savedEntityId === 'string' && value.savedEntityId) result.savedEntityId=value.savedEntityId.slice(0,100);
-  if (['saving','saved'].includes(result.phase) && (!result.creationRequestId || !result.completedData || !result.ownerId)) return null;
+  if (result.kind==='property' && value.creationData && typeof value.creationData === 'object' && !Array.isArray(value.creationData)) result.creationData=freeze(sanitizeDraftData(value.creationData,value.kind));
+  if (result.kind==='property' && value.photoData != null) {
+    try { result.photoData=photoAttachment(value.photoData); } catch { return null; }
+  }
+  if (typeof value.savedEntityId === 'string' && value.savedEntityId.trim()) result.savedEntityId=value.savedEntityId.slice(0,100);
+  if(value.photoScopeId!=null){if(value.photoScopeId!==result.id&&value.photoScopeId!==`property:${result.ownerId}:${result.savedEntityId}`)return null;result.photoScopeId=value.photoScopeId;}
+  if(value.editingExisting===true){if(!result.savedEntityId||!result.ownerId||!['awaiting-photo-payment','uploading-photos','saved'].includes(result.phase))return null;result.editingExisting=true;}
+  if (['saving','awaiting-photo-payment','uploading-photos','saved'].includes(result.phase) && (!result.creationRequestId || !result.completedData || !result.ownerId)) return null;
+  if (['awaiting-photo-payment','uploading-photos'].includes(result.phase) && (result.kind!=='property' || !result.savedEntityId)) return null;
+  if (value.photoPurchaseId != null) { if (!validUuid(value.photoPurchaseId)) return null;result.photoPurchaseId=value.photoPurchaseId.toLowerCase(); }
+  if (value.paymentRequestId != null) { if (!validUuid(value.paymentRequestId)) return null;result.paymentRequestId=value.paymentRequestId.toLowerCase(); }
+  if (result.phase==='awaiting-photo-payment' && (!result.photoPurchaseId || !result.paymentRequestId || result.photoData)) return null;
+  if (value.activePhotoCapacity != null || value.activePhotoSlots != null) {
+    try { Object.assign(result,confirmedPhotoRights({id:result.savedEntityId,ownerId:result.ownerId,photoCapacity:value.activePhotoCapacity,photoSlots:value.activePhotoSlots},result)); } catch { return null; }
+  }
   return result;
 }
 function requiredDraft(draft) { const result=normalizedDraft(draft); if (!result) throw new Error('A mentett vázlat sérült. Kezdd újra a kitöltést.'); return result; }
@@ -165,8 +176,9 @@ export function createDraft(kind,data={}, {now,id,editor,origin}={}) {
 export function updateDraft(draft,patch={}, {now}={}) {
   const current=requiredDraft(draft),result=touch(current,now);
   if (patch.phase != null && !phases.includes(patch.phase)) throw new Error('Érvénytelen vázlatállapot.');
+  if (['awaiting-photo-payment','uploading-photos'].includes(current.phase) && patch.phase!=null && patch.phase!==current.phase) throw new Error('A hirdetés már létrejött. Folytasd a fényképek feltöltését.');
   if (patch.data && current.completedData && patch.phase !== 'editing') throw new Error('A lezárt vázlat szerkesztéséhez nyisd meg újra a kitöltést.');
-  if (patch.phase === 'editing') { delete result.completedData;delete result.savedEntityId; }
+  if (patch.phase === 'editing') { delete result.completedData;delete result.savedEntityId;delete result.creationData;delete result.photoData;for(const key of ['photoPurchaseId','paymentRequestId','activePhotoCapacity','activePhotoSlots','photoScopeId','editingExisting'])delete result[key]; }
   if (patch.data) result.data=sanitizeDraftData({...current.data,...patch.data},current.kind);
   if (patch.editor) result.editor=editorState({...current.editor,...patch.editor});
   if (Number.isInteger(patch.step)) result.step=Math.min(LAST_EDITOR_STEP,Math.max(0,patch.step));
@@ -197,6 +209,16 @@ export function loadDraft(storage=globalThis.localStorage,{now}={}) {
   try { raw=storage?.getItem(DRAFT_STORAGE_KEY);if (!raw || raw.length>MAX_BYTES) return null;value=JSON.parse(raw); } catch {return null;}
   const draft=normalizedDraft(value);
   if (!draft || Date.parse(draft.expiresAt)<=clock(now) || isEmptySearchDraft(draft)) {if (value?.id) clearDraft(value.id,storage);return null;}
+  if (Object.hasOwn(value,'expectedEmail')) {
+    // Drop only the retired hint; retain the exact stored payload, timestamps
+    // and receipt. A sibling's replacement must never be overwritten by a read.
+    try {
+      if (storage.getItem(DRAFT_STORAGE_KEY) === raw) {
+        const migrated={...value};delete migrated.expectedEmail;
+        storage.setItem(DRAFT_STORAGE_KEY,JSON.stringify(migrated));
+      }
+    } catch {}
+  }
   return draft;
 }
 /** Empty editing forms are transient; completed input and save receipts remain durable. */
@@ -214,32 +236,101 @@ export function isEmptySearchDraft(draft) {
   if (['conditions','buildings','constructionAges','views','floors','heatingTypes','commercialTypes','landTypes','landPositions','landZones','landElectricityOptions','landWaterOptions','landGasOptions','landSewerOptions'].some(field=>Array.isArray(data[field])?data[field].some(filled):filled(data[field]))) return false;
   return true;
 }
-function completed(draft) { const result={...draft};if (!result.completedData) result.completedData=freeze(clone(result.data));return result; }
-export function prepareDraftForAuth(draft,expectedEmail,{now}={}) {
+function completed(draft) { const result={...draft};if (!result.completedData) result.completedData=freeze(sanitizeDraftData(clone(result.data),result.kind));return result; }
+/** Freeze only form data while authentication selects the eventual owner. */
+export function prepareDraftForAuth(draft,{now}={}) {
   const result=completed(touch(requiredDraft(draft),now));
-  if (expectedEmail != null && expectedEmail !== '') {
-    const normalized=email(expectedEmail);if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) throw new Error('Adj meg egy érvényes e-mail-címet.');
-    if (result.expectedEmail && result.expectedEmail !== normalized) throw new Error('Ez a vázlat másik e-mail-címhez tartozik.');
-    result.expectedEmail=normalized;
-  }
-  result.phase='awaiting-auth';return result;
+  if (!['saving','awaiting-photo-payment','uploading-photos','saved'].includes(result.phase)) result.phase='awaiting-auth';return result;
 }
-// Only the caller with a definite rejected authentication response may release
-// this tentative email. A verified owner or an uncertain entity save stays bound.
-export function releaseDraftAuthEmail(draft,rejectedEmail,{now}={}) {
-  const result=touch(requiredDraft(draft),now);
-  if (result.phase!=='awaiting-auth' || result.ownerId || !result.expectedEmail || result.expectedEmail!==email(rejectedEmail)) throw new Error('A piszkozat ehhez a fiókhoz van kötve.');
-  delete result.expectedEmail;return result;
-}
-export function bindDraft(draft,user,{now}={}) {
+export function bindDraft(draft,user,{now,allowOwnerChange=false}={}) {
   const result=touch(requiredDraft(draft),now),ownerId=typeof user?.id === 'string'?user.id:'';
-  if (!ownerId || !email(user?.email)) throw new Error('A vázlat mentéséhez jelentkezz be.');
-  if (result.ownerId && result.ownerId !== ownerId || result.expectedEmail && result.expectedEmail !== email(user.email)) throw new Error('A vázlat másik fiókhoz tartozik. Jelentkezz be a kitöltéshez használt e-mail-címmel.');
-  result.ownerId=ownerId;result.expectedEmail=email(user.email);return result;
+  if (!ownerId.trim()) throw new Error('A vázlat mentéséhez jelentkezz be.');
+  const canChangeOwner=allowOwnerChange && ['editing','awaiting-auth'].includes(result.phase);
+  if (result.ownerId && result.ownerId !== ownerId && !canChangeOwner) throw new Error('A vázlat másik fiókhoz tartozik. Jelentkezz be a mentéshez használt fiókkal.');
+  result.ownerId=ownerId;return result;
 }
-export function prepareDraftSave(draft,user,{now}={}) { const result=completed(bindDraft(draft,user,{now}));result.phase='saving';return result; }
+export function prepareDraftSave(draft,user,{now,photoTerms}={}) {
+  const result=completed(bindDraft(draft,user,{now}));
+  if (['awaiting-photo-payment','uploading-photos','saved'].includes(result.phase)) return result;
+  // An old uncertain POST must replay its original full payload. Only a new
+  // property creation separates the initial ad from its later paid photos.
+  if (result.kind==='property' && result.phase!=='saving' && !result.creationData) {
+    const terms=photoAttachment({images:[],photoCapacity:photoTerms?.photoCapacity??result.completedData.photoCapacity??10,photoPurchaseCredits:photoTerms?.photoPurchaseCredits??result.completedData.photoPurchaseCredits??0});
+    result.creationData=freeze({...clone(result.completedData),...terms});
+  }
+  result.phase='saving';return result;
+}
+/** Called only after the server confirms that the historical creation key has no saved property. */
+export function prepareLegacyDraftCreation(draft,{now,photoTerms}={}) {
+  const result=touch(requiredDraft(draft),now);
+  if(result.kind!=='property'||result.phase!=='saving'||result.creationData||!result.ownerId||!result.completedData)throw new Error('Csak egy még nem azonosított korábbi hirdetésmentés folytatható így.');
+  const terms=photoAttachment({images:[],photoCapacity:photoTerms?.photoCapacity??result.completedData.photoCapacity??10,photoPurchaseCredits:photoTerms?.photoPurchaseCredits??result.completedData.photoPurchaseCredits??0});
+  result.creationData=freeze({...clone(result.completedData),...terms});return result;
+}
+function confirmedPhotoRights(property,draft) {
+  if (!property || typeof property!=='object' || property.id!==draft.savedEntityId || property.ownerId!==draft.ownerId
+      || !Number.isInteger(property.photoCapacity) || property.photoCapacity<10 || property.photoCapacity>MAX_PROPERTY_PHOTOS
+      || !Array.isArray(property.photoSlots) || property.photoSlots.length>MAX_PROPERTY_PHOTOS-10)
+    throw new Error('A fényképhelyek aktiválásáról nem érkezett érvényes szerveroldali visszaigazolás.');
+  const ids=new Set(),slots=property.photoSlots.map(slot=>{
+    if (!slot || !validUuid(slot.id) || ids.has(slot.id.toLowerCase()) || typeof slot.expiresAt!=='string' || !Number.isFinite(Date.parse(slot.expiresAt)) || typeof slot.expired!=='boolean'
+        || slot.url!=null && (typeof slot.url!=='string' || slot.url.length>2000 || !/^https:\/\//i.test(slot.url)))
+      throw new Error('A fényképhelyek aktiválásáról nem érkezett érvényes szerveroldali visszaigazolás.');
+    ids.add(slot.id.toLowerCase());return {id:slot.id.toLowerCase(),url:slot.url??null,expiresAt:new Date(slot.expiresAt).toISOString(),expired:slot.expired,isFree:false};
+  });
+  if (property.photoCapacity!==10+slots.filter(slot=>!slot.expired).length)throw new Error('Az aktív fényképhelyek száma eltér a szerver visszaigazolásától.');
+  return {activePhotoCapacity:property.photoCapacity,activePhotoSlots:freeze(slots)};
+}
+/** An ad and its unpaid reservations exist before checkout; no upload right is inferred from the quote. */
+export function acknowledgeDraftCreation(draft,entityId,{now,purchaseId=null,property=null,photoScopeId,editingExisting=false}={}) {
+  const result=touch(requiredDraft(draft),now);
+  if (result.kind!=='property' || !['saving','awaiting-photo-payment','uploading-photos'].includes(result.phase) || !result.ownerId
+      || typeof entityId!=='string' || !entityId.trim() || entityId.length>100
+      || result.savedEntityId && result.savedEntityId!==entityId || purchaseId!=null && !validUuid(purchaseId)
+      || result.photoPurchaseId && purchaseId!=null && result.photoPurchaseId!==purchaseId.toLowerCase()) throw new Error('A létrehozott hirdetés azonosítója hiányzik vagy eltér.');
+  result.savedEntityId=entityId;
+  if(property)Object.assign(result,confirmedPhotoRights(property,result));
+  if(photoScopeId!=null){if(photoScopeId!==result.id&&photoScopeId!==`property:${result.ownerId}:${entityId}`)throw new Error('A fényképpiszkozat másik hirdetéshez vagy fiókhoz tartozik.');result.photoScopeId=photoScopeId;}
+  if(editingExisting){if(!property)throw new Error('A meglévő hirdetés szerveroldali visszaigazolása hiányzik.');result.editingExisting=true;}
+  if (purchaseId) {
+    result.photoPurchaseId=purchaseId.toLowerCase();result.paymentRequestId=result.paymentRequestId||newUuid();result.phase='awaiting-photo-payment';delete result.photoData;
+  } else {
+    if(result.photoPurchaseId && result.phase==='awaiting-photo-payment')throw new Error('Előbb fejezd be a fényképhelyek fizetését.');
+    result.phase='uploading-photos';
+  }
+  return result;
+}
+/** Only an authoritative active purchase response can release paid-photo uploads. */
+export function acknowledgeDraftPhotoPayment(draft,receipt,{now}={}) {
+  const result=touch(requiredDraft(draft),now),purchase=receipt?.purchase;
+  if (result.kind!=='property' || !['awaiting-photo-payment','uploading-photos'].includes(result.phase) || !result.photoPurchaseId
+      || !purchase || purchase.id!==result.photoPurchaseId || purchase.propertyId!==result.savedEntityId || purchase.status!=='active')
+    throw new Error('A fizetést a szerver még nem igazolta vissza. A fényképeket megőriztük.');
+  Object.assign(result,confirmedPhotoRights(receipt.property,result));
+  const nextPurchase=result.activePhotoCapacity<Number(result.completedData.photoCapacity??10)&&Array.isArray(receipt.property.pendingPhotoPurchaseIds)?receipt.property.pendingPhotoPurchaseIds.find(id=>validUuid(id)&&id.toLowerCase()!==result.photoPurchaseId):null;
+  if(nextPurchase){result.photoPurchaseId=nextPurchase.toLowerCase();result.paymentRequestId=newUuid();result.phase='awaiting-photo-payment';}else result.phase='uploading-photos';
+  return result;
+}
+function photoAttachment(value) {
+  if (!value || typeof value!=='object' || Array.isArray(value) || !Array.isArray(value.images)
+      || value.images.length>MAX_PROPERTY_PHOTOS || value.images.some(item=>typeof item!=='string' || !item || item.length>2000)
+      || !Number.isInteger(value.photoCapacity) || value.photoCapacity<10 || value.photoCapacity>MAX_PROPERTY_PHOTOS
+      || !Number.isInteger(value.photoPurchaseCredits??0) || (value.photoPurchaseCredits??0)<0 || (value.photoPurchaseCredits??0)>MAX_PROPERTY_PHOTOS-10)
+    throw new Error('A fényképek mentési adatai hiányosak vagy érvénytelenek.');
+  return freeze({images:[...value.images],photoCapacity:value.photoCapacity,photoPurchaseCredits:value.photoPurchaseCredits??0});
+}
+export function prepareDraftPhotos(draft,receipt,{now}={}) {
+  const result=touch(requiredDraft(draft),now);
+  if (result.kind!=='property' || result.phase!=='uploading-photos') throw new Error('Előbb hozd létre az ingatlanhirdetést.');
+  const photoData=photoAttachment(receipt);
+  const expiredUrls=new Set((result.activePhotoSlots||[]).filter(slot=>slot.expired).map(slot=>slot.url));
+  if (photoData.photoCapacity>(result.activePhotoCapacity??10) || photoData.images.filter(url=>!expiredUrls.has(url)).length>(result.activePhotoCapacity??10) || photoData.photoPurchaseCredits!==0) throw new Error('Előbb aktiváld a szükséges fényképhelyeket. A fizetést a szervernek kell visszaigazolnia.');
+  if (result.photoData && JSON.stringify(result.photoData)!==JSON.stringify(photoData)) throw new Error('A megkezdett fényképmentés adatai már nem módosíthatók.');
+  result.photoData=photoData;return result;
+}
 export function markDraftSaved(draft,entityId,{now}={}) {
-  const result=touch(requiredDraft(draft),now);if (!result.ownerId || !result.completedData || typeof entityId !== 'string' || !entityId) throw new Error('A mentés eredménye hiányos.');
+  const result=touch(requiredDraft(draft),now);if (result.phase==='awaiting-photo-payment')throw new Error('Előbb fejezd be a fényképhelyek fizetését.');if (!result.ownerId || !result.completedData || typeof entityId !== 'string' || !entityId) throw new Error('A mentés eredménye hiányos.');
+  if (result.savedEntityId && result.savedEntityId!==entityId) throw new Error('A mentett hirdetés azonosítója eltér.');
   return {...result,phase:'saved',savedEntityId:entityId.slice(0,100)};
 }
 

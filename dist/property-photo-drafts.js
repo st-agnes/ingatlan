@@ -119,15 +119,27 @@ export function createPropertyPhotoDraftStore({indexedDB = globalThis.indexedDB,
   return value;
  }
  return {
-  async load(scopeId, {ownerKey: requestedOwner = null} = {}) {
+  async load(scopeId, {ownerKey: requestedOwner = null, allowOwnerChange = false} = {}) {
    const key = scopeKey(scopeId), owner = ownerKey(requestedOwner);
    return transaction('readwrite', async (records, usage) => {
     const current = await requestResult(records.get(key)); if (!current) return null;
-    checkOwner(current, owner);
-    const normalized = normalizePhotos(current.photos, owner, maxPhotos);
-    const desiredCapacity = capacity(current.photoCapacity), baseCapacity = capacity(current.basePhotoCapacity ?? 10);
+    // Only an uncommitted onboarding draft may move to the account that has
+    // just authenticated. Keep its local originals, never another account's
+    // uploaded URLs, image places or renewal receipts. Existing-property
+    // editors keep the default strict owner check.
+    const reassign = !!current.ownerKey && current.ownerKey !== owner && allowOwnerChange === true;
+    if (!reassign) checkOwner(current, owner);
+    if (reassign && current.photos.some(photo => !isBlob(photo?.file))) throw failure('PHOTO_DRAFT_OWNER_MISMATCH', 'Az egyik fénykép helyi példánya hiányzik. A másik fiókban való feltöltéshez válaszd ki újra a fényképeket.');
+    const source = reassign ? current.photos.map(photo => {
+     const result = {...photo};
+     for (const field of [...URL_FIELDS, 'uploadedOwnerKey', 'slotId', 'renewalRequestId', 'expiresAt', 'expired']) delete result[field];
+     return result;
+    }) : current.photos;
+    const normalized = normalizePhotos(source, owner, maxPhotos);
+    const desiredCapacity = reassign ? Math.max(10, normalized.photos.length) : capacity(current.photoCapacity), baseCapacity = reassign ? 10 : capacity(current.basePhotoCapacity ?? 10);
     if (baseCapacity > desiredCapacity) throw failure('PHOTO_DRAFT_INVALID', 'A kiválasztott fényképkapacitás érvénytelen.');
-    const result = {...current, scopeId: key, ownerKey: owner, photos: normalized.photos, photoSlots: normalizeSlots(current.photoSlots), basePhotoCapacity: baseCapacity, consentedCapacity: consent(current.consentedCapacity, desiredCapacity), consentedCredits: creditConsent(current.consentedCredits)};
+    const approvedReassignment = reassign && Number.isInteger(current.consentedCapacity) && current.consentedCapacity >= desiredCapacity && Number.isInteger(current.consentedCredits) && current.consentedCredits >= desiredCapacity - 10;
+    const result = {...current, scopeId: key, ownerKey: owner, photos: normalized.photos, photoSlots: reassign ? null : normalizeSlots(current.photoSlots), photoCapacity: desiredCapacity, basePhotoCapacity: baseCapacity, consentedCapacity: reassign ? (approvedReassignment ? desiredCapacity : null) : consent(current.consentedCapacity, desiredCapacity), consentedCredits: reassign ? (approvedReassignment ? desiredCapacity - 10 : null) : creditConsent(current.consentedCredits)};
     const claim = current.ownerKey !== owner, removeStaged = current.photos.some(photo => photo.file && URL_FIELDS.some(field => photo[field]) && (!owner || photo.uploadedOwnerKey !== owner));
     if (claim || removeStaged) {
      result.revision = (current.revision || 0) + 1; result.updatedAt = now();

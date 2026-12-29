@@ -144,6 +144,12 @@ function entityLocations(value, kind, strict = false) {
   return locations;
 }
 
+function propertyImages(value,{requireArray=false}={}) {
+  if(requireArray&&!Array.isArray(value))throw new Error('A fényképek listáját add meg.');
+  const images=Array.isArray(value)?value.map(inputText).filter(Boolean):inputText(value).split('\n').map(inputText).filter(Boolean);
+  if(images.length>MAX_PROPERTY_PHOTOS||images.some(image=>{try{return new URL(image).protocol!=='https:'||image.length>2000;}catch{return true;}}))throw new Error(`Az API-hoz legfeljebb ${MAX_PROPERTY_PHOTOS} HTTPS-képhivatkozás adható meg.`);
+  if(new Set(images).size!==images.length)throw new Error('Egy fénykép csak egyszer szerepelhet.');return images;
+}
 function privateAddressFromApi(value) {
   if (!value || typeof value !== 'object') return null;
   return {
@@ -159,11 +165,27 @@ function photoSlotFromApi(value) {
   let url=null;if(typeof value.url==='string'&&value.url.length<=2000){try{if(new URL(value.url).protocol==='https:')url=value.url;}catch{}}
   return {id:value.id,url,expiresAt:value.expiresAt,expired:value.expired===true,isFree:false};
 }
+const photoPurchaseUuid=value=>typeof value==='string' && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(value) && !/^0{8}-(?:0{4}-){3}0{12}$/.test(value);
 function ownedPhotoFields(value) {
   const photoSlots=rows(value?.photoSlots).slice(0,100).map(photoSlotFromApi).filter(Boolean);
-  return {photoSlots,photoCapacity:Number.isInteger(value.photoCapacity)&&value.photoCapacity>=10&&value.photoCapacity<=MAX_PROPERTY_PHOTOS?value.photoCapacity:10,
+  return {photoSlots,pendingPhotoPurchaseIds:[...new Set(rows(value?.pendingPhotoPurchaseIds).filter(photoPurchaseUuid).map(id=>id.toLowerCase()))].slice(0,100),pendingPhotoSlotCount:Number.isSafeInteger(value?.pendingPhotoSlotCount)&&value.pendingPhotoSlotCount>=0?Math.min(100,value.pendingPhotoSlotCount):0,photoCapacity:Number.isInteger(value.photoCapacity)&&value.photoCapacity>=10&&value.photoCapacity<=MAX_PROPERTY_PHOTOS?value.photoCapacity:10,
     expiredPhotoCount:Number.isSafeInteger(value.expiredPhotoCount)&&value.expiredPhotoCount>=0?Math.min(100,value.expiredPhotoCount):photoSlots.filter(slot=>slot.expired&&slot.url).length,
     availablePhotoSlots:Number.isSafeInteger(value.availablePhotoSlots)&&value.availablePhotoSlots>=0?Math.min(MAX_PROPERTY_PHOTOS,value.availablePhotoSlots):Math.max(0,10-rows(value.images).length)};
+}
+function photoPurchaseTarget(propertyId,purchaseId,requestId) {
+  if(typeof propertyId!=='string'||!propertyId.trim()||propertyId.length>200||!photoPurchaseUuid(purchaseId))throw new Error('Érvénytelen ingatlan- vagy képhelyvásárlási azonosító.');
+  if(requestId!==undefined&&!photoPurchaseUuid(requestId))throw new Error('Érvénytelen fizetési azonosító.');
+  return `/properties/${encodeURIComponent(propertyId)}/photo-purchases/${purchaseId.toLowerCase()}`;
+}
+function photoPurchaseReceipt(value,propertyId,purchaseId,ownerId) {
+  const p=value?.purchase,property=propertyFromApi(value?.property,true);
+  if(!p||!photoPurchaseUuid(p.id)||p.id.toLowerCase()!==purchaseId.toLowerCase()||p.propertyId!==propertyId||!['pending','active'].includes(p.status)
+      || !Number.isInteger(p.quantity)||p.quantity<1||p.quantity>100||p.creditsRequired!==p.quantity
+      || !Number.isSafeInteger(p.amountMinor)||p.amountMinor<0||typeof p.currency!=='string'||!/^[a-z]{3}$/i.test(p.currency)
+      || typeof p.creditPaymentAllowed!=='boolean'||typeof p.cardRequired!=='boolean'||![null,'credits','card'].includes(p.paymentMethod??null)
+      || !property||property.id!==propertyId||ownerId&&property.ownerId!==ownerId||!Number.isSafeInteger(value.credits)||value.credits<0)
+    throw new Error('A képhelyvásárlás szerveroldali visszaigazolása hiányos vagy érvénytelen.');
+  return {purchase:{id:p.id.toLowerCase(),propertyId:p.propertyId,status:p.status,quantity:p.quantity,creditsRequired:p.creditsRequired,amountMinor:p.amountMinor,currency:p.currency.toLowerCase(),creditPaymentAllowed:p.creditPaymentAllowed,cardRequired:p.cardRequired,paymentMethod:p.paymentMethod??null},property,credits:value.credits};
 }
 function propertyFromApi(value, own = false) {
   if (!value) return null;
@@ -238,9 +260,7 @@ function propertyToApi(value, updating = false, replayingCreation = false) {
   const roomAttributes=legacyCommercial?normalizePropertyRooms({...value,type:''},{strict:true}):attributes;
   const countsSupplied = [value.wholeRooms,value.halfRooms].some(count=>count != null && String(count).trim() !== '');
   const floor = type === 'Ház' ? null : attributes.floor;
-  const images = Array.isArray(value.images) ? value.images.map(inputText).filter(Boolean) : inputText(value.images).split('\n').map(inputText).filter(Boolean);
-  if (images.length > MAX_PROPERTY_PHOTOS || images.some(image => { try { return new URL(image).protocol !== 'https:' || image.length > 2000; } catch { return true; } })) throw new Error(`Az API-hoz legfeljebb ${MAX_PROPERTY_PHOTOS} HTTPS-képhivatkozás adható meg.`);
-  if(new Set(images).size!==images.length)throw new Error('Egy fénykép csak egyszer szerepelhet.');
+  const images=propertyImages(value.images);
   const photoPurchaseCredits=value.photoPurchaseCredits==null?null:inputNumber(value.photoPurchaseCredits,'fényképek jóváhagyott kreditköltsége');
   if(photoPurchaseCredits!=null&&(!Number.isInteger(photoPurchaseCredits)||photoPurchaseCredits<0||photoPurchaseCredits>100))throw new Error('A jóváhagyott fényképköltség 0 és 100 közötti egész kredit lehet.');
   const price = inputNumber(value.price, 'ár'), area = inputNumber(value.area, isLandProperty(type)?'telekterület':'alapterület'), rooms = inputNumber(roomAttributes.rooms, 'szobaszám');
@@ -744,6 +764,36 @@ export class ApiModel {
     return {kind,id,enabled:value?.enabled===true};
   }
   async activate(kind, id) { const result = await this.call('/me/active', 'PUT', { kind, id }); this.active = { kind, id }; return result; }
+  async attachPropertyPhotos(id,{images}={}, {signal}={}) {
+    if(typeof id!=='string'||!id.trim()||id.length>200)throw new Error('Érvénytelen ingatlanazonosító.');
+    const result=await this.call(`/properties/${encodeURIComponent(id)}/photos`,'PUT',{images:propertyImages(images,{requireArray:true})},{signal,cancelAcknowledgement:true}),property=propertyFromApi(result,true);
+    if(!property||property.id!==id||this.userId&&property.ownerId!==this.userId)throw new Error('A fényképek csatolásáról nem érkezett érvényes visszaigazolás.');return property;
+  }
+  async findPropertyCreation(creationRequestId,{signal}={}) {
+    if(!photoPurchaseUuid(creationRequestId))throw new Error('Érvénytelen létrehozási azonosító.');requireCurrentRead(signal);
+    let raw;try{raw=await this.call(`/properties/creation-receipts/${creationRequestId.toLowerCase()}`,'GET',undefined,{signal});}catch(error){requireCurrentRead(signal);if(error.status===404)return null;throw error;}
+    requireCurrentRead(signal);if(typeof raw?.id!=='string'||!raw.id.trim()||raw.id.length>200)throw new Error('A létrehozott hirdetés szerveroldali visszaigazolása érvénytelen.');const property=propertyFromApi(raw,true);
+    if(!property||!property.id||this.userId&&property.ownerId!==this.userId)throw new Error('A létrehozott hirdetés szerveroldali visszaigazolása érvénytelen.');return property;
+  }
+  async getPhotoPurchase(id,purchaseId,{signal}={}) {
+    const path=photoPurchaseTarget(id,purchaseId);requireCurrentRead(signal);
+    const result=await this.call(path,'GET',undefined,{signal});requireCurrentRead(signal);
+    return photoPurchaseReceipt(result,id,purchaseId,this.userId);
+  }
+  async payPhotoPurchaseCredits(id,purchaseId,{requestId,signal}={}) {
+    const path=photoPurchaseTarget(id,purchaseId,requestId);if(!photoPurchaseUuid(requestId))throw new Error('Érvénytelen fizetési azonosító.');
+    const result=await this.call(path+'/credits','POST',{requestId:requestId.toLowerCase()},{signal,cancelAcknowledgement:true});
+    return photoPurchaseReceipt(result,id,purchaseId,this.userId);
+  }
+  async checkoutPhotoPurchase(id,purchaseId,{requestId,signal}={}) {
+    const path=photoPurchaseTarget(id,purchaseId,requestId);if(!photoPurchaseUuid(requestId))throw new Error('Érvénytelen fizetési azonosító.');
+    const result=await this.call(path+'/checkout','POST',{requestId:requestId.toLowerCase()},{signal,cancelAcknowledgement:true});
+    if(result?.purchaseId!==purchaseId||result.orderId!=null&&!photoPurchaseUuid(result.orderId))throw new Error('A képhelyek fizetési válasza érvénytelen.');
+    if(result.paid===true&&result.checkoutUrl==null)return{purchaseId,orderId:result.orderId??null,paid:true,checkoutUrl:null};
+    let url;try{url=new URL(result?.checkoutUrl);}catch{throw new Error('A fizetési szolgáltató nem adott érvényes fizetési címet.');}
+    if(url.protocol!=='https:'||url.username||url.password||!photoPurchaseUuid(result.orderId))throw new Error('A fizetési cím kizárólag biztonságos HTTPS-cím lehet.');
+    return{purchaseId,orderId:result.orderId,paid:false,checkoutUrl:url.href};
+  }
   async renewPropertyPhotoSlot(id,slotId,{requestId,signal}={}) {
     if(typeof id!=='string'||!id.trim()||id.length>200||typeof slotId!=='string'||!slotId.trim()||slotId.length>200)throw new Error('Érvénytelen ingatlan- vagy fényképazonosító.');
     if(typeof requestId!=='string'||!/^([\da-f]{8}-([\da-f]{4}-){3}[\da-f]{12})$/i.test(requestId)||/^0{8}-(?:0{4}-){3}0{12}$/.test(requestId))throw new Error('Érvénytelen újravásárlási azonosító.');
@@ -1100,11 +1150,6 @@ export async function connectApi(baseUrl, email, password, registerData) {
   try { result = await request(base, null, registerData ? '/auth/register' : '/auth/login', 'POST', { ...registration, email: String(email).trim(), password: String(password) }); }
   catch (error) {
     requireCurrentAuthAttempt(attempt);
-    // Only definitive rejection by the authentication endpoint proves that an
-    // unowned draft may release its tentative email. A later account lookup or
-    // an uncertain transport/server failure cannot provide that proof.
-    if (registerData ? [400,409].includes(error.status) : [400,401].includes(error.status)) error.authenticationRejected=true;
-    if (registerData && error.status===409) error.registrationRejected=true;
     throw error;
   }
   requireCurrentAuthAttempt(attempt);

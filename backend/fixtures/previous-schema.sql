@@ -6,6 +6,18 @@
 -- mysql's stdin client can inherit a non-UTF-8 locale in CI. Decode Hungarian
 -- literals explicitly, otherwise the title predicate below silently matches no rows.
 SET NAMES utf8mb4;
+-- Keep one nonempty legacy credit-order receipt to verify the additive payment
+-- upgrade retains its identity/value and defaults its new purpose correctly.
+INSERT INTO `PaymentOrders` (`Id`,`UserId`,`Purpose`,`Credits`,`AmountMinor`,`Currency`,`Status`,`CreatedAt`)
+  SELECT '00000000-0000-4000-8000-000000000136',`Id`,'credits',20,500000,'huf','pending',UTC_TIMESTAMP(6)
+  FROM `Users` ORDER BY `Id` LIMIT 1;
+-- Remove only the new feature, child/FK first; the initial-release-shaped
+-- fixture must actually exercise rebuilding these columns and its new table.
+ALTER TABLE `PaymentOrders` DROP FOREIGN KEY `FK_PaymentOrders_PhotoPurchases_PhotoPurchaseId`;
+ALTER TABLE `PaymentOrders` DROP INDEX `IXPaymentOrdersPhotoPurchaseId`, DROP COLUMN `PhotoPurchaseId`, DROP COLUMN `Purpose`, DROP COLUMN `CheckoutUrl`;
+DROP TABLE `PhotoPurchases`;
+ALTER TABLE `Users` DROP COLUMN `PhotoWalletEnabled`;
+DELETE FROM `__OtthonraSchemaVersions` WHERE `Version`='20270105-photo-purchase-activation';
 ALTER TABLE `Properties` DROP CHECK `CK_Properties_CommercialAttributes`;
 ALTER TABLE `SearchRequests` DROP CHECK `CK_SearchRequests_CommercialAttributes`;
 ALTER TABLE `Properties` DROP COLUMN `CommercialType`;

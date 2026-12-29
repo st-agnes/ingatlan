@@ -40,9 +40,10 @@ public static class PropertyPhotoCapacity
             throw new ApiException(400, "Legfeljebb 10 ingyenes és 100 fizetett képhely adható meg.");
         return Math.Max(current, requested ?? current);
     }
-    public static int Apply(Property property, User owner, int? requested, AppDb db) =>
-        PropertyPhotoTerms.Assign(property, owner, requested, db, DateTime.UtcNow, Math.Max(0, (requested ?? property.PhotoCapacity) - property.PhotoCapacity));
+
 }
+
+public sealed record PropertyPhotoAttachmentInput(string[]? Images);
 
 public static class PropertyPhotos
 {
@@ -269,7 +270,11 @@ public static class PropertyPhotos
         && Uri.UnescapeDataString(candidate.AbsolutePath).StartsWith(Uri.UnescapeDataString(root.AbsolutePath) + "property-photos/", StringComparison.Ordinal);
 
     /// <summary>Runs under the owner/property locks, inside the property's billing transaction. No network calls.</summary>
-    public static async Task BindAsync(AppDb db, Property property, PropertyInput input, User owner, PropertyImageSettings settings, DateTime now, CancellationToken ct)
+    public static Task BindAsync(AppDb db, Property property, PropertyInput input, User owner, PropertyImageSettings settings, DateTime now, CancellationToken ct) =>
+        BindImagesAsync(db, property, owner, settings, now, ct, input.PhotoCapacity, input.PhotoPurchaseCredits);
+
+    public static async Task BindImagesAsync(AppDb db, Property property, User owner, PropertyImageSettings settings, DateTime now, CancellationToken ct,
+        int? requestedCapacity = null, int? approvedCredits = 0)
     {
         var urls = Dto.Strings(property.ImagesJson);
         var assets = await db.PropertyPhotoAssets.Where(a => urls.Contains(a.Url) || a.PropertyId == property.Id).ToListAsync(ct);
@@ -289,7 +294,7 @@ public static class PropertyPhotos
             }
             else if (asset.PropertyId == property.Id) { asset.PropertyId = null; asset.ExpiresAt = now + StagingLifetime; }
         }
-        PropertyPhotoTerms.Assign(property, owner, input.PhotoCapacity, db, now, input.PhotoPurchaseCredits);
+        PropertyPhotoTerms.Assign(property, owner, requestedCapacity, db, now, approvedCredits);
     }
 }
 

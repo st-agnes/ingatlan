@@ -223,44 +223,48 @@ test('authentication verifies the account before publishing its token without fe
  assert.deepEqual(JSON.parse(globalThis.localStorage.getItem(API_CONFIG_KEY)),{baseUrl:'https://api.example.hu',token:'verified-lean-token'});
 });
 
-test('only a current rejected registration response proves that an unowned draft email can be corrected',async()=>{
+test('failed registration, login and account verification never publish an unverified session',async()=>{
   globalThis.localStorage=storage();
   const registration={firstName:'Anna',phone:'+36301234567'};
   routes({'/api/auth/register':()=>response({message:'Ezzel az e-mail-címmel már létezik fiók.'},409)});
-  await assert.rejects(connectApi('https://api.example.hu','existing@example.hu','password123',registration),error=>error.status===409&&error.registrationRejected===true);
+  await assert.rejects(connectApi('https://api.example.hu','existing@example.hu','password123',registration),error=>error.status===409);
   assert.equal(globalThis.localStorage.getItem(API_CONFIG_KEY),null);
   routes({'/api/auth/register':()=>response({message:'Bizonytalan szerverhiba'},503)});
-  await assert.rejects(connectApi('https://api.example.hu','anna@example.hu','password123',registration),error=>error.status===503&&!error.registrationRejected);
+  await assert.rejects(connectApi('https://api.example.hu','anna@example.hu','password123',registration),error=>error.status===503);
+  assert.equal(globalThis.localStorage.getItem(API_CONFIG_KEY),null);
   routes(accountRoutes({'/api/auth/register':{accessToken:'registered-token'},'/api/me':()=>response({message:'Account lookup conflict'},409)}));
-  await assert.rejects(connectApi('https://api.example.hu','anna@example.hu','password123',registration),error=>error.status===409&&!error.registrationRejected);
+  await assert.rejects(connectApi('https://api.example.hu','anna@example.hu','password123',registration),error=>error.status===409);
   assert.equal(globalThis.localStorage.getItem(API_CONFIG_KEY),null,'A failed verification must not publish the unverified session');
   routes({'/api/auth/login':()=>response({message:'Login conflict'},409)});
-  await assert.rejects(connectApi('https://api.example.hu','anna@example.hu','password123'),error=>error.status===409&&!error.registrationRejected);
+  await assert.rejects(connectApi('https://api.example.hu','anna@example.hu','password123'),error=>error.status===409);
+  assert.equal(globalThis.localStorage.getItem(API_CONFIG_KEY),null);
 });
 
-test('a stale rejected registration cannot release another tab’s newer authentication binding',async()=>{
+test('a stale rejected registration cannot invalidate a newer verified session',async()=>{
   globalThis.localStorage=storage();let rejectOld;
   routes(accountRoutes({'/api/auth/register':()=>new Promise(resolve=>{rejectOld=()=>resolve(response({message:'Email already exists'},409));}),'/api/auth/login':{accessToken:'new-session'}}));
   const old=connectApi('https://api.example.hu','old@example.hu','password123',{firstName:'Anna',phone:'+36301234567'});
   await connectApi('https://api.example.hu','anna@example.hu','password123');rejectOld();
-  await assert.rejects(old,error=>error.code==='AUTH_ATTEMPT_SUPERSEDED'&&!error.registrationRejected);
+  await assert.rejects(old,error=>error.code==='AUTH_ATTEMPT_SUPERSEDED');
   assert.equal(JSON.parse(globalThis.localStorage.getItem(API_CONFIG_KEY)).token,'new-session');
 });
 
-test('only definitive auth endpoint failures allow correcting a tentative draft email',async()=>{
+test('authentication errors retain their status without publishing failed or uncertain credentials',async()=>{
  const registration={firstName:'Anna',phone:'+36301234567'};
- for(const [register,status,rejected] of [[true,400,true],[true,409,true],[true,401,false],[true,429,false],[true,503,false],[false,400,true],[false,401,true],[false,409,false],[false,503,false]]){
+ for(const [register,status] of [[true,400],[true,409],[true,401],[true,429],[true,503],[false,400],[false,401],[false,409],[false,503]]){
   globalThis.localStorage=storage();const endpoint=register?'/api/auth/register':'/api/auth/login';
   routes({[endpoint]:()=>response({message:'Elutasított hitelesítés'},status)});
-  await assert.rejects(connectApi('https://api.example.hu','anna@example.hu','password123',register?registration:undefined),error=>error.status===status&&!!error.authenticationRejected===rejected,`${endpoint}: ${status}`);
+  await assert.rejects(connectApi('https://api.example.hu','anna@example.hu','password123',register?registration:undefined),error=>error.status===status,`${endpoint}: ${status}`);
   assert.equal(globalThis.localStorage.getItem(API_CONFIG_KEY),null);
  }
  for(const status of [400,401,409]){
   globalThis.localStorage=storage();routes(accountRoutes({'/api/auth/register':{accessToken:'registered-token'},'/api/me':()=>response({message:'Account verification failed'},status)}));
-  await assert.rejects(connectApi('https://api.example.hu','anna@example.hu','password123',registration),error=>error.status===status&&!error.authenticationRejected,'A post-authentication lookup failure never releases the draft owner binding');
+  await assert.rejects(connectApi('https://api.example.hu','anna@example.hu','password123',registration),error=>error.status===status,'Account verification must preserve its actual error status');
+  assert.equal(globalThis.localStorage.getItem(API_CONFIG_KEY),null,'A failed account lookup must not publish the token');
  }
  globalThis.localStorage=storage();globalThis.fetch=async()=>{throw new TypeError('Network interrupted');};
- await assert.rejects(connectApi('https://api.example.hu','anna@example.hu','password123',registration),error=>!error.authenticationRejected);
+ await assert.rejects(connectApi('https://api.example.hu','anna@example.hu','password123',registration));
+ assert.equal(globalThis.localStorage.getItem(API_CONFIG_KEY),null,'An uncertain network outcome must not publish credentials');
 });
 
 test('invalid login credentials and an expired authenticated session have distinct messages',async()=>{
@@ -1807,4 +1811,41 @@ test('discovery alerts expose owned subscription flags and a safe discover notif
  assert.deepEqual(await api.getDiscoveryAlerts('search',ids.search),{kind:'search',id:ids.search,enabled:true});assert.deepEqual(await api.setDiscoveryAlerts('search',ids.search,false),{kind:'search',id:ids.search,enabled:false});assert.equal(calls[1].options.method,'PUT');assert.deepEqual(JSON.parse(calls[1].options.body),{enabled:false});assert.deepEqual((await api.getDiscoveryAlerts()).items,[{kind:'search',id:ids.search,enabled:true}]);
  const context=await api.getNotificationContext('available');assert.equal(context.available,true);assert.equal(context.canActivate,true);assert.equal(context.item,null);assert.deepEqual(context.target,target);
  await assert.rejects(api.setDiscoveryAlerts('user','id',true),/beállítás/);await assert.rejects(api.setDiscoveryAlerts('search',ids.search,'true'),/beállítás/);
+});
+
+test('photo purchase status exposes only authoritative owned reservations and server payment choices',async()=>{
+ const purchaseId='90000000-0000-4000-8000-000000000001',purchase={id:purchaseId,propertyId:ids.property,status:'pending',quantity:2,creditsRequired:2,amountMinor:50000,currency:'huf',creditPaymentAllowed:false,cardRequired:true,paymentMethod:null},api=adapter();api.userId=ids.user;
+ globalThis.fetch=async(url,options)=>{assert.equal(url,`https://api.example.hu/api/properties/${ids.property}/photo-purchases/${purchaseId}`);assert.equal(options.method,'GET');assert.equal(options.headers.Authorization,'Bearer sample-token');return response({purchase,property:{...property,ownerId:ids.user,photoCapacity:10,photoSlots:[],pendingPhotoPurchaseIds:[purchaseId],pendingPhotoSlotCount:2},credits:5});};
+ const result=await api.getPhotoPurchase(ids.property,purchaseId);assert.deepEqual(result.purchase,purchase);assert.equal(result.property.photoCapacity,10);assert.deepEqual(result.property.photoSlots,[]);assert.deepEqual(result.property.pendingPhotoPurchaseIds,[purchaseId]);assert.equal(result.property.pendingPhotoSlotCount,2);assert.equal(result.credits,5);
+ const publicDetail=publicListingFromApi('property','property-'+'a'.repeat(64),{kind:'property',sourceKey:'property-'+'a'.repeat(64),title:property.title,listing:{...property,pendingPhotoPurchaseIds:[purchaseId],pendingPhotoSlotCount:2},prefill:{}});assert.equal(Object.hasOwn(publicDetail.listing,'pendingPhotoPurchaseIds'),false);assert.equal(Object.hasOwn(publicDetail.listing,'pendingPhotoSlotCount'),false);
+});
+test('wallet photo payment uses its stable receipt without replaying an uncertain charge automatically',async()=>{
+ const purchaseId='90000000-0000-4000-8000-000000000001',requestId='80000000-0000-4000-8000-000000000001',purchase={id:purchaseId,propertyId:ids.property,status:'active',quantity:2,creditsRequired:2,amountMinor:50000,currency:'huf',creditPaymentAllowed:true,cardRequired:false,paymentMethod:'credits'},api=adapter();let calls=0;
+ globalThis.fetch=async(url,options)=>{calls++;assert.equal(url,`https://api.example.hu/api/properties/${ids.property}/photo-purchases/${purchaseId}/credits`);assert.equal(options.method,'POST');assert.deepEqual(JSON.parse(options.body),{requestId});if(calls===1)return response({message:'Bizonytalan fizetési válasz'},503);return response({purchase,property:{...property,ownerId:ids.user,photoCapacity:12,photoSlots:[]},credits:0});};
+ await assert.rejects(api.payPhotoPurchaseCredits(ids.property,purchaseId,{requestId}),error=>error.status===503);assert.equal(calls,1);const paid=await api.payPhotoPurchaseCredits(ids.property,purchaseId,{requestId});assert.equal(calls,2);assert.equal(paid.purchase.status,'active');assert.equal(paid.purchase.paymentMethod,'credits');assert.equal(paid.credits,0);
+ for(const args of [['',purchaseId,{requestId}],[ids.property,'bad',{requestId}],[ids.property,purchaseId,{requestId:'bad'}]])await assert.rejects(api.payPhotoPurchaseCredits(...args),/azonosító/);assert.equal(calls,2);
+});
+test('card photo checkout returns only a safe payment handoff and never invents activation from its return marker',async()=>{
+ const purchaseId='90000000-0000-4000-8000-000000000001',requestId='80000000-0000-4000-8000-000000000001',orderId='70000000-0000-4000-8000-000000000001',api=adapter();let result={purchaseId,orderId,checkoutUrl:'https://checkout.stripe.com/c/pay-safe'};
+ globalThis.fetch=async(url,options)=>{assert.equal(url,`https://api.example.hu/api/properties/${ids.property}/photo-purchases/${purchaseId}/checkout`);assert.deepEqual(JSON.parse(options.body),{requestId});return response(result);};
+ assert.deepEqual(await api.checkoutPhotoPurchase(ids.property,purchaseId,{requestId}),{purchaseId,orderId,checkoutUrl:result.checkoutUrl,paid:false});result={purchaseId,orderId:null,paid:true,checkoutUrl:null};assert.deepEqual(await api.checkoutPhotoPurchase(ids.property,purchaseId,{requestId}),result,'An already-paid marker carries no property rights; the caller must fetch authoritative purchase status');
+ for(const checkoutUrl of ['http://checkout.stripe.com/unsafe','javascript:alert(1)','https://user:password@checkout.stripe.com/unsafe']){result={purchaseId,orderId,checkoutUrl};await assert.rejects(api.checkoutPhotoPurchase(ids.property,purchaseId,{requestId}),/HTTPS|fizetési/);}
+});
+test('photo purchase receipt rejects another property or owner and malformed payment state',async()=>{
+ const purchaseId='90000000-0000-4000-8000-000000000001',base={purchase:{id:purchaseId,propertyId:ids.property,status:'pending',quantity:1,creditsRequired:1,amountMinor:25000,currency:'huf',creditPaymentAllowed:true,cardRequired:false,paymentMethod:null},property:{...property,ownerId:ids.user,photoCapacity:10,photoSlots:[]},credits:2},api=adapter();api.userId=ids.user;
+ for(const value of [{...base,purchase:{...base.purchase,propertyId:ids.search}},{...base,purchase:{...base.purchase,status:'paid-from-url'}},{...base,purchase:{...base.purchase,creditsRequired:0}},{...base,property:{...base.property,ownerId:'another-user'}},{...base,credits:-1}]){globalThis.fetch=async()=>response(value);await assert.rejects(api.getPhotoPurchase(ids.property,purchaseId),/visszaigazolása/);}
+ const controller=new AbortController();controller.abort();let called=false;globalThis.fetch=async()=>{called=true;return response(base);};await assert.rejects(api.getPhotoPurchase(ids.property,purchaseId,{signal:controller.signal}));assert.equal(called,false);
+});
+
+test('legacy property creation lookup is a private read that distinguishes missing receipts from outages',async()=>{
+ const key='80000000-0000-4000-8000-000000000001',api=adapter();api.userId=ids.user;let result=response({...property,ownerId:ids.user,photoCapacity:10,photoSlots:[]}),calls=0;
+ globalThis.fetch=async(url,options)=>{calls++;assert.equal(url,`https://api.example.hu/api/properties/creation-receipts/${key}`);assert.equal(options.method,'GET');assert.equal(options.headers.Authorization,'Bearer sample-token');return result;};assert.equal((await api.findPropertyCreation(key)).id,ids.property);result=response({message:'Nincs ilyen mentés.'},404);assert.equal(await api.findPropertyCreation(key),null);result=response({message:'Átmeneti hiba'},503);await assert.rejects(api.findPropertyCreation(key),error=>error.status===503);assert.equal(calls,3);
+ result=response({...property,ownerId:'another-owner'});await assert.rejects(api.findPropertyCreation(key),/visszaigazolása/);result=response({});await assert.rejects(api.findPropertyCreation(key),/visszaigazolása/);await assert.rejects(api.findPropertyCreation('bad'),/azonosító/);
+});
+
+test('photo-only attachment sends no stale listing attributes or purchase data and validates the owned response',async()=>{
+ const images=['https://photos.example.test/confirmed.webp'],api=adapter();api.userId=ids.user;let calls=0;
+ globalThis.fetch=async(url,options)=>{calls++;assert.equal(url,`https://api.example.hu/api/properties/${ids.property}/photos`);assert.equal(options.method,'PUT');assert.deepEqual(JSON.parse(options.body),{images});return response({...property,ownerId:ids.user,title:'A közben átírt cím',price:99000000,images});};const saved=await api.attachPropertyPhotos(ids.property,{images,title:'Régi cím',price:1,photoPurchaseCredits:100});assert.equal(saved.title,'A közben átírt cím');assert.equal(saved.price,99);assert.equal(calls,1);
+ for(const invalid of [undefined,['http://unsafe.test/a'],[images[0],images[0]],Array.from({length:111},(_,i)=>'https://photos.test/'+i)])await assert.rejects(api.attachPropertyPhotos(ids.property,{images:invalid}));assert.equal(calls,1);
+ globalThis.fetch=async()=>response({...property,ownerId:'another-owner',images});await assert.rejects(api.attachPropertyPhotos(ids.property,{images}),/visszaigazolás/);
 });

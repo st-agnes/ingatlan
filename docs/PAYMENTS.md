@@ -23,12 +23,34 @@ A Stripe webhook célja:
 POST https://sajat-api.hu/api/payments/stripe/webhook
 ```
 
-Engedélyezett események: `checkout.session.completed`, `checkout.session.async_payment_succeeded`. A feldolgozás csak `payment_status=paid` állapotnál ad kreditet. Az API ellenőrzi a nyers törzs HMAC-SHA256 aláírását, az időbélyeg legfeljebb 5 perces eltérését, a rendelésazonosítót, a felhasználóazonosítót, a Checkout-munkamenetet, az összeget és a pénznemet. A rendelés és a felhasználó zárolása, az egyenlegmódosítás és a naplóbejegyzés egy MySQL-tranzakcióban történik. Ismételt esemény nem ad újabb kreditet; a napló elsődleges kulcsaként használt rendelésazonosító külön egyediségi védelmet ad.
+Engedélyezett események: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, valamint a képhelyfizetések újrapróbálásához `checkout.session.expired`. A feldolgozás csak `payment_status=paid` állapotnál ad kreditet. Az API ellenőrzi a nyers törzs HMAC-SHA256 aláírását, az időbélyeg legfeljebb 5 perces eltérését, a rendelésazonosítót, a felhasználóazonosítót, a Checkout-munkamenetet, az összeget és a pénznemet. A rendelés és a felhasználó zárolása, az egyenlegmódosítás és a naplóbejegyzés egy MySQL-tranzakcióban történik. Ismételt esemény nem ad újabb kreditet; a napló elsődleges kulcsaként használt rendelésazonosító külön egyediségi védelmet ad.
 
 A fizetés elindításának hálózati ismétléseihez a Stripe-kérés rendeléshez kötött `Idempotency-Key` fejlécet használ. A fizetési megbízások a `PaymentOrders` táblában maradnak, így az elakadt vagy visszamondott fizetések később egyeztethetők. A jelen verzió nem tartalmaz visszatérítési vagy chargeback-kezelő adminisztrációt; indulás előtt a szolgáltatóval ezeket az üzleti folyamatokat is meg kell határozni.
 
 ## Beüzemelési ellenőrzés
 
-A sémát új adatbázisnál az EF `EnsureCreated` hozza létre. Már létező adatbázishoz a `PaymentOrders` táblát verziózott EF-migrációval kell hozzáadni; az `EnsureCreated` nem frissít meglévő sémát.
+A sémát új adatbázisnál az EF `EnsureCreated` hozza létre; a meglévő adatbázis bővítését a verziózott `SchemaUpgrade` végzi a telepítési inicializálóban. A kiszolgáló példányok induláskor nem alakítják át a sémát.
 
-Saját Stripe tesztmódban ellenőrizendő: sikeres fizetés egyszeri jóváírással, visszamondott fizetés jóváírás nélkül, hibás/lejárt aláírás elutasítása, ugyanazon esemény ismételt és párhuzamos kézbesítése, eltérő összeg elutasítása. A munkakörnyezetben nem állt rendelkezésre Stripe-kulcs vagy futó .NET/MySQL, ezért élő vagy tesztmódú Stripe-végpontot nem hívtunk, és fizetés nem történt.
+Saját Stripe tesztmódban ellenőrizendő: sikeres fizetés egyszeri jóváírással, visszamondott fizetés jóváírás nélkül, hibás/lejárt aláírás elutasítása, ugyanazon esemény ismételt és párhuzamos kézbesítése, eltérő összeg elutasítása. Az automatizált tesztek a fizetési szolgáltatót helyettesített HTTP-válaszokkal ellenőrzik. Saját Stripe-kulcs nélkül külső Stripe-végpontot nem hívtunk, és fizetés nem történt.
+
+
+## Fizetett fényképhelyek
+
+Az ingatlan létrehozása a még inaktív képhelyeket is rögzíti. A képek feltöltése csak a szerver által igazolt aktiválás után indulhat; a fél éves érvényesség az aktiválás időpontjából számítódik. Új fióknál az első vásárlás bankkártyás. A későbbi vásárlásoknál az engedélyezett kreditfizetés és a bankkártya is választható.
+
+A bankkártyás indítás végpontja:
+
+```text
+POST /api/properties/{propertyId}/photo-purchases/{purchaseId}/checkout
+{"requestId":"egy-érvényes-UUID"}
+```
+
+A válasz `{orderId,purchaseId,checkoutUrl}`. Ha a vásárlás már teljesült, a válasz `paid:true` és `checkoutUrl:null`; ilyenkor a kliens a vásárlás hitelesített státuszvégpontjából folytatja a folyamatot. A Checkout a képhelyek árát mutatja. Az összeg és a szükséges kreditek szerveroldali pillanatképe a foglaláshoz kötött, a kliens nem küld árat.
+
+A szerver előbb rögzíti a bankkártyás fizetési módot és a rendelést, majd adatbáziszárolások nélkül hívja a Stripe-ot. Az ismétlések ugyanazt a függő rendelést és Stripe-idempotenciakulcsot használják. A lemondási visszatérés önmagában nem törli a rendelést. Csak az aláírt, megfelelő rendeléshez kötött lejárati esemény enged új Checkout-kísérletet ugyanahhoz a képhelyfoglaláshoz.
+
+A hitelesített fizetési esemény a teljes szükséges kreditet jóváírja, majd ugyanabban a tranzakcióban felhasználja az eredeti képhelyek aktiválására. A két naplósor azonosítója a rendelés, illetve a képhelyvásárlás azonosítója; ismételt esemény nem ismétli meg egyik tételt sem, és a kezdő kreditegyenleg nem fogy el. Egy kivételesen második, valóban kifizetett rendelés értéke kreditegyenlegként megmarad, de nem aktiválja vagy hosszabbítja meg újra ugyanazokat a képhelyeket.
+
+A fotós visszatérés a konfigurált visszatérési cím originjén a `#onboarding` útvonalat nyitja. A fotós visszatérés külön konfigurálásához a `Stripe__PhotoSuccessUrl` és `Stripe__PhotoCancelUrl` szerveroldali beállítások használhatók; ezek ugyanarra a felületi originre mutassanak, ahol a helyi képpiszkozat készült. HTTPS szükséges, kivéve helyi fejlesztést. A visszatérés nem bizonyít sikeres fizetést: a kliens a szervertől ellenőrzi a státuszt. Függő vagy lemondott fizetésnél nem kezd feltölteni és nem irányít át automatikusan ismét a szolgáltatóhoz.
+
+A dev környezetben kizárólag saját Stripe tesztkulcs és a teszt-webhook aláírási titka használható. A fenti három eseményt a saját teszt-webhookhoz kell engedélyezni. A `PhotoPaymentTests` hamis HTTP-válaszokkal, külső szolgáltatáshívás nélkül ellenőrzi az árat, a kötéseket, az újrapróbálást, az egyszeri aktiválást és a naplózást; ez nem helyettesíti a saját Stripe tesztmódban végzett teljes fizetési próbát.

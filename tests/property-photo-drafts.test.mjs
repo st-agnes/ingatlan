@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createPropertyPhotoDraftStore, PROPERTY_PHOTO_MAX_FILE_BYTES} from '../dist/property-photo-drafts.js';
+import {createPropertyPhotoSession,prepareStoredPropertyPhotos} from '../dist/property-photo-editor.js';
 
 // Transactional IndexedDB double: requests finish asynchronously, transactions
 // serialize across independently opened connections, and aborted writes roll back.
@@ -190,4 +191,41 @@ test('paid slot expiry and immutable renewal identity survive IndexedDB reload w
  await store.save('expired',{ownerKey:'owner-a',photos:[{...remote(70),slotId:slot.id,expiresAt:slot.expiresAt,expired:true,renewalRequestId:id(71)}],photoSlots:[slot]});await store.close();
  const reloaded=await createPropertyPhotoDraftStore({indexedDB}).load('expired',{ownerKey:'owner-a'});
  assert.equal(reloaded.photos[0].slotId,slot.id);assert.equal(reloaded.photos[0].renewalRequestId,id(71));assert.equal(reloaded.photos[0].expired,true);assert.equal(reloaded.photos[0].expiresAt,'2026-07-14T12:00:00.000Z');assert.deepEqual(reloaded.photoSlots,[{...slot,expiresAt:'2026-07-14T12:00:00.000Z'}]);
+});
+
+
+test('an uncommitted onboarding draft can recover anonymously and upload every original to the newly authenticated account', async () => {
+ const {store}=setup(),uploads=[],objectUrls={createObjectURL:photo=>'blob:local-'+photo.size,revokeObjectURL(){}};
+ const staged={...photo(1),url:'https://photos.example/owner-a/1',previewUrl:'https://photos.example/owner-a/preview',thumbnailUrl:'https://photos.example/owner-a/thumb',uploadedOwnerKey:'owner-a'};
+ const old=await store.save('onboarding-handoff',{ownerKey:'owner-a',photos:[photo(2),staged]});
+ const anonymous=createPropertyPhotoSession({scopeId:'onboarding-handoff',store,allowOwnerChange:true,objectUrls,upload:async()=>{throw new Error('Anonymous recovery must never upload');}});
+ await anonymous.ready;
+ assert.deepEqual(anonymous.getPhotos().map(row=>row.id),[id(2),id(1)]);assert.deepEqual(anonymous.getStoredImages(),[]);
+ await assert.rejects(anonymous.prepareForSave(),error=>error.code==='PHOTO_AUTH_REQUIRED');anonymous.cleanup();
+ const recovered=await store.load('onboarding-handoff');assert.equal(recovered.ownerKey,null);assert.equal(await recovered.photos[1].file.text(),'original 1');
+ const options={scopeId:'onboarding-handoff',store,allowOwnerChange:true,ownerKey:'owner-b',objectUrls,upload:async(file,request)=>{uploads.push({id:request.requestId,bytes:await file.text()});return {url:'https://photos.example/owner-b/'+request.requestId};}};
+ await assert.rejects(prepareStoredPropertyPhotos('onboarding-handoff',options),error=>error.code==='PHOTO_PAYMENT_REQUIRED');assert.equal(uploads.length,0);
+ const prepared=await prepareStoredPropertyPhotos('onboarding-handoff',{...options,basePhotoCapacity:10,photoSlots:[]});
+ assert.deepEqual(uploads,[{id:id(2),bytes:'original 2'},{id:id(1),bytes:'original 1'}]);
+ assert.deepEqual(prepared.images,[id(2),id(1)].map(value=>'https://photos.example/owner-b/'+value));
+ assert.ok((await store.load('onboarding-handoff',{ownerKey:'owner-b'})).photos.every(row=>row.uploadedOwnerKey==='owner-b'));
+ await rejects(store.save('onboarding-handoff',{...old,photos:[photo(1)]}),'PHOTO_DRAFT_OWNER_MISMATCH');
+});
+
+test('explicit onboarding handoff discards account-scoped slot metadata and preserves only approved per-image purchases', async () => {
+ const {store}=setup(),slot={id:id(200),url:'https://photos.example/owner-a/paid',expiresAt:'2026-07-14T12:00:00Z',expired:true,isFree:false};
+ const photos=Array.from({length:12},(_,index)=>({...photo(index+1),url:slot.url,thumbnailUrl:slot.url,previewUrl:slot.url,uploadedOwnerKey:'owner-a',slotId:slot.id,expiresAt:slot.expiresAt,expired:true,renewalRequestId:id(201)}));
+ const original=await store.save('onboarding-paid',{ownerKey:'owner-a',photos,photoSlots:[slot],photoCapacity:14,basePhotoCapacity:12,consentedCapacity:14,consentedCredits:4});
+ const next=await store.load('onboarding-paid',{ownerKey:'owner-b',allowOwnerChange:true});
+ assert.equal(next.revision,original.revision+1);assert.equal(next.ownerKey,'owner-b');assert.equal(next.basePhotoCapacity,10);assert.equal(next.photoCapacity,12);assert.equal(next.photoSlots,null);assert.equal(next.consentedCapacity,12);assert.equal(next.consentedCredits,2);
+ assert.deepEqual(next.photos.map(row=>row.id),photos.map(row=>row.id));
+ for(const row of next.photos){assert.ok(row.file instanceof Blob);for(const field of ['url','thumbnailUrl','previewUrl','uploadedOwnerKey','slotId','expiresAt','expired','renewalRequestId'])assert.equal(Object.hasOwn(row,field),false,field);}
+ await rejects(store.clear('onboarding-paid',{ownerKey:'owner-a',revision:original.revision}),'PHOTO_DRAFT_OWNER_MISMATCH');
+});
+
+test('onboarding handoff never transfers remote-only property images and leaves an unusable source intact', async () => {
+ const {store}=setup(),original=await store.save('owned-property',{ownerKey:'owner-a',photos:[photo(1),remote(2)]});
+ await rejects(store.load('owned-property',{ownerKey:'owner-b',allowOwnerChange:true}),'PHOTO_DRAFT_OWNER_MISMATCH');
+ await rejects(store.load('owned-property',{allowOwnerChange:true}),'PHOTO_DRAFT_OWNER_MISMATCH');
+ const retained=await store.load('owned-property',{ownerKey:'owner-a'});assert.equal(retained.revision,original.revision);assert.equal(retained.photos[1].url,remote(2).url);assert.equal(await retained.photos[0].file.text(),'original 1');
 });
