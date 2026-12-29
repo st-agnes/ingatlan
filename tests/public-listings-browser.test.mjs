@@ -372,7 +372,12 @@ async function verifySignedIn(browser,viewport){
   server.unhandled.push(method+' '+path);return json({message:'Unexpected signed-in listing browser fixture route'},404);
  });
  const page=await context.newPage();await page.clock.install({time:new Date()});page.setDefaultTimeout(15000);page.on('pageerror',error=>server.errors.push(error.message));
- const interact=locator=>viewport.touch?locator.tap():locator.click(),publicPage=async(kind,sourceKey)=>{await page.goto(`${origin}/#listing/${kind}/${sourceKey}`,{waitUntil:'domcontentloaded'});await page.locator('.public-listing-context').waitFor();};
+ const interact=locator=>viewport.touch?locator.tap():locator.click(),publicPage=async(kind,sourceKey)=>{
+  await page.goto(`${origin}/#listing/${kind}/${sourceKey}`,{waitUntil:'domcontentloaded'});
+  // Readiness depends on the viewer: a relevant profile has its comparison,
+  // a wrong-kind search opens the source chooser, and an owner has own actions.
+  await page.locator('#public-listing .public-listing-context,#public-listing .public-listing-heading>.public-listing-actions,#public-listing .public-listing-own-notice').first().waitFor();
+ };
  try{
   // The target search must offer the ordinary entry flow even when the viewer's
   // selected profile is another search, or there is no selected profile yet.
