@@ -93,11 +93,11 @@ property = await call('/properties/' + originalId, {token: sellerToken, method: 
 assert.equal(property.area, 70);
 await call('/properties/' + originalId, {token: sellerToken, method: 'PUT', body: currentBody});
 
-// This fails in photo allocation after validation; its staged edit receipt must roll back too.
+// Unpaid photo rights conflict with attachment after validation; the staged material edit must roll back too.
 const unapprovedPaidImages = Array.from({length: 11}, (_, index) => `https://images.example.test/duplicate-quota-${index}.jpg`);
 const failedPhotoSave = await call('/properties/' + originalId, {token: sellerToken, method: 'PUT', body: {
   ...currentBody, title: 'Ez a sikertelen mentés nem maradhat meg', images: unapprovedPaidImages
-}, status: 400});
+}, status: 409});
 assert.match(failedPhotoSave.message, /fizetett|kredit|képhely/i, 'The regression must reach photo allocation.');
 currentBody = {...currentBody, floor: 2};
 property = await call('/properties/' + originalId, {token: sellerToken, method: 'PUT', body: currentBody});
