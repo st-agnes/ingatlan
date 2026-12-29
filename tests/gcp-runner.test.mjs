@@ -209,7 +209,7 @@ test('omitting R2 opt-in keeps ordinary and geocoding-only deployments independe
 });
 
 test('unknown options stop before setup, deployment or log creation even beside Google geocoding opt-in', async () => {
-  for (const args of [['--unknown-option'], ['--google-geocoding', '--unknown-option'], ['--deploy-only', '--unknown-option', '--google-geocoding']]) {
+  for (const args of [['--unknown-option'], ['--google-geocoding', '--unknown-option'], ['--deploy-only', '--unknown-option', '--google-geocoding'], ['--ses-email', '--unknown-option']]) {
     await fixture('touch BOOTSTRAP_RAN', 'touch DEPLOY_RAN', async ({root, run}) => {
       const result = run(...args);
       assert.equal(result.status, 2);
@@ -217,6 +217,30 @@ test('unknown options stop before setup, deployment or log creation even beside 
       await assert.rejects(stat(join(root, 'BOOTSTRAP_RAN')), {code: 'ENOENT'});
       await assert.rejects(stat(join(root, 'DEPLOY_RAN')), {code: 'ENOENT'});
       await assert.rejects(stat(join(root, '.local/gcp/deployment.log')), {code: 'ENOENT'});
+    });
+  }
+});
+
+test('SES opt-in reaches only application deployment in full and deploy-only runs', async () => {
+  for (const deployOnly of [false, true]) {
+    await fixture('printf "%s\\n" "$@" > BOOTSTRAP_ARGS', 'for arg in "$@"; do printf "%s\\n" "$arg"; done > DEPLOY_ARGS\necho "Test application ready: https://otthonra-dev-123456789012.web.app/"', async ({root, run}) => {
+      const result = run(...(deployOnly ? ['--deploy-only'] : []), '--ses-email');
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(await readFile(join(root, 'DEPLOY_ARGS'), 'utf8'), '--ses-email\n');
+      if (deployOnly) await assert.rejects(stat(join(root, 'BOOTSTRAP_ARGS')), {code: 'ENOENT'});
+      else assert.equal(await readFile(join(root, 'BOOTSTRAP_ARGS'), 'utf8'), '--project\ningatlan-513620\n');
+    });
+  }
+});
+
+test('SES, R2 and geocoding opt-ins preserve the exact image independently of argument order', async () => {
+  const image = 'europe-west1-docker.pkg.dev/ingatlan-513620/otthonra-dev/otthonra-api@sha256:' + 'd'.repeat(64);
+  for (const args of [['--ses-email', '--r2-images', '--google-geocoding', '--deploy-only', '--image', image],
+    ['--deploy-only', '--image', image, '--google-geocoding', '--ses-email', '--r2-images']]) {
+    await fixture('exit 92', 'for arg in "$@"; do printf "%s\\n" "$arg"; done > DEPLOY_ARGS\necho "Test application ready: https://otthonra-dev-123456789012.web.app/"', async ({root, run}) => {
+      const result = run(...args);
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual((await readFile(join(root, 'DEPLOY_ARGS'), 'utf8')).trim().split('\n'), ['--image', image, '--google-geocoding', '--r2-images', '--ses-email']);
     });
   }
 });

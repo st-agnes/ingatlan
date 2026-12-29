@@ -100,11 +100,14 @@ public static class FeedbackTestScenario
         if (entries.Any(entry => entry.UserId != seller.Id && entry.UserId != buyer.Id))
             throw new ApiException(409, "A tesztkönyvelés megváltozott; nem indítható újra biztonságosan.");
 
-        await db.UserNotifications.Where(item => item.FeedbackPackageId.HasValue && packageIds.Contains(item.FeedbackPackageId.Value)
+        var scenarioNotifications = db.UserNotifications.Where(item => item.FeedbackPackageId.HasValue && packageIds.Contains(item.FeedbackPackageId.Value)
             || item.DecisionId.HasValue && decisionIds.Contains(item.DecisionId.Value)
             || item.MatchId.HasValue && matchIds.Contains(item.MatchId.Value)
             || item.PropertyId == property.Id && (item.Kind == "feedback_received" || item.Kind == "feedback_completed" || item.Kind == "feedback_expired")
-            || item.PropertyId == property.Id && item.SearchRequestId == search.Id && item.Kind == "incoming_like").ExecuteDeleteAsync(cancellationToken);
+            || item.PropertyId == property.Id && item.SearchRequestId == search.Id && item.Kind == "incoming_like");
+        var notificationIds = scenarioNotifications.Select(item => item.Id);
+        await db.Set<EmailOutboxItem>().Where(item => item.NotificationId.HasValue && notificationIds.Contains(item.NotificationId.Value)).ExecuteDeleteAsync(cancellationToken);
+        await scenarioNotifications.ExecuteDeleteAsync(cancellationToken);
         await db.Messages.Where(item => matchIds.Contains(item.MatchId)).ExecuteDeleteAsync(cancellationToken);
         await db.Matches.Where(item => matchIds.Contains(item.Id)).ExecuteDeleteAsync(cancellationToken);
         await db.FeedbackInvitations.Where(item => packageIds.Contains(item.PackageId) || decisionIds.Contains(item.DecisionId)).ExecuteDeleteAsync(cancellationToken);

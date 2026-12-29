@@ -1,3 +1,4 @@
+import './smoke-email.mjs';
 /** Real profile activity, explicit match receipts and searchable owned choices on a disposable CI API. */
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';

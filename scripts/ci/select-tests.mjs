@@ -46,7 +46,7 @@ function assign(paths, jobs, groups = []) {
   }
 }
 assign([
-  'tests/credit-pricing.test.mjs', 'tests/property-photo-policy.test.mjs', 'tests/property-photo-editor.test.mjs', 'tests/property-photo-drafts.test.mjs', 'tests/property-photo-gallery.test.mjs',
+  'tests/ci-email-capture.test.mjs', 'tests/credit-pricing.test.mjs', 'tests/property-photo-policy.test.mjs', 'tests/property-photo-editor.test.mjs', 'tests/property-photo-drafts.test.mjs', 'tests/property-photo-gallery.test.mjs',
   'tests/model.test.mjs', 'tests/connection-requests.test.mjs', 'tests/match-score-badges.test.mjs', 'tests/feedback.test.mjs', 'tests/seller-feedback-model.test.mjs',
   'tests/matching.test.mjs', 'tests/public-profile.test.mjs', 'tests/smoke-privacy.test.mjs',
   'tests/frontend.test.mjs', 'tests/api.test.mjs', 'tests/seller-feedback-api.test.mjs',
@@ -66,7 +66,7 @@ assign([
   'tests/neighborhood-runtime-data.test.py', 'tests/street-data.test.py'
 ], ['static-checks']);
 for (const [group, paths] of Object.entries(browserTests)) assign(paths, [], [group]);
-assign(['tests/onboarding.test.mjs', 'tests/listing-entry.test.mjs', 'tests/activity-presentation.test.mjs'], ['static-checks']);
+assign(['tests/onboarding.test.mjs', 'tests/listing-entry.test.mjs', 'tests/activity-presentation.test.mjs', 'tests/email-account.test.mjs', 'tests/email-notification-entry.test.mjs'], ['static-checks']);
 assign(['tests/hosted-browser.test.mjs', 'tests/feedback-scenario-browser.test.mjs'], ['onboarding-integration']);
 assign([
   'tests/development-smoke.mjs', 'backend/fixtures/previous-schema.sql',
@@ -96,7 +96,7 @@ assign(['backend/seed-smoke.mjs'], ['seed-importer']);
 // Test project C# sources are compiled only by build-and-test. Keep this exact:
 // a new project file, helper outside this inventory, or build config stays full.
 assign([
-  'CreditPricingTests', 'PropertyPhotoTermsTests', 'PropertyPhotosTests', 'PropertyImageProcessorTests', 'PropertyImageFingerprintTests', 'PropertyParameterEditsTests', 'PropertyDuplicateTests', 'R2PhotoStorageTests',
+  'TransactionalEmailTests', 'CreditPricingTests', 'PropertyPhotoTermsTests', 'PropertyPhotosTests', 'PropertyImageProcessorTests', 'PropertyImageFingerprintTests', 'PropertyParameterEditsTests', 'PropertyDuplicateTests', 'R2PhotoStorageTests',
   'ActivityNotificationsTests', 'ApiResponseCompressionTests', 'AreaLocationTests',
   'BrokerAccountTests', 'CloudSqlProxyAuthenticationTests', 'ContactTextPolicyTests',
   'DatabaseDeploymentTests', 'DecisionLifecycleTests', 'DeploymentSettingsTests', 'DiscoveryAlertsTests', 'EntityCreationTests',
@@ -116,6 +116,7 @@ assign([
   'TestActivitySeedTests', 'TestDataSeedTests', 'UserNameTests'
 ].map(name => `backend/Otthonra.Tests/${name}.cs`), ['build-and-test']);
 assign(['backend/smoke-address.mjs'], ['postal-street-integration', 'onboarding-integration', 'build-and-test']);
+assign(['backend/smoke-email.mjs'], ['postal-street-integration', 'onboarding-integration', 'build-and-test', 'seed-importer']);
 assign(['backend/smoke-privacy.mjs'], ['static-checks', 'build-and-test']);
 assign(['tests/editor-browser-helpers.mjs', 'tests/map-browser-network.mjs'], ['static-checks', 'onboarding-integration'], BROWSER_GROUP_IDS);
 
@@ -138,6 +139,8 @@ export const SOURCE_OWNERS = Object.freeze({
   'dist/landing-carousel.js': ownership(['static-checks'], ['onboarding']),
   'dist/landing-carousel.css': ownership(['static-checks'], ['onboarding']),
   'dist/listing-entry.js': ownership(['static-checks'], ['workspace', 'onboarding']),
+  'dist/email-account.js': ownership(['static-checks'], ['workspace', 'onboarding']),
+  'dist/email-notification-entry.js': ownership(['static-checks'], ['workspace', 'onboarding']),
   'dist/property-photo-editor.js': ownership(['static-checks'], ['workspace','onboarding']),
   'dist/property-photo-editor.css': ownership(['static-checks'], ['workspace','onboarding']),
   'dist/photo-upload-progress.js': ownership(['static-checks'], ['workspace','onboarding']),
@@ -176,6 +179,10 @@ export const SOURCE_OWNERS = Object.freeze({
 // Explicit conservative ownership distinguishes reviewed full dependencies from
 // an accidentally omitted new UI/test file. Research tests remain full-only.
 export const FULL_VALIDATION_PATHS = Object.freeze([
+  // Email authentication changes every authenticated API integration and its
+  // deployment schema; this is a reviewed shared contract, never an unknown file.
+  'backend/Otthonra.Api/AccountEmail.cs', 'backend/Otthonra.Api/EmailDelivery.cs',
+  'backend/Otthonra.Api/TransactionalEmail.cs',
   'dist/data/credit-pricing.json', 'scripts/generate-credit-pricing.mjs',
   'backend/Otthonra.Api/PropertyAddressValidation.cs',
   'backend/Otthonra.Api/PropertyMapLocation.cs',

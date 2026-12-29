@@ -1,3 +1,4 @@
+import './smoke-email.mjs';
 import {withTestAddress} from './smoke-address.mjs';
 import assert from 'node:assert/strict';
 import {chmod, mkdir, writeFile} from 'node:fs/promises';
@@ -15,7 +16,7 @@ async function account(name){return await call('/auth/register',{method:'POST',b
 // Exercise these once in the initial Development phase on MySQL 8.4.
 // The later TEST repeat shares its auth window with six hosted-browser actions.
 // Keep all validation cases without repeating them into that ten-request window.
-if((await call('/health')).deployment==='development'){
+if((await call('/health')).deployment==='development'||process.argv.includes('--validate-registration')){
  const shortPassword=await call('/auth/register',{method:'POST',status:400,body:{name:'Password validation',email:`password-short-${run}@example.test`,password:'abc12',phone:'+36 30 555 9999'}});
  assert.match(shortPassword.message,/6–128/,'A five-character password must be rejected before creating the account');
  for(const [label,phone]of [['missing',undefined],['empty',''],['whitespace','   ']]){

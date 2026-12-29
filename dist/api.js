@@ -5,6 +5,7 @@ import {MAX_PROPERTY_PHOTOS,MAX_PHOTO_UPLOAD_BYTES,normalizePhotoCapacity} from 
 import {assertDescriptionContactFree,containsContactDetails} from './contact-policy.js';
 import {normalizeUserNames,userDisplayName,publicUserFirstName} from './user-names.js';
 import {normalizeHungarianPhone} from './phone-number.js';
+import {emailPreferences,normalizeEmailSettings} from './email-account.js';
 import { model as demoModel, demoLanding, demoLandingBatch, demoPublicListing } from './model.js';
 import {publicTitle} from './public-profile.js';
 import {FEEDBACK_OPTIONS,FEEDBACK_PACKAGE_SIZES,FEEDBACK_QUESTION,feedbackTitle} from './feedback.js';
@@ -58,6 +59,7 @@ function requireCurrentAuthAttempt({storage,attempt,initialConfig}) {
 }
 function errorMessage(payload, status, path) {
   if (status === 401) return path === '/auth/login' ? 'Hibás e-mail-cím vagy jelszó.' : 'A munkameneted lejárt. Jelentkezz be újra.';
+  if (status === 403 && payload?.code === 'email_verification_required') return 'A kapcsolatfelvételhez előbb erősítsd meg az email-címedet.';
   if (status === 403) return 'Ehhez a művelethez nincs jogosultságod.';
   if (payload?.errors && typeof payload.errors === 'object') {
     const messages = Object.values(payload.errors).flat().filter(v => typeof v === 'string');
@@ -101,7 +103,7 @@ async function request(baseUrl, token, path, method = 'GET', body, {signal,cance
       requireCurrentRead(readSignal);
       let payload = null, jsonResponse = false;
       if (raw) { try { payload = JSON.parse(raw); jsonResponse = true; } catch { if (response.ok) throw new Error('Az API érvénytelen JSON-választ küldött.'); } }
-      if (!response.ok) { const error = new Error(errorMessage(payload, response.status, path)); error.status = response.status;if(payload?.code==='listing_paused')error.code='LISTING_PAUSED';error.responseFormat=jsonResponse?'json':'non-json';const retryAfter=Number(response.headers?.get?.('Retry-After'));if(response.status===429&&Number.isFinite(retryAfter)&&retryAfter>0)error.retryAfterMs=Math.min(5000,retryAfter*1000); throw error; }
+      if (!response.ok) { const error = new Error(errorMessage(payload, response.status, path)); error.status = response.status;if(payload?.code==='listing_paused')error.code='LISTING_PAUSED';if(payload?.code==='email_verification_required')error.code='EMAIL_VERIFICATION_REQUIRED';error.responseFormat=jsonResponse?'json':'non-json';const retryAfter=Number(response.headers?.get?.('Retry-After'));if(response.status===429&&Number.isFinite(retryAfter)&&retryAfter>0)error.retryAfterMs=Math.min(5000,retryAfter*1000); throw error; }
       return payload;
     };
     return await Promise.race([transport(), aborted]);
@@ -468,7 +470,7 @@ function profileSummaryFromApi(profile) {
   const active=rawActive?{kind:String(rawActive.kind).toLowerCase()==='property'?'property':'search',id:String(rawActive.id??rawActive.entityId??'')||null}:
     {kind:String(profile.activeKind).toLowerCase()==='property'?'property':'search',id:profile.activeEntityId==null?null:String(profile.activeEntityId)};
   return {
-    user:{accountType:normalizeAccountType(user.accountType),id:String(user.id),...normalizeUserNames(user),name:userDisplayName(user),email:user.email||'',phone:user.phone||user.phoneNumber||'',avatar:user.avatar||initials(userDisplayName(user))},
+    user:{accountType:normalizeAccountType(user.accountType),id:String(user.id),...normalizeUserNames(user),name:userDisplayName(user),email:user.email||'',phone:user.phone||user.phoneNumber||'',avatar:user.avatar||initials(userDisplayName(user)),...(typeof user.emailVerified==='boolean'?{emailVerified:user.emailVerified}:{})},
     credits:Number(profile.credits??profile.creditBalance??profile.balance??user.credits??0),active,createdAt:user.createdAt,
     unreadNotificationCount:Number(profile.unreadNotificationCount??user.unreadNotificationCount??0),
     newNotificationCount:Math.max(0,Number(profile.newNotificationCount??user.newNotificationCount??0)||0),
@@ -488,10 +490,42 @@ function decisionNotificationSummaryFromApi(value) {
     ||!(value.visitedAt===null||typeof value.visitedAt==='string'&&value.visitedAt.length<=64&&Number.isFinite(Date.parse(value.visitedAt))))return null;
   return {unreadCount:value.unreadCount,newCount:value.newCount,visitedAt:value.visitedAt};
 }
+function emailVerificationRequired(){const error=new Error('Előbb erősítsd meg az email-címedet az emailben kapott kóddal.');error.code='EMAIL_VERIFICATION_REQUIRED';error.status=403;return error;}
+function supersededEmailSession(){const error=new Error('A munkamenet időközben megváltozott. Jelentkezz be újra.');error.code='AUTH_ATTEMPT_SUPERSEDED';return error;}
+function pendingEmailUser(value){
+  if(!value||typeof value.id!=='string'||!value.id||value.id.length>200||typeof value.email!=='string'||!value.email||value.email.length>254||/[\u0000-\u001f]/.test(value.email))return null;
+  return {id:value.id,email:value.email};
+}
 
 export class ApiModel {
-  constructor(config) { this.mode = 'api'; this.baseUrl = apiBase(config.baseUrl); this.token = config.token; this.active = null; this.userId = null; this.feedbackScenarioCapability = undefined; }
-  call(path, method, body, options) { return request(this.baseUrl, this.token, path, method, body, options); }
+  constructor(config) { this.mode = 'api'; this.baseUrl = apiBase(config.baseUrl); this.token = config.token; this.active = null; this.userId = null; this.feedbackScenarioCapability = undefined;this.verificationRequired=config.verificationRequired===true;this.pendingUser=this.verificationRequired?pendingEmailUser(config.pendingUser):null;this.deliveryAvailable=config.deliveryAvailable===true; }
+  async call(path, method, body, options) {
+    if(this.verificationRequired&&!['/auth/verify-email','/auth/resend-verification','/auth/verification-status'].includes(path))throw emailVerificationRequired();
+    let nonce;try{nonce=globalThis.localStorage?.getItem(AUTH_ATTEMPT_KEY);}catch{}
+    try{return await request(this.baseUrl, this.token, path, method, body, options);}
+    catch(error){
+      if(error.code==='EMAIL_VERIFICATION_REQUIRED'){
+        try{const config=readConfig();if(config?.token===this.token&&config.baseUrl===this.baseUrl&&globalThis.localStorage?.getItem(AUTH_ATTEMPT_KEY)===nonce){this.verificationRequired=true;globalThis.localStorage.setItem(API_CONFIG_KEY,JSON.stringify({...config,verificationRequired:true}));}}catch{}
+      }
+      throw error;
+    }
+  }
+  async getEmailVerificationStatus({signal}={}) {
+    const value=await this.call('/auth/verification-status','GET',undefined,{signal});requireCurrentRead(signal);
+    if(typeof value?.email!=='string'||value.email.length>254||typeof value.emailVerified!=='boolean'||typeof value.verificationRequired!=='boolean'||typeof value.deliveryAvailable!=='boolean')throw new Error('Az email-megerősítés állapota nem olvasható.');
+    return {email:value.email,emailVerified:value.emailVerified,verificationRequired:value.verificationRequired,deliveryAvailable:value.deliveryAvailable};
+  }
+  async verifyEmailCode(code) {
+    if(typeof code!=='string'||!/^\d{6}$/.test(code))throw new Error('Add meg az emailben kapott 6 számjegyű kódot.');
+    const config=readConfig();if(!config||config.token!==this.token||config.baseUrl!==this.baseUrl)throw supersededEmailSession();
+    const attempt=beginAuthAttempt(),oldToken=this.token;
+    const result=await request(this.baseUrl,oldToken,'/auth/verify-email','POST',{code});requireCurrentAuthAttempt(attempt);
+    const token=result?.accessToken,user=pendingEmailUser(result?.user);
+    if(result?.verified!==true||result.verificationRequired!==false||result.user?.emailVerified!==true||typeof token!=='string'||!token||!user||this.pendingUser?.id&&this.pendingUser.id!==user.id)throw new Error('Az email-megerősítésről nem érkezett érvényes visszaigazolás.');
+    try{attempt.storage.setItem(API_CONFIG_KEY,JSON.stringify({baseUrl:this.baseUrl,token}));}catch{throw new Error('A megerősített munkamenetet nem sikerült menteni. Jelentkezz be újra.');}
+    this.token=token;this.verificationRequired=false;this.pendingUser=null;this.userId=user.id;
+    return {verified:true,model:this,user};
+  }
   async findLocations(query, limit = 8, {kind = 'search',signal} = {}) {
     requireCurrentRead(signal);
     if (!['search','property'].includes(kind)) throw new Error('Érvénytelen helyszínválasztó-típus.');
@@ -898,7 +932,26 @@ export class ApiModel {
     if(!originFromListing(kind,key))throw new Error('Érvénytelen jelentési hirdetés.');
     return this.call(`/listings/${kind}/${encodeURIComponent(key)}/reports`,'POST',{reason:normalizeReportReason(reason)});
   }
-  async updateProfile(data) { return this.call('/me', 'PUT', { ...normalizeUserNames(data,{strict:true}), email: data.email, phone: requiredPhone(data.phone) }); }
+  async updateProfile(data) {
+    let nonce;try{nonce=globalThis.localStorage?.getItem(AUTH_ATTEMPT_KEY);}catch{}
+    const result=await this.call('/me','PUT',{...normalizeUserNames(data,{strict:true}),email:data.email,phone:requiredPhone(data.phone)});
+    if(result?.emailVerified===false){
+      const user=pendingEmailUser(result);if(!user||this.userId&&user.id!==this.userId)throw new Error('A fiókadatok visszaigazolása érvénytelen.');
+      try{const config=readConfig();if(config?.token===this.token&&config.baseUrl===this.baseUrl&&globalThis.localStorage?.getItem(AUTH_ATTEMPT_KEY)===nonce){this.verificationRequired=true;this.pendingUser=user;globalThis.localStorage.setItem(API_CONFIG_KEY,JSON.stringify({...config,verificationRequired:true,pendingUser:user,deliveryAvailable:this.deliveryAvailable}));}}catch{}
+    }
+    return result;
+  }
+  async getEmailSettings({signal}={}) {
+    const result=await this.call('/email/settings','GET',undefined,{signal});requireCurrentRead(signal);return normalizeEmailSettings(result);
+  }
+  async updateEmailSettings(preferences) {
+    return normalizeEmailSettings(await this.call('/email/settings','PUT',{preferences:emailPreferences(preferences,{strict:true})}));
+  }
+  async resendEmailVerification() {
+    const result=await this.call('/auth/resend-verification','POST',{});
+    if(typeof result?.deliveryAvailable!=='boolean')throw new Error('A levélkérésről nem érkezett érvényes visszaigazolás.');
+    return {deliveryAvailable:result.deliveryAvailable};
+  }
   async buyDemoCredits(amount) { return this.call('/credits/demo-topup', 'POST', { amount: Number(amount) }); }
   async createCheckout(amount) {
     const creditAmount = inputNumber(amount, 'kreditmennyiség');
@@ -1183,12 +1236,33 @@ export async function connectApi(baseUrl, email, password, registerData) {
   requireCurrentAuthAttempt(attempt);
   const token = result?.token || result?.accessToken;
   if (!token) throw new Error('Az API nem küldött hitelesítési tokent.');
-  const config = { baseUrl: base, token };
+  const pending=result.verificationRequired===true,pendingUser=pending?pendingEmailUser(result.user):null;
+  if(pending&&!pendingUser)throw new Error('Az email-megerősítéshez szükséges munkamenet hiányos.');
+  const config = { baseUrl: base, token,...(pending?{verificationRequired:true,pendingUser,deliveryAvailable:result.deliveryAvailable===true}:{}) };
   const adapter = new ApiModel(config);
-  await adapter.getState({includeLedger:false,includeDecisions:false});
+  if(!pending)await adapter.getState({includeLedger:false,includeDecisions:false});
   requireCurrentAuthAttempt(attempt);
   try { attempt.storage.setItem(API_CONFIG_KEY, JSON.stringify(config)); } catch { throw new Error('A kapcsolat nem menthető a böngésző helyi tárhelyére.'); }
   return adapter;
+}
+export async function requestAccountEmailAction(mode,data,{signal}={}){
+  if(!['forgot-password','reset-password','email-unsubscribe'].includes(mode))throw new Error('Érvénytelen fiókművelet.');
+  let payload;
+  if(mode==='forgot-password'){
+    const email=typeof data?.email==='string'?data.email.trim():'';
+    if(!email||email.length>254||!/^\S+@[^\s@]+$/.test(email)||/[\u0000-\u001f]/.test(email))throw new Error('Adj meg egy érvényes email-címet.');payload={email};
+  }else{
+    const token=data?.token,maximum=mode==='email-unsubscribe'?1024:256;
+    if(typeof token!=='string'||token.length<32||token.length>maximum||!/^[A-Za-z0-9_-]+$/.test(token))throw new Error('Ez a hivatkozás nem érvényes. Kérj új levelet.');
+    payload={token};if(mode==='reset-password'){
+      if(typeof data.password!=='string'||data.password.length<6||data.password.length>128)throw new Error('Adj meg egy legalább 6, legfeljebb 128 karakterből álló jelszót.');payload.password=data.password;
+    }
+  }
+  const result=await request(hostedApiBase(),null,mode==='email-unsubscribe'?'/email/unsubscribe':'/auth/'+mode,'POST',payload,{signal,cancelAcknowledgement:true});
+  if(mode==='forgot-password'){
+    if(typeof result?.deliveryAvailable!=='boolean')throw new Error('A levélkérésről nem érkezett érvényes visszaigazolás.');return {deliveryAvailable:result.deliveryAvailable};
+  }
+  const key=mode==='reset-password'?'reset':'unsubscribed';if(result?.[key]!==true)throw new Error('A fiókműveletről nem érkezett érvényes visszaigazolás.');return {[key]:true};
 }
 export function disconnectApi() { const attempt=beginAuthAttempt();try { attempt.storage.removeItem(API_CONFIG_KEY); } catch { throw new Error('A mentett API-kapcsolat nem törölhető.'); } return hostedMode() ? null : demoModel; }
 export function getApiConnection() { const config = readConfig(); return config ? { baseUrl: config.baseUrl } : null; }

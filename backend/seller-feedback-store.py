@@ -83,7 +83,8 @@ if mode == 'legacy-notification':
     # This fixture predates generic activity receipts. Remove only rows which
     # could not exist with its original NOT NULL decision FK; real refund rows
     # and all financial sources remain in place and are compared below.
-    query("DELETE FROM UserNotifications WHERE Kind IN ('incoming_like','match_created','message_received','feedback_received','feedback_completed','feedback_expired','credit_added')")
+    query("DELETE FROM EmailOutbox WHERE NotificationId IN (SELECT Id FROM UserNotifications WHERE Kind IN ('incoming_like','match_created','message_received','feedback_received','feedback_completed','feedback_expired','credit_added')); "
+          "DELETE FROM UserNotifications WHERE Kind IN ('incoming_like','match_created','message_received','feedback_received','feedback_completed','feedback_expired','credit_added')")
     assert query('SELECT COUNT(*) FROM UserNotifications WHERE DecisionId IS NULL') == '0'
     row = query('SELECT Id,ActorUserId FROM Decisions ORDER BY CreatedAt,Id LIMIT 1').split('\t')
     assert len(row) == 2
@@ -148,7 +149,8 @@ if mode in ('upgraded-notification', 'preserved-notification'):
         assert marker == fixture['continuousMarker'], 'A repeated startup rewrote the continuous-feedback upgrade marker.'
         ids = ','.join(literal(uid(value)) for value in fixture['packageIds'])
         query(f"DELETE FROM FeedbackPackages WHERE Id IN ({ids})")
-        query(f"DELETE FROM UserNotifications WHERE Id='{uid(fixture['id'])}' AND Kind='migration_fixture'")
+        query(f"DELETE e FROM EmailOutbox e JOIN UserNotifications n ON n.Id=e.NotificationId WHERE n.Id='{uid(fixture['id'])}' AND n.Kind='migration_fixture'; "
+              f"DELETE FROM UserNotifications WHERE Id='{uid(fixture['id'])}' AND Kind='migration_fixture'")
         print('Feedback upgrade restart passed: continuous campaign states, package fields, credits, receipts and the migration marker remained identical; temporary upgrade fixtures removed.')
     raise SystemExit(0)
 

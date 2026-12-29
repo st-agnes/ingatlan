@@ -1,3 +1,4 @@
+import {checkEmailResetSecurity} from './smoke-email.mjs';
 /** Actual MySQL/API onboarding creation retries. Only runs against disposable CI. */
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
@@ -41,6 +42,7 @@ for(let index=0;index<2;index++){
  owners.push({id:session.user.id,token:session.accessToken});
  assert.equal((await entities(session.accessToken)).properties.length,0);assert.equal((await entities(session.accessToken)).searchRequests.length,0);
 }
+ const reset=await checkEmailResetSecurity(origin,{accessToken:owners[0].token,user:{email:`onboarding-0-${suffix}@example.test`}});owners[0].token=reset.accessToken;
  await mkdir(resolve('.local'),{recursive:true});await writeFile(fixturePath,JSON.stringify({suffix,owners}),{mode:0o600});await chmod(fixturePath,0o600);
  console.log('Registered only the two disposable onboarding test owners for explicit SQL wallet eligibility setup.');process.exit(0);
 }

@@ -4,6 +4,8 @@ A telepítés az `ingatlan-513620` projekten belül hoz létre egy tesztkörnyez
 
 Az előkészített kód és a CI-ellenőrzés önmagában nem jelenti, hogy az alkalmazás már fut a Google Cloudban. Az első telepítést a projekt tulajdonosa a saját Google Cloud Shelljében végzi el. Ehhez a beszélgetésben nem kell Google-jelszót, hozzáférési tokent vagy szolgáltatásfiók-kulcsot megadni.
 
+Az Amazon SES-es e-mail-küldés külön, alapból kikapcsolt lehetőség. A feladó domain, az engedélyezett tesztcímzettek, a két Secret Manager-titok és a `--ses-email` / GitHub workflow beállítása az [e-mail-útmutatóban](EMAIL.md) található. Az AWS-fiókot és küldési jogosultságot a telepítő nem hozza létre.
+
 ## Első indítás Cloud Shellből
 
 A sémák, katalógusok és tesztadatok telepítéskori előkészítését az `otthonra-initialize-dev` Cloud Run Job végzi, az API frissítése előtt. Új API-példány indulásakor csak rövid, olvasó ellenőrzés fut. Meglévő környezetnél az új Job és jogosultsága egyszeri bootstrap-frissítést igényel; a lépéseket az [adatbázis-előkészítés útmutatója](DEPLOYMENT-INITIALIZATION.md) tartalmazza.

@@ -1,7 +1,7 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {locations,MAX_SEARCH_LOCATIONS} from '../dist/locations.js';
-import { ApiModel, API_CONFIG_KEY, connectApi, getModel, disconnectApi, hostedMode, deploymentEnvironment, fetchLanding, fetchLandingBatch, fetchPublicListing, publicListingFromApi, detectLandingRegion, getListingMap, listingContextFromApi,listingProfilesFromApi,listingConnectionFromApi,listingEntryFromApi,findPublicLocations,findPublicStreets,validatePublicPropertyAddress } from '../dist/api.js';
+import { ApiModel, API_CONFIG_KEY, connectApi, getModel, disconnectApi, hostedMode, deploymentEnvironment, fetchLanding, fetchLandingBatch, fetchPublicListing, publicListingFromApi, detectLandingRegion, getListingMap, listingContextFromApi,listingProfilesFromApi,listingConnectionFromApi,listingEntryFromApi,findPublicLocations,findPublicStreets,validatePublicPropertyAddress,requestAccountEmailAction } from '../dist/api.js';
 
 const creditsTarget={page:'credits',entityKind:null,entityId:null,propertyId:null,searchRequestId:null,matchId:null};
 // Valid seller facts shared by unrelated write-flow fixtures; required-field tests override these explicitly.
@@ -27,6 +27,62 @@ const profile = { id: ids.user, name: 'Nagy Anna', email: 'anna@example.hu', pho
 const match = { id: ids.match, property, searchRequest: search, contact: { id: 'other', name: 'Kovács Péter', email: 'peter@example.hu', phone: '+36 30 555 0101' }, messages: [{ id: 'msg', matchId: ids.match, senderId: 'other', text: 'Szia!', createdAt: '2026-11-01T08:00:00Z' }], unread: 0 };
 const response = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, text: async () => body == null ? '' : JSON.stringify(body) });
 const adapter = () => new ApiModel({ baseUrl: 'https://api.example.hu', token: 'sample-token' });
+
+test('pending email sessions persist without fetching private state and cannot issue ordinary API requests',async()=>{
+ globalThis.localStorage=storage();globalThis.location={origin:'https://api.example.hu'};globalThis.OTTHONRA_CONFIG={mode:'api',environment:'test'};const calls=[];
+ globalThis.fetch=async(url,options)=>{calls.push({url,options});return response({accessToken:'pending-token',verificationRequired:true,deliveryAvailable:true,user:{...profile,emailVerified:false}});};
+ const api=await connectApi('https://api.example.hu',profile.email,'secret-password',{firstName:'Anna',lastName:'Nagy',phone:'+36305550191',accountType:'private'});
+ assert.equal(api.verificationRequired,true);assert.deepEqual(api.pendingUser,{id:profile.id,email:profile.email});assert.equal(calls.length,1);assert.equal(calls[0].url,'https://api.example.hu/api/auth/register');
+ const reloaded=getModel();assert.equal(reloaded.verificationRequired,true);assert.deepEqual(reloaded.pendingUser,api.pendingUser);
+ await assert.rejects(reloaded.getState(),error=>error.code==='EMAIL_VERIFICATION_REQUIRED');await assert.rejects(reloaded.call('/properties','POST',{}),error=>error.code==='EMAIL_VERIFICATION_REQUIRED');assert.equal(calls.length,1,'No private read or write starts before verification');
+});
+test('six-digit email verification changes only the exact pending session after a valid full acknowledgement',async()=>{
+ globalThis.localStorage=storage();const config={baseUrl:'https://api.example.hu',token:'pending-token',verificationRequired:true,pendingUser:{id:profile.id,email:profile.email}};globalThis.localStorage.setItem(API_CONFIG_KEY,JSON.stringify(config));const api=new ApiModel(config);let calls=0;
+ globalThis.fetch=async(url,options)=>{calls++;assert.equal(url,'https://api.example.hu/api/auth/verify-email');assert.equal(options.headers.Authorization,'Bearer pending-token');assert.deepEqual(JSON.parse(options.body),{code:'123456'});return response({accessToken:'verified-token',verified:true,verificationRequired:false,user:{...profile,emailVerified:true}});};
+ for(const code of ['12345','1234567','12a456',123456])await assert.rejects(api.verifyEmailCode(code));assert.equal(calls,0);
+ const receipt=await api.verifyEmailCode('123456');assert.equal(receipt.verified,true);assert.equal(receipt.model,api);assert.equal(api.verificationRequired,false);assert.equal(api.pendingUser,null);assert.equal(api.token,'verified-token');assert.equal(JSON.parse(globalThis.localStorage.getItem(API_CONFIG_KEY)).token,'verified-token');assert.equal(calls,1);
+});
+test('a late OTP response cannot replace a different login or resurrect a logged-out session',async()=>{
+ for(const logout of [false,true]){
+  globalThis.localStorage=storage();const config={baseUrl:'https://api.example.hu',token:'pending-token',verificationRequired:true,pendingUser:{id:profile.id,email:profile.email}};globalThis.localStorage.setItem(API_CONFIG_KEY,JSON.stringify(config));const api=new ApiModel(config);let release;
+  globalThis.fetch=async()=>await new Promise(resolve=>{release=()=>resolve(response({accessToken:'verified-token',verified:true,verificationRequired:false,user:{...profile,emailVerified:true}}));});
+  const pending=api.verifyEmailCode('123456');await Promise.resolve();if(logout)disconnectApi();else globalThis.localStorage.setItem(API_CONFIG_KEY,JSON.stringify({baseUrl:config.baseUrl,token:'another-login'}));release();await assert.rejects(pending,error=>error.code==='AUTH_ATTEMPT_SUPERSEDED');
+  assert.equal(api.token,'pending-token');assert.equal(api.verificationRequired,true);assert.notEqual(JSON.parse(globalThis.localStorage.getItem(API_CONFIG_KEY)||'null')?.token,'verified-token');
+ }
+});
+test('email confirmation rejects inconsistent receipts without promoting the pending session',async()=>{
+ for(const receipt of [{emailVerified:false},{emailVerified:undefined},{emailVerified:true,id:'different-user'}]){
+  globalThis.localStorage=storage();const config={baseUrl:'https://api.example.hu',token:'pending-token',verificationRequired:true,pendingUser:{id:profile.id,email:profile.email}};globalThis.localStorage.setItem(API_CONFIG_KEY,JSON.stringify(config));const api=new ApiModel(config);
+  globalThis.fetch=async()=>response({accessToken:'verified-token',verified:true,verificationRequired:false,user:{...profile,...receipt}});
+  await assert.rejects(api.verifyEmailCode('123456'),/érvényes visszaigazolás/);assert.equal(api.verificationRequired,true);assert.equal(JSON.parse(globalThis.localStorage.getItem(API_CONFIG_KEY)).token,'pending-token');
+ }
+});
+test('email changes and legacy verification errors do not overwrite a newer authentication attempt',async()=>{
+ for(const change of [false,true])for(const competingLogin of [false,true]){
+  globalThis.localStorage=storage();const config={baseUrl:'https://api.example.hu',token:'sample-token'};globalThis.localStorage.setItem(API_CONFIG_KEY,JSON.stringify(config));const api=new ApiModel(config);api.userId=ids.user;let release;
+  globalThis.fetch=async()=>await new Promise(resolve=>{release=()=>resolve(change?response({...profile,email:'new@example.hu',emailVerified:false}):response({code:'email_verification_required'},403));});
+  const pending=change?api.updateProfile({firstName:'Anna',lastName:'Nagy',email:'new@example.hu',phone:'+36305550199'}):api.getState();
+  await Promise.resolve();if(competingLogin)globalThis.localStorage.setItem('otthonra.auth.attempt','new-login-in-flight');release();
+  if(change)await pending;else await assert.rejects(pending,error=>error.code==='EMAIL_VERIFICATION_REQUIRED');
+  assert.equal(api.verificationRequired,!competingLogin);const saved=JSON.parse(globalThis.localStorage.getItem(API_CONFIG_KEY));assert.equal(saved.verificationRequired,competingLogin?undefined:true);
+  if(change&&!competingLogin)assert.deepEqual(saved.pendingUser,{id:profile.id,email:'new@example.hu'});
+ }
+});
+test('public email actions stay same-origin, anonymous, bounded and never retry uncertain writes',async()=>{
+ globalThis.location={origin:'https://public.example.test'};globalThis.localStorage=storage();globalThis.localStorage.setItem(API_CONFIG_KEY,JSON.stringify({baseUrl:'https://outside.test',token:'private-token'}));const token='a'.repeat(64),calls=[];
+ globalThis.fetch=async(url,options)=>{calls.push({url,options});const body=JSON.parse(options.body);assert.equal(options.headers.Authorization,undefined);assert.equal(new URL(url).origin,globalThis.location.origin);assert.equal(options.method,'POST');assert.equal(new URL(url).search,'');return response(body.email?{deliveryAvailable:false}:body.password?{reset:true}:{unsubscribed:true});};
+ assert.deepEqual(await requestAccountEmailAction('forgot-password',{email:' pelda@example.test ',returnUrl:'https://outside.test'}),{deliveryAvailable:false});assert.deepEqual(JSON.parse(calls[0].options.body),{email:'pelda@example.test'});
+ assert.deepEqual(await requestAccountEmailAction('reset-password',{token,password:'new-password',email:'other@example.test'}),{reset:true});assert.deepEqual(JSON.parse(calls[1].options.body),{token,password:'new-password'});
+ assert.deepEqual(await requestAccountEmailAction('email-unsubscribe',{token}),{unsubscribed:true});
+ for(const [mode,data]of [['verify-email',{token}],['reset-password',{token,password:'short'}],['reset-password',{token:'bad',password:'good-password'}],['forgot-password',{email:'bad\n@example.test'}]])await assert.rejects(requestAccountEmailAction(mode,data));assert.equal(calls.length,3);
+ globalThis.fetch=async()=>{calls.push({});return response({message:'Átmeneti hiba'},503);};await assert.rejects(requestAccountEmailAction('reset-password',{token,password:'new-password'}),error=>error.status===503);assert.equal(calls.length,4);
+});
+test('owner email preferences preserve false and resend replies never fabricate a sent email',async()=>{
+ const api=adapter(),preferences={contactRequests:true,matches:false,messages:true,discovery:false,accountActivity:true},settings={email:profile.email,emailVerified:true,deliveryAvailable:false,preferences},calls=[];
+ globalThis.fetch=async(url,options)=>{calls.push({url,options});assert.equal(options.headers.Authorization,'Bearer sample-token');return response(url.endsWith('/resend-verification')?{deliveryAvailable:false}:settings);};
+ assert.deepEqual(await api.getEmailSettings(),settings);assert.deepEqual(await api.updateEmailSettings(preferences),settings);assert.deepEqual(JSON.parse(calls[1].options.body),{preferences});assert.deepEqual(await api.resendEmailVerification(),{deliveryAvailable:false});
+ await assert.rejects(api.updateEmailSettings({messages:true}));assert.equal(calls.length,3);globalThis.fetch=async()=>response({...settings,emailVerified:'true'});await assert.rejects(api.getEmailSettings(),/beállításai/);
+});
 
 test('listing pause uses explicit owner-scoped state operations without changing the active profile',async()=>{
  for(const [kind,id,entity]of [['property',ids.property,{...property,ownerId:ids.user}],['search',ids.search,search]]){

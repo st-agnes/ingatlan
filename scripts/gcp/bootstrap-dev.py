@@ -285,6 +285,36 @@ def main():
                 if any(previous.get(field) != expected for field, expected in image_selectors.items()):
                     raise ValueError("Property images require all fixed DEV R2 selectors; credentials must stay in Secret Manager.")
                 value.update(image_selectors)
+            email_selectors = {
+                "emailRegion": "eu-central-1",
+                "emailAccessKeySecret": "otthonra-ses-access-key-dev",
+                "emailSecretKeySecret": "otthonra-ses-secret-key-dev",
+            }
+            email_fields = ["emailEnabled", *email_selectors, "emailFromAddress", "emailFromName", "emailPublicOrigin", "emailAllowedRecipients"]
+            if any(field in previous for field in ["emailAccessKeyId", "emailSecretAccessKey", "Email__AccessKeyId", "Email__SecretAccessKey"]):
+                raise ValueError("AWS credentials must stay in Secret Manager, never the development manifest.")
+            if any(field in previous for field in email_fields):
+                def mailbox(address):
+                    if not isinstance(address, str) or address != address.strip() or len(address) > 254:
+                        return False
+                    if not re.fullmatch(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+", address):
+                        return False
+                    local, domain = address.lower().split("@")
+                    return len(local) <= 64 and not local.startswith(".") and not local.endswith(".") and ".." not in local and not re.search(r"(?:^|\.)(?:local|test|example|invalid)$", domain)
+                recipients, name = previous.get("emailAllowedRecipients"), previous.get("emailFromName")
+                if (project != "ingatlan-513620" or previous.get("projectId") != project or str(previous.get("projectNumber")) != number
+                        or any(field not in previous for field in email_fields) or not isinstance(previous.get("emailEnabled"), bool)
+                        or any(previous.get(field) != expected for field, expected in email_selectors.items())
+                        or not mailbox(previous.get("emailFromAddress"))
+                        or not isinstance(name, str) or not name.strip() or len(name) > 100 or any(ord(char) < 32 or ord(char) == 127 for char in name)
+                        or previous.get("emailPublicOrigin") != f"https://{value['siteId']}.web.app"
+                        or not isinstance(recipients, list) or not 1 <= len(recipients) <= 100
+                        or any(not isinstance(address, str) or not mailbox(address.strip()) for address in recipients)):
+                    raise ValueError("SES email requires complete explicit DEV configuration, the trusted Hosting HTTPS origin and a nonempty real-recipient allowlist; AWS credentials must stay in Secret Manager.")
+                value.update({field: previous[field] for field in email_fields})
+                value["emailFromAddress"] = previous["emailFromAddress"].lower()
+                value["emailFromName"] = name.strip()
+                value["emailAllowedRecipients"] = list(dict.fromkeys(address.strip().lower() for address in recipients))
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps(value, indent=2) + "\n")
         target.chmod(0o600)

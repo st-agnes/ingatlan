@@ -1,3 +1,4 @@
+import './smoke-email.mjs';
 import {withTestAddress} from './smoke-address.mjs';
 /** Exact-first ranking with automatic partial continuation through the real disposable API/MySQL. */
 import assert from 'node:assert/strict';

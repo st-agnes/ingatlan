@@ -1,0 +1,33 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {parseEmailRoute,emailPreferences,normalizeEmailSettings,emailActionMarkup,emailVerificationMarkup,emailSettingsMarkup} from '../dist/email-account.js';
+const token='a'.repeat(43),preferences={contactRequests:true,matches:true,messages:false,discovery:true,accountActivity:false};
+test('public email actions accept one bounded opaque token without retaining email or arbitrary return URLs',()=>{
+ for(const mode of ['reset-password','email-unsubscribe'])assert.deepEqual(parseEmailRoute(`#${mode}?token=${token}&email=hidden@example.test&return=https://outside.test`),{mode,token});
+ assert.deepEqual(parseEmailRoute('#verify-email'),{mode:'verify-email',token:null});assert.equal(parseEmailRoute('#verify-email?token='+token),null);
+ assert.deepEqual(parseEmailRoute('#forgot-password'),{mode:'forgot-password',token:null});
+ for(const query of ['token=x','token='+token+'&token='+token,'token=%3Cscript%3E','token='+token+'.x'])assert.equal(parseEmailRoute('#reset-password?'+query).token,null);
+ for(const route of ['#landing','#login','#verify-email/other','#verify-email?token='+token+'#other','#verify-email?'+ 'x'.repeat(2050)])assert.equal(parseEmailRoute(route),null);
+});
+test('notification preferences retain explicit false and reject incomplete or nonboolean server settings',()=>{
+ assert.deepEqual(emailPreferences(preferences,{strict:true}),preferences);assert.equal(emailPreferences({messages:false}).messages,false);
+ const settings={email:'pelda@example.test',emailVerified:false,deliveryAvailable:true,preferences};assert.deepEqual(normalizeEmailSettings(settings),settings);
+ for(const value of [null,{...settings,emailVerified:'true'},{...settings,deliveryAvailable:1},{...settings,preferences:{messages:false}},{...settings,email:'secret\naddress'}])assert.throws(()=>normalizeEmailSettings(value));
+});
+test('account pages require an explicit action and never echo a private link token or post passwords in a URL',()=>{
+ for(const mode of ['reset-password','email-unsubscribe']){
+  const markup=emailActionMarkup({mode,token,error:'<script>hiba</script>'});assert.match(markup,/id="email-action-form" method="post"/);assert.doesNotMatch(markup,new RegExp(token));assert.doesNotMatch(markup,/<script>/);assert.match(markup,/&lt;script&gt;/);
+ }
+ assert.match(emailActionMarkup({mode:'reset-password',token}),/autocomplete="new-password"/);assert.doesNotMatch(emailActionMarkup({mode:'reset-password',token:null}),/<form/);
+ assert.doesNotMatch(emailActionMarkup({mode:'reset-password',token,status:'success'}),/<form/);assert.match(emailActionMarkup({mode:'forgot-password',status:'sent'}),/Ha ehhez az email-címhez tartozik fiók/);
+});
+test('settings preserve separate notification categories and show disabled delivery honestly',()=>{
+ const markup=emailSettingsMarkup({settings:{email:'pelda@example.test',emailVerified:false,deliveryAvailable:false,preferences}});
+ assert.match(markup,/levélküldés.*nincs bekapcsolva/);assert.match(markup,/data-action="email-resend-verification" disabled/);assert.match(markup,/name="messages">/);assert.match(markup,/name="contactRequests" checked/);
+ assert.doesNotMatch(emailSettingsMarkup({settings:{emailVerified:true,deliveryAvailable:true,preferences}}),/data-action="email-resend-verification"/);
+});
+
+test('email verification is an explicit six-digit same-tab code form with gesture-only paste',()=>{
+ const html=emailVerificationMarkup({pending:true,email:'<private>@example.test',deliveryAvailable:true});assert.match(html,/id="email-verification-form" method="post"/);assert.match(html,/inputmode="numeric" autocomplete="one-time-code"/);assert.match(html,/pattern="\[0-9\]\{6\}"/);assert.match(html,/data-action="email-code-paste"/);assert.doesNotMatch(html,/<script>|verify-email\?token|value="[0-9]{6}"/);assert.match(html,/&lt;private&gt;/);assert.doesNotMatch(emailVerificationMarkup({pending:false}),/<form/);
+ const unavailable=emailActionMarkup({mode:'forgot-password',status:'unavailable'});assert.match(unavailable,/nincs bekapcsolva/);assert.doesNotMatch(unavailable,/<form|elküldjük/);
+});

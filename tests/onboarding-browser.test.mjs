@@ -45,13 +45,21 @@ async function createFixture(browser,viewport){
  const context=await browser.newContext({viewport:{width:viewport.width,height:viewport.height},hasTouch:viewport.touch,reducedMotion:'reduce'});
  await mockMapTiles(context);
  if(viewport.name==='mobile')await installEditorViewportMock(context);
- const server={user:{id:'10000000-0000-4000-8000-000000000001',email:'onboarding-browser@example.test',firstName:'Fiók',lastName:'Saját',name:'Saját Fiók',accountType:'private',phone:''},authRequests:[],creates:[],lookupRequests:[],rows:new Map(),entries:new Map(),entryRequests:[],activations:[],failAuth:0,failSave:0,active:null,unhandled:[],landing:landing()};
+ const server={user:{id:'10000000-0000-4000-8000-000000000001',email:'onboarding-browser@example.test',firstName:'Fiók',lastName:'Saját',name:'Saját Fiók',accountType:'private',phone:''},authRequests:[],creates:[],lookupRequests:[],rows:new Map(),entries:new Map(),entryRequests:[],activations:[],failAuth:0,failSave:0,verificationRequired:false,privateReads:[],codeRequests:[],emailActions:[],active:null,unhandled:[],landing:landing()};
  await context.route('https://fonts.googleapis.com/**',route=>route.abort());await context.route('https://fonts.gstatic.com/**',route=>route.abort());
  await context.route('https://get.geojs.io/**',route=>route.fulfill({status:200,contentType:'application/json',body:'{"country_code":"XX"}'}));
  await context.route(`${origin}/runtime-config.js`,route=>route.fulfill({status:200,contentType:'text/javascript',body:'globalThis.OTTHONRA_CONFIG=Object.freeze({mode:"api",environment:"test"});'}));
  await context.route(`${origin}/api/**`,async route=>{
   const request=route.request(),url=new URL(request.url()),path=url.pathname.slice(4),method=request.method();
   const json=(data,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(data)});
+  if(['/me','/me/entities','/credits/ledger','/matches','/feed','/email/settings'].includes(path)){server.privateReads.push(path);if(server.verificationRequired)return json({message:'Előbb erősítsd meg az email-címedet.',code:'email_verification_required'},403);}
+  if(path==='/auth/verify-email'&&method==='POST'){const body=request.postDataJSON();server.codeRequests.push(body);if(body.code!=='123456')return json({message:'A kód hibás vagy lejárt.'},400);server.verificationRequired=false;server.authToken='verified-browser-session';server.user.emailVerified=true;return json({verified:true,verificationRequired:false,accessToken:'verified-browser-session',user:server.user});}
+  if(path==='/auth/resend-verification'&&method==='POST')return json({deliveryAvailable:true});
+  if(path==='/auth/verification-status')return json({email:server.user.email,emailVerified:!server.verificationRequired,verificationRequired:server.verificationRequired,deliveryAvailable:true});
+  if(path==='/auth/forgot-password'&&method==='POST'){server.emailActions.push({path,body:request.postDataJSON(),authorization:request.headers().authorization});return json({deliveryAvailable:true});}
+  if(path==='/auth/reset-password'&&method==='POST'){server.emailActions.push({path,body:request.postDataJSON(),authorization:request.headers().authorization});return server.failReset?json({message:'Ez a hivatkozás már nem érvényes.'},400):json({reset:true});}
+  if(path==='/email/unsubscribe'&&method==='POST'){server.emailActions.push({path,body:request.postDataJSON(),authorization:request.headers().authorization});return json({unsubscribed:true});}
+  if(path==='/email/settings'){const preferences=server.emailPreferences||{contactRequests:true,matches:true,messages:true,discovery:true,accountActivity:true};if(method==='PUT')server.emailPreferences=request.postDataJSON().preferences;return json({email:server.user.email,emailVerified:!server.verificationRequired,deliveryAvailable:true,preferences:server.emailPreferences||preferences});}
   if(path==='/public/landing')return json(server.landing);
   const publicListing=path.match(/^\/public\/listings\/(property|search)\/([^/]+)$/);
   if(publicListing){const [,kind,key]=publicListing,teaser=server.landing[kind==='property'?'properties':'searches'].find(item=>item.sourceKey===key);if(!teaser)return json({message:'Nem található.'},404);return json({kind,key,sourceKey:key,href:(kind==='property'?'/ingatlan/':'/kereses/')+key,title:teaser.title,ownerFirstName:teaser.ownerFirstName,ownerAccountType:teaser.ownerAccountType,listing:{...teaser.prefill,title:teaser.title,ownerFirstName:teaser.ownerFirstName,ownerAccountType:teaser.ownerAccountType},prefill:teaser.prefill});}
@@ -67,7 +75,7 @@ async function createFixture(browser,viewport){
    const body=request.postDataJSON();server.authRequests.push(body);
    if(path==='/auth/register'&&body.email==='existing-account@example.test')return json({message:'Ezzel az e-mail-címmel már létezik fiók.'},409);
    if(server.failAuth-->0)return json({message:'A regisztráció most nem érhető el. Próbáld újra.'},503);
-   server.user.email=body.email;if(path==='/auth/register')Object.assign(server.user,{firstName:body.firstName,lastName:body.lastName,name:[body.lastName,body.firstName].filter(Boolean).join(' '),phone:body.phone});return json({accessToken:'browser-session',user:server.user});
+   server.user.email=body.email;if(path==='/auth/register')Object.assign(server.user,{firstName:body.firstName,lastName:body.lastName,name:[body.lastName,body.firstName].filter(Boolean).join(' '),phone:body.phone});return json({accessToken:server.verificationRequired?'pending-browser-session':'browser-session',verificationRequired:server.verificationRequired,deliveryAvailable:true,user:{...server.user,emailVerified:!server.verificationRequired}});
   }
   if(path==='/me')return json({...server.user,credits:100,unreadNotificationCount:0});
   if(path==='/me/entities')return json({properties:[...server.rows.values()].filter(row=>row.kind==='property'),searchRequests:[...server.rows.values()].filter(row=>row.kind==='search'),active:server.active,decisions:[],reportedOwnerIds:[],reportedEntities:[]});
@@ -77,7 +85,7 @@ async function createFixture(browser,viewport){
   if(path==='/feed')return json({active:server.active,items:[],stage:'empty',hasApproximate:false});
   if(path==='/me/active'&&method==='PUT'){server.active=request.postDataJSON();server.activations.push(server.active);return json(server.active);}
   if(['/searches','/properties'].includes(path)&&method==='POST'){
-   assert.equal(request.headers().authorization,'Bearer browser-session','Entity creation must wait for successful authentication');
+   assert.equal(request.headers().authorization,'Bearer '+(server.authToken||'browser-session'),'Entity creation must wait for successful authentication');
    const body=request.postDataJSON(),kind=path==='/searches'?'search':'property';server.creates.push({kind,body});
    assert.match(body.creationRequestId,/^[a-f0-9-]{36}$/,'The completed draft must send its stable creation key');
    const key=kind+':'+body.creationRequestId;let row=server.rows.get(key);const created=!row;
@@ -395,13 +403,28 @@ async function verifyDraftOrigins(browser,viewport){
   console.log(`Onboarding origins ${viewport.name}: stable entity/source identity, automatic same-source resume and replacement, current location-set matching, recent search layout/resume, cross-tab updates and expiry passed.`);
  }catch(error){await screenshot(page,`onboarding-origins-${viewport.name}-failure.png`);throw error;}finally{await context.close();}
 }
+async function verifyEmailAccount(browser,viewport){
+ const {context,server}=await createFixture(browser,viewport),page=await context.newPage();page.setDefaultTimeout(10000);const token='f'.repeat(64);server.verificationRequired=true;
+ try{
+  await page.goto(origin+'/#register',{waitUntil:'domcontentloaded'});await page.locator('#hosted-auth-form').waitFor();
+  await page.evaluate(async city=>{const {createDraft,prepareDraftForAuth,saveDraft}=await import('/onboarding.js');saveDraft(prepareDraftForAuth(createDraft('search',{title:'Kóddal megerősített keresés',type:'Lakás',locationIds:[city.id],locations:[city],maxPrice:80,minArea:50,minRooms:2},{editor:{locations:[city]}})));},city);await page.reload({waitUntil:'domcontentloaded'});
+  await page.locator('#f-name').fill('Kód');await page.locator('#f-phone').fill('+36 30 555 0148');await page.locator('#f-email').fill(server.user.email);await page.locator('#f-password').fill('BrowserOnboarding2026!');await interact(viewport,page.locator('#hosted-auth-form button[type="submit"]'));await page.locator('#email-verification-form').waitFor();assert.equal(server.privateReads.length,0);assert.equal(server.creates.length,0);const saved=await rawDraft(page);assert.equal((await draft(page)).expectedEmail,undefined);
+  await page.reload({waitUntil:'domcontentloaded'});await page.locator('#email-verification-form').waitFor();assert.equal(server.privateReads.length,0,'Reloading a pending account does not read the private workspace');assert.equal(await rawDraft(page),saved);assert.equal(server.codeRequests.length,0,'Rendering never submits a code');assert.equal(await page.locator('#email-verification-form').evaluate(e=>e.scrollWidth<=e.clientWidth+1),true,'The code and paste controls fit this viewport');await screenshot(page,`email-code-view-${viewport.name}.png`);
+  const code=page.locator('#email-verification-code');assert.equal(await code.getAttribute('autocomplete'),'one-time-code');assert.equal(await code.getAttribute('inputmode'),'numeric');assert.equal(await page.locator('label[for="email-verification-code"] .required-marker').count(),1,'The code field has one required marker');await code.fill('654321');await interact(viewport,page.locator('#email-verification-form button[type="submit"]'));await page.getByText('A kód hibás vagy lejárt.',{exact:true}).waitFor();assert.equal(await code.inputValue(),'654321');assert.equal(server.creates.length,0);assert.equal(server.privateReads.length,0);
+  await code.fill('123456');await interact(viewport,page.locator('#email-verification-form button[type="submit"]'));await page.locator('[data-action="discover-search"]').waitFor();assert.equal(server.rows.size,1);assert.equal(server.creates.length,1);assert.equal(await rawDraft(page),null);assert.ok(server.privateReads.length>0);await interact(viewport,page.locator('.modal [data-action="close"]').last());
+  await page.goto(origin+'/#reset-password?token='+token,{waitUntil:'domcontentloaded'});await page.locator('#email-action-form').waitFor();const before=server.emailActions.length;assert.equal(before,0);await page.locator('#email-action-password').fill('abcdef');await page.locator('#email-action-repeat').fill('ghijkl');await interact(viewport,page.locator('#email-action-form button[type="submit"]'));assert.equal(server.emailActions.length,before);assert.equal(await page.locator('#email-action-repeat').evaluate(e=>e.validity.customError),true);
+  server.failReset=true;await page.locator('#email-action-repeat').fill('abcdef');await interact(viewport,page.locator('#email-action-form button[type="submit"]'));await page.getByText('Ez a hivatkozás már nem érvényes.',{exact:true}).waitFor();assert.equal(await page.locator('#email-action-password').inputValue(),'abcdef');server.failReset=false;await interact(viewport,page.locator('#email-action-form button[type="submit"]'));await page.getByText('Elmentettük az új jelszavadat. Jelentkezz be vele.',{exact:true}).waitFor();assert.equal(new URL(page.url()).hash,'#reset-password');assert.ok(server.emailActions.every(request=>!request.authorization),'Public password actions do not reuse the signed-in account token');
+  server.verificationRequired=true;await page.goto(origin+'/#discover',{waitUntil:'domcontentloaded'});await page.locator('#email-verification-form').waitFor();await page.getByText('Add meg a(z) '+server.user.email+' címre küldött hatjegyű kódot.',{exact:true}).waitFor();assert.equal(new URL(page.url()).hash,'#verify-email');const legacyReads=server.privateReads.length;await page.reload({waitUntil:'domcontentloaded'});await page.locator('#email-verification-form').waitFor();assert.equal(server.privateReads.length,legacyReads,'A restored legacy403 pending session stays on the code screen without further private reads');assert.deepEqual(server.unhandled,[]);
+  console.log(`Email account ${viewport.name}: same-tab code, pending reload with zero private reads, invalid-code recovery, original draft completion and anonymous password reset passed.`);
+ }catch(error){await screenshot(page,`email-account-${viewport.name}-failure.png`);throw error;}finally{await context.close();}
+}
 function selectedScenarios(variable,values,key){
  const requested=process.env[variable];if(requested===undefined)return values;
  const names=new Set(requested.split(',').map(value=>value.trim()).filter(Boolean)),known=new Set(values.map(key));
  if(!names.size||[...names].some(name=>!known.has(name)))throw new Error(`${variable} must list known names: ${[...known].join(', ')}`);
  return values.filter(value=>names.has(key(value)));
 }
-const selectedViewports=selectedScenarios('ONBOARDING_VIEWPORTS',viewports,value=>value.name),selectedVerifications=selectedScenarios('ONBOARDING_CASES',[verifyWizardAuth,verifyTeaserSeeds,verifyCrossTabAuth,verifyDraftOrigins,verifyListingEntryAuth,verifySignedInCreation],value=>value.name);
+const selectedViewports=selectedScenarios('ONBOARDING_VIEWPORTS',viewports,value=>value.name),selectedVerifications=selectedScenarios('ONBOARDING_CASES',[verifyWizardAuth,verifyTeaserSeeds,verifyCrossTabAuth,verifyDraftOrigins,verifyListingEntryAuth,verifySignedInCreation,verifyEmailAccount],value=>value.name);
 const browser=await chromium.launch({headless:true});let failures=0;
 try{for(const viewport of selectedViewports)for(const verify of selectedVerifications){try{await verify(browser,viewport);}catch(error){failures++;console.error(`${verify.name} ${viewport.name}: ${error.stack||error}`);}}}finally{await browser.close();}
 if(failures)process.exitCode=1;

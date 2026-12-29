@@ -1,3 +1,4 @@
+import './smoke-email.mjs';
 import {withTestAddress} from './smoke-address.mjs';
 /** Seller insights and paid feedback: real API proof against disposable loopback CI only. */
 import assert from 'node:assert/strict';

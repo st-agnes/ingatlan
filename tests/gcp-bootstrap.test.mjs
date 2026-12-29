@@ -6,7 +6,7 @@ import {spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {DEV_PROPERTY_IMAGES} from '../scripts/gcp/prepare-site.mjs';
+import {DEV_PROPERTY_IMAGES, DEV_SES_EMAIL, validateDevConfig} from '../scripts/gcp/prepare-site.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const helper=join(root,'scripts/gcp/bootstrap-dev.py');
 const script=join(root,'scripts/gcp/bootstrap-dev.sh');
@@ -60,6 +60,40 @@ test('manifest reruns preserve complete fixed DEV R2 selectors and never introdu
   await json(path, manifest); const before = await readFile(path, 'utf8');
   result = generate(); assert.notEqual(result.status, 0); assert.equal(await readFile(path, 'utf8'), before);
   assert.equal(result.stdout, ''); assert.doesNotMatch(result.stderr, /private-r2-marker-never-log/);
+ }
+}));
+
+test('bootstrap preserves only complete explicit same-project SES opt-in and all existing optional integrations', async () => temporary(async dir => {
+ const path = join(dir, 'dev-config.json');
+ const generate = () => invoke('manifest', path, 'ingatlan-513620', '123456789012', 'europe-west1');
+ assert.equal(generate().status, 0);
+ const original = JSON.parse(await readFile(path, 'utf8'));
+ assert.equal(original.emailEnabled, undefined);
+ const email = {...DEV_SES_EMAIL, emailEnabled: true, emailFromAddress: 'noreply@lakaspiac.com', emailFromName: 'lakáspiac.com',
+  emailPublicOrigin: 'https://otthonra-dev-123456789012.web.app', emailAllowedRecipients: ['tester@lakaspiac.com']};
+ const explicit = {...original, ...DEV_PROPERTY_IMAGES, googleGeocodingSecret: 'otthonra-geocoding-dev', ...email};
+ for (const emailEnabled of [true, false]) {
+  await json(path, {...explicit, emailEnabled, emailFromAddress: 'NoReply@lakaspiac.com', emailFromName: ' lakáspiac.com ',
+   emailAllowedRecipients: [' TESTER@lakaspiac.com ', 'tester@lakaspiac.com']});
+  const result = generate(); assert.equal(result.status, 0, result.stderr); assert.equal(result.stdout, '');
+  const generated = JSON.parse(await readFile(path, 'utf8'));
+  assert.deepEqual(generated, {...explicit, emailEnabled}); assert.deepEqual(validateDevConfig(generated), generated);
+  assert.equal((await stat(path)).mode & 0o777, 0o600);
+ }
+ const invalid = [
+  {...explicit, projectId: 'another-project'}, {...explicit, projectNumber: '999999999999'},
+  {...explicit, emailEnabled: 'true'}, {...explicit, emailRegion: 'us-east-1'},
+  {...explicit, emailFromAddress: 'sender@otthonra.local'}, {...explicit, emailFromName: 'sender\nBCC: x'},
+  {...explicit, emailPublicOrigin: 'https://attacker.invalid'}, {...explicit, emailAllowedRecipients: []},
+  {...explicit, emailAllowedRecipients: ['x@otthonra.local']}, {...explicit, emailAllowedRecipients: ['X <x@lakaspiac.com>']},
+  {...explicit, emailAccessKeySecret: 'private-ses-marker-never-log'}, {...explicit, emailSecretKeySecret: 'otthonra-ses-secret-key-prod'},
+  {...explicit, emailSecretAccessKey: 'private-ses-marker-never-log'}
+ ];
+ for (const field of Object.keys(email)) { const partial={...explicit}; delete partial[field]; invalid.push(partial); }
+ for (const manifest of invalid) {
+  await json(path, manifest); const before = await readFile(path, 'utf8');
+  const result = generate(); assert.notEqual(result.status, 0); assert.equal(await readFile(path, 'utf8'), before);
+  assert.equal(result.stdout, ''); assert.doesNotMatch(result.stderr, /private-ses-marker-never-log/);
  }
 }));
 

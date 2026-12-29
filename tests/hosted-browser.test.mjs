@@ -146,6 +146,11 @@ async function verifyViewport(browser, viewport) {
     const registration = page.waitForResponse(response => new URL(response.url()).pathname === '/api/auth/register' && response.request().method() === 'POST');
     await interact(page.locator('#hosted-auth-form button[type="submit"]'));
     assert.equal((await registration).status(), 200, 'Registration must reach the real API');
+    await page.locator('#email-verification-form').waitFor();assert.equal(new URL(page.url()).hash,'#verify-email');assert.equal(await page.locator('#sidebar,#workspace-active-profile').count(),0,'An unconfirmed registration cannot open the private workspace');
+    const captureKey=process.env.Tests__EmailCaptureKey||process.env.OTTHONRA_EMAIL_CAPTURE_KEY;assert.ok(captureKey,'The disposable TEST API must provide an email-capture key');
+    const pendingToken=await page.evaluate(()=>JSON.parse(localStorage.getItem('otthonra.api')).token);
+    const captured=await page.request.get(origin+'/api/auth/test/email-code?purpose=verify',{headers:{Authorization:'Bearer '+pendingToken,'X-Email-Capture-Key':captureKey}});assert.equal(captured.status(),200,'The authenticated TEST-only capture provides this pending account code');const capturedCode=(await captured.json()).code;assert.match(capturedCode,/^[0-9]{6}$/);
+    await page.locator('#email-verification-code').fill(capturedCode);const verified=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/auth/verify-email'&&response.request().method()==='POST');await interact(page.locator('#email-verification-form button[type="submit"]'));assert.equal((await verified).status(),200);
     await page.getByRole('heading', {name: 'Mivel induljon a következő fejezet?', exact: true}).waitFor();
     assert.equal(await page.locator('#hosted-auth-form').count(), 0);
     const fresh = await serverState(page);

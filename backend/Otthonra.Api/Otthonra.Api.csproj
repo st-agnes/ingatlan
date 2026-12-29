@@ -13,6 +13,7 @@
     <EmbeddedResource Include="../../dist/data/neighborhoods.json.gz" LogicalName="Otthonra.Api.Neighborhoods.json.gz" />
     <EmbeddedResource Include="../../dist/data/streets.json.gz" LogicalName="Otthonra.Api.Streets.json.gz" />
     <EmbeddedResource Include="../../data/neighborhoods/sources/country-osm/municipalities.geojson.gz" LogicalName="Otthonra.Api.MunicipalityBoundaries.json.gz" />
+    <PackageReference Include="AWSSDK.SimpleEmailV2" Version="4.0.106.11" />
     <PackageReference Include="SkiaSharp" Version="3.119.1" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="3.119.1" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="8.0.11" />

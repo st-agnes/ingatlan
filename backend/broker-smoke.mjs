@@ -1,3 +1,4 @@
+import './smoke-email.mjs';
 import {withTestAddress} from './smoke-address.mjs';
 /** Real account-type, billing and reporting integration. Disposable loopback API only. */
 import assert from 'node:assert/strict';

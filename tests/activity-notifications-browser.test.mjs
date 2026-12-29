@@ -117,6 +117,7 @@ async function fixture(browser,viewport){
   if(method==='GET')server.gets.push(path);else server.writes.push({path,method,body:request.postData()?request.postDataJSON():null});
   if(path==='/public/landing')return json({regions:[],region:null,scope:'national',searches:[],properties:[]});
   if(path==='/me'&&method==='GET')return json({id:ids.user,name:'Teszt Tulajdonos',email:'owner@example.test',phone:'',accountType:server.accountType||'private',credits:server.credits,unreadNotificationCount:unread(),newNotificationCount:newCount(),notificationLastVisitAt:server.lastVisit,pendingIncomingLikeCount:pendingPairs().length,...(server.includeProfileActivity?{profileActivity:profileActivity()}:{} )});
+  if(path==='/email/settings'&&method==='GET')return json({email:'owner@example.test',emailVerified:true,deliveryAvailable:false,preferences:{contactRequests:true,matches:true,messages:true,discovery:true,accountActivity:true}});
   if(path==='/me/entities')return json({properties:clone(server.properties.filter(item=>!item.archived)),searchRequests:clone(server.searches.filter(item=>!item.archived)),active:clone(server.active),decisions:[],reportedOwnerIds:[],reportedEntities:[]});
   if(/^\/listings\/(?:property|search)\/(?:property|search)-[a-f0-9]{64}\/connection$/.test(path)&&method==='GET')return json({connected:false});
   if(path==='/credits/ledger')return json({items:[{id:'initial-credit',amount:100,description:'Kezdő tesztkreditek',createdAt:timestamp}]});

@@ -6,7 +6,7 @@ import {join, resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
-import {DEV_PROPERTY_IMAGES, hostingConfig, prepareSite, validateDevConfig} from '../scripts/gcp/prepare-site.mjs';
+import {DEV_PROPERTY_IMAGES, DEV_SES_EMAIL, hostingConfig, prepareSite, validateDevConfig} from '../scripts/gcp/prepare-site.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const config = Object.freeze({
@@ -25,6 +25,7 @@ required.push('location-map.js', 'location-map.css', 'data/map/index.json', 'dat
 required.push('campaign-pages.js','campaign-pages.css','landing-carousel.js','landing-carousel.css');
 required.push('listing-entry.js');
 required.push('activity-presentation.js', 'credit-pricing.js');
+required.push('email-account.js','email-notification-entry.js');
 required.push('property-photo-editor.js', 'property-photo-editor.css', 'property-photo-drafts.js', 'property-photo-gallery.js', 'property-photo-gallery.css', 'property-photo-policy.js');
 const realIndex = await readFile(join(root,'dist/index.html'),'utf8');
 const vendorAssets = new Map(await Promise.all(required.filter(name => name.startsWith('vendor/maplibre/')).map(async name => [name, await readFile(join(root, 'dist', name))])));
@@ -95,9 +96,38 @@ test('test deployment selectors cannot redirect a release to production or a dif
 });
 
 test('a public deployment manifest rejects accidental credential fields', () => {
-  for (const name of ['password','connectionString','jwtKey','token','GOOGLE_APPLICATION_CREDENTIALS','PropertyImages__AccessKeyId','PropertyImages__SecretAccessKey','propertyImagesAccessKeyId','propertyImagesSecretAccessKey']) {
+  for (const name of ['password','connectionString','jwtKey','token','GOOGLE_APPLICATION_CREDENTIALS','PropertyImages__AccessKeyId','PropertyImages__SecretAccessKey','propertyImagesAccessKeyId','propertyImagesSecretAccessKey','Email__AccessKeyId','Email__SecretAccessKey','emailAccessKeyId','emailSecretAccessKey']) {
     assert.throws(() => validateDevConfig({...config, [name]: 'must-not-be-published'}), /unexpected field/);
   }
+});
+
+const sesConfig = {...DEV_SES_EMAIL, emailEnabled: true, emailFromAddress: 'noreply@lakaspiac.com',
+  emailFromName: 'lakáspiac.com', emailPublicOrigin: `https://${config.siteId}.web.app`, emailAllowedRecipients: ['tester@lakaspiac.com']};
+
+test('SES requires complete explicit DEV metadata, a pinned HTTPS origin and real test-recipient allowlist', () => {
+  assert.deepEqual(validateDevConfig(config), config, 'Old manifests remain disabled without new fields.');
+  assert.deepEqual(validateDevConfig({...config, ...sesConfig}), {...config, ...sesConfig});
+  assert.equal(validateDevConfig({...config, ...sesConfig, emailEnabled: false}).emailEnabled, false);
+  const normalized = validateDevConfig({...config, ...sesConfig, emailFromAddress: 'NoReply@lakaspiac.com', emailFromName: ' lakáspiac.com ',
+    emailAllowedRecipients: [' TESTER@lakaspiac.com ', 'tester@lakaspiac.com']});
+  assert.equal(normalized.emailFromAddress, 'noreply@lakaspiac.com');
+  assert.equal(normalized.emailFromName, 'lakáspiac.com');
+  assert.deepEqual(normalized.emailAllowedRecipients, ['tester@lakaspiac.com']);
+  for (const field of Object.keys(sesConfig)) {
+    const partial = {...config, ...sesConfig}; delete partial[field];
+    assert.throws(() => validateDevConfig(partial), /SES email requires complete explicit DEV/);
+  }
+  for (const change of [
+    {emailEnabled: 'true'}, {emailRegion: 'us-east-1'}, {emailAccessKeySecret: 'otthonra-ses-access-key-prod'},
+    {emailSecretKeySecret: 'private-test-marker-never-log'}, {emailFromName: 'sender\r\nInjected: value'},
+    {emailFromAddress: 'sender@otthonra.local'}, {emailFromAddress: 'Sender <sender@lakaspiac.com>'},
+    ...['', `http://${config.siteId}.web.app`, `https://${config.siteId}.web.app/`, `https://${config.siteId}.web.app/#x`,
+      'https://evil.invalid', `https://${config.siteId}.web.app.evil.com`, `https://evil.com@${config.siteId}.web.app`].map(emailPublicOrigin => ({emailPublicOrigin})),
+    ...[[], 'tester@lakaspiac.com', ['tester@otthonra.local'], ['tester@foo.test'], ['tester@foo.invalid'], ['tester@foo.example'],
+      ['a@lakaspiac.com,b@lakaspiac.com'], ['Tester <tester@lakaspiac.com>'], ['tester@lakaspiac.com\r\nBcc: other@lakaspiac.com'], Array(101).fill('tester@lakaspiac.com')]
+      .map(emailAllowedRecipients => ({emailAllowedRecipients}))
+  ]) assert.throws(() => validateDevConfig({...config, ...sesConfig, ...change}), error =>
+    /SES email requires complete explicit DEV/.test(error.message) && !error.message.includes('private-test-marker-never-log'));
 });
 
 test('R2 config accepts only the complete fixed EU DEV selectors, with credentials kept outside the manifest', () => {
@@ -145,10 +175,12 @@ test('one pinned rewrite covers API and dynamic SEO paths without concurrent upd
 test('frontend packaging enables the real hosted test API while preserving the source demo and excluding deployment metadata', async () => {
   await fixture(async ({source, output}) => {
     await writeFile(join(source, 'data/neighborhoods.json.gz'), 'server-only-boundaries');
-    const result = await prepareSite({config, source, output});
+    const result = await prepareSite({config: {...config, ...sesConfig}, source, output});
     assert.equal(result.url, `https://${config.siteId}.web.app`);
     const runtime = await readFile(join(output, 'public/runtime-config.js'), 'utf8');
     assert.match(runtime, /mode: "api"/); assert.match(runtime, /environment: "test"/);
+    assert.doesNotMatch(runtime, /SES|Email__|emailAllowedRecipients|tester@|noreply@|otthonra-ses-/);
+    assert.equal(await readFile(join(output, 'public/email-account.js'), 'utf8'), 'fixture: email-account.js');
     assert.match(await readFile(join(source, 'runtime-config.js'), 'utf8'), /mode:"demo"/);
     assert.equal(await readFile(join(output, 'public/assets/living.jpg'), 'utf8'), 'image-fixture');
     assert.equal(await readFile(join(output, 'public/onboarding.js'), 'utf8'), 'fixture: onboarding.js');

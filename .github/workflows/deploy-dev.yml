@@ -11,6 +11,10 @@ on:
         description: 'A meglévő DEV R2 képtár és Secret Manager-titkok használata ehhez a deployhoz'
         type: boolean
         default: true
+      use_ses_email:
+        description: 'SES levélküldés bekapcsolása teljes DEV konfigurációval, címzettlistával és meglévő titkokkal'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -115,8 +119,10 @@ jobs:
         env:
           USE_GOOGLE_GEOCODING: ${{ inputs.use_google_geocoding }}
           USE_R2_IMAGES: ${{ inputs.use_r2_images }}
+          USE_SES_EMAIL: ${{ inputs.use_ses_email }}
         run: |
           deploy_args=(--config .local/gcp/dev-config.json)
           if [[ "$USE_GOOGLE_GEOCODING" == 'true' ]]; then deploy_args+=(--google-geocoding); fi
           if [[ "$USE_R2_IMAGES" == 'true' ]]; then deploy_args+=(--r2-images); fi
+          if [[ "$USE_SES_EMAIL" == 'true' ]]; then deploy_args+=(--ses-email); fi
           bash scripts/gcp/deploy-dev.sh "${deploy_args[@]}"

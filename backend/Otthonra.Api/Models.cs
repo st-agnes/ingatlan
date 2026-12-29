@@ -23,6 +23,13 @@ public sealed class User
     public string Email { get; set; } = "";
     public string Phone { get; set; } = "";
     public string PasswordHash { get; set; } = "";
+    public DateTime? EmailVerifiedAt { get; set; }
+    public int AuthVersion { get; set; }
+    public bool EmailContactRequests { get; set; } = true;
+    public bool EmailMatches { get; set; } = true;
+    public bool EmailMessages { get; set; } = true;
+    public bool EmailDiscovery { get; set; } = true;
+    public bool EmailAccountActivity { get; set; } = true;
     public string AccountType { get; set; } = AccountTypes.Private;
     public int Credits { get; set; }
     public bool PhotoWalletEnabled { get; set; } = true;
@@ -322,8 +329,10 @@ public sealed class UserReport
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 
-public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
+public sealed class AppDb(DbContextOptions<AppDb> options, EmailSettings? emailSettings = null) : DbContext(options)
 {
+    public EmailSettings? EmailSettings { get; } = emailSettings;
+    public bool SuppressEmailCapture { get; set; }
     private static readonly string[] PropertyAddressFields = [nameof(Property.StreetId), nameof(Property.City), nameof(Property.District),
         nameof(Property.LocationId), nameof(Property.HouseNumber), nameof(Property.PostalCode), nameof(Property.NoPostalAddress), nameof(Property.Type)];
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
@@ -396,21 +405,26 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
     {
         PreparePublicListingKeys();
         DiscoveryAlerts.CaptureChanges(this);
-        return ActivityNotifications.SaveAsync(this, () => PropertyNeighborhoodIndex.SaveAsync(this,
+        return ActivityNotifications.SaveAsync(this, async () => {
+            await TransactionalEmail.CaptureAsync(this, cancellationToken);
+            return await PropertyNeighborhoodIndex.SaveAsync(this,
             () => SearchLocationIndex.SaveAsync(this,
-                () => base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken), cancellationToken), cancellationToken), cancellationToken);
+                () => base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken), cancellationToken), cancellationToken); }, cancellationToken);
     }
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
         PreparePublicListingKeys();
         DiscoveryAlerts.CaptureChanges(this);
-        return ActivityNotifications.SaveAsync(this, () => PropertyNeighborhoodIndex.SaveAsync(this,
+        return ActivityNotifications.SaveAsync(this, async () => {
+            await TransactionalEmail.CaptureAsync(this, CancellationToken.None);
+            return await PropertyNeighborhoodIndex.SaveAsync(this,
             () => SearchLocationIndex.SaveAsync(this,
-                () => Task.FromResult(base.SaveChanges(acceptAllChangesOnSuccess)), CancellationToken.None), CancellationToken.None), CancellationToken.None)
+                () => Task.FromResult(base.SaveChanges(acceptAllChangesOnSuccess)), CancellationToken.None), CancellationToken.None); }, CancellationToken.None)
             .GetAwaiter().GetResult();
     }
     protected override void OnModelCreating(ModelBuilder b)
     {
+        TransactionalEmail.Configure(b);
         Payments.Configure(b);
         PhotoPurchases.Configure(b);
         SellerFeedbackSchema.Configure(b);
@@ -575,7 +589,7 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
 public static class Dto
 {
     public static string[] Strings(string? json) => string.IsNullOrWhiteSpace(json) ? [] : JsonSerializer.Deserialize<string[]>(json) ?? [];
-    public static object Profile(User u, int unreadNotificationCount = 0, int newNotificationCount = 0, int pendingIncomingLikeCount = 0, ProfileActivityItem[]? profileActivity = null) => new { u.Id, u.Name, u.FirstName, u.LastName, u.Email, u.Phone, u.AccountType, u.Credits, u.ActiveKind, u.ActiveEntityId, u.CreatedAt, unreadNotificationCount, newNotificationCount, pendingIncomingLikeCount, profileActivity = profileActivity ?? [], notificationLastVisitAt = NotificationVisits.Normalize(u.NotificationLastVisitAt) };
+    public static object Profile(User u, int unreadNotificationCount = 0, int newNotificationCount = 0, int pendingIncomingLikeCount = 0, ProfileActivityItem[]? profileActivity = null) => new { u.Id, u.Name, u.FirstName, u.LastName, u.Email, u.Phone, u.AccountType, u.Credits, u.ActiveKind, u.ActiveEntityId, u.CreatedAt, emailVerified = u.EmailVerifiedAt is not null, emailPreferences = EmailPreferences.For(u), unreadNotificationCount, newNotificationCount, pendingIncomingLikeCount, profileActivity = profileActivity ?? [], notificationLastVisitAt = NotificationVisits.Normalize(u.NotificationLastVisitAt) };
     public static string PublicAddress(Property property) => property.HideStreet ? ""
         : property.Street + (property.HideHouseNumber || string.IsNullOrWhiteSpace(property.HouseNumber) ? "" : " " + property.HouseNumber);
     internal static NeighborhoodArea[] PropertyNeighborhoods(Property property, Location? location)

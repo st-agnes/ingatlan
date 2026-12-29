@@ -1,3 +1,4 @@
+import './smoke-email.mjs';
 import {withTestAddress} from './smoke-address.mjs';
 /** City-area matching through the actual disposable API and MySQL database. */
 import assert from 'node:assert/strict';

@@ -13,6 +13,7 @@ namespace Otthonra.Api;
 /// </summary>
 public static class SchemaUpgrade
 {
+    public const string EmailVersion = TransactionalEmail.Version;
     public const string ListingPauseVersion = ListingPause.Version;
     public const string LocationsVersion = "20261102-locations-and-lot-area";
     public const string PropertyAttributesVersion = "20261105-property-attributes";
@@ -53,6 +54,13 @@ public static class SchemaUpgrade
     public const string DisposableResetPendingVersion = "20261129-location-reseed-pending";
     private static readonly (string Table, string Column, string Definition)[] Additions =
     [
+        ("Users", "EmailVerifiedAt", "datetime(6) NULL"),
+        ("Users", "AuthVersion", "int NOT NULL DEFAULT 0"),
+        ("Users", "EmailContactRequests", "tinyint(1) NOT NULL DEFAULT TRUE"),
+        ("Users", "EmailMatches", "tinyint(1) NOT NULL DEFAULT TRUE"),
+        ("Users", "EmailMessages", "tinyint(1) NOT NULL DEFAULT TRUE"),
+        ("Users", "EmailDiscovery", "tinyint(1) NOT NULL DEFAULT TRUE"),
+        ("Users", "EmailAccountActivity", "tinyint(1) NOT NULL DEFAULT TRUE"),
         ("Properties", "Paused", "tinyint(1) NOT NULL DEFAULT FALSE"),
         ("SearchRequests", "Paused", "tinyint(1) NOT NULL DEFAULT FALSE"),
         ("Properties", "LocationId", "varchar(255) NOT NULL DEFAULT ''"),
@@ -397,6 +405,40 @@ public static class SchemaUpgrade
                 cancellationToken, ("name", refundForeignKey))) > 0;
             if (!hasRefundForeignKey)
                 await Execute(connection, "ALTER TABLE `CreditEntries` ADD CONSTRAINT `" + refundForeignKey + "` FOREIGN KEY (`RefundedDecisionId`) REFERENCES `Decisions` (`Id`) ON DELETE RESTRICT", cancellationToken);
+            await Execute(connection, """
+                CREATE TABLE IF NOT EXISTS `EmailTokens` (
+                    `Hash` varchar(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,
+                    `UserId` char(36) COLLATE ascii_general_ci NOT NULL,
+                    `Purpose` varchar(20) NOT NULL, `Email` varchar(255) NOT NULL, `Nonce` varchar(32) NULL,
+                    `CreatedAt` datetime(6) NOT NULL, `ExpiresAt` datetime(6) NOT NULL, `ConsumedAt` datetime(6) NULL, `Attempts` int NOT NULL DEFAULT 0,
+                    KEY `IX_EmailTokens_UserId_Purpose_CreatedAt` (`UserId`,`Purpose`,`CreatedAt`), KEY `IX_EmailTokens_ExpiresAt` (`ExpiresAt`),
+                    CONSTRAINT `FK_EmailTokens_Users_UserId` FOREIGN KEY (`UserId`) REFERENCES `Users` (`Id`) ON DELETE RESTRICT
+                ) CHARACTER SET=utf8mb4
+                """, cancellationToken);
+            await Execute(connection, """
+                CREATE TABLE IF NOT EXISTS `EmailOutbox` (
+                    `Id` char(36) COLLATE ascii_general_ci NOT NULL PRIMARY KEY,
+                    `UserId` char(36) COLLATE ascii_general_ci NOT NULL, `NotificationId` char(36) COLLATE ascii_general_ci NULL,
+                    `EventKey` varchar(200) CHARACTER SET ascii COLLATE ascii_bin NOT NULL, `Category` varchar(20) NOT NULL,
+                    `Recipient` varchar(255) NOT NULL, `ProtectedToken` varchar(2048) NULL,
+                    `CreatedAt` datetime(6) NOT NULL, `AvailableAt` datetime(6) NOT NULL, `Status` varchar(20) NOT NULL,
+                    `Attempts` int NOT NULL, `LeaseId` char(36) COLLATE ascii_general_ci NULL, `LeaseUntil` datetime(6) NULL, `SentAt` datetime(6) NULL,
+                    `ProviderMessageId` varchar(255) NULL, `LastErrorCode` varchar(60) NULL,
+                    UNIQUE KEY `IX_EmailOutbox_UserId_EventKey` (`UserId`,`EventKey`),
+                    KEY `IX_EmailOutbox_Status_AvailableAt_LeaseUntil` (`Status`,`AvailableAt`,`LeaseUntil`),
+                    KEY `IX_EmailOutbox_UserId_Category_CreatedAt` (`UserId`,`Category`,`CreatedAt`), KEY `IX_EmailOutbox_NotificationId` (`NotificationId`),
+                    CONSTRAINT `FK_EmailOutbox_Users_UserId` FOREIGN KEY (`UserId`) REFERENCES `Users` (`Id`) ON DELETE RESTRICT,
+                    CONSTRAINT `FK_EmailOutbox_UserNotifications_NotificationId` FOREIGN KEY (`NotificationId`) REFERENCES `UserNotifications` (`Id`) ON DELETE RESTRICT
+                ) CHARACTER SET=utf8mb4
+                """, cancellationToken);
+            await Execute(connection, """
+                CREATE TABLE IF NOT EXISTS `EmailDeliveryStates` (
+                    `UserId` char(36) COLLATE ascii_general_ci NOT NULL, `Category` varchar(20) NOT NULL,
+                    `LeaseId` char(36) COLLATE ascii_general_ci NULL, `LeaseUntil` datetime(6) NULL, `LastSentAt` datetime(6) NULL,
+                    PRIMARY KEY (`UserId`,`Category`), CONSTRAINT `FK_EmailDeliveryStates_Users_UserId` FOREIGN KEY (`UserId`) REFERENCES `Users` (`Id`) ON DELETE RESTRICT
+                ) CHARACTER SET=utf8mb4
+                """, cancellationToken);
+            await Execute(connection, "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`,`AppliedAt`) VALUES (@version,UTC_TIMESTAMP(6))", cancellationToken, ("version", EmailVersion));
             await Execute(connection, "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`, `AppliedAt`) VALUES (@version, UTC_TIMESTAMP(6))", cancellationToken, ("version", LocationsVersion));
             await Execute(connection, "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`, `AppliedAt`) VALUES (@version, UTC_TIMESTAMP(6))", cancellationToken, ("version", PropertyAttributesVersion));
             await Execute(connection, "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`, `AppliedAt`) VALUES (@version, UTC_TIMESTAMP(6))", cancellationToken, ("version", SellerFormDetailsVersion));

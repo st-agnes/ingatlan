@@ -1,3 +1,4 @@
+import './smoke-email.mjs';
 /** Account-wide activity notifications against an explicitly disposable CI API. */
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';

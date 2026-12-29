@@ -1,3 +1,4 @@
+import './smoke-email.mjs';
 import {withTestAddress} from './smoke-address.mjs';
 import {checkFormRefinements,verifyFormRefinementPersistence} from './form-refinements-smoke.mjs';
 /** Real API/MySQL attribute regression. Only disposable loopback environments. */

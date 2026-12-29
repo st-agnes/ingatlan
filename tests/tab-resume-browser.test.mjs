@@ -49,7 +49,8 @@ async function fixture(browser,viewport,{guest=false}={}){
   if(path==='/property-address/validate'&&method==='POST'){const value=propertyAddressResponse(request.postDataJSON());return json(value.body,value.status);}
   if(path==='/streets')return json({items:[]});
   if(path==='/me'&&method==='PUT'){const body=request.postDataJSON(),{firstName,lastName,email,phone}=body;server.profiles[b?'b':'a']={firstName,lastName,name:[lastName,firstName].filter(Boolean).join(' '),email,phone};return json({id:userId,...server.profiles[b?'b':'a'],accountType:'private'});}
-  if(path==='/me'&&method==='GET')response={id:userId,...profile,accountType:'private',credits:100,unreadNotificationCount:0};
+  if(path==='/email/settings'&&method==='GET')response={email:profile.email,emailVerified:true,deliveryAvailable:false,preferences:{contactRequests:true,matches:true,messages:true,discovery:true,accountActivity:true}};
+  else if(path==='/me'&&method==='GET')response={id:userId,...profile,accountType:'private',credits:100,unreadNotificationCount:0};
   else if(path==='/me/entities')response={properties:[property(id.owned,userId,b?'NEW_ACCOUNT_PROPERTY_CANARY':'OLD_ACCOUNT_PROPERTY_CANARY')],searchRequests:[search(userId)],active:{kind:'search',id:id.search},decisions:[],reportedOwnerIds:[],reportedEntities:[]};
   else if(path==='/credits/ledger'||path==='/matches')response={items:[]};
   else if(path==='/feedback/pending')response={feedbackPrompt:server.feedbackPrompt?structuredClone(server.feedbackPrompt):null};

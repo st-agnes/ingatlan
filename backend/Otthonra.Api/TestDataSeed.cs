@@ -79,7 +79,7 @@ public static class TestDataSeed
                 FirstName = names.FirstName, LastName = names.LastName, Email = email,
                 Phone = Rules.Optional(definition.Phone, 40),
                 AccountType = AccountTypes.RegistrationType(definition.AccountType),
-                PasswordHash = Passwords.Hash(catalog.Password), Credits = startingCredits, CreatedAt = now
+                PasswordHash = Passwords.Hash(catalog.Password), EmailVerifiedAt = now, Credits = startingCredits, CreatedAt = now
             };
             users.Add(definition.Key, user);
             credits.Add(new CreditEntry {
