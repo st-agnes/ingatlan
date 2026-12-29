@@ -82,9 +82,9 @@ public static class PublicLanding
     };
     private static decimal? SafeBound(decimal? value) => value >= 0 ? value : null;
 
-    public static (LandingSearchTeaser Teaser, string[] Regions)? SearchTeaser(SearchRequest search, string? accountType, string? ownerName = null, string? ownerGivenName = null)
+    public static (LandingSearchTeaser Teaser, string[] Regions)? SearchTeaser(SearchRequest search, string? accountType, string? ownerName = null, string? ownerGivenName = null, bool includePaused = false)
     {
-        if (search.Archived) return null;
+        if (search.Archived || search.Paused && !includePaused) return null;
         Location[] locations;
         try { locations = LocationCatalog.ForSearch(search); }
         catch (JsonException) { return null; }
@@ -97,9 +97,9 @@ public static class PublicLanding
             SourceKey("search", search.Id)), RegionCatalog.ForLocations(locations));
     }
 
-    public static (LandingPropertyTeaser Teaser, string[] Regions)? PropertyTeaser(Property property, string? accountType, string? ownerName = null, string? ownerGivenName = null)
+    public static (LandingPropertyTeaser Teaser, string[] Regions)? PropertyTeaser(Property property, string? accountType, string? ownerName = null, string? ownerGivenName = null, bool includePaused = false)
     {
-        if (property.Archived || property.Price <= 0 || property.Area <= 0 || property.Rooms < 0) return null;
+        if (property.Archived || property.Paused && !includePaused || property.Price <= 0 || property.Area <= 0 || property.Rooms < 0) return null;
         // A declared unknown identity must not become a public listing through
         // the legacy city fallback. Blank old IDs retain that compatibility.
         if (!string.IsNullOrWhiteSpace(property.LocationId) && LocationCatalog.Get(property.LocationId) is null) return null;
@@ -219,7 +219,7 @@ public sealed class PublicLandingCache
             COALESCE((SELECT JSON_ARRAYAGG(JSON_OBJECT('id',l.`LocationId`,'order',l.`SortOrder`))
                 FROM `SearchLocations` l WHERE l.`SearchRequestId`=s.`Id`),JSON_ARRAY()) AS `LocationRows`
         FROM `SearchRequests` s JOIN `Users` u ON u.`Id`=s.`OwnerId`
-        WHERE s.`Archived`=0 ORDER BY s.`CreatedAt` DESC,s.`Id` DESC
+        WHERE s.`Archived`=0 AND s.`Paused`=0 ORDER BY s.`CreatedAt` DESC,s.`Id` DESC
         """;
 
     private const string PropertyProjectionSql = """
@@ -234,7 +234,7 @@ public sealed class PublicLandingCache
             COALESCE((SELECT JSON_ARRAYAGG(n.`NeighborhoodId`) FROM `PropertyNeighborhoods` n
                 WHERE n.`PropertyId`=p.`Id`),JSON_ARRAY()) AS `NeighborhoodIdsJson`
         FROM `Properties` p JOIN `Users` u ON u.`Id`=p.`OwnerId`
-        WHERE p.`Archived`=0 ORDER BY p.`CreatedAt` DESC,p.`Id` DESC
+        WHERE p.`Archived`=0 AND p.`Paused`=0 ORDER BY p.`CreatedAt` DESC,p.`Id` DESC
         """;
 
     // The existing unique public-key index provides an already mixed, stable
@@ -249,7 +249,7 @@ public sealed class PublicLandingCache
         var boundary = projection.IndexOf($"FROM `{table}` {alias} JOIN `Users`", StringComparison.Ordinal);
         var columns = projection["SELECT ".Length..boundary];
         return $"""
-            SELECT page.`BatchKey`,{alias}.`Archived` AS `RowArchived`,{alias}.`CreatedAt` AS `RowCreatedAt`,
+            SELECT page.`BatchKey`,{alias}.`Archived` AS `RowArchived`,{alias}.`Paused` AS `RowPaused`,{alias}.`CreatedAt` AS `RowCreatedAt`,
                 u.`Id` AS `HasOwner`,{columns}
             FROM (SELECT `Id`,`PublicListingKey` AS `BatchKey`
                 FROM `{table}` FORCE INDEX (`IX_{table}_PublicListingKey`)
@@ -291,7 +291,7 @@ public sealed class PublicLandingCache
                     // Advancing over every examined key also makes an empty
                     // regional/invalid window resumable with constant state.
                     after = Text(reader, "BatchKey"); window++; scanned++;
-                    if (!Flag(reader, "RowArchived") && !reader.IsDBNull(reader.GetOrdinal("HasOwner"))
+                    if (!Flag(reader, "RowArchived") && !Flag(reader, "RowPaused") && !reader.IsDBNull(reader.GetOrdinal("HasOwner"))
                         && reader.GetDateTime(reader.GetOrdinal("RowCreatedAt")) <= position.Snapshot)
                     {
                         if (position.Kind == "property")

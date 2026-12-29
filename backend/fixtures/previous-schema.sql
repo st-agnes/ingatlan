@@ -1,3 +1,7 @@
+-- Exercise the additive listing publication upgrade without losing ordinary rows.
+ALTER TABLE `Properties` DROP COLUMN `Paused`;
+ALTER TABLE `SearchRequests` DROP COLUMN `Paused`;
+DELETE FROM `__OtthonraSchemaVersions` WHERE `Version`='20270106-paused-listings';
 -- CI ONLY: simulate initial-release business fields with the earlier scalar
 -- coordinate representation in the disposable otthonra_ci database. Every real
 -- point and canonical location selection is preserved so the upgrade can enforce

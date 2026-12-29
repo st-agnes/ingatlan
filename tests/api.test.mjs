@@ -28,6 +28,49 @@ const match = { id: ids.match, property, searchRequest: search, contact: { id: '
 const response = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, text: async () => body == null ? '' : JSON.stringify(body) });
 const adapter = () => new ApiModel({ baseUrl: 'https://api.example.hu', token: 'sample-token' });
 
+test('listing pause uses explicit owner-scoped state operations without changing the active profile',async()=>{
+ for(const [kind,id,entity]of [['property',ids.property,{...property,ownerId:ids.user}],['search',ids.search,search]]){
+  const api=adapter();api.userId=ids.user;api.active={kind,id};const calls=[];
+  globalThis.fetch=async(url,options)=>{calls.push(options);assert.equal(new URL(url).pathname,`/api/${kind==='property'?'properties':'searches'}/${id}/pause`);assert.equal(options.headers.Authorization,'Bearer sample-token');const paused=options.method==='POST'?JSON.parse(options.body).paused:false;return response({kind,id,paused,pendingIncomingCount:paused?0:3,...(options.method==='POST'?{rejectedIncomingCount:paused?3:0,entity:{...entity,paused}}:{})});};
+  assert.deepEqual(await api.getListingPauseInfo(kind,id),{kind,id,paused:false,pendingIncomingCount:3});
+  const receipt=await api.setListingPaused(kind,id,true);assert.equal(receipt.entity.paused,true);assert.equal(receipt.rejectedIncomingCount,3);assert.equal(receipt.entity.id,id);assert.deepEqual(JSON.parse(calls[1].body),{paused:true});assert.equal(calls[1].method,'POST');assert.deepEqual(api.active,{kind,id});
+  assert.equal((await api.setListingPaused(kind,id,false)).entity.paused,false);
+ }
+});
+
+test('listing pause rejects stale targets, malformed acknowledgements and uncertain writes without replay',async()=>{
+ const api=adapter();api.userId=ids.user;let calls=0;
+ globalThis.fetch=async()=>{calls++;return response({message:'Bizonytalan válasz'},503);};
+ for(const args of [['user',ids.property,true],['property','',true],['property',ids.property,'true']])await assert.rejects(api.setListingPaused(...args),/Érvénytelen/);
+ const signal=new AbortController();signal.abort();await assert.rejects(api.getListingPauseInfo('property',ids.property,{signal:signal.signal}),error=>error.code==='API_READ_CANCELLED');assert.equal(calls,0);
+ await assert.rejects(api.setListingPaused('property',ids.property,true),error=>error.status===503);assert.equal(calls,1);
+ const receipt={kind:'property',id:ids.property,paused:true,pendingIncomingCount:0,rejectedIncomingCount:2,entity:{...property,ownerId:ids.user,paused:true}};
+ for(const change of [{id:ids.search},{kind:'search'},{paused:false},{pendingIncomingCount:-1},{rejectedIncomingCount:'2'},{entity:{...receipt.entity,ownerId:'another-owner'}},{entity:{...receipt.entity,paused:false}}]){globalThis.fetch=async()=>response({...receipt,...change});await assert.rejects(api.setListingPaused('property',ids.property,true),/visszaigazolás/);}
+});
+
+test('paused public listings retain their gallery and prefills while incoming rows remain explicitly inactive',async()=>{
+ const api=adapter();api.active={kind:'search',id:ids.search};const key='property-'+'a'.repeat(64),images=['https://photos.example.test/one.webp'];
+ const detail=publicListingFromApi('property',key,{kind:'property',sourceKey:key,listing:{...property,paused:true,images},prefill:{type:'Lakás',price:72900000}});assert.equal(detail.listing.paused,true);assert.deepEqual(detail.listing.images,images);assert.equal(Object.hasOwn(detail.prefill,'paused'),false);
+ const raw={active:api.active,available:true,compatible:true,canDecide:true,item:{property:{...property,publicListingKey:key,paused:true},propertyId:ids.property,searchRequestId:ids.search}};
+ assert.equal(listingContextFromApi('property',raw,key).canDecide,false);
+ const ownPaused={...raw,active:{...api.active,paused:true},item:{...raw.item,property:{...property,publicListingKey:key}}};assert.equal(listingContextFromApi('property',ownPaused,key).canDecide,false);
+ const blocked=listingContextFromApi('property',{...raw,unavailableReason:'paused'},key);assert.equal(blocked.unavailableReason,'paused');assert.equal(blocked.canDecide,false);
+ globalThis.fetch=async()=>response({active:api.active,items:[{...raw.item,status:'inactive',compatible:false,likedAt:'2026-12-29T10:00:00Z'}],total:1});const inbox=await api.incomingLikes();assert.equal(inbox.items[0].status,'inactive');assert.equal(inbox.items[0].paused,true);assert.equal(inbox.items[0].compatible,false);
+});
+
+test('only the stable paused-listing error can trigger stale recommendation recovery',async()=>{
+ for(const [code,expected]of [['listing_paused','LISTING_PAUSED'],['API_READ_CANCELLED',undefined],['unknown',undefined]]){
+  let calls=0;globalThis.fetch=async()=>{calls++;return response({message:'A hirdetés jelenleg szünetel.',code},409);};
+  await assert.rejects(adapter().call('/decisions','POST',{}),error=>error.status===409&&error.code===expected);assert.equal(calls,1);
+ }
+});
+
+test('a paused discovery stage remains authoritative without another account read',async()=>{
+ const api=adapter();api.active={kind:'search',id:ids.search};let calls=0;
+ globalThis.fetch=async(url)=>{calls++;assert.equal(new URL(url).pathname,'/api/feed');return response({active:api.active,stage:'paused',items:[],hasApproximate:false});};
+ const page=await api.recommendations();assert.equal(page.stage,'paused');assert.deepEqual(page.items,[]);assert.deepEqual(page.active,api.active);assert.equal(calls,1);
+});
+
 test('photo upload uses authenticated multipart bytes and the original idempotency key without a JSON content type',async()=>{
  const key='1d581964-9b99-4c45-906a-578bc83917ee',file=new Blob(['test-photo-bytes'],{type:'image/jpeg'}),asset={id:key,url:'https://photos.example.test/gallery.webp',thumbnailUrl:'https://photos.example.test/thumb.webp',previewUrl:'https://photos.example.test/preview.jpg',width:100,height:50};let calls=0;
  globalThis.fetch=async(url,options)=>{calls++;assert.equal(url,'https://api.example.hu/api/property-photos');assert.equal(options.method,'POST');assert.equal(options.headers.Authorization,'Bearer sample-token');assert.equal(options.headers['Content-Type'],undefined);assert.ok(options.body instanceof FormData);assert.equal(options.body.get('requestId'),key);assert.equal(await options.body.get('file').text(),'test-photo-bytes');return response(asset);};

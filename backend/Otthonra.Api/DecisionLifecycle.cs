@@ -115,6 +115,7 @@ public static class DecisionLifecycle
         var opposite = pairDecisions.SingleOrDefault(row => row.ActorKind != kind);
         ValidateChange(source, opposite, change.Action, now);
         if (p.Archived || s.Archived) throw new ApiException(404, "A profil már nem érhető el.");
+        if (p.Paused || s.Paused) throw new ApiException(409, "Ez a hirdetés jelenleg szünetel.", "listing_paused");
         if (await PublicListingConnections.HasConnectionAsync(db, p, s, cancellationToken))
             throw new ApiException(409, "Ezzel a profillal már kapcsolatban vagytok.");
         source.RetiredAt = now;
@@ -148,6 +149,7 @@ public static class DecisionLifecycle
             activity = (DecisionActivityReceipt?)null, notificationSummary = (NotificationSummaryReceipt?)null,
             decisionId = prior.Id, myDecision = prior.Liked ? "liked" : "passed", myDecisionAt = prior.CreatedAt, decidedAt = prior.CreatedAt });
     }
+    if (p.Paused || s.Paused) throw new ApiException(409, "Ez a hirdetés jelenleg szünetel.", "listing_paused");
     if (p.OwnerId == s.OwnerId) throw new ApiException(400, "Saját ingatlanod és saját keresésed között nem hozhatsz létre érdeklődést.");
     // Both participants' account rows are already locked. Cross-profile
     // decisions by either side therefore serialize with the same owner pair;

@@ -20,7 +20,7 @@ public class IncomingLikeCountTests
         var query = IncomingLikes.Awaiting(db, user);
         var sql = query.GroupBy(_ => 1).Select(group => group.Count()).ToQueryString();
         Assert.Contains("COUNT(*)", sql); Assert.Contains(user.Id.ToString(), sql); Assert.Contains(user.ActiveEntityId.ToString()!, sql);
-        Assert.Contains("`Archived`", sql); Assert.Contains("`ActorKind`", sql); Assert.Contains("`ActorUserId`", sql);
+        Assert.Contains("`Paused`", sql); Assert.Contains("`Archived`", sql); Assert.Contains("`ActorKind`", sql); Assert.Contains("`ActorUserId`", sql);
         Assert.Contains("`Matches`", sql); Assert.Contains("NOT EXISTS", sql); Assert.Contains("`AccountType`", sql);
         Assert.DoesNotContain("`Description`", sql); Assert.DoesNotContain("`ImagesJson`", sql);
         Assert.DoesNotContain("ST_Distance", sql); Assert.DoesNotContain("MatchingAreas", sql);
@@ -28,6 +28,27 @@ public class IncomingLikeCountTests
         var pageSql = query.OrderByDescending(row => row.Decision.CreatedAt).ThenByDescending(row => row.Decision.Id)
             .Take(50).ToQueryString();
         Assert.Contains("LIMIT", pageSql);
+    }
+
+    [Fact]
+    public void InactiveRequestsRetainHistoryAfterExpiredAndRejectedSectionsWithStableKeysetPaging()
+    {
+        var now = new DateTime(2026, 12, 29, 12, 0, 0, DateTimeKind.Utc);
+        IncomingLikeRow Row(int id, bool paused = false, bool expired = false, bool rejected = false) => new() {
+            Decision = new Decision { Id = Guid.Parse($"00000000-0000-0000-0000-{id:x12}"), CreatedAt = now.AddDays(expired ? -15 : -1) },
+            OwnDecision = rejected ? new Decision { Liked = false } : null, Property = new Property { Paused = paused }, Search = new SearchRequest(),
+            PropertyOwnerType = "private", SearchOwnerType = "private", PropertyOwnerFirstName = "Péter", SearchOwnerFirstName = "Anna"
+        };
+        var rows = new[] { Row(1, paused: true), Row(2), Row(3, paused: true, expired: true), Row(4, paused: true, rejected: true) }.AsQueryable();
+        var expected = new[] { 2, 3, 4, 1 }.Select(id => Guid.Parse($"00000000-0000-0000-0000-{id:x12}")).ToArray();
+        Assert.Equal(expected, IncomingLikes.OrderedListed(rows, now).Select(row => row.Decision.Id));
+        var cursor = new ListingPageCursor(1, "incoming", Guid.NewGuid(), "search", Guid.NewGuid(), now, now.AddDays(-1), expected[2], 3);
+        Assert.Equal(new[] { expected[3] }, IncomingLikes.AfterListed(rows, cursor).Select(row => row.Decision.Id));
+        Assert.Equal(4, IncomingLikes.DisplayRank(rows.First(), now));
+        Assert.Equal(4, ListingPageCursor.Read(cursor.Encode(now.AddDays(-1), expected[3], 4), "incoming", cursor.Owner, cursor.Kind, cursor.Profile, now).Rank);
+        using var db = Context();
+        var sql = IncomingLikes.OrderedListed(IncomingLikes.ListedAll(db, "search"), now).Select(row => row.Decision.Id).Take(50).ToQueryString();
+        Assert.Contains("`Paused`", sql); Assert.Contains("LIMIT 50", sql);
     }
 
     [Fact]

@@ -74,7 +74,7 @@ async function assertCompactCardGeometry(page){
   const box=element.getBoundingClientRect(),cta=element.querySelector('.landing-card-cta')?.getBoundingClientRect(),property=element.classList.contains('landing-property-card'),owner=element.querySelector('.listing-card-owner'),name=owner.querySelector('.owner-first-name'),button=owner.querySelector('.account-type-icon'),svg=button.querySelector('svg'),pill=owner.getBoundingClientRect(),nameBox=name.getBoundingClientRect(),buttonBox=button.getBoundingClientRect(),glyph=svg.getBoundingClientRect();
   return {property,hasCta:!!cta,ctaInside:!cta||cta.top>=box.top-1&&cta.bottom<=box.bottom+1,iconInside:glyph.left>=buttonBox.left&&glyph.right<=buttonBox.right&&glyph.top>=buttonBox.top&&glyph.bottom<=buttonBox.bottom,nameCentered:Math.abs((nameBox.top+nameBox.bottom-pill.top-pill.bottom)/2)<=2,iconCentered:Math.abs((buttonBox.top+buttonBox.bottom-pill.top-pill.bottom)/2)<=2,pill:getComputedStyle(owner).backgroundColor};
  }));
- assert.ok(cards.length>0);assert.ok(cards.every(card=>card.property?!card.hasCta:card.hasCta),'Only search teaser cards include a separate creation action');assert.ok(cards.every(card=>card.ctaInside),'Every remaining card CTA stays within its compact card, including tablet campaigns');
+ assert.ok(cards.length>0);assert.ok(cards.every(card=>!card.hasCta),'Both teaser kinds open details without a separate creation action');assert.ok(cards.every(card=>card.ctaInside),'Every remaining card CTA stays within its compact card, including tablet campaigns');
  assert.ok(cards.every(card=>card.iconInside),'Private and agent SVG icons fit inside their circular controls');
  assert.ok(cards.every(card=>card.nameCentered&&card.iconCentered),'Advertiser name and icon are vertically centered in the same pill');
  assert.ok(cards.every(card=>!['transparent','rgba(0, 0, 0, 0)'].includes(card.pill)),'Search and property advertisers share the rounded pill');
@@ -85,14 +85,11 @@ async function startNewSourceDraft(page,interact,control){
 }
 async function openSourceEntryFromLanding(page,interact,sourceKind,sourceKey){
  await page.goto(origin+'/#landing',{waitUntil:'domcontentloaded'});await page.locator(`.landing-${sourceKind}-card`).first().waitFor();const returnUrl=page.url();
- if(sourceKind==='property'){
-  // The removed property teaser action is still available on anonymous detail
-  // pages. Preserve signed-in chooser coverage through its real login-return
-  // intent, followed by the remaining visible title link.
-  assert.equal(await page.locator('.landing-property-card [data-action="onboarding-start"]').count(),0);
-  await page.evaluate(async({sourceKind,sourceKey})=>{const entry=await import('/listing-entry.js');entry.saveListingEntryIntent(entry.createListingEntryIntent(sourceKind,sourceKey,'search'));},{sourceKind,sourceKey});
-  await interact(page.locator('.landing-property-card .landing-title-link').first());
- }else await interact(page.locator('.landing-search-card [data-action="onboarding-start"]').first());
+ // Teasers now open details. Preserve both signed-in chooser paths through
+ // the real login-return intent, then use the visible linked source title.
+ assert.equal(await page.locator(`.landing-${sourceKind}-card [data-action="onboarding-start"]`).count(),0);
+ await page.evaluate(async({sourceKind,sourceKey})=>{const entry=await import('/listing-entry.js');entry.saveListingEntryIntent(entry.createListingEntryIntent(sourceKind,sourceKey,sourceKind==='property'?'search':'property'));},{sourceKind,sourceKey});
+ await interact(page.locator(`.landing-${sourceKind}-card .landing-title-link[href="/${sourceKind==='property'?'ingatlan':'kereses'}/${sourceKey}"]`).first());
  await page.locator('.listing-entry-dialog').waitFor();return returnUrl;
 }
 async function compactSavedRequestGeometry(dock,{resend=false}={}){
@@ -387,7 +384,7 @@ async function verifySignedIn(browser,viewport){
   const locationStyle=await page.locator('#candidate .listing-location-name').evaluate(element=>({size:parseFloat(getComputedStyle(element).fontSize),underline:getComputedStyle(element).textDecorationLine}));assert.ok(locationStyle.size>=14);assert.match(locationStyle.underline,/underline/);assert.match(await page.locator('#candidate .listing-location-link').innerText(),/Térképen/);
   server.connectionGate=new Promise(resolve=>{server.releaseConnection=resolve;});await interact(discoveryTitle);await page.locator('.public-listing-context').waitFor();assert.equal(await page.locator('.public-listing-contact').isEnabled(),true,'A slow optional connection lookup cannot block the listing or decision controls');server.releaseConnection();server.connectionGate=null;server.releaseConnection=null;
   assert.deepEqual(listingRoute(page),{kind:'property',key:propertyKey});assert.match(await page.locator('.public-listing-context').innerText(),/Saját aktív keresésem/);assert.match(await page.locator('.public-listing-match-score').innerText(),/100%/);
-  assert.deepEqual(await page.locator('#public-listing').evaluate(element=>[...element.children].slice(-2).map(child=>child.id)),['public-listing-profile','public-listing-connection-context'],'The active profile follows the entire advertisement, followed only by the separately scoped existing-contact notice');
+  assert.deepEqual(await page.locator('#public-listing').evaluate(element=>[...element.children].slice(-3).map(child=>child.id||child.className)),['public-listing-profile','public-listing-connection-context','public-listing-report-tools'],'The active profile follows the advertisement; the scoped contact notice follows it, and reporting is the final content above the footer');
   assert.equal(await page.locator('.public-listing-heading .public-listing-context').count(),0);
   assert.match(await page.locator('.public-listing-relevance-header h3').innerText(),/Relevancia ehhez az ingatlanhoz/);
   assert.match(await page.locator('.public-listing-relevance .match-passed').innerText(),/Megfelelő szobaszám/);
@@ -632,5 +629,38 @@ async function verifySignedIn(browser,viewport){
  }catch(error){await mkdir('.local/browser-tests/screenshots',{recursive:true});await page.screenshot({path:resolve('.local/browser-tests/screenshots',`public-listings-signed-in-${viewport.name}-failure.png`),fullPage:true}).catch(()=>{});throw error;}
  finally{server.releaseEntry?.();server.releaseConnection?.();await context.close();}
 }
+async function verifyPaused(browser,viewport){
+ const context=await browser.newContext({viewport:{width:viewport.width,height:viewport.height},hasTouch:viewport.touch,reducedMotion:'reduce'});await mockMapTiles(context);await mockPublicDocuments(context);
+ await context.addInitScript(origin=>localStorage.setItem('otthonra.api',JSON.stringify({baseUrl:origin,token:'paused-listing-browser-session'})),origin);
+ for(const source of ['https://fonts.googleapis.com/**','https://fonts.gstatic.com/**'])await context.route(source,route=>route.abort());const fixturePhoto=await readFile(new URL('../dist/assets/living.jpg',import.meta.url));await context.route('https://images.example.test/**',route=>route.fulfill({contentType:'image/jpeg',body:fixturePhoto}));
+ await context.route(`${origin}/runtime-config.js`,route=>route.fulfill({contentType:'text/javascript',body:'globalThis.OTTHONRA_CONFIG=Object.freeze({mode:"api",environment:"test"});'}));
+ const userId='11111111-1111-4111-8111-111111111111',ownProperty={...propertyDetail().listing,id:'22222222-2222-4222-8222-222222222222',ownerId:userId,publicListingKey:visibleKey,title:'Saját ingatlan',locationId:city.id,location:city,archived:false},ownSearch={...searchCriteria,id:'33333333-3333-4333-8333-333333333333',ownerId:userId,publicListingKey:searchKey,title:'Saját keresés',locationIds:[city.id],locations:[city],archived:false};
+ let kind='property';const unhandled=[],writes=[];
+ const active=()=>({kind:kind==='property'?'search':'property',id:kind==='property'?ownSearch.id:ownProperty.id,title:kind==='property'?ownSearch.title:ownProperty.title});
+ await context.route(`${origin}/api/**`,route=>{const path=new URL(route.request().url()).pathname.slice(4),json=(body,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(body)});if(route.request().method()!=='GET'&&path!=='/impressions')writes.push(path);if(path==='/impressions')return json({recorded:true},201);
+  if(path==='/me')return json({id:userId,firstName:'Teszt',lastName:'Felhasználó',email:'viewer@example.test',phone:'+36305550111',accountType:'private',credits:20,profileActivity:[]});
+  if(path==='/me/entities')return json({properties:[ownProperty],searchRequests:[ownSearch],active:active(),decisions:[],reportedEntities:[]});
+  if(path.startsWith('/public/listings/')){const detail=kind==='property'?propertyDetail():searchDetail();detail.listing.paused=true;return json(detail);}
+  if(path.endsWith('/connection'))return json({connected:false});
+  if(path.endsWith('/entry'))return json({kind:active().kind,active:{profile:active(),score:100,isExact:true,compatible:true,isActive:true,alreadyConnected:false,matchDetails:[]},alternatives:[],total:1,connection:{connected:false},unavailableReason:null});
+  if(path.endsWith('/context')){const foreign={...(kind==='property'?propertyDetail().listing:searchDetail().listing),id:kind==='property'?'44444444-4444-4444-8444-444444444444':'55555555-5555-4555-8555-555555555555',ownerId:'foreign-owner',publicListingKey:kind==='property'?propertyKey:searchKey,paused:true};return json({available:true,active:active(),item:{property:kind==='property'?foreign:ownProperty,searchRequest:kind==='property'?ownSearch:foreign,propertyId:kind==='property'?foreign.id:ownProperty.id,searchRequestId:kind==='property'?ownSearch.id:foreign.id,compatibilityScore:100,compatible:true,isExact:true,matchDetails:[]},compatible:true,isExact:true,compatibilityScore:100,canDecide:false,unavailableReason:'paused',credits:20,likeCost:0});}
+  unhandled.push(path);return json({},404);
+ });
+ const page=await context.newPage();page.setDefaultTimeout(10000);const interact=locator=>viewport.touch?locator.tap():locator.click();
+ try{for(kind of ['property','search']){
+  await page.goto(`${origin}/#listing/${kind}/${kind==='property'?propertyKey:searchKey}`,{waitUntil:'domcontentloaded'});await page.locator('#public-listing.is-paused .public-listing-paused-label').waitFor();await page.locator('.public-listing-report-tools').waitFor();
+  assert.equal(await page.locator('[data-action="public-listing-decision"],[data-action="decision-change"]').count(),0);assert.equal(await page.locator('#public-listing').evaluate(element=>getComputedStyle(element).filter),'grayscale(1)');
+  const layout=await page.locator('#public-listing').evaluate(main=>{const badge=main.querySelector('.public-listing-paused-label').getBoundingClientRect(),title=main.querySelector('h1').getBoundingClientRect(),report=main.querySelector('.public-listing-report-tools');return{badgeCenter:(badge.left+badge.right)/2,mainCenter:(main.getBoundingClientRect().left+main.getBoundingClientRect().right)/2,beforeTitle:badge.bottom<=title.top,last:report===main.lastElementChild,afterContent:[...main.children].slice(0,-1).every(element=>element.getBoundingClientRect().bottom<=report.getBoundingClientRect().top+1)};});
+  assert.ok(Math.abs(layout.badgeCenter-layout.mainCenter)<=2&&layout.beforeTitle);assert.ok(layout.last&&layout.afterContent,'Reporting is the last main content, after criteria and clone actions');
+  await page.screenshot({path:resolve('.local/browser-tests/screenshots',`paused-${kind}-${viewport.name}.png`),fullPage:true});
+  if(kind==='property'){
+   await interact(page.locator('[data-action="photo-gallery-open"]').first());await page.locator('.property-photo-lightbox[open]').waitFor();await interact(page.locator('.property-photo-lightbox-next'));await page.waitForFunction(()=>{const image=document.querySelector('.property-photo-lightbox-canvas img');return image?.complete&&image.naturalWidth>100;});await page.screenshot({path:resolve('.local/browser-tests/screenshots',`paused-gallery-${viewport.name}.png`)});await interact(page.locator('.property-photo-lightbox-close'));
+   await interact(page.locator('.public-listing-actions [data-action="onboarding-start"]').first());await page.locator('.listing-entry-dialog').waitFor();await interact(page.locator('[data-action="listing-entry-new"]'));
+  }else await interact(page.locator('[data-action="onboarding-copy-search"]').first());
+  await page.locator('#entity-form').waitFor();assert.equal(writes.length,0,'Paused detail viewing, gallery and draft cloning are read-only');
+ }
+ assert.deepEqual(unhandled,[]);console.log(`Paused listings ${viewport.name}: grey centered banner, safe read-only contact state, working gallery and both draft paths, bottom-right report passed.`);
+ }catch(error){await page.screenshot({path:resolve('.local/browser-tests/screenshots',`paused-listing-${viewport.name}-failure.png`),fullPage:true}).catch(()=>{});throw error;}finally{await context.close();}
+}
 const browser=await chromium.launch({headless:true});
-try{for(const viewport of viewports){await verify(browser,viewport);await verifySignedIn(browser,viewport);}}finally{await browser.close();}
+try{for(const viewport of viewports){await verify(browser,viewport);await verifySignedIn(browser,viewport);await verifyPaused(browser,viewport);}}finally{await browser.close();}

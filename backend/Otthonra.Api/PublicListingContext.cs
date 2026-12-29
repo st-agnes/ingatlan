@@ -9,7 +9,7 @@ namespace Otthonra.Api;
 public sealed record ListingActiveSummary(string Kind, Guid Id, string Title, string Type, Location[] Locations,
     string[] LocationIds, decimal? Price = null, decimal? MinPrice = null, decimal? MaxPrice = null,
     decimal? MinArea = null, decimal? MaxArea = null, decimal? MinRooms = null, decimal? MaxRooms = null,
-    string? PublicListingKey = null, decimal? Area = null, decimal? Rooms = null, string? Image = null);
+    string? PublicListingKey = null, decimal? Area = null, decimal? Rooms = null, string? Image = null, bool Paused = false);
 public sealed record ListingInteractionContext(bool Available, ListingActiveSummary? Active = null, FeedItem? Item = null,
     string? MyDecision = null, Guid? MatchId = null, bool Compatible = false, bool IsExact = false,
     int CompatibilityScore = 0, int LikeCost = 0, int Credits = 0, bool CanDecide = false,
@@ -77,7 +77,8 @@ public static class PublicListingContext
             // ineligible. Its original sender/time/deadline are still visible;
             // only the decision actions require current eligibility.
             var pendingIncoming = prior is null && connectionRow is null;
-            var awaitingDecision = pendingIncoming && evaluation.Eligible;
+            var paused = property.Paused || search.Paused;
+            var awaitingDecision = !paused && pendingIncoming && evaluation.Eligible;
             // Rejected history keeps its original request/deadline for reconsideration.
             // Established connections keep only the appended audit metadata, never a pending banner.
             var showIncoming = incoming is { Liked: true } && connectionRow is null && prior is not { Liked: true };
@@ -94,7 +95,7 @@ public static class PublicListingContext
                 showIncoming ? incoming!.CreatedAt : null, prior?.Id, prior?.CreatedAt,
                 prior is null ? null : prior.Liked ? "liked" : "passed", incoming?.Id, incoming?.CreatedAt, incoming?.Liked);
             var myDecision = prior is null ? null : prior.Liked ? "liked" : "passed";
-            var reason = alreadyConnected ? "already_connected" : prior is not null ? "already_" + myDecision : matchId.HasValue ? "already_matched"
+            var reason = paused && connectionRow is null ? "paused" : alreadyConnected ? "already_connected" : prior is not null ? "already_" + myDecision : matchId.HasValue ? "already_matched"
                 : !evaluation.Eligible ? "incompatible" : null;
             var result = new ListingInteractionContext(true, active, item, myDecision, matchId, evaluation.Eligible,
                 evaluation.IsExact, evaluation.Score, cost, user.Credits, awaitingDecision,
@@ -151,14 +152,14 @@ public static class PublicListingContext
             Location[] locations = place is null ? [] : [place];
             return new("property", property.Id, property.Title, property.Type, locations, locations.Select(row => row.Id).ToArray(), Price: property.Price,
                 PublicListingKey: property.PublicListingKey ?? PublicLanding.SourceKey("property", property.Id),
-                Area: property.Area, Rooms: property.Rooms, Image: PublicListings.Images(property.ImagesJson).FirstOrDefault());
+                Area: property.Area, Rooms: property.Rooms, Image: PublicListings.Images(property.ImagesJson).FirstOrDefault(), Paused: property.Paused);
         }
         if (search is null) return null;
         var selected = LocationCatalog.ForSearch(search);
         return new("search", search.Id, search.Title, search.Type, selected, selected.Select(row => row.Id).ToArray(),
             MinPrice: search.MinPrice, MaxPrice: search.MaxPrice, MinArea: search.MinArea, MaxArea: search.MaxArea,
             MinRooms: search.MinRooms, MaxRooms: search.MaxRooms,
-            PublicListingKey: search.PublicListingKey ?? PublicLanding.SourceKey("search", search.Id));
+            PublicListingKey: search.PublicListingKey ?? PublicLanding.SourceKey("search", search.Id), Paused: search.Paused);
     }
 
     public static PublicListingMap SearchMap(SearchRequest search)

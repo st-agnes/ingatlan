@@ -1665,3 +1665,64 @@ test('demo photo-only attachment preserves the current listing attributes and ne
 test('demo photo-only attachment rejects foreign profiles and unpaid capacity without changing data',()=>{
  const memory=store(),m=createModel(memory),base=m.getState().properties[0],before=memory.getItem(STORAGE_KEY);assert.throws(()=>m.attachPropertyPhotos('foreign-or-missing',{images:[]}),/nem szerkeszthető/);assert.throws(()=>m.attachPropertyPhotos(base.id,{images:Array.from({length:11},(_,i)=>'https://photos.example.test/'+i)}),/aktiváld/);assert.equal(memory.getItem(STORAGE_KEY),before);assert.throws(()=>m.attachPropertyPhotos(base.id,{images:['invalid']}),/érvényes fényképet/);
 });
+
+function listingPauseFixture(kind='search'){
+ const memory=store();let at='2026-12-29T12:00:00.000Z';const clock=()=>at,initial=createModel(memory,clock);initial.reset();
+ const raw=JSON.parse(memory.getItem(STORAGE_KEY)),id=kind==='search'?'own-s1':'own-p1',otherKind=kind==='search'?'property':'search',collection=otherKind==='property'?'properties':'searches',template=raw[collection].find(row=>row.id===(otherKind==='property'?'p1':'s1'));
+ raw.active={kind,id};raw.decisions=[];raw.matches=[];raw.notifications=[];raw.discoveryAlerts=[];raw[collection]=raw[collection].filter(row=>row.ownerId===raw.userId);
+ const pair=foreign=>kind==='search'?{propertyId:foreign.id,searchId:id}:{propertyId:id,searchId:foreign.id};
+ const add=(suffix,ownerId)=>{const entity={...structuredClone(template),id:'pause-'+suffix,ownerId};raw[collection].push(entity);return entity;};
+ const incoming=add('incoming','u1'),outgoing=add('outgoing','u3'),expired=add('expired','u4'),rejected=add('rejected','u5'),matched=add('matched','u2'),fresh=add('fresh','u6');
+ const decision=(entity,actorKind,liked,createdAt=at,suffix=entity.id)=>({id:suffix+'-'+actorKind,actorKind,actorId:actorKind===kind?id:entity.id,...pair(entity),liked,charged:liked&&actorKind==='property'?2:0,createdAt});
+ raw.decisions.push(decision(incoming,otherKind,true),decision(outgoing,kind,true),decision(expired,otherKind,true,'2026-12-14T12:00:00.000Z'),decision(rejected,otherKind,true),decision(rejected,kind,false),decision(matched,otherKind,true),decision(matched,kind,true));
+ raw.matches.push({id:'pause-match',...pair(matched),createdAt:at,messages:[{id:'pause-message',senderId:matched.ownerId,text:'A korábbi beszélgetés megmarad.',createdAt:at,readAt:null}]});
+ memory.setItem(STORAGE_KEY,JSON.stringify(raw));
+ return {memory,kind,id,otherKind,incoming,outgoing,expired,rejected,matched,fresh,pair,clock,setClock:value=>at=value,reload:()=>createModel(memory,clock),as(ownerId,profileKind,profileId){const next=JSON.parse(memory.getItem(STORAGE_KEY));next.userId=ownerId;next.active={kind:profileKind,id:profileId};memory.setItem(STORAGE_KEY,JSON.stringify(next));return createModel(memory,clock);}};
+}
+for(const kind of ['property','search']){
+ test(`demo ${kind} pause rejects only current pending incoming requests and preserves history, credits and matches`,()=>{
+  const t=listingPauseFixture(kind),m=t.reload(),before=m.getState(),match=m.matches().find(row=>row.id==='pause-match');
+  assert.deepEqual(m.getListingPauseInfo(kind,t.id),{kind,id:t.id,paused:false,pendingIncomingCount:1});
+  const receipt=m.setListingPaused(kind,t.id,true);assert.equal(receipt.paused,true);assert.equal(receipt.pendingIncomingCount,0);assert.equal(receipt.rejectedIncomingCount,1);assert.equal(receipt.entity.paused,true);
+  assert.equal(m.getState().credits,before.credits);assert.deepEqual(m.getState().ledger,before.ledger);assert.deepEqual(m.matches().find(row=>row.id==='pause-match'),{...match,[kind==='property'?'property':'search']:{...match[kind==='property'?'property':'search'],paused:true}});
+  assert.equal(m.getListingContext(t.otherKind,match[kind==='property'?'search':'property'].publicListingKey).matchId,'pause-match');
+  const raw=JSON.parse(t.memory.getItem(STORAGE_KEY));assert.equal(raw.decisions.length,8);const automatic=raw.decisions.find(row=>row.actorKind===kind&&row[kind==='search'?'propertyId':'searchId']===t.incoming.id);assert.equal(automatic.liked,false);assert.equal(automatic.charged,0);assert.equal(automatic.createdAt,t.clock());assert.equal(m.incomingLikes().items.find(row=>row.id===t.incoming.id).status,'rejected');assert.equal(m.incomingLikes().items.find(row=>row.id===t.expired.id).status,'expired');
+  assert.equal(m.setListingPaused(kind,t.id,true).rejectedIncomingCount,0);assert.equal(JSON.parse(t.memory.getItem(STORAGE_KEY)).decisions.length,8);
+  const restored=t.reload();assert.equal(restored.getListingPauseInfo(kind,t.id).paused,true);assert.deepEqual(restored.feed(),[]);assert.equal(restored.getListingContext(t.otherKind,restored.incomingLikes().items[0].publicListingKey).canDecide,false);
+  restored.setListingPaused(kind,t.id,false);assert.equal(restored.getListingPauseInfo(kind,t.id).paused,false);assert.equal(restored.incomingLikes().items.find(row=>row.id===t.incoming.id).status,'rejected','Resuming never undoes the automatic rejection');assert.ok(restored.feed().some(row=>row.id===t.fresh.id));
+ });
+ test(`demo ${kind} pause keeps outgoing requests inactive and blocks contact until resume without restarting expiry`,()=>{
+  const t=listingPauseFixture(kind),sender=t.reload(),outgoing=sender.outgoingRequests().items.find(row=>row.id===t.outgoing.id),before=sender.getState();assert.ok(outgoing);
+  sender.setListingPaused(kind,t.id,true);let receiver=t.as(t.outgoing.ownerId,t.otherKind,t.outgoing.id),incoming=receiver.incomingLikes().items.find(row=>row.id===t.id);assert.equal(incoming.status,'inactive');assert.equal(incoming.expiresAt,outgoing.expiresAt);assert.equal(receiver.getState().pendingIncomingLikeCount,1);assert.equal(receiver.getState().profileActivity.find(row=>row.kind===t.otherKind&&row.id===t.outgoing.id).unseenIncomingLikeCount,0);
+  const context=receiver.getListingContext(kind,incoming.publicListingKey);assert.equal(context.canDecide,false);assert.equal(context.unavailableReason,'paused');assert.throws(()=>receiver.decide(incoming,true,{listingKey:incoming.publicListingKey}),error=>error.status===409&&error.code==='LISTING_PAUSED');assert.equal(receiver.markIncomingLikesSeen(t.otherKind,t.outgoing.id,[incoming.incomingDecisionId]).items.length,0);
+  let original=t.as('me',kind,t.id);original.setListingPaused(kind,t.id,false);assert.equal(original.getState().credits,before.credits);receiver=t.as(t.outgoing.ownerId,t.otherKind,t.outgoing.id);incoming=receiver.incomingLikes().items.find(row=>row.id===t.id);assert.equal(incoming.status,'pending');assert.equal(incoming.expiresAt,outgoing.expiresAt);assert.equal(receiver.getListingContext(kind,incoming.publicListingKey).canDecide,true);const accepted=receiver.decide(incoming,true,{listingKey:incoming.publicListingKey});assert.ok(accepted.matchId);
+  original=t.as('me',kind,t.id);assert.equal(original.getState().credits,before.credits-accepted.charged);assert.equal(original.outgoingRequests().items.some(row=>row.id===t.outgoing.id),false);
+ });
+}
+test('demo pause rejects foreign and archived writes and does not allow ordinary saves to change paused state',()=>{
+ const t=listingPauseFixture('search'),m=t.reload(),saved=t.memory.getItem(STORAGE_KEY);assert.throws(()=>m.getListingPauseInfo('property',t.incoming.id),error=>error.status===404);assert.throws(()=>m.setListingPaused('property',t.incoming.id,true),error=>error.status===404);assert.equal(t.memory.getItem(STORAGE_KEY),saved);
+ m.setListingPaused('search',t.id,true);const entity=m.getState().searches.find(row=>row.id===t.id);assert.equal(m.saveEntity('search',{...entity,paused:false},t.id).paused,true);assert.equal(m.saveEntity('search',{...entity,title:'Új keresés szüneteltetés nélkül',paused:true}).paused,false);
+ m.deleteEntity('search',t.id);assert.throws(()=>m.setListingPaused('search',t.id,false),error=>error.status===404);
+});
+test('demo deletion auto-rejects valid pending incoming requests without changing the existing wallet',()=>{
+ for(const kind of ['property','search']){const t=listingPauseFixture(kind),m=t.reload(),before=m.getState();m.deleteEntity(kind,t.id);const raw=JSON.parse(t.memory.getItem(STORAGE_KEY)),rejection=raw.decisions.find(row=>row.actorKind===kind&&row[kind==='search'?'propertyId':'searchId']===t.incoming.id);assert.equal(rejection.liked,false);assert.equal(rejection.charged,0);assert.equal(raw.decisions.length,8);assert.equal(m.getState().credits,before.credits);assert.deepEqual(m.getState().ledger,before.ledger);assert.equal(m.matches().find(row=>row.id==='pause-match').messages[0].id,'pause-message');}
+});
+
+test('demo paused outgoing requests keep their deadline, receive no expiry warning and become ordinary expired history',()=>{
+ const t=listingPauseFixture('property'),sender=t.reload(),original=sender.outgoingRequests().items.find(row=>row.id===t.outgoing.id);sender.setListingPaused(t.kind,t.id,true);
+ let receiver=t.as(t.outgoing.ownerId,t.otherKind,t.outgoing.id);t.setClock('2027-01-12T00:00:00.000Z');receiver=t.reload();receiver.getState();let raw=JSON.parse(t.memory.getItem(STORAGE_KEY));assert.equal(raw.notifications.some(row=>row.kind==='incoming_expiring'&&row.decisionId===original.outgoingDecisionId),false);
+ t.setClock('2027-01-12T12:00:00.000Z');receiver=t.reload();const expired=receiver.incomingLikes().items.find(row=>row.id===t.id);assert.equal(expired.status,'expired');assert.equal(expired.expiresAt,original.expiresAt);assert.equal(expired.paused,true);assert.throws(()=>receiver.decide(expired,true,{listingKey:expired.publicListingKey}),error=>error.status===409&&error.code==='LISTING_PAUSED');
+ const resumed=t.as('me',t.kind,t.id);resumed.setListingPaused(t.kind,t.id,false);const after=resumed.outgoingRequests().items.find(row=>row.id===t.outgoing.id);assert.equal(after.status,'expired');assert.equal(after.sentAt,original.sentAt);assert.equal(after.expiresAt,original.expiresAt);
+});
+test('demo incoming pagination places inactive senders after expired and rejected history without counting them as unseen',()=>{
+ const t=listingPauseFixture('search'),raw=JSON.parse(t.memory.getItem(STORAGE_KEY)),template=raw.properties.find(row=>row.id===t.incoming.id);template.paused=true;
+ for(const [suffix,paused]of [['active',false],['inactive-two',true]]){const property={...structuredClone(template),id:'pause-'+suffix,ownerId:suffix==='active'?'u6':'u1',paused};raw.properties.push(property);raw.decisions.push({id:'extra-'+suffix,actorKind:'property',actorId:property.id,...t.pair(property),liked:true,charged:0,createdAt:t.clock()});}
+ t.memory.setItem(STORAGE_KEY,JSON.stringify(raw));const m=t.reload(),rows=[];let cursor;
+ do{const page=m.incomingLikes({limit:1,...(cursor?{cursor}:{})});rows.push(...page.items);cursor=page.nextCursor;}while(cursor);
+ assert.deepEqual(rows.map(row=>row.status),['pending','expired','rejected','inactive','inactive']);assert.equal(m.getState().profileActivity.find(row=>row.id===t.id).unseenIncomingLikeCount,1);assert.equal(m.getListingPauseInfo(t.kind,t.id).pendingIncomingCount,3,'Suspending the recipient also rejects still-valid requests from paused senders');
+});
+test('demo paused request changes cannot reopen contact and stale pause writes preserve later changes',()=>{
+ const t=listingPauseFixture('search'),stale=t.reload(),writer=t.reload();writer.setListingPaused(t.kind,t.id,true);const raw=JSON.parse(t.memory.getItem(STORAGE_KEY)),rejection=raw.decisions.find(row=>row.actorKind===t.kind&&row.propertyId===t.incoming.id);assert.ok(rejection);
+ const paused=t.reload(),context=paused.getListingContext(t.otherKind,paused.incomingLikes().items.find(row=>row.id===t.incoming.id).publicListingKey),before=t.memory.getItem(STORAGE_KEY);assert.throws(()=>paused.changeDecision(context.item,'reconsider',{requestId:'2b09fcf3-37d1-49dc-b615-815734a1b860'}),error=>error.status===409&&error.code==='LISTING_PAUSED');assert.equal(t.memory.getItem(STORAGE_KEY),before);
+ const copy=writer.getState().searches.find(row=>row.id===t.id);writer.saveEntity('search',{...copy,title:'Egy másik lapon javított keresés'},t.id);const resumed=stale.setListingPaused(t.kind,t.id,false);assert.equal(resumed.entity.title,'Egy másik lapon javított keresés');assert.equal(resumed.entity.paused,false);
+});

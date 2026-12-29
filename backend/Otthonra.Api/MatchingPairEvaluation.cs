@@ -73,8 +73,8 @@ public static class MatchingPairEvaluation
                     SELECT requested.PropertyId,requested.SearchRequestId,
                         MIN(ST_Distance(p.`Position`,area.`Boundary`))/1000.0 AS DistanceKm
                     FROM requested
-                    JOIN `Properties` p ON p.`Id`=requested.PropertyId AND p.`Archived`=0
-                    JOIN `SearchRequests` s ON s.`Id`=requested.SearchRequestId AND s.`Archived`=0
+                    JOIN `Properties` p ON p.`Id`=requested.PropertyId AND p.`Archived`=0 AND p.`Paused`=0
+                    JOIN `SearchRequests` s ON s.`Id`=requested.SearchRequestId AND s.`Archived`=0 AND s.`Paused`=0
                     JOIN `SearchLocations` location ON location.`SearchRequestId`=s.`Id`
                     JOIN `MatchingLocationMembers` lm ON lm.`SelectionId`=location.`LocationId` COLLATE utf8mb4_bin
                     JOIN `MatchingLocationAreas` area ON area.`Id`=lm.`AreaId`

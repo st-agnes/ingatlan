@@ -52,7 +52,7 @@ public static class DiscoveryAlerts
     public static readonly TimeSpan CheckInterval = TimeSpan.FromMinutes(5);
     private static readonly HashSet<string> PropertyCriteria = new(
         PropertyParameterEdits.MaterialPropertyNames.Concat([
-            nameof(Property.Archived), nameof(Property.Position), nameof(Property.ConstructionAge), nameof(Property.Price)
+            nameof(Property.Archived), nameof(Property.Paused), nameof(Property.Position), nameof(Property.ConstructionAge), nameof(Property.Price)
         ]).Where(name => name != nameof(Property.Title)), StringComparer.Ordinal);
     private static readonly HashSet<string> SearchMetadata = new([
         nameof(SearchRequest.Id), nameof(SearchRequest.OwnerId), nameof(SearchRequest.CreationRequestId),

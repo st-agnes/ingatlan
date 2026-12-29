@@ -20,6 +20,9 @@ const brandSource=source.slice(brandSourceStart,brandSourceEnd);
 const interestSource=source.slice(source.indexOf('async function submitInterestDecision('),source.indexOf('let toastTimer,'));
 // Person dialogs share the real request-return guards even outside a request.
 const incomingBadgeSource=source.slice(source.indexOf('function incomingInterestAvailable('),source.indexOf('function discoveryHeroTop('));
+const incomingStateSource=source.slice(source.indexOf('function incomingDeadline('),source.indexOf('function incomingExpiryMarkup('));
+const requestWindowSource=source.match(/^const REQUEST_WINDOW_MS=.*$/m)?.[0];
+assert.ok(requestWindowSource&&incomingStateSource.includes('function incomingIsInactive('),'Request-state guards retain their real deadline and inactivity helpers');
 const progressSource=source.slice(source.indexOf('let activeProfileProgress='),source.indexOf('function cancelWorkspaceRead('));
 const listingSource=source.slice(source.indexOf('let currentPublicListing='),source.indexOf('function toggleAccountTypeHelp('));
 const messagesRouteSource=source.slice(source.indexOf('function parseMessagesRoute('),source.indexOf('let chatComposerContext='));
@@ -51,8 +54,11 @@ function harness(overrides={}){
   applyDecisionReceipt:(receipt,scope)=>{if(!ctx.currentDecisionScope(scope))return false;if(Number.isFinite(receipt.credits))ctx.state.credits=receipt.credits;return true;},consumeDiscoveryPair:()=>{},repaintCachedDiscovery:async()=>{calls.repaints++;},acceptFeedbackPrompt:prompt=>{ctx.feedbackPrompt=prompt;},
   history:{state:createListingNavigationState('/#discover','property',key,{page:'discover'}),pushState(state,_title,url){this.state=state;calls.push.push({state,url});assignHistoryUrl(url);},replaceState(state,_title,url){this.state=state;calls.replace.push({state,url});assignHistoryUrl(url);},back(){calls.back++;}},window:{scrollTo:()=>{},location:{assign:url=>{calls.assigned=url;}}},...overrides});
  if(ctx.model)ctx.model.activate=async(kind,id)=>{calls.activations.push({kind,id});};
+ // Some legacy routing fixtures intentionally omit owned collections. Resolve
+ // an available active entity from the current state without inventing one.
+ ctx.activeEntity=()=>(ctx.state?.active?.kind==='property'?ctx.state?.properties:ctx.state?.searches)?.find(entity=>entity.id===ctx.state?.active?.id);
  ctx.routeLocation=createPublicRouteLocation(ctx.location,ctx.history);
- vm.runInContext(brandSource+interestSource+progressSource+listingSource+incomingBadgeSource+messagesRouteSource+decisionScopeSource+entrySource+personPopupSource+`;globalThis.listingTest={patchPublicIncomingInterest,publicListingPage,openListingDetails,pushListingNavigation,listingReturnNavigation,listingReturnPage,backFromListing,openListingMap,listingMapPage,decidePublicListing,confirmPublicDecisionProfile,get decisionChoice(){return publicDecisionChoice;},cancelPublicListingRequest,drawPublicListing,openListingProfiles,loadListingProfiles,selectListingProfile,openListingNewProfile,openListingEntry,loadListingEntry,selectEntryProfile,startListingEntryLogin,resumeListingEntryAfterAuth,entryNewProfile,entryScore,get entry(){return listingEntryGate;},get picker(){return listingProfilePicker;},loadPublicListingConnection,openPublicListingContact,openPublicListingChat,openOwnerInfo,loadOwnerPopup,openOwnerPopupChat,get ownerPopup(){return ownerPopupContext;},get view(){return publicListingView;},set view(value){publicListingView=value;}};`,ctx);
+ vm.runInContext(brandSource+interestSource+progressSource+requestWindowSource+'\n'+incomingStateSource+listingSource+incomingBadgeSource+messagesRouteSource+decisionScopeSource+entrySource+personPopupSource+`;globalThis.listingTest={patchPublicIncomingInterest,publicListingPage,openListingDetails,pushListingNavigation,listingReturnNavigation,listingReturnPage,backFromListing,openListingMap,listingMapPage,decidePublicListing,confirmPublicDecisionProfile,get decisionChoice(){return publicDecisionChoice;},cancelPublicListingRequest,drawPublicListing,openListingProfiles,loadListingProfiles,selectListingProfile,openListingNewProfile,openListingEntry,loadListingEntry,selectEntryProfile,startListingEntryLogin,resumeListingEntryAfterAuth,entryNewProfile,entryScore,get entry(){return listingEntryGate;},get picker(){return listingProfilePicker;},loadPublicListingConnection,openPublicListingContact,openPublicListingChat,openOwnerInfo,loadOwnerPopup,openOwnerPopupChat,get ownerPopup(){return ownerPopupContext;},get view(){return publicListingView;},set view(value){publicListingView=value;}};`,ctx);
  return {ctx,api:ctx.listingTest,calls,app,buttons,inserted,setView(value={}){ctx.listingTest.view={route,detail,context,model:ctx.model,session:ctx.session,includeApproximate:false,...value};}};
 }
 
@@ -139,6 +145,30 @@ function preflightHarness(activeKind='search'){
  h.ctx.fetchPublicListing=async()=>target;h.ctx.getListingContext=async()=>activeContext();h.ctx.model.getState=async()=>h.ctx.state;
  return {...h,active,better,entry,sourceKind,sourceKey};
 }
+test('paused own or foreign listings block direct decisions before profile lookup and become actionable only after resuming',async()=>{
+ for(const activeKind of ['search','property'])for(const pausedSide of ['active','foreign']){
+  const h=preflightHarness(activeKind),view=h.api.view;
+  if(pausedSide==='active')h.active.paused=true;else view.detail={...view.detail,listing:{...view.detail.listing,paused:true}};
+  // Keep the loaded canDecide flag true to exercise the local pause fence
+  // against a stale previously actionable listing context.
+  assert.equal(view.context.canDecide,true);assert.equal(h.ctx.activeEntity(),h.active);
+  await h.api.decidePublicListing(true);await h.api.decidePublicListing(false);
+  assert.equal(h.calls.decisions.length,0);assert.equal(h.calls.entryReads?.length||0,0);assert.equal(h.calls.activations.length,0);assert.equal(h.calls.modals.length,0);assert.equal(h.api.decisionChoice,null);
+  h.active.paused=false;view.detail={...view.detail,listing:{...view.detail.listing,paused:false}};h.entry.alternatives=[];
+  await h.api.decidePublicListing(true);assert.equal(h.calls.decisions.length,1);assert.equal(h.calls.decisions[0].options.listingKey,h.sourceKey);
+ }
+});
+test('a backend pause conflict refreshes the exact viewed listing once without replaying the rejected decision',async()=>{
+ for(const activeKind of ['search','property']){
+  const h=preflightHarness(activeKind),original=h.api.view,pausedDetail={...original.detail,listing:{...original.detail.listing,paused:true}},pausedContext={...original.context,canDecide:false,unavailableReason:'paused',item:{...original.context.item,paused:true}};
+  h.entry.alternatives=[];let detailReads=0,contextReads=0;
+  h.ctx.model.decide=async(item,liked,options)=>{h.calls.decisions.push({item,liked,options});throw Object.assign(new Error('Ez a hirdetés jelenleg szünetel.'),{status:409,code:'LISTING_PAUSED'});};
+  h.ctx.fetchPublicListing=async()=>{detailReads++;return pausedDetail;};h.ctx.getListingContext=async()=>{contextReads++;return pausedContext;};
+  await h.api.decidePublicListing(true);
+  assert.equal(h.calls.decisions.length,1);assert.equal(detailReads,1);assert.equal(contextReads,1);assert.equal(h.api.view.detail.listing.paused,true);assert.equal(h.api.view.context.canDecide,false);assert.equal(h.api.view.context.unavailableReason,'paused');assert.match(h.app.innerHTML,/Ez a hirdetés jelenleg szünetel/);assert.equal(h.calls.activations.length,0);assert.equal(h.calls.replace.length,0);assert.equal(h.calls.toasts.length,1);assert.equal(h.calls.toasts[0][1],true);
+  await h.api.decidePublicListing(true);assert.equal(h.calls.decisions.length,1,'The refreshed paused view cannot resubmit the write');assert.equal(detailReads,1);
+ }
+});
 test('detail interest offers only the current and strongest better profile and requires an explicit choice',async()=>{
  for(const activeKind of ['search','property']){
   const h=preflightHarness(activeKind);await h.api.decidePublicListing(true);

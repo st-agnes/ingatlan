@@ -24,6 +24,32 @@ public class PublicListingsTests
         CreationRequestId = Guid.NewGuid(), CreationRequestHash = "private-search-receipt"
     };
 
+    [Fact]
+    public void PausedListingsRemainPublicAndCloneableButNeverBecomeLandingTeasers()
+    {
+        var property = Property(); property.Paused = true;
+        var search = Search(); search.Paused = true;
+        Assert.Null(PublicLanding.PropertyTeaser(property, AccountTypes.Private));
+        Assert.Null(PublicLanding.SearchTeaser(search, AccountTypes.Private));
+        var propertyDetail = PublicListings.Property(property, AccountTypes.Private)!;
+        var searchDetail = PublicListings.Search(search, AccountTypes.Private)!;
+        Assert.True(Json(propertyDetail).GetProperty("listing").GetProperty("paused").GetBoolean());
+        Assert.True(Json(searchDetail).GetProperty("listing").GetProperty("paused").GetBoolean());
+        Assert.NotNull(propertyDetail.Prefill); Assert.NotNull(searchDetail.ClonePrefill);
+        foreach (var detail in new[] { propertyDetail, searchDetail })
+        {
+            var html = PublicSeo.Page(detail, new SeoSettings(null, false));
+            Assert.Contains("public-listing-main is-paused", html);
+            Assert.Contains("Ez a hirdetés jelenleg szünetel.", html);
+            Assert.True(html.IndexOf("public-listing-paused-label", StringComparison.Ordinal) < html.IndexOf("<h1>", StringComparison.Ordinal));
+        }
+        Assert.True(Json(Dto.Property(property, own: true)).GetProperty("paused").GetBoolean());
+        Assert.True(Json(Dto.Search(search, own: true)).GetProperty("paused").GetBoolean());
+        property.Archived = search.Archived = true;
+        Assert.Null(PublicListings.Property(property, AccountTypes.Private));
+        Assert.Null(PublicListings.Search(search, AccountTypes.Private));
+    }
+
     [Theory]
     [InlineData("property")]
     [InlineData("search")]

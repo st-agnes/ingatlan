@@ -29,6 +29,7 @@ if(process.argv.includes('--verify')){
   for(const [kind,field] of [['property','properties'],['search','searchRequests']])assert.deepEqual(owned[field].map(row=>row.id).sort(),fixture.rows.filter(row=>row.ownerId===owner.id&&row.kind===kind&&!row.archived).map(row=>row.id).sort());
   assert.equal((await api('/me',{token:owner.token})).data.credits,owner.credits,'A restart must preserve the initial photo-place charge');
  }
+ if(fixture.publication){const check=fixture.publication;assert.equal((await api(`/properties/${check.pausedPropertyId}/pause`,{token:check.seller.token})).data.paused,true);assert.equal((await api(`/listings/property/${check.pausedPropertyKey}/connection`,{token:check.buyer.token})).data.connected,true);}
  console.log('Onboarding retries preserve their exact owned entities after API restart.');
  process.exit(0);
 }
@@ -118,9 +119,95 @@ for(const [kind,path,body,field] of [['property','/properties',property,'propert
  }
  assert.equal((await entities(token))[field].length,4);assert.equal((await entities(owners[1].token))[field].length,1);
 }
+// Publication controls use two independent disposable owners, preserving the
+// original onboarding receipt/credit fixture assertions unchanged.
+async function verifyPublicationControls(){
+ const people=[];
+ for(const [index,name]of ['Publication Seller','Publication Buyer'].entries()){
+  const session=(await api('/auth/register',{method:'POST',body:{name,email:`publication-${index}-${suffix}@example.test`,password:'PublicationIntegration2026!',phone:'+36 30 555 0181',accountType:'private'}})).data;
+  people.push({id:session.user.id,token:session.accessToken});
+ }
+ const [seller,buyer]=people;
+ await api('/credits/demo-topup',{token:seller.token,method:'POST',body:{amount:20}});
+ const create=async(kind,owner,title)=>(await api(kind==='property'?'/properties':'/searches',{token:owner.token,method:'POST',body:{...(kind==='property'?property:search),title},status:201})).data;
+ const activate=(kind,id,owner)=>api('/me/active',{token:owner.token,method:'PUT',body:{kind,id}});
+ const decide=(p,q,owner,status=200)=>api('/decisions',{token:owner.token,method:'POST',body:{propertyId:p.id,searchRequestId:q.id,liked:true,listingKey:owner===seller?q.publicListingKey:p.publicListingKey},status});
+ const pause=(kind,id,owner,paused=true,status=200)=>api(`${kind==='property'?'/properties':'/searches'}/${id}/pause`,{token:owner?.token,method:'POST',body:{paused},status});
+ const first=await create('property',seller,'Szüneteltethető első ingatlan'),wanted=await create('search',buyer,'Szüneteltethető első keresés');
+ await activate('property',first.id,seller);await activate('search',wanted.id,buyer);
+ await decide(first,wanted,buyer);
+ const initial=(await api(`/properties/${first.id}/pause`,{token:seller.token})).data;
+ assert.equal(initial.pendingIncomingCount,1);assert.equal(initial.paused,false);
+ for(const body of [{},{paused:null}])await api(`/properties/${first.id}/pause`,{token:seller.token,method:'POST',body,status:400});
+ assert.equal((await api(`/properties/${first.id}/pause`,{token:seller.token})).data.paused,false);
+ await pause('property',first.id,null,true,401);await pause('property',first.id,buyer,true,404);
+ const creditBefore=(await api('/me',{token:seller.token})).data.credits;
+ const paused=(await pause('property',first.id,seller)).data;assert.equal(paused.entity.paused,true);assert.equal(paused.rejectedIncomingCount,1);assert.equal(paused.pendingIncomingCount,0);
+ const repeated=(await pause('property',first.id,seller)).data;assert.equal(repeated.rejectedIncomingCount,0,'Repeating a pause must not append another rejection');
+ assert.equal((await api('/me',{token:seller.token})).data.credits,creditBefore,'Publication controls never debit credits');
+ const own=(await api('/feed',{token:seller.token})).data;assert.equal(own.stage,'paused');assert.deepEqual(own.items,[]);assert.equal(own.active.id,first.id);
+ assert.ok(!(await api('/feed',{token:buyer.token})).data.items.some(row=>row.propertyId===first.id));
+ assert.equal((await api(`/public/listings/property/${first.publicListingKey}`)).data.listing.paused,true,'Paused detail stays public with its state');
+ const context=(await api(`/listings/property/${first.publicListingKey}/context`,{token:buyer.token})).data;assert.equal(context.unavailableReason,'paused');assert.equal(context.canDecide,false);
+ const replayed=(await decide(first,wanted,buyer)).data;assert.equal(replayed.recorded,false);assert.equal(replayed.charged,0,'A committed receipt remains replayable after its target pauses');
+ let inbox=(await api('/incoming-likes',{token:seller.token})).data;assert.equal(inbox.items.find(row=>row.searchRequestId===wanted.id).status,'rejected');
+ const pausedRejection=inbox.items.find(row=>row.searchRequestId===wanted.id);for(const action of ['accept','reconsider']){const denied=(await api(`/decisions/${pausedRejection.myDecisionId}/change`,{token:seller.token,method:'POST',body:{action,requestId:randomUUID()},status:409})).data;assert.equal(denied.code,'listing_paused');}
+ await pause('property',first.id,seller,false);inbox=(await api('/incoming-likes',{token:seller.token})).data;
+ const rejection=inbox.items.find(row=>row.searchRequestId===wanted.id);assert.equal(rejection.status,'rejected','Resuming must not undo the automatic response');
+ const accepted=(await api(`/decisions/${rejection.myDecisionId}/change`,{token:seller.token,method:'POST',body:{action:'accept',requestId:randomUUID()}})).data;
+ assert.ok(accepted.matchId);await pause('property',first.id,seller);
+ assert.equal((await api(`/listings/property/${first.publicListingKey}/connection`,{token:buyer.token})).data.connected,true,'Pausing preserves an established contact');
+
+ const second=await create('property',seller,'Kiküldött kérelem szüneteltetett ingatlana'),secondSearch=await create('search',buyer,'Második önálló keresés');
+ await activate('property',second.id,seller);await activate('search',secondSearch.id,buyer);
+ assert.equal((await decide(first,secondSearch,buyer,409)).data.code,'listing_paused','A fresh pair cannot initiate contact with a paused target');
+ await decide(second,secondSearch,seller);await pause('property',second.id,seller);
+ inbox=(await api('/incoming-likes',{token:buyer.token})).data;
+ assert.equal(inbox.items.find(row=>row.propertyId===second.id).status,'inactive');
+ const summary=(await api('/me',{token:buyer.token})).data.profileActivity.find(row=>row.kind==='search'&&row.id===secondSearch.id);
+ assert.equal(summary.pendingIncomingLikeCount,0);assert.equal(summary.unseenIncomingLikeCount,0,'Inactive requests never inflate actionable/new counters');
+ const notifications=(await api('/notifications?limit=100',{token:buyer.token})).data.items;
+ const event=notifications.find(row=>row.kind==='incoming_like'&&row.target?.propertyId===second.id);
+ assert.ok(event,'Creating interest must persist its contextual notification');
+ if(event){const detail=(await api(`/notifications/${event.id}/context`,{token:buyer.token})).data;assert.equal(detail.item.status,'inactive');}
+ await decide(second,secondSearch,buyer,409);await pause('property',second.id,seller,false);
+ inbox=(await api('/incoming-likes',{token:buyer.token})).data;assert.equal(inbox.items.find(row=>row.propertyId===second.id).status,'pending');
+ assert.ok((await decide(second,secondSearch,buyer)).data.matchId);
+ await pause('search',secondSearch.id,buyer);assert.equal((await api('/feed',{token:buyer.token})).data.stage,'paused');
+ assert.equal((await api(`/public/listings/search/${secondSearch.publicListingKey}`)).data.listing.paused,true);
+ await pause('search',secondSearch.id,buyer,false);
+
+ const third=await create('property',seller,'Törléskor automatikusan elutasított ingatlan'),thirdSearch=await create('search',buyer,'Törlési kérelmet ellenőrző keresés');
+ await activate('property',third.id,seller);await activate('search',thirdSearch.id,buyer);await decide(third,thirdSearch,buyer);
+ assert.equal((await api(`/properties/${third.id}/pause`,{token:seller.token})).data.pendingIncomingCount,1);
+ await api(`/properties/${third.id}`,{token:seller.token,method:'DELETE',status:204});
+ assert.equal((await entities(seller.token)).decisions.find(row=>row.propertyId===third.id&&row.searchRequestId===thirdSearch.id).liked,false,'Deletion appends the pending request’s rejection atomically');
+
+ const fourth=await create('property',seller,'Keresés szüneteltetésének ingatlana'),fourthSearch=await create('search',buyer,'Szüneteltetett bejövő keresés');
+ await activate('property',fourth.id,seller);await activate('search',fourthSearch.id,buyer);await decide(fourth,fourthSearch,seller);
+ const searchPause=(await pause('search',fourthSearch.id,buyer)).data;assert.equal(searchPause.rejectedIncomingCount,1);
+ const automatic=(await entities(buyer.token)).decisions.find(row=>row.propertyId===fourth.id&&row.searchRequestId===fourthSearch.id);assert.equal(automatic.liked,false);
+ await pause('search',fourthSearch.id,buyer,false);
+ // The ordinary editor is not a publication endpoint and cannot resume a paused profile.
+ await pause('property',fourth.id,seller);const edited=(await api(`/properties/${fourth.id}`,{token:seller.token,method:'PUT',body:{...property,title:fourth.title,price:property.price+1}})).data;assert.equal(edited.paused,true);
+ const racing=await create('property',seller,'Párhuzamos szüneteltetés ingatlana'),racingSearch=await create('search',buyer,'Párhuzamos elfogadás keresése');
+ await activate('property',racing.id,seller);await activate('search',racingSearch.id,buyer);await decide(racing,racingSearch,seller);
+ const [pauseRace,acceptRace]=await Promise.all([pause('property',racing.id,seller),decide(racing,racingSearch,buyer,[200,409])]);
+ assert.equal(pauseRace.data.entity.paused,true);const pairMatches=(await api('/matches',{token:buyer.token})).data;
+ const matched=Array.isArray(pairMatches)?pairMatches:pairMatches.items;
+ assert.equal(matched.some(row=>row.property?.id===racing.id||row.propertyId===racing.id),acceptRace.status===200,'Pause and acceptance serialize to either an existing match or an inactive request');
+ if(acceptRace.status===409){assert.equal(acceptRace.data.code,'listing_paused');assert.equal((await api('/incoming-likes',{token:buyer.token})).data.items.find(row=>row.propertyId===racing.id).status,'inactive');}
+ const deleting=await create('property',seller,'Keresés törlésekor elutasított ingatlan'),deletingSearch=await create('search',buyer,'Törlésre váró keresés');
+ await activate('property',deleting.id,seller);await activate('search',deletingSearch.id,buyer);await decide(deleting,deletingSearch,seller);
+ assert.equal((await api(`/searches/${deletingSearch.id}/pause`,{token:buyer.token})).data.pendingIncomingCount,1);
+ await api(`/searches/${deletingSearch.id}`,{token:buyer.token,method:'DELETE',status:204});
+ assert.equal((await entities(buyer.token)).decisions.find(row=>row.propertyId===deleting.id&&row.searchRequestId===deletingSearch.id).liked,false);
+ return {seller,buyer,pausedPropertyId:first.id,pausedPropertyKey:first.publicListingKey,matchId:accepted.matchId};
+}
+const publication=await verifyPublicationControls();
 const landing=(await api('/public/landing')).data;
 const serialized=JSON.stringify(landing);assert.ok(!serialized.includes(creationRequestId));assert.ok(!serialized.includes('PRIVATE-ONBOARDING-DESCRIPTION'));assert.ok(!serialized.includes('OTTHONRA TEST'));
 for(const row of rows)assert.ok(!serialized.includes(row.id),'Anonymous teasers must not reveal source entity IDs');
 for(const owner of owners)owner.credits=(await api('/me',{token:owner.token})).data.credits;
-await mkdir(resolve('.local'),{recursive:true});await writeFile(fixturePath,JSON.stringify({owners,rows}),{mode:0o600});await chmod(fixturePath,0o600);
+await mkdir(resolve('.local'),{recursive:true});await writeFile(fixturePath,JSON.stringify({owners,rows,publication}),{mode:0o600});await chmod(fixturePath,0o600);
 console.log('Onboarding MySQL API: concurrent/repeated creation, atomic inactive paid-place allocation, payment-only debit, insufficient-payment preservation, attachment/replay without extra billing, archived replay, conflict rejection, empty key, owner/kind scoping, old clients, immediate registration and DTO privacy passed.');

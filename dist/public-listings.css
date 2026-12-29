@@ -243,3 +243,8 @@ body:has(.modal) .public-listing-decision-dock{visibility:hidden;pointer-events:
  .landing-home .landing-seller-intro>p{font-size:13px}
 }
 @media(prefers-reduced-motion:reduce){.landing-home .landing-teaser-strip{transition:none}}
+
+.public-listing-main.is-paused{filter:grayscale(1);color:#727873}
+.public-listing-paused-label{display:table;margin:22px auto 10px;padding:10px 17px;border-radius:9px;border:1px solid #c9cdca;background:#e8ebe8;color:#555d57;font-size:15px;font-weight:750;line-height:1.5;text-align:center}
+.public-listing-main>.public-listing-report-tools:last-child{justify-content:flex-end;margin:36px 0 0;padding-top:16px;border-top:1px solid #e5e8e2}
+@media(max-width:720px){.public-listing-paused-label{font-size:13px;margin-top:22px}}

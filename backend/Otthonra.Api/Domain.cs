@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 
 namespace Otthonra.Api;
 
-public sealed class ApiException(int status, string message) : Exception(message) { public int Status { get; } = status; }
+public sealed class ApiException(int status, string message, string? code = null) : Exception(message) { public int Status { get; } = status; public string? Code { get; } = code; }
 public static class Rules
 {
     public const int SellerLikeCost = 2;
