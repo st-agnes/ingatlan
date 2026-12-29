@@ -167,7 +167,7 @@ export function requestDecisionPanelMarkup(context,{className='',reviewRejected=
    kind=item.kind||(context?.active?.kind==='property'?'search':'property'),price=Math.max(0,Number(cost??context?.likeCost)||0);
  if(mine==='passed'){
    const name=publicUserFirstName({firstName:item.ownerFirstName})||'A hirdető',
-     message=validIncoming?`${name} kapcsolatfelvételi kérelmét ${days===null?'korábban':days+' napja'} elutasítottad.`:`Ez ${kind==='search'?'a keresés':'az ingatlan'} nem tetszett neked.`;
+     message=validIncoming?`${name} kapcsolatfelvételi kérelmét ${days===null?'korábban':days===0?'ma':days+' napja'} elutasítottad.`:`Ez ${kind==='search'?'a keresés':'az ingatlan'} nem tetszett neked.`;
    return decisionDockMarkup({className:['request-reconsider-panel',validIncoming?'request-reconsider-live':'request-reconsider-expired',className].filter(Boolean).join(' '),
      reconsider:true,cost:price,passAction:'review-rejected-next',likeAction:'decision-change',
      likeData:ownId?{change:'reconsider',kind,id:item.id,'decision-id':ownId}:{},passDisabled:!reviewRejected,likeDisabled:!ownId,
@@ -230,7 +230,8 @@ export function publicListingMarkup(detail,{context=null,connection=null,signedI
  const locationMarkup=mapAvailable?`<button type="button" class="public-listing-place public-listing-map-link" data-action="public-listing-map" data-kind="${detail.kind}" data-key="${esc(detail.key)}" aria-label="${esc(places(item))} megtekintése a térképen">${locationText}<span class="public-listing-map-label">Térképen ${symbol('arrow')}</span></button>`:`<p class="public-listing-place">${locationText}</p>`;
  const ownListing=signedIn&&context?.unavailableReason==='own_listing',awaitingContext=signedIn&&!context;
  const effectiveConnection=existingListingConnection(context,connection);
- const activeMarkup=signedIn&&!ownListing?(listingContextMarkup(context,{kind:detail.kind})||listingProfilePromptMarkup(context,detail.kind)):'';
+ const chooseProperty=signedIn&&!ownListing&&!!context&&!property&&context.active?.kind!=='property';
+ const activeMarkup=signedIn&&!ownListing&&!chooseProperty?(listingContextMarkup(context,{kind:detail.kind})||listingProfilePromptMarkup(context,detail.kind)):'';
  const hideCreationActions=ownListing||awaitingContext;
  const detailActions=hideCreationActions||activeMarkup&&!item.paused?'':publicActions(detail),bottomActions=hideCreationActions?'':item.paused?publicActions(detail):activeMarkup?(property?'':`<button type="button" class="btn btn-outline" data-action="onboarding-copy-search" data-source="${esc(detail.sourceKey||detail.key)}">Én is ilyet keresek ${symbol('search')}</button>`):publicActions(detail);
  const reportMarkup=signedIn&&!ownListing&&context?`<div class="public-listing-report-tools"><button type="button" class="report-button" data-action="public-listing-report" data-kind="${esc(detail.kind)}" data-key="${esc(detail.key)}">${symbol('info')}Hirdetés jelentése</button></div>`:'';

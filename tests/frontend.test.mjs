@@ -1748,12 +1748,12 @@ test('owned search cards use the discovery hierarchy and preserve private criter
  assert.match(cards[0],/<div class="discovery-search-heading"><h3><a class="own-profile-link"[^>]*data-action="own-profile"[^>]*data-id="own-s1"/);assert.match(cards[0],/Lakást &lt;keresek&gt; &amp; kertet/);assert.match(cards[0],/<div class="price">0–80 M Ft<\/div>/,'The owner sees the actual private budget, including an explicit zero bound');assert.match(cards[0],/legalább 0 m²/);assert.match(cards[0],/legfeljebb 3 szoba/);
  assert.match(cards[0],/Csendes otthon &lt;b&gt;fontos&lt;\/b&gt; részletekkel\./);assert.doesNotMatch(cards[0],/Csendes otthon <b>|match-score|specialization|discovery-owner/);assert.match(cards[1],/<div class="price">Nincs megkötés<\/div>/);assert.doesNotMatch(cards[1],/seller-description|undefined|null/);
  for(const [index,id] of ['own-s1','own-s2'].entries()){
-  const card=cards[index],footer=card.slice(card.indexOf('<footer class="owned-search-actions">'));assert.match(card,/data-owned-profile-title=/);assert.ok(card.indexOf('owned-search-facts')<card.indexOf('owned-search-actions'));
+  const card=cards[index],footer=card.slice(card.indexOf('<footer class="owned-profile-actions">'));assert.match(card,/data-owned-profile-title=/);assert.ok(card.indexOf('owned-search-facts')<card.indexOf('owned-profile-actions'));
   for(const action of ['property-insights','activate-one','edit','delete'])assert.ok(footer.includes('data-action="'+action+'" data-kind="search" data-id="'+id+'"'));
   assert.ok(footer.indexOf('property-insights-button')<footer.indexOf('entity-actions'),'Statistics and other actions occupy the two footer rows');assert.match(footer,/>Felfedezés<\/button>/);assert.doesNotMatch(footer,/>Aktiválás<\/button>/);
  }
  const owned=t.model.getState().searches.find(item=>item.id==='own-s1');assert.equal(owned.minPrice,0);assert.equal(owned.maxPrice,80);assert.equal(owned.publicMaxPrice,70);assert.equal(owned.balcony,false);assert.equal(owned.elevator,false,'Rendering never rewrites false or optional criteria');
- await t.click({page:'properties'});const propertyHtml=t.document.getElementById('app').innerHTML;assert.doesNotMatch(propertyHtml,/owned-search-card|owned-search-actions/);assert.match(propertyHtml,/<article class="entity-card" data-owned-profile-title=/);assert.match(propertyHtml,/<div class="entity-card-image"><img/);assert.match(propertyHtml,/<div class="entity-card-content">[\s\S]*?<h3><a class="own-profile-link"/);
+ await t.click({page:'properties'});const propertyHtml=t.document.getElementById('app').innerHTML;assert.doesNotMatch(propertyHtml,/owned-search-card/);assert.match(propertyHtml,/<footer class="owned-profile-actions">[\s\S]*?listing-pause-button[\s\S]*?property-insights-button[\s\S]*?entity-actions/);assert.match(propertyHtml,/<article class="entity-card" data-owned-profile-title=/);assert.match(propertyHtml,/<div class="entity-card-image"><img/);assert.match(propertyHtml,/<div class="entity-card-content">[\s\S]*?<h3><a class="own-profile-link"/);
 });
 
 test('owned profile header bells expose both subscription states without rereading the workspace',async()=>{
@@ -5065,6 +5065,16 @@ test('outgoing status groups show seen/rejected dates and keep each sending labe
  const html=t.document.getElementById('app').innerHTML;assert.match(html,/Akiknek kapcsolatfelvételi kérelmet küldtél\./);assert.match(html,/Látta 3 napja/);assert.match(html,/Elutasítva <time/);assert.match(html,/Elutasított kérelmek/);assert.match(html,/Lejárt kérelmek/);assert.ok(html.includes('Lejárt: <time datetime="'+at+'">'),'Expired requests show the actual expiration date in their corner label');assert.equal((html.match(/class="outgoing-sent-footer"/g)||[]).length,3);assert.equal((html.match(/Látta /g)||[]).length,1,'A rejected request replaces the seen label');assert.ok(html.indexOf('data-id="waiting"')<html.indexOf('data-id="rejected"'));assert.ok(html.indexOf('data-id="rejected"')<html.indexOf('data-id="expired"'));
 });
 
+test('outgoing seen labels use today at zero days and omit invalid timestamps without changing rejected status',async()=>{
+ const local=createModel({getItem:()=>null,setItem:()=>{}}),baseline=local.getState(),candidate=local.feed()[0],now=Date.now(),sentAt=new Date(now-3*86400000).toISOString();
+ const rows=[['today',now-1000],['under-day',now-23*3600000],['older',now-2.25*86400000],['future',now+60000],['invalid','not-a-date'],['rejected',now-1000]];
+ const items=rows.map(([id,value])=>({...candidate,id,title:id,sentAt,likedAt:sentAt,recipientSeenAt:typeof value==='number'?new Date(value).toISOString():value,status:id==='rejected'?'rejected':'pending',myDecision:'liked',...(id==='rejected'?{rejectedAt:sentAt,replyDecision:'passed'}:{})}));
+ const t=await setup({hosted:true,authenticated:true,apiOverrides:{getState:async()=>baseline,outgoingRequests:async()=>({active:baseline.active,items,total:items.length,hasMore:false,sort:'status'})}});await t.click({page:'outgoing'});
+ const html=t.document.getElementById('app').innerHTML,card=id=>html.match(new RegExp('<article\\b[^>]*data-id="'+id+'"[^>]*>[\\s\\S]*?<\\/article>'))?.[0]||'';
+ for(const id of ['today','under-day','future']){assert.ok(card(id));assert.match(card(id),/outgoing-response-label is-seen/);assert.match(card(id),/Ma látta<\/span>/);}
+ assert.match(card('older'),/Látta 2 napja/);assert.doesNotMatch(card('invalid'),/outgoing-response-label is-seen|NaN|Invalid Date/);assert.match(card('rejected'),/outgoing-response-label is-rejected/);assert.doesNotMatch(card('rejected'),/Ma látta|outgoing-response-label is-seen/);assert.doesNotMatch(html,/Látta 0 napja|Látta -\d+ napja/);
+});
+
 test('outgoing sort changes issue only one bounded outgoing read and date grouping has no empty months',async()=>{
  const local=createModel({getItem:()=>null,setItem:()=>{}}),baseline=local.getState(),candidate=local.feed()[0],reads=[],stateReads=[];
  const items=[{...candidate,id:'newer',title:'Újabb kérés',sentAt:'2026-12-19T10:00:00Z',status:'pending'},{...candidate,id:'older',title:'Régebbi kérés',sentAt:'2026-10-19T10:00:00Z',status:'expired',isExpired:true}];
@@ -5314,6 +5324,42 @@ test('empty discovery distinguishes initially empty and exhausted profiles and e
   await ui.click({action:'discovery-alert-toggle',kind,id:active.id,enabled:'false'});assert.equal(writes.at(-1).enabled,false);
  }
 });
+test('a search detail with a search active opens the seller-profile chooser before any creation or activation',async()=>{
+ const key=publicSourceKey('search','f'),detail={kind:'search',key,sourceKey:key,title:'Kertes otthont keresek',listing:{type:'Lakás',locations:['Debrecen'],maxPrice:70},prefill:{type:'Lakás',locations:[getLocation('city:Debrecen')],maxPrice:70}},queries=[];
+ const t=await setup({hash:'#listing/search/'+key,fetchPublicListing:async()=>detail,getListingContext:async()=>({active:{kind:'search',id:'own-s1',title:'Aktív keresésem'},unavailableReason:'opposite_profile_required',item:null,canDecide:false}),getListingEntry:async(kind,source,options)=>{queries.push({kind,source,options});return{kind:'property',active:null,alternatives:[],total:0,connection:null};}}),before=t.model.getState();
+ assert.match(t.document.getElementById('app').innerHTML,/Ilyen ingatlanom van/);await t.click({action:'onboarding-start',kind:'property',source:key});await settle();
+ assert.match(t.document.getElementById('modal-root').innerHTML,/Melyik ingatlanod lehet megfelelő ehhez a kereséshez\?/);assert.match(t.document.getElementById('modal-root').innerHTML,/data-action="listing-entry-new"/);assert.equal(t.document.getElementById('entity-form'),null);
+ assert.equal(queries.length,1);assert.equal(queries[0].kind,'search');assert.equal(queries[0].source,key);assert.deepEqual(t.model.getState().active,before.active);assert.equal(t.model.getState().properties.length,before.properties.length);assert.equal(t.model.getState().credits,before.credits);
+});
+test('empty discovery always offers the exact active public listing as the first sharing option without a network or credit mutation',async()=>{
+ for(const kind of ['property','search'])for(const judged of [false,true]){
+  const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState();snapshot.active={kind,id:kind==='property'?'own-p1':'own-s1'};
+  const own=snapshot[kind==='property'?'properties':'searches'].find(item=>item.id===snapshot.active.id),shares=[];let stateReads=0,feedReads=0,writes=0;
+  const t=await setup({hosted:true,authenticated:true,hash:'#discover',apiOverrides:{getState:async()=>{stateReads++;return structuredClone(snapshot);},recommendations:async()=>{feedReads++;return{active:snapshot.active,items:[],stage:'empty',hasJudged:judged,hasRejected:judged};},decide:async()=>{writes++;}}});
+  const html=t.document.getElementById('app').innerHTML;
+  assert.ok(html.indexOf('data-action="discovery-share"')<html.indexOf('data-action="discovery-alert-toggle"'));assert.ok(html.includes(kind==='property'?'Megosztom az ingatlanomat, hogy több érdeklődőt vonzzak be':'Megosztom a keresésemet, hogy több érdeklődőt vonzzak be'));
+  if(judged)assert.match(html,/data-action="review-rejected"/);
+  t.ctx.navigator={share:async data=>shares.push(data)};const before={stateReads,feedReads,credits:t.ui.getModelState().credits};
+  await t.click({action:'discovery-share',kind,id:own.id});assert.deepEqual(JSON.parse(JSON.stringify(shares)),[{title:own.title,url:'https://test.example'+publicListingHelpers.listingHref(kind,own.publicListingKey)}]);
+  assert.equal(stateReads,before.stateReads);assert.equal(feedReads,before.feedReads);assert.equal(writes,0);assert.equal(t.ui.getModelState().credits,before.credits);
+  await t.click({action:'discovery-share',kind:kind==='search'?'property':'search',id:own.id});assert.equal(shares.length,1,'A stale or wrong active-profile button cannot share another profile');
+ }
+});
+test('sharing uses clipboard on desktop, manual selection if denied, and treats native cancellation as a no-op',async()=>{
+ const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState(),active=snapshot.active,own=snapshot.searches.find(item=>item.id===active.id),copies=[];
+ const t=await setup({hosted:true,authenticated:true,hash:'#discover',apiOverrides:{getState:async()=>snapshot,recommendations:async()=>({active,items:[],stage:'empty'})}});
+ t.ctx.navigator={clipboard:{writeText:async url=>copies.push(url)}};await t.click({action:'discovery-share',...active});assert.deepEqual(copies,['https://test.example'+publicListingHelpers.listingHref(active.kind,own.publicListingKey)]);assert.equal(t.document.querySelector('.modal'),null);
+ t.ctx.navigator.clipboard.writeText=async()=>{throw new Error('Permission denied');};await t.click({action:'discovery-share',...active});const input=t.document.getElementById('listing-share-url');assert.ok(input);assert.equal(input.value,copies[0]);assert.notEqual(input.getAttribute('readonly'),null);await t.click({action:'close'});
+ t.ctx.navigator={share:async()=>{const error=new Error('Cancelled');error.name='AbortError';throw error;}};await t.click({action:'discovery-share',...active});assert.equal(t.document.querySelector('.modal'),null);
+});
+test('a late failed native share cannot replace or reopen a dialog after an intervening workflow',async()=>{
+ for(const closeDialog of [false,true]){
+  const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState(),active=snapshot.active;let fail;
+  const t=await setup({hosted:true,authenticated:true,hash:'#discover',apiOverrides:{getState:async()=>snapshot,recommendations:async()=>({active,items:[],stage:'empty'})}});
+  t.ctx.navigator={share:()=>new Promise((_resolve,reject)=>{fail=reject;})};const pending=t.click({action:'discovery-share',...active});await settle();t.ui.openModal('<h2>Másik feladat</h2>');if(closeDialog)await t.click({action:'close'});fail(new Error('Unavailable'));await pending;
+  if(closeDialog)assert.equal(t.document.querySelector('.modal'),null);else assert.match(t.document.getElementById('modal-root').innerHTML,/Másik feladat/);assert.equal(t.document.getElementById('listing-share-url'),null);
+ }
+});
 test('rejected discovery uses bounded review continuation, local skip and explicit rejection release',async()=>{
  const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState(),active=snapshot.active,original=local.feed()[0],reads=[],writes=[];let ordinary=0;
  const rejected={...original,myDecision:'passed',myDecisionId:'11111111-1111-4111-8111-111111111111',myDecisionAt:new Date(Date.now()-86400000).toISOString(),oppositeDecisionLiked:null};
@@ -5502,8 +5548,8 @@ test('paused active profiles show reactivation without requesting recommendation
 test('pausing and deleting warn about pending incoming requests and cancellation never changes the listing',async()=>{
  const local=createModel({getItem:()=>null,setItem(){}});let current=local.getState(),writes=0,infoReads=0;const kind='search',entity=current.searches[0];
  const t=await setup({hosted:true,authenticated:true,hash:'#searches',apiOverrides:{getState:async()=>current,getListingPauseInfo:async()=>{infoReads++;return{kind,id:entity.id,paused:false,pendingIncomingCount:3};},setListingPaused:async(_kind,id,paused)=>{writes++;current={...current,searches:current.searches.map(item=>item.id===id?{...item,paused}:item)};return{kind,id,paused,rejectedIncomingCount:3,pendingIncomingCount:0,entity:current.searches.find(item=>item.id===id)};}}});
- assert.match(t.document.getElementById('app').innerHTML,/data-action="listing-pause"/);await t.click({action:'listing-pause',kind,id:entity.id});assert.match(t.document.getElementById('modal-root').innerHTML,/<h2>Megerősítés<\/h2>/);assert.match(t.document.getElementById('modal-root').innerHTML,/érkezett <strong>3<\/strong> kapcsolatfelvételi kérelem el lesz utasítva/);assert.equal(writes,0);
- await t.click({action:'close'});assert.equal(writes,0);await t.click({action:'delete',kind,id:entity.id});assert.match(t.document.getElementById('modal-root').innerHTML,/érkezett <strong>3<\/strong>/);await t.click({action:'close'});
+ assert.match(t.document.getElementById('app').innerHTML,/data-action="listing-pause"/);await t.click({action:'listing-pause',kind,id:entity.id});assert.match(t.document.getElementById('modal-root').innerHTML,/<h2>Megerősítés<\/h2>/);assert.match(t.document.getElementById('modal-root').innerHTML,/<div class="modal-actions listing-confirmation-actions">/);assert.match(t.document.getElementById('modal-root').innerHTML,/érkezett <strong>3<\/strong> kapcsolatfelvételi kérelem el lesz utasítva/);assert.equal(writes,0);
+ await t.click({action:'close'});assert.equal(writes,0);await t.click({action:'delete',kind,id:entity.id});assert.match(t.document.getElementById('modal-root').innerHTML,/érkezett <strong>3<\/strong>/);assert.match(t.document.getElementById('modal-root').innerHTML,/<div class="modal-actions listing-confirmation-actions">/);await t.click({action:'close'});
  await t.click({action:'listing-pause',kind,id:entity.id});await t.click({action:'confirm-listing-pause',kind,id:entity.id});assert.equal(writes,1);assert.equal(infoReads,3);assert.match(t.document.getElementById('app').innerHTML,/data-action="listing-resume"/);
 });
 test('inactive incoming listings stay in a grey section with their title and without decision controls',async()=>{
@@ -5511,9 +5557,9 @@ test('inactive incoming listings stay in a grey section with their title and wit
  const t=await setup({hosted:true,authenticated:true,hash:'#incoming',apiOverrides:{getState:async()=>snapshot,incomingLikes:async()=>({active:snapshot.active,items:[item],total:1,offset:0,limit:50,hasMore:false}),decide:async()=>{decisions++;throw new Error('must not decide');}}});
  const html=t.document.getElementById('app').innerHTML;assert.match(html,/Inaktív hirdetések/);const section=html.slice(html.indexOf('incoming-inactive-section'));assert.match(section,/A hirdetés idő közben szüneteltetve lett\./);assert.match(section,/incoming-title-link/);assert.doesNotMatch(section,/data-action="incoming-like"|data-action="incoming-pass"/);await t.click({action:'incoming-like',kind:item.kind,id:item.id});assert.equal(decisions,0);
 });
-test('homepage creation buttons show free labels without creation buttons inside search cards',async()=>{
+test('homepage creation actions omit free badges and emphasize finding matching buyers',async()=>{
  const t=await setup({hosted:true,hash:'#landing'}),html=t.document.getElementById('app').innerHTML;
- assert.match(html,/Hirdetésfeladás<span class="landing-free-label">Ingyenes/);assert.match(html,/Keresői hirdetés feladása<span class="landing-free-label">Ingyenes/);assert.match(html,/class="btn btn-outline landing-find-buyers-button"/);assert.doesNotMatch(html,/Én is ajánlok egy ingatlant|Én is ingatlant keresek/);assert.doesNotMatch(html,/<article class="landing-search-card[\s\S]*?Ilyen ingatlanom van/);
+ assert.match(html,/>Hirdetésfeladás<\/button>/);assert.match(html,/>Keresői hirdetés feladása<\/button>/);assert.doesNotMatch(html,/landing-free-label/);assert.match(html,/class="btn btn-dark landing-find-buyers-button"/);assert.doesNotMatch(html,/Én is ajánlok egy ingatlant|Én is ingatlant keresek/);assert.doesNotMatch(html,/<article class="landing-search-card[\s\S]*?Ilyen ingatlanom van/);
 });
 
 test('a paused recommendation receipt updates a stale owned profile without another account read',async()=>{

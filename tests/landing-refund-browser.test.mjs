@@ -193,8 +193,9 @@ async function verifyLanding(browser,viewport){
    const title=page.locator('.landing-carousel-item.is-current '+selector+' .landing-title-link');assert.equal(await title.getAttribute('href'),href);assert.match(await title.evaluate(element=>getComputedStyle(element).textDecorationLine),/underline/,'Listing titles look clickable without hovering');
   }
   assert.equal(await page.locator('.landing-search-card .landing-card-cta,.landing-property-card .landing-card-cta').count(),0,'Teaser cards only offer their linked detail, with creation actions outside the carousel');
-  const freeLabels=await page.locator('.landing-post-button .landing-free-label').evaluateAll(elements=>elements.map(element=>{const badge=element.getBoundingClientRect(),button=element.closest('button').getBoundingClientRect(),style=getComputedStyle(element);return{text:element.textContent,font:parseFloat(style.fontSize),right:badge.right,top:badge.top,buttonRight:button.right,buttonTop:button.top,visible:badge.width>0&&badge.height>0&&badge.left>=0&&badge.right<=innerWidth};}));
-  assert.equal(freeLabels.length,2);assert.ok(freeLabels.every(label=>label.visible&&label.text==='Ingyenes'&&label.font>=10&&label.top<label.buttonTop&&Math.abs(label.right-label.buttonRight)<=8),'Both free labels sit readably at their button top-right without clipping');
+  assert.equal(await page.locator('.landing-free-label').count(),0,'Creation buttons no longer have free corner badges');
+  const buyerCta=await page.locator('.landing-find-buyers-button').evaluate(element=>{const style=getComputedStyle(element);return{background:style.backgroundColor,color:style.color,weight:Number(style.fontWeight),font:parseFloat(style.fontSize)};});
+  assert.equal(buyerCta.background,'rgb(46, 65, 54)');assert.equal(buyerCta.color,'rgb(255, 255, 255)');assert.ok(buyerCta.weight>=700&&buyerCta.font>=(viewport.width<=720?12:13),'Finding matching buyers has a strong filled treatment and readable emphasized type');
   await page.evaluate(()=>scrollTo({top:0,behavior:'instant'}));await screenshot(page,`landing-card-actions-${viewport.name}.png`);
   assert.equal(await page.locator('#landing-region-note,.landing-region-status,#landing-region').count(),0,'The main page retains county selection internally without a visible picker');
   await assertLandingRows(page,viewport);

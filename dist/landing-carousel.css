@@ -141,15 +141,15 @@
 .landing-home .landing-compact-showcase .landing-demand-footer,.landing-home .landing-compact-showcase .landing-property-footer{display:flex;flex-direction:row;flex-wrap:nowrap;align-items:center;justify-content:center;gap:12px;margin-top:12px;min-height:44px}
 .landing-home .landing-compact-showcase .landing-demand-footer>.btn{flex:1 1 0;min-width:0}
 .landing-home .landing-compact-showcase .landing-demand-footer>.btn,.landing-home .landing-compact-showcase .landing-property-footer>.btn{position:relative;max-width:100%;font-size:12px;line-height:1.35;min-height:44px;padding:10px 12px;white-space:normal;text-align:center;justify-content:center;text-decoration:none}
-.landing-home .landing-compact-showcase .landing-free-label{position:absolute;right:-5px;top:-16px;padding:3px 7px;border-radius:6px;border:1px solid #aa5a28;background:#fff3dc;color:#77421f;font-size:11px;font-weight:800;line-height:1.25;box-shadow:0 2px 6px #4f321b15;white-space:nowrap;pointer-events:none}
 .landing-home .landing-compact-showcase .landing-post-button{margin-top:0}
+.landing-home .landing-compact-showcase .landing-demand-footer>.landing-find-buyers-button{background:#2e4136;border:1px solid #25392c;color:#fff;font-size:13px;font-weight:750;box-shadow:0 3px 9px #25392c25}
 
 .landing-home .landing-compact-showcase .landing-demand-footer:after{display:none;content:none}
 @media(max-width:720px){
  .landing-home .landing-compact-showcase{--landing-rail-height:calc(var(--landing-card-height) + 2px + 10px + 8px + var(--landing-rail-padding) + var(--landing-footer-gap) + 64px)}
  .landing-home .landing-compact-showcase .landing-demand-footer,.landing-home .landing-compact-showcase .landing-property-footer{gap:12px;margin:var(--landing-footer-gap) 10px 0;min-height:64px;flex:0 0 64px}
  .landing-home .landing-compact-showcase .landing-demand-footer>.btn,.landing-home .landing-compact-showcase .landing-property-footer>.btn{font-size:11px;min-height:40px;padding:8px 10px}
- .landing-home .landing-compact-showcase .landing-free-label{font-size:11px;right:-3px;top:-16px}
+ .landing-home .landing-compact-showcase .landing-demand-footer>.landing-find-buyers-button{font-size:12px}
 }
 
 @media(max-width:360px) and (max-height:620px){
