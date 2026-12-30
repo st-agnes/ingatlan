@@ -22,6 +22,14 @@ test('a tab-local notification intent contains only version, ID, nonce and time 
  assert.equal(clearEmailNotificationIntent('different-nonce',tab),false);assert.ok(loadEmailNotificationIntent(tab,now));
  assert.equal(clearEmailNotificationIntent(intent.nonce,tab),true);assert.equal(loadEmailNotificationIntent(tab,now),null);
 });
+test('email decision and conversation hints remain typed, optional and mutually exclusive through authentication',()=>{
+ for(const options of [{action:'accept'},{action:'reject'},{view:'messages'}]){
+  const [key,value]=Object.entries(options)[0],parsed=parseEmailNotificationRoute('#notifications?notification='+id+'&'+key+'='+value);assert.deepEqual(parsed,{notificationId:id,...options});
+  const tab=storage(),intent=createEmailNotificationIntent(id,Date.now(),options);saveEmailNotificationIntent(intent,tab);assert.deepEqual(loadEmailNotificationIntent(tab),intent);
+ }
+ for(const suffix of ['&action=delete','&action=accept&action=reject','&action=accept&view=messages','&view=messages&view=messages','&view=other','&Action=accept','&action=%61ccept'])assert.deepEqual(parseEmailNotificationRoute('#notifications?notification='+id+suffix),{invalid:true});
+ const intent=createEmailNotificationIntent(id);for(const options of [{action:'delete'},{view:'other'},{action:'accept',view:'messages'}])assert.equal(emailNotificationIntent({...intent,...options}),null);
+});
 test('malformed or denied tab storage cannot create a usable authentication handoff',()=>{
  const tab=storage();for(const raw of ['{','null','[]','"text"','x'.repeat(501)]){tab.map.set(EMAIL_NOTIFICATION_ENTRY_KEY,raw);assert.equal(loadEmailNotificationIntent(tab),null);}
  const denied={getItem(){throw new Error('denied');},setItem(){throw new Error('denied');},removeItem(){throw new Error('denied');}};

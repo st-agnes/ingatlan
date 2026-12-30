@@ -9,6 +9,7 @@ function indexedDatabase() {
  const tables = new Map(), queue = []; let running = null, writeError = null;
  const schedule = () => { if (!running && queue.length) { running = queue.shift(); running.start(); } };
  const factory = {
+  transactionModes: [],
   failWrite(error = Object.assign(new Error('disk full'), {name: 'QuotaExceededError'})) { writeError = error; },
   open() {
    const request = {};
@@ -18,6 +19,7 @@ function indexedDatabase() {
      createObjectStore(name) { tables.set(name, new Map()); },
      close() {},
      transaction(names, mode) {
+      factory.transactionModes.push(mode);
       let active = false, ended = false, count = 0, timer, copy;
       const operations = [];
       const release = () => { clearTimeout(timer); running = null; schedule(); };
@@ -78,6 +80,44 @@ test('ordered originals survive reload and anonymous authentication without loca
  const claimed = await reopened.load('draft-a', {ownerKey: 'owner-a'});
  assert.equal(claimed.ownerKey, 'owner-a'); assert.equal(claimed.photoCapacity, 20); assert.equal(claimed.basePhotoCapacity, 10); assert.equal(claimed.consentedCapacity, 20); assert.equal(claimed.revision, 2);
  assert.equal(await claimed.photos[1].file.text(), 'original 1');
+});
+
+test('verification handoff inspection returns metadata through a readonly transaction without claiming photos', async () => {
+ const {indexedDB, store} = setup({now: () => 123});
+ const staged = {...photo(1), url: 'https://photos.example/owner-a/large', previewUrl: 'https://photos.example/owner-a/preview', uploadedOwnerKey: 'owner-a'};
+ const saved = await store.save('inspect-owned', {ownerKey: 'owner-a', photos: [staged, photo(2)], photoCapacity: 12, consentedCapacity: 12, consentedCredits: 2});
+ const snapshot = await store.inspect('inspect-owned');
+ assert.equal(indexedDB.transactionModes.at(-1), 'readonly');
+ assert.deepEqual(snapshot, {scopeId: 'inspect-owned', ownerKey: 'owner-a', revision: 1, updatedAt: 123, photoIds: [id(1), id(2)], photoCapacity: 12, basePhotoCapacity: 10, consentedCapacity: 12, consentedCredits: 2});
+ assert.doesNotMatch(JSON.stringify(snapshot), /https:|original|photo-1|previewUrl|uploadedOwnerKey|\"file\"/);
+ assert.deepEqual(await store.load('inspect-owned', {ownerKey: 'owner-a'}), saved);
+ const anonymous = await store.save('inspect-anonymous', {photos: [photo(3)]});
+ assert.equal((await store.inspect('inspect-anonymous')).ownerKey, null);
+ assert.deepEqual(await store.load('inspect-anonymous'), anonymous);
+ assert.equal(await store.inspect('absent'), null);
+ assert.equal(indexedDB.transactionModes.at(-1), 'readonly');
+ await rejects(store.inspect('invalid scope'), 'PHOTO_DRAFT_INVALID');
+});
+
+test('verification photo snapshots detect sibling changes to order, consent, ownership and removal', async () => {
+ let clock = 123;
+ const {indexedDB, store} = setup({now: () => clock++});
+ const other = createPropertyPhotoDraftStore({indexedDB, now: () => clock++});
+ const saved = await store.save('inspect-tabs', {photos: [photo(1), photo(2)], photoCapacity: 12});
+ const first = await store.inspect('inspect-tabs');
+ const reordered = await other.save('inspect-tabs', {...saved, photos: [saved.photos[1], saved.photos[0]]});
+ const second = await store.inspect('inspect-tabs');
+ assert.notDeepEqual(second, first); assert.deepEqual(second.photoIds, [id(2), id(1)]);
+ await other.save('inspect-tabs', {...reordered, consentedCapacity: 12, consentedCredits: 2});
+ const approved = await store.inspect('inspect-tabs');
+ assert.notDeepEqual(approved, second); assert.equal(approved.consentedCredits, 2);
+ await other.load('inspect-tabs', {ownerKey: 'owner-a'});
+ const owned = await store.inspect('inspect-tabs');
+ assert.notDeepEqual(owned, approved); assert.equal(owned.ownerKey, 'owner-a');
+ await other.clear('inspect-tabs', {ownerKey: 'owner-a', revision: owned.revision});
+ assert.equal(await store.inspect('inspect-tabs'), null);
+ await other.save('inspect-tabs', {photos: [photo(1), photo(2)], photoCapacity: 12});
+ assert.notDeepEqual(await store.inspect('inspect-tabs'), first);
 });
 
 test('upload results are reusable only for their exact owner and always retain originals', async () => {

@@ -57,6 +57,18 @@ public static class DecisionLifecycle
         else throw new ApiException(400, "Érvénytelen döntésmódosítás.");
     }
 
+    public static void ValidateExpectedIncoming(DecisionInput input, Decision? prior, Decision? incoming,
+        string actorKind, Guid counterpartId, DateTime now)
+    {
+        if (input.ExpectedIncomingDecisionId is not Guid expected) return;
+        var incomingKind = actorKind == "property" ? "search" : actorKind == "search" ? "property" : null;
+        if (expected == Guid.Empty || prior is not null || incoming is null || incoming.Id != expected
+            || incoming.ActorKind != incomingKind || incoming.ActorUserId != counterpartId || !incoming.Liked
+            || incoming.PropertyId != input.PropertyId || incoming.SearchRequestId != input.SearchRequestId
+            || incoming.RetiredAt is not null || LikeRefundPolicy.Deadline(incoming) <= now)
+            throw new ApiException(409, "Ez a kapcsolatfelvételi kérelem már nem válaszolható meg. Frissítsd az oldalt.", "incoming_request_unavailable");
+    }
+
     private static async Task<IResult> ExecuteAsync(DecisionInput input, AppDb db, ClaimsPrincipal principal,
         TimeProvider clock, CancellationToken cancellationToken, DecisionChangeInput? change = null, Guid? sourceId = null)
     {
@@ -87,6 +99,9 @@ public static class DecisionLifecycle
     var prior = pairDecisions.SingleOrDefault(x => x.ActorKind == kind);
 
     var now = NotificationVisits.Normalize(clock.GetUtcNow().UtcDateTime);
+    // Email confirmation names the exact incoming request displayed to the user.
+    // Recheck it under the same owner/pair locks before replay, retirement or billing.
+    ValidateExpectedIncoming(input, prior, pairDecisions.SingleOrDefault(row => row.ActorKind != kind), kind!, counterpartId, now);
     Decision? source = null;
     if (change is not null && sourceId is Guid changingId)
     {

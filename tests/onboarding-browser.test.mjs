@@ -429,13 +429,38 @@ async function verifyEmailAccount(browser,viewport){
   console.log(`Email account ${viewport.name}: same-tab code, public home navigation and pending reload with zero private reads, invalid-code recovery, original draft completion and anonymous password reset passed.`);
  }catch(error){await screenshot(page,`email-account-${viewport.name}-failure.png`);throw error;}finally{await context.close();}
 }
+// Clipboard permission is mocked so this browser case cannot create a permission prompt or read a real clipboard.
+async function verifyEmailClipboardReturn(browser,viewport){
+ const {context,server}=await createFixture(browser,viewport);server.verificationRequired=true;
+ await context.addInitScript(({origin,user})=>{
+  localStorage.setItem('otthonra.api',JSON.stringify({baseUrl:origin,token:'pending-browser-session',verificationRequired:true,pendingUser:{id:user.id,email:user.email},deliveryAvailable:true}));
+  globalThis.__emailClipboard={permission:'granted',text:'123 456',queries:0,reads:0};
+  const query=navigator.permissions.query.bind(navigator.permissions);Object.defineProperty(navigator.permissions,'query',{configurable:true,value:async descriptor=>{if(descriptor.name!=='clipboard-read')return query(descriptor);__emailClipboard.queries++;return{state:__emailClipboard.permission};}});
+  Object.defineProperty(navigator.clipboard,'readText',{configurable:true,value:async()=>{__emailClipboard.reads++;return __emailClipboard.text;}});
+ },{origin,user:server.user});
+ const page=await context.newPage();page.setDefaultTimeout(10000);
+ try{
+  await page.goto(origin+'/#verify-email',{waitUntil:'domcontentloaded'});await page.locator('#email-verification-form').waitFor();await page.bringToFront();assert.deepEqual(await page.evaluate(()=>({reads:__emailClipboard.reads,queries:__emailClipboard.queries})),{reads:0,queries:0},'Rendering never reads the clipboard');
+  // System headless Chromium keeps every page focused and emits no lifecycle
+  // events on bringToFront (see the focused/visible browser probe). Simulate the
+  // OS return event while retaining the browser's real focus/visibility guards.
+  const returnToCode=()=>page.evaluate(()=>{if(document.visibilityState!=='visible'||!document.hasFocus())throw new Error('The verification page must be focused and visible');window.dispatchEvent(new Event('blur'));window.dispatchEvent(new Event('focus'));});
+  for(const [index,permission]of ['prompt','denied','granted'].entries()){
+   await page.evaluate(permission=>{__emailClipboard.permission=permission;document.getElementById('email-verification-code').value='';},permission);await returnToCode();await page.waitForFunction(count=>__emailClipboard.queries>=count,index+1);
+   if(permission==='granted')await page.waitForFunction(()=>document.getElementById('email-verification-code')?.value==='123456');else await pause(100);
+   assert.equal(await page.locator('#email-verification-code').inputValue(),permission==='granted'?'123456':'');assert.equal(await page.evaluate(()=>__emailClipboard.reads),permission==='granted'?1:0,'Prompt/denied permission cannot start a clipboard read');assert.equal(server.codeRequests.length,0,'Automatic fill never submits verification');assert.notEqual(await page.evaluate(()=>document.activeElement?.id),'email-verification-code','Automatic fill does not focus the input or open a keyboard');
+  }
+  await page.locator('#email-verification-code').fill('654321');const counts=await page.evaluate(()=>({reads:__emailClipboard.reads,queries:__emailClipboard.queries}));await returnToCode();await pause(100);assert.equal(await page.locator('#email-verification-code').inputValue(),'654321');assert.deepEqual(await page.evaluate(()=>({reads:__emailClipboard.reads,queries:__emailClipboard.queries})),counts,'A typed value is not read over or replaced on return');assert.equal(server.creates.length,0);assert.equal(server.privateReads.length,0);assert.equal(server.codeRequests.length,0);assert.deepEqual(server.unhandled,[]);console.log(`Email clipboard return ${viewport.name}: granted-only explicit return events fill an empty visible focused field; prompt/denied/typed values never read or submit.`);
+ }catch(error){console.error('Clipboard return state '+viewport.name+': '+JSON.stringify(await page.evaluate(()=>({visibility:document.visibilityState,focused:document.hasFocus(),reads:globalThis.__emailClipboard?.reads,queries:globalThis.__emailClipboard?.queries,permission:globalThis.__emailClipboard?.permission,fieldLength:document.getElementById('email-verification-code')?.value.length})).catch(()=>({unavailable:true}))));await screenshot(page,`email-clipboard-return-${viewport.name}-failure.png`);throw error;}finally{await context.close();}
+}
+
 function selectedScenarios(variable,values,key){
  const requested=process.env[variable];if(requested===undefined)return values;
  const names=new Set(requested.split(',').map(value=>value.trim()).filter(Boolean)),known=new Set(values.map(key));
  if(!names.size||[...names].some(name=>!known.has(name)))throw new Error(`${variable} must list known names: ${[...known].join(', ')}`);
  return values.filter(value=>names.has(key(value)));
 }
-const selectedViewports=selectedScenarios('ONBOARDING_VIEWPORTS',viewports,value=>value.name),selectedVerifications=selectedScenarios('ONBOARDING_CASES',[verifyWizardAuth,verifyTeaserSeeds,verifyCrossTabAuth,verifyDraftOrigins,verifyListingEntryAuth,verifySignedInCreation,verifyEmailAccount],value=>value.name);
+const selectedViewports=selectedScenarios('ONBOARDING_VIEWPORTS',viewports,value=>value.name),selectedVerifications=selectedScenarios('ONBOARDING_CASES',[verifyWizardAuth,verifyTeaserSeeds,verifyCrossTabAuth,verifyDraftOrigins,verifyListingEntryAuth,verifySignedInCreation,verifyEmailAccount,verifyEmailClipboardReturn],value=>value.name);
 const browser=await chromium.launch({headless:true});let failures=0;
 try{for(const viewport of selectedViewports)for(const verify of selectedVerifications){try{await verify(browser,viewport);}catch(error){failures++;console.error(`${verify.name} ${viewport.name}: ${error.stack||error}`);}}}finally{await browser.close();}
 if(failures)process.exitCode=1;

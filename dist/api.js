@@ -103,7 +103,7 @@ async function request(baseUrl, token, path, method = 'GET', body, {signal,cance
       requireCurrentRead(readSignal);
       let payload = null, jsonResponse = false;
       if (raw) { try { payload = JSON.parse(raw); jsonResponse = true; } catch { if (response.ok) throw new Error('Az API érvénytelen JSON-választ küldött.'); } }
-      if (!response.ok) { const error = new Error(errorMessage(payload, response.status, path)); error.status = response.status;if(payload?.code==='listing_paused')error.code='LISTING_PAUSED';if(payload?.code==='email_verification_required')error.code='EMAIL_VERIFICATION_REQUIRED';error.responseFormat=jsonResponse?'json':'non-json';const retryAfter=Number(response.headers?.get?.('Retry-After'));if(response.status===429&&Number.isFinite(retryAfter)&&retryAfter>0)error.retryAfterMs=Math.min(5000,retryAfter*1000); throw error; }
+      if (!response.ok) { const error = new Error(errorMessage(payload, response.status, path)); error.status = response.status;if(payload?.code==='listing_paused')error.code='LISTING_PAUSED';if(payload?.code==='incoming_request_unavailable')error.code='INCOMING_REQUEST_UNAVAILABLE';if(payload?.code==='email_verification_required')error.code='EMAIL_VERIFICATION_REQUIRED';error.responseFormat=jsonResponse?'json':'non-json';const retryAfter=Number(response.headers?.get?.('Retry-After'));if(response.status===429&&Number.isFinite(retryAfter)&&retryAfter>0)error.retryAfterMs=Math.min(5000,retryAfter*1000); throw error; }
       return payload;
     };
     return await Promise.race([transport(), aborted]);
@@ -397,7 +397,7 @@ function notificationFromApi(value={}) {
 function notificationContextFromApi(value={}) {
   const notification=notificationFromApi(value.notification),target=notificationTargetFromApi(value.target??notification.target,notification.kind);
   let item=null;
-  if(value.available===true&&notification.kind==='incoming_like'&&target?.page==='incoming'&&target.entityKind&&target.entityId&&value.item){
+  if(value.available===true&&['incoming_like','incoming_expiring'].includes(notification.kind)&&target?.page==='incoming'&&target.entityKind&&target.entityId&&value.item){
     const raw=value.item,candidate=candidateFromApi(raw,target.entityKind);
     if(candidate.kind==='property')candidate.address='';
     item={...candidate,likedYou:true,likedAt:raw.likedAt,myDecision:['liked','passed'].includes(raw.myDecision)?raw.myDecision:null,matchId:raw.matchId==null?null:String(raw.matchId),compatible:raw.compatible!==false};
@@ -500,7 +500,7 @@ function pendingEmailUser(value){
 export class ApiModel {
   constructor(config) { this.mode = 'api'; this.baseUrl = apiBase(config.baseUrl); this.token = config.token; this.active = null; this.userId = null; this.feedbackScenarioCapability = undefined;this.verificationRequired=config.verificationRequired===true;this.pendingUser=this.verificationRequired?pendingEmailUser(config.pendingUser):null;this.deliveryAvailable=config.deliveryAvailable===true; }
   async call(path, method, body, options) {
-    if(this.verificationRequired&&!['/auth/verify-email','/auth/resend-verification','/auth/verification-status'].includes(path))throw emailVerificationRequired();
+    if(this.verificationRequired&&!['/auth/verify-email','/auth/verify-email-link','/auth/resend-verification','/auth/verification-status'].includes(path))throw emailVerificationRequired();
     let nonce;try{nonce=globalThis.localStorage?.getItem(AUTH_ATTEMPT_KEY);}catch{}
     try{return await request(this.baseUrl, this.token, path, method, body, options);}
     catch(error){
@@ -517,14 +517,23 @@ export class ApiModel {
   }
   async verifyEmailCode(code) {
     if(typeof code!=='string'||!/^\d{6}$/.test(code))throw new Error('Add meg az emailben kapott 6 számjegyű kódot.');
+    return await this.confirmEmail('/auth/verify-email',{code});
+  }
+  async verifyEmailLink(token) {
+    if(typeof token!=='string'||!/^[A-Za-z0-9_-]{32,1024}$/.test(token))throw new Error('Ez a hivatkozás érvénytelen vagy lejárt. Kérj újat.');
+    return await this.confirmEmail('/auth/verify-email-link',{token});
+  }
+  async confirmEmail(path,payload) {
     const config=readConfig();if(!config||config.token!==this.token||config.baseUrl!==this.baseUrl)throw supersededEmailSession();
-    const attempt=beginAuthAttempt(),oldToken=this.token;
-    const result=await request(this.baseUrl,oldToken,'/auth/verify-email','POST',{code});requireCurrentAuthAttempt(attempt);
+    // Confirmation continues this login generation. A different login/logout
+    // or a sibling's completed verification invalidates its captured receipt.
+    const storage=globalThis.localStorage,attempt={storage,attempt:storage.getItem(AUTH_ATTEMPT_KEY),initialConfig:storage.getItem(API_CONFIG_KEY)},oldToken=this.token;
+    const result=await request(this.baseUrl,oldToken,path,'POST',payload);requireCurrentAuthAttempt(attempt);
     const token=result?.accessToken,user=pendingEmailUser(result?.user);
-    if(result?.verified!==true||result.verificationRequired!==false||result.user?.emailVerified!==true||typeof token!=='string'||!token||!user||this.pendingUser?.id&&this.pendingUser.id!==user.id)throw new Error('Az email-megerősítésről nem érkezett érvényes visszaigazolás.');
+    if(result?.verified!==true||result.verificationRequired!==false||result.user?.emailVerified!==true||typeof token!=='string'||!token||!user||(this.pendingUser?.id||this.userId)&&(this.pendingUser?.id||this.userId)!==user.id)throw new Error('Az email-megerősítésről nem érkezett érvényes visszaigazolás.');
     try{attempt.storage.setItem(API_CONFIG_KEY,JSON.stringify({baseUrl:this.baseUrl,token}));}catch{throw new Error('A megerősített munkamenetet nem sikerült menteni. Jelentkezz be újra.');}
     this.token=token;this.verificationRequired=false;this.pendingUser=null;this.userId=user.id;
-    return {verified:true,model:this,user};
+    return {verified:true,model:this,user,authNonce:attempt.attempt};
   }
   async findLocations(query, limit = 8, {kind = 'search',signal} = {}) {
     requireCurrentRead(signal);
@@ -761,10 +770,11 @@ export class ApiModel {
     const result=await this.call(`/feedback/${encodeURIComponent(id)}`,'POST',{reason});
     return {accepted:result.accepted===true,alreadyAnswered:result.alreadyAnswered===true};
   }
-  async decide(item, liked, {allowApproximate=false,resolveMatch=true,listingKey}={}) {
+  async decide(item, liked, {allowApproximate=false,resolveMatch=true,listingKey,expectedIncomingDecisionId}={}) {
     const counterpartKind=item.kind||(this.active?.kind==='property'?'search':'property');
     if(listingKey!=null&&!originFromListing(counterpartKind,listingKey))throw new Error('Érvénytelen hirdetésazonosító.');
-    const result = await this.call('/decisions', 'POST', { propertyId: item.pair.propertyId, searchRequestId: item.pair.searchId, liked: inputBoolean(liked), ...(allowApproximate===true?{allowApproximate:true}:{}), ...(listingKey!=null?{listingKey}:{}) });
+    if(expectedIncomingDecisionId!=null&&(typeof expectedIncomingDecisionId!=='string'||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(expectedIncomingDecisionId)||/^0{8}(?:-0{4}){3}-0{12}$/.test(expectedIncomingDecisionId)))throw new Error('Érvénytelen kapcsolatfelvételi kérelem.');
+    const result = await this.call('/decisions', 'POST', { propertyId: item.pair.propertyId, searchRequestId: item.pair.searchId, liked: inputBoolean(liked), ...(allowApproximate===true?{allowApproximate:true}:{}), ...(listingKey!=null?{listingKey}:{}),...(expectedIncomingDecisionId!=null?{expectedIncomingDecisionId:expectedIncomingDecisionId.toLowerCase()}:{}) });
     let match = result.match ? matchFromApi(result.match,this.userId) : null;
     const matchId = match?.id ?? (result.matchId == null ? null : String(result.matchId).trim() || null);
     if (!match && matchId && resolveMatch !== false) match = (await this.matches({activeOnly:true,matchId})).find(m => m.id === matchId) || null;

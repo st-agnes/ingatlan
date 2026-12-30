@@ -4,7 +4,7 @@ A telepítés az `ingatlan-513620` projekten belül hoz létre egy tesztkörnyez
 
 Az előkészített kód és a CI-ellenőrzés önmagában nem jelenti, hogy az alkalmazás már fut a Google Cloudban. Az első telepítést a projekt tulajdonosa a saját Google Cloud Shelljében végzi el. Ehhez a beszélgetésben nem kell Google-jelszót, hozzáférési tokent vagy szolgáltatásfiók-kulcsot megadni.
 
-Az Amazon SES-es e-mail-küldés külön, alapból kikapcsolt lehetőség. A feladó domain, az engedélyezett tesztcímzettek, a két Secret Manager-titok és a `--ses-email` / GitHub workflow beállítása az [e-mail-útmutatóban](EMAIL.md) található. Az AWS-fiókot és küldési jogosultságot a telepítő nem hozza létre.
+Az Amazon SES-es e-mail-küldés külön konfigurációt igényel. A GitHub TEST telepítési workflow SES-jelölője alapból be van pipálva; parancssorból a mentett konfiguráció vagy a `--ses-email` kapcsoló engedélyezi a küldést. A feladó domain, az engedélyezett tesztcímzettek, a két Secret Manager-titok és a kapcsolók beállítása az [e-mail-útmutatóban](EMAIL.md) található. Az AWS-fiókot és küldési jogosultságot a telepítő nem hozza létre.
 
 ## Első indítás Cloud Shellből
 
