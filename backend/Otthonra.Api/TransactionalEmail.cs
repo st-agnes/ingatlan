@@ -216,7 +216,7 @@ public static class TransactionalEmail
         var name = givenName.Length == 0 ? "Valaki" : givenName;
         var kind = notification is not null && Category(notification.Kind) == category ? notification.Kind : null;
         return kind switch {
-            "incoming_like" => name + " fel szeretné venni veled a kapcsolatot",
+            "incoming_like" => name + " szeretné felvenni veled a kapcsolatot",
             "incoming_expiring" => name + " kapcsolatfelvételi kérelme 24 órán belül lejár!",
             "match_created" => "Kölcsönös az érdeklődés - " + name + " és te most már felvehetitek a kapcsolatot!",
             "message_received" => name + " üzenetet küldött neked",
@@ -227,7 +227,7 @@ public static class TransactionalEmail
             "like_refund" or "feedback_refund" => "Kredit-visszatérítést kaptál",
             "feedback_received" => "Visszajelzés érkezett az ingatlanodra",
             "feedback_completed" or "feedback_expired" => "Visszajelzés-csomagod lezárult",
-            _ => category switch { "verify" => "Erősítsd meg az e-mail-címedet", "reset" => "Új jelszó beállítása", "contact" => "Új kapcsolatfelvételi kérelem", "match" => "Kölcsönös az érdeklődés!", "message" => "Olvasatlan üzeneted érkezett", "discovery" => "Új ajánlások várnak rád", _ => "Új értesítésed érkezett" }
+            _ => category switch { "verify" => "Erősítsd meg az e-mail-címedet", "reset" => "Új jelszó beállítása", "contact" => "Új kapcsolatfelvételi kérelem", "match" => "Kölcsönös az érdeklődés!", "message" => "Új üzeneted érkezett", "discovery" => "Új ajánlások várnak rád", _ => "Új értesítésed érkezett" }
         };
     }
 }
