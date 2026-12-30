@@ -4,10 +4,15 @@ import {parseEmailRoute,emailPreferences,normalizeEmailSettings,emailActionMarku
 const token='a'.repeat(43),preferences={contactRequests:true,matches:true,messages:false,discovery:true,accountActivity:false};
 test('public email actions accept one bounded opaque token without retaining email or arbitrary return URLs',()=>{
  for(const mode of ['reset-password','email-unsubscribe'])assert.deepEqual(parseEmailRoute(`#${mode}?token=${token}&email=hidden@example.test&return=https://outside.test`),{mode,token});
- assert.deepEqual(parseEmailRoute('#verify-email'),{mode:'verify-email',token:null});assert.equal(parseEmailRoute('#verify-email?token='+token),null);
+ assert.deepEqual(parseEmailRoute('#verify-email'),{mode:'verify-email',token:null});assert.deepEqual(parseEmailRoute('#verify-email?token='+token),{mode:'verify-email',token});
  assert.deepEqual(parseEmailRoute('#forgot-password'),{mode:'forgot-password',token:null});
  for(const query of ['token=x','token='+token+'&token='+token,'token=%3Cscript%3E','token='+token+'.x'])assert.equal(parseEmailRoute('#reset-password?'+query).token,null);
  for(const route of ['#landing','#login','#verify-email/other','#verify-email?token='+token+'#other','#verify-email?'+ 'x'.repeat(2050)])assert.equal(parseEmailRoute(route),null);
+});
+test('verification links require one opaque token and expose only an explicit POST confirmation',()=>{
+ for(const query of ['token=x','token='+token+'&token='+token,'token='+token+'&email=private@example.test','token='+token+'&return=https://outside.test','token='+token+'.x'])assert.deepEqual(parseEmailRoute('#verify-email?'+query),{mode:'verify-email',token:null,invalid:true});
+ const html=emailVerificationMarkup({pending:true,link:true,canConfirm:true,token});assert.match(html,/id="email-verification-link-form" method="post"/);assert.match(html,/type="submit">Email-cím megerősítése/);assert.doesNotMatch(html,new RegExp(token));assert.doesNotMatch(html,/<input|autofocus|class="modal-actions"|href=/);
+ for(const state of [{link:true,canConfirm:false},{invalidLink:true}])assert.doesNotMatch(emailVerificationMarkup(state),/<form/);
 });
 test('notification preferences retain explicit false and reject incomplete or nonboolean server settings',()=>{
  assert.deepEqual(emailPreferences(preferences,{strict:true}),preferences);assert.equal(emailPreferences({messages:false}).messages,false);

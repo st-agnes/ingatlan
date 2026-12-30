@@ -42,6 +42,19 @@ test('six-digit email verification changes only the exact pending session after 
  for(const code of ['12345','1234567','12a456',123456])await assert.rejects(api.verifyEmailCode(code));assert.equal(calls,0);
  const receipt=await api.verifyEmailCode('123456');assert.equal(receipt.verified,true);assert.equal(receipt.model,api);assert.equal(api.verificationRequired,false);assert.equal(api.pendingUser,null);assert.equal(api.token,'verified-token');assert.equal(JSON.parse(globalThis.localStorage.getItem(API_CONFIG_KEY)).token,'verified-token');assert.equal(calls,1);
 });
+test('verification links post only the explicit opaque token under the existing account session',async()=>{
+ globalThis.localStorage=storage();const token='v'.repeat(64),config={baseUrl:'https://api.example.hu',token:'pending-token',verificationRequired:true,pendingUser:{id:profile.id,email:profile.email}};globalThis.localStorage.setItem(API_CONFIG_KEY,JSON.stringify(config));globalThis.localStorage.setItem('otthonra.auth.attempt','current-login-generation');const api=new ApiModel(config),calls=[];
+ globalThis.fetch=async(url,options)=>{calls.push({url,options});return response({accessToken:'verified-token',verified:true,verificationRequired:false,user:{...profile,emailVerified:true}});};
+ for(const invalid of ['', 'short', 'v'.repeat(1025), token+'.',null])await assert.rejects(api.verifyEmailLink(invalid));assert.equal(calls.length,0);
+ const receipt=await api.verifyEmailLink(token);assert.equal(calls.length,1);assert.equal(calls[0].url,'https://api.example.hu/api/auth/verify-email-link');assert.equal(calls[0].options.method,'POST');assert.equal(calls[0].options.headers.Authorization,'Bearer pending-token');assert.deepEqual(JSON.parse(calls[0].options.body),{token});assert.equal(receipt.verified,true);assert.equal(receipt.user.id,profile.id);assert.equal(api.verificationRequired,false);assert.equal(globalThis.localStorage.getItem('otthonra.auth.attempt'),'current-login-generation');assert.doesNotMatch(globalThis.localStorage.getItem(API_CONFIG_KEY),new RegExp(token));
+});
+test('expired or wrong-account links preserve the current session and late links cannot replace another login',async()=>{
+ for(const fail of ['invalid','wrong-account','logout','nonce','sibling']){
+  globalThis.localStorage=storage();const config={baseUrl:'https://api.example.hu',token:'pending-token',verificationRequired:true,pendingUser:{id:profile.id,email:profile.email}},raw=JSON.stringify(config);globalThis.localStorage.setItem(API_CONFIG_KEY,raw);globalThis.localStorage.setItem('otthonra.auth.attempt','login-one');const api=new ApiModel(config);let finish;
+  globalThis.fetch=async()=>await new Promise(resolve=>{finish=()=>resolve(fail==='invalid'?response({message:'Ez a hivatkozás érvénytelen vagy lejárt. Kérj újat.'},400):response({accessToken:'verified-token',verified:true,verificationRequired:false,user:{...profile,id:fail==='wrong-account'?'another-account':profile.id,emailVerified:true}}));});
+  const pending=api.verifyEmailLink('l'.repeat(64));await Promise.resolve();if(fail==='logout')disconnectApi();if(fail==='nonce')globalThis.localStorage.setItem('otthonra.auth.attempt','login-two');if(fail==='sibling')globalThis.localStorage.setItem(API_CONFIG_KEY,JSON.stringify({baseUrl:config.baseUrl,token:'sibling-full-session'}));finish();await assert.rejects(pending);assert.equal(api.token,'pending-token');assert.equal(api.verificationRequired,true);if(['invalid','wrong-account'].includes(fail))assert.equal(globalThis.localStorage.getItem(API_CONFIG_KEY),raw);assert.notEqual(JSON.parse(globalThis.localStorage.getItem(API_CONFIG_KEY)||'null')?.token,'verified-token');
+ }
+});
 test('a late OTP response cannot replace a different login or resurrect a logged-out session',async()=>{
  for(const logout of [false,true]){
   globalThis.localStorage=storage();const config={baseUrl:'https://api.example.hu',token:'pending-token',verificationRequired:true,pendingUser:{id:profile.id,email:profile.email}};globalThis.localStorage.setItem(API_CONFIG_KEY,JSON.stringify(config));const api=new ApiModel(config);let release;
@@ -1947,4 +1960,14 @@ test('photo-only attachment sends no stale listing attributes or purchase data a
  globalThis.fetch=async(url,options)=>{calls++;assert.equal(url,`https://api.example.hu/api/properties/${ids.property}/photos`);assert.equal(options.method,'PUT');assert.deepEqual(JSON.parse(options.body),{images});return response({...property,ownerId:ids.user,title:'A közben átírt cím',price:99000000,images});};const saved=await api.attachPropertyPhotos(ids.property,{images,title:'Régi cím',price:1,photoPurchaseCredits:100});assert.equal(saved.title,'A közben átírt cím');assert.equal(saved.price,99);assert.equal(calls,1);
  for(const invalid of [undefined,['http://unsafe.test/a'],[images[0],images[0]],Array.from({length:111},(_,i)=>'https://photos.test/'+i)])await assert.rejects(api.attachPropertyPhotos(ids.property,{images:invalid}));assert.equal(calls,1);
  globalThis.fetch=async()=>response({...property,ownerId:'another-owner',images});await assert.rejects(api.attachPropertyPhotos(ids.property,{images}),/visszaigazolás/);
+});
+
+
+test('email decision confirmation carries an optional exact incoming source while ordinary decisions omit it',async()=>{
+ globalThis.localStorage=storage();const api=adapter(),item={kind:'property',pair:{propertyId:ids.property,searchId:ids.search}},source='abcdef12-3456-4789-8abc-123456789012',writes=[];api.userId=ids.user;
+ globalThis.fetch=async(_url,options)=>{writes.push(JSON.parse(options.body));return response({recorded:true,charged:0});};
+ await api.decide(item,false,{resolveMatch:false});assert.equal(Object.hasOwn(writes[0],'expectedIncomingDecisionId'),false);
+ await api.decide(item,true,{resolveMatch:false,expectedIncomingDecisionId:source.toUpperCase()});assert.equal(writes[1].expectedIncomingDecisionId,source);assert.equal(writes[1].liked,true);
+ for(const invalid of ['other','00000000-0000-0000-0000-000000000000',source+'.'])await assert.rejects(api.decide(item,true,{expectedIncomingDecisionId:invalid}));assert.equal(writes.length,2);
+ globalThis.fetch=async()=>response({code:'incoming_request_unavailable',message:'Ez a kérelem már nem válaszolható meg.'},409);await assert.rejects(api.decide(item,true,{expectedIncomingDecisionId:source}),error=>error.status===409&&error.code==='INCOMING_REQUEST_UNAVAILABLE');
 });

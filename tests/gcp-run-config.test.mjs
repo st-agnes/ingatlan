@@ -179,7 +179,7 @@ test('the Actions deploy command uses the checked default without changing GCP_D
   const workflow = await readFile(new URL('../.github/workflows/deploy-dev.yml', import.meta.url), 'utf8');
   assert.match(workflow, /use_google_geocoding:\s+description:[^\n]+\s+type: boolean\s+default: true/);
   assert.match(workflow, /use_r2_images:\s+description:[^\n]+\s+type: boolean\s+default: true/);
-  assert.match(workflow, /use_ses_email:\s+description:[^\n]+\s+type: boolean\s+default: false/);
+  assert.match(workflow, /use_ses_email:\s+description:[^\n]+\s+type: boolean\s+default: true/);
   const step = workflow.split('- name: Build and deploy the test API and frontend')[1];
   assert.match(step, /USE_GOOGLE_GEOCODING: \$\{\{ inputs\.use_google_geocoding \}\}/);
   assert.match(step, /USE_R2_IMAGES: \$\{\{ inputs\.use_r2_images \}\}/);

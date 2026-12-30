@@ -30,6 +30,7 @@ public sealed record EmailTokenInput(string? Token);
 public sealed record ResetEmailPasswordInput(string? Token, string? Password);
 public sealed record EmailPreferencesInput(EmailPreferences? Preferences);
 public sealed record EmailUnsubscribePayload(Guid UserId, string Email, string Category, DateTime ExpiresAt);
+public sealed record EmailVerificationLinkPayload(Guid UserId, string Email, string ChallengeHash, DateTime ExpiresAt);
 
 public static class AccountEmail
 {
@@ -109,6 +110,11 @@ public static class AccountEmail
             var user = await VerifyCodeAsync(db, principal.UserId(), input.Code, secrets, ct);
             return Results.Ok(sessions.Create(user, settings));
         }).RequireAuthorization("EmailChallenge").RequireRateLimiting("email-code");
+        app.MapPost("/api/auth/verify-email-link", async (EmailTokenInput input, AppDb db, ClaimsPrincipal principal, EmailSettings settings, EmailSecrets secrets, AccountSessions sessions, CancellationToken ct) =>
+        {
+            var user = await VerifyLinkAsync(db, principal.UserId(), input.Token, secrets, ct);
+            return Results.Ok(sessions.Create(user, settings));
+        }).RequireAuthorization("EmailChallenge").RequireRateLimiting("email-code");
         auth.MapPost("/reset-password", async (ResetEmailPasswordInput input, AppDb db, CancellationToken ct) =>
         {
             Rules.Password(input.Password!); await ConsumeAsync(db, input.Token, ResetPurpose, input.Password, ct);
@@ -183,8 +189,54 @@ public static class AccountEmail
             if (token.Attempts >= 5) token.ConsumedAt = now;
             await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); throw InvalidCode();
         }
+        await CompleteVerificationAsync(db, user, token, now, ct);
+        await tx.CommitAsync(ct); return user;
+    }
+    public static string VerificationLink(User user, EmailOutboxItem row, EmailSettings settings, EmailSecrets secrets)
+    {
+        if (!Uri.TryCreate(settings.PublicOrigin, UriKind.Absolute, out var origin) || origin.UserInfo != "" || origin.Query != "" || origin.Fragment != ""
+            || origin.AbsolutePath != "/" || !(origin.Scheme == "https" || settings.Development && origin.Scheme == "http" && origin.IsLoopback))
+            throw new InvalidOperationException("Verification links require a trusted public origin.");
+        const string prefix = "account:";
+        if (row.Category != VerificationPurpose || row.UserId != user.Id || row.Recipient != user.Email || !row.EventKey.StartsWith(prefix, StringComparison.Ordinal)
+            || !ValidChallengeHash(row.EventKey[prefix.Length..])) throw InvalidToken();
+        var payload = new EmailVerificationLinkPayload(user.Id, user.Email, row.EventKey[prefix.Length..], row.CreatedAt.AddMinutes(15));
+        return origin.AbsoluteUri + "#verify-email?token=" + Uri.EscapeDataString(secrets.Protect(JsonSerializer.Serialize(payload), "verification-link"));
+    }
+    public static EmailVerificationLinkPayload DecodeVerificationLink(string? value, EmailSecrets secrets, DateTime now)
+    {
+        try
+        {
+            if (value is null || value.Length is < 32 or > 1024 || value.Any(c => !(c is >= 'A' and <= 'Z' or >= 'a' and <= 'z' or >= '0' and <= '9' or '_' or '-')))
+                throw InvalidToken();
+            var payload = JsonSerializer.Deserialize<EmailVerificationLinkPayload>(secrets.Unprotect(value, "verification-link"));
+            if (payload is null || payload.UserId == Guid.Empty || payload.Email is null || !EmailSettings.ValidAddress(payload.Email)
+                || !ValidChallengeHash(payload.ChallengeHash) || payload.ExpiresAt <= now) throw InvalidToken();
+            return payload;
+        }
+        catch (Exception error) when (error is CryptographicException or FormatException or JsonException or ArgumentException) { throw InvalidToken(); }
+    }
+    public static async Task<User> VerifyLinkAsync(AppDb db, Guid userId, string? value, EmailSecrets secrets, CancellationToken ct)
+    {
+        var payload = DecodeVerificationLink(value, secrets, DateTime.UtcNow);
+        // A link proves only this challenge in the already authenticated account.
+        if (payload.UserId != userId) throw InvalidToken();
+        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+        var user = await LockUserAsync(db, userId, ct);
+        var now = DateTime.UtcNow;
+        if (user.EmailVerifiedAt is not null || user.Email != payload.Email || payload.ExpiresAt <= now) throw InvalidToken();
+        var token = await db.Set<EmailToken>().Where(row => row.UserId == userId && row.Purpose == VerificationPurpose && row.Email == user.Email && row.ConsumedAt == null)
+            .OrderByDescending(row => row.CreatedAt).FirstOrDefaultAsync(ct);
+        if (token is null || token.Hash != payload.ChallengeHash || token.ExpiresAt != payload.ExpiresAt || token.ExpiresAt <= now || token.Attempts >= 5) throw InvalidToken();
+        await CompleteVerificationAsync(db, user, token, now, ct);
+        await tx.CommitAsync(ct); return user;
+    }
+    private static bool ValidChallengeHash(string? value) => value is { Length: 64 } && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
+    private static async Task CompleteVerificationAsync(AppDb db, User user, EmailToken token, DateTime now, CancellationToken ct)
+    {
+        // Keep the pending session valid for a lost-response retry, as in code verification.
         token.ConsumedAt = now; user.EmailVerifiedAt = now;
-        await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); return user;
+        await db.SaveChangesAsync(ct);
     }
     private static ApiException InvalidCode() => new(400, "A megerősítő kód hibás vagy lejárt. Ellenőrizd a kódot, vagy kérj újat.");
     public static async Task<User> LockUserAsync(AppDb db, Guid id, CancellationToken ct)

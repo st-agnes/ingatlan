@@ -210,5 +210,24 @@ public static class TransactionalEmail
                 AvailableAt = category == "message" ? now.AddMinutes(5) : category == "discovery" ? now.AddHours(23) : now });
         }
     }
-    public static string Subject(string category) => category switch { "verify" => "Erősítsd meg az e-mail-címedet", "reset" => "Új jelszó beállítása", "contact" => "Új kapcsolatfelvételi kérelem", "match" => "Kölcsönös az érdeklődés!", "message" => "Olvasatlan üzeneted érkezett", "discovery" => "Új ajánlások várnak rád", _ => "Új értesítésed érkezett" };
+    public static string Subject(string category, UserNotification? notification = null, string? counterpartGivenName = null)
+    {
+        var givenName = PublicProfile.GivenName(counterpartGivenName);
+        var name = givenName.Length == 0 ? "Valaki" : givenName;
+        var kind = notification is not null && Category(notification.Kind) == category ? notification.Kind : null;
+        return kind switch {
+            "incoming_like" => name + " fel szeretné venni veled a kapcsolatot",
+            "incoming_expiring" => name + " kapcsolatfelvételi kérelme 24 órán belül lejár!",
+            "match_created" => "Kölcsönös az érdeklődés - " + name + " és te most már felvehetitek a kapcsolatot!",
+            "message_received" => name + " üzenetet küldött neked",
+            "discovery_available" when notification!.EntityKind == "search" => "Új ingatlanok várnak rád",
+            "discovery_available" when notification!.EntityKind == "property" => "Új potenciális vevőket találtunk az ingatlanodhoz",
+            "photo_expired" => "A hirdetésed képei lejártak - újítsd meg őket, mielőtt nem késő!",
+            "credit_added" => "A fiókodban krediteket írtunk jóvá",
+            "like_refund" or "feedback_refund" => "Kredit-visszatérítést kaptál",
+            "feedback_received" => "Visszajelzés érkezett az ingatlanodra",
+            "feedback_completed" or "feedback_expired" => "Visszajelzés-csomagod lezárult",
+            _ => category switch { "verify" => "Erősítsd meg az e-mail-címedet", "reset" => "Új jelszó beállítása", "contact" => "Új kapcsolatfelvételi kérelem", "match" => "Kölcsönös az érdeklődés!", "message" => "Olvasatlan üzeneted érkezett", "discovery" => "Új ajánlások várnak rád", _ => "Új értesítésed érkezett" }
+        };
+    }
 }

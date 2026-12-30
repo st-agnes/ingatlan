@@ -14,7 +14,7 @@ on:
       use_ses_email:
         description: 'SES levélküldés bekapcsolása teljes DEV konfigurációval, címzettlistával és meglévő titkokkal'
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: read

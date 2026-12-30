@@ -119,6 +119,17 @@ export function createPropertyPhotoDraftStore({indexedDB = globalThis.indexedDB,
   return value;
  }
  return {
+  async inspect(scopeId) {
+   const key = scopeKey(scopeId);
+   return transaction('readonly', async records => {
+    const current = await requestResult(records.get(key)); if (!current) return null;
+    // Verification handoffs compare local metadata without claiming ownership
+    // or returning image originals, file names or account-scoped image URLs.
+    return {scopeId: key, ownerKey: current.ownerKey ?? null, revision: current.revision || 0, updatedAt: current.updatedAt ?? null,
+     photoIds: current.photos.map(photo => photo.id), photoCapacity: current.photoCapacity, basePhotoCapacity: current.basePhotoCapacity ?? 10,
+     consentedCapacity: current.consentedCapacity ?? null, consentedCredits: current.consentedCredits ?? null};
+   });
+  },
   async load(scopeId, {ownerKey: requestedOwner = null, allowOwnerChange = false} = {}) {
    const key = scopeKey(scopeId), owner = ownerKey(requestedOwner);
    return transaction('readwrite', async (records, usage) => {
@@ -180,6 +191,7 @@ export function createPropertyPhotoDraftStore({indexedDB = globalThis.indexedDB,
 
 let defaultStore;
 const sharedStore = () => defaultStore ||= createPropertyPhotoDraftStore();
+export const inspectPropertyPhotoDraft = scopeId => sharedStore().inspect(scopeId);
 export const loadPropertyPhotoDraft = (scopeId, options) => sharedStore().load(scopeId, options);
 export const savePropertyPhotoDraft = (scopeId, draft) => sharedStore().save(scopeId, draft);
 export const clearPropertyPhotoDraft = (scopeId, options) => sharedStore().clear(scopeId, options);

@@ -679,7 +679,8 @@ public record RegisterInput(string? Name, string Email, string Password, string?
 public record LoginInput(string Email, string Password);
 public record ProfileInput(string? Name, string Email, string? Phone, string? FirstName = null, string? LastName = null);
 public record ActiveInput(string Kind, Guid Id);
-public record DecisionInput(Guid PropertyId, Guid SearchRequestId, bool Liked, bool AllowApproximate = false, string? ListingKey = null);
+public record DecisionInput(Guid PropertyId, Guid SearchRequestId, bool Liked, bool AllowApproximate = false, string? ListingKey = null,
+    Guid? ExpectedIncomingDecisionId = null);
 public sealed record DecisionActivityReceipt(string Kind, Guid Id,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PendingIncomingLikeCount = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? UnseenMatchCount = null,

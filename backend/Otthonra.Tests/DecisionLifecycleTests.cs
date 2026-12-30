@@ -60,6 +60,74 @@ public sealed class DecisionLifecycleTests
             Assert.Throws<ApiException>(() => DecisionLifecycle.ValidateChange(source, Row(true, Now.AddDays(-1)), action, Now));
     }
     [Theory]
+    [InlineData("search", true)]
+    [InlineData("search", false)]
+    [InlineData("property", true)]
+    [InlineData("property", false)]
+    public void EmailReplyRequiresTheExactCurrentIncomingRequestForEitherAnswer(string actorKind, bool liked)
+    {
+        var counterpartId = Guid.NewGuid(); var propertyId = Guid.NewGuid(); var searchId = Guid.NewGuid();
+        var incoming = new Decision { ActorKind = actorKind == "search" ? "property" : "search", ActorUserId = counterpartId,
+            PropertyId = propertyId, SearchRequestId = searchId, Liked = true, CreatedAt = Now.AddDays(-1) };
+        var input = new DecisionInput(propertyId, searchId, liked, ExpectedIncomingDecisionId: incoming.Id);
+        DecisionLifecycle.ValidateExpectedIncoming(input, null, incoming, actorKind, counterpartId, Now);
+        Assert.Null(incoming.RetiredAt); Assert.True(incoming.Liked); Assert.Equal(Now.AddDays(-1), incoming.CreatedAt);
+    }
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("empty")]
+    [InlineData("replaced")]
+    [InlineData("owner")]
+    [InlineData("kind")]
+    [InlineData("property")]
+    [InlineData("search")]
+    [InlineData("not-liked")]
+    [InlineData("retired")]
+    [InlineData("answered")]
+    public void EmailReplyRejectsStaleWrongPairOrAlreadyAnsweredSources(string mismatch)
+    {
+        var counterpartId = Guid.NewGuid(); var propertyId = Guid.NewGuid(); var searchId = Guid.NewGuid();
+        Decision? incoming = new() { ActorKind = "property", ActorUserId = counterpartId, PropertyId = propertyId,
+            SearchRequestId = searchId, Liked = true, CreatedAt = Now.AddDays(-1) };
+        var input = new DecisionInput(propertyId, searchId, true, ExpectedIncomingDecisionId: incoming.Id);
+        Decision? prior = null;
+        if (mismatch == "missing") incoming = null;
+        else if (mismatch == "empty") input = input with { ExpectedIncomingDecisionId = Guid.Empty };
+        else if (mismatch == "replaced") incoming.Id = Guid.NewGuid();
+        else if (mismatch == "owner") incoming.ActorUserId = Guid.NewGuid();
+        else if (mismatch == "kind") incoming.ActorKind = "search";
+        else if (mismatch == "property") incoming.PropertyId = Guid.NewGuid();
+        else if (mismatch == "search") incoming.SearchRequestId = Guid.NewGuid();
+        else if (mismatch == "not-liked") incoming.Liked = false;
+        else if (mismatch == "retired") incoming.RetiredAt = Now.AddSeconds(-1);
+        else prior = Row(false, Now.AddMinutes(-1));
+        var error = Assert.Throws<ApiException>(() => DecisionLifecycle.ValidateExpectedIncoming(input, prior, incoming, "search", counterpartId, Now));
+        Assert.Equal(409, error.Status); Assert.Equal("incoming_request_unavailable", error.Code);
+    }
+    [Fact]
+    public void EmailReplyDeadlineRejectsAtTheExactExpiryBeforeItCanBecomeANewInterest()
+    {
+        var counterpartId = Guid.NewGuid();
+        var incoming = new Decision { ActorKind = "property", ActorUserId = counterpartId, PropertyId = Guid.NewGuid(),
+            SearchRequestId = Guid.NewGuid(), Liked = true, CreatedAt = Now.AddDays(-LikeRefundPolicy.ResponseDays) };
+        var input = new DecisionInput(incoming.PropertyId, incoming.SearchRequestId, true, ExpectedIncomingDecisionId: incoming.Id);
+        DecisionLifecycle.ValidateExpectedIncoming(input, null, incoming, "search", counterpartId, Now.AddTicks(-1));
+        var error = Assert.Throws<ApiException>(() => DecisionLifecycle.ValidateExpectedIncoming(input, null, incoming, "search", counterpartId, Now));
+        Assert.Equal(409, error.Status); Assert.Equal("incoming_request_unavailable", error.Code);
+        Assert.Null(incoming.RetiredAt); Assert.Equal(Now, LikeRefundPolicy.Deadline(incoming));
+    }
+    [Fact]
+    public void OrdinaryDiscoveryWithoutAnExpectedIncomingSourceKeepsItsExistingDecisionSemantics()
+    {
+        var input = new DecisionInput(Guid.NewGuid(), Guid.NewGuid(), true);
+        Assert.Null(input.ExpectedIncomingDecisionId);
+        DecisionLifecycle.ValidateExpectedIncoming(input, null, null, "search", Guid.NewGuid(), Now);
+        DecisionLifecycle.ValidateExpectedIncoming(input, Row(false, Now.AddDays(-1)), Row(true, Now.AddDays(-30)), "search", Guid.NewGuid(), Now);
+        var oldBody = System.Text.Json.JsonSerializer.Serialize(new { propertyId = input.PropertyId, searchRequestId = input.SearchRequestId, liked = false });
+        var parsed = System.Text.Json.JsonSerializer.Deserialize<DecisionInput>(oldBody, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
+        Assert.Null(parsed.ExpectedIncomingDecisionId); Assert.Null(parsed.ListingKey); Assert.False(parsed.Liked);
+    }
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public void RejectedReviewUsesTheSameRankKeysetWithoutOffsetsOrHistoricalRows(bool buyer)
