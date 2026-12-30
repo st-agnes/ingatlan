@@ -160,9 +160,63 @@ public sealed class EmailDeliveryService(IServiceScopeFactory scopes, EmailSetti
         else await states.ExecuteUpdateAsync(setters => setters.SetProperty(state => state.LeaseId, (Guid?)null).SetProperty(state => state.LeaseUntil, (DateTime?)null), ct);
         await tx.CommitAsync(ct);
     }
+    // TEMPORARY: literal content of the user-supplied Atlassian message for a
+    // Gmail extraction experiment, with only the two logos replaced. The historical code is fixed
+    // and cannot verify an app account. Only the configured DEV sink receives it;
+    // production, ordinary development and automated capture retain our template.
+    private const string DevVerificationProbeSubject = "Verifying it's you";
+    private static readonly string DevVerificationProbeText = """
+Atlassian
+[https://post-office-rml-frontend.prod-east.frontend.public.atl-paas.net/assets/summit-logo-new.ee27f4ed.png]https://www.atlassian.com
+
+--------------------------------------------------------------------------------
+
+[https://post-office-rml-frontend.prod-east.frontend.public.atl-paas.net/assets/signup-verify-people.5d7794a1.png]
+
+
+HI STARK ÁGNES, YOU'RE NEARLY THERE!
+
+As an added layer of security, you're required to verify your identity.
+
+Your verification code is:
+
+80197585
+
+--------------------------------------------------------------------------------
+
+This message was sent to you by Atlassian
+Atlassian
+[https://post-office-rml-frontend.prod-east.frontend.public.atl-paas.net/assets/summit-logo.ee27f4ed.png]https://www.atlassian.com
+""".ReplaceLineEndings("\r\n");
+    private static readonly string DevVerificationProbeHtml = """
+<!DOCTYPE html>
+<html lang="en"><head><style type="text/css">
+/* CLIENT-SPECIFIC STYLES */
+#outlook a{padding:0;} /* Force Outlook to provide a "view in browser" message */
+.ReadMsgBody{width:100%;} .ExternalClass{width:100%;} /* Force Hotmail to display emails at full width */
+.ExternalClass, .ExternalClass p, .ExternalClass span, .ExternalClass font, .ExternalClass td, .ExternalClass div {line-height: 100%;} /* Force Hotmail to display normal line spacing */
+body, table, td, a{-webkit-text-size-adjust:100%; -ms-text-size-adjust:100%;} /* Prevent WebKit and Windows mobile changing default text sizes */
+table, td{mso-table-lspace:0pt; mso-table-rspace:0pt;} /* Remove spacing between tables in Outlook 2007 and up */
+img{-ms-interpolation-mode:bicubic;} /* Allow smoother rendering of resized image in Internet Explorer */
+/* RESET STYLES */
+body{margin:0; padding:0;}
+img{border:0; line-height:100%; outline:none; text-decoration:none;}
+table{border-collapse:collapse !important;}
+body{height:100% !important; margin:0; padding:0; width:100% !important;}
+/* iOS BLUE LINKS */
+.appleBody a {color:#68440a; text-decoration: none;}
+.appleFooter a {color:#999999; text-decoration: none;}
+</style></head><body style="-webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; margin: 0; padding: 0; font-family: -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Oxygen,Ubuntu,Fira Sans,Droid Sans,Helvetica Neue,sans-serif; font-size: 14px; font-weight: 400; letter-spacing: -0.005em; color: #091E42; line-height: 20px; background: #FFFFFF; height: 100%; width: 100%;"><table cellpadding="0" cellspacing="0" style="-webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; mso-table-lspace: 0pt; mso-table-rspace: 0pt; background-color: #F7F8F9; width: 100%; border-collapse: collapse;" data-testid="outer-table" role="presentation" width="100%" bgcolor="#F7F8F9"><tbody><tr><td style="-webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; mso-table-lspace: 0pt; mso-table-rspace: 0pt; padding: 0 40px;"><table style="-webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; mso-table-lspace: 0pt; mso-table-rspace: 0pt; width: 520px; margin: 40px auto; padding: 42px; background-color: #ffffff; color: #172b4d; font-family: SF Pro, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Noto Sans, Oxygen, Ubuntu, Droid Sans, Helvetica Neue, sans-serif; font-size: 14px; font-style: normal; font-weight: 400; line-height: 1.42857142857143; letter-spacing: -.005em; text-decoration-skip: ink; text-align: initial; box-sizing: border-box; border-collapse: collapse;" cellpadding="0" cellspacing="0" data-testid="inner-table" role="presentation" width="520" bgcolor="#ffffff" align="initial"><tbody><tr><td style="-webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; mso-table-lspace: 0pt; mso-table-rspace: 0pt;"><div style="vertical-align:top;box-sizing:border-box;padding:0 10px;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Oxygen,Ubuntu,Fira Sans,Droid Sans,Helvetica Neue,sans-serif;font-size:14px;font-weight:400;letter-spacing:-0.005em;color:#091E42;line-height:20px"><div style="padding-top:30px;padding-bottom:20px;vertical-align:top;text-align:center"><a href="https://www.atlassian.com" style="-webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; border: none; background: transparent; color: #0052CC; text-decoration: none;"><img src="https://post-office-rml-frontend.prod-east.frontend.public.atl-paas.net/assets/summit-logo-new.ee27f4ed.png" height="30" alt="Atlassian" style="-ms-interpolation-mode: bicubic; line-height: 100%; outline: none; text-decoration: none; align-content: center; border: 0;"></a></div><hr role="presentation" style="margin-top:24px;margin-bottom:24px;border:0;border-bottom:1px solid #C1C7D0"><table width="100%" border="0" cellspacing="0" cellpadding="0" style="-webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; mso-table-lspace: 0pt; mso-table-rspace: 0pt; border-collapse: collapse;"><tr><td align="center" style="-webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; mso-table-lspace: 0pt; mso-table-rspace: 0pt;"><img src="https://post-office-rml-frontend.prod-east.frontend.public.atl-paas.net/assets/signup-verify-people.5d7794a1.png" alt height="175" style="-ms-interpolation-mode: bicubic; border: 0; line-height: 100%; outline: none; text-decoration: none;"></td></tr></table><h1 style="margin-bottom:0;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Oxygen,Ubuntu,Fira Sans,Droid Sans,Helvetica Neue,sans-serif;font-size:24px;font-weight:500;letter-spacing:-0.01em;color:#172B4D;line-height:28px;margin-top:40px">Hi Stark Ágnes, you&#x27;re nearly there!</h1><p style="font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Oxygen,Ubuntu,Fira Sans,Droid Sans,Helvetica Neue,sans-serif;font-size:14px;font-weight:400;letter-spacing:-0.005em;color:#091E42;line-height:20px;margin-top:12px">As an added layer of security, you&#x27;re required to verify your identity.</p><p style="font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Oxygen,Ubuntu,Fira Sans,Droid Sans,Helvetica Neue,sans-serif;font-size:14px;font-weight:400;letter-spacing:-0.005em;color:#091E42;line-height:20px;margin-top:12px">Your verification code is:</p><table width="100%" border="0" cellspacing="0" cellpadding="0" style="-webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; mso-table-lspace: 0pt; mso-table-rspace: 0pt; border-collapse: collapse;"><tr><td align="center" style="-webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; mso-table-lspace: 0pt; mso-table-rspace: 0pt;"><p style="font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Oxygen,Ubuntu,Fira Sans,Droid Sans,Helvetica Neue,sans-serif;font-size:14px;font-weight:400;letter-spacing:-0.005em;color:#091E42;line-height:20px;margin-top:12px"><span style="font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Oxygen,Ubuntu,Fira Sans,Droid Sans,Helvetica Neue,sans-serif;font-size:24px;font-weight:500;letter-spacing:-0.01em;color:#172B4D;line-height:28px;padding-inline:0.2em">8019</span><span style="font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Oxygen,Ubuntu,Fira Sans,Droid Sans,Helvetica Neue,sans-serif;font-size:24px;font-weight:500;letter-spacing:-0.01em;color:#172B4D;line-height:28px;padding-inline:0.2em">7585</span></p></td></tr></table><hr role="presentation" style="margin-top:24px;margin-bottom:24px;border:0;border-bottom:1px solid #C1C7D0"><div style="color:#707070;font-size:13px;line-height:19px;text-align:center;margin-top:10px"><table width="100%" cellpadding="0" cellspacing="0" bgcolor="#ffffff" class="table_shrink" align="center" style="-webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; mso-table-lspace: 0pt; mso-table-rspace: 0pt; border-collapse: collapse;"><tbody><tr><td valign="top" align="center" style="-webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; mso-table-lspace: 0pt; mso-table-rspace: 0pt; padding-top: 10px; line-height: 18px; text-align: center; font-weight: normal; font-size: 12px; color: #505F79;"><span>This message was sent to you by Atlassian</span><br></td></tr><tr><td align="center" style="-webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; mso-table-lspace: 0pt; mso-table-rspace: 0pt; padding-top: 15px; padding-bottom: 30px;"><a href="https://www.atlassian.com" style="-webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; border: none; background: transparent; color: #0052CC; text-decoration: none;"><img src="https://post-office-rml-frontend.prod-east.frontend.public.atl-paas.net/assets/summit-logo.ee27f4ed.png" width="114" alt="Atlassian" style="-ms-interpolation-mode: bicubic; border: 0; line-height: 100%; outline: none; text-decoration: none; display: block; color: #4c9ac9;"></a></td></tr></tbody></table></div></div></td></tr></tbody></table></td></tr></tbody></table></body></html>
+""".ReplaceLineEndings("\r\n")
+        .Replace("<img src=\"https://post-office-rml-frontend.prod-east.frontend.public.atl-paas.net/assets/summit-logo-new.ee27f4ed.png\" height=\"30\" alt=\"Atlassian\" style=\"-ms-interpolation-mode: bicubic; line-height: 100%; outline: none; text-decoration: none; align-content: center; border: 0;\">", "<span style=\"display: inline-block; height: 30px; font-family: Arial, sans-serif; font-size: 24px; font-weight: bold; line-height: 30px; white-space: nowrap; color: #2c3f33;\">lakáspiac<span style=\"color: #d67b55;\">.com</span></span>", StringComparison.Ordinal)
+        .Replace("<img src=\"https://post-office-rml-frontend.prod-east.frontend.public.atl-paas.net/assets/summit-logo.ee27f4ed.png\" width=\"114\" alt=\"Atlassian\" style=\"-ms-interpolation-mode: bicubic; border: 0; line-height: 100%; outline: none; text-decoration: none; display: block; color: #4c9ac9;\">", "<span style=\"display: block; width: 114px; font-family: Arial, sans-serif; font-size: 16px; font-weight: bold; line-height: 20px; white-space: nowrap; color: #2c3f33;\">lakáspiac<span style=\"color: #d67b55;\">.com</span></span>", StringComparison.Ordinal);
+
+
     public static OutgoingEmail Compose(User user, IReadOnlyList<EmailOutboxItem> rows, EmailSettings settings, EmailSecrets secrets, DateTime now)
     {
         var first = rows[0]; var account = first.Category is "verify" or "reset";
+        if (first.Category == "verify" && settings.Test && !settings.Capture && settings.DevRecipient is not null)
+            return new(first.Id, first.Recipient, DevVerificationProbeSubject, DevVerificationProbeText, DevVerificationProbeHtml);
         var code = first.Category == "verify" ? secrets.Unprotect(first.ProtectedToken!, "account-token") : null;
         var link = account ? settings.PublicOrigin + "#reset-password?token=" + Uri.EscapeDataString(secrets.Unprotect(first.ProtectedToken!, "account-token"))
             : settings.PublicOrigin + "#notifications?notification=" + first.NotificationId;
