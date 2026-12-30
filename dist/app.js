@@ -645,7 +645,7 @@ let listingProfilePicker=null,listingConnectionRequest=null,publicDecisionCheck=
 function cancelPublicListingRequest(){publicDecisionCheck?.controller.abort();publicDecisionCheck=null;publicListingRequest?.controller?.abort();listingConnectionRequest?.controller?.abort();listingConnectionRequest=null;if(publicListingView)publicListingView.connection=null;publicListingRequest=null;publicListingRoute='';}
 const listingReturnNavigation=()=>listingNavigationReturn(history.state,routeLocation.hash);
 const listingReturnPage=()=>listingReturnNavigation()?.page||null;
-const listingHeaderNavigation=()=>({signedIn:!!model,returnPage:listingReturnPage(),canGoBack:!!listingReturnNavigation(),headerCredits:workspaceCacheCurrent()?state.credits:null});
+const listingHeaderNavigation=()=>({signedIn:hasVerifiedSession(),returnPage:listingReturnPage(),canGoBack:!!listingReturnNavigation(),headerCredits:hasVerifiedSession()&&workspaceCacheCurrent()?state.credits:null});
 function pushListingNavigation(kind,key,extra={}){
  const href=listingHref(kind,key);if(!href)return false;
  const current=parsePublicListingRoute(routeLocation.hash);if(current&&listingHref(current.kind,current.key)===href)return false;
@@ -719,7 +719,7 @@ async function openOwnPublicListingAction(action,kind,id){
  });
 }
 async function loadPublicListingConnection(view){
- if(!currentListingConnectionView(view)||!view.model||view.context?.unavailableReason==='own_listing'||typeof view.model.getListingConnection!=='function')return;
+ if(!currentListingConnectionView(view)||!view.model||view.model.verificationRequired||view.context?.unavailableReason==='own_listing'||typeof view.model.getListingConnection!=='function')return;
  if(listingConnectionRequest?.view===view)return listingConnectionRequest.promise;
  if(view.connectionChecked&&!view.connectionError)return;
  const controller=typeof AbortController==='function'?new AbortController():null,request={view,controller,promise:null};listingConnectionRequest=request;
@@ -776,7 +776,7 @@ async function openPublicListingChat(id){
 }
 async function publicListingPage({refresh=false}={}){
  const parsed=parsePublicListingRoute(routeLocation.hash);if(!parsed)return false;
- const route=routeLocation.hash,owner=model,session=onboardingSessionKey();
+ const route=routeLocation.hash,owner=model,session=onboardingSessionKey(),signedIn=hasVerifiedSession();
  if(!refresh&&publicListingRequest?.route===route&&publicListingRequest.owner===owner&&publicListingRequest.session===session)return publicListingRequest.promise;
  if(!refresh&&publicListingRoute===route&&publicListingView?.model===owner&&publicListingView?.session===session&&currentPublicListing&&document.getElementById('public-listing'))return true;
  const previous=publicListingView;
@@ -787,7 +787,7 @@ async function publicListingPage({refresh=false}={}){
  const current=()=>publicListingRequest===request&&routeLocation.hash===route&&model===owner&&onboardingSessionKey()===session;
  request.promise=(async()=>{try{
   const options=controller?{signal:controller.signal}:{};
-  const results=await Promise.allSettled([fetchPublicListing(parsed.kind,parsed.key,options),owner?getListingContext(parsed.kind,parsed.key,options):null,owner?owner.getState({...options,includeLedger:false,includeDecisions:false}):null]);
+  const results=await Promise.allSettled([fetchPublicListing(parsed.kind,parsed.key,options),signedIn?getListingContext(parsed.kind,parsed.key,options):null,signedIn?owner.getState({...options,includeLedger:false,includeDecisions:false}):null]);
   if(!current())return false;
   if(results[0].status==='rejected')throw results[0].reason;
   const detail=results[0].value;let context=results[1].status==='fulfilled'?results[1].value:null;
@@ -796,7 +796,7 @@ async function publicListingPage({refresh=false}={}){
   if(context?.active&&results[2].status==='fulfilled'){const own=(context.active.kind==='property'?state?.properties:state?.searches)?.find(item=>item.id===context.active.id&&!item.archived);if(own)context={...context,active:{...context.active,publicListingKey:own.publicListingKey}};}
   const unauthorized=results.slice(1).find(result=>result.status==='rejected'&&result.reason?.status===401);if(unauthorized){await expireSession(unauthorized.reason.message);return false;}
   currentPublicListing=detail;publicListingRoute=route;
-  const contextError=!!owner&&(activeChanged||results[1].status==='rejected'||results[2].status==='rejected'),connection=!contextError&&context?.existingConnection?.connected===true?context.existingConnection:null;
+  const contextError=signedIn&&(activeChanged||results[1].status==='rejected'||results[2].status==='rejected'),connection=!contextError&&context?.existingConnection?.connected===true?context.existingConnection:null;
   // The authenticated context can name a different owned profile's existing
   // relationship. In that case the viewed listing's optional lookup would be
   // both redundant and, for the inverse exclusion, the wrong pair to ask for.
@@ -1147,6 +1147,7 @@ async function openListingEntry(targetKind,key,{source=null}={}){
  const sourceKind=targetKind==='property'?'search':targetKind==='search'?'property':null;
  if(!sourceKind||!originFromListing(sourceKind,key))return false;
  const selected=source||entrySource(sourceKind,key);if(!selected){toast('Ez a hirdetés már nem érhető el. Frissítsd az oldalt.',true);return false;}
+ if(emailVerificationPending()){openEmailCodePage();return false;}
  // This chooser overlays the current public page. Its carousel and location
  // picker stay mounted; only a chosen navigation destination cleans them up.
  openModal(listingEntryMarkup({sourceKind,signedIn:!!model,loading:!!model}),true);
@@ -1212,7 +1213,7 @@ async function resumeListingEntryAfterAuth(expectedId){
  const intent=loadListingEntryIntent();if(!intent||expectedId&&intent.id!==expectedId)return false;
  const target=parsePublicListingRoute(routeLocation.hash),allowed=['#login','#register'].includes(routeLocation.hash)||target?.kind===intent.sourceKind&&target.key===intent.key;
  if(!allowed)return false;
- const owner=getModel();if(!owner||hosted&&!onboardingSessionKey())return false;
+ const owner=getModel();if(!owner||owner.verificationRequired||hosted&&!onboardingSessionKey())return false;
  if(listingEntryAuthResume?.id===intent.id)return true;
  const resume={id:intent.id,model:owner,session:onboardingSessionKey()};listingEntryAuthResume=resume;model=owner;
  const current=()=>listingEntryAuthResume===resume&&loadListingEntryIntent()?.id===intent.id&&model===owner&&onboardingSessionKey()===resume.session;
@@ -1250,26 +1251,27 @@ const isPublicListing=()=>!!parsePublicListingRoute(routeLocation.hash);
 const isSellerCampaign=()=>routeLocation.hash==='#campaign/seller';
 const isBuyerCampaign=()=>routeLocation.hash==='#campaign/buyer';
 const isMapSearch=()=>routeLocation.hash==='#map-search';
-const isPublicLanding=()=>!routeLocation.hash.startsWith('#campaign/')&&!isMapSearch()&&!isMapView()&&!isPublicListing()&&!isOnboarding()&&(routeLocation.hash==='#landing'||(hosted&&!model&&!['#login','#register'].includes(routeLocation.hash)));
+const isPublicLanding=()=>!routeLocation.hash.startsWith('#campaign/')&&!isMapSearch()&&!isMapView()&&!isPublicListing()&&!isOnboarding()&&(routeLocation.hash==='#landing'||emailVerificationPending()&&!routeLocation.hash||(hosted&&!model&&!['#login','#register'].includes(routeLocation.hash)));
 function rememberLandingRegion(id){try{if(id)globalThis.localStorage?.setItem(publicRegionStorageKey,id);else globalThis.localStorage?.removeItem(publicRegionStorageKey);}catch{}}
 function landingAuth(mode){return `data-action="auth-mode" data-mode="${mode}"`;}
 let landingSessionRead=null,landingSessionSnapshot=null,landingSessionError='',landingObservedSession=onboardingSessionKey();
 const landingSessionSlotMarkup=new WeakMap();
 function cancelLandingSessionRead(){const pending=landingSessionRead;landingSessionRead=null;pending?.controller.abort();}
 function landingSessionState(){
+ if(!hasVerifiedSession())return null;
  if(workspaceCacheCurrent())return state;
  const snapshot=landingSessionSnapshot;
  if(snapshot?.owner===model&&snapshot.session===onboardingSessionKey())return snapshot.state;
  return workspaceCacheCurrent()?state:null;
 }
-function landingSessionNavMarkup(){return model?headerCreditBalanceMarkup(landingSessionState())+landingAvatarMarkup():`<button class="btn btn-orange landing-login" ${landingAuth('login')}>Bejelentkezés ${icon('arrow')}</button>`;}
+function landingSessionNavMarkup(){return hasVerifiedSession()?headerCreditBalanceMarkup(landingSessionState())+landingAvatarMarkup():`<button class="btn btn-orange landing-login" ${landingAuth('login')}>Bejelentkezés ${icon('arrow')}</button>`;}
 function landingAvatarMarkup({href='#discover'}={}){
- if(!model)return '';
+ if(!hasVerifiedSession())return '';
  const user=landingSessionState()?.user,label=user?.avatar||initials(user?.name||[user?.lastName,user?.firstName].filter(Boolean).join(' '));
  return `<a id="landing-discover" class="avatar landing-session-avatar" href="${esc(href)}" data-page="discover" aria-label="Felfedezés megnyitása" title="Felfedezés megnyitása">${user?esc(label):icon('user')}</a>`;
 }
-function landingFinalActionMarkup(){return model?`<a class="btn btn-orange" href="#discover" data-page="discover">Tovább a felfedezéshez ${icon('arrow')}</a>`:`<button class="btn btn-orange" ${landingAuth('login')}>Bejelentkezés ${icon('arrow')}</button>`;}
-function landingFooterSessionMarkup(){return model?'<a href="#discover" data-page="discover">Felfedezés</a>':`<button ${landingAuth('login')}>Már van fiókom · Bejelentkezés</button>`;}
+function landingFinalActionMarkup(){return hasVerifiedSession()?`<a class="btn btn-orange" href="#discover" data-page="discover">Tovább a felfedezéshez ${icon('arrow')}</a>`:`<button class="btn btn-orange" ${landingAuth('login')}>Bejelentkezés ${icon('arrow')}</button>`;}
+function landingFooterSessionMarkup(){return hasVerifiedSession()?'<a href="#discover" data-page="discover">Felfedezés</a>':`<button ${landingAuth('login')}>Már van fiókom · Bejelentkezés</button>`;}
 function paintLandingSession(){
  if(!isPublicLanding())return;
  for(const [id,markup]of [['landing-session-nav',landingSessionNavMarkup()],['landing-final-action',landingFinalActionMarkup()],['landing-footer-session',landingFooterSessionMarkup()]]){const slot=document.getElementById(id);if(slot&&landingSessionSlotMarkup.get(slot)!==markup){slot.innerHTML=markup;landingSessionSlotMarkup.set(slot,markup);}} paintHeaderCreditFeedback();
@@ -1285,7 +1287,7 @@ async function refreshLandingSession(){
  }
  if(landingSessionSnapshot?.owner!==model||landingSessionSnapshot?.session!==session)landingSessionSnapshot=null;
  paintLandingSession();
- if(!model)return;
+ if(!hasVerifiedSession()){cancelLandingSessionRead();return;}
  if(landingSessionRead?.owner===model&&landingSessionRead.session===session)return landingSessionRead.promise;
  cancelLandingSessionRead();
  const pending={owner:model,session,route:routeLocation.hash,controller:new AbortController()};landingSessionRead=pending;landingSessionError='';
@@ -1820,6 +1822,8 @@ const authDraftBaselines=new WeakMap();
 const emailCodeGuardKey='otthonra.email-code-draft.v1';
 let emailCodeView=null;
 const emailVerificationPending=()=>model?.verificationRequired===true;
+const hasVerifiedSession=()=>!!model&&!emailVerificationPending();
+const isPublicVerificationRoute=()=>isPublicLanding()||['#login','#register'].includes(routeLocation.hash)||isOnboarding()&&!ownedEditorRoute()||isMapSearch()||isMapView()||isPublicListing()||/^#campaign\/(seller|buyer)$/.test(routeLocation.hash);
 function pendingEmailReceiptCurrent(owner,route){if(model!==owner||!owner?.verificationRequired||routeLocation.hash!==route)return false;try{const config=JSON.parse(onboardingSessionKey()||'null');return !!owner.token&&config?.token===owner.token&&config?.baseUrl===owner.baseUrl;}catch{return false;}}
 function clearEmailCodeGuard(){try{globalThis.sessionStorage?.removeItem(emailCodeGuardKey);}catch{}}
 function rememberEmailCodeGuard(owner,draft,entryId=null){
@@ -2645,7 +2649,7 @@ async function render(options={}){
  const emailSession=emailCodeView?.session??emailActionView?.session;
  if(emailSession!==undefined&&emailSession!==onboardingSessionKey()){retireEmailAction();emailCodeView=null;try{model=getModel();}catch{model=null;}}
  const emailRoute=parseEmailRoute(routeLocation.hash);
- if(emailRoute?.mode==='verify-email'||emailVerificationPending()&&!['#login','#register'].includes(routeLocation.hash)&&!emailRoute){renderVersion++;cancelWorkspaceRead();cancelPublicListingRequest();cancelListingMap();cancelNotificationOpens();cleanupPublicEditor();closeModal(true);retireEmailAction();openEmailCodePage();return true;}
+ if(emailRoute?.mode==='verify-email'||emailVerificationPending()&&!isPublicVerificationRoute()&&!emailRoute){renderVersion++;cancelWorkspaceRead();cancelPublicListingRequest();cancelListingMap();cancelNotificationOpens();cleanupPublicEditor();closeModal(true);retireEmailAction();openEmailCodePage();return true;}
  if(!isEmailAccountRoute())emailCodeView=null;
  if(emailRoute){renderVersion++;cancelWorkspaceRead();cancelPublicListingRequest();cancelListingMap();cancelNotificationOpens();impressionObserver?.disconnect();cleanupPublicEditor();closeModal(true);showEmailAccountPage(emailRoute);return true;}
  retireEmailAction();
@@ -2665,7 +2669,7 @@ async function render(options={}){
  if(!isPublicListing()&&!isPublicLanding()&&!routeLocation.hash.startsWith('#campaign/'))document.querySelector('meta[name="robots"]')?.setAttribute('content','noindex, nofollow');
  if(isPropertyPointMap()||propertyPointPageContext){if(await renderPropertyPointRoute())return true;}
  const campaign=routeLocation.hash.match(/^#campaign\/(seller|buyer)$/)?.[1];
- if(campaign){renderVersion++;cancelWorkspaceRead();cancelPublicListingRequest();cancelListingMap();cancelNotificationOpens();impressionObserver?.disconnect();cleanupPublicEditor();closeModal(true);publicPageMetadata(campaignMetadata(campaign));document.getElementById('app').innerHTML=campaignPage(campaign);if(model){const login=document.querySelector('.campaign-header a[href="/#login"]');if(login)login.outerHTML=headerCreditBalanceMarkup(landingSessionState())+landingAvatarMarkup({href:'/#discover'});paintHeaderCreditFeedback();}if(campaign==='seller')bindSellerCampaign();else bindBuyerCampaign();return true;}
+ if(campaign){renderVersion++;cancelWorkspaceRead();cancelPublicListingRequest();cancelListingMap();cancelNotificationOpens();impressionObserver?.disconnect();cleanupPublicEditor();closeModal(true);publicPageMetadata(campaignMetadata(campaign));document.getElementById('app').innerHTML=campaignPage(campaign);if(hasVerifiedSession()){const login=document.querySelector('.campaign-header a[href="/#login"]');if(login)login.outerHTML=headerCreditBalanceMarkup(landingSessionState())+landingAvatarMarkup({href:'/#discover'});paintHeaderCreditFeedback();}if(campaign==='seller')bindSellerCampaign();else bindBuyerCampaign();return true;}
  if(isMapView()){renderVersion++;cancelPublicListingRequest();cancelNotificationOpens();cancelWorkspaceRead();impressionObserver?.disconnect();impressionObserver=null;if(feedbackPrompt){deferredFeedbackPrompt=feedbackPrompt;feedbackPrompt=null;}cleanupPublicEditor();closeModal(true);await listingMapPage();return true;}
  cancelListingMap();
  if(isMapSearch()){renderVersion++;cancelPublicListingRequest();cancelNotificationOpens();cancelWorkspaceRead();impressionObserver?.disconnect();impressionObserver=null;if(feedbackPrompt){deferredFeedbackPrompt=feedbackPrompt;feedbackPrompt=null;}if(document.getElementById('map-search-page'))return true;cleanupPublicEditor();closeModal(true);drawMapSearchPage();return true;}
@@ -4615,14 +4619,14 @@ function paintOwnerPopup(context,options={}){
 }
 function createOwnerPopup({name='',accountType='private',kind='',key='',match=null,returnRequest=null}={}){
  const context={name,accountType,kind,key,match,model,session:onboardingSessionKey(),route:routeLocation.hash,active:JSON.stringify(state?.active||null),controller:typeof AbortController==='function'?new AbortController():null,modal:null};
- openModal(`<div id="person-info-content">${ownerPopupMarkup(context,{loading:!!model&&!match&&!!key})}</div>`);
+ openModal(`<div id="person-info-content">${ownerPopupMarkup(context,{loading:hasVerifiedSession()&&!match&&!!key})}</div>`);
  context.modal=document.querySelector('.modal');ownerPopupContext=context;context.modal?.setAttribute('aria-labelledby','person-info-heading');
  const returnVersion=notificationViewVersion,returnGeneration=returnRequest?recommendationGeneration:null;
  const cleanup=modalCleanup;modalCleanup=reason=>{cleanup?.(reason);context.controller?.abort();if(ownerPopupContext===context)ownerPopupContext=null;if(reason==='dismiss'&&returnRequest&&notificationViewVersion===returnVersion+1&&recommendationGeneration===returnGeneration)resumeIncomingRequestInfo(returnRequest,notificationViewVersion);};
  return context;
 }
 async function loadOwnerPopup(context){
- if(!ownerPopupCurrent(context)||!context.model||!context.key||typeof context.model.getListingConnection!=='function')return;
+ if(!ownerPopupCurrent(context)||!context.model||context.model.verificationRequired||!context.key||typeof context.model.getListingConnection!=='function')return;
  paintOwnerPopup(context,{loading:true});
  try{
   const connection=await context.model.getListingConnection(context.kind,context.key,context.controller?{signal:context.controller.signal}:{});
@@ -4747,8 +4751,15 @@ const campaignStart=routeLocation.hash.match(/^#onboarding\?kind=(property|searc
 if(campaignStart)startOnboarding(campaignStart[1]);
 const hash=routeLocation.hash.slice(1);if(titles[hash])page=hash;syncMessagesRoute();
 async function refreshOnboardingState(event){
- if(isEmailAccountRoute()||emailVerificationPending()){emailActionView?.controller?.abort();void render();return;}
+ if(isEmailAccountRoute()){emailActionView?.controller?.abort();void render();return;}
  if(event?.type==='storage'&&event.key&&![API_CONFIG_KEY,DRAFT_STORAGE_KEY].includes(event.key))return;
+ if(emailVerificationPending()){
+  if(event?.type==='storage'&&(!event.key||event.key===API_CONFIG_KEY)||model.token&&!pendingEmailReceiptCurrent(model,routeLocation.hash)){
+   try{model=getModel();initError=null;}catch(error){model=null;initError=error.message;}
+   void render();
+  }else if(event?.type==='storage'&&event.key===DRAFT_STORAGE_KEY){onboardingTransientDraft=null;invalidateReplacedOnboardingWork();if(isOnboarding())void render();else refreshRecentSearch();}
+  return;
+ }
  if(await resumeListingEntryAfterAuth())return;
  if(event?.type==='storage'&&(!event.key||event.key===DRAFT_STORAGE_KEY))onboardingTransientDraft=null;
  invalidateReplacedOnboardingWork();refreshRecentSearch();await resumeOnboardingSession(event);refreshRecentSearch();

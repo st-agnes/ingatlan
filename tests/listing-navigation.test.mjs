@@ -12,6 +12,10 @@ import {matchScoreClass,matchScoreMarkup} from '../dist/matching-presentation.js
 import {originFromListing} from '../dist/onboarding.js';
 
 const source=await fs.readFile(new URL('../dist/app.js',import.meta.url),'utf8');
+const verificationSessionSource=['emailVerificationPending','hasVerifiedSession'].map(name=>{
+ const definition=source.match(new RegExp(`^const ${name}=.*$`,'m'))?.[0];
+ assert.ok(definition,`The listing harness retains the real ${name} session guard`);return definition;
+}).join('\n')+'\n';
 // Map loading renders the same wordmark as the complete app. Keep the actual
 // brand, escaping and icon helpers together instead of replacing that markup.
 const brandSourceStart=source.indexOf('const paths = '),brandSourceEnd=source.indexOf('const photo=',brandSourceStart);
@@ -42,7 +46,7 @@ function harness(overrides={}){
  const assignHistoryUrl=url=>{const target=new URL(url,'https://listing.test'+ctx.location.pathname+ctx.location.search+ctx.location.hash);Object.assign(ctx.location,{pathname:target.pathname,search:target.search,hash:target.hash});};
  const ctx=vm.createContext({console,Promise,AbortController,Date,setTimeout:()=>0,clearTimeout:()=>{},location:{pathname:'/',search:'',hash:route},titles:Object.fromEntries(['discover','incoming','matches','messages','notifications','properties','searches','insights','credits','settings'].map(name=>[name,name])),isPublicLanding:()=>false,session:'session-a',busy:false,renderVersion:0,state:{user:{id:'viewer'},active:{kind:'search',id:'active-search'},credits:10},modalCleanup:null,incoming:[],incomingPage:null,workspaceCacheModel:null,workspaceCacheSession:null,imageIndex:0,page:'discover',tab:'recommended',feedbackPrompt:null,deferredFeedbackPrompt:null,matches:[],recommendationGeneration:0,profileCounterVersions:new Map(),notificationReadVersion:0,notificationViewVersion:0,currentNotificationIncoming:()=>null,recommendationScopeFor:()=>'',
   hasRoomParameters,listingHref,parsePublicListingRoute,createListingNavigationState,listingNavigationReturn,publicListingMarkup,listingDecisionMarkup,publicListingLoading,publicListingError,listingProfileOptionsMarkup,publicAuthorMarkup,accountTypeIconMarkup,normalizeAccountType,listingScopedConnection,listingOtherConnectionMarkup,publicPageMetadata:metadata=>{ctx.document.title=metadata.title;},...interestHelpers,...listingEntryHelpers,matchScoreClass,matchScoreMarkup,originFromListing,
-  sessionStorage:entryStorage,loadListingEntryIntent:()=>listingEntryHelpers.loadListingEntryIntent(entryStorage),saveListingEntryIntent:intent=>listingEntryHelpers.saveListingEntryIntent(intent,entryStorage),clearListingEntryIntent:id=>listingEntryHelpers.clearListingEntryIntent(id,entryStorage),pauseEntryDraftAuth:value=>listingEntryHelpers.pauseEntryDraftAuth(value,entryStorage),entryDraftAuthPaused:()=>listingEntryHelpers.entryDraftAuthPaused(entryStorage),getModel:()=>ctx.model,hosted:true,authMessage:'',initError:null,authMode:'login',authPage:()=>{calls.authPages=(calls.authPages||0)+1;},cleanupPublicEditor:()=>{},startOnboarding:(...args)=>{calls.onboarding??=[];calls.onboarding.push(args);},getListingEntry:async()=>({kind:'search',active:{profile:context.active,score:100,isExact:true,compatible:true,isActive:true,matchDetails:[]},alternatives:[],total:1,connection:null,unavailableReason:null}),
+  sessionStorage:entryStorage,loadListingEntryIntent:()=>listingEntryHelpers.loadListingEntryIntent(entryStorage),saveListingEntryIntent:intent=>listingEntryHelpers.saveListingEntryIntent(intent,entryStorage),clearListingEntryIntent:id=>listingEntryHelpers.clearListingEntryIntent(id,entryStorage),pauseEntryDraftAuth:value=>listingEntryHelpers.pauseEntryDraftAuth(value,entryStorage),entryDraftAuthPaused:()=>listingEntryHelpers.entryDraftAuthPaused(entryStorage),getModel:()=>ctx.model,hosted:true,authMessage:'',initError:null,authMode:'login',authPage:()=>{calls.authPages=(calls.authPages||0)+1;},openEmailCodePage:()=>{calls.emailCodePages=(calls.emailCodePages||0)+1;ctx.location.hash='#verify-email';},cleanupPublicEditor:()=>{},startOnboarding:(...args)=>{calls.onboarding??=[];calls.onboarding.push(args);},getListingEntry:async()=>({kind:'search',active:{profile:context.active,score:100,isExact:true,compatible:true,isActive:true,matchDetails:[]},alternatives:[],total:1,connection:null,unavailableReason:null}),
   document:{title:'',activeElement:{},contains:()=>false,addEventListener(){},createElement(){const node={hidden:true,innerHTML:'',className:'',attributes:{},setAttribute(name,value){this.attributes[name]=String(value);},getAttribute(name){return this.attributes[name]??null;},contains(target){return target===this;},focus(){ctx.document.activeElement=this;}};node.classList={add:name=>{node.className=[...new Set([...node.className.split(' ').filter(Boolean),name])].join(' ');},remove:name=>{node.className=node.className.split(' ').filter(value=>value!==name).join(' ');}};return node;},body:{style:{overflow:''},appendChild:element=>elements.set(element.id,element)},getElementById(id){if(elements.has(id))return elements.get(id);if(id==='active-profile-progress-status'&&elements.get('active-profile-progress')?.innerHTML.includes(id)){const status={textContent:''};elements.set(id,status);return status;}if(id==='person-info-content'&&modal?.innerHTML.includes('id="person-info-content"'))return {get innerHTML(){return modal.innerHTML;},set innerHTML(value){modal.innerHTML='<div id="person-info-content">'+value+'</div>';}};if(id==='app')return app;if(id==='public-listing'&&app.innerHTML.includes('id="public-listing"'))return {insertAdjacentHTML:(_position,value)=>inserted.push(value)};return null;},querySelector:selector=>selector==='.modal'?modal:null,querySelectorAll:()=>buttons},
   workspaceCacheCurrent:()=>!!ctx.state?.user?.id,observeHeaderCreditBalance:()=>{},paintHeaderCreditFeedback:()=>{},model:{getState:async()=>({active:{kind:'search',id:'active-search'}}),decide:async(item,liked,options)=>{calls.decisions.push({item,liked,options});return {}; }},
   onboardingSessionKey:()=>ctx.session,sameActive:(a,b)=>a?.id===b?.id&&a?.kind===b?.kind,fetchPublicListing:async()=>detail,getListingContext:async()=>context,getListingProfiles:async(...args)=>{calls.profiles.push(args);return {kind:'search',items:[{profile:context.active,score:100,isExact:true,compatible:true,isActive:true},{profile:{...context.active,id:'second-search',title:'Másik keresésem'},score:73,isExact:false,compatible:true,isActive:false}],total:2,offset:0,limit:50,hasMore:false};},getListingMap:async()=>({kind:'property',available:true,locationIds:['city:Debrecen'],externalUrl:null}),
@@ -58,7 +62,7 @@ function harness(overrides={}){
  // an available active entity from the current state without inventing one.
  ctx.activeEntity=()=>(ctx.state?.active?.kind==='property'?ctx.state?.properties:ctx.state?.searches)?.find(entity=>entity.id===ctx.state?.active?.id);
  ctx.routeLocation=createPublicRouteLocation(ctx.location,ctx.history);
- vm.runInContext(brandSource+interestSource+progressSource+requestWindowSource+'\n'+incomingStateSource+listingSource+incomingBadgeSource+messagesRouteSource+decisionScopeSource+entrySource+personPopupSource+`;globalThis.listingTest={patchPublicIncomingInterest,publicListingPage,openListingDetails,pushListingNavigation,listingReturnNavigation,listingReturnPage,backFromListing,openListingMap,listingMapPage,decidePublicListing,confirmPublicDecisionProfile,get decisionChoice(){return publicDecisionChoice;},cancelPublicListingRequest,drawPublicListing,openListingProfiles,loadListingProfiles,selectListingProfile,openListingNewProfile,openListingEntry,loadListingEntry,selectEntryProfile,startListingEntryLogin,resumeListingEntryAfterAuth,entryNewProfile,entryScore,get entry(){return listingEntryGate;},get picker(){return listingProfilePicker;},loadPublicListingConnection,openPublicListingContact,openPublicListingChat,openOwnerInfo,loadOwnerPopup,openOwnerPopupChat,get ownerPopup(){return ownerPopupContext;},get view(){return publicListingView;},set view(value){publicListingView=value;}};`,ctx);
+ vm.runInContext(verificationSessionSource+brandSource+interestSource+progressSource+requestWindowSource+'\n'+incomingStateSource+listingSource+incomingBadgeSource+messagesRouteSource+decisionScopeSource+entrySource+personPopupSource+`;globalThis.listingTest={patchPublicIncomingInterest,publicListingPage,openListingDetails,pushListingNavigation,listingReturnNavigation,listingReturnPage,backFromListing,openListingMap,listingMapPage,decidePublicListing,confirmPublicDecisionProfile,get decisionChoice(){return publicDecisionChoice;},cancelPublicListingRequest,drawPublicListing,openListingProfiles,loadListingProfiles,selectListingProfile,openListingNewProfile,openListingEntry,loadListingEntry,selectEntryProfile,startListingEntryLogin,resumeListingEntryAfterAuth,entryNewProfile,entryScore,get entry(){return listingEntryGate;},get picker(){return listingProfilePicker;},loadPublicListingConnection,openPublicListingContact,openPublicListingChat,openOwnerInfo,loadOwnerPopup,openOwnerPopupChat,get ownerPopup(){return ownerPopupContext;},get view(){return publicListingView;},set view(value){publicListingView=value;}};`,ctx);
  return {ctx,api:ctx.listingTest,calls,app,buttons,inserted,setView(value={}){ctx.listingTest.view={route,detail,context,model:ctx.model,session:ctx.session,includeApproximate:false,...value};}};
 }
 
@@ -73,6 +77,47 @@ test('public source entry offers both roles without reads, draft creation or act
   assert.equal(h.api.entry,null,'Login closes the old gate rather than keeping an actionable stale modal');
   await h.api.openListingEntry(targetKind,sourceKey,{source:{...detail,kind:sourceKind,sourceKey}});h.api.entryNewProfile();
   assert.equal(h.calls.onboarding.length,1);assert.equal(h.calls.onboarding[0][0],targetKind);assert.equal(h.calls.onboarding[0][1],sourceKey);assert.equal(h.calls.onboarding[0][3].skipEntry,true);assert.equal(h.ctx.loadListingEntryIntent(),null);assert.equal(h.ctx.entryDraftAuthPaused(),false);
+ }
+});
+
+test('pending verification keeps full public listings anonymous without private context, state or connection reads',async()=>{
+ let publicReads=0,privateReads=0;
+ const rejectPrivate=async()=>{privateReads++;throw new Error('Pending accounts cannot read private listing data');};
+ const owner={verificationRequired:true,getState:rejectPrivate,getListingConnection:rejectPrivate};
+ const h=harness({model:owner,fetchPublicListing:async()=>{publicReads++;return detail;},getListingContext:rejectPrivate});
+ const previousState=h.ctx.state;
+ assert.equal(await h.api.publicListingPage(),true);await settleConnection();
+ assert.equal(publicReads,1);assert.equal(privateReads,0);assert.equal(h.ctx.model,owner);assert.equal(h.ctx.state,previousState);
+ assert.equal(h.api.view.context,null);assert.equal(h.api.view.contextError,false);assert.equal(h.api.view.connection,null);
+ assert.match(h.app.innerHTML,/A kiválasztott ingatlan/);assert.match(h.app.innerHTML,/landing-login/);
+ assert.doesNotMatch(h.app.innerHTML,/public-listing-context|public-listing-decision|public-listing-connection-context|header-credits|Ez a saját ingatlanod|Az aktív profil adatai most nem tölthetők be/);
+ assert.deepEqual(h.inserted,[]);assert.equal(h.calls.expired.length,0);assert.equal(h.calls.emailCodePages||0,0);
+ await h.api.openPublicListingContact();await h.api.loadOwnerPopup(h.api.ownerPopup);
+ assert.match(h.calls.modals.at(-1).innerHTML,/elérhetőségei jelenleg rejtve vannak/);
+ assert.doesNotMatch(h.calls.modals.at(-1).innerHTML,/adatainak betöltése|nem sikerült betölteni|owner-popup-retry|mailto:|tel:/);
+ assert.equal(privateReads,0);assert.equal(h.calls.expired.length,0);
+});
+
+test('pending verification does not automatically resume a saved listing entry intent',async()=>{
+ for(const destination of ['#login',route]){
+  let reads=0;
+  const rejectRead=async()=>{reads++;throw new Error('Automatic entry must wait for verification');};
+  const h=harness({model:{verificationRequired:true,getState:rejectRead,getListingConnection:rejectRead},fetchPublicListing:rejectRead,getListingContext:rejectRead,getListingEntry:rejectRead,getListingProfiles:rejectRead});
+  const intent=h.ctx.createListingEntryIntent('property',key,'search');h.ctx.saveListingEntryIntent(intent);h.ctx.pauseEntryDraftAuth(true);h.ctx.location.hash=destination;
+  assert.equal(await h.api.resumeListingEntryAfterAuth(intent.id),false);assert.equal(reads,0);
+  assert.equal(h.ctx.location.hash,destination);assert.equal(h.ctx.loadListingEntryIntent().id,intent.id);assert.equal(h.ctx.entryDraftAuthPaused(),true);
+  assert.equal(h.api.entry,null);assert.equal(h.calls.modals.length,0);assert.equal(h.calls.emailCodePages||0,0);assert.equal(h.calls.push.length,0);assert.equal(h.calls.activations.length,0);assert.equal(h.calls.onboarding?.length||0,0);
+ }
+});
+
+test('explicit listing entry from a pending account opens code verification before any protected reads or changes',async()=>{
+ for(const sourceKind of ['property','search']){
+  const sourceKey=sourceKind+'-'+'e'.repeat(64),targetKind=sourceKind==='property'?'search':'property';let reads=0;
+  const rejectRead=async()=>{reads++;throw new Error('Explicit entry must verify first');};
+  const h=harness({model:{verificationRequired:true,getState:rejectRead,getListingConnection:rejectRead},getListingEntry:rejectRead,getListingProfiles:rejectRead,getListingContext:rejectRead});
+  assert.equal(await h.api.openListingEntry(targetKind,sourceKey,{source:{...detail,kind:sourceKind,sourceKey}}),false);
+  assert.equal(h.calls.emailCodePages,1);assert.equal(h.ctx.location.hash,'#verify-email');assert.equal(reads,0);
+  assert.equal(h.api.entry,null);assert.equal(h.calls.modals.length,0);assert.equal(h.calls.activations.length,0);assert.equal(h.calls.decisions.length,0);assert.equal(h.calls.onboarding?.length||0,0);assert.equal(h.ctx.loadListingEntryIntent(),null);
  }
 });
 

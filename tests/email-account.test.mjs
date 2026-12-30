@@ -32,3 +32,20 @@ test('email verification is an explicit six-digit same-tab code form with gestur
  const html=emailVerificationMarkup({pending:true,email:'<private>@example.test',deliveryAvailable:true});assert.match(html,/id="email-verification-form" method="post"/);assert.match(html,/inputmode="numeric" autocomplete="one-time-code"/);assert.match(html,/pattern="\[0-9\]\{6\}"/);assert.match(html,/data-action="email-code-paste"/);assert.doesNotMatch(html,/<script>|verify-email\?token|value="[0-9]{6}"/);assert.match(html,/&lt;private&gt;/);assert.doesNotMatch(emailVerificationMarkup({pending:false}),/<form/);
  const unavailable=emailActionMarkup({mode:'forgot-password',status:'unavailable'});assert.match(unavailable,/nincs bekapcsolva/);assert.doesNotMatch(unavailable,/<form|elküldjük/);
 });
+
+test('verification states leave navigation to the global brand link while retaining code actions',()=>{
+ for(const state of [{pending:true,deliveryAvailable:true},{pending:true,deliveryAvailable:false},{verified:true},{}]){
+  const html=emailVerificationMarkup({...state,email:'registered@example.test'});
+  assert.doesNotMatch(html,/<a\b|class="modal-actions"|href="#(?:login|landing)"|Másik fiókkal|Kezdőoldal/);
+  if(state.pending){
+   assert.match(html,/id="email-verification-form" method="post"/);
+   assert.match(html,/data-action="email-code-paste"/);
+   assert.match(html,/type="submit">Email-cím megerősítése/);
+   assert.match(html,state.deliveryAvailable?/data-action="email-code-resend">/:/data-action="email-code-resend" disabled>/);
+  }else assert.doesNotMatch(html,/<form/);
+ }
+ for(const mode of ['forgot-password','reset-password','email-unsubscribe']){
+  const html=emailActionMarkup({mode,token});
+  assert.match(html,/href="#login"/);assert.match(html,/href="#landing"/);
+ }
+});

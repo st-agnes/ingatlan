@@ -5697,6 +5697,46 @@ test('email forgot and unsubscribe actions never submit on render or claim unava
 test('email action results are fenced from a replaced route and session',async()=>{
  let finish;const t=await setup({hosted:true,hash:'#forgot-password',requestAccountEmailAction:async()=>new Promise(resolve=>finish=resolve)});const form=t.document.getElementById('email-action-form');t.document.getElementById('email-action-address').value='private@example.test';const task=form.handlers.submit({preventDefault(){},currentTarget:form});await settle();t.ctx.location.hash='#login';await t.ui.render();const login=t.document.getElementById('hosted-auth-form');finish({deliveryAvailable:true});await task;assert.equal(t.document.getElementById('hosted-auth-form'),login);assert.doesNotMatch(t.document.getElementById('app').innerHTML,/elküldjük a jelszó/);
 });
+async function pendingEmailNavigationFixture(options={}){
+ const snapshot=createModel({getItem:()=>null,setItem(){}}).getState(),draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('property',{title:'Megerősítésre váró telek',type:'Telek',images:['pending-local-photo'],photoCapacity:11})),draftRaw=JSON.stringify(draft),guardRaw=JSON.stringify({version:1,accountId:snapshot.user.id,draft:draftRaw,entryId:null,expiresAt:Date.now()+25*60000}),config={baseUrl:'https://test.example/api',token:'pending-account-token',verificationRequired:true,pendingUser:{id:snapshot.user.id,email:'registered@example.test'},deliveryAvailable:true},configRaw=JSON.stringify(config),storage=new Map([[onboardingHelpers.DRAFT_STORAGE_KEY,draftRaw],['otthonra.api',configRaw]]),session=new Map([['otthonra.email-code-draft.v1',guardRaw]]),calls={state:0,saves:0,terms:0,uploads:0,attaches:0,wallet:0,checkout:0,context:0,connection:0};
+ const t=await setup({hosted:true,authenticated:true,hash:'#verify-email',...options,regionStorage:storage,sessionStorage:session,prepareStoredPropertyPhotoTerms:async()=>{calls.terms++;return{photoCapacity:11,photoPurchaseCredits:1};},prepareStoredPropertyPhotos:async()=>{calls.uploads++;return{images:[],photoCapacity:11};},getListingContext:async()=>{calls.context++;return null;},apiOverrides:{...config,getState:async()=>{calls.state++;return snapshot;},saveEntity:async()=>{calls.saves++;return{id:'must-not-be-created'};},attachPropertyPhotos:async()=>{calls.attaches++;},payPhotoPurchaseCredits:async()=>{calls.wallet++;},checkoutPhotoPurchase:async()=>{calls.checkout++;},getListingConnection:async()=>{calls.connection++;return null;},...options.apiOverrides}});
+ const assertUntouched=()=>{assert.deepEqual(calls,{state:0,saves:0,terms:0,uploads:0,attaches:0,wallet:0,checkout:0,context:0,connection:0});assert.equal(storage.get(onboardingHelpers.DRAFT_STORAGE_KEY),draftRaw,'Public navigation preserves the unsaved draft');assert.equal(storage.get('otthonra.api'),configRaw,'Public navigation preserves the account token');assert.equal(session.get('otthonra.email-code-draft.v1'),guardRaw,'Leaving confirmation preserves its account-bound draft guard');};
+ return{t,calls,snapshot,assertUntouched};
+}
+test('pending email verification permits public home and resume events without private reads or draft side effects',async context=>{
+ for(const entry of ['#verify-email','','#landing'])await context.test(entry||'bare root',async()=>{
+  const {t,assertUntouched}=await pendingEmailNavigationFixture({hash:entry});
+  if(entry==='#verify-email'){assert.ok(t.document.getElementById('email-verification-form'));await t.click({action:'landing'});}
+  const publicHash=entry===''?'':'#landing';assert.equal(t.ctx.location.hash,publicHash);assert.ok(t.document.getElementById('landing-location-input'));assert.equal(t.document.getElementById('email-verification-form'),null);
+  const header=t.document.getElementById('app').innerHTML.match(/<nav id="landing-session-nav"[^>]*>([\s\S]*?)<\/nav>/)?.[1];assert.ok(header);assert.match(header,/landing-login/);assert.doesNotMatch(header,/landing-session-avatar|landing-discover|workspace-credit/);assertUntouched();
+  const query=t.document.getElementById('landing-location-input');query.value='Még gépelem a települést';
+  for(const type of ['focus','pageshow']){await t.windowEvents[type]({type});await settle();assert.equal(t.ctx.location.hash,publicHash);assert.equal(t.document.getElementById('landing-location-input'),query,'Resuming the tab keeps the public search field mounted');assert.equal(query.value,'Még gépelem a települést');assert.equal(t.document.getElementById('email-verification-form'),null);assertUntouched();}
+  await t.ui.render();assert.equal(t.ctx.location.hash,publicHash);assertUntouched();
+  await t.click({page:'discover'});assert.equal(t.ctx.location.hash,'#verify-email');assert.ok(t.document.getElementById('email-verification-form'));assert.equal(t.document.getElementById('sidebar'),null);assertUntouched();
+ });
+});
+test('pending email accounts can open login and keep typed credentials when the tab resumes',async()=>{
+ const {t,assertUntouched}=await pendingEmailNavigationFixture();await t.click({action:'landing'});await t.click({action:'auth-mode',mode:'login'});assert.equal(t.ctx.location.hash,'#login');
+ const form=t.document.getElementById('hosted-auth-form'),email=t.document.getElementById('f-email'),password=t.document.getElementById('f-password');assert.ok(form);email.value='another-account@example.test';password.value='still-typing-password';
+ for(const type of ['focus','pageshow']){await t.windowEvents[type]({type});await settle();assert.equal(t.ctx.location.hash,'#login');assert.equal(t.document.getElementById('hosted-auth-form'),form);assert.equal(t.document.getElementById('f-email'),email);assert.equal(email.value,'another-account@example.test');assert.equal(password.value,'still-typing-password');assert.equal(t.document.getElementById('email-verification-form'),null);assertUntouched();}
+});
+test('pending email confirmation cannot apply retired verify status or clipboard results after leaving for home',async context=>{
+ for(const operation of ['verify','status','paste'])await context.test(operation,async()=>{
+  let release,invocations=0;const deferred=new Promise(resolve=>{release=resolve;}),apiOverrides=operation==='verify'?{verifyEmailCode:async function(){invocations++;await deferred;this.verificationRequired=false;this.pendingUser=null;return{verified:true,model:this,user:{id:this.userId}};}}:operation==='status'?{pendingUser:null,deliveryAvailable:false,getEmailVerificationStatus:async()=>{invocations++;return await deferred;}}:{};
+  const {t,snapshot,assertUntouched}=await pendingEmailNavigationFixture({apiOverrides});let pending;
+  const input=t.document.getElementById('email-verification-code');assert.ok(input);input.value=operation==='verify'?'123456':'';
+  if(operation==='verify'){const form=t.document.getElementById('email-verification-form');pending=form.handlers.submit({preventDefault(){},currentTarget:form});}
+  else if(operation==='paste'){t.ctx.navigator={clipboard:{readText:async()=>{invocations++;return await deferred;}}};pending=t.click({action:'email-code-paste'});}
+  await settle();assert.equal(invocations,1);await t.click({action:'landing'});assert.equal(t.ctx.location.hash,'#landing');assert.ok(t.document.getElementById('landing-location-input'));assertUntouched();
+  release(operation==='status'?{email:snapshot.user.email,emailVerified:true,verificationRequired:false,deliveryAvailable:true}:'123 456');await pending;await settle();
+  assert.equal(t.ctx.location.hash,'#landing');assert.ok(t.document.getElementById('landing-location-input'));assert.equal(t.document.getElementById('email-verification-form'),null);assertUntouched();if(operation==='paste')assert.equal(input.value,'','A retired code field is not populated or focused by a late clipboard response');
+ });
+});
+test('pending email accounts read public listing details without loading authenticated listing context',async()=>{
+ const key=createModel({getItem:()=>null,setItem(){}}).feed().find(item=>item.id==='p1').publicListingKey,detail={...feedbackPublicProperty(key),key};let publicReads=0;
+ const {t,assertUntouched}=await pendingEmailNavigationFixture({hash:'#listing/property/'+key,fetchPublicListing:async(kind,requested)=>{publicReads++;assert.equal(kind,'property');assert.equal(requested,key);return detail;}});
+ assert.equal(publicReads,1);assert.equal(t.ctx.location.hash,'#listing/property/'+key);assert.match(t.document.getElementById('app').innerHTML,/Nyilvános otthon/);assert.equal(t.document.getElementById('email-verification-form'),null);assert.equal(t.document.getElementById('sidebar'),null);assertUntouched();
+});
 test('email code blocks private reads until an explicit valid code and paste is gesture-only',async()=>{
  let reads=0,codes=0,pastes=0;const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState();
  const t=await setup({hosted:true,authenticated:true,hash:'#discover',apiOverrides:{verificationRequired:true,pendingUser:{id:snapshot.user.id,email:snapshot.user.email},deliveryAvailable:true,getState:async()=>{reads++;return snapshot;},verifyEmailCode:async function(code){codes++;if(code!=='123456')throw new Error('A kód hibás vagy lejárt.');this.verificationRequired=false;this.pendingUser=null;return{verified:true,model:this,user:snapshot.user};}}});
