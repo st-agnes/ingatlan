@@ -21,6 +21,16 @@ const workflow=parseYaml(workflowText),jobs=workflow.jobs;
 const runText=job=>(job.steps||[]).map(step=>step.run||'').join('\n');
 const scriptFor=id=>jobs[id].steps.find(step=>step.uses==='actions/github-script@v7').with.script;
 const AsyncFunction=Object.getPrototypeOf(async function(){}).constructor;
+// Evaluate the small GitHub expression subset used by the shared backend job,
+// so assertions exercise the actual conditional service, names and step gates.
+function backendExpression(expression,backendMode,{failed=false}={}){
+ const body=expression.replaceAll('needs.plan.outputs.backend_mode','backendMode').replaceAll('matrix.mysql','mysql');
+ return new Function('backendMode','mysql','format','failure','always',`return (${body});`)(backendMode,'8.4',
+  (pattern,value)=>pattern.replace('{0}',value),()=>failed,()=>true);
+}
+function backendValue(value,backendMode){
+ return typeof value==='string'?value.replace(/\$\{\{\s*([\s\S]*?)\s*\}\}/g,(_,expression)=>String(backendExpression(expression,backendMode))):value;
+}
 const browserFiles=[
  'tests/browser.test.mjs','tests/street-search-browser.test.mjs','tests/attributes-browser.test.mjs',
  'tests/areas-browser.test.mjs','tests/neighborhood-search-browser.test.mjs','tests/neighborhood-map-browser.test.mjs',
@@ -50,7 +60,7 @@ test('every selected group runs unless the verified plan explicitly reuses an id
  assert.deepEqual(jobs['guided-forms-and-discovery'].needs,['plan','browser-tests']);
  assert.equal(jobs['ci-validation'].if,'always()');
  assert.deepEqual(jobs['ci-validation'].needs,['plan',...REQUIRED_JOBS]);
- for(const name of ['selection','selected_jobs','browser_groups'])assert.equal(jobs.plan.outputs[name],`\${{ steps.plan.outputs.${name} }}`);
+ for(const name of ['selection','selected_jobs','browser_groups','backend_mode'])assert.equal(jobs.plan.outputs[name],`\${{ steps.plan.outputs.${name} }}`);
  assert.equal(String(workflow.on.workflow_dispatch.inputs.full_suite.default),'false');
  assert.match(scriptFor('plan'),/await planTestSelection\(\{github, context, identity\}\)/);
  assert.match(scriptFor('plan'),/normalizeSelection\(planned\.selection\)/);
@@ -71,7 +81,7 @@ test('four static browser shards retain every existing suite once and leave actu
   assert.ok(!files.includes(file));
  }
  assert.deepEqual(jobs['build-and-test'].strategy.matrix.mysql,['8.4']);
- assert.equal(jobs['build-and-test'].name,'Build and test (MySQL ${{ matrix.mysql }})');
+ assert.equal(backendValue(jobs['build-and-test'].name,'integration'),'Build and test (MySQL 8.4)');
 });
 
 test('real UI flows run once in the scoped integration job with their current API and prepared feedback fixtures',()=>{
@@ -124,11 +134,11 @@ test('every database service has real credentials, health checks, ports and an i
   assert.equal(mysql.env.MYSQL_DATABASE,'otthonra_ci',name);assert.equal(mysql.env.MYSQL_USER,'otthonra');
   assert.equal(mysql.env.MYSQL_PASSWORD,'ci-only-password');assert.equal(mysql.env.MYSQL_ROOT_PASSWORD,'ci-only-root-password');
   assert.deepEqual(mysql.ports,['3306:3306']);assert.match(mysql.options,/--health-cmd=.*SELECT 1/);
-  assert.match(job.env.ConnectionStrings__MySql,/^Server=127\.0\.0\.1;Port=3306;Database=otthonra_ci;User=otthonra;/);
-  assert.equal(String(job.env.Database__Initialize),'true');
+  assert.match(backendValue(job.env.ConnectionStrings__MySql,'integration'),/^Server=127\.0\.0\.1;Port=3306;Database=otthonra_ci;User=otthonra;/);
+  assert.equal(backendValue(String(job.env.Database__Initialize),'integration'),'true');
   if(job.strategy?.matrix?.mysql){
    assert.deepEqual(job.strategy.matrix.mysql,['8.4'],name);
-   assert.equal(mysql.image,'mysql:${{ matrix.mysql }}',name);
+   assert.equal(backendValue(mysql.image,'integration'),'mysql:8.4',name);
   }else assert.equal(mysql.image,'mysql:8.4',name);
  }
  const importer=jobs['seed-importer'];
@@ -141,9 +151,38 @@ test('every database service has real credentials, health checks, ports and an i
  assert.ok(!runText(jobs['build-and-test']).includes('backend/seed-smoke.mjs'),'The paced importer must run independently, not twice');
 });
 
+test('email backend unit mode runs one compilation without a MySQL service, API startup, capture or browser setup',()=>{
+ const job=jobs['build-and-test'],steps=job.steps;
+ assert.equal(backendValue(job.name,'unit'),'Backend unit tests (no MySQL)');
+ assert.equal(backendValue(job.services.mysql.image,'unit'),'','GitHub must receive an empty image so no database container is started');
+ assert.equal(backendValue(job.services.mysql.image,'integration'),'mysql:8.4');
+ for(const field of ['ConnectionStrings__MySql','OTTHONRA_TEST_MYSQL_CACHING_SHA2','OTTHONRA_TEST_MYSQL_USER','OTTHONRA_TEST_MYSQL_PASSWORD'])
+  assert.equal(backendValue(job.env[field],'unit'),'',field+' must be unavailable to a unit-only run');
+ assert.equal(backendValue(job.env.Database__Initialize,'unit'),'false');
+ const selected=mode=>steps.filter(step=>!step.if||backendExpression(step.if,mode));
+ const unit=selected('unit');
+ assert.deepEqual(unit.map(step=>step.name||step.uses),[
+  'actions/checkout@v4','./.github/actions/ci-dotnet','Restore and build .NET',
+  'Run API unit tests without database configuration','Verify disjoint API unit and database test results','actions/upload-artifact@v4'
+ ]);
+ const unitCommands=unit.map(step=>step.run||'').join('\n');
+ assert.equal((unitCommands.match(/\bdotnet build\b/g)||[]).length,1);
+ assert.equal((unitCommands.match(/\bdotnet test\b/g)||[]).length,1);
+ assert.match(unitCommands,/--filter "Layer!=Database"/);
+ assert.doesNotMatch(unitCommands,/Layer=Database|\bdocker\b|\bnode\b|scripts\/dev\.mjs|setup-email-capture|playwright/);
+ for(const step of steps.filter(step=>!unit.includes(step)))assert.ok(step.if?.includes("needs.plan.outputs.backend_mode == 'integration'"),step.name||step.uses);
+ assert.equal(selected('integration').filter(step=>step.run?.includes('dotnet build ')).length,1);
+ assert.equal(selected('integration').filter(step=>step.run?.includes('dotnet test ')).length,2);
+ const result=unit.find(step=>step.uses==='actions/upload-artifact@v4');
+ assert.equal(backendValue(result.with.name,'unit'),'dotnet-test-results-unit');
+ assert.equal(backendValue(result.with.name,'integration'),'dotnet-test-results-mysql-8.4');
+ for(const step of steps.filter(step=>step.if?.includes('failure()')||step.if?.includes('always()')&&step!==result))
+  assert.equal(Boolean(backendExpression(step.if,'unit',{failed:true})),false,'Unit-only failure cannot start integration cleanup or screenshot collection');
+});
+
 test('backend matrices retain actual authentication, schema upgrades, matching, refunds and fixture lifecycle cases',()=>{
  const main=runText(jobs['build-and-test']);
- assert.equal(String(jobs['build-and-test'].env.OTTHONRA_TEST_MYSQL_CACHING_SHA2),'true');
+ assert.equal(backendValue(jobs['build-and-test'].env.OTTHONRA_TEST_MYSQL_CACHING_SHA2,'integration'),'true');
  for(const required of ['IDENTIFIED WITH caching_sha2_password','dotnet test backend/Otthonra.Tests/Otthonra.Tests.csproj',
   'node tests/development-smoke.mjs','node backend/smoke.mjs','node backend/neighborhood-smoke.mjs',
   'node backend/matching-smoke.mjs','node backend/seller-feedback-smoke.mjs','backend/fixtures/previous-schema.sql',
@@ -209,7 +248,7 @@ test('the actual TRX partition proof rejects lost, repeated, skipped or cross-la
  const unit=Array.from({length:5},(_,i)=>'Otthonra.Tests.MatchingGeographyTests.PureGeography'+i);
  unit.push('Otthonra.Tests.ExampleTests.ApiBehavior');
  const xml=(names,outcome='Passed')=>`<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010"><TestDefinitions>${names.map((name,i)=>`<UnitTest id="${i}"><TestMethod className="${name.slice(0,name.lastIndexOf('.'))}" name="${name.slice(name.lastIndexOf('.')+1)}"/></UnitTest>`).join('')}</TestDefinitions><Results>${names.map((_,i)=>`<UnitTestResult testId="${i}" outcome="${i===0?outcome:'Passed'}"/>`).join('')}</Results></TestRun>`;
- const execute=()=>execFileSync('python3',['-c',script],{cwd:directory,encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:5000});
+ const execute=(mode='integration')=>execFileSync('python3',['-c',script],{cwd:directory,encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:5000,env:{...process.env,CI_BACKEND_MODE:mode}});
  try{
   await writeFile(join(path,'api-unit-tests.trx'),xml(unit));await writeFile(join(path,'database-tests.trx'),xml(database));
   assert.match(execute(),/API unit cases: 6; database facts: 6; no overlap or skipped cases/);
@@ -222,6 +261,14 @@ test('the actual TRX partition proof rejects lost, repeated, skipped or cross-la
    await writeFile(join(path,'api-unit-tests.trx'),xml(rows));assert.throws(execute);
   }
   await writeFile(join(path,'api-unit-tests.trx'),xml(unit,'NotExecuted'));assert.throws(execute);
+  await writeFile(join(path,'api-unit-tests.trx'),xml(unit));
+  assert.throws(()=>execute('unit'),'A unit-only execution cannot accept database test output');
+  await rm(join(path,'database-tests.trx'));
+  assert.match(execute('unit'),/API unit cases: 6; database facts excluded; no skipped cases/);
+  assert.throws(()=>execute('none'));
+  await writeFile(join(path,'api-unit-tests.trx'),xml([...unit,database[0]]));assert.throws(()=>execute('unit'));
+  await writeFile(join(path,'api-unit-tests.trx'),xml(unit,'NotExecuted'));assert.throws(()=>execute('unit'));
+  await writeFile(join(path,'api-unit-tests.trx'),xml([]));assert.throws(()=>execute('unit'));
  }finally{await rm(directory,{recursive:true,force:true});}
 });
 
@@ -258,13 +305,13 @@ async function fixture(action){
   const context={repo:{owner:'st-agnes',repo:'ingatlan'},payload:{repository:{id:1441962351}},
    sha:identity.checkoutSha,eventName:'pull_request',ref:'refs/pull/35/merge',runId:1000};
   const outputs={reuse:'false',tree:identity.tree,checkout_sha:identity.checkoutSha,workflow_blob_sha:identity.workflowBlobSha,
-   selection:JSON.stringify(FULL_SELECTION),selected_jobs:JSON.stringify(FULL_SELECTION.jobs),browser_groups:JSON.stringify(FULL_SELECTION.browserGroups)};
+   selection:JSON.stringify(FULL_SELECTION),selected_jobs:JSON.stringify(FULL_SELECTION.jobs),browser_groups:JSON.stringify(FULL_SELECTION.browserGroups),backend_mode:FULL_SELECTION.backendMode};
   const needs={plan:{result:'success',outputs},...Object.fromEntries(REQUIRED_JOBS.map(name=>[name,{result:'success'}]))};
   const state={directory,identity,context,needs,outputs:{},messages:[]};
   state.select=selection=>{
    selection=normalizeSelection(selection);
    Object.assign(state.needs.plan.outputs,{selection:JSON.stringify(selection),selected_jobs:JSON.stringify(selection.jobs),
-    browser_groups:JSON.stringify(selection.browserGroups.length?selection.browserGroups:['map'])});
+    browser_groups:JSON.stringify(selection.browserGroups.length?selection.browserGroups:['map']),backend_mode:selection.backendMode});
    for(const name of REQUIRED_JOBS)state.needs[name]={result:name==='guided-forms-and-discovery'||selection.jobs.includes(name)?'success':'skipped'};
   };
   state.execute=async(id,github={})=>{
@@ -299,16 +346,18 @@ test('the actual inline plan safely falls back to full and emits canonical selec
   assert.equal(f.outputs.checkout_sha,f.identity.checkoutSha);assert.equal(f.outputs.workflow_blob_sha,f.identity.workflowBlobSha);
   assert.equal(f.outputs.artifact_name,receiptArtifactName(f.identity.tree));
   assert.deepEqual(JSON.parse(f.outputs.selection),FULL_SELECTION);
-  assert.deepEqual(JSON.parse(f.outputs.selected_jobs),FULL_SELECTION.jobs);
+  assert.deepEqual(JSON.parse(f.outputs.selected_jobs),FULL_SELECTION.jobs);assert.equal(f.outputs.backend_mode,'integration');
   assert.deepEqual(JSON.parse(f.outputs.browser_groups),FULL_SELECTION.browserGroups);
  }
  for(const [paths,selection]of [
-  [['docs/CI-TESTING.md'],{mode:'selected',jobs:['static-checks'],browserGroups:[]}],
-  [['tests/neighborhood-map-browser.test.mjs'],{mode:'selected',jobs:['browser-tests'],browserGroups:['map']}]
+  [['AGENTS.md'],{mode:'selected',backendMode:'none',jobs:[],browserGroups:[]}],
+  [['backend/Otthonra.Api/TransactionalEmail.cs'],{mode:'selected',backendMode:'unit',jobs:['build-and-test'],browserGroups:[]}],
+  [['docs/CI-TESTING.md'],{mode:'selected',backendMode:'none',jobs:['static-checks'],browserGroups:[]}],
+  [['tests/neighborhood-map-browser.test.mjs'],{mode:'selected',backendMode:'none',jobs:['browser-tests'],browserGroups:['map']}]
  ]){
   await f.execute('plan',changedPathsGithub(f,paths));
   assert.equal(f.outputs.reuse,'false');assert.deepEqual(JSON.parse(f.outputs.selection),selection);
-  assert.deepEqual(JSON.parse(f.outputs.selected_jobs),selection.jobs);
+  assert.deepEqual(JSON.parse(f.outputs.selected_jobs),selection.jobs);assert.equal(f.outputs.backend_mode,selection.backendMode);
   assert.deepEqual(JSON.parse(f.outputs.browser_groups),selection.browserGroups.length?selection.browserGroups:['map']);
   f.select(selection);
   await f.execute('guided-forms-and-discovery');
@@ -318,14 +367,16 @@ test('the actual inline plan safely falls back to full and emits canonical selec
 }));
 
 test('the actual inline aggregate writes truthful full and selected receipts after exactly the selected jobs succeed',()=>fixture(async f=>{
- for(const selection of [FULL_SELECTION,{mode:'selected',jobs:['static-checks'],browserGroups:[]},
-  {mode:'selected',jobs:['browser-tests'],browserGroups:['map']}]){
+ for(const selection of [FULL_SELECTION,{mode:'selected',backendMode:'none',jobs:[],browserGroups:[]},
+  {mode:'selected',backendMode:'unit',jobs:['build-and-test'],browserGroups:[]},
+  {mode:'selected',backendMode:'none',jobs:['static-checks'],browserGroups:[]},
+  {mode:'selected',backendMode:'none',jobs:['browser-tests'],browserGroups:['map']}]){
   f.select(selection);await f.execute('ci-validation');
   assert.equal(f.outputs.full_validation,String(selection.mode==='full'));assert.equal(f.outputs.receipt_ready,'true');
   const receipt=JSON.parse(await readFile(join(f.directory,'.local/ci/receipt.json'),'utf8'));
   assert.equal(receipt.tree,f.identity.tree);assert.equal(receipt.mode,selection.mode);
   assert.deepEqual(receipt.requiredJobs,REQUIRED_JOBS.filter(name=>name==='guided-forms-and-discovery'||selection.jobs.includes(name)));
-  assert.deepEqual(receipt.browserGroups,selection.browserGroups);
+  assert.deepEqual(receipt.browserGroups,selection.browserGroups);assert.equal(receipt.backendMode,selection.backendMode);
  }
 }));
 
@@ -338,8 +389,8 @@ test('the actual inline aggregate rejects failed, missing or skipped selected gr
  const tree=f.needs.plan.outputs.tree;
  f.needs.plan.outputs.tree='0'.repeat(40);await assert.rejects(f.execute('ci-validation'),/checkout identity changed/);f.needs.plan.outputs.tree=tree;
  for(const selection of [
-  {mode:'selected',jobs:['static-checks'],browserGroups:[]},
-  {mode:'selected',jobs:['browser-tests'],browserGroups:['map']}
+  {mode:'selected',backendMode:'none',jobs:['static-checks'],browserGroups:[]},
+  {mode:'selected',backendMode:'none',jobs:['browser-tests'],browserGroups:['map']}
  ]){
   f.select(selection);
   for(const name of [...selection.jobs,'guided-forms-and-discovery'])for(const result of ['failure','cancelled','skipped',undefined]){
@@ -352,9 +403,9 @@ test('the actual inline aggregate rejects failed, missing or skipped selected gr
   }
   f.needs[unselected]={result:'skipped'};
  }
- for(const selection of [undefined,'invalid-json',JSON.stringify({mode:'selected',jobs:['browser-tests'],browserGroups:['fake']}),
-  JSON.stringify({mode:'full',jobs:['static-checks'],browserGroups:[]}),
-  JSON.stringify({mode:'selected',jobs:[],browserGroups:['map']})]){
+ for(const selection of [undefined,'invalid-json',JSON.stringify({mode:'selected',backendMode:'none',jobs:['browser-tests'],browserGroups:['fake']}),
+  JSON.stringify({mode:'full',backendMode:'integration',jobs:['static-checks'],browserGroups:[]}),
+  JSON.stringify({mode:'selected',backendMode:'none',jobs:[],browserGroups:['map']})]){
   f.needs.plan.outputs.selection=selection;await assert.rejects(f.execute('ci-validation'),/selection/);
  }
  await assert.rejects(access(join(f.directory,'.local/ci/receipt.json')));
@@ -364,8 +415,10 @@ test('the actual inline main plan accepts verified full or selected proof and em
  f.context.eventName='push';f.context.ref='refs/heads/main';
  const baseSha='a'.repeat(40);
  for(const [paths,selection]of [[null,FULL_SELECTION],
-  [['docs/CI-TESTING.md'],{mode:'selected',jobs:['static-checks'],browserGroups:[]}],
-  [['tests/neighborhood-map-browser.test.mjs'],{mode:'selected',jobs:['browser-tests'],browserGroups:['map']}]
+  [['AGENTS.md'],{mode:'selected',backendMode:'none',jobs:[],browserGroups:[]}],
+  [['backend/Otthonra.Api/TransactionalEmail.cs'],{mode:'selected',backendMode:'unit',jobs:['build-and-test'],browserGroups:[]}],
+  [['docs/CI-TESTING.md'],{mode:'selected',backendMode:'none',jobs:['static-checks'],browserGroups:[]}],
+  [['tests/neighborhood-map-browser.test.mjs'],{mode:'selected',backendMode:'none',jobs:['browser-tests'],browserGroups:['map']}]
  ]){
   f.select(selection);f.needs.plan.outputs.reuse='false';
   if(paths)f.context.payload.before=baseSha;else delete f.context.payload.before;
@@ -378,11 +431,11 @@ test('the actual inline main plan accepts verified full or selected proof and em
   const artifact={id:901,name:receiptArtifactName(f.identity.tree),expired:false,size_in_bytes:archive.length,
    workflow_run:{id:900,repository_id:1441962351,head_repository_id:1441962351,head_sha:f.identity.checkoutSha}};
   const successfulNames=new Set(['Plan CI validation','CI validation',...receipt.requiredJobs.flatMap(name=>name==='browser-tests'
-   ?selection.browserGroups.map(group=>`Browser regression (${group})`):[jobs[name].name.replace('${{ matrix.mysql }}','8.4')])]);
+   ?selection.browserGroups.map(group=>`Browser regression (${group})`):[backendValue(jobs[name].name,selection.backendMode)])]);
   const github={rest:{actions:{
    listArtifactsForRepo:async()=>({data:{artifacts:[artifact]}}),listWorkflowRuns:async()=>({data:{workflow_runs:[baseline]}}),
    getWorkflowRun:async({run_id})=>({data:run_id===800?baseline:run}),downloadArtifact:async()=>({data:archive}),
-   listJobsForWorkflowRun:async()=>({data:{jobs:[...REQUIRED_JOB_NAMES,'Plan CI validation','CI validation'].map(name=>
+   listJobsForWorkflowRun:async()=>({data:{jobs:[...REQUIRED_JOB_NAMES,'Backend unit tests (no MySQL)','Plan CI validation','CI validation'].map(name=>
     ({name,status:'completed',conclusion:successfulNames.has(name)?'success':'skipped'}))}})
   },git:{getCommit:async()=>({data:{sha:f.identity.checkoutSha,tree:{sha:f.identity.tree},parents:[]}})},
   repos:{getContent:async({path})=>({data:{type:'file',sha:{'.github/workflows/ci.yml':f.identity.workflowBlobSha,
@@ -409,24 +462,24 @@ test('the unchanged guided-browser check is strict for selected, unselected, ful
  for(const result of ['failure','cancelled','skipped']){
   f.needs['browser-tests'].result=result;await assert.rejects(f.execute('guided-forms-and-discovery'),/Every selected browser regression/);
  }
- f.select({mode:'selected',jobs:['static-checks'],browserGroups:[]});await f.execute('guided-forms-and-discovery');
+ f.select({mode:'selected',backendMode:'none',jobs:['static-checks'],browserGroups:[]});await f.execute('guided-forms-and-discovery');
  for(const result of ['success','failure','cancelled',undefined]){
   if(result===undefined)delete f.needs['browser-tests'];else f.needs['browser-tests'].result=result;
   await assert.rejects(f.execute('guided-forms-and-discovery'),/Every selected browser regression/);
  }
- f.select({mode:'selected',jobs:['browser-tests'],browserGroups:['map']});await f.execute('guided-forms-and-discovery');
+ f.select({mode:'selected',backendMode:'none',jobs:['browser-tests'],browserGroups:['map']});await f.execute('guided-forms-and-discovery');
  f.needs.plan.result='cancelled';await assert.rejects(f.execute('guided-forms-and-discovery'),/plan did not succeed/);f.needs.plan.result='success';
- for(const selection of [undefined,'invalid-json',JSON.stringify({mode:'selected',jobs:[],browserGroups:['map']}),
-  JSON.stringify({mode:'selected',jobs:['browser-tests'],browserGroups:['fake']}),
-  JSON.stringify({mode:'selected',jobs:['browser-tests'],browserGroups:['map','map']}),
-  JSON.stringify({mode:'selected',jobs:['browser-tests'],browserGroups:['workspace','map']})]){
+ for(const selection of [undefined,'invalid-json',JSON.stringify({mode:'selected',backendMode:'none',jobs:[],browserGroups:['map']}),
+  JSON.stringify({mode:'selected',backendMode:'none',jobs:['browser-tests'],browserGroups:['fake']}),
+  JSON.stringify({mode:'selected',backendMode:'none',jobs:['browser-tests'],browserGroups:['map','map']}),
+  JSON.stringify({mode:'selected',backendMode:'none',jobs:['browser-tests'],browserGroups:['workspace','map']})]){
   f.needs.plan.outputs.selection=selection;await assert.rejects(f.execute('guided-forms-and-discovery'));
  }
  f.select(FULL_SELECTION);f.needs['browser-tests'].result='skipped';
  f.context.eventName='push';f.context.ref='refs/heads/main';
  f.needs.plan.outputs={...f.needs.plan.outputs,reuse:'true',source_run_id:'900',source_attempt:'1'};
  await f.execute('guided-forms-and-discovery');
- f.needs.plan.outputs.selection=JSON.stringify({mode:'selected',jobs:['browser-tests'],browserGroups:['fake']});
+ f.needs.plan.outputs.selection=JSON.stringify({mode:'selected',backendMode:'none',jobs:['browser-tests'],browserGroups:['fake']});
  await assert.rejects(f.execute('guided-forms-and-discovery'),/selection/);
  f.needs.plan.outputs.selection=JSON.stringify(FULL_SELECTION);
  f.context.eventName='pull_request';await assert.rejects(f.execute('guided-forms-and-discovery'),/verified main-branch plan/);

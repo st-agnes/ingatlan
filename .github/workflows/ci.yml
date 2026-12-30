@@ -35,6 +35,7 @@ jobs:
       selection: ${{ steps.plan.outputs.selection }}
       selected_jobs: ${{ steps.plan.outputs.selected_jobs }}
       browser_groups: ${{ steps.plan.outputs.browser_groups }}
+      backend_mode: ${{ steps.plan.outputs.backend_mode }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -66,10 +67,11 @@ jobs:
             core.setOutput('artifact_name', receiptArtifactName(identity.tree));
             core.setOutput('selection', JSON.stringify(selection));
             core.setOutput('selected_jobs', JSON.stringify(selection.jobs));
+            core.setOutput('backend_mode', selection.backendMode);
             core.setOutput('browser_groups', JSON.stringify(selection.browserGroups.length ? selection.browserGroups : ['map']));
-            core.info(`Test selection (${selection.mode}): ${planned.reason}. Jobs: ${selection.jobs.join(', ')}. Browser groups: ${selection.browserGroups.join(', ') || 'none'}.`);
+            core.info(`Test selection (${selection.mode}): ${planned.reason}. Jobs: ${selection.jobs.join(', ')}. Browser groups: ${selection.browserGroups.join(', ') || 'none'}. Backend mode: ${selection.backendMode}.`);
             core.info(result.reuse ? `Reusing verified validation run ${result.sourceRunId}, attempt ${result.sourceAttempt}.` : `Fresh validation: ${result.reason}`);
-            if (core.summary) await core.summary.addHeading('CI test plan').addRaw(`${planned.reason}\n\nMode: ${selection.mode}\n\nJobs: ${selection.jobs.join(', ')}\n\nBrowser groups: ${selection.browserGroups.join(', ') || 'none'}\n\n${result.reason}\n`).write();
+            if (core.summary) await core.summary.addHeading('CI test plan').addRaw(`${planned.reason}\n\nMode: ${selection.mode}\n\nJobs: ${selection.jobs.join(', ')}\n\nBrowser groups: ${selection.browserGroups.join(', ') || 'none'}\n\nBackend mode: ${selection.backendMode}\n\n${result.reason}\n`).write();
 
   static-checks:
     needs: plan
@@ -550,7 +552,7 @@ jobs:
   build-and-test:
     needs: plan
     if: needs.plan.outputs.reuse != 'true' && contains(fromJSON(needs.plan.outputs.selected_jobs || '[]'), 'build-and-test')
-    name: Build and test (MySQL ${{ matrix.mysql }})
+    name: ${{ needs.plan.outputs.backend_mode == 'unit' && 'Backend unit tests (no MySQL)' || format('Build and test (MySQL {0})', matrix.mysql) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -559,7 +561,8 @@ jobs:
         mysql: ["8.4"]
     services:
       mysql:
-        image: mysql:${{ matrix.mysql }}
+        # An empty service image prevents GitHub from starting MySQL in unit mode.
+        image: ${{ needs.plan.outputs.backend_mode == 'integration' && format('mysql:{0}', matrix.mysql) || '' }}
         env:
           MYSQL_DATABASE: otthonra_ci
           MYSQL_USER: otthonra
@@ -576,17 +579,17 @@ jobs:
       DOTNET_NOLOGO: "true"
       DOTNET_CLI_TELEMETRY_OPTOUT: "true"
       ASPNETCORE_ENVIRONMENT: Development
-      ConnectionStrings__MySql: Server=127.0.0.1;Port=3306;Database=otthonra_ci;User=otthonra;Password=ci-only-password
+      ConnectionStrings__MySql: ${{ needs.plan.outputs.backend_mode == 'integration' && 'Server=127.0.0.1;Port=3306;Database=otthonra_ci;User=otthonra;Password=ci-only-password' || '' }}
       Jwt__Key: ci-only-signing-key-for-disposable-test-environment-2026
-      Database__Initialize: "true"
+      Database__Initialize: ${{ needs.plan.outputs.backend_mode == 'integration' && 'true' || 'false' }}
       Database__SeedDemo: "true"
       Database__SeedTestFixtures: "false"
       Geocoding__EnableTestGeocoder: "true"
       Credits__EnableDemoTopup: "true"
       OTTHONRA_UPGRADE_FIXTURE: .local/upgrade-fixture.json
-      OTTHONRA_TEST_MYSQL_CACHING_SHA2: "true"
-      OTTHONRA_TEST_MYSQL_USER: otthonra_proxy_ci
-      OTTHONRA_TEST_MYSQL_PASSWORD: ci-only-proxy-password
+      OTTHONRA_TEST_MYSQL_CACHING_SHA2: ${{ needs.plan.outputs.backend_mode == 'integration' && 'true' || '' }}
+      OTTHONRA_TEST_MYSQL_USER: ${{ needs.plan.outputs.backend_mode == 'integration' && 'otthonra_proxy_ci' || '' }}
+      OTTHONRA_TEST_MYSQL_PASSWORD: ${{ needs.plan.outputs.backend_mode == 'integration' && 'ci-only-proxy-password' || '' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -603,17 +606,21 @@ jobs:
             /data/neighborhoods/sources/country-osm/named-nodes.geojson.gz
       - uses: ./.github/actions/ci-dotnet
       - uses: ./.github/actions/ci-node
+        if: needs.plan.outputs.backend_mode == 'integration'
       - name: Configure isolated email-code capture without sending mail
+        if: needs.plan.outputs.backend_mode == 'integration'
         run: node scripts/ci/setup-email-capture.mjs
       - name: Restore and build .NET
         run: |
           dotnet restore backend/Otthonra.Tests/Otthonra.Tests.csproj
           dotnet build backend/Otthonra.Tests/Otthonra.Tests.csproj --configuration Release --no-restore
       - name: Create a fresh account for the proxy TCP authentication regression
+        if: needs.plan.outputs.backend_mode == 'integration'
         run: docker exec --env MYSQL_PWD=ci-only-root-password "${{ job.services.mysql.id }}" mysql --user=root --execute="CREATE USER 'otthonra_proxy_ci'@'%' IDENTIFIED WITH caching_sha2_password BY 'ci-only-proxy-password'; GRANT SELECT ON otthonra_ci.* TO 'otthonra_proxy_ci'@'%';"
       - name: Run API unit tests without database configuration
         run: env -u ConnectionStrings__MySql -u OTTHONRA_TEST_MYSQL_CACHING_SHA2 -u OTTHONRA_TEST_MYSQL_USER -u OTTHONRA_TEST_MYSQL_PASSWORD dotnet test backend/Otthonra.Tests/Otthonra.Tests.csproj --configuration Release --no-build --filter "Layer!=Database" --logger "trx;LogFileName=api-unit-tests.trx"
       - name: Run database-dependent .NET tests on MySQL
+        if: needs.plan.outputs.backend_mode == 'integration'
         run: |
           python3 - <<'PY'
           import os
@@ -622,9 +629,12 @@ jobs:
           PY
           dotnet test backend/Otthonra.Tests/Otthonra.Tests.csproj --configuration Release --no-build --filter "Layer=Database" --logger "trx;LogFileName=database-tests.trx"
       - name: Verify disjoint API unit and database test results
+        env:
+          CI_BACKEND_MODE: ${{ needs.plan.outputs.backend_mode }}
         run: |
           python3 - <<'PY'
           from pathlib import Path
+          import os
           import xml.etree.ElementTree as ET
           directory = Path('backend/Otthonra.Tests/TestResults')
           ns = {'t': 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010'}
@@ -638,7 +648,6 @@ jobs:
               assert rows and all(outcome == 'Passed' for _, outcome in rows), name + ' must contain successful executed tests without skips.'
               return rows
           unit = results('api-unit-tests.trx')
-          database = results('database-tests.trx')
           expected = {
               'Otthonra.Tests.LocationRelationshipConcurrencyTests.StaleEditorsRestoreTheirExplicitLocationListsWithoutResurrectingOtherEditorsLinks',
               'Otthonra.Tests.CloudSqlProxyAuthenticationTests.FreshCachingSha2AuthenticationOverLoopbackTcpRequiresPublicKeyRetrieval',
@@ -647,19 +656,30 @@ jobs:
               'Otthonra.Tests.PropertyPhotoTermsTests.RealMySqlExpiresRenewsAndPurgesPaidPhotosExactlyOnce',
               'Otthonra.Tests.PropertyDuplicateDatabaseTests.PrivateDuplicateLinksAreConcurrentMonotonicPagedAndDeploymentBackfillIsResumable'
           }
-          assert len(database) == len(expected) and {name for name, _ in database} == expected, 'Every real MySQL fact must execute exactly once.'
           assert {name for name, _ in unit}.isdisjoint(expected), 'The API unit filter must exclude every database fact.'
           pure_geography = {name for name, _ in unit if name.startswith('Otthonra.Tests.MatchingGeographyTests.')}
           assert len(pure_geography) == 5, 'The five pure geography facts must remain in the API unit group.'
-          print(f'API unit cases: {len(unit)}; database facts: {len(database)}; no overlap or skipped cases.')
+          mode = os.environ.get('CI_BACKEND_MODE')
+          assert mode in {'unit', 'integration'}, 'The backend test mode is invalid.'
+          if mode == 'integration':
+              database = results('database-tests.trx')
+              assert len(database) == len(expected) and {name for name, _ in database} == expected, 'Every real MySQL fact must execute exactly once.'
+              print(f'API unit cases: {len(unit)}; database facts: {len(database)}; no overlap or skipped cases.')
+          else:
+              assert not (directory / 'database-tests.trx').exists(), 'Unit-only validation must not execute database facts.'
+              print(f'API unit cases: {len(unit)}; database facts excluded; no skipped cases.')
           PY
       - name: Start the actual development supervisor with seeded MySQL
+        if: needs.plan.outputs.backend_mode == 'integration'
         run: node scripts/dev.mjs --background
       - name: Test real development restarts, recovery and configured ports
+        if: needs.plan.outputs.backend_mode == 'integration'
         run: node tests/development-smoke.mjs
       - name: Test real MySQL and API flows through web proxy
+        if: needs.plan.outputs.backend_mode == 'integration'
         run: node backend/smoke.mjs http://127.0.0.1:3000 --validate-registration
       - name: Verify imported neighborhood polygons, exact addresses and matching through MySQL
+        if: needs.plan.outputs.backend_mode == 'integration'
         run: |
           node backend/neighborhood-smoke.mjs http://127.0.0.1:3000 --setup "${{ job.services.mysql.id }}"
           node scripts/dev.mjs --restart
@@ -670,10 +690,12 @@ jobs:
           node scripts/dev.mjs --restart
           node backend/neighborhood-smoke.mjs http://127.0.0.1:3000 --verify "${{ job.services.mysql.id }}"
       - name: Test graded matching, ranking and consent through the real MySQL API
+        if: needs.plan.outputs.backend_mode == 'integration'
         run: |
           node backend/matching-smoke.mjs http://127.0.0.1:3000
           python3 backend/matching-store-smoke.py "${{ job.services.mysql.id }}"
       - name: Preserve an existing notification table through the feedback upgrade
+        if: needs.plan.outputs.backend_mode == 'integration'
         run: |
           node scripts/dev.mjs --stop
           python3 backend/seller-feedback-store.py "${{ job.services.mysql.id }}" legacy-notification
@@ -682,6 +704,7 @@ jobs:
           node scripts/dev.mjs --restart
           python3 backend/seller-feedback-store.py "${{ job.services.mysql.id }}" preserved-notification
       - name: Verify seller statistics, paid feedback, quota races and exactly-once package refunds
+        if: needs.plan.outputs.backend_mode == 'integration'
         run: |
           node backend/seller-feedback-smoke.mjs http://127.0.0.1:3000 --setup
           python3 backend/seller-feedback-store.py "${{ job.services.mysql.id }}" prime
@@ -695,23 +718,28 @@ jobs:
           node backend/seller-feedback-smoke.mjs http://127.0.0.1:3000 --preserved
           python3 backend/seller-feedback-store.py "${{ job.services.mysql.id }}" verify
       - name: Simulate the previous schema in the disposable CI database
+        if: needs.plan.outputs.backend_mode == 'integration'
         run: |
           node scripts/dev.mjs --stop
           docker exec -i --env MYSQL_PWD=ci-only-password "${{ job.services.mysql.id }}" mysql --user=otthonra otthonra_ci < backend/fixtures/previous-schema.sql
       - name: Upgrade existing data and verify preservation
+        if: needs.plan.outputs.backend_mode == 'integration'
         run: |
           node scripts/dev.mjs --background
           node backend/upgrade-smoke.mjs http://127.0.0.1:3000
           python3 backend/onboarding-store.py "${{ job.services.mysql.id }}" --schema-only
       - name: Verify schema upgrade is idempotent
+        if: needs.plan.outputs.backend_mode == 'integration'
         run: |
           node scripts/dev.mjs --stop
           node scripts/dev.mjs --background
           node backend/upgrade-smoke.mjs http://127.0.0.1:3000
           python3 backend/onboarding-store.py "${{ job.services.mysql.id }}" --schema-only
       - name: Verify canonical search location backfill and covering indexes
+        if: needs.plan.outputs.backend_mode == 'integration'
         run: python3 backend/matching-store-smoke.py "${{ job.services.mysql.id }}"
       - name: Verify attributes, city areas and seller fields against MySQL and after a restart
+        if: needs.plan.outputs.backend_mode == 'integration'
         run: |
           node backend/attributes-smoke.mjs http://127.0.0.1:3000
           node backend/areas-smoke.mjs http://127.0.0.1:3000
@@ -722,6 +750,7 @@ jobs:
           node backend/areas-smoke.mjs http://127.0.0.1:3000 --verify
           node backend/seller-form-smoke.mjs http://127.0.0.1:3000 --verify
       - name: Verify broker billing, reports and UTC timestamp persistence
+        if: needs.plan.outputs.backend_mode == 'integration'
         run: |
           node scripts/dev.mjs --restart
           node backend/broker-smoke.mjs http://127.0.0.1:3000
@@ -730,6 +759,7 @@ jobs:
           node backend/broker-smoke.mjs http://127.0.0.1:3000 --verify
           python3 backend/report-store-smoke.py "${{ job.services.mysql.id }}" verify
       - name: Verify incoming likes, account visibility and report-reason migration
+        if: needs.plan.outputs.backend_mode == 'integration'
         run: |
           node scripts/dev.mjs --restart
           node backend/interaction-smoke.mjs http://127.0.0.1:3000
@@ -745,6 +775,7 @@ jobs:
           node scripts/dev.mjs --restart
           python3 backend/interaction-store-smoke.py "${{ job.services.mysql.id }}" upgraded
       - name: Verify public landing privacy, reports and exactly-once overdue refunds on MySQL
+        if: needs.plan.outputs.backend_mode == 'integration'
         run: |
           node scripts/dev.mjs --restart
           node backend/landing-refund-smoke.mjs http://127.0.0.1:3000 --setup
@@ -756,27 +787,33 @@ jobs:
           node backend/landing-refund-smoke.mjs http://127.0.0.1:3000 --preserved
           python3 backend/refund-store-smoke.py "${{ job.services.mysql.id }}" verify
       - name: Verify diverse public samples change on refresh inside the candidate cache
+        if: needs.plan.outputs.backend_mode == 'integration'
         run: |
           node backend/landing-selection-smoke.mjs http://127.0.0.1:3000 --setup
           node scripts/dev.mjs --restart
           node backend/landing-selection-smoke.mjs http://127.0.0.1:3000 --verify
       - name: Verify public SEO HTML, privacy, real 404 responses and dev indexing protection
+        if: needs.plan.outputs.backend_mode == 'integration'
         run: node backend/public-seo-smoke.mjs http://127.0.0.1:3000
       - name: Start the API with the hosted test configuration
+        if: needs.plan.outputs.backend_mode == 'integration'
         run: |
           node scripts/dev.mjs --stop
           ASPNETCORE_ENVIRONMENT=Production Deployment__Environment=test Database__SeedDemo=false node scripts/dev.mjs --background
       - name: Verify hosted test deployment capabilities
+        if: needs.plan.outputs.backend_mode == 'integration'
         run: |
           node backend/deployment-smoke.mjs http://127.0.0.1:3000 test
           node backend/smoke.mjs http://127.0.0.1:3000
       - name: Verify ordinary Production never exposes free credits
+        if: needs.plan.outputs.backend_mode == 'integration'
         run: |
           node scripts/dev.mjs --stop
           ASPNETCORE_ENVIRONMENT=Production Deployment__Environment=production Geocoding__EnableTestGeocoder=false Database__SeedDemo=false Seo__IndexingEnabled=true Seo__PublicOrigin=https://otthonra.example node scripts/dev.mjs --background
           node backend/deployment-smoke.mjs http://127.0.0.1:3000 production
           node backend/public-seo-smoke.mjs http://127.0.0.1:3000 --production
       - name: Verify embedded test fixtures and safe resets per deployment revision
+        if: needs.plan.outputs.backend_mode == 'integration'
         run: |
           node scripts/dev.mjs --stop
           ASPNETCORE_ENVIRONMENT=Production Deployment__Environment=test Database__SeedDemo=false Database__SeedTestFixtures=true K_REVISION=ci-fixtures-a node scripts/dev.mjs --background
@@ -807,23 +844,24 @@ jobs:
           python3 backend/startup-seed-store.py "${{ job.services.mysql.id }}" reset
           python3 backend/street-store-smoke.py "${{ job.services.mysql.id }}" verify
       - name: Verify deployment-only initialization and read-only serving against MySQL
+        if: needs.plan.outputs.backend_mode == 'integration'
         run: |
           node scripts/dev.mjs --stop
           node backend/deployment-init-smoke.mjs "${{ job.services.mysql.id }}"
       - name: Show development startup logs on failure
-        if: failure()
+        if: failure() && needs.plan.outputs.backend_mode == 'integration'
         run: tail -n 80 .local/dev.log 2>/dev/null || true
       - name: Stop development supervisor
-        if: always()
+        if: always() && needs.plan.outputs.backend_mode == 'integration'
         run: node scripts/dev.mjs --stop
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: dotnet-test-results-mysql-${{ matrix.mysql }}
+          name: ${{ needs.plan.outputs.backend_mode == 'unit' && 'dotnet-test-results-unit' || format('dotnet-test-results-mysql-{0}', matrix.mysql) }}
           path: backend/Otthonra.Tests/TestResults/*.trx
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
-        if: failure()
+        if: failure() && needs.plan.outputs.backend_mode == 'integration'
         with:
           name: browser-failure-screenshots-mysql-${{ matrix.mysql }}
           include-hidden-files: true

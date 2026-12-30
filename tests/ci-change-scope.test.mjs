@@ -57,6 +57,7 @@ function assertFull(result) {
   assert.equal(result.selection.mode, 'full');
   assert.deepEqual(result.selection.jobs, [...CI_JOB_IDS]);
   assert.deepEqual(result.selection.browserGroups, [...BROWSER_GROUP_IDS]);
+  assert.equal(result.selection.backendMode, 'integration');
   assert.equal(typeof result.reason, 'string');
   assert.ok(result.reason.length > 0);
 }
@@ -80,6 +81,29 @@ test('a normal trusted push compares its entire before-to-checkout range', async
   assert.equal('status' in query, false);
   assert.equal('event' in query, false);
   assert.equal(h.calls.filter(row => row.method === 'getRun').length, 2);
+});
+
+test('trusted instruction-only changes retain no application test groups', async () => {
+  for (const event of ['push', 'pull_request', 'workflow_dispatch']) {
+    const h = harness(event);
+    h.comparison.files = [{filename: 'AGENTS.md', status: 'modified'}, {filename: '.github/AGENTS.md', status: 'modified'}];
+    const result = await h.execute();
+    assertSelected(result, []); assert.equal(result.selection.backendMode, 'none');
+  }
+});
+
+test('trusted email-only ranges select backend units while configuration stays static-only', async () => {
+  const h = harness('pull_request');
+  h.comparison.files = [
+    {filename: 'AGENTS.md', status: 'modified'},
+    {filename: 'backend/Otthonra.Api/TransactionalEmail.cs', status: 'modified'},
+    {filename: 'backend/Otthonra.Tests/TransactionalEmailTests.cs', status: 'modified'}
+  ];
+  let result = await h.execute(); assertSelected(result, ['build-and-test']); assert.equal(result.selection.backendMode, 'unit');
+  h.comparison.files.push({filename: 'scripts/gcp/prepare-run.mjs', status: 'modified'});
+  result = await h.execute(); assertSelected(result, ['static-checks', 'build-and-test']); assert.equal(result.selection.backendMode, 'unit');
+  h.comparison.files.push({filename: 'backend/Otthonra.Tests/MatchingTests.cs', status: 'modified'});
+  result = await h.execute(); assertSelected(result, ['static-checks', 'build-and-test']); assert.equal(result.selection.backendMode, 'integration');
 });
 
 test('a multi-commit push includes every changed dependency rather than only the tip commit', async () => {
