@@ -91,7 +91,12 @@ public sealed class TransactionalEmailTests
                 Assert.Equal(email, user.Email); Assert.Equal(email, row.Recipient); Assert.Equal(email, mail.Recipient);
                 Assert.Equal("dev-inbox@example.com", Assert.Single(sdk.Request!.Destination.ToAddresses));
                 Assert.Empty(sdk.Request.Destination.CcAddresses ?? []); Assert.Empty(sdk.Request.Destination.BccAddresses ?? []);
-                if (category == "verify") Assert.Contains(code, sdk.Request.Content.Simple.Body.Text.Data);
+                if (category == "verify")
+                {
+                    Assert.Equal("Verifying it's you", sdk.Request.Content.Simple.Subject.Data);
+                    Assert.DoesNotContain(code, sdk.Request.Content.Simple.Body.Text.Data);
+                    Assert.Equal(code, Secrets.Unprotect(row.ProtectedToken!, "account-token"));
+                }
             }
         }
         Assert.Equal(14, sdk.Count);
@@ -159,6 +164,58 @@ public sealed class TransactionalEmailTests
         var full = JsonSerializer.SerializeToElement(sessions.Create(user, Settings())); Assert.False(full.GetProperty("verificationRequired").GetBoolean());
         token = new JwtSecurityTokenHandler().ReadJwtToken(full.GetProperty("accessToken").GetString());
         Assert.Equal("full", token.Claims.Single(claim => claim.Type == "scope").Value); Assert.Equal("2", token.Claims.Single(claim => claim.Type == "sv").Value);
+    }
+    [Fact]
+    public void DevVerificationProbeReplaysTheUploadedContentExceptLogosForDifferentAccountsAndCodes()
+    {
+        var now = DateTime.UtcNow;
+        foreach (var code in new[] { "000001", "000002" })
+        {
+            var user = new User { Email = "account-" + code + "@example.com" };
+            var row = new EmailOutboxItem { UserId = user.Id, Recipient = user.Email, Category = "verify", ProtectedToken = Secrets.Protect(code, "account-token") };
+            var protectedToken = row.ProtectedToken;
+            var mail = EmailDeliveryService.Compose(user, [row], DevSettings(), Secrets, now);
+            // Frozen hashes are from the decoded user-uploaded EML, including
+            // its original CRLFs, historical code, greeting, links and illustration;
+            // only the two logo elements are replaced with our wordmark.
+            Assert.Equal("Verifying it's you", mail.Subject);
+            Assert.Equal("d8b4576b374d6a946f53ea648ad91aaa1a52b0d5f6b4a09bd042b006b454f5f8", Digest(mail.Text));
+            Assert.Equal("147ddc72448111448b9aedea81b2a208880af1220e5d74ed027189d547e3c534", Digest(mail.Html));
+            Assert.DoesNotContain(code, mail.Text); Assert.DoesNotContain(code, mail.Html);
+            Assert.Equal(row.Id, mail.Id); Assert.Equal(user.Email, mail.Recipient);
+            Assert.Equal(user.Email, row.Recipient); Assert.Equal(protectedToken, row.ProtectedToken);
+            Assert.Equal(code, Secrets.Unprotect(row.ProtectedToken!, "account-token"));
+        }
+        static string Digest(string value) => Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
+    }
+    [Theory]
+    [InlineData("production", false, false, "dev-inbox@example.com")]
+    [InlineData("production", true, false, "dev-inbox@example.com")]
+    [InlineData("test", false, true, "dev-inbox@example.com")]
+    [InlineData("test", false, false, null)]
+    public void VerificationProbeLeavesProductionLocalCaptureAndUnredirectedMailUnchanged(string environment, bool development, bool capture, string? recipient)
+    {
+        var user = new User { Email = "owner@example.com" };
+        var row = new EmailOutboxItem { UserId = user.Id, Recipient = user.Email, Category = "verify", ProtectedToken = Secrets.Protect("123456", "account-token") };
+        var mail = EmailDeliveryService.Compose(user, [row], DevSettings(recipient, environment, development, capture), Secrets, DateTime.UtcNow);
+        Assert.Equal("lakáspiac.com – Erősítsd meg az e-mail-címedet", mail.Subject);
+        Assert.Contains("\n\n123456", mail.Text); Assert.Contains("123456", mail.Html);
+        Assert.DoesNotContain("Atlassian", mail.Text); Assert.DoesNotContain("Atlassian", mail.Html);
+    }
+    [Theory]
+    [InlineData("reset")]
+    [InlineData("contact")]
+    [InlineData("match")]
+    [InlineData("message")]
+    [InlineData("discovery")]
+    [InlineData("activity")]
+    public void DevVerificationProbeDoesNotChangeOtherMailCategories(string category)
+    {
+        var user = new User { Email = "owner@example.com" };
+        var row = new EmailOutboxItem { UserId = user.Id, Recipient = user.Email, Category = category, NotificationId = Guid.NewGuid(), ProtectedToken = category == "reset" ? Secrets.Protect(EmailSecrets.NewToken(), "account-token") : null };
+        var mail = EmailDeliveryService.Compose(user, [row], DevSettings(), Secrets, DateTime.UtcNow);
+        Assert.Equal("lakáspiac.com – " + TransactionalEmail.Subject(category), mail.Subject);
+        Assert.DoesNotContain("Atlassian", mail.Text); Assert.DoesNotContain("Atlassian", mail.Html);
     }
     [Fact]
     public void VerificationMailContainsOnlyCodeWhileResetAndNotificationUseTrustedOwnLinks()
