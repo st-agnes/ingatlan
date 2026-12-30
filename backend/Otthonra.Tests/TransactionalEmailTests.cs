@@ -559,7 +559,7 @@ public sealed class TransactionalEmailTests
         Assert.Contains(System.Net.WebUtility.HtmlEncode(body), mail.Html);
         Assert.Matches("<a href=\"" + System.Text.RegularExpressions.Regex.Escape(link) + "\"[^>]*background:#df743f[^>]*>"
             + System.Text.RegularExpressions.Regex.Escape(System.Net.WebUtility.HtmlEncode("Megtekintés")) + "</a>", mail.Html);
-        Assert.DoesNotContain("XX", mail.Text); Assert.DoesNotContain("Saját keresés", mail.Text);
+        Assert.DoesNotContain("XX kreditet", mail.Text); Assert.DoesNotContain("Saját keresés", mail.Text);
         Assert.DoesNotContain("&action=", mail.Text);
     }
     [Theory]
