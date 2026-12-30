@@ -81,6 +81,7 @@ export function buildCloudRunService({config, existingService, imageDigest, revi
                   literal('Email__FromName', config.emailFromName),
                   literal('Email__PublicOrigin', config.emailPublicOrigin),
                   literal('Email__AllowedRecipients', config.emailAllowedRecipients.join(',')),
+                  ...(config.emailDevRecipient ? [literal('Email__DevRecipient', config.emailDevRecipient)] : []),
                   secret('Email__AccessKeyId', config.emailAccessKeySecret),
                   secret('Email__SecretAccessKey', config.emailSecretKeySecret)
                 ] : []),

@@ -33,7 +33,17 @@ Első kipróbáláshoz maradhatsz az SES sandboxban. Ilyenkor **a tényleges tes
 
 Nyilvános indulás előtt az **Account dashboard → Request production access** felületen kérj **Transactional** küldési hozzáférést. Ezután a címzetteket már nem kell egyesével igazolni az AWS-nél, a feladóazonosítót azonban továbbra is igen. A TEST alkalmazás saját címzettengedélyezési listája ettől **megmarad**. [Hivatalos sandbox és production access leírás](https://docs.aws.amazon.com/ses/latest/dg/request-production-access.html).
 
-A `.local`, `.test`, `.invalid`, `.example` végű kitalált címekre a backend soha nem küld levelet. A meglévő `@otthonra.local` tesztfiókok ezért nem kapnak valódi levelet. Valós kézbesítést saját, SES-ben ellenőrzött, a DEV engedélyezési listába is felvett címmel lehet kipróbálni.
+A `.local`, `.test`, `.invalid`, `.example` végű kitalált címekre a backend közvetlenül soha nem küld levelet. Alapértelmezésben a meglévő `@otthonra.local` tesztfiókok levelei sem kézbesülnek. Az alábbi DEV átirányítással ezek működése is kipróbálható egy valódi postafiókban.
+
+A teljes SES-konfigurációhoz opcionálisan add hozzá a `emailDevRecipient` mezőt a `.local/gcp/dev-config.json` fájlban és a `GCP_DEV_CONFIG` repository variable-ben:
+
+```json
+"emailDevRecipient": "tester@lakaspiac.com"
+```
+
+A példabeli cím helyére saját, elérhető tesztpostafiókot írj. Ugyanez a cím szerepeljen az `emailAllowedRecipients` listában, és sandboxban az SES-ben is legyen igazolva. Az üres, hibás, kitalált vagy a listából hiányzó célcímet a deploy elutasítja; a címzettet nem naplózza és nem publikálja a frontend konfigurációjában. A bootstrap újrafuttatása megtartja a beállítást. Ha a mezőt elhagyod, a korábbi, felhasználói címenként ellenőrzött működés marad.
+
+Az átirányítás **kizárólag `Deployment__Environment=test` esetén működik**. Ilyenkor minden engedélyezett fióklevél és értesítő levél tényleges SES-címzettje a megadott postafiók, a felhasználó címétől függetlenül, a kitalált tesztfiókokat is beleértve. A fiókok címei, a megerősítő kódok és a sorba állított levelek fiókhoz rendelése nem változik. Az értesítési preferenciák és a már olvasott értesítések kihagyása továbbra is érvényes; a korábbi tesztértesítéseket nem küldjük ki visszamenőleg. Normál éles környezet a beállítást figyelmen kívül hagyja; önmagában az ASP.NET `Development` környezete sem aktiválja. A CI külön levélrögzítője továbbra sem használ SES-t, és az eredeti címekkel teszteli a fiókok elkülönítését.
 
 ## 4. Szűk jogosultságú AWS API-kulcs
 
@@ -149,9 +159,9 @@ Ha később külön kapcsoló nélkül is engedélyezni akarod a küldést, a te
 
 ## 7. Ellenőrzés és működés
 
-1. Valódi, a DEV listán szereplő címmel regisztrálj, és ellenőrizd a hatjegyű kódot tartalmazó levelet, a feladót és a spam mappát is. Sandboxban ezt a címzettet előbb az AWS-ben is igazold. A kódot ugyanazon a böngészőlapon add meg, amelyen a regisztrációt elkezdted. A megerősítésig nincs hirdetésmentés vagy hozzáférés a fiók privát funkcióihoz. A kód 15 percig érvényes; öt hibás próbálkozás után új kód szükséges. Újraküldés legkorábban egy perc után kérhető, óránként legfeljebb ötször.
+1. Átirányítás nélkül valódi, a DEV listán szereplő címmel regisztrálj; `emailDevRecipient` esetén más, szintaktikailag érvényes fiókcímmel is próbálkozhatsz. A hatjegyű kódot tartalmazó levelet az adott működés tényleges címzettjénél keresd, ellenőrizd a feladót és a spam mappát is. Sandboxban a tényleges címzettet előbb az AWS-ben is igazold. A kódot ugyanazon a böngészőlapon add meg, amelyen a regisztrációt elkezdted. A megerősítésig nincs hirdetésmentés vagy hozzáférés a fiók privát funkcióihoz. A kód 15 percig érvényes; öt hibás próbálkozás után új kód szükséges. Újraküldés legkorábban egy perc után kérhető, óránként legfeljebb ötször.
 2. Próbáld ki az elfelejtett jelszó folyamatát. A publikus válasz nem árulja el, létezik-e az adott fiók; a felület nem állítja, hogy kézbesített levelet, ha ebben a környezetben a küldés nincs beállítva.
-3. Saját ellenőrzött tesztfiókkal ellenőrizd az értesítési beállításokat és egy engedélyezett esemény levelét. A kitalált tesztkatalógus fiókjai továbbra is használhatók, levelet nem kapnak.
+3. Saját ellenőrzött tesztfiókkal ellenőrizd az értesítési beállításokat és egy engedélyezett esemény levelét. DEV átirányítással a kitalált tesztkatalógus fiókjainak új eseményeiről is a megadott postafiókba érkeznek levelek. Más környezetben a kitalált címek kizárása megmarad.
 
 A kód automatikus felismerését a böngészőnek jelöljük (`autocomplete="one-time-code"`), de az e-mail-kliensben egykattintásos másolást nem lehet minden platformon kikényszeríteni. A weboldal Beillesztés gombja csak kifejezett felhasználói kattintásra olvassa a vágólapot; ha ezt a böngésző nem engedi, a kód kézzel beírható vagy a szokásos módon beilleszthető. A jelszó-visszaállítás külön, lejáró hivatkozással működik.
 
@@ -165,6 +175,6 @@ Az új ajánlásokról szóló leveleket körülbelül napi összesítésként k
 
 A `.env.example` `EMAIL_*` blokkja alapból letiltott küldést ad. A `scripts/dev.mjs` és a teljes Docker Compose azokat a backend `Email__*` konfigurációjába továbbítja. A `EMAIL_PUBLIC_ORIGIN` a megnyitott weboldal originje legyen: natív fejlesztésnél alapból `http://localhost:3000`, teljes Compose esetén `http://localhost:8080`. Távoli, továbbított fejlesztői linken annak pontos HTTPS originjét add meg. Helyi HTTP csak Development környezetben és loopback címmel engedett; a Cloud Run TEST kizárólag HTTPS-t fogad el.
 
-Az összes backendkulcs: `Email__Enabled`, `Email__Region`, `Email__FromAddress`, `Email__FromName`, `Email__PublicOrigin`, `Email__AccessKeyId`, `Email__SecretAccessKey`, `Email__AllowedRecipients`. Az utolsó vesszővel elválasztott e-mail-címlista; ASP.NET konfigurációtömbként is megadható. A helyi fejlesztéshez is valódi, kifejezetten engedélyezett tesztcímzett kell. Éles AWS-hitelesítőt ne másolj a tesztkörnyezetbe.
+Az összes backendkulcs: `Email__Enabled`, `Email__Region`, `Email__FromAddress`, `Email__FromName`, `Email__PublicOrigin`, `Email__AccessKeyId`, `Email__SecretAccessKey`, `Email__AllowedRecipients`, továbbá a csak TEST környezetben figyelembe vett `Email__DevRecipient`. Az `Email__AllowedRecipients` vesszővel elválasztott e-mail-címlista; ASP.NET konfigurációtömbként is megadható. A helyi fejlesztéshez is valódi, kifejezetten engedélyezett tesztcímzett kell. Éles AWS-hitelesítőt ne másolj a tesztkörnyezetbe.
 
 A hitelesítőket, megerősítő kódokat, tokent tartalmazó jelszó-visszaállító linkeket és teljes e-mail-tartalmakat ne írd logba. A deploy és a tesztek a titokhivatkozásokat ellenőrzik; sikeres offline CI önmagában nem igazolja a valódi AWS-kézbesítést.

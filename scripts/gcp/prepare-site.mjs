@@ -53,7 +53,8 @@ export const DEV_SES_EMAIL = Object.freeze({
   emailSecretKeySecret: 'otthonra-ses-secret-key-dev'
 });
 const emailFields = ['emailEnabled', ...Object.keys(DEV_SES_EMAIL), 'emailFromAddress', 'emailFromName', 'emailPublicOrigin', 'emailAllowedRecipients'];
-const configFields = new Set(['projectId', 'projectNumber', 'region', 'serviceName', 'registry', 'sqlInstance', 'connectionName', 'databaseName', 'databaseUser', 'mysqlSecret', 'jwtSecret', 'googleGeocodingSecret', 'siteId', 'runtimeServiceAccount', 'deployServiceAccount', 'workloadIdentityProvider', ...Object.keys(DEV_PROPERTY_IMAGES), ...emailFields]);
+const optionalEmailFields = ['emailDevRecipient'];
+const configFields = new Set(['projectId', 'projectNumber', 'region', 'serviceName', 'registry', 'sqlInstance', 'connectionName', 'databaseName', 'databaseUser', 'mysqlSecret', 'jwtSecret', 'googleGeocodingSecret', 'siteId', 'runtimeServiceAccount', 'deployServiceAccount', 'workloadIdentityProvider', ...Object.keys(DEV_PROPERTY_IMAGES), ...emailFields, ...optionalEmailFields]);
 
 // Test delivery is deliberately limited to explicit real mailboxes. Selectors
 // never contain AWS credential values, and errors never echo supplied values.
@@ -89,7 +90,7 @@ export function validateDevConfig(input) {
   if (config.databaseName !== 'otthonra_dev' || config.databaseUser !== 'otthonra_dev') throw new Error('Only the test database and user may be deployed.');
   if (config.connectionName !== `${config.projectId}:${config.region}:${config.sqlInstance}`) throw new Error('Cloud SQL connectionName does not match the test instance.');
   if (config.siteId !== `otthonra-dev-${config.projectNumber}` || config.siteId.length > 30) throw new Error('Only this project’s otthonra-dev Hosting site may be deployed.');
-  if (emailFields.some(field => Object.hasOwn(config, field))) {
+  if ([...emailFields, ...optionalEmailFields].some(field => Object.hasOwn(config, field))) {
     if (config.projectId !== 'ingatlan-513620' || emailFields.some(field => !Object.hasOwn(config, field))
       || typeof config.emailEnabled !== 'boolean'
       || Object.entries(DEV_SES_EMAIL).some(([field, value]) => config[field] !== value)
@@ -103,6 +104,13 @@ export function validateDevConfig(input) {
     config.emailFromAddress = config.emailFromAddress.toLowerCase();
     config.emailFromName = config.emailFromName.trim();
     config.emailAllowedRecipients = [...new Set(config.emailAllowedRecipients.map(value => value.trim().toLowerCase()))];
+    if (Object.hasOwn(config, 'emailDevRecipient')) {
+      if (typeof config.emailDevRecipient !== 'string' || !realMailbox(config.emailDevRecipient.trim())
+        || !config.emailAllowedRecipients.includes(config.emailDevRecipient.trim().toLowerCase())) {
+        throw new Error('The optional DEV email recipient must be a real mailbox in emailAllowedRecipients.');
+      }
+      config.emailDevRecipient = config.emailDevRecipient.trim().toLowerCase();
+    }
   }
   const account = role => `otthonra-${role}-dev@${config.projectId}.iam.gserviceaccount.com`;
   if (config.runtimeServiceAccount !== account('runtime') || config.deployServiceAccount !== account('deploy')) throw new Error('Unexpected development service account.');

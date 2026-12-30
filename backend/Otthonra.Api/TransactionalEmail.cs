@@ -12,14 +12,18 @@ using Microsoft.AspNetCore.WebUtilities;
 namespace Otthonra.Api;
 
 public sealed record EmailSettings(bool Enabled, string Region, string FromAddress, string FromName, string PublicOrigin,
-    string AccessKeyId, string SecretAccessKey, bool Test, string[] AllowedRecipients, bool Development = false, bool Capture = false)
+    string AccessKeyId, string SecretAccessKey, bool Test, string[] AllowedRecipients, bool Development = false, bool Capture = false,
+    string? DevRecipient = null)
 {
+    private bool RedirectTestMail => Test && !Capture && DevRecipient is not null;
+    private bool ValidDevRecipient => DevRecipient is not null && ValidAddress(DevRecipient) && !Reserved(DevRecipient)
+        && AllowedRecipients.Contains(DevRecipient, StringComparer.OrdinalIgnoreCase);
     public bool Ready => Capture || Enabled && ValidAddress(FromAddress) && !Reserved(FromAddress) && Uri.TryCreate(PublicOrigin, UriKind.Absolute, out var uri)
         && uri.UserInfo == "" && uri.Query == "" && uri.Fragment == "" && uri.AbsolutePath == "/"
         && (uri.Scheme == "https" || Development && uri.Scheme == "http" && uri.IsLoopback)
         && !string.IsNullOrWhiteSpace(AccessKeyId) && !string.IsNullOrWhiteSpace(SecretAccessKey)
         && System.Text.RegularExpressions.Regex.IsMatch(Region, "^[a-z]{2}(?:-gov)?-[a-z]+-[0-9]+$")
-        && (!Test || AllowedRecipients.Length > 0);
+        && (!Test || AllowedRecipients.Length > 0) && (!RedirectTestMail || ValidDevRecipient);
     public static EmailSettings From(IConfiguration config, DeploymentSettings deployment, bool development)
     {
         var capture = deployment.IsTest && config.GetValue<bool>("Tests:EnableEmailChecks") && (config["Tests:EmailCaptureKey"]?.Length ?? 0) >= 32;
@@ -29,10 +33,14 @@ public sealed record EmailSettings(bool Enabled, string Region, string FromAddre
         config["Email:AccessKeyId"] ?? "", config["Email:SecretAccessKey"] ?? "", deployment.IsTest || development,
         (config["Email:AllowedRecipients"] ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Concat(config.GetSection("Email:AllowedRecipients").GetChildren().Select(value => value.Value ?? ""))
-            .Select(value => value.ToLowerInvariant()).Where(ValidAddress).Distinct(StringComparer.Ordinal).ToArray(), development, capture);
+            .Select(value => value.ToLowerInvariant()).Where(ValidAddress).Distinct(StringComparer.Ordinal).ToArray(), development, capture,
+        deployment.IsTest ? config["Email:DevRecipient"]?.Trim().ToLowerInvariant() : null);
     }
-    public bool Allows(string recipient) => Enabled && ValidAddress(recipient) && (Capture || !Reserved(recipient)
-        && (!Test || AllowedRecipients.Contains(recipient, StringComparer.OrdinalIgnoreCase)));
+    public bool Allows(string recipient) => Enabled && ValidAddress(recipient) && (Capture || (RedirectTestMail ? ValidDevRecipient
+        : !Reserved(recipient) && (!Test || AllowedRecipients.Contains(recipient, StringComparer.OrdinalIgnoreCase))));
+    // Keep account/token/outbox ownership tied to the original address. Only the
+    // SES destination changes, and only for an explicitly marked TEST deployment.
+    public string DeliveryRecipient(string recipient) => RedirectTestMail ? DevRecipient! : recipient;
     public static bool ValidAddress(string address) => address.Length <= 255 && !address.Any(c => c > 127 || char.IsControl(c) || char.IsWhiteSpace(c))
         && MailAddress.TryCreate(address, out var parsed) && parsed.Address == address && parsed.DisplayName.Length == 0;
     public static bool Reserved(string address) => new[] { ".local", ".test", ".invalid", ".example" }.Any(suffix => address.EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
@@ -117,7 +125,7 @@ public sealed class SesEmailTransport : ITransactionalEmailTransport, IDisposabl
         if (!settings.Ready || client is null || !settings.Allows(message.Recipient)) throw new InvalidOperationException("Email delivery is unavailable.");
         var result = await client.SendEmailAsync(new SendEmailRequest {
             FromEmailAddress = SenderAddress(settings.FromAddress, settings.FromName),
-            Destination = new Destination { ToAddresses = [message.Recipient] },
+            Destination = new Destination { ToAddresses = [settings.DeliveryRecipient(message.Recipient)] },
             Content = new EmailContent { Simple = new Amazon.SimpleEmailV2.Model.Message {
                 Subject = new Content { Charset = "UTF-8", Data = message.Subject },
                 Body = new Body { Text = new Content { Charset = "UTF-8", Data = message.Text }, Html = new Content { Charset = "UTF-8", Data = message.Html } } } },

@@ -17,6 +17,97 @@ public sealed class TransactionalEmailTests
 {
     private static readonly EmailSecrets Secrets = new("private-test-key-purpose-separation-0123456789");
     private static EmailSettings Settings() => new(true, "eu-central-1", "noreply@lakaspiac.com", "lakáspiac.com", "https://lakaspiac.com/", "key", "secret", true, ["owner@example.com"]);
+    private static EmailSettings DevSettings(string? recipient = "dev-inbox@example.com", string environment = "test", bool development = false, bool capture = false)
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> {
+            ["Deployment:Environment"] = environment, ["Email:Enabled"] = "true", ["Email:Region"] = "eu-central-1",
+            ["Email:FromAddress"] = "noreply@lakaspiac.com", ["Email:FromName"] = "lakáspiac.com", ["Email:PublicOrigin"] = "https://lakaspiac.com/",
+            ["Email:AccessKeyId"] = "key", ["Email:SecretAccessKey"] = "secret", ["Email:AllowedRecipients"] = "dev-inbox@example.com",
+            ["Email:DevRecipient"] = recipient, ["Tests:EnableEmailChecks"] = capture ? "true" : "false", ["Tests:EmailCaptureKey"] = new('k', 32)
+        }).Build();
+        return EmailSettings.From(config, DeploymentSettings.From(config, development ? "Development" : "Production"), development);
+    }
+    [Fact]
+    public void DevRecipientRedirectsOnlyExplicitTestDeploymentsAndPreservesOrdinaryProductionRecipients()
+    {
+        var test = DevSettings(" DEV-INBOX@EXAMPLE.COM ");
+        Assert.True(test.Ready);
+        foreach (var original in new[] { "aktivitas-kereso@otthonra.local", "aktivitas-elado@otthonra.local", "new-account@other.example.com" })
+        {
+            Assert.True(test.Allows(original)); Assert.Equal("dev-inbox@example.com", test.DeliveryRecipient(original));
+        }
+        Assert.False(test.Allows("not an email"));
+        Assert.False((test with { Enabled = false }).Allows("aktivitas-kereso@otthonra.local"));
+        var production = DevSettings(environment: "production");
+        Assert.True(production.Ready); Assert.Null(production.DevRecipient);
+        Assert.True(production.Allows("new-account@other.example.com"));
+        Assert.Equal("new-account@other.example.com", production.DeliveryRecipient("new-account@other.example.com"));
+        Assert.False(production.Allows("aktivitas-kereso@otthonra.local"));
+        var local = DevSettings(environment: "development", development: true);
+        Assert.True(local.Ready); Assert.Null(local.DevRecipient);
+        Assert.Equal("owner@example.com", local.DeliveryRecipient("owner@example.com"));
+        Assert.False(local.Allows("owner@example.com"));
+        var unchanged = DevSettings(recipient: null);
+        Assert.True(unchanged.Allows("dev-inbox@example.com")); Assert.False(unchanged.Allows("aktivitas-kereso@otthonra.local"));
+    }
+    [Fact]
+    public async Task DevRecipientCannotSendToInvalidReservedOrUnallowlistedDestinations()
+    {
+        using var sdk = new RecordingSes();
+        var message = new OutgoingEmail(Guid.NewGuid(), "dev-inbox@example.com", "Subject", "Text", "<p>Text</p>");
+        foreach (var recipient in new[] { "", "bad address", "other@example.com", "owner@otthonra.local", "owner@example.test", "owner@a.invalid", "owner@a.example" })
+        {
+            var settings = DevSettings(recipient);
+            Assert.False(settings.Ready); Assert.False(settings.Allows(message.Recipient));
+            using var transport = new SesEmailTransport(settings, sdk);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => transport.SendAsync(message, default));
+        }
+        var emptyList = DevSettings() with { AllowedRecipients = [] };
+        Assert.False(emptyList.Ready); Assert.False(emptyList.Allows(message.Recipient));
+        foreach (var recipient in new[] { "owner@otthonra.local", "owner@example.test", "owner@a.invalid", "owner@a.example" })
+        {
+            var settings = DevSettings(recipient) with { AllowedRecipients = [recipient] };
+            Assert.False(settings.Ready); Assert.False(settings.Allows(message.Recipient));
+            using var transport = new SesEmailTransport(settings, sdk);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => transport.SendAsync(message, default));
+        }
+        Assert.Equal(0, sdk.Count);
+    }
+    [Fact]
+    public async Task DevSesDestinationChangesForEveryCategoryWhileLogicalAccountsAndCodesStaySeparate()
+    {
+        var settings = DevSettings(); using var sdk = new RecordingSes(); using var transport = new SesEmailTransport(settings, sdk);
+        var now = DateTime.UtcNow;
+        foreach (var email in new[] { "aktivitas-kereso@otthonra.local", "aktivitas-elado@otthonra.local" })
+        {
+            var user = new User { Email = email };
+            foreach (var category in new[] { "verify", "reset", "contact", "match", "message", "discovery", "activity" })
+            {
+                var code = email.StartsWith("aktivitas-kereso", StringComparison.Ordinal) ? "123456" : "654321";
+                var row = new EmailOutboxItem { UserId = user.Id, Recipient = email, Category = category, NotificationId = Guid.NewGuid(),
+                    ProtectedToken = category is "verify" or "reset" ? Secrets.Protect(category == "verify" ? code : EmailSecrets.NewToken(), "account-token") : null };
+                var mail = EmailDeliveryService.Compose(user, [row], settings, Secrets, now);
+                await transport.SendAsync(mail, default);
+                Assert.Equal(email, user.Email); Assert.Equal(email, row.Recipient); Assert.Equal(email, mail.Recipient);
+                Assert.Equal("dev-inbox@example.com", Assert.Single(sdk.Request!.Destination.ToAddresses));
+                Assert.Empty(sdk.Request.Destination.CcAddresses ?? []); Assert.Empty(sdk.Request.Destination.BccAddresses ?? []);
+                if (category == "verify") Assert.Contains(code, sdk.Request.Content.Simple.Body.Text.Data);
+            }
+        }
+        Assert.Equal(14, sdk.Count);
+        using var production = new SesEmailTransport(DevSettings(environment: "production"), sdk);
+        await production.SendAsync(new(Guid.NewGuid(), "actual-recipient@example.com", "Subject", "Text", "<p>Text</p>"), default);
+        Assert.Equal("actual-recipient@example.com", Assert.Single(sdk.Request!.Destination.ToAddresses));
+    }
+    [Fact]
+    public async Task DevRecipientNeverTurnsGuardedCaptureIntoAnExternalSesSend()
+    {
+        var settings = DevSettings(capture: true); using var sdk = new RecordingSes(); using var transport = new SesEmailTransport(settings, sdk);
+        var message = new OutgoingEmail(Guid.NewGuid(), "aktivitas-kereso@otthonra.local", "Subject", "Text", "<p>Text</p>");
+        Assert.True(settings.Capture); Assert.True(settings.Ready); Assert.True(settings.Allows(message.Recipient));
+        Assert.Equal(message.Recipient, settings.DeliveryRecipient(message.Recipient));
+        Assert.StartsWith("capture-", await transport.SendAsync(message, default)); Assert.Equal(0, sdk.Count);
+    }
     [Fact]
     public void LiveDeliveryRequiresTrustedOriginCredentialsAndExplicitTestRecipient()
     {

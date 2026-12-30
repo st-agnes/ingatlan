@@ -113,6 +113,12 @@ test('SES requires complete explicit DEV metadata, a pinned HTTPS origin and rea
   assert.equal(normalized.emailFromAddress, 'noreply@lakaspiac.com');
   assert.equal(normalized.emailFromName, 'lakáspiac.com');
   assert.deepEqual(normalized.emailAllowedRecipients, ['tester@lakaspiac.com']);
+  assert.equal(validateDevConfig({...config, ...sesConfig, emailDevRecipient: ' TESTER@lakaspiac.com '}).emailDevRecipient, 'tester@lakaspiac.com');
+  assert.equal(validateDevConfig({...config, ...sesConfig, emailEnabled: false, emailDevRecipient: 'tester@lakaspiac.com'}).emailDevRecipient, 'tester@lakaspiac.com');
+  assert.throws(() => validateDevConfig({...config, emailDevRecipient: 'tester@lakaspiac.com'}), /SES email requires complete explicit DEV/);
+  for (const emailDevRecipient of ['', null, false, 1, [], {}, 'not-allowed@lakaspiac.com', 'tester@otthonra.local',
+    'tester@foo.test', 'tester@foo.invalid', 'tester@foo.example', 'Tester <tester@lakaspiac.com>', 'tester@lakaspiac.com\r\nBcc: other@lakaspiac.com'])
+    assert.throws(() => validateDevConfig({...config, ...sesConfig, emailDevRecipient}), /optional DEV email recipient/);
   for (const field of Object.keys(sesConfig)) {
     const partial = {...config, ...sesConfig}; delete partial[field];
     assert.throws(() => validateDevConfig(partial), /SES email requires complete explicit DEV/);
@@ -175,11 +181,11 @@ test('one pinned rewrite covers API and dynamic SEO paths without concurrent upd
 test('frontend packaging enables the real hosted test API while preserving the source demo and excluding deployment metadata', async () => {
   await fixture(async ({source, output}) => {
     await writeFile(join(source, 'data/neighborhoods.json.gz'), 'server-only-boundaries');
-    const result = await prepareSite({config: {...config, ...sesConfig}, source, output});
+    const result = await prepareSite({config: {...config, ...sesConfig, emailDevRecipient: 'tester@lakaspiac.com'}, source, output});
     assert.equal(result.url, `https://${config.siteId}.web.app`);
     const runtime = await readFile(join(output, 'public/runtime-config.js'), 'utf8');
     assert.match(runtime, /mode: "api"/); assert.match(runtime, /environment: "test"/);
-    assert.doesNotMatch(runtime, /SES|Email__|emailAllowedRecipients|tester@|noreply@|otthonra-ses-/);
+    assert.doesNotMatch(runtime, /SES|Email__|emailAllowedRecipients|emailDevRecipient|tester@|noreply@|otthonra-ses-/);
     assert.equal(await readFile(join(output, 'public/email-account.js'), 'utf8'), 'fixture: email-account.js');
     assert.match(await readFile(join(source, 'runtime-config.js'), 'utf8'), /mode:"demo"/);
     assert.equal(await readFile(join(output, 'public/assets/living.jpg'), 'utf8'), 'image-fixture');

@@ -110,7 +110,7 @@ test('SES is disabled by default, explicit persisted opt-in is retained and a di
     const calls = (await readFile(join(root, 'calls.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
     assert.equal(calls.filter(call => call[0] === 'secrets').length, emailEnabled ? 2 : 0);
   });
-  for (const manifest of [config, {...config, ...sesConfig, emailEnabled: false}]) {
+  for (const manifest of [config, {...config, ...sesConfig, emailEnabled: false}, {...config, ...sesConfig, emailEnabled: false, emailDevRecipient: 'tester@lakaspiac.com'}]) {
     const env = service({config: manifest}).spec.template.spec.containers[0].env.filter(item => item.name.startsWith('Email__'));
     assert.deepEqual(env, [{name: 'Email__Enabled', value: 'false'}]);
   }
@@ -119,6 +119,7 @@ test('SES is disabled by default, explicit persisted opt-in is retained and a di
 test('SES incomplete or unsafe config stops before any cloud action without echoing supplied credentials', async () => {
   for (const manifest of [config, {...config, emailEnabled: true}, {...config, ...sesConfig, emailAllowedRecipients: []},
     {...config, ...sesConfig, emailPublicOrigin: 'https://attacker.invalid'},
+    {...config, ...sesConfig, emailDevRecipient: 'not-allowed@lakaspiac.com'},
     {...config, ...sesConfig, emailAccessKeyId: 'private-ses-marker-do-not-log'},
     {...config, ...sesConfig, emailSecretKeySecret: 'private-ses-marker-do-not-log'}])
     await deploymentProbe(manifest, ['--ses-email'], async ({root, result}) => {
@@ -142,11 +143,11 @@ test('SES inaccessible or disabled latest secrets fail metadata-only preflight b
 });
 
 test('SES settings and credential references reach only the API, never Hosting, SQL proxy or database initializer', () => {
-  const enabled = {...config, ...sesConfig, ...DEV_PROPERTY_IMAGES, googleGeocodingSecret: 'otthonra-geocoding-dev'};
+  const enabled = {...config, ...sesConfig, ...DEV_PROPERTY_IMAGES, googleGeocodingSecret: 'otthonra-geocoding-dev', emailDevRecipient: 'tester@lakaspiac.com'};
   const [api, proxy] = service({config: enabled}).spec.template.spec.containers;
   const env = Object.fromEntries(api.env.filter(item => item.name.startsWith('Email__')).map(item => [item.name, item]));
   for (const [name, value] of Object.entries({Enabled: 'true', Region: 'eu-central-1', FromAddress: sesConfig.emailFromAddress,
-    FromName: sesConfig.emailFromName, PublicOrigin: sesConfig.emailPublicOrigin, AllowedRecipients: 'tester@lakaspiac.com'}))
+    FromName: sesConfig.emailFromName, PublicOrigin: sesConfig.emailPublicOrigin, AllowedRecipients: 'tester@lakaspiac.com', DevRecipient: 'tester@lakaspiac.com'}))
     assert.equal(env[`Email__${name}`].value, value);
   assert.deepEqual(env.Email__AccessKeyId, {name: 'Email__AccessKeyId', valueFrom: {secretKeyRef: {name: DEV_SES_EMAIL.emailAccessKeySecret, key: 'latest'}}});
   assert.deepEqual(env.Email__SecretAccessKey, {name: 'Email__SecretAccessKey', valueFrom: {secretKeyRef: {name: DEV_SES_EMAIL.emailSecretKeySecret, key: 'latest'}}});
