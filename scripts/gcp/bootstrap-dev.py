@@ -293,7 +293,7 @@ def main():
             email_fields = ["emailEnabled", *email_selectors, "emailFromAddress", "emailFromName", "emailPublicOrigin", "emailAllowedRecipients"]
             if any(field in previous for field in ["emailAccessKeyId", "emailSecretAccessKey", "Email__AccessKeyId", "Email__SecretAccessKey"]):
                 raise ValueError("AWS credentials must stay in Secret Manager, never the development manifest.")
-            if any(field in previous for field in email_fields):
+            if any(field in previous for field in [*email_fields, "emailDevRecipient"]):
                 def mailbox(address):
                     if not isinstance(address, str) or address != address.strip() or len(address) > 254:
                         return False
@@ -315,6 +315,12 @@ def main():
                 value["emailFromAddress"] = previous["emailFromAddress"].lower()
                 value["emailFromName"] = name.strip()
                 value["emailAllowedRecipients"] = list(dict.fromkeys(address.strip().lower() for address in recipients))
+                if "emailDevRecipient" in previous:
+                    recipient = previous["emailDevRecipient"]
+                    if (not isinstance(recipient, str) or not mailbox(recipient.strip())
+                            or recipient.strip().lower() not in value["emailAllowedRecipients"]):
+                        raise ValueError("The optional DEV email recipient must be a real mailbox in emailAllowedRecipients.")
+                    value["emailDevRecipient"] = recipient.strip().lower()
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps(value, indent=2) + "\n")
         target.chmod(0o600)

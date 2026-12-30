@@ -72,12 +72,15 @@ test('bootstrap preserves only complete explicit same-project SES opt-in and all
  const email = {...DEV_SES_EMAIL, emailEnabled: true, emailFromAddress: 'noreply@lakaspiac.com', emailFromName: 'lakáspiac.com',
   emailPublicOrigin: 'https://otthonra-dev-123456789012.web.app', emailAllowedRecipients: ['tester@lakaspiac.com']};
  const explicit = {...original, ...DEV_PROPERTY_IMAGES, googleGeocodingSecret: 'otthonra-geocoding-dev', ...email};
- for (const emailEnabled of [true, false]) {
+ for (const emailEnabled of [true, false]) for (const redirect of [false, true]) {
   await json(path, {...explicit, emailEnabled, emailFromAddress: 'NoReply@lakaspiac.com', emailFromName: ' lakáspiac.com ',
+   ...(redirect ? {emailDevRecipient: ' TESTER@lakaspiac.com '} : {}),
    emailAllowedRecipients: [' TESTER@lakaspiac.com ', 'tester@lakaspiac.com']});
   const result = generate(); assert.equal(result.status, 0, result.stderr); assert.equal(result.stdout, '');
   const generated = JSON.parse(await readFile(path, 'utf8'));
-  assert.deepEqual(generated, {...explicit, emailEnabled}); assert.deepEqual(validateDevConfig(generated), generated);
+  assert.deepEqual(generated, {...explicit, emailEnabled, ...(redirect ? {emailDevRecipient: 'tester@lakaspiac.com'} : {})}); assert.deepEqual(validateDevConfig(generated), generated);
+  assert.equal(generate().status, 0, 'Re-running bootstrap preserves the validated recipient.');
+  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), generated);
   assert.equal((await stat(path)).mode & 0o777, 0o600);
  }
  const invalid = [
@@ -89,6 +92,10 @@ test('bootstrap preserves only complete explicit same-project SES opt-in and all
   {...explicit, emailAccessKeySecret: 'private-ses-marker-never-log'}, {...explicit, emailSecretKeySecret: 'otthonra-ses-secret-key-prod'},
   {...explicit, emailSecretAccessKey: 'private-ses-marker-never-log'}
  ];
+ for (const emailDevRecipient of ['', null, false, 1, [], {}, 'not-allowed@lakaspiac.com', 'tester@otthonra.local',
+  'tester@foo.test', 'tester@foo.invalid', 'tester@foo.example', 'Tester <tester@lakaspiac.com>', 'tester@lakaspiac.com\r\nBcc: other@lakaspiac.com'])
+  invalid.push({...explicit, emailDevRecipient});
+ invalid.push({...original, emailDevRecipient: 'tester@lakaspiac.com'});
  for (const field of Object.keys(email)) { const partial={...explicit}; delete partial[field]; invalid.push(partial); }
  for (const manifest of invalid) {
   await json(path, manifest); const before = await readFile(path, 'utf8');
