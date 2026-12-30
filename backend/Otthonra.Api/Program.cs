@@ -74,13 +74,18 @@ if (databaseDeployment is not null)
 var signingKey = builder.Configuration["Jwt:Key"] ?? (development ? "otthonra-development-only-signing-key-change-before-production" : "");
 if (signingKey.Length < 32 || (!development && signingKey.Contains("development-only"))) throw new InvalidOperationException("Jwt__Key must be a private random key of at least 32 characters.");
 const string issuer = "otthonra-api";
+builder.Services.AddTransactionalEmail(builder.Configuration, deployment, development, signingKey);
 builder.Services.AddDbContext<AppDb>(o => o.UseMySql(connection, new MySqlServerVersion(new Version(8, 4, 0))));
-builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o => o.TokenValidationParameters = new TokenValidationParameters
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o => { o.Events = new JwtBearerEvents { OnTokenValidated = AccountEmail.ValidateSessionAsync }; o.TokenValidationParameters = new TokenValidationParameters
 {
     ValidateIssuerSigningKey = true, IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(signingKey)),
     ValidateIssuer = true, ValidIssuer = issuer, ValidateAudience = true, ValidAudience = "otthonra-clients", ValidateLifetime = true, ClockSkew = TimeSpan.FromSeconds(30)
+}; });
+builder.Services.AddAuthorization(options => {
+    options.DefaultPolicy = new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder().RequireAuthenticatedUser()
+        .RequireClaim("server_email_verified", "true").RequireAssertion(context => context.User.FindFirstValue("scope") != "email-verification").Build();
+    options.AddPolicy("EmailChallenge", policy => policy.RequireAuthenticatedUser());
 });
-builder.Services.AddAuthorization();
 builder.Services.AddApiResponseCompression();
 builder.Services.AddLikeRefunds(builder.Configuration);
 builder.Services.AddSellerFeedback();
@@ -98,6 +103,7 @@ builder.Services.AddCors(o => o.AddDefaultPolicy(p => { if (origins.Length > 0) 
 builder.Services.AddRateLimiter(o =>
 {
     o.RejectionStatusCode = 429;
+    o.AddPolicy("email-code", context => RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
     o.AddPolicy("auth", context => RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
     o.AddPolicy("property-location", context => RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
@@ -133,6 +139,7 @@ if (databaseDeployment is null && builder.Configuration.GetValue<bool>("Database
 {
     await using var scope = app.Services.CreateAsyncScope();
     var db = scope.ServiceProvider.GetRequiredService<AppDb>();
+    db.SuppressEmailCapture = true;
     await db.Database.EnsureCreatedAsync();
     await MatchingGeography.EnsureSchemaAsync(db);
     await SchemaUpgrade.ApplyAsync(db, discardUnlocatedProperties: deployment.IsTest && builder.Configuration.GetValue<bool>("Database:SeedTestFixtures"),
@@ -191,31 +198,40 @@ app.MapGet("/api/health", async Task<IResult> (CancellationToken cancellationTok
     }
 });
 
-object Session(User user)
-{
-    var token = new JwtSecurityToken(issuer, "otthonra-clients", [new Claim(ClaimTypes.NameIdentifier, user.Id.ToString())], expires: DateTime.UtcNow.AddHours(12), signingCredentials: new SigningCredentials(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(signingKey)), SecurityAlgorithms.HmacSha256));
-    return new { accessToken = new JwtSecurityTokenHandler().WriteToken(token), expiresIn = 43200, user = Dto.Profile(user) };
-}
+object Session(User user) => app.Services.GetRequiredService<AccountSessions>().Create(user, app.Services.GetRequiredService<EmailSettings>());
 var auth = app.MapGroup("/api/auth").RequireRateLimiting("auth");
-auth.MapPost("/register", async (RegisterInput input, AppDb db) =>
+auth.MapPost("/register", async (RegisterInput input, AppDb db, EmailSettings settings, EmailSecrets secrets, EmailDeliveryService delivery, CancellationToken ct) =>
 {
     Rules.Password(input.Password);
     var phone = Rules.Phone(input.Phone);
     var names = UserNames.Input(input.FirstName, input.LastName, input.Name);
     var email = Rules.Email(input.Email);
+    AccountEmail.ValidateNewAddress(email);
     if (await db.Users.AnyAsync(x => x.Email == email)) throw new ApiException(409, "Ezzel az e-mail-címmel már létezik fiók.");
     var user = new User { PhotoWalletEnabled = false, FirstName = names.FirstName, LastName = names.LastName, Email = email, Phone = phone, PasswordHash = Passwords.Hash(input.Password), AccountType = AccountTypes.RegistrationType(input.AccountType) };
-    db.Users.Add(user); await db.SaveChangesAsync(); return Results.Ok(Session(user));
+    await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, ct);
+    db.Users.Add(user); await AccountEmail.QueueAsync(db, user, AccountEmail.VerificationPurpose, settings, secrets, DateTime.UtcNow, ct);
+    await db.SaveChangesAsync(ct); await transaction.CommitAsync(ct);
+    await delivery.RunAsync(ct, user.Id); return Results.Ok(Session(user));
 });
-auth.MapPost("/login", async (LoginInput input, AppDb db) =>
+auth.MapPost("/login", async (LoginInput input, AppDb db, EmailSettings settings, EmailSecrets secrets, EmailDeliveryService delivery, CancellationToken ct) =>
 {
     var email = Rules.Email(input.Email);
     if (input.Password is null || input.Password.Length > 128) throw new ApiException(401, "Hibás e-mail-cím vagy jelszó.");
     var user = await db.Users.SingleOrDefaultAsync(x => x.Email == email);
     if (user is null || !Passwords.Verify(input.Password, user.PasswordHash)) throw new ApiException(401, "Hibás e-mail-cím vagy jelszó.");
+    if (user.EmailVerifiedAt is null)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, ct);
+        user = await AccountEmail.LockUserAsync(db, user.Id, ct);
+        if (!Passwords.Verify(input.Password, user.PasswordHash)) throw new ApiException(401, "Hibás e-mail-cím vagy jelszó.");
+        await AccountEmail.QueueAsync(db, user, AccountEmail.VerificationPurpose, settings, secrets, DateTime.UtcNow, ct);
+        await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); await delivery.RunAsync(ct, user.Id);
+    }
     return Results.Ok(Session(user));
 });
 var api = app.MapGroup("/api").RequireAuthorization();
+app.MapAccountEmail(auth, api);
 api.MapNotifications();
 api.MapDiscoveryAlertEndpoints();
 // Explicitly opted-in disposable integration checks; absent from normal TEST and production deployments.
@@ -238,12 +254,23 @@ api.MapGet("/me", async (AppDb db, ClaimsPrincipal principal, LikeRefundService 
     var pendingIncomingLikeCount = profileActivity.FirstOrDefault(profile => profile.Kind == user.ActiveKind && profile.Id == user.ActiveEntityId)?.PendingIncomingLikeCount ?? 0;
     return Results.Ok(Dto.Profile(user, unreadNotificationCount, newNotificationCount, pendingIncomingLikeCount, profileActivity));
 });
-api.MapPut("/me", async (ProfileInput input, AppDb db, ClaimsPrincipal principal) =>
+api.MapPut("/me", async (ProfileInput input, AppDb db, ClaimsPrincipal principal, EmailSettings settings, EmailSecrets secrets, EmailDeliveryService delivery, CancellationToken ct) =>
 {
-    var user = await CurrentUser(db, principal); var email = Rules.Email(input.Email); var phone = Rules.Phone(input.Phone);
+    await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, ct);
+    var user = await AccountEmail.LockUserAsync(db, principal.UserId(), ct); var email = Rules.Email(input.Email); var phone = Rules.Phone(input.Phone);
     if (await db.Users.AnyAsync(x => x.Id != user.Id && x.Email == email)) throw new ApiException(409, "Ez az e-mail-cím már foglalt.");
-    UserNames.Apply(user, UserNames.Input(input.FirstName, input.LastName, input.Name)); user.Email = email; user.Phone = phone;
-    await db.SaveChangesAsync(); return Results.Ok(Dto.Profile(user));
+    UserNames.Apply(user, UserNames.Input(input.FirstName, input.LastName, input.Name));
+    var changed = user.Email != email;
+    if (changed) AccountEmail.ValidateNewAddress(email);
+    user.Email = email; user.Phone = phone;
+    if (changed)
+    {
+        user.EmailVerifiedAt = null; await AccountEmail.InvalidateAsync(db, user.Id, DateTime.UtcNow, ct);
+        await AccountEmail.QueueAsync(db, user, AccountEmail.VerificationPurpose, settings, secrets, DateTime.UtcNow, ct);
+    }
+    await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
+    if (changed) await delivery.RunAsync(ct, user.Id);
+    return Results.Ok(Dto.Profile(user));
 });
 api.MapGet("/me/entities", async (bool? includeDecisions, AppDb db, ClaimsPrincipal principal, LikeRefundService refunds, CancellationToken cancellationToken) =>
 {

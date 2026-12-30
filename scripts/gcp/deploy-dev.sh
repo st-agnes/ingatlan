@@ -10,13 +10,15 @@ config_path='.local/gcp/dev-config.json'
 image_digest=''
 google_geocoding=false
 r2_images=false
+ses_email=false
 while (($#)); do
   case "$1" in
     --config) config_path="${2:?Missing config path}"; shift 2 ;;
     --image) image_digest="${2:?Missing image digest}"; shift 2 ;;
     --google-geocoding) google_geocoding=true; shift ;;
     --r2-images) r2_images=true; shift ;;
-    *) echo 'Usage: bash scripts/gcp/deploy-dev.sh [--config FILE] [--image REGISTRY_IMAGE@sha256:DIGEST] [--google-geocoding] [--r2-images]' >&2; exit 2 ;;
+    --ses-email) ses_email=true; shift ;;
+    *) echo 'Usage: bash scripts/gcp/deploy-dev.sh [--config FILE] [--image REGISTRY_IMAGE@sha256:DIGEST] [--google-geocoding] [--r2-images] [--ses-email]' >&2; exit 2 ;;
   esac
 done
 for tool in node gcloud timeout; do command -v "$tool" >/dev/null || { echo "$tool is required." >&2; exit 1; }; done
@@ -25,7 +27,7 @@ node -e 'if (Number(process.versions.node.split(".")[0]) < 22) { console.error("
 mkdir -p .local/gcp
 deployment_tmp="$(mktemp -d "$repo_root/.local/gcp/deployment.XXXXXX")"
 trap 'rm -rf "$deployment_tmp"' EXIT
-node --input-type=module - "$config_path" "$deployment_tmp/config.json" "$google_geocoding" "$r2_images" <<'NODE'
+node --input-type=module - "$config_path" "$deployment_tmp/config.json" "$google_geocoding" "$r2_images" "$ses_email" <<'NODE'
 import {writeFile} from 'node:fs/promises';
 import {DEV_PROPERTY_IMAGES, readDevConfig, validateDevConfig} from './scripts/gcp/prepare-site.mjs';
 const original = await readDevConfig(process.argv[2]);
@@ -33,22 +35,26 @@ const original = await readDevConfig(process.argv[2]);
 // runtime identity, without reading it here or rewriting the stored manifest.
 const config = validateDevConfig({...original,
   ...(process.argv[4] === 'true' ? {googleGeocodingSecret: 'otthonra-geocoding-dev'} : {}),
-  ...(process.argv[5] === 'true' ? DEV_PROPERTY_IMAGES : {})});
+  ...(process.argv[5] === 'true' ? DEV_PROPERTY_IMAGES : {}),
+  ...(process.argv[6] === 'true' ? {emailEnabled: true} : {})});
 await writeFile(process.argv[3], JSON.stringify(config), {mode: 0o600});
 if (config.googleGeocodingSecret) console.log('Google Geocoding: a szerver az otthonra-geocoding-dev titkot fogja használni.');
 if (config.propertyImagesBucket) console.log('R2 property images: the server will use the existing DEV bucket and Secret Manager references.');
+if (config.emailEnabled) console.log('SES email: explicit DEV allowlist and server-side Secret Manager references are enabled.');
 NODE
 mapfile -t config_values < <(node --input-type=module - "$deployment_tmp/config.json" <<'NODE'
 import {readDevConfig} from './scripts/gcp/prepare-site.mjs';
 const config = await readDevConfig(process.argv[2]);
 for (const name of ['projectId','region','serviceName','registry','connectionName','siteId','runtimeServiceAccount','mysqlSecret','jwtSecret','propertyImagesAccessKeySecret','propertyImagesSecretKeySecret']) console.log(config[name] ?? '');
+for (const name of ['emailAccessKeySecret','emailSecretKeySecret']) console.log(config.emailEnabled ? config[name] : '');
 NODE
 )
-[[ ${#config_values[@]} -eq 11 ]] || { echo 'Invalid development config.' >&2; exit 1; }
+[[ ${#config_values[@]} -eq 13 ]] || { echo 'Invalid development config.' >&2; exit 1; }
 project_id="${config_values[0]}"; region="${config_values[1]}"; service="${config_values[2]}"
 registry="${config_values[3]}"; connection="${config_values[4]}"; site_id="${config_values[5]}"
 runtime_account="${config_values[6]}"; mysql_secret="${config_values[7]}"; jwt_secret="${config_values[8]}"
 r2_access_secret="${config_values[9]}"; r2_secret_secret="${config_values[10]}"
+ses_access_secret="${config_values[11]}"; ses_secret_secret="${config_values[12]}"
 registry_host="${region}-docker.pkg.dev"
 image_base="$registry_host/$project_id/$registry/otthonra-api"
 
@@ -62,6 +68,18 @@ for r2_secret in "$r2_access_secret" "$r2_secret_secret"; do
   fi
   if [[ "$(cat "$deployment_tmp/r2-secret-state")" != 'ENABLED' ]]; then
     printf 'ERROR: R2 images require an enabled latest version of %s. No database or application release was changed.\n' "$r2_secret" >&2
+    exit 1
+  fi
+done
+
+for ses_secret in "$ses_access_secret" "$ses_secret_secret"; do
+  [[ -n "$ses_secret" ]] || continue
+  if ! gcloud secrets versions describe latest --secret "$ses_secret" --project "$project_id" --format='value(state)' > "$deployment_tmp/ses-secret-state" 2> "$deployment_tmp/ses-secret-error"; then
+    printf 'ERROR: SES email preflight cannot inspect the latest version of %s. Check that the DEV secret exists and the deployment identity has secret metadata access. No database or application release was changed.\n' "$ses_secret" >&2
+    exit 1
+  fi
+  if [[ "$(cat "$deployment_tmp/ses-secret-state")" != 'ENABLED' ]]; then
+    printf 'ERROR: SES email requires an enabled latest version of %s. No database or application release was changed.\n' "$ses_secret" >&2
     exit 1
   fi
 done

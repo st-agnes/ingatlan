@@ -5,7 +5,7 @@ import {spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {buildCloudRunService, SQL_PROXY_IMAGE} from '../scripts/gcp/prepare-run.mjs';
-import {DEV_PROPERTY_IMAGES} from '../scripts/gcp/prepare-site.mjs';
+import {DEV_PROPERTY_IMAGES, DEV_SES_EMAIL} from '../scripts/gcp/prepare-site.mjs';
 import {buildInitializerJob} from '../scripts/gcp/prepare-initializer.mjs';
 
 const config = {
@@ -25,6 +25,8 @@ const existingService = {
 };
 const imageDigest = 'europe-west1-docker.pkg.dev/ingatlan-513620/otthonra-dev/otthonra-api@sha256:' + 'a'.repeat(64);
 const input = {config, existingService, imageDigest, revisionSuffix: 'dev-20261104-123', deploymentRequestedAt: '2026-11-29T13:00:00.000Z'};
+const sesConfig = {...DEV_SES_EMAIL, emailEnabled: true, emailFromAddress: 'noreply@lakaspiac.com',
+  emailFromName: 'lakáspiac.com', emailPublicOrigin: `https://${config.siteId}.web.app`, emailAllowedRecipients: ['tester@lakaspiac.com']};
 
 function service(change = {}) { return buildCloudRunService({...input, ...change}); }
 
@@ -44,6 +46,10 @@ async function deploymentProbe(manifest, args, action, environment = {}) {
 const fs=require('node:fs'),path=require('node:path');
 fs.appendFileSync('calls.jsonl',JSON.stringify(process.argv.slice(2))+'\\n');
 if(process.argv.slice(2,5).join(' ')==='secrets versions describe') {
+ if(process.argv.includes('otthonra-ses-access-key-dev') || process.argv.includes('otthonra-ses-secret-key-dev')) {
+  if(process.env.SES_SECRET_FAILURE==='true'){console.error('private-ses-marker-do-not-log');process.exit(1);}
+  console.log(process.env.SES_SECRET_STATE || 'ENABLED');process.exit(0);
+ }
  if(process.env.R2_SECRET_FAILURE==='true'){console.error('private-marker-do-not-log');process.exit(1);}
  console.log(process.env.R2_SECRET_STATE || 'ENABLED');process.exit(0);
 }
@@ -79,6 +85,78 @@ test('Cloud Shell enables the existing Google secret without editing a legacy co
   });
 });
 
+test('SES opt-in enables only a complete private manifest and preserves R2/geocoding independently', async () => {
+  for (const args of [['--ses-email'], ['--ses-email', '--google-geocoding', '--r2-images']])
+    await deploymentProbe({...config, ...sesConfig, emailEnabled: false}, args, async ({root, result, observed}) => {
+      assert.equal(result.status, 42, result.stderr);
+      const effective = JSON.parse(await readFile(observed, 'utf8'));
+      assert.equal(effective.mode, 0o600);
+      assert.deepEqual(effective.config, {...config, ...sesConfig,
+        ...(args.includes('--r2-images') ? DEV_PROPERTY_IMAGES : {}),
+        ...(args.includes('--google-geocoding') ? {googleGeocodingSecret: 'otthonra-geocoding-dev'} : {})});
+      const calls = (await readFile(join(root, 'calls.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
+      const selectors = calls.filter(call => call[0] === 'secrets').map(call => call[call.indexOf('--secret') + 1]);
+      assert.deepEqual(selectors, [...(args.includes('--r2-images') ? [DEV_PROPERTY_IMAGES.propertyImagesAccessKeySecret, DEV_PROPERTY_IMAGES.propertyImagesSecretKeySecret] : []),
+        DEV_SES_EMAIL.emailAccessKeySecret, DEV_SES_EMAIL.emailSecretKeySecret]);
+      assert.equal(calls.at(-1)[0], 'run');
+      assert.doesNotMatch(JSON.stringify(calls), /versions","access/);
+    });
+});
+
+test('SES is disabled by default, explicit persisted opt-in is retained and a disabled configuration reads no SES secrets', async () => {
+  for (const emailEnabled of [false, true]) await deploymentProbe({...config, ...sesConfig, emailEnabled}, [], async ({root, result, observed}) => {
+    assert.equal(result.status, 42, result.stderr);
+    assert.equal(JSON.parse(await readFile(observed, 'utf8')).config.emailEnabled, emailEnabled);
+    const calls = (await readFile(join(root, 'calls.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
+    assert.equal(calls.filter(call => call[0] === 'secrets').length, emailEnabled ? 2 : 0);
+  });
+  for (const manifest of [config, {...config, ...sesConfig, emailEnabled: false}]) {
+    const env = service({config: manifest}).spec.template.spec.containers[0].env.filter(item => item.name.startsWith('Email__'));
+    assert.deepEqual(env, [{name: 'Email__Enabled', value: 'false'}]);
+  }
+});
+
+test('SES incomplete or unsafe config stops before any cloud action without echoing supplied credentials', async () => {
+  for (const manifest of [config, {...config, emailEnabled: true}, {...config, ...sesConfig, emailAllowedRecipients: []},
+    {...config, ...sesConfig, emailPublicOrigin: 'https://attacker.invalid'},
+    {...config, ...sesConfig, emailAccessKeyId: 'private-ses-marker-do-not-log'},
+    {...config, ...sesConfig, emailSecretKeySecret: 'private-ses-marker-do-not-log'}])
+    await deploymentProbe(manifest, ['--ses-email'], async ({root, result}) => {
+      assert.notEqual(result.status, 0);
+      assert.doesNotMatch(result.stdout + result.stderr, /private-ses-marker-do-not-log/);
+      await assert.rejects(readFile(join(root, 'calls.jsonl')), {code: 'ENOENT'});
+    });
+});
+
+test('SES inaccessible or disabled latest secrets fail metadata-only preflight before any release change', async () => {
+  for (const environment of [{SES_SECRET_FAILURE: 'true'}, {SES_SECRET_STATE: 'DISABLED'}, {SES_SECRET_STATE: 'DESTROYED'}])
+    await deploymentProbe({...config, ...sesConfig}, [], async ({root, result, observed}) => {
+      assert.equal(result.status, 1, result.stderr);
+      assert.match(result.stderr, /SES email.*(?:preflight|enabled latest version)/);
+      assert.doesNotMatch(result.stdout + result.stderr, /private-ses-marker-do-not-log/);
+      const calls = (await readFile(join(root, 'calls.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
+      assert.equal(calls.length, 1);
+      assert.deepEqual(calls[0].slice(0, 3), ['secrets', 'versions', 'describe']);
+      await assert.rejects(readFile(observed), {code: 'ENOENT'});
+    }, environment);
+});
+
+test('SES settings and credential references reach only the API, never Hosting, SQL proxy or database initializer', () => {
+  const enabled = {...config, ...sesConfig, ...DEV_PROPERTY_IMAGES, googleGeocodingSecret: 'otthonra-geocoding-dev'};
+  const [api, proxy] = service({config: enabled}).spec.template.spec.containers;
+  const env = Object.fromEntries(api.env.filter(item => item.name.startsWith('Email__')).map(item => [item.name, item]));
+  for (const [name, value] of Object.entries({Enabled: 'true', Region: 'eu-central-1', FromAddress: sesConfig.emailFromAddress,
+    FromName: sesConfig.emailFromName, PublicOrigin: sesConfig.emailPublicOrigin, AllowedRecipients: 'tester@lakaspiac.com'}))
+    assert.equal(env[`Email__${name}`].value, value);
+  assert.deepEqual(env.Email__AccessKeyId, {name: 'Email__AccessKeyId', valueFrom: {secretKeyRef: {name: DEV_SES_EMAIL.emailAccessKeySecret, key: 'latest'}}});
+  assert.deepEqual(env.Email__SecretAccessKey, {name: 'Email__SecretAccessKey', valueFrom: {secretKeyRef: {name: DEV_SES_EMAIL.emailSecretKeySecret, key: 'latest'}}});
+  assert.equal(proxy.env, undefined);
+  const existingJob = {kind: 'Job', metadata: {...existingService.metadata, name: 'otthonra-initialize-dev'},
+    spec: {template: {spec: {template: {spec: {serviceAccountName: config.runtimeServiceAccount}}}}}};
+  const job = buildInitializerJob({...input, config: enabled, existingJob});
+  assert.equal(job.spec.template.spec.template.spec.containers[0].env.filter(item => item.name.startsWith('Email__')).length, 0);
+});
+
 test('a previously explicit Google binding is retained without the new flag', async () => {
   const explicit = {...config, googleGeocodingSecret: 'otthonra-geocoding-dev'};
   await deploymentProbe(explicit, [], async ({result, observed}) => {
@@ -100,20 +178,22 @@ test('the Actions deploy command uses the checked default without changing GCP_D
   const workflow = await readFile(new URL('../.github/workflows/deploy-dev.yml', import.meta.url), 'utf8');
   assert.match(workflow, /use_google_geocoding:\s+description:[^\n]+\s+type: boolean\s+default: true/);
   assert.match(workflow, /use_r2_images:\s+description:[^\n]+\s+type: boolean\s+default: true/);
+  assert.match(workflow, /use_ses_email:\s+description:[^\n]+\s+type: boolean\s+default: false/);
   const step = workflow.split('- name: Build and deploy the test API and frontend')[1];
   assert.match(step, /USE_GOOGLE_GEOCODING: \$\{\{ inputs\.use_google_geocoding \}\}/);
   assert.match(step, /USE_R2_IMAGES: \$\{\{ inputs\.use_r2_images \}\}/);
+  assert.match(step, /USE_SES_EMAIL: \$\{\{ inputs\.use_ses_email \}\}/);
   const command = step.split('run: |\n')[1].split('\n').map(line => line.startsWith('          ') ? line.slice(10) : line).join('\n');
   const root = await mkdtemp(join(tmpdir(), 'otthonra-actions-geocoding-'));
   try {
     await mkdir(join(root, 'scripts/gcp'), {recursive: true});
     await writeFile(join(root, 'scripts/gcp/deploy-dev.sh'), 'printf "%s\\n" "$@" > observed-args\n');
-    for (const enabled of ['true', 'false']) for (const r2Enabled of ['true', 'false']) {
+    for (const enabled of ['true', 'false']) for (const r2Enabled of ['true', 'false']) for (const sesEnabled of ['true', 'false']) {
       const result = spawnSync('bash', ['-e', '-c', command], {cwd: root, encoding: 'utf8', timeout: 5000,
-        env: {...process.env, USE_GOOGLE_GEOCODING: enabled, USE_R2_IMAGES: r2Enabled, GCP_DEV_CONFIG: JSON.stringify(config)}});
+        env: {...process.env, USE_GOOGLE_GEOCODING: enabled, USE_R2_IMAGES: r2Enabled, USE_SES_EMAIL: sesEnabled, GCP_DEV_CONFIG: JSON.stringify(config)}});
       assert.equal(result.status, 0, result.stderr);
       assert.deepEqual((await readFile(join(root, 'observed-args'), 'utf8')).trim().split('\n'),
-        ['--config', '.local/gcp/dev-config.json', ...(enabled === 'true' ? ['--google-geocoding'] : []), ...(r2Enabled === 'true' ? ['--r2-images'] : [])]);
+        ['--config', '.local/gcp/dev-config.json', ...(enabled === 'true' ? ['--google-geocoding'] : []), ...(r2Enabled === 'true' ? ['--r2-images'] : []), ...(sesEnabled === 'true' ? ['--ses-email'] : [])]);
     }
   } finally { await rm(root, {recursive: true, force: true}); }
 });

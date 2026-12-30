@@ -1,3 +1,4 @@
+import './smoke-email.mjs';
 import {withTestAddress} from './smoke-address.mjs';
 /** Seller form contracts against the actual disposable MySQL API, including restart persistence. */
 import assert from 'node:assert/strict';

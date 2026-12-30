@@ -182,7 +182,8 @@ if mode == '--prepare-feedback':
 if mode == '--prepare-upgrade':
     # Stop the owned CI API before this destructive, immediately-previous-schema fixture.
     # The actual legacy refund keeps its ID, text, first ReadAt, FK and unique receipt.
-    query("DELETE FROM UserNotifications WHERE Kind NOT IN ('like_refund','feedback_refund'); "
+    query("DELETE FROM EmailOutbox WHERE NotificationId IN (SELECT Id FROM UserNotifications WHERE Kind NOT IN ('like_refund','feedback_refund')); "
+          "DELETE FROM UserNotifications WHERE Kind NOT IN ('like_refund','feedback_refund'); "
           "ALTER TABLE UserNotifications DROP INDEX IX_UserNotifications_UserId_EventKey, "
           "DROP INDEX IX_UserNotifications_UserId_ReadAt_CreatedAt, "
           "DROP COLUMN EventKey, DROP COLUMN EntityKind, DROP COLUMN EntityId, "

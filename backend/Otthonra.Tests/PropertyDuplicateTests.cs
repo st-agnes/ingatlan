@@ -128,6 +128,7 @@ public sealed class PropertyDuplicateDatabaseTests
         var third = Home(owners[2], now);
         var all = new List<Property> { first, second, third };
         await using var setup = Context(); await setup.Database.EnsureCreatedAsync(ct);
+        await TransactionalEmailTests.CheckDatabaseAsync(connection!, ct);
         try
         {
             setup.Users.AddRange(owners); await setup.SaveChangesAsync(ct);

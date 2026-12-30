@@ -20,6 +20,8 @@ codeFiles.add('property-address.js');
 codeFiles.add('demo-property-addresses.js');
 codeFiles.add('activity-presentation.js');
 codeFiles.add('credit-pricing.js');
+codeFiles.add('email-account.js');
+codeFiles.add('email-notification-entry.js');
 for(const name of ['commercial-attributes.js','photo-upload-progress.js','photo-upload-progress.css'])codeFiles.add(name);
 for (const name of ['property-photo-editor.js', 'property-photo-editor.css', 'property-photo-drafts.js', 'property-photo-gallery.js', 'property-photo-gallery.css', 'property-photo-policy.js']) codeFiles.add(name);
 const mapCityFile = /^data\/map\/city-[a-f0-9]{20}\.json$/;
@@ -45,7 +47,23 @@ export const DEV_PROPERTY_IMAGES = Object.freeze({
   propertyImagesAccessKeySecret: 'otthonra-r2-access-key-dev',
   propertyImagesSecretKeySecret: 'otthonra-r2-secret-key-dev'
 });
-const configFields = new Set(['projectId', 'projectNumber', 'region', 'serviceName', 'registry', 'sqlInstance', 'connectionName', 'databaseName', 'databaseUser', 'mysqlSecret', 'jwtSecret', 'googleGeocodingSecret', 'siteId', 'runtimeServiceAccount', 'deployServiceAccount', 'workloadIdentityProvider', ...Object.keys(DEV_PROPERTY_IMAGES)]);
+export const DEV_SES_EMAIL = Object.freeze({
+  emailRegion: 'eu-central-1',
+  emailAccessKeySecret: 'otthonra-ses-access-key-dev',
+  emailSecretKeySecret: 'otthonra-ses-secret-key-dev'
+});
+const emailFields = ['emailEnabled', ...Object.keys(DEV_SES_EMAIL), 'emailFromAddress', 'emailFromName', 'emailPublicOrigin', 'emailAllowedRecipients'];
+const configFields = new Set(['projectId', 'projectNumber', 'region', 'serviceName', 'registry', 'sqlInstance', 'connectionName', 'databaseName', 'databaseUser', 'mysqlSecret', 'jwtSecret', 'googleGeocodingSecret', 'siteId', 'runtimeServiceAccount', 'deployServiceAccount', 'workloadIdentityProvider', ...Object.keys(DEV_PROPERTY_IMAGES), ...emailFields]);
+
+// Test delivery is deliberately limited to explicit real mailboxes. Selectors
+// never contain AWS credential values, and errors never echo supplied values.
+function realMailbox(value) {
+  if (typeof value !== 'string' || value.length > 254 || value !== value.trim()) return false;
+  if (!/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$/.test(value)) return false;
+  const [local, domain] = value.toLowerCase().split('@');
+  return local.length <= 64 && !local.startsWith('.') && !local.endsWith('.') && !local.includes('..')
+    && !/(?:^|\.)(?:local|test|example|invalid)$/.test(domain);
+}
 
 /** Validate every resource selector before any cloud or filesystem mutation. */
 export function validateDevConfig(input) {
@@ -71,6 +89,21 @@ export function validateDevConfig(input) {
   if (config.databaseName !== 'otthonra_dev' || config.databaseUser !== 'otthonra_dev') throw new Error('Only the test database and user may be deployed.');
   if (config.connectionName !== `${config.projectId}:${config.region}:${config.sqlInstance}`) throw new Error('Cloud SQL connectionName does not match the test instance.');
   if (config.siteId !== `otthonra-dev-${config.projectNumber}` || config.siteId.length > 30) throw new Error('Only this project’s otthonra-dev Hosting site may be deployed.');
+  if (emailFields.some(field => Object.hasOwn(config, field))) {
+    if (config.projectId !== 'ingatlan-513620' || emailFields.some(field => !Object.hasOwn(config, field))
+      || typeof config.emailEnabled !== 'boolean'
+      || Object.entries(DEV_SES_EMAIL).some(([field, value]) => config[field] !== value)
+      || !realMailbox(config.emailFromAddress)
+      || typeof config.emailFromName !== 'string' || !config.emailFromName.trim() || config.emailFromName.length > 100 || /[\u0000-\u001f\u007f]/.test(config.emailFromName)
+      || config.emailPublicOrigin !== `https://${config.siteId}.web.app`
+      || !Array.isArray(config.emailAllowedRecipients) || config.emailAllowedRecipients.length < 1 || config.emailAllowedRecipients.length > 100
+      || config.emailAllowedRecipients.some(value => typeof value !== 'string' || !realMailbox(value.trim()))) {
+      throw new Error('SES email requires complete explicit DEV configuration, the trusted Hosting HTTPS origin and a nonempty real-recipient allowlist; AWS credentials must stay in Secret Manager.');
+    }
+    config.emailFromAddress = config.emailFromAddress.toLowerCase();
+    config.emailFromName = config.emailFromName.trim();
+    config.emailAllowedRecipients = [...new Set(config.emailAllowedRecipients.map(value => value.trim().toLowerCase()))];
+  }
   const account = role => `otthonra-${role}-dev@${config.projectId}.iam.gserviceaccount.com`;
   if (config.runtimeServiceAccount !== account('runtime') || config.deployServiceAccount !== account('deploy')) throw new Error('Unexpected development service account.');
   if (config.workloadIdentityProvider !== `projects/${config.projectNumber}/locations/global/workloadIdentityPools/otthonra-dev/providers/github`) throw new Error('Unexpected development Workload Identity provider.');

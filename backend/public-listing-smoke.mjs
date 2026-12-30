@@ -1,3 +1,4 @@
+import './smoke-email.mjs';
 /** Actual anonymous listing and seller-form contracts, scoped to disposable API accounts. */
 import assert from 'node:assert/strict';
 import {createHash,randomUUID} from 'node:crypto';

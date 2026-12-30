@@ -1,0 +1,170 @@
+# E-mail-küldés Amazon SES-szel
+
+A backend az Amazon SES v2 HTTPS API-jával küldi a hatjegyű e-mail-megerősítő kódot, a jelszó-visszaállító hivatkozást és a felhasználó által engedélyezett értesítő leveleket. Alapértelmezésben a levélküldés ki van kapcsolva. A telepítés önmagában nem hoz létre AWS-fiókot, SES-identitást vagy fizetős AWS-csomagot, és a tesztek nem küldenek valódi levelet.
+
+A jelenlegi útmutató a Google Cloud TEST környezethez készült: `ingatlan-513620`, `otthonra-api-dev`, a meglévő Firebase Hosting-cím. A Google-erőforrások régiója marad `europe-west1`; az SES külön, Frankfurtban, `eu-central-1` régióban működik. Az éles domain és éles hozzáférések külön konfigurációt igényelnek.
+
+## 1. AWS-fiók és SES
+
+Az [Amazon SES konzolban](https://console.aws.amazon.com/ses/) válaszd az **Europe (Frankfurt) / eu-central-1** régiót. A küldőazonosítók, a sandbox-állapot és a küldési keret régiónként külön vannak nyilvántartva; minden következő SES-lépést ugyanitt végezz el.
+
+A használatalapú **à-la-carte** számlázást válaszd, megosztott IP-címekkel. Az új SES-fiókoknál a konzol más alapcsomagot is felajánlhat; ellenőrizd az aktuális csomagot az [AWS árlistája](https://aws.amazon.com/ses/pricing/) alapján. Ehhez az integrációhoz nem szükséges dedikált IP, Pro/Enterprise-csomag, Mail Manager vagy külön kézbesítési optimalizáló kiegészítő. A sandbox nem jelent korlátlan ingyenes küldést.
+
+Nem kell Amazon WorkMail vagy postafiók-előfizetés pusztán a küldéshez. A domain tulajdonjogát DNS-sel igazoljuk. Ha azt szeretnéd, hogy a feladócímre érkező válaszokat ember is olvassa, ahhoz külön működő postafiókot vagy továbbítást kell beállítanod; ezt az SES-küldés nem helyettesíti.
+
+## 2. Feladó domain, DKIM, SPF és DMARC
+
+A példák a `lakaspiac.com` domaint és a `noreply@lakaspiac.com` feladót használják. Csak saját, ténylegesen kezelt domaint adj meg.
+
+1. Az SES **Verified identities → Create identity → Domain** pontjában add hozzá a domaint, és válaszd az **Easy DKIM** hitelesítést. Az SES által kiírt DNS-rekordokat másold a domain DNS-kezelőjébe. Cloudflare esetén a DKIM CNAME-rekordok **DNS only** módban legyenek. Várd meg a sikeres domain- és DKIM-ellenőrzést. [Hivatalos Easy DKIM útmutató](https://docs.aws.amazon.com/ses/latest/dg/send-email-authentication-dkim-easy.html).
+2. Állíts be külön **Custom MAIL FROM** aldomaint, például `bounce.lakaspiac.com`. Ezt az aldomaint más célra, felhasználói postafiókhoz vagy a látható feladócím domainjeként ne használd. A konzol által megadott MX- és TXT-rekordokat add hozzá. Frankfurtban ezek jellemzően:
+
+   | Típus | Név | Érték |
+   | --- | --- | --- |
+   | MX | `bounce.lakaspiac.com` | `10 feedback-smtp.eu-central-1.amazonses.com` |
+   | TXT | `bounce.lakaspiac.com` | `v=spf1 include:amazonses.com ~all` |
+
+   Mindig a saját SES-konzolod pontos értékei legyenek mérvadók. Ugyanazon névhez ne hozz létre két külön SPF-rekordot. A fődomain meglévő levelezési MX/SPF-beállításait ezek miatt nem kell lecserélni. [Hivatalos MAIL FROM útmutató](https://docs.aws.amazon.com/ses/latest/dg/mail-from.html).
+3. Ellenőrizd a fődomain DMARC-beállítását. Ha még nincs, induló megfigyelő rekord lehet a `_dmarc.lakaspiac.com` TXT-rekord `v=DMARC1; p=none;` értékkel. Meglévő szigorúbb szabályt ne gyengíts. A DKIM és a megfelelően illeszkedő MAIL FROM teszi lehetővé a DMARC-ellenőrzést; a DMARC önmagában nem igazolja a feladót. [Hivatalos DMARC útmutató](https://docs.aws.amazon.com/ses/latest/dg/send-email-authentication-dmarc.html).
+
+## 3. Sandbox és tesztcímzettek
+
+Első kipróbáláshoz maradhatsz az SES sandboxban. Ilyenkor **a tényleges tesztcímzett e-mail-címét is igazolni kell** az SES-ben, ugyanabban a régióban; nem elég csak a feladó domaint hitelesíteni. A sandbox alapkorlátja 200 levél / 24 óra és 1 levél / másodperc. Az AWS jóváhagyása és a tényleges fiókkvóta az irányadó.
+
+Nyilvános indulás előtt az **Account dashboard → Request production access** felületen kérj **Transactional** küldési hozzáférést. Ezután a címzetteket már nem kell egyesével igazolni az AWS-nél, a feladóazonosítót azonban továbbra is igen. A TEST alkalmazás saját címzettengedélyezési listája ettől **megmarad**. [Hivatalos sandbox és production access leírás](https://docs.aws.amazon.com/ses/latest/dg/request-production-access.html).
+
+A `.local`, `.test`, `.invalid`, `.example` végű kitalált címekre a backend soha nem küld levelet. A meglévő `@otthonra.local` tesztfiókok ezért nem kapnak valódi levelet. Valós kézbesítést saját, SES-ben ellenőrzött, a DEV engedélyezési listába is felvett címmel lehet kipróbálni.
+
+## 4. Szűk jogosultságú AWS API-kulcs
+
+Külön IAM-felhasználót hozz létre ehhez a DEV küldőhöz, konzolos belépés nélkül. Programozott **AWS access key ID + secret access key** pár szükséges. **Nem SES SMTP-jelszót** használunk, és nem AWS root-kulcsot. [Az API- és SMTP-hitelesítők különbsége](https://docs.aws.amazon.com/ses/latest/dg/send-email-concepts-credentials.html).
+
+A felhasználó engedélye csak a szükséges feladóra terjedjen ki. A következő policyban az `AWS_ACCOUNT_ID` helyére a saját AWS-fiókod 12 számjegyű azonosítója kerüljön; a domaint és a feladót is igazítsd a hitelesített saját értékekhez:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Allow",
+    "Action": "ses:SendEmail",
+    "Resource": "arn:aws:ses:eu-central-1:AWS_ACCOUNT_ID:identity/lakaspiac.com",
+    "Condition": {"StringEquals": {"ses:FromAddress": "noreply@lakaspiac.com"}}
+  }]
+}
+```
+
+Nem szükséges `AmazonSESFullAccess`, identitáslétrehozás vagy más AWS-szolgáltatás kezelése. A policy a SES v2 `SendEmail` API-ra vonatkozik. [Hivatalos SES IAM-feltételek](https://docs.aws.amazon.com/ses/latest/dg/control-user-access.html), [SES v2 SendEmail](https://docs.aws.amazon.com/ses/latest/APIReference-V2/API_SendEmail.html).
+
+## 5. Kulcsok a Google Secret Managerbe
+
+A következő parancsokat **te futtasd a saját Google Cloud Shellben**, az `ingatlan-513620` projekt kezelésére jogosult fiókkal. A kulcsokat ne küldd chatben, ne írd a repóba, a `GCP_DEV_CONFIG` változóba vagy parancssori argumentumba.
+
+A két titkot első alkalommal hozd létre. Ha már léteznek, ezt a létrehozó blokkot hagyd ki; új kulcshoz csak új titokverzió szükséges:
+
+```bash
+(
+  set -e
+  set +x
+  for lakaspiac_ses_secret in otthonra-ses-access-key-dev otthonra-ses-secret-key-dev; do
+    gcloud secrets create "$lakaspiac_ses_secret" \
+      --project=ingatlan-513620 --replication-policy=automatic
+  done
+)
+```
+
+A két értéket külön, rejtett bevitellel add meg. Először az AWS **access key ID**, utána a **secret access key** értékét kéri. A bemenet nem kerül a shell előzményeibe:
+
+```bash
+(
+  set -e
+  set +x
+  for lakaspiac_ses_secret in otthonra-ses-access-key-dev otthonra-ses-secret-key-dev; do
+    read -r -s -p "$lakaspiac_ses_secret értéke: " lakaspiac_ses_value
+    printf '\n'
+    [[ -n "$lakaspiac_ses_value" ]] || { printf 'Üres értéket nem mentünk.\n' >&2; exit 1; }
+    printf '%s' "$lakaspiac_ses_value" | gcloud secrets versions add "$lakaspiac_ses_secret" \
+      --project=ingatlan-513620 --data-file=-
+    unset lakaspiac_ses_value
+  done
+)
+```
+
+Ezután a futtató szolgáltatásfióknak olvasási jog kell a két titok **értékére**, a deploy-fióknak pedig csak a **metaadataira**. A deploy előellenőrzése a legutóbbi verzió `ENABLED` állapotát ellenőrzi, és nem olvassa ki a titokértéket:
+
+```bash
+(
+  set -e
+  for lakaspiac_ses_secret in otthonra-ses-access-key-dev otthonra-ses-secret-key-dev; do
+    gcloud secrets add-iam-policy-binding "$lakaspiac_ses_secret" --project=ingatlan-513620 \
+      --member=serviceAccount:otthonra-runtime-dev@ingatlan-513620.iam.gserviceaccount.com \
+      --role=roles/secretmanager.secretAccessor
+    gcloud secrets add-iam-policy-binding "$lakaspiac_ses_secret" --project=ingatlan-513620 \
+      --member=serviceAccount:otthonra-deploy-dev@ingatlan-513620.iam.gserviceaccount.com \
+      --role=roles/secretmanager.viewer
+  done
+)
+```
+
+## 6. Nem titkos DEV konfiguráció és bekapcsolás
+
+A már klónozott repó könyvtárában legyen elérhető a bootstrap által létrehozott `.local/gcp/dev-config.json`. Az alábbi blokk a meglévő R2-, geokódoló- és Google-erőforrás-beállításokat megtartja. Csak a SES feladóját, a valódi tesztcímzetteket és a Secret Manager **erőforrásneveit** adja hozzá. Az AWS-kulcsokat itt nem kéri és nem menti el.
+
+```bash
+(
+  set -e
+  read -r -p 'Feladó e-mail-címe: ' LAKASPIAC_EMAIL_FROM_ADDRESS
+  read -r -p 'Engedélyezett valós tesztcímzettek, vesszővel elválasztva: ' LAKASPIAC_EMAIL_ALLOWED_RECIPIENTS
+  export LAKASPIAC_EMAIL_FROM_ADDRESS LAKASPIAC_EMAIL_ALLOWED_RECIPIENTS
+  node --input-type=module <<'NODE'
+import {writeFile} from 'node:fs/promises';
+import {DEV_SES_EMAIL, readDevConfig, validateDevConfig} from './scripts/gcp/prepare-site.mjs';
+const path = '.local/gcp/dev-config.json';
+const previous = await readDevConfig(path);
+const config = validateDevConfig({...previous, ...DEV_SES_EMAIL,
+  emailEnabled: false,
+  emailFromAddress: process.env.LAKASPIAC_EMAIL_FROM_ADDRESS.trim(),
+  emailFromName: 'lakáspiac.com',
+  emailPublicOrigin: `https://${previous.siteId}.web.app`,
+  emailAllowedRecipients: process.env.LAKASPIAC_EMAIL_ALLOWED_RECIPIENTS.split(',').map(value => value.trim()).filter(Boolean)
+});
+await writeFile(path, JSON.stringify(config, null, 2) + '\n', {mode: 0o600});
+console.log('A DEV SES konfiguráció elkészült; a küldés külön bekapcsolást igényel.');
+NODE
+)
+```
+
+A `emailPublicOrigin` a TEST Hosting **pontos HTTPS originje**, záró perjel és útvonal nélkül. A backend a jelszó-visszaállító és értesítési hivatkozásokat ebből állítja elő, nem a kérés `Host` fejlécéből. Ide nem kerül az SES végpontja vagy a majdani éles oldal. A fenti parancs a meglévő `siteId` alapján helyesen állítja be. A regisztráció megerősítéséhez kódot küldünk, nem hivatkozást.
+
+Az első SES-teszt deployhoz:
+
+```bash
+bash scripts/gcp/run-dev.sh --deploy-only --ses-email --r2-images --google-geocoding
+```
+
+A korábban használt R2/geokódolási kapcsolókat tartsd meg; ha az adott szolgáltatást nem használod, a hozzá tartozó kapcsolót hagyd el. A `--ses-email` csak a teljes, előzetesen ellenőrzött SES-konfigurációt kapcsolja be az adott kiadásban, a mentett manifestet nem írja át. Hiányos konfigurációnál, hiányzó titoknál vagy letiltott legutóbbi titokverziónál a deploy megáll az adatbázis/API frissítése előtt. A titokmetaadatok ellenőrzése nem helyettesíti az AWS-kulcs és feladójog tényleges kézbesítési próbáját.
+
+GitHub Actions esetén a `.local/gcp/dev-config.json` **nem titkos** tartalmával frissítsd a `GCP_DEV_CONFIG` repository variable-t. A kulcsok továbbra is kizárólag a Secret Managerben maradnak. A **Deploy Google Cloud test** workflow **use_ses_email** opciója alapból ki van kapcsolva; a teljes konfiguráció beállítása után pipáld be a kipróbáláshoz.
+
+Ha később külön kapcsoló nélkül is engedélyezni akarod a küldést, a teljes mentett konfigurációban állítsd a `emailEnabled` értékét `true`-ra, és ezt vidd át a GitHub-változóba is. Ha ott már `true`, a workflow-jelölő kikapcsolása önmagában nem tiltja le: a jelölő csak bekapcsolásra szolgál. Letiltáshoz legyen a mentett érték `false`, és ne add meg a `--ses-email` kapcsolót. A bootstrap újrafuttatása megtartja a teljes, ugyanahhoz a DEV projekthez tartozó konfigurációt.
+
+## 7. Ellenőrzés és működés
+
+1. Valódi, a DEV listán szereplő címmel regisztrálj, és ellenőrizd a hatjegyű kódot tartalmazó levelet, a feladót és a spam mappát is. Sandboxban ezt a címzettet előbb az AWS-ben is igazold. A kódot ugyanazon a böngészőlapon add meg, amelyen a regisztrációt elkezdted. A megerősítésig nincs hirdetésmentés vagy hozzáférés a fiók privát funkcióihoz. A kód 15 percig érvényes; öt hibás próbálkozás után új kód szükséges. Újraküldés legkorábban egy perc után kérhető, óránként legfeljebb ötször.
+2. Próbáld ki az elfelejtett jelszó folyamatát. A publikus válasz nem árulja el, létezik-e az adott fiók; a felület nem állítja, hogy kézbesített levelet, ha ebben a környezetben a küldés nincs beállítva.
+3. Saját ellenőrzött tesztfiókkal ellenőrizd az értesítési beállításokat és egy engedélyezett esemény levelét. A kitalált tesztkatalógus fiókjai továbbra is használhatók, levelet nem kapnak.
+
+A kód automatikus felismerését a böngészőnek jelöljük (`autocomplete="one-time-code"`), de az e-mail-kliensben egykattintásos másolást nem lehet minden platformon kikényszeríteni. A weboldal Beillesztés gombja csak kifejezett felhasználói kattintásra olvassa a vágólapot; ha ezt a böngésző nem engedi, a kód kézzel beírható vagy a szokásos módon beilleszthető. A jelszó-visszaállítás külön, lejáró hivatkozással működik.
+
+A küldési szándékot az adatbázis outboxa tárolja, a backend dolgozza fel. A szokásos hirdetés-, döntés- és üzenetmentést az értesítő levelek küldése nem késlelteti. A fiókműveleteknél a már eltárolt levél azonnali, korlátozott idejű küldési kísérletet is kaphat; sikertelenség esetén a háttérfeldolgozás újrapróbálhatja. A feladó/origin/kulcsok vagy a DEV címzettlista hiánya nem alakítja az alkalmazás mentési műveleteit sikertelen levélküldéssé. A tényleges kézbesíthetőség az AWS-ben ellenőrzött identitástól, kvótától és címzettől is függ.
+
+Cloud Run nulla példányra skálázhat, ezért a küldési feldolgozás nem támaszkodhat kizárólag egy folyamatosan futó memóriabeli időzítőre. A meglévő, óránként UTC `:17`-kor futó `otthonra-refunds-dev` Scheduler-feladat adja az időzített felébresztést és az esedékes háttérmunka pótlását. A beállítás nem hoz létre külön SES-es Scheduler-feladatot vagy állandóan futó API-példányt. A feladat működésének és jogosultságainak leírása a [Google Cloud útmutatóban](GOOGLE-CLOUD-TEST.md#frissítés-az-automatikus-kreditvisszatérítéshez) található.
+
+Az új ajánlásokról szóló leveleket körülbelül napi összesítésként küldjük: a feldolgozás 23 órás összevonási ablakkal és címzettenkénti várakozással dolgozik. Az óránként sikeresen futó háttérellenőrzés mellett az esedékes küldés legfeljebb körülbelül egy napon belül megtörténik; időzítő- vagy szolgáltatáskiesés ezt késleltetheti. Egy értesítő levél `/#notifications?notification=<GUID>` hivatkozása a bejelentkezés és szükség esetén a kódos megerősítés után az adott fiókhoz tartozó eseményt nyitja meg. Egy félbehagyott helyi hirdetéspiszkozatot ez a belépési útvonal nem ment el automatikusan.
+
+## Helyi fejlesztés
+
+A `.env.example` `EMAIL_*` blokkja alapból letiltott küldést ad. A `scripts/dev.mjs` és a teljes Docker Compose azokat a backend `Email__*` konfigurációjába továbbítja. A `EMAIL_PUBLIC_ORIGIN` a megnyitott weboldal originje legyen: natív fejlesztésnél alapból `http://localhost:3000`, teljes Compose esetén `http://localhost:8080`. Távoli, továbbított fejlesztői linken annak pontos HTTPS originjét add meg. Helyi HTTP csak Development környezetben és loopback címmel engedett; a Cloud Run TEST kizárólag HTTPS-t fogad el.
+
+Az összes backendkulcs: `Email__Enabled`, `Email__Region`, `Email__FromAddress`, `Email__FromName`, `Email__PublicOrigin`, `Email__AccessKeyId`, `Email__SecretAccessKey`, `Email__AllowedRecipients`. Az utolsó vesszővel elválasztott e-mail-címlista; ASP.NET konfigurációtömbként is megadható. A helyi fejlesztéshez is valódi, kifejezetten engedélyezett tesztcímzett kell. Éles AWS-hitelesítőt ne másolj a tesztkörnyezetbe.
+
+A hitelesítőket, megerősítő kódokat, tokent tartalmazó jelszó-visszaállító linkeket és teljes e-mail-tartalmakat ne írd logba. A deploy és a tesztek a titokhivatkozásokat ellenőrzik; sikeres offline CI önmagában nem igazolja a valódi AWS-kézbesítést.

@@ -30,6 +30,14 @@ services:
       Database__Initialize: ${DATABASE_INITIALIZE:-true}
       Database__SeedDemo: ${SEED_DEMO:-true}
       Credits__EnableDemoTopup: ${ENABLE_DEMO_TOPUP:-true}
+      Email__Enabled: ${EMAIL_ENABLED:-false}
+      Email__Region: ${EMAIL_REGION:-eu-central-1}
+      Email__FromAddress: ${EMAIL_FROM_ADDRESS:-}
+      Email__FromName: ${EMAIL_FROM_NAME:-lakáspiac.com}
+      Email__PublicOrigin: ${EMAIL_PUBLIC_ORIGIN:-http://localhost:8080}
+      Email__AllowedRecipients: ${EMAIL_ALLOWED_RECIPIENTS:-}
+      Email__AccessKeyId: ${EMAIL_ACCESS_KEY_ID:-}
+      Email__SecretAccessKey: ${EMAIL_SECRET_ACCESS_KEY:-}
       Stripe__SecretKey: ${STRIPE_SECRET_KEY:-}
       Stripe__WebhookSecret: ${STRIPE_WEBHOOK_SECRET:-}
       Stripe__SuccessUrl: ${STRIPE_SUCCESS_URL:-http://localhost:8080/?payment=success#credits}

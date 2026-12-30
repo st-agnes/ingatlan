@@ -1,3 +1,4 @@
+import './smoke-email.mjs';
 /** Duplicate metadata stays private; property edit quotas hold through the real disposable API/MySQL. */
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';

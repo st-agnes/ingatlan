@@ -135,6 +135,8 @@ jobs:
           node tests/api.test.mjs
           node tests/seller-feedback-api.test.mjs
           node tests/accounts.test.mjs
+          node tests/email-account.test.mjs
+          node tests/email-notification-entry.test.mjs
           node tests/property-address.test.mjs
           node tests/phone-number.test.mjs
           node tests/user-names.test.mjs
@@ -174,6 +176,7 @@ jobs:
           node tests/demo-data.test.mjs
           node tests/startup-seed-packaging.test.mjs
           node tests/ci-workflow.test.mjs
+          node tests/ci-email-capture.test.mjs
           node tests/ci-checkout.test.mjs
           node tests/ci-reuse-validation.test.mjs
           node tests/ci-test-selection.test.mjs
@@ -378,6 +381,8 @@ jobs:
             /data/neighborhoods/sources/country-osm/named-nodes.geojson.gz
       - uses: ./.github/actions/ci-dotnet
       - uses: ./.github/actions/ci-node
+      - name: Configure isolated email-code capture without sending mail
+        run: node scripts/ci/setup-email-capture.mjs
       - name: Build the actual API and verify packaged fixtures
         run: |
           dotnet restore backend/Otthonra.Api/Otthonra.Api.csproj
@@ -465,6 +470,8 @@ jobs:
       - uses: ./.github/actions/ci-node
         with:
           browser: 'true'
+      - name: Configure isolated email-code capture without sending mail
+        run: node scripts/ci/setup-email-capture.mjs
       - name: Build the integration API
         run: |
           dotnet restore backend/Otthonra.Api/Otthonra.Api.csproj
@@ -596,6 +603,8 @@ jobs:
             /data/neighborhoods/sources/country-osm/named-nodes.geojson.gz
       - uses: ./.github/actions/ci-dotnet
       - uses: ./.github/actions/ci-node
+      - name: Configure isolated email-code capture without sending mail
+        run: node scripts/ci/setup-email-capture.mjs
       - name: Restore and build .NET
         run: |
           dotnet restore backend/Otthonra.Tests/Otthonra.Tests.csproj
@@ -649,7 +658,7 @@ jobs:
       - name: Test real development restarts, recovery and configured ports
         run: node tests/development-smoke.mjs
       - name: Test real MySQL and API flows through web proxy
-        run: node backend/smoke.mjs http://127.0.0.1:3000
+        run: node backend/smoke.mjs http://127.0.0.1:3000 --validate-registration
       - name: Verify imported neighborhood polygons, exact addresses and matching through MySQL
         run: |
           node backend/neighborhood-smoke.mjs http://127.0.0.1:3000 --setup "${{ job.services.mysql.id }}"
@@ -874,6 +883,8 @@ jobs:
             /data/neighborhoods/sources/country-osm/named-nodes.geojson.gz
       - uses: ./.github/actions/ci-dotnet
       - uses: ./.github/actions/ci-node
+      - name: Configure isolated email-code capture without sending mail
+        run: node scripts/ci/setup-email-capture.mjs
       - name: Build the actual API for the importer
         run: |
           dotnet restore backend/Otthonra.Api/Otthonra.Api.csproj

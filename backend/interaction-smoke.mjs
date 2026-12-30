@@ -1,3 +1,4 @@
+import './smoke-email.mjs';
 import {withTestAddress} from './smoke-address.mjs';
 /** Actual MySQL/API coverage for account visibility, contextual reports and incoming likes. */
 import assert from 'node:assert/strict';

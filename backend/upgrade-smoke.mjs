@@ -1,3 +1,4 @@
+import {verifyEmailSession} from './smoke-email.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
@@ -17,6 +18,11 @@ function canonicalNeighborhoods(property){
  assert.equal(property.neighborhood,property.neighborhoods.map(area=>area.name).join(', '),'Upgraded labels must derive from canonical memberships after the old scalar column is removed');
  assert.ok(property.neighborhoods.every(area=>area.city===property.city));
  assert.equal(property.neighborhood.includes('Nagyerdő környéke'),false,'The stale pre-upgrade scalar label must not survive');
+}
+for(const name of ['buyerToken','sellerToken']){
+ const status=await fetch(base+'/auth/verification-status',{headers:{Authorization:`Bearer ${fixture[name]}`}});
+ assert.equal(status.status,200);const state=await status.json();
+ if(state.verificationRequired)fixture[name]=(await verifyEmailSession(base,{accessToken:fixture[name],verificationRequired:true},{resend:true})).accessToken;
 }
 const [buyer,seller,buyerEntities,sellerEntities,matches,sellerMatches,ledger]=await Promise.all([
  get('/me',fixture.buyerToken),get('/me',fixture.sellerToken),

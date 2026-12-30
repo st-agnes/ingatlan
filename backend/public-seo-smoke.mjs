@@ -1,3 +1,4 @@
+import './smoke-email.mjs';
 /** Public SEO endpoints through the real loopback API/web proxy and disposable MySQL. */
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';

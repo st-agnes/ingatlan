@@ -1,3 +1,4 @@
+import './smoke-email.mjs';
 import {testStreetAddress} from './smoke-address.mjs';
 /** Native MySQL polygons and owner-address API regression. Disposable loopback CI only. */
 import assert from 'node:assert/strict';

@@ -22,12 +22,14 @@ import * as activityPresentation from '../dist/activity-presentation.js';
 import * as propertyPhotoGallery from '../dist/property-photo-gallery.js';
 import * as propertyPhotoPolicy from '../dist/property-photo-policy.js';
 import * as creditPricing from '../dist/credit-pricing.js';
+import * as emailNotificationEntry from '../dist/email-notification-entry.js';
 import * as listingEntryHelpers from '../dist/listing-entry.js';
 import * as campaignHelpers from '../dist/campaign-pages.js';
 import * as interestHelpers from '../dist/interest.js';
 import * as matchingPresentationHelpers from '../dist/matching-presentation.js';
 import * as userNameHelpers from '../dist/user-names.js';
 import * as phoneNumberHelpers from '../dist/phone-number.js';
+import * as emailAccountHelpers from '../dist/email-account.js';
 import {fetchPublicListing as fetchApiPublicListing} from '../dist/api.js';
 import {regions as canonicalRegions} from '../dist/regions-data.js';
 
@@ -247,7 +249,7 @@ async function setup(options={}){
  // test explicitly opts into the async catalogue callbacks below.
  delete demoModel.findLocations;delete demoModel.findStreets;
  const apiModel=Object.assign({...demoModel},{mode:'api'},options.apiOverrides||{});
- let fixtureAccountSnapshot=null;const fixtureStateReader=apiModel.getState;apiModel.getState=(...args)=>{const response=fixtureStateReader(...args);if(response?.then)return response.then(value=>{fixtureAccountSnapshot=value;return value;});fixtureAccountSnapshot=response;return response;};
+ let fixtureAccountSnapshot=null;const fixtureStateReader=apiModel.getState;apiModel.getState=(...args)=>{const response=fixtureStateReader.apply(apiModel,args);if(response?.then)return response.then(value=>{fixtureAccountSnapshot=value;return value;});fixtureAccountSnapshot=response;return response;};
  const fixtureSaveEntity=apiModel.saveEntity;apiModel.saveEntity=async(...args)=>{const saved=await fixtureSaveEntity(...args);return args[0]==='property'&&saved?{ownerId:fixtureAccountSnapshot?.user?.id||demoModel.userId,photoCapacity:10,photoSlots:[],pendingPhotoPurchaseIds:[],pendingPhotoSlotCount:0,...saved}:saved;};
  if(options.apiOverrides?.feed&&!options.apiOverrides?.recommendations)apiModel.recommendations=async request=>{const items=await apiModel.feed(request);return {items,stage:items.length?'exact':'empty'};};
  if(options.apiOverrides?.matches&&!options.apiOverrides?.matchesPage)apiModel.matchesPage=async({limit=50,cursor=null,signal}={})=>{const rows=await apiModel.matches({activeOnly:true,messageMode:'none',...(signal?{signal}:{})}),items=Array.isArray(rows)?rows:rows?.items||[],offset=cursor?Number(cursor.replace('fixture-match-offset-','')):0;return {active:fixtureAccountSnapshot?.active||demoModel.getState().active,items:items.slice(offset,offset+limit),total:items.length,offset,limit,hasMore:offset+limit<items.length,nextCursor:offset+limit<items.length?'fixture-match-offset-'+(offset+limit):null,snapshotAt:new Date().toISOString()};};
@@ -270,8 +272,9 @@ async function setup(options={}){
   document,console,Intl,Date:options.Date||Date,Promise,URL,URLSearchParams,AbortController,Event:class{constructor(type,{bubbles=false}={}){this.type=type;this.bubbles=bubbles;this.defaultPrevented=false;}preventDefault(){this.defaultPrevented=true;}stopPropagation(){this.propagationStopped=true;}},IntersectionObserver:options.IntersectionObserver,ResizeObserver:options.ResizeObserver,visualViewport:options.visualViewport,innerWidth:options.innerWidth,innerHeight:options.innerHeight,setTimeout:(callback,delay)=>{if(options.captureTimers)timers.push({callback,delay});else if(delay===2200||delay===200)Promise.resolve().then(callback);return timers.length;},clearTimeout:()=>{},
   history,location:{get pathname(){return currentPath;},get hash(){return currentHash;},set hash(value){const next=value?(value.startsWith('#')?value:'#'+value):'';if(next===currentHash)return;currentHash=next;historyEntries.splice(++historyIndex);historyEntries.push({hash:currentHash,pathname:currentPath,search:currentSearch,state:null});if(options.dispatchHashChanges)Promise.resolve().then(()=>windowEvents.hashchange?.());},get search(){return currentSearch;},origin:'https://test.example'},window:{history,scrollTo:()=>{},matchMedia:()=>({matches:!!options.mobile}),dispatchEvent:event=>windowEvents[event.type]?.(event),addEventListener:(type,handler)=>{const listeners=windowListeners.get(type)||[];listeners.push(handler);windowListeners.set(type,listeners);windowEvents[type]=event=>{const pending=[...(windowListeners.get(type)||[])].map(callback=>callback(event)).filter(value=>value?.then);return pending.length?Promise.all(pending):undefined;};},removeEventListener:(type,handler)=>{windowListeners.set(type,(windowListeners.get(type)||[]).filter(listener=>listener!==handler));}},
   OTTHONRA_CONFIG:options.hosted?{mode:'api',environment:options.environment||'test'}:{mode:'demo',environment:'local'},
-  canonicalRegions,searchLocations,getLocation,resolveLegacyLocations,MAX_SEARCH_LOCATIONS,toggleMapLocation,...propertyAttributes,...landAttributes,...commercialAttributes,...attributeCardArt,...accountHelpers,...feedbackHelpers,...contactPolicy,...energyRatingHelpers,...publicListingHelpers,...campaignHelpers,...interestHelpers,...matchingPresentationHelpers,...userNameHelpers,...phoneNumberHelpers,...Object.fromEntries(Object.entries(onboardingHelpers).filter(([name])=>!['loadDraft','saveDraft','clearDraft'].includes(name))),
-  ...propertyPhotoGallery,...propertyPhotoPolicy,...creditPricing,
+  canonicalRegions,searchLocations,getLocation,resolveLegacyLocations,MAX_SEARCH_LOCATIONS,toggleMapLocation,...propertyAttributes,...landAttributes,...commercialAttributes,...attributeCardArt,...accountHelpers,...feedbackHelpers,...contactPolicy,...energyRatingHelpers,...publicListingHelpers,...campaignHelpers,...interestHelpers,...matchingPresentationHelpers,...userNameHelpers,...phoneNumberHelpers,...emailAccountHelpers,...Object.fromEntries(Object.entries(onboardingHelpers).filter(([name])=>!['loadDraft','saveDraft','clearDraft'].includes(name))),
+  ...propertyPhotoGallery,...propertyPhotoPolicy,...creditPricing,...emailNotificationEntry,
+  loadEmailNotificationIntent:()=>emailNotificationEntry.loadEmailNotificationIntent(entrySessionStorage),saveEmailNotificationIntent:value=>emailNotificationEntry.saveEmailNotificationIntent(value,entrySessionStorage),clearEmailNotificationIntent:nonce=>emailNotificationEntry.clearEmailNotificationIntent(nonce,entrySessionStorage),
   // File/IndexedDB behavior belongs to property-photo-browser. This fixture
   // retains legacy image serialization without pretending to implement files.
   openPropertyPhotoGallery:options=>{const call={...options,closed:false};photoGalleries.push(call);return()=>{if(call.closed)return;call.closed=true;options.onClose?.();};},
@@ -284,6 +287,7 @@ async function setup(options={}){
   findPublicLocations:options.findPublicLocations||(async(query,limit,options)=>searchLocations(query,limit,options)),findPublicStreets:options.findPublicStreets||(async()=>[]),validatePublicPropertyAddress:options.validatePublicPropertyAddress||((input,options)=>demoModel.validatePropertyAddress(input,options)),API_CONFIG_KEY:'otthonra.api',
   hostedMode:()=>!!options.hosted,deploymentEnvironment:()=>options.hosted?(options.environment||'test'):'local',
   getModel:()=>selected,
+  requestAccountEmailAction:options.requestAccountEmailAction||(async()=>({deliveryAvailable:false})),
   __createLocationMap:(container,{selectedIds,onSelect})=>{const map={id:container.id,ids:[...selectedIds],disposed:false,select:onSelect,setSelection(ids){this.ids=[...ids];},destroy(){this.disposed=true;}};maps.push(map);return map;},
   __mountPropertyPointPicker:(container,config)=>{const picker={container,config,disposed:false,select(point){if(!this.disposed)config.onChange(point);},fail(message){if(!this.disposed)config.onError(message);},dispose(){this.disposed=true;}};pointPickers.push(picker);return picker;},
   fetchPublicListing:options.fetchPublicListing||(async(kind,key)=>{try{return demoPublicListing(kind,key);}catch{const error=new Error('A hirdetés nem található.');error.status=404;throw error;}}),
@@ -2035,6 +2039,110 @@ test('public API failure offers retry without substituting demo or erasing regio
 test('a late public response cannot replace the authentication page',async()=>{
  let release,requests=0;const pending=new Promise(resolve=>{release=resolve}),t=await setup({hosted:true,hash:'',fetchLanding:()=>++requests===1?landingFixture():pending});const retry=t.click({action:'landing-retry'});await settle();await t.click({action:'auth-mode',mode:'register'});assert.ok(t.document.getElementById('hosted-auth-form'));release(landingFixture('HU321'));await retry;assert.ok(t.document.getElementById('hosted-auth-form'));assert.equal(t.ctx.location.hash,'#register');
 });
+test('email notification entry resolves an owned exact event beyond the first page without touching an unrelated draft',async()=>{
+ const id='12345678-9abc-4def-8123-456789abcdef',baseline=createModel().getState(),draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',{title:'Független mentetlen keresés',type:'Lakás',maxPrice:70})),calls=[],tabStorage=new Map();
+ const notice={id,kind:'credit_added',text:'Jóváírás',createdAt:new Date().toISOString(),readAt:null,target:{page:'credits'}};
+ const ui=await setup({hosted:true,authenticated:true,hash:'#notifications?notification='+id,sessionStorage:tabStorage,regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},apiOverrides:{
+  userId:baseline.user.id,getState:async()=>structuredClone(baseline),notifications:async()=>({items:[],total:70,unreadCount:2,offset:0,limit:50,hasMore:true}),
+  getNotificationContext:async selected=>{calls.push('context:'+selected);return {notification:notice,available:true,target:notice.target,canActivate:false};},
+  markNotificationRead:async selected=>{calls.push('read:'+selected);return {...notice,readAt:new Date().toISOString(),unreadCount:1};},
+  activate:async()=>{calls.push('activate');},saveEntity:async()=>{calls.push('save');throw new Error('Unrelated draft');}}});
+ assert.deepEqual(calls,['context:'+id,'read:'+id]);assert.equal(ui.ctx.location.hash,'#credits');
+ assert.equal(tabStorage.has(emailNotificationEntry.EMAIL_NOTIFICATION_ENTRY_KEY),false);
+ assert.equal(ui.regionStorage.get(onboardingHelpers.DRAFT_STORAGE_KEY),JSON.stringify(draft));
+});
+
+test('email notification entry activates only its authorized exact own profile and opens the linked incoming pair',async()=>{
+ const id='92345678-9abc-4def-8123-456789abcdef',raw=incomingFixture(),store=createModel({getItem:()=>JSON.stringify(raw),setItem(){}}),calls=[];
+ store.activate('search','own-s2');const older=store.incomingLikes().items.find(item=>item.id==='p4');store.activate('search','own-s1');assert.ok(older);
+ const notice=activityNotice(id,'incoming_like',{page:'incoming',entityKind:'search',entityId:'own-s2',propertyId:'p4',searchRequestId:'own-s2'});
+ const ui=await setup({hosted:true,authenticated:true,hash:'#notifications?notification='+id,initialRaw:raw,apiOverrides:{userId:'me',getState:async()=>store.getState(),
+  notifications:async()=>({items:[],total:70,offset:0,limit:50,hasMore:true}),getNotificationContext:async selected=>{calls.push('context:'+selected);return{notification:notice,available:true,target:notice.target,canActivate:true,item:older};},
+  markNotificationRead:async selected=>{calls.push('read:'+selected);return{...notice,readAt:new Date().toISOString(),unreadCount:0};},
+  activate:async(kind,profileId)=>{calls.push('activate:'+profileId);return store.activate(kind,profileId);},incomingLikes:async()=>({items:[],total:60,offset:0,limit:50,hasMore:true,active:store.getState().active})}});
+ assert.deepEqual(calls,['context:'+id,'read:'+id,'activate:own-s2']);assert.equal(ui.ctx.location.hash,'#incoming');
+ assert.equal(store.getState().active.id,'own-s2');assert.equal(ui.document.currentModal.getAttribute('data-notification-context'),id);
+ assert.match(ui.document.getElementById('modal-root').innerHTML,new RegExp(older.title));
+});
+
+test('anonymous email notification entry resumes after login before draft validation or automatic save',async()=>{
+ const id='22345678-9abc-4def-8123-456789abcdef',draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('property',{title:'Másik munkafolyamat telke',type:'Telek',price:30,area:500})),calls=[],tabStorage=new Map();
+ const notice={id,kind:'credit_added',text:'Jóváírás',createdAt:new Date().toISOString(),readAt:null,target:{page:'credits'}};
+ const ui=await setup({hosted:true,hash:'#notifications?notification='+id,sessionStorage:tabStorage,regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},apiOverrides:{
+  userId:'me',notifications:async()=>({items:[],total:0,offset:0,limit:50,hasMore:false}),getNotificationContext:async selected=>{calls.push('context:'+selected);return{notification:notice,available:true,target:notice.target,canActivate:false};},
+  markNotificationRead:async selected=>{calls.push('read:'+selected);return{...notice,readAt:new Date().toISOString(),unreadCount:0};},saveEntity:async()=>{calls.push('save');throw new Error('Must not save');}}});
+ assert.equal(ui.ctx.location.hash,'#login');assert.deepEqual(calls,[]);assert.ok(tabStorage.has(emailNotificationEntry.EMAIL_NOTIFICATION_ENTRY_KEY));
+ const replacement={...draft,data:{...draft.data,title:'Közben másik lapon megváltozott'}};ui.regionStorage.set(onboardingHelpers.DRAFT_STORAGE_KEY,JSON.stringify(replacement));
+ const form=ui.document.getElementById('hosted-auth-form');form.values=hostedCredentials;await form.handlers.submit({preventDefault(){},currentTarget:form});
+ assert.equal(ui.connected.length,1);assert.deepEqual(calls,['context:'+id,'read:'+id]);assert.equal(ui.ctx.location.hash,'#credits');
+ assert.equal(ui.regionStorage.get(onboardingHelpers.DRAFT_STORAGE_KEY),JSON.stringify(replacement));
+});
+
+test('email notification authentication survives pending OTP and reload without saving a preexisting or replaced draft',async()=>{
+ const id='32345678-9abc-4def-8123-456789abcdef',draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',{title:'Őrzendő piszkozat',type:'Lakás',maxPrice:80})),tabStorage=new Map(),regionStorage=new Map([[onboardingHelpers.DRAFT_STORAGE_KEY,JSON.stringify(draft)]]),calls=[];
+ const baseline=createModel().getState(),notice={id,kind:'credit_added',text:'Jóváírás',createdAt:new Date().toISOString(),readAt:null,target:{page:'credits'}};
+ const apiOverrides={userId:baseline.user.id,verificationRequired:true,pendingUser:{id:baseline.user.id,email:'tester@lakaspiac.com'},deliveryAvailable:true,
+  getState:async()=>{calls.push('state');return structuredClone(baseline);},notifications:async()=>({items:[],total:0,offset:0,limit:50,hasMore:false}),
+  getNotificationContext:async selected=>{calls.push('context:'+selected);return{notification:notice,available:true,target:notice.target,canActivate:false};},
+  markNotificationRead:async selected=>{calls.push('read:'+selected);return{...notice,readAt:new Date().toISOString(),unreadCount:0};},saveEntity:async()=>{calls.push('save');throw new Error('Must not save');}};
+ let ui=await setup({hosted:true,hash:'#notifications?notification='+id,sessionStorage:tabStorage,regionStorage,apiOverrides});
+ let form=ui.document.getElementById('hosted-auth-form');form.values=hostedCredentials;await form.handlers.submit({preventDefault(){},currentTarget:form});
+ assert.equal(ui.ctx.location.hash,'#verify-email');assert.deepEqual(calls,[]);assert.ok(tabStorage.has(emailNotificationEntry.EMAIL_NOTIFICATION_ENTRY_KEY));
+ const changed={...draft,data:{...draft.data,title:'OTP alatt megváltozott'}};regionStorage.set(onboardingHelpers.DRAFT_STORAGE_KEY,JSON.stringify(changed));
+ ui=await setup({hosted:true,authenticated:true,hash:'#verify-email',sessionStorage:tabStorage,regionStorage,apiOverrides:{...apiOverrides,verifyEmailCode:async code=>{
+  calls.push('code:'+code);ui.model.verificationRequired=false;ui.model.pendingUser=null;return{verified:true,user:baseline.user,model:ui.model};}}});
+ assert.deepEqual(calls,[],'Pending sessions never read private workspace data before verification.');
+ form=ui.document.getElementById('email-verification-form');form.values={code:'123456'};ui.document.getElementById('email-verification-code').value='123456';await form.handlers.submit({preventDefault(){},currentTarget:form});
+ assert.equal(calls[0],'code:123456');assert.ok(calls.includes('context:'+id));assert.ok(calls.includes('read:'+id));assert.ok(!calls.includes('save'));
+ assert.equal(ui.ctx.location.hash,'#credits');assert.equal(regionStorage.get(onboardingHelpers.DRAFT_STORAGE_KEY),JSON.stringify(changed));assert.equal(tabStorage.has(emailNotificationEntry.EMAIL_NOTIFICATION_ENTRY_KEY),false);
+});
+
+test('a different account cannot read or activate a private email notification and receives the normal unavailable dialog',async()=>{
+ const id='42345678-9abc-4def-8123-456789abcdef',calls=[],draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',{title:'Nem menthető automatikusan',type:'Lakás',maxPrice:50}));
+ const ui=await setup({hosted:true,authenticated:true,hash:'#notifications?notification='+id,regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},apiOverrides:{
+  userId:'me',notifications:async()=>({items:[],total:0,offset:0,limit:50,hasMore:false}),getNotificationContext:async selected=>{calls.push('context:'+selected);throw Object.assign(new Error('Unavailable'),{status:404});},
+  markNotificationRead:async()=>{calls.push('read');},activate:async()=>{calls.push('activate');},saveEntity:async()=>{calls.push('save');}}});
+ assert.deepEqual(calls,['context:'+id]);assert.equal(ui.ctx.location.hash,'#notifications');assert.match(ui.document.getElementById('modal-root').innerHTML,/Az esemény már nem nyitható meg/);
+ assert.equal(ui.regionStorage.get(onboardingHelpers.DRAFT_STORAGE_KEY),JSON.stringify(draft));
+});
+
+test('a mismatched exact email notification receipt cannot read or activate a different event',async()=>{
+ const id='72345678-9abc-4def-8123-456789abcdef',calls=[];
+ const ui=await setup({hosted:true,authenticated:true,hash:'#notifications?notification='+id,apiOverrides:{userId:'me',
+  notifications:async()=>({items:[],total:0,offset:0,limit:50,hasMore:false}),getNotificationContext:async()=>({notification:{id:'82345678-9abc-4def-8123-456789abcdef'},available:true,canActivate:true,target:{page:'incoming',entityKind:'search',entityId:'own-s2'}}),
+  markNotificationRead:async()=>{calls.push('read');},activate:async()=>{calls.push('activate');}}});
+ assert.deepEqual(calls,[]);assert.equal(ui.ctx.location.hash,'#notifications');assert.match(ui.document.getElementById('modal-root').innerHTML,/Az esemény már nem nyitható meg/);
+});
+
+test('session expiry during an email notification lookup retains the handoff for reauthentication and never falls back to draft save',async()=>{
+ const id='62345678-9abc-4def-8123-456789abcdef',calls=[],tabStorage=new Map(),draft=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',{title:'Lejáró munkamenet mellett is helyben marad',type:'Lakás',maxPrice:70}));let lookups=0;
+ const notice={id,kind:'credit_added',text:'Jóváírás',createdAt:new Date().toISOString(),readAt:null,target:{page:'credits'}};
+ const ui=await setup({hosted:true,authenticated:true,hash:'#notifications?notification='+id,sessionStorage:tabStorage,regionStorage:{[onboardingHelpers.DRAFT_STORAGE_KEY]:JSON.stringify(draft)},apiOverrides:{userId:'me',
+  notifications:async()=>({items:[],total:0,offset:0,limit:50,hasMore:false}),getNotificationContext:async()=>{calls.push('context');if(++lookups===1)throw Object.assign(new Error('Lejárt a munkameneted.'),{status:401});return{notification:notice,available:true,target:notice.target,canActivate:false};},
+  markNotificationRead:async()=>{calls.push('read');return{...notice,readAt:new Date().toISOString(),unreadCount:0};},saveEntity:async()=>{calls.push('save');throw new Error('Must not save');}}});
+ assert.equal(ui.ctx.location.hash,'#login');assert.ok(tabStorage.has(emailNotificationEntry.EMAIL_NOTIFICATION_ENTRY_KEY));assert.deepEqual(calls,['context']);
+ const form=ui.document.getElementById('hosted-auth-form');form.values=hostedCredentials;await form.handlers.submit({preventDefault(){},currentTarget:form});
+ assert.deepEqual(calls,['context','context','read']);assert.equal(ui.ctx.location.hash,'#credits');assert.equal(tabStorage.has(emailNotificationEntry.EMAIL_NOTIFICATION_ENTRY_KEY),false);
+ assert.equal(ui.regionStorage.get(onboardingHelpers.DRAFT_STORAGE_KEY),JSON.stringify(draft));
+});
+
+test('invalid or duplicate notification IDs never start login, workspace reads or draft writes',async()=>{
+ for(const query of ['notification=bad','notification=12345678-9abc-4def-8123-456789abcdef&notification=12345678-9abc-4def-8123-456789abcdef']){
+  const calls=[],ui=await setup({hosted:true,hash:'#notifications?'+query,apiOverrides:{getState:async()=>{calls.push('state');throw new Error('Forbidden');},saveEntity:async()=>{calls.push('save');}}});
+  assert.deepEqual(calls,[]);assert.equal(ui.connected.length,0);assert.match(ui.document.getElementById('app').innerHTML,/Az értesítés nem nyitható meg/);assert.doesNotMatch(ui.document.getElementById('app').innerHTML,/hosted-auth-form/);
+ }
+});
+
+test('a stale email notification context cannot mark read or activate after navigation changes',async()=>{
+ const id='52345678-9abc-4def-8123-456789abcdef',calls=[];let resolve;
+ const notice={id,kind:'incoming_like',text:'Érdeklődés',createdAt:new Date().toISOString(),readAt:null,target:{page:'incoming',entityKind:'search',entityId:'own-s2'}};
+ const ui=await setup({hosted:true,authenticated:true,hash:'#notifications',apiOverrides:{userId:'me',notifications:async()=>({items:[],total:0,offset:0,limit:50,hasMore:false}),
+  getNotificationContext:async()=>await new Promise(ready=>{resolve=ready;}),markNotificationRead:async()=>{calls.push('read');},activate:async()=>{calls.push('activate');}}});
+ ui.ctx.location.hash='#notifications?notification='+id;const opening=ui.ui.render();await settle();assert.ok(resolve);
+ ui.ctx.location.hash='#settings';await ui.ui.render();resolve({notification:notice,available:true,target:notice.target,canActivate:true});await opening;
+ assert.deepEqual(calls,[]);assert.equal(ui.ctx.location.hash,'#settings');
+});
+
 test('refund notifications show safe unread rows while opening the menu clears only the new-event badge',async()=>{
  let readAt=null,resolveRead,newCount=1,visits=0;const through='2026-11-08T10:30:00Z',wait=new Promise(resolve=>{resolveRead=resolve});const item={id:'notice-1',kind:'like_refund',amount:2,text:'A 2 kreditedet visszatérítettük. <b>biztonságos</b>',decisionId:'decision-1',createdAt:'2026-11-08T10:00:00Z',readAt:null};const state=createModel({getItem:()=>null,setItem:()=>{}}).getState();const t=await setup({hosted:true,authenticated:true,apiOverrides:{getState:async()=>({...state,unreadNotificationCount:readAt?0:1,newNotificationCount:newCount}),notifications:async()=>({items:[{...item,readAt}],total:1,unreadCount:readAt?0:1,newCount,visitThrough:through,offset:0,limit:50,hasMore:false}),markNotificationsVisited:async({through:boundary})=>{assert.equal(boundary,through);visits++;newCount=0;return{newCount,visitedAt:through};},markNotificationRead:async()=>{await wait;readAt='2026-11-08T11:00:00Z';return {...item,readAt,unreadCount:0}}}});
  assert.match(t.document.getElementById('app').innerHTML,/aria-label="Értesítések, 1 új"/);await t.click({page:'notifications'});await settle();let html=t.document.getElementById('app').innerHTML;assert.match(html,/Kreditvisszatérítés/);assert.match(html,/\+2 kredit/);assert.match(html,/&lt;b&gt;biztonságos&lt;\/b&gt;/);assert.match(html,/is-unread/);assert.equal(visits,1);assert.equal(t.ui.getModelState().unreadNotificationCount,1);assert.equal(t.document.getElementById('notifications-nav-count').hidden,false);assert.equal(t.document.getElementById('notifications-nav-count').classList.contains('is-total'),true);const marking=t.click({action:'notification-read',id:item.id});await settle();assert.match(t.document.getElementById('app').innerHTML,/is-unread/);resolveRead();await marking;html=t.document.getElementById('app').innerHTML;assert.doesNotMatch(html,/is-unread/);assert.equal(t.document.getElementById('notifications-nav-count').hidden,true);assert.equal(t.document.getElementById('notifications-top-count').hidden,true);assert.match(html,/Elolvasva/);assert.equal((await t.model.getState()).credits,24);
@@ -5572,4 +5680,66 @@ test('a stale pause rejection refreshes discovery once without replaying the sub
  const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState(),candidate=local.feed()[0];let paused=false,states=0,recommendations=0,decisions=0;
  const t=await setup({hosted:true,authenticated:true,hash:'#discover',apiOverrides:{getState:async()=>{states++;return{...snapshot,searches:snapshot.searches.map(item=>item.id===snapshot.active.id?{...item,paused}:item)};},recommendations:async()=>{recommendations++;return{active:snapshot.active,items:[candidate],stage:'exact'};},decide:async()=>{decisions++;paused=true;throw Object.assign(new Error('A hirdetés jelenleg szünetel.'),{status:409,code:'LISTING_PAUSED'});}}});
  assert.ok(t.ui.getRecommendations().length);await t.click({action:'like'});assert.equal(decisions,1);assert.equal(states,2);assert.equal(recommendations,1,'A newly paused active profile does not make another feed request');assert.match(t.document.getElementById('app').innerHTML,/A keresésed jelenleg szünetel/);assert.doesNotMatch(t.document.getElementById('app').innerHTML,/id="candidate"/);await t.click({action:'like'});assert.equal(decisions,1,'The stale action is not retried against this or another card');
+});
+
+test('email reset is explicit, compares both passwords, preserves failed input and removes a consumed token',async()=>{
+ const token='a'.repeat(64),calls=[];let fail=true;const t=await setup({hosted:true,hash:'#reset-password?token='+token,requestAccountEmailAction:async(mode,data)=>{calls.push({mode,data});if(fail)throw new Error('Ez a hivatkozás már nem érvényes.');return{reset:true};}});
+ assert.equal(calls.length,0);const form=t.document.getElementById('email-action-form'),password=t.document.getElementById('email-action-password'),repeat=t.document.getElementById('email-action-repeat');password.value='abcdef';repeat.value='other1';await form.handlers.submit({preventDefault(){},currentTarget:form});assert.equal(calls.length,0);assert.match(repeat.validationMessage,/nem egyezik/);
+ repeat.value='abcdef';repeat.handlers.input({currentTarget:repeat});await form.handlers.submit({preventDefault(){},currentTarget:form});assert.equal(calls.length,1);assert.equal(password.value,'abcdef');assert.equal(t.document.getElementById('email-action-form'),form);assert.match(t.document.getElementById('email-action-error').textContent,/nem érvényes/);
+ fail=false;await form.handlers.submit({preventDefault(){},currentTarget:form});assert.equal(calls.length,2);assert.equal(calls[0].mode,'reset-password');assert.equal(calls[0].data.token,token);assert.equal(calls[0].data.password,'abcdef');assert.equal(t.ctx.location.hash,'#reset-password');assert.match(t.document.getElementById('app').innerHTML,/Elmentettük az új jelszavadat/);assert.doesNotMatch(JSON.stringify([...t.regionStorage]),new RegExp(token));
+ await t.ui.render();assert.match(t.document.getElementById('app').innerHTML,/Elmentettük az új jelszavadat/);assert.equal(calls.length,2);
+});
+test('email forgot and unsubscribe actions never submit on render or claim unavailable delivery',async()=>{
+ const token='b'.repeat(80),draft=onboardingHelpers.createDraft('search',{title:'Megőrzött keresés'}),storage=new Map([[onboardingHelpers.DRAFT_STORAGE_KEY,JSON.stringify(draft)]]);let calls=0;
+ const t=await setup({hosted:true,hash:'#forgot-password',regionStorage:storage,requestAccountEmailAction:async()=>{calls++;return{deliveryAvailable:false};}});assert.equal(calls,0);const form=t.document.getElementById('email-action-form');t.document.getElementById('email-action-address').value='unknown@example.test';await form.handlers.submit({preventDefault(){},currentTarget:form});assert.equal(calls,1);assert.match(t.document.getElementById('app').innerHTML,/nincs bekapcsolva/);assert.doesNotMatch(t.document.getElementById('app').innerHTML,/elküldjük/);assert.equal(storage.get(onboardingHelpers.DRAFT_STORAGE_KEY),JSON.stringify(draft));
+ t.ctx.location.hash='#email-unsubscribe?token='+token;await t.ui.render();assert.equal(calls,1);assert.ok(t.document.getElementById('email-action-form'));assert.equal(storage.get(onboardingHelpers.DRAFT_STORAGE_KEY),JSON.stringify(draft));
+});
+test('email action results are fenced from a replaced route and session',async()=>{
+ let finish;const t=await setup({hosted:true,hash:'#forgot-password',requestAccountEmailAction:async()=>new Promise(resolve=>finish=resolve)});const form=t.document.getElementById('email-action-form');t.document.getElementById('email-action-address').value='private@example.test';const task=form.handlers.submit({preventDefault(){},currentTarget:form});await settle();t.ctx.location.hash='#login';await t.ui.render();const login=t.document.getElementById('hosted-auth-form');finish({deliveryAvailable:true});await task;assert.equal(t.document.getElementById('hosted-auth-form'),login);assert.doesNotMatch(t.document.getElementById('app').innerHTML,/elküldjük a jelszó/);
+});
+test('email code blocks private reads until an explicit valid code and paste is gesture-only',async()=>{
+ let reads=0,codes=0,pastes=0;const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState();
+ const t=await setup({hosted:true,authenticated:true,hash:'#discover',apiOverrides:{verificationRequired:true,pendingUser:{id:snapshot.user.id,email:snapshot.user.email},deliveryAvailable:true,getState:async()=>{reads++;return snapshot;},verifyEmailCode:async function(code){codes++;if(code!=='123456')throw new Error('A kód hibás vagy lejárt.');this.verificationRequired=false;this.pendingUser=null;return{verified:true,model:this,user:snapshot.user};}}});
+ assert.equal(reads,0);assert.equal(codes,0);assert.equal(t.ctx.location.hash,'#verify-email');const form=t.document.getElementById('email-verification-form'),input=t.document.getElementById('email-verification-code');t.ctx.navigator={clipboard:{readText:async()=>{pastes++;return'123 456';}}};assert.equal(pastes,0);await t.click({action:'email-code-paste'});assert.equal(pastes,1);assert.equal(input.value,'123456');assert.equal(codes,0);
+ input.value='654321';await form.handlers.submit({preventDefault(){},currentTarget:form});assert.equal(reads,0);assert.equal(codes,1);assert.equal(input.value,'654321');assert.match(t.document.getElementById('email-code-error').textContent,/hibás vagy lejárt/);input.value='123456';await form.handlers.submit({preventDefault(){},currentTarget:form});await settle();assert.equal(codes,2);assert.equal(reads,1);assert.equal(t.ctx.location.hash,'#discover');
+});
+test('email settings cache preserves false preferences, typed profile data and later checkbox edits',async()=>{
+ const preferences={contactRequests:true,matches:false,messages:false,discovery:true,accountActivity:false},settings={email:'test@example.test',emailVerified:false,deliveryAvailable:false,preferences};let load,finish,gets=0,writes=[];
+ const t=await setup({hosted:true,authenticated:true,hash:'#settings',apiOverrides:{getEmailSettings:async()=>{gets++;return new Promise(resolve=>load=resolve);},updateEmailSettings:async value=>{writes.push(value);return new Promise(resolve=>finish=resolve);}}});await settle();assert.equal(gets,1);const profile=t.document.getElementById('profile-form'),name=t.document.getElementById('f-name');name.value='Közben szerkesztett';load(settings);await settle();assert.equal(t.document.getElementById('profile-form'),profile);assert.equal(name.value,'Közben szerkesztett');let form=t.document.getElementById('email-preferences-form');assert.ok(form);assert.equal(form.querySelector('[data-email-preference="messages"]').checked,false);assert.equal(form.querySelector('[data-email-preference="matches"]').checked,false);assert.match(t.document.getElementById('app').innerHTML,/nincs bekapcsolva/);
+ form.querySelector('[data-email-preference="messages"]').checked=true;form.handlers.change({currentTarget:form});const save=form.handlers.submit({preventDefault(){},currentTarget:form});await settle();assert.equal(writes[0].messages,true);form.querySelector('[data-email-preference="matches"]').checked=true;form.handlers.change({currentTarget:form});finish({...settings,preferences:writes[0]});await save;assert.equal(form.querySelector('[data-email-preference="matches"]').checked,true);await t.ui.render();await settle();assert.equal(gets,1);form=t.document.getElementById('email-preferences-form');assert.equal(form.querySelector('[data-email-preference="messages"]').checked,true);assert.equal(form.querySelector('[data-email-preference="matches"]').checked,true);
+});
+
+test('email OTP cannot save a replacement draft edited during code verification',async()=>{
+ const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState(),original=onboardingHelpers.prepareDraftForAuth(onboardingHelpers.createDraft('search',{title:'Eredeti piszkozat',type:'Lakás'})),guard={version:1,accountId:snapshot.user.id,draft:JSON.stringify(original),entryId:null,expiresAt:Date.now()+25*60000},storage=new Map([[onboardingHelpers.DRAFT_STORAGE_KEY,JSON.stringify(original)]]);let finish,reads=0,writes=0;
+ const t=await setup({hosted:true,authenticated:true,hash:'#verify-email',regionStorage:storage,sessionStorage:new Map([['otthonra.email-code-draft.v1',JSON.stringify(guard)]]),apiOverrides:{verificationRequired:true,pendingUser:{id:snapshot.user.id,email:snapshot.user.email},deliveryAvailable:true,getState:async()=>{reads++;return snapshot;},saveEntity:async()=>{writes++;},verifyEmailCode:async function(){await new Promise(resolve=>finish=resolve);this.verificationRequired=false;return{verified:true,model:this,user:snapshot.user};}}});
+ const form=t.document.getElementById('email-verification-form');t.document.getElementById('email-verification-code').value='123456';const confirming=form.handlers.submit({preventDefault(){},currentTarget:form});await settle();const replacement=onboardingHelpers.updateDraft(original,{phase:'editing',data:{...original.data,title:'Másik lapon módosult'}});t.ctx.saveDraft(replacement);finish();await confirming;assert.equal(reads,0);assert.equal(writes,0);assert.equal(t.ctx.location.hash,'#login');assert.equal(JSON.parse(storage.get(onboardingHelpers.DRAFT_STORAGE_KEY)).data.title,'Másik lapon módosult');
+});
+test('email public action ignores a result after the authentication session changed',async()=>{
+ let finish;const t=await setup({hosted:true,hash:'#forgot-password',requestAccountEmailAction:async()=>new Promise(resolve=>finish=resolve)});const old=t.document.getElementById('email-action-form');t.document.getElementById('email-action-address').value='private@example.test';const pending=old.handlers.submit({preventDefault(){},currentTarget:old});await settle();t.regionStorage.set('otthonra.api','different-account-session');await t.ui.render();const current=t.document.getElementById('email-action-form');finish({deliveryAvailable:true});await pending;assert.notEqual(current,old);assert.equal(t.document.getElementById('email-action-form'),current);assert.doesNotMatch(t.document.getElementById('app').innerHTML,/elküldjük a jelszó/);
+});
+test('email verification-required decisions keep the draft and stop private reads behind the code screen',async()=>{
+ let reads=0,calls=0;const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState(),candidate=local.feed()[0];const t=await setup({hosted:true,authenticated:true,apiOverrides:{getState:async()=>{reads++;return snapshot;},recommendations:async()=>({active:snapshot.active,items:[candidate],stage:'exact'}),decide:async function(){calls++;this.verificationRequired=true;this.pendingUser={id:snapshot.user.id,email:snapshot.user.email};this.deliveryAvailable=true;throw Object.assign(new Error('Erősítsd meg az email-címedet.'),{code:'EMAIL_VERIFICATION_REQUIRED',status:403});}}});await t.click({action:'like'});assert.equal(calls,1);assert.equal(reads,1);assert.equal(t.ctx.location.hash,'#verify-email');assert.ok(t.document.getElementById('email-verification-form'));assert.equal(t.document.getElementById('candidate'),null);await t.ui.render();assert.equal(reads,1);
+});
+
+test('email legacy private403 recovery reads only verification metadata before showing the code screen',async()=>{
+ let reads=0,statusReads=0;const local=createModel({getItem:()=>null,setItem(){}}),snapshot=local.getState();const t=await setup({hosted:true,authenticated:true,hash:'#discover',apiOverrides:{getState:async function(){reads++;this.verificationRequired=true;throw Object.assign(new Error('Erősítsd meg az email-címedet.'),{code:'EMAIL_VERIFICATION_REQUIRED',status:403});},getEmailVerificationStatus:async()=>{statusReads++;return{email:snapshot.user.email,emailVerified:false,verificationRequired:true,deliveryAvailable:true};}}});await settle();assert.equal(reads,1);assert.equal(statusReads,1);assert.equal(t.ctx.location.hash,'#verify-email');assert.ok(t.document.getElementById('email-verification-form'));assert.equal(t.document.getElementById('sidebar'),null);await t.ui.render();assert.equal(reads,1);assert.equal(statusReads,1);
+});
+
+test('email profile change opens the code screen after the authenticated config becomes pending',async()=>{
+ const snapshot=createModel({getItem:()=>null,setItem(){}}).getState(),config={baseUrl:'https://test.example/api',token:'profile-owner-token'},storage=new Map([['otthonra.api',JSON.stringify(config)]]);let reads=0,writes=0;
+ const t=await setup({hosted:true,authenticated:true,hash:'#settings',regionStorage:storage,apiOverrides:{...config,deliveryAvailable:true,getState:async()=>{reads++;return snapshot;},getEmailSettings:async()=>({email:snapshot.user.email,emailVerified:true,deliveryAvailable:true,preferences:{contactRequests:true,matches:true,messages:true,discovery:true,accountActivity:true}}),updateProfile:async function(data){writes++;const user={...snapshot.user,...data,emailVerified:false};this.verificationRequired=true;this.pendingUser={id:user.id,email:user.email};storage.set('otthonra.api',JSON.stringify({...config,verificationRequired:true,pendingUser:this.pendingUser,deliveryAvailable:true}));return user;}}});
+ const form=t.document.getElementById('profile-form');form.values={firstName:'Új',lastName:'Tulajdonos',email:'changed@example.test',phone:'+36301234567'};const before=reads;form.handlers.submit({preventDefault(){},currentTarget:form});await settle();
+ assert.equal(writes,1);assert.equal(JSON.parse(storage.get('otthonra.api')).verificationRequired,true);assert.equal(t.ctx.location.hash,'#verify-email');assert.ok(t.document.getElementById('email-verification-form'));assert.match(t.document.getElementById('app').innerHTML,/changed@example.test/);assert.equal(t.ui.getModelState(),null);assert.equal(reads,before,'Email confirmation begins without rereading the now-private workspace');await t.ui.render();assert.equal(reads,before);
+});
+
+test('email profile change receipts cannot redirect a newer route or account to the code screen',async context=>{
+ for(const fence of ['route','session','account'])await context.test(fence,async()=>{
+  const snapshot=createModel({getItem:()=>null,setItem(){}}).getState(),config={baseUrl:'https://test.example/api',token:'original-profile-token'},storage=new Map([['otthonra.api',JSON.stringify(config)]]);let finish;
+  const settings={email:snapshot.user.email,emailVerified:true,deliveryAvailable:true,preferences:{contactRequests:true,matches:true,messages:true,discovery:true,accountActivity:true}};
+  const t=await setup({hosted:true,authenticated:true,hash:'#settings',regionStorage:storage,apiOverrides:{...config,deliveryAvailable:true,getState:async()=>snapshot,getEmailSettings:async()=>settings,updateProfile:async function(data){await new Promise(resolve=>finish=resolve);this.verificationRequired=true;this.pendingUser={id:snapshot.user.id,email:data.email};if(fence==='route')storage.set('otthonra.api',JSON.stringify({...config,verificationRequired:true,pendingUser:this.pendingUser,deliveryAvailable:true}));return{...snapshot.user,...data,emailVerified:false};}}});
+  const form=t.document.getElementById('profile-form');form.values={firstName:'Régi',lastName:'Tulajdonos',email:'old-change@example.test',phone:'+36301234567'};form.handlers.submit({preventDefault(){},currentTarget:form});await settle();assert.equal(typeof finish,'function');
+  if(fence==='route')await t.click({page:'properties'});
+  else{storage.set('otthonra.api',JSON.stringify({...config,token:'new-account-token'}));if(fence==='account'){const other={...t.model,token:'new-account-token',verificationRequired:false,pendingUser:null,getState:async()=>({...snapshot,user:{...snapshot.user,id:'different-owner',email:'different@example.test'}}),getEmailSettings:async()=>({...settings,email:'different@example.test'})};t.ctx.getModel=()=>other;await t.windowEvents.storage({type:'storage',key:'otthonra.api'});await settle();}}
+  const route=t.ctx.location.hash,html=t.document.getElementById('app').innerHTML;finish();await settle();assert.equal(t.ctx.location.hash,route);assert.equal(t.document.getElementById('app').innerHTML,html);assert.equal(t.document.getElementById('email-verification-form'),null,'A retired owner cannot replace the current page with its confirmation screen');
+ });
 });

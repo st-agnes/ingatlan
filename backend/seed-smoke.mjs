@@ -1,3 +1,4 @@
+import './smoke-email.mjs';
 // Exercise the test data importer through the real disposable CI API/MySQL.
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';

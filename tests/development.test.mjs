@@ -9,6 +9,33 @@ import {fileURLToPath} from 'node:url';
 import {developmentConfig} from '../scripts/development-config.mjs';
 
 const project=fileURLToPath(new URL('../',import.meta.url));
+test('local SES launch settings stay disabled by default and honor explicit environment over private .env configuration', async () => {
+ const launch=await readFile(join(project,'scripts/dev.mjs'),'utf8');
+ const start=launch.indexOf('const apiEnvironment='),end=launch.indexOf("\n\n launch('api'",start);
+ assert.ok(start>=0&&end>start);
+ const evaluate=(environment={},local={})=>{
+  const context={process:{env:environment},config:{webOrigin:'http://127.0.0.1:4317'},database:'fixture-db',value:(key,fallback)=>environment[key]??local[key]??fallback};
+  vm.runInNewContext(launch.slice(start,end)+';globalThis.actual=apiEnvironment;',context);return context.actual;
+ };
+ const defaults=evaluate();
+ assert.equal(defaults.Email__Enabled,'false');assert.equal(defaults.Email__Region,'eu-central-1');
+ assert.equal(defaults.Email__PublicOrigin,'http://127.0.0.1:4317');
+ assert.equal(defaults.Email__AccessKeyId,'');assert.equal(defaults.Email__SecretAccessKey,'');
+ const local={EMAIL_ENABLED:'true',EMAIL_REGION:'eu-central-1',EMAIL_FROM_ADDRESS:'noreply@lakaspiac.com',EMAIL_FROM_NAME:'lakáspiac.com',
+  EMAIL_PUBLIC_ORIGIN:'https://test-host.lakaspiac.com',EMAIL_ALLOWED_RECIPIENTS:'tester@lakaspiac.com',EMAIL_ACCESS_KEY_ID:'fixture-access',EMAIL_SECRET_ACCESS_KEY:'fixture-secret'};
+ const configured=evaluate({},local);
+ assert.equal(configured.Email__Enabled,'true');assert.equal(configured.Email__FromAddress,local.EMAIL_FROM_ADDRESS);
+ assert.equal(configured.Email__FromName,local.EMAIL_FROM_NAME);assert.equal(configured.Email__PublicOrigin,local.EMAIL_PUBLIC_ORIGIN);
+ assert.equal(configured.Email__AllowedRecipients,local.EMAIL_ALLOWED_RECIPIENTS);
+ assert.equal(configured.Email__AccessKeyId,local.EMAIL_ACCESS_KEY_ID);assert.equal(configured.Email__SecretAccessKey,local.EMAIL_SECRET_ACCESS_KEY);
+ const overridden=evaluate({Email__Enabled:'false',Email__SecretAccessKey:'explicit-fixture'},local);
+ assert.equal(overridden.Email__Enabled,'false');assert.equal(overridden.Email__SecretAccessKey,'explicit-fixture');
+ const compose=await readFile(join(project,'docker-compose.yml'),'utf8');
+ assert.match(compose,/Email__Enabled: \$\{EMAIL_ENABLED:-false\}/);
+ assert.match(compose,/Email__PublicOrigin: \$\{EMAIL_PUBLIC_ORIGIN:-http:\/\/localhost:8080\}/);
+ const example=await readFile(join(project,'.env.example'),'utf8');
+ assert.match(example,/^EMAIL_ENABLED=false$/m);assert.match(example,/^EMAIL_ACCESS_KEY_ID=$/m);assert.match(example,/^EMAIL_SECRET_ACCESS_KEY=$/m);
+});
 test('local containers, API initialization and Cloud SQL target MySQL 8.4',async()=>{
  const read=path=>readFile(join(project,path),'utf8');
  for(const path of ['docker-compose.yml','.devcontainer/compose.yml']){

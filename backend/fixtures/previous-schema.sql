@@ -1,3 +1,10 @@
+-- Exercise the additive email upgrade; never grant legacy users implicit verification.
+DROP TABLE `EmailOutbox`;
+DROP TABLE `EmailTokens`;
+DROP TABLE `EmailDeliveryStates`;
+ALTER TABLE `Users` DROP COLUMN `EmailVerifiedAt`, DROP COLUMN `AuthVersion`, DROP COLUMN `EmailContactRequests`,
+  DROP COLUMN `EmailMatches`, DROP COLUMN `EmailMessages`, DROP COLUMN `EmailDiscovery`, DROP COLUMN `EmailAccountActivity`;
+DELETE FROM `__OtthonraSchemaVersions` WHERE `Version`='20270107-ses-transactional-email';
 -- Exercise the additive listing publication upgrade without losing ordinary rows.
 ALTER TABLE `Properties` DROP COLUMN `Paused`;
 ALTER TABLE `SearchRequests` DROP COLUMN `Paused`;
