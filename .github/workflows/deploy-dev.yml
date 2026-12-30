@@ -15,6 +15,10 @@ on:
         description: 'SES levélküldés bekapcsolása teljes DEV konfigurációval, címzettlistával és meglévő titkokkal'
         type: boolean
         default: true
+      test_emails:
+        description: 'Test emails'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -52,13 +56,18 @@ jobs:
         uses: actions/github-script@v7
         env:
           GCP_DEV_CONFIG: ${{ vars.GCP_DEV_CONFIG }}
+          USE_SES_EMAIL: ${{ inputs.use_ses_email }}
+          TEST_EMAILS: ${{ inputs.test_emails }}
         with:
           script: |
             const {pathToFileURL} = require('node:url');
             const {join} = require('node:path');
             const {validateDevConfig} = await import(pathToFileURL(join(process.env.GITHUB_WORKSPACE, 'scripts/gcp/prepare-site.mjs')).href);
             if (!process.env.GCP_DEV_CONFIG) throw new Error('Set repository variable GCP_DEV_CONFIG to the non-secret bootstrap manifest first.');
-            const config = validateDevConfig(JSON.parse(process.env.GCP_DEV_CONFIG));
+            const original = validateDevConfig({...JSON.parse(process.env.GCP_DEV_CONFIG), emailTestScenarios: false});
+            const config = validateDevConfig({...original,
+              ...(process.env.USE_SES_EMAIL === 'true' ? {emailEnabled: true} : {}),
+              emailTestScenarios: process.env.TEST_EMAILS === 'true'});
             const {data} = await github.rest.actions.listWorkflowRuns({
               ...context.repo, workflow_id: 'ci.yml', head_sha: context.sha,
               per_page: 100
@@ -116,13 +125,34 @@ jobs:
         with:
           project_id: ${{ needs.validate.outputs.project_id }}
       - name: Build and deploy the test API and frontend
+        id: deploy
         env:
           USE_GOOGLE_GEOCODING: ${{ inputs.use_google_geocoding }}
           USE_R2_IMAGES: ${{ inputs.use_r2_images }}
           USE_SES_EMAIL: ${{ inputs.use_ses_email }}
+          USE_TEST_EMAILS: ${{ inputs.test_emails }}
         run: |
           deploy_args=(--config .local/gcp/dev-config.json)
           if [[ "$USE_GOOGLE_GEOCODING" == 'true' ]]; then deploy_args+=(--google-geocoding); fi
           if [[ "$USE_R2_IMAGES" == 'true' ]]; then deploy_args+=(--r2-images); fi
           if [[ "$USE_SES_EMAIL" == 'true' ]]; then deploy_args+=(--ses-email); fi
+          if [[ "${USE_TEST_EMAILS:-false}" == 'true' ]]; then deploy_args+=(--test-emails --defer-test-emails); fi
           bash scripts/gcp/deploy-dev.sh "${deploy_args[@]}"
+      - name: Obtain a fresh Google identity token for the verified test revision
+        if: ${{ inputs.test_emails }}
+        id: test_email_auth
+        uses: google-github-actions/auth@v3
+        with:
+          project_id: ${{ needs.validate.outputs.project_id }}
+          workload_identity_provider: ${{ needs.validate.outputs.workload_identity_provider }}
+          service_account: ${{ needs.validate.outputs.service_account }}
+          token_format: id_token
+          id_token_audience: ${{ steps.deploy.outputs.test_email_audience }}
+          id_token_include_email: true
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Arm and process the deployment's one-off test email scenarios
+        if: ${{ inputs.test_emails }}
+        env:
+          EMAIL_TEST_SCENARIOS_ID_TOKEN: ${{ steps.test_email_auth.outputs.id_token }}
+        run: node scripts/gcp/run-test-emails.mjs --run .local/gcp/dev-config.json .local/gcp/email-test-deployment.json

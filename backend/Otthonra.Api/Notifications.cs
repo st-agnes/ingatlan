@@ -31,6 +31,47 @@ public sealed record RefundSchedulerSettings(string Audience, string ServiceAcco
     }
 }
 
+public sealed record TestEmailScenarioInput(string? DeploymentId);
+
+/// <summary>One-off deployment checks have their own identity, never the ordinary user or hourly scheduler policy.</summary>
+public static class TestEmailScenarioEndpoints
+{
+    public const string Policy = "TestEmailDeployment";
+    public const string ArmPath = "/internal/test/email-scenarios/arm";
+    public const string ProcessPath = "/internal/test/email-scenarios/process";
+
+    public static bool IsDeploymentIdentity(ClaimsPrincipal principal, TestEmailScenariosSettings settings) =>
+        settings.Enabled && RefundEndpoints.IsSchedulerIdentity(principal, settings.ServiceAccountEmail);
+
+    public static IServiceCollection AddTestEmailScenarios(this IServiceCollection services, IConfiguration configuration,
+        DeploymentSettings deployment, bool development, DatabaseDeploymentSettings? databaseDeployment)
+    {
+        var settings = TestEmailScenariosSettings.From(configuration, deployment,
+            EmailSettings.From(configuration, deployment, development), databaseDeployment);
+        services.AddSingleton(settings);
+        services.AddSingleton<TestEmailScenarios>();
+        if (settings.Enabled)
+        {
+            if (RefundSchedulerSettings.From(configuration) is null)
+                throw new InvalidOperationException("TEST email checks require the configured Google service audience.");
+            services.AddAuthorization(options => options.AddPolicy(Policy, policy => policy
+                .AddAuthenticationSchemes(RefundEndpoints.SchedulerScheme).RequireAuthenticatedUser()
+                .RequireAssertion(context => IsDeploymentIdentity(context.User, settings))));
+        }
+        return services;
+    }
+
+    public static WebApplication MapTestEmailScenarios(this WebApplication app)
+    {
+        if (!app.Services.GetRequiredService<TestEmailScenariosSettings>().Enabled) return app;
+        app.MapPost(ArmPath, async (TestEmailScenarioInput input, TestEmailScenarios scenarios, CancellationToken ct) =>
+            Results.Ok(await scenarios.ArmAsync(input.DeploymentId ?? "", ct))).RequireAuthorization(Policy);
+        app.MapPost(ProcessPath, async (TestEmailScenarioInput input, TestEmailScenarios scenarios, CancellationToken ct) =>
+            Results.Ok(await scenarios.ProcessAsync(input.DeploymentId ?? "", ct))).RequireAuthorization(Policy);
+        return app;
+    }
+}
+
 public static class RefundEndpoints
 {
     public const string SchedulerScheme = "GoogleRefundScheduler";

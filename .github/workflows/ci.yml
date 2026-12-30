@@ -167,6 +167,7 @@ jobs:
           node tests/gcp-verification.test.mjs
           node tests/gcp-ci-validation.test.mjs
           node tests/gcp-run-config.test.mjs
+          node tests/gcp-test-emails.test.mjs
           node tests/gcp-initializer.test.mjs
           node tests/gcp-bootstrap.test.mjs
           node tests/gcp-mysql.test.mjs
@@ -654,7 +655,8 @@ jobs:
               'Otthonra.Tests.MatchingGeographyTests.MySqlCanonicalPrimaryKeysKeepKomloAndKomloDistinct',
               'Otthonra.Tests.PropertyPhotosTests.RealMySqlSerializesCapacityChargesAndAssetOwnershipWhileR2UsesAnInMemoryTransport',
               'Otthonra.Tests.PropertyPhotoTermsTests.RealMySqlExpiresRenewsAndPurgesPaidPhotosExactlyOnce',
-              'Otthonra.Tests.PropertyDuplicateDatabaseTests.PrivateDuplicateLinksAreConcurrentMonotonicPagedAndDeploymentBackfillIsResumable'
+              'Otthonra.Tests.PropertyDuplicateDatabaseTests.PrivateDuplicateLinksAreConcurrentMonotonicPagedAndDeploymentBackfillIsResumable',
+              'Otthonra.Tests.TestEmailScenariosTests.RealMySqlArmsOnceRunsRealLifecycleAndDiscoveryAndFencesANewerReset'
           }
           assert {name for name, _ in unit}.isdisjoint(expected), 'The API unit filter must exclude every database fact.'
           pure_geography = {name for name, _ in unit if name.startswith('Otthonra.Tests.MatchingGeographyTests.')}

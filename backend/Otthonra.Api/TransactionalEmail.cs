@@ -193,8 +193,10 @@ public static class TransactionalEmail
     public static async Task CaptureAsync(AppDb db, CancellationToken ct)
     {
         if (db.SuppressEmailCapture || db.EmailSettings?.Enabled != true) return;
+        var addedLikes = db.ChangeTracker.Entries<Decision>().Where(row => row.State == EntityState.Added
+            && row.Entity.Liked && row.Entity.RetiredAt == null).Select(row => row.Entity).ToArray();
         var events = db.ChangeTracker.Entries<UserNotification>().Where(row => row.State == EntityState.Added && row.Entity.CreatedAt >= DateTime.UtcNow.AddMinutes(-5))
-            .Select(row => row.Entity).Where(row => Category(row.Kind) is not null).ToArray();
+            .Select(row => row.Entity).Where(row => Category(row.Kind) is not null && !ActivityNotifications.IsMatchInitiatorEmail(row, addedLikes)).ToArray();
         if (events.Length == 0) return;
         var ids = events.Select(row => row.UserId).Distinct().ToArray();
         var users = await db.Users.AsNoTracking().Where(row => ids.Contains(row.Id)).ToDictionaryAsync(row => row.Id, ct);
@@ -202,12 +204,13 @@ public static class TransactionalEmail
         {
             if (!users.TryGetValue(item.UserId, out var user) || user.EmailVerifiedAt is null || !db.EmailSettings.Allows(user.Email)) continue;
             var category = Category(item.Kind)!; if (!EmailPreferences.For(user).Allows(category)) continue;
-            var eventKey = "notification:" + item.Id.ToString("N");
+            var eventKey = await TestEmailScenarios.CaptureEventKeyAsync(db, item, ct) ?? "notification:" + item.Id.ToString("N");
             if (db.Set<EmailOutboxItem>().Local.Any(row => row.UserId == user.Id && row.EventKey == eventKey)) continue;
             var now = NotificationVisits.Normalize(DateTime.UtcNow);
             db.Set<EmailOutboxItem>().Add(new() { UserId = user.Id, NotificationId = item.Id, Recipient = user.Email, Category = category,
                 EventKey = eventKey, CreatedAt = now,
-                AvailableAt = category == "message" ? now.AddMinutes(5) : category == "discovery" ? now.AddHours(23) : now });
+                AvailableAt = eventKey.StartsWith(TestEmailScenarios.OutboxMarker, StringComparison.Ordinal) ? now.AddDays(1)
+                    : category == "message" ? now.AddMinutes(5) : category == "discovery" ? now.AddHours(23) : now });
         }
     }
     public static string Subject(string category, UserNotification? notification = null, string? counterpartGivenName = null)

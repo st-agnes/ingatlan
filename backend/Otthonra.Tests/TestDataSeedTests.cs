@@ -14,6 +14,15 @@ public class TestDataSeedTests
         "Server=localhost;Database=model_only;User=test;Password=test", new MySqlServerVersion(new Version(8, 4, 0))).Options);
 
     [Fact]
+    public void TimedEmailRecipientStartsUncheckedWithoutChangingOtherFixtureOrRegistrationDefaults()
+    {
+        var recipient = Assert.Single(Plan.Users, user => user.Id == TestEmailScenarios.RecipientId);
+        Assert.Equal(new EmailPreferences(false, false, false, false, false), EmailPreferences.For(recipient));
+        Assert.All(Plan.Users.Where(user => user.Id != recipient.Id), user => Assert.Equal(new EmailPreferences(), EmailPreferences.For(user)));
+        Assert.Equal(new EmailPreferences(), EmailPreferences.For(new User()));
+    }
+
+    [Fact]
     public void EmbeddedCatalogBuildsTheEntireReadyDatasetWithRolesCreditsAndStableIds()
     {
         Assert.Equal("20261227-test-fixtures-v24", TestDataSeed.CatalogVersion);

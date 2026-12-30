@@ -85,6 +85,44 @@ public class ActivityNotificationsTests
         Assert.Empty(ActivityNotifications.MatchCreated(match, pair.Property, new SearchRequest { OwnerId = pair.Seller.Id }));
     }
 
+    [Theory]
+    [InlineData("property")]
+    [InlineData("search")]
+    public void MatchEmailSkipsOnlyTheOwnerWhoseNewPositiveDecisionCreatedIt(string acceptingKind)
+    {
+        var pair = Pair();
+        var match = new Match { PropertyId = pair.Property.Id, SearchRequestId = pair.Search.Id, CreatedAt = At };
+        var accepting = Like(pair.Property, pair.Search, acceptingKind);
+        var receipts = ActivityNotifications.MatchCreated(match, pair.Property, pair.Search);
+        Assert.Equal(2, receipts.Length);
+        Assert.All(receipts, row => Assert.Null(row.ReadAt));
+        var own = Assert.Single(receipts, row => row.UserId == accepting.ActorUserId);
+        var other = Assert.Single(receipts, row => row.UserId != accepting.ActorUserId);
+        Assert.True(ActivityNotifications.IsMatchInitiatorEmail(own, [accepting]));
+        Assert.False(ActivityNotifications.IsMatchInitiatorEmail(other, [accepting]));
+        Assert.False(ActivityNotifications.IsMatchInitiatorEmail(own, []));
+        accepting.Liked = false;
+        Assert.False(ActivityNotifications.IsMatchInitiatorEmail(own, [accepting]));
+        accepting.Liked = true; accepting.RetiredAt = At;
+        Assert.False(ActivityNotifications.IsMatchInitiatorEmail(own, [accepting]));
+    }
+
+    [Fact]
+    public void UnrelatedPairOrNotificationCannotBeMistakenForTheMatchAcceptorsEmail()
+    {
+        var pair = Pair(); var accepting = Like(pair.Property, pair.Search);
+        var match = new Match { PropertyId = pair.Property.Id, SearchRequestId = pair.Search.Id, CreatedAt = At };
+        var row = ActivityNotifications.MatchCreated(match, pair.Property, pair.Search).Single(item => item.UserId == pair.Seller.Id);
+        row.SearchRequestId = Guid.NewGuid();
+        Assert.False(ActivityNotifications.IsMatchInitiatorEmail(row, [accepting]));
+        row.SearchRequestId = pair.Search.Id; row.EntityId = Guid.NewGuid();
+        Assert.False(ActivityNotifications.IsMatchInitiatorEmail(row, [accepting]));
+        row.EntityId = pair.Property.Id; row.Kind = "incoming_like";
+        Assert.False(ActivityNotifications.IsMatchInitiatorEmail(row, [accepting]));
+        row.Kind = "match_created"; row.EventKey = "match_created:" + Guid.NewGuid();
+        Assert.False(ActivityNotifications.IsMatchInitiatorEmail(row, [accepting]));
+    }
+
     [Fact]
     public void NotificationsDoNotExposeContactsMessageBodiesRawOwnerIdentifiersOrPrivateEventKeys()
     {

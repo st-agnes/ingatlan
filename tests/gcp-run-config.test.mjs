@@ -9,6 +9,7 @@ import {DEV_PROPERTY_IMAGES, DEV_SES_EMAIL} from '../scripts/gcp/prepare-site.mj
 import {buildInitializerJob} from '../scripts/gcp/prepare-initializer.mjs';
 
 const config = {
+  emailTestScenarios: false,
   projectId: 'ingatlan-513620', projectNumber: '123456789012', region: 'europe-west1',
   serviceName: 'otthonra-api-dev', registry: 'otthonra-dev', sqlInstance: 'otthonra-mysql-dev',
   connectionName: 'ingatlan-513620:europe-west1:otthonra-mysql-dev', databaseName: 'otthonra_dev', databaseUser: 'otthonra_dev',
@@ -180,7 +181,8 @@ test('the Actions deploy command uses the checked default without changing GCP_D
   assert.match(workflow, /use_google_geocoding:\s+description:[^\n]+\s+type: boolean\s+default: true/);
   assert.match(workflow, /use_r2_images:\s+description:[^\n]+\s+type: boolean\s+default: true/);
   assert.match(workflow, /use_ses_email:\s+description:[^\n]+\s+type: boolean\s+default: true/);
-  const step = workflow.split('- name: Build and deploy the test API and frontend')[1];
+  assert.match(workflow, /test_emails:\s+description: 'Test emails'\s+type: boolean\s+default: false/);
+  const step = workflow.split('- name: Build and deploy the test API and frontend')[1].split('\n      - name:')[0];
   assert.match(step, /USE_GOOGLE_GEOCODING: \$\{\{ inputs\.use_google_geocoding \}\}/);
   assert.match(step, /USE_R2_IMAGES: \$\{\{ inputs\.use_r2_images \}\}/);
   assert.match(step, /USE_SES_EMAIL: \$\{\{ inputs\.use_ses_email \}\}/);
@@ -189,12 +191,12 @@ test('the Actions deploy command uses the checked default without changing GCP_D
   try {
     await mkdir(join(root, 'scripts/gcp'), {recursive: true});
     await writeFile(join(root, 'scripts/gcp/deploy-dev.sh'), 'printf "%s\\n" "$@" > observed-args\n');
-    for (const enabled of ['true', 'false']) for (const r2Enabled of ['true', 'false']) for (const sesEnabled of ['true', 'false']) {
+    for (const enabled of ['true', 'false']) for (const r2Enabled of ['true', 'false']) for (const sesEnabled of ['true', 'false']) for (const testEmails of ['true', 'false']) {
       const result = spawnSync('bash', ['-e', '-c', command], {cwd: root, encoding: 'utf8', timeout: 5000,
-        env: {...process.env, USE_GOOGLE_GEOCODING: enabled, USE_R2_IMAGES: r2Enabled, USE_SES_EMAIL: sesEnabled, GCP_DEV_CONFIG: JSON.stringify(config)}});
+        env: {...process.env, USE_GOOGLE_GEOCODING: enabled, USE_R2_IMAGES: r2Enabled, USE_SES_EMAIL: sesEnabled, USE_TEST_EMAILS: testEmails, GCP_DEV_CONFIG: JSON.stringify(config)}});
       assert.equal(result.status, 0, result.stderr);
       assert.deepEqual((await readFile(join(root, 'observed-args'), 'utf8')).trim().split('\n'),
-        ['--config', '.local/gcp/dev-config.json', ...(enabled === 'true' ? ['--google-geocoding'] : []), ...(r2Enabled === 'true' ? ['--r2-images'] : []), ...(sesEnabled === 'true' ? ['--ses-email'] : [])]);
+        ['--config', '.local/gcp/dev-config.json', ...(enabled === 'true' ? ['--google-geocoding'] : []), ...(r2Enabled === 'true' ? ['--r2-images'] : []), ...(sesEnabled === 'true' ? ['--ses-email'] : []), ...(testEmails === 'true' ? ['--test-emails','--defer-test-emails'] : [])]);
     }
   } finally { await rm(root, {recursive: true, force: true}); }
 });
@@ -390,4 +392,20 @@ test('foreign, duplicate or unresolved tagged revisions are rejected instead of 
     const prior = structuredClone(existingService); prior.spec.traffic.push(...extra);
     assert.throws(() => service({existingService: prior}));
   }
+});
+
+
+test('test emails are deployment-only and unchecked explicitly clears an older enabled selection',async()=>{
+ const configured={...config,...sesConfig,emailDevRecipient:'tester@lakaspiac.com',emailTestScenarios:true};
+ for(const selected of [false,true])await deploymentProbe(configured,selected?['--test-emails','--defer-test-emails']:[],async({result,observed})=>{assert.equal(result.status,42,result.stderr);assert.equal(JSON.parse(await readFile(observed,'utf8')).config.emailTestScenarios,selected);});
+ for(const manifest of [config,{...config,...sesConfig},{...configured,emailEnabled:false}])await deploymentProbe(manifest,['--test-emails'],async({root,result})=>{assert.notEqual(result.status,0);assert.match(result.stderr,/Test emails require/);await assert.rejects(readFile(join(root,'calls.jsonl')),{code:'ENOENT'});});
+});
+test('only the serving API receives the timed-test switch and deployment identity, never the initializer',()=>{
+ const enabled={...config,...sesConfig,emailDevRecipient:'tester@lakaspiac.com',emailTestScenarios:true},api=service({config:enabled}),env=Object.fromEntries(api.spec.template.spec.containers[0].env.map(item=>[item.name,item.value]));assert.equal(env.EmailTestScenarios__Enabled,'true');assert.equal(env.EmailTestScenarios__ServiceAccountEmail,config.deployServiceAccount);
+ const job={kind:'Job',metadata:{name:'otthonra-initialize-dev',namespace:config.projectNumber,labels:{app:'otthonra',environment:'dev','managed-by':'otthonra-bootstrap','cloud.googleapis.com/location':config.region}},spec:{template:{spec:{template:{spec:{serviceAccountName:config.runtimeServiceAccount}}}}}},initializer=buildInitializerJob({...input,config:enabled,existingJob:job});assert.equal(initializer.spec.template.spec.template.spec.containers[0].env.some(item=>item.name.startsWith('Email')),false);
+ const disabled=Object.fromEntries(service().spec.template.spec.containers[0].env.map(item=>[item.name,item.value]));assert.equal(disabled.EmailTestScenarios__Enabled,'false');assert.equal(disabled.EmailTestScenarios__ServiceAccountEmail,undefined);
+});
+test('workflow obtains a fresh direct-WIF ID token only after verified deployment and passes it only via environment',async()=>{
+ const workflow=await readFile(new URL('../.github/workflows/deploy-dev.yml',import.meta.url),'utf8'),deploy=workflow.indexOf('- name: Build and deploy'),late=workflow.indexOf('- name: Obtain a fresh Google identity token');assert.ok(late>deploy);const step=workflow.slice(late);assert.match(step,/token_format: id_token/);assert.match(step,/id_token_audience: \$\{\{ steps\.deploy\.outputs\.test_email_audience \}\}/);assert.match(step,/id_token_include_email: true/);assert.match(step,/EMAIL_TEST_SCENARIOS_ID_TOKEN: \$\{\{ steps\.test_email_auth\.outputs\.id_token \}\}/);assert.doesNotMatch(step,/--impersonate-service-account|--token|print-identity-token/);
+ const script=await readFile(new URL('../scripts/gcp/deploy-dev.sh',import.meta.url),'utf8');assert.ok(script.indexOf('run-test-emails.mjs --preflight')<script.indexOf('gcloud run jobs replace'));assert.ok(script.indexOf('run-test-emails.mjs --record')>script.indexOf('verify-dev.mjs --hosting'));assert.match(script,/if "\$test_emails" && ! "\$defer_test_emails"/);
 });

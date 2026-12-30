@@ -10,6 +10,7 @@ deploy_only=false
 google_geocoding=false
 r2_images=false
 ses_email=false
+test_emails=false
 project_supplied=false
 image_digest=''
 while (($#)); do
@@ -19,8 +20,9 @@ while (($#)); do
     --google-geocoding) google_geocoding=true; shift ;;
     --r2-images) r2_images=true; shift ;;
     --ses-email) ses_email=true; shift ;;
+    --test-emails) test_emails=true; shift ;;
     --image) image_digest="${2:?Missing image digest}"; shift 2 ;;
-    *) printf '%s\n' 'Usage: bash scripts/gcp/run-dev.sh [--project PROJECT_ID] [--deploy-only [--image REGISTRY_IMAGE@sha256:DIGEST]] [--google-geocoding] [--r2-images] [--ses-email]' >&2; exit 2 ;;
+    *) printf '%s\n' 'Usage: bash scripts/gcp/run-dev.sh [--project PROJECT_ID] [--deploy-only [--image REGISTRY_IMAGE@sha256:DIGEST]] [--google-geocoding] [--r2-images] [--ses-email] [--test-emails]' >&2; exit 2 ;;
   esac
 done
 if "$deploy_only" && "$project_supplied"; then
@@ -36,6 +38,7 @@ if [[ -n "$image_digest" ]]; then deploy_args+=(--image "$image_digest"); fi
 if "$google_geocoding"; then deploy_args+=(--google-geocoding); fi
 if "$r2_images"; then deploy_args+=(--r2-images); fi
 if "$ses_email"; then deploy_args+=(--ses-email); fi
+if "$test_emails"; then deploy_args+=(--test-emails); fi
 mkdir -p .local/gcp || exit 1
 log_path="$repo_root/.local/gcp/deployment.log"
 if [[ -f "$log_path" ]]; then mv "$log_path" "$log_path.previous" || exit 1; fi

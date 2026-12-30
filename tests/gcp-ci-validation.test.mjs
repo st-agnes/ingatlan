@@ -31,7 +31,7 @@ const run = (change = {}) => ({
   path: '.github/workflows/ci.yml', head_repository: {id: 1441962351, full_name: 'st-agnes/ingatlan'}, ...change
 });
 
-function harness(rows = [], {manifest = JSON.stringify(config), requestError = null} = {}) {
+function harness(rows = [], {manifest = JSON.stringify(config), requestError = null, overrides = {}} = {}) {
   const outputs = new Map(), queries = [], messages = [];
   const github = {rest: {actions: {async listWorkflowRuns(query) {
     queries.push(query);
@@ -46,12 +46,12 @@ function harness(rows = [], {manifest = JSON.stringify(config), requestError = n
     info: message => messages.push(String(message)),
     warning: message => messages.push(String(message))
   };
-  const environment = {env: {GITHUB_WORKSPACE: root, ...(manifest === null ? {} : {GCP_DEV_CONFIG: manifest})}};
+  const environment = {env: {GITHUB_WORKSPACE: root, ...(manifest === null ? {} : {GCP_DEV_CONFIG: manifest}), ...overrides}};
   return {outputs, queries, messages, execute: () => preflight(require, environment, github, context, core)};
 }
 
 function approved(h) {
-  assert.deepEqual(JSON.parse(h.outputs.get('config')), config);
+  assert.deepEqual(JSON.parse(h.outputs.get('config')), {...config, emailTestScenarios: false});
   assert.equal(h.outputs.get('workload_identity_provider'), config.workloadIdentityProvider);
   assert.equal(h.outputs.get('service_account'), config.deployServiceAccount);
   assert.equal(h.outputs.get('project_id'), config.projectId);
@@ -134,4 +134,10 @@ test('validation stays read only and cloud authentication depends on its success
   const deployJob = workflow.slice(workflow.indexOf('\n  deploy:'));
   assert.match(deployJob, /needs: validate/);
   assert.match(deployJob, /google-github-actions\/auth@/);
+});
+
+test('workflow email scenarios use only this dispatch selection and validate the safe recipient before requesting credentials',async()=>{
+ const configured={...config,emailEnabled:true,emailRegion:'eu-central-1',emailAccessKeySecret:'otthonra-ses-access-key-dev',emailSecretKeySecret:'otthonra-ses-secret-key-dev',emailFromAddress:'noreply@lakaspiac.com',emailFromName:'lakáspiac.com',emailPublicOrigin:'https://'+config.siteId+'.web.app',emailAllowedRecipients:['tester@lakaspiac.com'],emailDevRecipient:'tester@lakaspiac.com',emailTestScenarios:true};
+ for(const selected of ['true','false']){const h=harness([run()],{manifest:JSON.stringify(configured),overrides:{TEST_EMAILS:selected}});await h.execute();assert.equal(JSON.parse(h.outputs.get('config')).emailTestScenarios,selected==='true');}
+ const unsafe={...configured};delete unsafe.emailDevRecipient;const h=harness([run()],{manifest:JSON.stringify(unsafe),overrides:{TEST_EMAILS:'true'}});await assert.rejects(h.execute(),/Test emails require/);assert.equal(h.queries.length,0);assert.equal(h.outputs.size,0);
 });

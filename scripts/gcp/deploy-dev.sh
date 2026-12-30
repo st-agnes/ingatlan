@@ -11,6 +11,8 @@ image_digest=''
 google_geocoding=false
 r2_images=false
 ses_email=false
+test_emails=false
+defer_test_emails=false
 while (($#)); do
   case "$1" in
     --config) config_path="${2:?Missing config path}"; shift 2 ;;
@@ -18,25 +20,35 @@ while (($#)); do
     --google-geocoding) google_geocoding=true; shift ;;
     --r2-images) r2_images=true; shift ;;
     --ses-email) ses_email=true; shift ;;
-    *) echo 'Usage: bash scripts/gcp/deploy-dev.sh [--config FILE] [--image REGISTRY_IMAGE@sha256:DIGEST] [--google-geocoding] [--r2-images] [--ses-email]' >&2; exit 2 ;;
+    --test-emails) test_emails=true; shift ;;
+    --defer-test-emails) defer_test_emails=true; shift ;;
+    *) echo 'Usage: bash scripts/gcp/deploy-dev.sh [--config FILE] [--image REGISTRY_IMAGE@sha256:DIGEST] [--google-geocoding] [--r2-images] [--ses-email] [--test-emails [--defer-test-emails]]' >&2; exit 2 ;;
   esac
 done
+if "$defer_test_emails" && ! "$test_emails"; then
+  echo '--defer-test-emails requires the explicit --test-emails deployment option.' >&2; exit 2
+fi
 for tool in node gcloud timeout; do command -v "$tool" >/dev/null || { echo "$tool is required." >&2; exit 1; }; done
 node -e 'if (Number(process.versions.node.split(".")[0]) < 22) { console.error("Node.js 22+ is required for the pinned deployment tools."); process.exit(1); }'
 
 mkdir -p .local/gcp
+rm -f .local/gcp/email-test-deployment.json
 deployment_tmp="$(mktemp -d "$repo_root/.local/gcp/deployment.XXXXXX")"
 trap 'rm -rf "$deployment_tmp"' EXIT
-node --input-type=module - "$config_path" "$deployment_tmp/config.json" "$google_geocoding" "$r2_images" "$ses_email" <<'NODE'
-import {writeFile} from 'node:fs/promises';
-import {DEV_PROPERTY_IMAGES, readDevConfig, validateDevConfig} from './scripts/gcp/prepare-site.mjs';
-const original = await readDevConfig(process.argv[2]);
+node --input-type=module - "$config_path" "$deployment_tmp/config.json" "$google_geocoding" "$r2_images" "$ses_email" "$test_emails" <<'NODE'
+import {readFile, writeFile} from 'node:fs/promises';
+import {DEV_PROPERTY_IMAGES, validateDevConfig} from './scripts/gcp/prepare-site.mjs';
+// Clear only this per-deployment selector before validating the stored
+// selectors; opt-ins must never repair an untrusted R2/geocoding manifest.
+const original = validateDevConfig({...JSON.parse(await readFile(process.argv[2], 'utf8')), emailTestScenarios: false});
 // Only the resource name is added. The key is resolved by Cloud Run using the
 // runtime identity, without reading it here or rewriting the stored manifest.
 const config = validateDevConfig({...original,
   ...(process.argv[4] === 'true' ? {googleGeocodingSecret: 'otthonra-geocoding-dev'} : {}),
   ...(process.argv[5] === 'true' ? DEV_PROPERTY_IMAGES : {}),
-  ...(process.argv[6] === 'true' ? {emailEnabled: true} : {})});
+  ...(process.argv[6] === 'true' ? {emailEnabled: true} : {}),
+  // This option belongs to this deployment, never to a stored older choice.
+  emailTestScenarios: process.argv[7] === 'true'});
 await writeFile(process.argv[3], JSON.stringify(config), {mode: 0o600});
 if (config.googleGeocodingSecret) console.log('Google Geocoding: a szerver az otthonra-geocoding-dev titkot fogja használni.');
 if (config.propertyImagesBucket) console.log('R2 property images: the server will use the existing DEV bucket and Secret Manager references.');
@@ -115,6 +127,13 @@ if ! gcloud auth application-default print-access-token > /dev/null 2> "$deploym
   exit 1
 fi
 
+# Cloud Shell may not be allowed to mint an ID token for the deployment
+# account. Verify that capability before any image/database/service mutation.
+# GitHub instead obtains a fresh direct-WIF ID token after Hosting is ready.
+if "$test_emails" && ! "$defer_test_emails"; then
+  node scripts/gcp/run-test-emails.mjs --preflight "$deployment_tmp/config.json"
+fi
+
 if [[ -z "$image_digest" ]]; then
   command -v docker >/dev/null || { echo 'Docker is required to build the API image.' >&2; exit 1; }
   revision="$(git rev-parse HEAD)"
@@ -167,3 +186,9 @@ fi
 GOOGLE_CLOUD_QUOTA_PROJECT="$project_id" XDG_CONFIG_HOME="$deployment_tmp/firebase-config" .local/gcp/tools/node_modules/.bin/firebase deploy \
   --project "$project_id" --config "$repo_root/.local/gcp/site/firebase.json" --only hosting --non-interactive
 node scripts/gcp/verify-dev.mjs --hosting "$web_origin" --deployment-id "$deployment_id"
+if "$test_emails"; then
+  node scripts/gcp/run-test-emails.mjs --record "$deployment_tmp/config.json" "$deployment_id" .local/gcp/email-test-deployment.json
+  if ! "$defer_test_emails"; then
+    node scripts/gcp/run-test-emails.mjs --run "$deployment_tmp/config.json" .local/gcp/email-test-deployment.json
+  fi
+fi

@@ -1,6 +1,12 @@
 using System.Text.Json;
 using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Microsoft.EntityFrameworkCore;
 using Otthonra.Api;
 using Xunit;
@@ -163,6 +169,170 @@ public class LikeRefundTests
         var settings = RefundSchedulerSettings.From(configuration)!;
         Assert.Equal("https://test.run.app", settings.Audience);
         Assert.Equal("jobs@test.iam.gserviceaccount.com", settings.ServiceAccountEmail);
+    }
+
+    private const string ScenarioDeployment = "otthonra-api-dev-unit-email-scenarios";
+    private const string ScenarioDeployAccount = "otthonra-deploy-dev@test-project.iam.gserviceaccount.com";
+    private const string ScenarioRefundAccount = "otthonra-refunds-dev@test-project.iam.gserviceaccount.com";
+    private static IConfiguration ScenarioConfiguration(params (string Key, string? Value)[] changes)
+    {
+        var values = new Dictionary<string, string?> {
+            ["Deployment:Environment"] = "test", ["Database:InitializationMode"] = "deployment",
+            ["Database:SeedTestFixtures"] = "true", ["Database:DeploymentId"] = ScenarioDeployment,
+            ["Database:DeploymentImage"] = "sha256:" + new string('a', 64),
+            ["Database:DeploymentRequestedAt"] = "2027-01-08T12:00:00.000000Z", ["K_REVISION"] = ScenarioDeployment,
+            ["EmailTestScenarios:Enabled"] = "true", ["EmailTestScenarios:ServiceAccountEmail"] = ScenarioDeployAccount,
+            ["Scheduler:Audience"] = "https://test.run.app", ["Scheduler:ServiceAccountEmail"] = ScenarioRefundAccount,
+            ["Email:Enabled"] = "true", ["Email:Region"] = "eu-central-1", ["Email:FromAddress"] = "noreply@lakaspiac.com",
+            ["Email:PublicOrigin"] = "https://test.web.app/", ["Email:AccessKeyId"] = "unit-key", ["Email:SecretAccessKey"] = "unit-secret",
+            ["Email:AllowedRecipients"] = "dev-inbox@example.com", ["Email:DevRecipient"] = "dev-inbox@example.com"
+        };
+        foreach (var (key, value) in changes) values[key] = value;
+        return new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+    }
+    private static TestEmailScenariosSettings ScenarioSettings(IConfiguration config)
+    {
+        var deployment = DeploymentSettings.From(config, "Production");
+        return TestEmailScenariosSettings.From(config, deployment, EmailSettings.From(config, deployment, false),
+            DatabaseDeploymentSettings.From(config, deployment, false));
+    }
+    private static ClaimsPrincipal GoogleIdentity(string? email, string? verified = "true", bool authenticated = true)
+    {
+        var claims = new List<Claim>();
+        if (email is not null) claims.Add(new("email", email));
+        if (verified is not null) claims.Add(new("email_verified", verified));
+        return new(new ClaimsIdentity(claims, authenticated ? RefundEndpoints.SchedulerScheme : null));
+    }
+
+    [Fact]
+    public void DisabledTimedEmailSettingsDoNotRequireMailCredentialsOrAHostedTestRevision()
+    {
+        var config = new ConfigurationBuilder().Build();
+        var deployment = DeploymentSettings.From(config, "Production");
+        var result = TestEmailScenariosSettings.From(config, deployment, EmailSettings.From(config, deployment, false), null);
+        Assert.False(result.Enabled);
+        Assert.False(ScenarioSettings(ScenarioConfiguration(("EmailTestScenarios:Enabled", "false"),
+            ("EmailTestScenarios:ServiceAccountEmail", "invalid"), ("Email:Enabled", "false"), ("K_REVISION", null))).Enabled);
+    }
+
+    [Fact]
+    public void TimedEmailSettingsRequireTheCurrentFixtureRevisionAndAnExplicitTestMailDestination()
+    {
+        var settings = ScenarioSettings(ScenarioConfiguration());
+        Assert.True(settings.Enabled); Assert.Equal(ScenarioDeployAccount, settings.ServiceAccountEmail);
+        Assert.Equal(ScenarioDeployment, settings.DeploymentId);
+        var capture = ScenarioConfiguration(("Email:Enabled", "false"), ("Email:DevRecipient", null),
+            ("Tests:EnableEmailChecks", "true"), ("Tests:EmailCaptureKey", new string('k', 32)));
+        Assert.True(ScenarioSettings(capture).Enabled);
+    }
+
+    [Theory]
+    [InlineData("Deployment:Environment", "production")]
+    [InlineData("Deployment:Environment", "development")]
+    [InlineData("Database:SeedTestFixtures", "false")]
+    [InlineData("K_REVISION", null)]
+    [InlineData("K_REVISION", "otthonra-api-dev-newer-revision")]
+    [InlineData("EmailTestScenarios:ServiceAccountEmail", null)]
+    [InlineData("EmailTestScenarios:ServiceAccountEmail", "person@example.com")]
+    [InlineData("EmailTestScenarios:ServiceAccountEmail", "deploy@test.iam.gserviceaccount.com.evil.example")]
+    [InlineData("EmailTestScenarios:ServiceAccountEmail", "deploy name@test.iam.gserviceaccount.com")]
+    [InlineData("Scheduler:Audience", null)]
+    [InlineData("Scheduler:Audience", "http://test.run.app")]
+    [InlineData("Scheduler:Audience", "https://test.run.app/internal/refunds/run")]
+    [InlineData("Email:Enabled", "false")]
+    [InlineData("Email:DevRecipient", null)]
+    [InlineData("Email:AllowedRecipients", "other@example.com")]
+    public void EnabledTimedEmailConfigurationFailsClosedOutsideItsDeploymentIdentityAndMailBoundary(string key, string? value)
+    {
+        Assert.Throws<InvalidOperationException>(() => ScenarioSettings(ScenarioConfiguration((key, value))));
+    }
+
+    [Fact]
+    public void TimedEmailChecksRejectMissingOrNonFixtureDatabaseDeploymentSettings()
+    {
+        var config = ScenarioConfiguration(); var deployment = DeploymentSettings.From(config, "Production");
+        var mail = EmailSettings.From(config, deployment, false);
+        var database = DatabaseDeploymentSettings.From(config, deployment, false)!;
+        Assert.Throws<InvalidOperationException>(() => TestEmailScenariosSettings.From(config, deployment, mail, null));
+        Assert.Throws<InvalidOperationException>(() => TestEmailScenariosSettings.From(config, deployment, mail, database with { SeedTestFixtures = false }));
+        Assert.Throws<InvalidOperationException>(() => TestEmailScenariosSettings.From(config, deployment, mail, database with { DeploymentName = "production" }));
+    }
+
+    [Theory]
+    [InlineData(ScenarioDeployAccount, "true", true, true, true)]
+    [InlineData(ScenarioRefundAccount, "true", true, true, false)]
+    [InlineData("person@example.com", "true", true, true, false)]
+    [InlineData(ScenarioDeployAccount + ".evil.example", "true", true, true, false)]
+    [InlineData(ScenarioDeployAccount, "false", true, true, false)]
+    [InlineData(ScenarioDeployAccount, "True", true, true, false)]
+    [InlineData(ScenarioDeployAccount, null, true, true, false)]
+    [InlineData(null, "true", true, true, false)]
+    [InlineData(ScenarioDeployAccount, "true", false, true, false)]
+    [InlineData(ScenarioDeployAccount, "true", true, false, false)]
+    public void TimedEmailIdentityRequiresOnlyTheEnabledExactVerifiedDeploymentAccount(string? email, string? verified,
+        bool authenticated, bool enabled, bool expected)
+    {
+        var settings = new TestEmailScenariosSettings(enabled, ScenarioDeployAccount, ScenarioDeployment);
+        Assert.Equal(expected, TestEmailScenarioEndpoints.IsDeploymentIdentity(GoogleIdentity(email, verified, authenticated), settings));
+    }
+
+    [Fact]
+    public async Task TimedEmailPolicyDoesNotBroadenTheRefundSchedulerOrAcceptOrdinaryApplicationSessions()
+    {
+        var config = ScenarioConfiguration(); var deployment = DeploymentSettings.From(config, "Production");
+        var services = new ServiceCollection(); services.AddLogging(); services.AddLikeRefunds(config);
+        services.AddTestEmailScenarios(config, deployment, false, DatabaseDeploymentSettings.From(config, deployment, false));
+        await using var provider = services.BuildServiceProvider();
+        var policies = provider.GetRequiredService<IOptions<AuthorizationOptions>>().Value;
+        var scenario = policies.GetPolicy(TestEmailScenarioEndpoints.Policy)!;
+        var refund = policies.GetPolicy(RefundEndpoints.SchedulerPolicy)!;
+        Assert.NotSame(scenario, refund);
+        Assert.Equal(new[] { RefundEndpoints.SchedulerScheme }, scenario.AuthenticationSchemes);
+        Assert.Equal(new[] { RefundEndpoints.SchedulerScheme }, refund.AuthenticationSchemes);
+        var auth = provider.GetRequiredService<IAuthorizationService>();
+        Assert.True((await auth.AuthorizeAsync(GoogleIdentity(ScenarioDeployAccount), null, scenario)).Succeeded);
+        Assert.False((await auth.AuthorizeAsync(GoogleIdentity(ScenarioDeployAccount), null, refund)).Succeeded);
+        Assert.False((await auth.AuthorizeAsync(GoogleIdentity(ScenarioRefundAccount), null, scenario)).Succeeded);
+        Assert.True((await auth.AuthorizeAsync(GoogleIdentity(ScenarioRefundAccount), null, refund)).Succeeded);
+        var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()),
+            new Claim("scope", "full"), new Claim("server_email_verified", "true")], "Bearer"));
+        Assert.False((await auth.AuthorizeAsync(user, null, scenario)).Succeeded);
+        Assert.False((await auth.AuthorizeAsync(GoogleIdentity(ScenarioDeployAccount, authenticated: false), null, scenario)).Succeeded);
+        var google = provider.GetRequiredService<IOptionsMonitor<JwtBearerOptions>>().Get(RefundEndpoints.SchedulerScheme);
+        Assert.Equal("https://accounts.google.com", google.Authority); Assert.False(google.MapInboundClaims);
+        Assert.Equal("https://test.run.app", google.TokenValidationParameters.ValidAudience);
+        Assert.True(google.TokenValidationParameters.ValidateLifetime); Assert.True(google.TokenValidationParameters.ValidateIssuerSigningKey);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TimedEmailEndpointsExistOnlyWhenEnabledAndUsePostWithTheirOwnGooglePolicy(bool enabled)
+    {
+        var config = ScenarioConfiguration(("EmailTestScenarios:Enabled", enabled.ToString()),
+            ("Deployment:Environment", enabled ? "test" : "production"));
+        var deployment = DeploymentSettings.From(config, "Production");
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production", ContentRootPath = AppContext.BaseDirectory });
+        builder.Services.AddLikeRefunds(config);
+        builder.Services.AddSingleton<PropertyPhotoCleanup>(); builder.Services.AddSingleton<EmailDeliveryService>();
+        builder.Services.AddTestEmailScenarios(config, deployment, false, DatabaseDeploymentSettings.From(config, deployment, false));
+        await using var app = builder.Build(); app.MapLikeRefunds(); app.MapTestEmailScenarios();
+        var endpoints = ((IEndpointRouteBuilder)app).DataSources.SelectMany(source => source.Endpoints).OfType<RouteEndpoint>().ToArray();
+        var timed = endpoints.Where(endpoint => endpoint.RoutePattern.RawText?.StartsWith("/internal/test/email-scenarios/", StringComparison.Ordinal) == true).ToArray();
+        var policy = app.Services.GetRequiredService<IOptions<AuthorizationOptions>>().Value.GetPolicy(TestEmailScenarioEndpoints.Policy);
+        if (!enabled) { Assert.Empty(timed); Assert.Null(policy); }
+        else
+        {
+            Assert.NotNull(policy);
+            Assert.Equal(new[] { TestEmailScenarioEndpoints.ArmPath, TestEmailScenarioEndpoints.ProcessPath }, timed.Select(endpoint => endpoint.RoutePattern.RawText).Order(StringComparer.Ordinal));
+            Assert.All(timed, endpoint => {
+                Assert.Equal(new[] { "POST" }, endpoint.Metadata.GetMetadata<IHttpMethodMetadata>()!.HttpMethods);
+                Assert.Equal(TestEmailScenarioEndpoints.Policy, Assert.Single(endpoint.Metadata.GetOrderedMetadata<IAuthorizeData>()).Policy);
+                Assert.Null(endpoint.Metadata.GetMetadata<IAllowAnonymous>());
+            });
+        }
+        var hourly = Assert.Single(endpoints, endpoint => endpoint.RoutePattern.RawText == "/internal/refunds/run");
+        Assert.Equal(RefundEndpoints.SchedulerPolicy, Assert.Single(hourly.Metadata.GetOrderedMetadata<IAuthorizeData>()).Policy);
     }
 
     [Fact]

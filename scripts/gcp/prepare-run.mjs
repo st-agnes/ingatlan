@@ -75,6 +75,8 @@ export function buildCloudRunService({config, existingService, imageDigest, revi
                 literal('Credits__EnableDemoTopup', 'true'), literal('Cors__Origins__0', `https://${config.siteId}.web.app`),
                 secret('ConnectionStrings__MySql', config.mysqlSecret), secret('Jwt__Key', config.jwtSecret),
                 literal('Email__Enabled', config.emailEnabled === true ? 'true' : 'false'),
+                literal('EmailTestScenarios__Enabled', config.emailTestScenarios === true ? 'true' : 'false'),
+                ...(config.emailTestScenarios === true ? [literal('EmailTestScenarios__ServiceAccountEmail', config.deployServiceAccount)] : []),
                 ...(config.emailEnabled === true ? [
                   literal('Email__Region', config.emailRegion),
                   literal('Email__FromAddress', config.emailFromAddress),

@@ -27,6 +27,17 @@ public static class ActivityNotifications
         Pair("match_created", match.Id, search.OwnerId, "search", property, search,
             $"Új párosításod született: „{Title(search.Title, "keresésed")}”.", match.CreatedAt, match.Id)
     ];
+    // Both owners retain their in-app receipt. The person whose new positive
+    // decision creates the match already sees its confirmation in the UI.
+    public static bool IsMatchInitiatorEmail(UserNotification notification, IReadOnlyCollection<Decision> addedLikes) =>
+        notification.Kind == "match_created" && notification.MatchId.HasValue
+        && notification.PropertyId.HasValue && notification.SearchRequestId.HasValue
+        && notification.EventKey == "match_created:" + notification.MatchId.Value.ToString("D")
+        && notification.EntityKind is ("property" or "search")
+        && notification.EntityId == (notification.EntityKind == "property" ? notification.PropertyId : notification.SearchRequestId)
+        && addedLikes.Any(decision => decision.Liked && decision.RetiredAt is null
+            && decision.ActorUserId == notification.UserId && decision.ActorKind == notification.EntityKind
+            && decision.PropertyId == notification.PropertyId && decision.SearchRequestId == notification.SearchRequestId);
     public static UserNotification IncomingExpiring(Decision decision, Property property, SearchRequest search, DateTime at)
     {
         var ownKind = decision.ActorKind == "property" ? "search" : "property";
