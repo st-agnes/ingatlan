@@ -125,6 +125,19 @@ test('image safety and missing listing fallbacks stay usable without authenticat
  assert.match(publicListingError(true),/public-listing-error/);assert.match(publicListingError(true),/már nem elérhető/);
  assert.doesNotMatch(publicListingError(true),/data-action="public-listing-retry"/);assert.match(publicListingError(),/data-action="public-listing-retry"/);
 });
+test('signed-in viewers without an active property can start the same seller choice from search details as guests',()=>{
+ const detail={kind:'search',key:searchKey,sourceKey:searchKey,title:'Lakást keresek',listing:{type:'Lakás',locations:['Debrecen'],maxPrice:70}},
+  guest=publicListingMarkup(detail);
+ const action=guest.match(/<button[^>]*data-action="onboarding-start"[^>]*>[^<]*[\s\S]*?<\/button>/)?.[0];assert.ok(action);
+ for(const active of [null,{kind:'search',id:'my-search',title:'Saját keresésem'}]){
+  const context={unavailableReason:active?'opposite_profile_required':'no_active_profile',active,item:null},markup=publicListingMarkup(detail,{signedIn:true,context});
+  assert.ok(markup.includes(action),'The same opaque source and opposite-kind action open the existing entry chooser');
+  assert.match(markup,/Melyik ingatlanoddal érdeklődnél/);assert.match(markup,/data-action="public-listing-profiles"/);assert.match(markup,/data-action="public-listing-new-profile" data-kind="property"/,'The existing profile controls remain available beside the added source action');
+  assert.equal((markup.match(/data-action="onboarding-start"/g)||[]).length,2,'The source chooser action stays at the guest header and bottom invitation positions');assert.equal((markup.match(/id="public-listing-profile"/g)||[]).length,1);
+ }
+ assert.doesNotMatch(publicListingMarkup(detail,{signedIn:true}),/data-action="onboarding-start"/,'An unverified/loading context never flashes creation actions');
+ assert.doesNotMatch(publicListingMarkup(detail,{signedIn:true,context:{unavailableReason:'own_listing',active:null}}),/data-action="onboarding-start"/,'Own listings retain only their existing owner actions');
+});
 test('demo detail pages retain every real local asset photo and the computed neighborhood',()=>{
  const detail={...property,listing:{...property.listing,neighborhood:'Vénkert',images:['/assets/living.jpg','/assets/kitchen.jpg','/assets/terrace.jpg']}};
  assert.equal(safeListingImages(detail.listing).length,3);
@@ -526,6 +539,16 @@ test('rejected request docks are unselected and distinguish live incoming reques
  for(const returnPage of [undefined,'discover','incoming']){
   const dock=listingDecisionMarkup({...activeContext,myDecision:'passed',item:fresh},{kind:'property',returnPage});assert.match(dock,/public-listing-decision-dock public-listing-decisions/);assert.match(dock,/data-change="reconsider"/);assert.match(dock,/class="decision-pass-caption is-disabled"/);assert.match(dock,/aria-label="Elutasítottad"[^>]* disabled/);assert.doesNotMatch(dock,/Lássuk a|is-selected|aria-pressed="true"/,'Public details never behave as the discovery page');
  }
+});
+
+test('request relative ages say today for zero elapsed days without producing negative or invalid day counts',()=>{
+ const at='2026-12-15T10:00:00Z',base={kind:'property',id:'foreign',ownerFirstName:'Anna',myDecisionId:'own-negative',myDecision:'passed',oppositeDecisionLiked:true,oppositeDecisionAt:'2026-12-14T10:00:00Z'};
+ for(const myDecisionAt of ['2026-12-15T10:00:00Z','2026-12-15T09:00:00Z','2026-12-15T10:01:00Z']){
+  const rejected=requestDecisionPanelMarkup({...base,myDecisionAt},{at});assert.match(rejected,/kapcsolatfelvételi kérelmét ma elutasítottad\./);assert.doesNotMatch(rejected,/0 napja|-1 napja|NaN|Invalid Date/);
+  const sent=requestDecisionPanelMarkup({...base,myDecision:'liked',myDecisionAt,oppositeDecisionLiked:null},{at});assert.match(sent,/elküldve <strong>ma<\/strong>/);assert.doesNotMatch(sent,/0 napja|-1 napja|NaN|Invalid Date/);
+ }
+ const yesterday=requestDecisionPanelMarkup({...base,myDecisionAt:'2026-12-14T10:00:00Z'},{at});assert.match(yesterday,/kérelmét 1 napja elutasítottad\./);
+ for(const myDecisionAt of [null,'','not-a-date']){const unknown=requestDecisionPanelMarkup({...base,myDecisionAt},{at});assert.match(unknown,/kérelmét korábban elutasítottad\./);assert.doesNotMatch(unknown,/0 napja|NaN|Invalid Date/);}
 });
 
 

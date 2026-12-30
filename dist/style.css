@@ -794,16 +794,16 @@ body:has(.discovery-full-width){--discovery-aside:0px}
 .owned-search-active svg{width:13px;height:13px}
 .owned-search-card>.entity-card-content{display:flex;flex:1;flex-direction:column;min-width:0;padding:19px}
 .owned-search-card .location{margin:0;font-size:13px;line-height:1.6;overflow-wrap:anywhere}
-.owned-search-card .owned-search-facts{display:flex;flex-wrap:wrap;gap:8px 15px;margin:15px 0 0;padding:0;font-size:13px;line-height:1.6;color:#4f6147}
+.owned-search-card .owned-search-facts{display:flex;flex-wrap:wrap;gap:8px 15px;margin:15px 0 0;padding:0;border-bottom:0;font-size:13px;line-height:1.6;color:#4f6147}
 .owned-search-facts>span{display:inline-flex;align-items:center;gap:6px;max-width:100%;min-width:0;overflow-wrap:anywhere}
 .owned-search-facts svg{width:17px;height:17px}
 .owned-search-card .seller-description{display:-webkit-box;overflow:hidden;-webkit-line-clamp:4;-webkit-box-orient:vertical;margin:14px 0 0;color:#6b7862;font-size:13px;line-height:1.75;overflow-wrap:anywhere}
-.owned-search-actions{display:grid;gap:10px;min-width:0;margin-top:auto;padding-top:20px}
-.owned-search-actions>.property-insights-button{margin:0;min-height:40px}
-.owned-search-actions>.entity-actions{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 36px;gap:8px;align-items:stretch;margin:0;padding:10px 0 0}
-.owned-search-actions .entity-actions>.btn{justify-content:center;flex-wrap:wrap;gap:4px 5px;min-width:0;min-height:42px;padding:9px 5px;font-size:12px;line-height:1.4;white-space:normal;text-align:center}
-.owned-search-actions .entity-actions>.btn>svg{width:16px;height:16px}
-.owned-search-actions .entity-actions>.icon-button{width:36px;height:auto;min-height:42px;margin:0;align-self:stretch}
+.owned-profile-actions{display:grid;gap:8px;min-width:0;margin-top:auto;padding-top:14px;border-top:1px solid var(--line)}
+.owned-profile-actions>.property-insights-button{margin:0;min-height:40px}
+.owned-profile-actions>.entity-actions{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 36px;gap:8px;align-items:stretch;margin:0;padding:0;border-top:0}
+.owned-profile-actions .entity-actions>.btn{justify-content:center;flex-wrap:wrap;gap:4px 5px;min-width:0;min-height:42px;padding:9px 5px;font-size:12px;line-height:1.4;white-space:normal;text-align:center}
+.owned-profile-actions .entity-actions>.btn>svg{width:16px;height:16px}
+.owned-profile-actions .entity-actions>.icon-button{width:36px;height:auto;min-height:42px;margin:0;align-self:stretch}
 @media(max-width:720px){.owned-search-card>.entity-card-content{padding:16px}.owned-search-card .owned-search-cover{height:180px;min-height:180px;padding-left:17px;padding-right:17px}.owned-search-cover h3{font-size:19px}.owned-search-cover .price{font-size:21px}}
 
 /* The inbox and an opened conversation are distinct messenger views. */
@@ -1392,8 +1392,8 @@ button.public-author-name:focus-visible{outline:3px solid #cc996d;outline-offset
 .discovery-empty-state{padding:34px 18px;text-align:center}
 .discovery-empty-state h2{max-width:760px;margin:0 auto 22px;font-size:26px;line-height:1.28}
 .discovery-empty-state .detail-copy{max-width:540px;margin:16px auto 0;font-size:14px;line-height:1.4}
-.discovery-empty-actions{display:flex;justify-content:center;align-items:stretch;gap:16px;flex-wrap:nowrap;max-width:476px;margin:0 auto}
-.discovery-empty-actions>button{display:flex;flex:1 1 0;flex-direction:column;align-items:center;justify-content:center;gap:14px;min-width:0;max-width:230px;aspect-ratio:1;padding:18px;border:1px solid #c9d6bc;border-radius:15px;background:#f2f6ec;color:var(--green);font:inherit;font-weight:700;font-size:16px;line-height:1.35;box-shadow:0 5px 16px #324b2710;text-align:center}
+.discovery-empty-actions{--discovery-empty-gap:16px;display:flex;justify-content:center;align-items:stretch;gap:var(--discovery-empty-gap);flex-wrap:wrap;max-width:476px;margin:0 auto}
+.discovery-empty-actions>button{display:flex;flex:1 1 calc((100% - var(--discovery-empty-gap))/2);flex-direction:column;align-items:center;justify-content:center;gap:14px;min-width:0;max-width:230px;aspect-ratio:1;padding:18px;border:1px solid #c9d6bc;border-radius:15px;background:#f2f6ec;color:var(--green);font:inherit;font-weight:700;font-size:16px;line-height:1.35;box-shadow:0 5px 16px #324b2710;text-align:center}
 .discovery-empty-actions>button>svg{flex:none;width:50px;height:50px;stroke-width:1.6}
 .discovery-empty-actions>.discovery-review-button{border-color:#e4c7b4;background:#fff5ee;color:#8e4a29}
 .discovery-empty-actions>.is-enabled{background:#e8f0df}
@@ -1401,7 +1401,7 @@ button.public-author-name:focus-visible{outline:3px solid #cc996d;outline-offset
 .discovery-rejected-controls{position:fixed;bottom:max(18px,env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%);z-index:60;display:flex;flex-direction:column;align-items:center;gap:8px;max-width:calc(100vw - 24px)}
 .discovery-rejected-controls .discovery-decision-dock{position:static;transform:none;max-width:100%;margin:0}
 .discovery-rejected-controls>.btn{font-size:12px;min-height:34px;background:#fff}
-@media(max-width:720px){.discovery-empty-state{padding:21px 12px}.discovery-empty-state h2{font-size:21px;line-height:1.25;margin-bottom:18px}.discovery-empty-state .detail-copy{font-size:13px;line-height:1.35}.discovery-empty-actions{gap:10px}.discovery-empty-actions>button{padding:10px 8px;gap:7px;font-size:clamp(12px,3.1vw,14px);line-height:1.25}.discovery-empty-actions>button>svg{width:32px;height:32px}.discovery-rejected-controls{bottom:max(10px,env(safe-area-inset-bottom,0px))}}
+@media(max-width:720px){.discovery-empty-state{padding:21px 12px}.discovery-empty-state h2{font-size:21px;line-height:1.25;margin-bottom:18px}.discovery-empty-state .detail-copy{font-size:13px;line-height:1.35}.discovery-empty-actions{--discovery-empty-gap:10px}.discovery-empty-actions>button{padding:10px 8px;gap:7px;font-size:clamp(12px,3.1vw,14px);line-height:1.25}.discovery-empty-actions>button>svg{width:32px;height:32px}.discovery-rejected-controls{bottom:max(10px,env(safe-area-inset-bottom,0px))}}
 
 /* Owned profile subscriptions stay visible in the card header. */
 .owned-profiles .entity-card-image,.owned-profiles .owned-search-cover{position:relative}
@@ -1421,16 +1421,16 @@ button.public-author-name:focus-visible{outline:3px solid #cc996d;outline-offset
 
 /* A saved request is a compact status card, separate from the decision buttons. */
 .request-decision-summary{position:relative;align-self:stretch;width:100%;min-width:0;padding:11px 12px;border:1px solid #dfe4d8;border-radius:9px;background:#f1f4ec;color:#4f6048;text-align:center}
-.request-status-panel.is-expired .request-decision-summary,.request-status-panel.is-rejected .request-decision-summary{padding-top:35px}
+.request-status-panel.is-expired .request-decision-summary,.request-status-panel.is-rejected .request-decision-summary{padding-top:35px;border-color:#d6d6d6;background:#eee;color:#6b6b6b}
 .request-status-panel .request-decision-message{margin:0;font-size:14px;line-height:1.45;overflow-wrap:anywhere}
+.request-status-panel.is-expired .request-decision-message,.request-status-panel.is-rejected .request-decision-message{color:inherit}
 .request-decision-message strong{font-weight:800}
-.request-decision-status{position:absolute;top:7px;right:8px;display:inline-flex;align-items:center;justify-content:flex-end;gap:3px;max-width:calc(100% - 16px);padding:3px 7px;border:1px solid #dfd6c6;border-radius:6px;background:#f5ecde;color:#74644b;font-size:11px;line-height:1.3;font-weight:700;text-align:right}
-.request-status-panel.is-rejected .request-decision-status{border-color:#e7c9c1;background:#faeae5;color:#8b5147}
+.request-decision-status{position:absolute;top:7px;right:8px;display:inline-flex;align-items:center;justify-content:flex-end;gap:3px;max-width:calc(100% - 16px);padding:3px 7px;border:1px solid #d1d1d1;border-radius:6px;background:#e4e4e4;color:#626262;font-size:11px;line-height:1.3;font-weight:700;text-align:right}
 .request-decision-actions{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px;width:100%}
 .request-status-panel .request-decision-change{flex:none;display:inline-flex;align-items:center;justify-content:center;width:auto;min-width:0;max-width:100%;min-height:40px;padding:9px 16px;font-size:14px;line-height:1.35;white-space:normal}
 .request-decision-change .decision-credit-cost{width:18px;height:18px;margin:0;vertical-align:middle}
 .request-decision-change .decision-credit-cost>svg{width:18px;height:18px}
-.request-reconsider-panel .request-reconsider-note{margin:0 0 9px;padding:8px 10px;border:1px solid #e6dbc5;border-radius:9px;background:#faf3e6;color:#6b5b3e;font-size:13px;line-height:1.4;overflow-wrap:anywhere}
+.request-reconsider-panel .request-reconsider-note{margin:0 0 9px;padding:8px 10px;border:1px solid #d6d6d6;border-radius:9px;background:#eee;color:#6b6b6b;font-size:13px;line-height:1.4;overflow-wrap:anywhere}
 .decision-dock .decision-labels>.is-disabled{color:#8e9589;opacity:.5}
 .request-reconsider-panel .decision:disabled{background:#f0f2ec;border-color:#d6dbd0;color:#969f8f;opacity:.55}
 .incoming-history-section,.outgoing-group-section{margin-top:30px}
@@ -1439,4 +1439,4 @@ button.public-author-name:focus-visible{outline:3px solid #cc996d;outline-offset
 @media(max-width:720px){.request-status-panel{padding:10px 12px}.request-status-panel .request-decision-message{font-size:13px}.request-reconsider-panel .request-reconsider-note{font-size:12px;line-height:1.4}.incoming-history-section,.outgoing-group-section{margin-top:26px}.incoming-history-section>h2,.outgoing-group-section>h2{gap:10px;margin-bottom:20px;font-size:16px}}
 
 /* Pausing keeps the listing and its owner controls available. */
-.listing-pause-button{margin-bottom:8px;justify-content:center}.listing-pause-button svg{width:17px;height:17px}.owned-search-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.owned-search-actions>.entity-actions{grid-column:1/-1}.owned-search-actions>.listing-pause-button,.owned-search-actions>.property-insights-button{margin:0;min-width:0;min-height:44px;font-size:11px;white-space:normal;padding:8px 9px}.entity-card.is-paused>.entity-card-image img,.entity-card.is-paused>.owned-search-cover{filter:grayscale(1)}.owned-listing-paused-label{position:absolute;left:12px;bottom:12px;padding:5px 9px;border-radius:7px;background:#e8ebe8;color:#58615b;font-size:12px;font-weight:750;z-index:2}.owned-search-cover .owned-listing-paused-label{left:13px;top:11px;bottom:auto;font-size:10px;padding:4px 7px}.owned-search-cover:has(.owned-search-active) .owned-listing-paused-label{top:36px}.listing-pause-warning{padding:16px 18px;border:1px solid #e9c27f;border-radius:10px;background:#fff7e8;color:#76532d;font-size:15px;line-height:1.65;margin:16px 0 24px}.incoming-inactive-status{border:1px solid #d5dad6;border-radius:10px;background:#ecefeb;color:#6b756d;padding:14px 12px;text-align:center;font-size:13px;line-height:1.6;margin-top:auto}.incoming-inactive-status p{margin:0}.incoming-card.is-inactive-listing{filter:grayscale(1)}
+.owned-profiles .entity-card{display:flex;flex-direction:column;min-width:0}.owned-profiles .entity-card-content{display:flex;flex:1;flex-direction:column;min-width:0}.owned-profiles .entity-card-content>:has(+.owned-profile-actions){margin-bottom:16px}.listing-confirmation-actions{justify-content:center}.listing-pause-button{justify-content:center}.listing-pause-button svg{width:17px;height:17px}.owned-profile-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.owned-profile-actions>.entity-actions{grid-column:1/-1}.owned-profile-actions>.listing-pause-button,.owned-profile-actions>.property-insights-button{margin:0;min-width:0;min-height:44px;font-size:11px;white-space:normal;padding:8px 9px}.entity-card.is-paused>.entity-card-image img,.entity-card.is-paused>.owned-search-cover{filter:grayscale(1)}.owned-listing-paused-label{position:absolute;left:12px;bottom:12px;padding:5px 9px;border-radius:7px;background:#e8ebe8;color:#58615b;font-size:12px;font-weight:750;z-index:2}.owned-search-cover .owned-listing-paused-label{left:13px;top:11px;bottom:auto;font-size:10px;padding:4px 7px}.owned-search-cover:has(.owned-search-active) .owned-listing-paused-label{top:36px}.listing-pause-warning{padding:16px 18px;border:1px solid #e9c27f;border-radius:10px;background:#fff7e8;color:#76532d;font-size:15px;line-height:1.65;margin:16px 0 24px}.incoming-inactive-status{border:1px solid #d5dad6;border-radius:10px;background:#ecefeb;color:#6b756d;padding:14px 12px;text-align:center;font-size:13px;line-height:1.6;margin-top:auto}.incoming-inactive-status p{margin:0}.incoming-card.is-inactive-listing{filter:grayscale(1)}
