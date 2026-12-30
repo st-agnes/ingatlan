@@ -3,7 +3,7 @@ import {CI_JOB_IDS,BROWSER_GROUP_IDS} from './select-tests.mjs';
 
 // A receipt proves its explicit coverage on exactly these tracked bytes. A
 // reused execution never emits a new receipt, so proof cannot chain.
-export const CI_POLICY = '20261202-selective-v2';
+export const CI_POLICY = '20261230-backend-modes-v3';
 export const MAX_PROOF_AGE_MS = 24*60*60*1000;
 export const REPOSITORY_ID = '1441962351';
 export const REPOSITORY = 'st-agnes/ingatlan';
@@ -23,11 +23,13 @@ export const REQUIRED_JOB_NAMES = Object.freeze([
   'Postal street MySQL integration','Hosted UI and onboarding API integration',
   'Build and test (MySQL 8.4)','Test data importer (MySQL 8.4)'
 ]);
-export const FULL_SELECTION = Object.freeze({mode:'full',jobs:Object.freeze([...CI_JOB_IDS]),browserGroups:Object.freeze([...BROWSER_GROUP_IDS])});
+export const FULL_SELECTION = Object.freeze({mode:'full',jobs:Object.freeze([...CI_JOB_IDS]),browserGroups:Object.freeze([...BROWSER_GROUP_IDS]),backendMode:'integration'});
 const JOB_NAMES = Object.freeze({'static-checks':'Static checks','container-package':'Container packaging',
   [GUIDED_JOB]:'Guided forms and discovery controls','postal-street-integration':'Postal street MySQL integration',
   'onboarding-integration':'Hosted UI and onboarding API integration',
   'build-and-test':'Build and test (MySQL 8.4)','seed-importer':'Test data importer (MySQL 8.4)'});
+const UNIT_JOB_NAME = 'Backend unit tests (no MySQL)';
+const KNOWN_JOB_NAMES = new Set([...REQUIRED_JOB_NAMES,UNIT_JOB_NAME]);
 const HASH = /^[a-f0-9]{40}$/;
 const MAX_ARCHIVE_BYTES = 64*1024;
 const MAX_RECEIPT_BYTES = 16*1024;
@@ -41,21 +43,26 @@ const sorted = values=>[...values].sort();
 export function normalizeSelection(value) {
   if(!value||typeof value!=='object'||Array.isArray(value)||!['full','selected'].includes(value.mode)
     ||!Array.isArray(value.jobs)||!Array.isArray(value.browserGroups)
-    ||Object.keys(value).some(key=>!['mode','jobs','browserGroups','reason'].includes(key)))
+    ||!['none','unit','integration'].includes(value.backendMode)
+    ||Object.keys(value).some(key=>!['mode','jobs','browserGroups','backendMode','reason'].includes(key)))
     throw new Error('The CI test selection is missing or invalid.');
   const jobs=CI_JOB_IDS.filter(name=>value.jobs.includes(name));
   const browserGroups=BROWSER_GROUP_IDS.filter(name=>value.browserGroups.includes(name));
-  if(jobs.length===0||!same(value.jobs,jobs)||!same(value.browserGroups,browserGroups)
+  if(!same(value.jobs,jobs)||!same(value.browserGroups,browserGroups)
     ||jobs.includes('browser-tests')!==(browserGroups.length>0)
-    ||value.mode==='full'&&(!same(jobs,CI_JOB_IDS)||!same(browserGroups,BROWSER_GROUP_IDS)))
+    ||jobs.includes('build-and-test')!==(value.backendMode!=='none')
+    ||value.mode==='full'&&(!same(jobs,CI_JOB_IDS)||!same(browserGroups,BROWSER_GROUP_IDS)||value.backendMode!=='integration'))
     throw new Error('The CI test selection must name canonical, compatible coverage.');
-  return {mode:value.mode,jobs:[...jobs],browserGroups:[...browserGroups]};
+  return {mode:value.mode,jobs:[...jobs],browserGroups:[...browserGroups],backendMode:value.backendMode};
 }
 
 export function selectionFromPlan(plan) {
   let value;
   try {value=JSON.parse(plan?.outputs?.selection);}catch{throw new Error('The CI plan has no valid test selection.');}
-  return normalizeSelection(value);
+  const selection=normalizeSelection(value);
+  if(plan.outputs.backend_mode!==selection.backendMode)
+    throw new Error('The CI backend execution mode differs from its selected coverage.');
+  return selection;
 }
 
 function requiredJobsFor(selection) {
@@ -64,7 +71,8 @@ function requiredJobsFor(selection) {
 
 function proofJobNamesFor(selection) {
   return [...requiredJobsFor(selection).flatMap(name=>name==='browser-tests'
-    ?selection.browserGroups.map(group=>`Browser regression (${group})`):[JOB_NAMES[name]]),
+    ?selection.browserGroups.map(group=>`Browser regression (${group})`)
+    :[name==='build-and-test'&&selection.backendMode==='unit'?UNIT_JOB_NAME:JOB_NAMES[name]]),
   'Plan CI validation','CI validation'];
 }
 
@@ -80,7 +88,7 @@ function trustedContext(context) {
 
 export function receiptArtifactName(tree) {
   if(!HASH.test(tree))throw new Error('The CI receipt needs an exact Git tree.');
-  return `ci-tree-${tree}-v2`;
+  return `ci-tree-${tree}-v3`;
 }
 
 /** All commands are local/read-only; generated ignored build files are allowed. */
@@ -121,7 +129,7 @@ export function makeValidationReceipt({context,tree,checkoutSha,workflowBlobSha,
     throw new Error('The completed CI checkout differs from its planned checkout.');
   const selection=selectionFromPlan(needs.plan),requiredJobs=requiredJobsFor(selection);
   validateJobResults(needs,selection);
-  return {schemaVersion:2,policy:CI_POLICY,mode:selection.mode,repositoryId:REPOSITORY_ID,repository:REPOSITORY,
+  return {schemaVersion:3,policy:CI_POLICY,mode:selection.mode,backendMode:selection.backendMode,repositoryId:REPOSITORY_ID,repository:REPOSITORY,
     workflowPath:WORKFLOW_PATH,workflowBlobSha,sourceRunId:context.runId,sourceAttempt:runAttempt,
     eventName:context.eventName,checkoutSha,tree,requiredJobs,browserGroups:selection.browserGroups,
     jobResults:Object.fromEntries(requiredJobs.map(name=>[name,'success']))};
@@ -154,14 +162,14 @@ function readReceiptArchive(data) {
 }
 
 function validReceipt(receipt,{identity,run,selection}) {
-  const keys=['schemaVersion','policy','mode','repositoryId','repository','workflowPath','workflowBlobSha',
+  const keys=['schemaVersion','policy','mode','backendMode','repositoryId','repository','workflowPath','workflowBlobSha',
     'sourceRunId','sourceAttempt','eventName','checkoutSha','tree','requiredJobs','browserGroups','jobResults'];
   if(!receipt||typeof receipt!=='object'||Array.isArray(receipt)||!same(sorted(Object.keys(receipt)),sorted(keys)))return false;
   let coverage;
-  try {coverage=normalizeSelection({mode:receipt.mode,jobs:receipt.requiredJobs?.filter(name=>name!==GUIDED_JOB),browserGroups:receipt.browserGroups});}
+  try {coverage=normalizeSelection({mode:receipt.mode,jobs:receipt.requiredJobs?.filter(name=>name!==GUIDED_JOB),browserGroups:receipt.browserGroups,backendMode:receipt.backendMode});}
   catch{return false;}
   const requiredJobs=requiredJobsFor(coverage);
-  return receipt.schemaVersion===2&&receipt.policy===CI_POLICY
+  return receipt.schemaVersion===3&&receipt.policy===CI_POLICY
     &&(coverage.mode==='full'||same(coverage,selection))
     &&receipt.repositoryId===REPOSITORY_ID&&receipt.repository===REPOSITORY
     &&receipt.workflowPath===WORKFLOW_PATH&&receipt.workflowBlobSha===identity.workflowBlobSha
@@ -187,7 +195,7 @@ function validProofJobs(jobs,selection) {
   return Array.isArray(jobs)&&required.every(name=>{
     const matches=jobs.filter(job=>job.name===name);
     return matches.length===1&&matches[0].status==='completed'&&matches[0].conclusion==='success';
-  })&&jobs.every(job=>!REQUIRED_JOB_NAMES.includes(job.name)||required.includes(job.name)
+  })&&jobs.every(job=>!KNOWN_JOB_NAMES.has(job.name)||required.includes(job.name)
     ||job.status==='completed'&&job.conclusion==='skipped');
 }
 
@@ -232,7 +240,7 @@ export async function findReusableValidation({github,context,tree,checkoutSha,wo
       if(receipt.checkoutSha!==run.head_sha
         &&(run.event!=='pull_request'||commit.parents?.length!==2||commit.parents[1]?.sha!==run.head_sha))continue;
       const {data:jobData}=await github.rest.actions.listJobsForWorkflowRun({...repo,run_id:sourceRunId,filter:'latest',per_page:100});
-      const sourceSelection=normalizeSelection({mode:receipt.mode,jobs:receipt.requiredJobs.filter(name=>name!==GUIDED_JOB),browserGroups:receipt.browserGroups});
+      const sourceSelection=normalizeSelection({mode:receipt.mode,jobs:receipt.requiredJobs.filter(name=>name!==GUIDED_JOB),browserGroups:receipt.browserGroups,backendMode:receipt.backendMode});
       if(!validProofJobs(jobData?.jobs,sourceSelection))continue;
       // A rerun can start during the lookup. Never accept an older attempt's
       // receipt as the proof for a currently pending/failed latest attempt.

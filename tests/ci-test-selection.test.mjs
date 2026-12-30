@@ -3,7 +3,7 @@ import test from 'node:test';
 import {access, readFile, readdir} from 'node:fs/promises';
 import {posix} from 'node:path';
 import {BROWSER_GROUPS} from '../scripts/ci/browser-runner.mjs';
-import {CI_JOB_IDS, BROWSER_GROUP_IDS, MAX_CHANGED_PATHS, TEST_OWNERS, SOURCE_OWNERS, FULL_VALIDATION_PATHS, classifyPath, selectTests} from '../scripts/ci/select-tests.mjs';
+import {CI_JOB_IDS, BROWSER_GROUP_IDS, MAX_CHANGED_PATHS, EMAIL_BACKEND_PATHS, TEST_OWNERS, SOURCE_OWNERS, FULL_VALIDATION_PATHS, classifyPath, selectTests} from '../scripts/ci/select-tests.mjs';
 
 const root = new URL('../', import.meta.url);
 const selected = (...paths) => selectTests({paths});
@@ -11,7 +11,56 @@ const fullCoverage = value => {
   assert.equal(value.mode, 'full');
   assert.deepEqual(value.jobs, [...CI_JOB_IDS]);
   assert.deepEqual(value.browserGroups, [...BROWSER_GROUP_IDS]);
+  assert.equal(value.backendMode, 'integration');
 };
+
+test('agent instruction files select no test groups and never expand another change', () => {
+  for (const path of ['AGENTS.md', 'agents.md', 'docs/AGENTS.md', '.github/AGENTS.md', 'scripts/ci/AGENTS.md', 'backend/Otthonra.Api/AGENTS.md']) {
+    assert.deepEqual(classifyPath(path), {kind: 'ignored'}, path);
+    const plan = selected(path);
+    assert.equal(plan.mode, 'selected'); assert.deepEqual(plan.jobs, []); assert.deepEqual(plan.browserGroups, []); assert.equal(plan.backendMode, 'none');
+    assert.deepEqual(selected(path, 'dist/location-map.css'), selected('dist/location-map.css'));
+    fullCoverage(selected(path, 'backend/Otthonra.Api/Program.cs'));
+    fullCoverage(selectTests({paths: [path], forceFull: true}));
+  }
+});
+
+test('email-only backend sources and tests select pure backend tests without SQL or browsers', () => {
+  const paths = [...EMAIL_BACKEND_PATHS, 'backend/Otthonra.Tests/TransactionalEmailTests.cs'];
+  for (const path of paths) {
+    const plan = selected(path);
+    assert.equal(classifyPath(path).kind, 'selected');
+    assert.equal(plan.mode, 'selected'); assert.deepEqual(plan.jobs, ['build-and-test']);
+    assert.deepEqual(plan.browserGroups, []); assert.equal(plan.backendMode, 'unit');
+  }
+  assert.equal(selected(...paths, 'AGENTS.md').backendMode, 'unit');
+});
+
+test('backend coverage unions promote unit to integration without hiding frontend or SQL changes', () => {
+  const email = EMAIL_BACKEND_PATHS[0], database = 'backend/Otthonra.Tests/MatchingTests.cs';
+  for (const paths of [[email, database], [database, email], ['AGENTS.md', email, database]]) {
+    const plan = selected(...paths);
+    assert.equal(plan.mode, 'selected'); assert.deepEqual(plan.jobs, ['build-and-test']); assert.equal(plan.backendMode, 'integration');
+  }
+  const mixed = selected(email, 'dist/app.js');
+  assert.deepEqual(mixed.jobs, ['static-checks', 'browser-tests', 'build-and-test']);
+  assert.deepEqual(mixed.browserGroups, [...BROWSER_GROUP_IDS]); assert.equal(mixed.backendMode, 'unit');
+  fullCoverage(selected(email, 'backend/Otthonra.Api/Program.cs'));
+});
+
+test('DEV deployment helpers have explicit mocked configuration coverage without SQL or browsers', () => {
+  for (const path of ['scripts/gcp/bootstrap-dev.py', 'scripts/gcp/prepare-run.mjs', 'scripts/gcp/prepare-site.mjs']) {
+    assert.equal(classifyPath(path).kind, 'selected');
+    const plan = selected(path);
+    assert.deepEqual(plan.jobs, ['static-checks']); assert.deepEqual(plan.browserGroups, []); assert.equal(plan.backendMode, 'none');
+  }
+  const plan = selected('AGENTS.md', 'backend/Otthonra.Api/TransactionalEmail.cs',
+    'backend/Otthonra.Tests/TransactionalEmailTests.cs', 'docs/EMAIL.md',
+    'scripts/gcp/bootstrap-dev.py', 'scripts/gcp/prepare-run.mjs', 'scripts/gcp/prepare-site.mjs',
+    'tests/gcp-bootstrap.test.mjs', 'tests/gcp-deployment.test.mjs', 'tests/gcp-run-config.test.mjs');
+  assert.equal(plan.mode, 'selected'); assert.deepEqual(plan.jobs, ['static-checks', 'build-and-test']);
+  assert.deepEqual(plan.browserGroups, []); assert.equal(plan.backendMode, 'unit');
+});
 
 test('activity badges have static and workspace coverage without starting a database',()=>{
  const source=selected('dist/activity-presentation.js');assert.equal(source.mode,'selected');assert.deepEqual(source.jobs,['static-checks','browser-tests']);assert.deepEqual(source.browserGroups,['workspace']);
@@ -131,7 +180,7 @@ test('shared contracts, backend, catalogues, generators and configuration fail c
     'backend/Otthonra.Api/Program.cs', 'backend/Otthonra.Tests/Otthonra.Tests.csproj',
     'backend/Otthonra.Api/Data/test-fixtures.json', 'backend/fixtures/matching-ranking-cases.json',
     'scripts/build-neighborhood-map.py', 'scripts/import-streets.py', 'scripts/gcp/export-demo-data.mjs',
-    'scripts/gcp/prepare-site.mjs', 'scripts/dev.mjs', 'data/streets/source.json.gz',
+    'scripts/dev.mjs', 'data/streets/source.json.gz',
     'dist/runtime-config.js', 'dist/index.html', 'global.json', 'NuGet.Config',
     'docker-compose.yml', '.devcontainer/devcontainer.json', 'firebase.json'
   ]) fullCoverage(selected(path));
@@ -159,7 +208,7 @@ test('every CI workflow and policy change forces full validation', () => {
     '.github/actions/ci-node/action.yml', 'scripts/ci/select-tests.mjs',
     'scripts/ci/browser-runner.mjs', 'scripts/ci/reuse-validation.mjs',
     'scripts/ci/checkout-patterns.txt', 'tests/ci-test-selection.test.mjs',
-    'tests/ci-workflow.test.mjs', 'tests/ci-reuse-validation.test.mjs', 'AGENTS.md', 'docs/AGENTS.md'
+    'tests/ci-workflow.test.mjs', 'tests/ci-reuse-validation.test.mjs'
   ]) fullCoverage(selected(path));
 });
 

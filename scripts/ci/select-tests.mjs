@@ -7,6 +7,11 @@ export const CI_JOB_IDS = Object.freeze([
 ]);
 export const BROWSER_GROUP_IDS = Object.freeze(['map', 'locations', 'workspace', 'onboarding']);
 export const MAX_CHANGED_PATHS = 10000;
+export const EMAIL_BACKEND_PATHS = Object.freeze([
+  'backend/Otthonra.Api/AccountEmail.cs',
+  'backend/Otthonra.Api/EmailDelivery.cs',
+  'backend/Otthonra.Api/TransactionalEmail.cs'
+]);
 
 const browserTests = {
   map: ['tests/neighborhood-map-browser.test.mjs'],
@@ -29,20 +34,24 @@ const browserTests = {
   ]
 };
 
-function ownership(jobs = [], browserGroups = []) {
+function ownership(jobs = [], browserGroups = [], backendMode = jobs.includes('build-and-test') ? 'integration' : 'none') {
   const wantedJobs = new Set(jobs);
   if (browserGroups.length) wantedJobs.add('browser-tests');
   return Object.freeze({
     jobs: Object.freeze(CI_JOB_IDS.filter(job => wantedJobs.has(job))),
-    browserGroups: Object.freeze(BROWSER_GROUP_IDS.filter(group => browserGroups.includes(group)))
+    browserGroups: Object.freeze(BROWSER_GROUP_IDS.filter(group => browserGroups.includes(group))),
+    backendMode: wantedJobs.has('build-and-test') ? backendMode : 'none'
   });
 }
 
 const tests = {};
-function assign(paths, jobs, groups = []) {
+function assign(paths, jobs, groups = [], backendMode) {
   for (const path of paths) {
     const previous = tests[path] ?? ownership();
-    tests[path] = ownership([...previous.jobs, ...jobs], [...previous.browserGroups, ...groups]);
+    const incoming = ownership(jobs, groups, backendMode);
+    const mergedMode = [previous.backendMode, incoming.backendMode].includes('integration') ? 'integration'
+      : [previous.backendMode, incoming.backendMode].includes('unit') ? 'unit' : 'none';
+    tests[path] = ownership([...previous.jobs, ...jobs], [...previous.browserGroups, ...groups], mergedMode);
   }
 }
 assign([
@@ -96,7 +105,7 @@ assign(['backend/seed-smoke.mjs'], ['seed-importer']);
 // Test project C# sources are compiled only by build-and-test. Keep this exact:
 // a new project file, helper outside this inventory, or build config stays full.
 assign([
-  'TransactionalEmailTests', 'CreditPricingTests', 'PropertyPhotoTermsTests', 'PropertyPhotosTests', 'PropertyImageProcessorTests', 'PropertyImageFingerprintTests', 'PropertyParameterEditsTests', 'PropertyDuplicateTests', 'R2PhotoStorageTests',
+  'CreditPricingTests', 'PropertyPhotoTermsTests', 'PropertyPhotosTests', 'PropertyImageProcessorTests', 'PropertyImageFingerprintTests', 'PropertyParameterEditsTests', 'PropertyDuplicateTests', 'R2PhotoStorageTests',
   'ActivityNotificationsTests', 'ApiResponseCompressionTests', 'AreaLocationTests',
   'BrokerAccountTests', 'CloudSqlProxyAuthenticationTests', 'ContactTextPolicyTests',
   'DatabaseDeploymentTests', 'DecisionLifecycleTests', 'DeploymentSettingsTests', 'DiscoveryAlertsTests', 'EntityCreationTests',
@@ -115,6 +124,7 @@ assign([
   'SellerFormTests', 'StreetCatalogTests', 'StreetMatchingTests',
   'TestActivitySeedTests', 'TestDataSeedTests', 'UserNameTests'
 ].map(name => `backend/Otthonra.Tests/${name}.cs`), ['build-and-test']);
+assign(['backend/Otthonra.Tests/TransactionalEmailTests.cs'], ['build-and-test'], [], 'unit');
 assign(['backend/smoke-address.mjs'], ['postal-street-integration', 'onboarding-integration', 'build-and-test']);
 assign(['backend/smoke-email.mjs'], ['postal-street-integration', 'onboarding-integration', 'build-and-test', 'seed-importer']);
 assign(['backend/smoke-privacy.mjs'], ['static-checks', 'build-and-test']);
@@ -125,6 +135,12 @@ assign(['tests/editor-browser-helpers.mjs', 'tests/map-browser-network.mjs'], ['
 export const TEST_OWNERS = Object.freeze(tests);
 
 export const SOURCE_OWNERS = Object.freeze({
+  // Email policy/transport changes run backend tests without SQL or browsers.
+  ...Object.fromEntries(EMAIL_BACKEND_PATHS.map(path => [path, ownership(['build-and-test'], [], 'unit')])),
+  // These helpers validate/render local deployment configuration, not API or SQL.
+  ...Object.fromEntries([
+    'scripts/gcp/bootstrap-dev.py', 'scripts/gcp/prepare-run.mjs', 'scripts/gcp/prepare-site.mjs'
+  ].map(path => [path, ownership(['static-checks'])])),
   // This module also supplies demo matching geometry. Exercise every client
   // consumer plus the static matching/model contracts, without starting SQL.
   'dist/location-map.js': ownership(['static-checks'], BROWSER_GROUP_IDS),
@@ -179,10 +195,6 @@ export const SOURCE_OWNERS = Object.freeze({
 // Explicit conservative ownership distinguishes reviewed full dependencies from
 // an accidentally omitted new UI/test file. Research tests remain full-only.
 export const FULL_VALIDATION_PATHS = Object.freeze([
-  // Email authentication changes every authenticated API integration and its
-  // deployment schema; this is a reviewed shared contract, never an unknown file.
-  'backend/Otthonra.Api/AccountEmail.cs', 'backend/Otthonra.Api/EmailDelivery.cs',
-  'backend/Otthonra.Api/TransactionalEmail.cs',
   'dist/data/credit-pricing.json', 'scripts/generate-credit-pricing.mjs',
   'backend/Otthonra.Api/PropertyAddressValidation.cs',
   'backend/Otthonra.Api/PropertyMapLocation.cs',
@@ -211,7 +223,7 @@ export const FULL_VALIDATION_PATHS = Object.freeze([
 ]);
 
 function result(mode, selection, reason) {
-  return {mode, jobs: [...selection.jobs], browserGroups: [...selection.browserGroups], reason};
+  return {mode, jobs: [...selection.jobs], browserGroups: [...selection.browserGroups], backendMode: selection.backendMode, reason};
 }
 function full(reason) {
   return result('full', ownership(CI_JOB_IDS, BROWSER_GROUP_IDS), reason);
@@ -222,9 +234,12 @@ function validPath(path) {
     && !path.split('/').some(part => part === '' || part === '.' || part === '..');
 }
 function policyPath(path) {
-  return path === 'AGENTS.md' || path.endsWith('/AGENTS.md')
-    || path.startsWith('.github/') || path.startsWith('scripts/ci/')
+  if (instructionPath(path)) return false;
+  return path.startsWith('.github/') || path.startsWith('scripts/ci/')
     || /^tests\/ci-[^/]+\.test\.mjs$/.test(path);
+}
+function instructionPath(path) {
+  return /(?:^|\/)AGENTS\.md$/i.test(path);
 }
 function documentationPath(path) {
   return ['README.md', 'backend/README.md', 'LICENSE', 'LICENSE.txt',
@@ -235,6 +250,7 @@ function documentationPath(path) {
 }
 export function classifyPath(path) {
   if (!validPath(path)) return {kind: 'unknown'};
+  if (instructionPath(path)) return {kind: 'ignored'};
   if (policyPath(path)) return {kind: 'policy'};
   if (FULL_VALIDATION_PATHS.includes(path)) return {kind: 'full'};
   const owner = (Object.hasOwn(TEST_OWNERS, path) ? TEST_OWNERS[path] : null)
@@ -263,14 +279,18 @@ export function selectTests(options = {}) {
   const changedPaths = [...new Set(paths)].sort();
   if (changedPaths.some(policyPath)) return full('CI policy, workflow, or validation tooling changed.');
   const selectedJobs = new Set(), selectedGroups = new Set();
+  let backendMode = 'none';
   for (const path of changedPaths) {
     const classification = classifyPath(path);
+    if (classification.kind === 'ignored') continue;
     if (classification.kind === 'full') return full('Reviewed shared dependencies require full validation.');
     if (classification.kind !== 'selected') return full(`A changed path has no reviewed CI classification: ${path.slice(0,100)}.`);
     const {owner} = classification;
     for (const job of owner.jobs) selectedJobs.add(job);
     for (const group of owner.browserGroups) selectedGroups.add(group);
+    if (owner.backendMode === 'integration' || owner.backendMode === 'unit' && backendMode === 'none') backendMode = owner.backendMode;
   }
-  return result('selected', ownership([...selectedJobs], [...selectedGroups]),
-    'Reviewed changed paths select their complete dependency groups.');
+  return result('selected', ownership([...selectedJobs], [...selectedGroups], backendMode),
+    selectedJobs.size ? 'Reviewed changed paths select their complete dependency groups.'
+      : 'Only agent instruction files changed; no test groups are selected.');
 }

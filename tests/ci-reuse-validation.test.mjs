@@ -15,11 +15,11 @@ const now=Date.parse('2026-11-21T12:00:00Z');
 const context=()=>({repo:{owner:'st-agnes',repo:'ingatlan'},payload:{repository:{id:1441962351}},
   sha:identity.checkoutSha,eventName:'push',ref:'refs/heads/main',runId:1000});
 const planOutputs=(value=identity,selection=FULL_SELECTION)=>({reuse:'false',tree:value.tree,checkout_sha:value.checkoutSha,
-  workflow_blob_sha:value.workflowBlobSha,selection:JSON.stringify(selection)});
+  workflow_blob_sha:value.workflowBlobSha,selection:JSON.stringify(selection),backend_mode:selection.backendMode});
 const fullNeeds=(value=identity)=>({plan:{result:'success',outputs:planOutputs(value)},
   ...Object.fromEntries(REQUIRED_JOBS.map(name=>[name,{result:'success'}]))});
 const reusedPlan=()=>({result:'success',outputs:{...planOutputs(),reuse:'true',source_run_id:'900',source_attempt:'2'}});
-const selected=Object.freeze({mode:'selected',jobs:['static-checks','browser-tests'],browserGroups:['map']});
+const selected=Object.freeze({mode:'selected',jobs:['static-checks','browser-tests'],browserGroups:['map'],backendMode:'none'});
 const selectedNeeds=(value=identity,selection=selected)=>({plan:{result:'success',outputs:planOutputs(value,selection)},
   ...Object.fromEntries(REQUIRED_JOBS.map(name=>[name,{result:name==='guided-forms-and-discovery'||selection.jobs.includes(name)?'success':'skipped'}]))});
 
@@ -53,12 +53,15 @@ function harness() {
   h.execute=()=>findReusableValidation({github,context:h.current,...identity,selection:h.selection,now});return h;
 }
 
-function selectiveHarness() {
-  const h=harness();h.selection=selected;
+function selectiveHarness(selection=selected) {
+  const h=harness();h.selection=selection;
   h.receipt=makeValidationReceipt({context:{...context(),sha:sourceCheckout,eventName:'pull_request',runId:900},
-    ...identity,checkoutSha:sourceCheckout,runAttempt:2,needs:selectedNeeds({...identity,checkoutSha:sourceCheckout})});
-  const names=new Set(['Static checks','Browser regression (map)','Guided forms and discovery controls','Plan CI validation','CI validation']);
-  h.jobs=h.jobs.filter(job=>names.has(job.name));
+    ...identity,checkoutSha:sourceCheckout,runAttempt:2,needs:selectedNeeds({...identity,checkoutSha:sourceCheckout},selection)});
+  const names=['Guided forms and discovery controls','Plan CI validation','CI validation'];
+  if(selection.jobs.includes('static-checks'))names.push('Static checks');
+  for(const group of selection.browserGroups)names.push(`Browser regression (${group})`);
+  if(selection.jobs.includes('build-and-test'))names.push(selection.backendMode==='unit'?'Backend unit tests (no MySQL)':'Build and test (MySQL 8.4)');
+  h.jobs=names.map((name,index)=>({id:index+1,name,status:'completed',conclusion:'success'}));
   return h;
 }
 
@@ -67,7 +70,7 @@ test('the receipt proves every full group and uses a content-addressed artifact 
  assert.equal(h.receipt.policy,CI_POLICY);assert.equal(h.receipt.repositoryId,REPOSITORY_ID);assert.equal(h.receipt.repository,REPOSITORY);
  assert.equal(h.receipt.mode,'full');assert.deepEqual(h.receipt.requiredJobs,REQUIRED_JOBS);
  assert.deepEqual(h.receipt.browserGroups,FULL_SELECTION.browserGroups);
- assert.equal(receiptArtifactName(identity.tree),`ci-tree-${identity.tree}-v2`);
+ assert.equal(receiptArtifactName(identity.tree),`ci-tree-${identity.tree}-v3`);
  for(const invalid of ['',null,'x'.repeat(40),'a'.repeat(39)])assert.throws(()=>receiptArtifactName(invalid));
 });
 
@@ -83,7 +86,7 @@ test('a successful full PR merge checkout authorizes identical main bytes despit
 
 test('selected receipts prove only their actual jobs and browser groups',async()=>{
  const h=selectiveHarness();
- assert.equal(h.receipt.mode,'selected');assert.equal(h.receipt.schemaVersion,2);
+ assert.equal(h.receipt.mode,'selected');assert.equal(h.receipt.schemaVersion,3);
  assert.deepEqual(h.receipt.requiredJobs,['static-checks','browser-tests','guided-forms-and-discovery']);
  assert.deepEqual(h.receipt.browserGroups,['map']);
  assert.deepEqual(Object.keys(h.receipt.jobResults),h.receipt.requiredJobs);
@@ -96,9 +99,9 @@ test('selected reuse requires exact canonical coverage independently of explanat
  const h=selectiveHarness();h.selection={...selected,reason:'The current delta has the same required checks.'};
  assert.equal((await h.execute()).reuse,true);
  for(const selection of [
-  {mode:'selected',jobs:['static-checks'],browserGroups:[]},
-  {mode:'selected',jobs:['static-checks','browser-tests'],browserGroups:['locations']},
-  {mode:'selected',jobs:['static-checks','browser-tests'],browserGroups:['map','locations']}
+  {mode:'selected',jobs:['static-checks'],browserGroups:[],backendMode:'none'},
+  {mode:'selected',jobs:['static-checks','browser-tests'],browserGroups:['locations'],backendMode:'none'},
+  {mode:'selected',jobs:['static-checks','browser-tests'],browserGroups:['map','locations'],backendMode:'none'}
  ]){h.selection=selection;assert.equal((await h.execute()).reuse,false);}
  h.selection=selected;h.receipt.mode='full';assert.equal((await h.execute()).reuse,false,'A partial receipt cannot relabel itself full.');
 });
@@ -132,21 +135,84 @@ test('selected receipt creation distinguishes intentional omissions from missing
 
 test('coverage rejects malformed, duplicate, reordered, unknown and incompatible selections',()=>{
  assert.deepEqual(normalizeSelection({...selected,reason:'Render-only change'}),selected);
- assert.deepEqual(selectionFromPlan({outputs:{selection:JSON.stringify(selected)}}),selected);
+ assert.deepEqual(selectionFromPlan({outputs:{selection:JSON.stringify(selected),backend_mode:'none'}}),selected);
  for(const value of [null,{},[],{...selected,mode:'reused'},{...selected,jobs:['browser-tests','static-checks']},
   {...selected,jobs:['static-checks','static-checks','browser-tests']},{...selected,jobs:['static-checks','unknown']},
   {...selected,browserGroups:['unknown']},{...selected,browserGroups:[]},{...selected,jobs:['static-checks']},
-  {...selected,mode:'full'},{...selected,extra:true},{mode:'selected',jobs:[],browserGroups:[]}])assert.throws(()=>normalizeSelection(value));
+  {...selected,mode:'full'},{...selected,extra:true},{mode:'selected',jobs:[],browserGroups:[]},
+  {...selected,backendMode:undefined},{...selected,backendMode:'unknown'},{...selected,backendMode:'unit'},
+  {...selected,jobs:['build-and-test'],browserGroups:[],backendMode:'none'},
+  {...FULL_SELECTION,backendMode:'unit'}])assert.throws(()=>normalizeSelection(value));
  for(const selection of [undefined,'not json','{}'])assert.throws(()=>selectionFromPlan({outputs:{selection}}));
 });
 
+test('backend execution output must match the canonical coverage before creating or reusing proof',()=>{
+ for(const selection of [selected,{mode:'selected',jobs:['build-and-test'],browserGroups:[],backendMode:'unit'},FULL_SELECTION]){
+  assert.deepEqual(selectionFromPlan({outputs:planOutputs(identity,selection)}),normalizeSelection(selection));
+  for(const backend_mode of [undefined,'',false,'unknown',...['none','unit','integration'].filter(mode=>mode!==selection.backendMode)]){
+   const needs=selectedNeeds(identity,selection);needs.plan.outputs.backend_mode=backend_mode;
+   assert.throws(()=>selectionFromPlan(needs.plan),/backend execution mode/);
+   assert.throws(()=>makeValidationReceipt({context:context(),...identity,runAttempt:1,needs}),/backend execution mode/);
+   const plan=reusedPlan();plan.outputs={...plan.outputs,selection:JSON.stringify(selection),backend_mode};
+   assert.throws(()=>validateReusedPlan({context:context(),identity,plan}),/backend execution mode/);
+  }
+ }
+});
+
 test('a selection without browser work still requires the guided gate and can create only selected coverage',()=>{
- const selection={mode:'selected',jobs:['static-checks'],browserGroups:[]};
+ const selection={mode:'selected',jobs:['static-checks'],browserGroups:[],backendMode:'none'};
  const receipt=makeValidationReceipt({context:context(),...identity,runAttempt:1,needs:selectedNeeds(identity,selection)});
  assert.deepEqual(receipt.requiredJobs,['static-checks','guided-forms-and-discovery']);
  assert.deepEqual(receipt.browserGroups,[]);assert.equal(receipt.mode,'selected');
  const needs=selectedNeeds(identity,selection);needs['guided-forms-and-discovery'].result='skipped';
  assert.throws(()=>makeValidationReceipt({context:context(),...identity,runAttempt:1,needs}));
+});
+
+test('backend unit receipts cannot authorize MySQL integration while full receipts cover both modes',async()=>{
+ const unit={mode:'selected',jobs:['build-and-test'],browserGroups:[],backendMode:'unit'};
+ const integration={...unit,backendMode:'integration'};
+ const h=selectiveHarness(unit);
+ assert.equal(h.receipt.backendMode,'unit');assert.deepEqual(h.receipt.requiredJobs,['guided-forms-and-discovery','build-and-test']);
+ assert.equal((await h.execute()).reuse,true);
+ h.selection=integration;assert.equal((await h.execute()).reuse,false,'The same job ID does not imply database coverage.');
+ h.selection=FULL_SELECTION;assert.equal((await h.execute()).reuse,false,'Unit proof cannot replace full validation.');
+ h.selection=integration;h.receipt.backendMode='integration';
+ assert.equal((await h.execute()).reuse,false,'Relabelling the receipt fails against the actual unit-only job name.');
+ const complete=harness();complete.selection=unit;assert.equal((await complete.execute()).reuse,true,'Full source proof still requires its MySQL job, not the requested unit job name.');
+ complete.selection=integration;assert.equal((await complete.execute()).reuse,true);
+ const exact=selectiveHarness(integration);assert.equal((await exact.execute()).reuse,true);
+ exact.selection=unit;assert.equal((await exact.execute()).reuse,false,'Selected coverage remains exact, including backend mode.');
+});
+
+test('backend proof checks its actual unit job and rejects unexpected integration executions',async()=>{
+ const selection={mode:'selected',jobs:['build-and-test'],browserGroups:[],backendMode:'unit'};
+ const make=()=>selectiveHarness(selection);
+ for(const mutate of [
+  h=>h.jobs=h.jobs.filter(job=>job.name!=='Backend unit tests (no MySQL)'),
+  h=>h.jobs.find(job=>job.name==='Backend unit tests (no MySQL)').conclusion='skipped',
+  h=>h.jobs.find(job=>job.name==='Backend unit tests (no MySQL)').name='Build and test (MySQL 8.4)',
+  h=>h.jobs.push({...h.jobs.find(job=>job.name==='Backend unit tests (no MySQL)')}),
+  h=>h.jobs.push({name:'Build and test (MySQL 8.4)',status:'completed',conclusion:'success'}),
+  h=>h.jobs.push({name:'Build and test (MySQL 8.4)',status:'completed',conclusion:'failure'})
+ ]){const h=make();mutate(h);assert.equal((await h.execute()).reuse,false);}
+ const skipped=make();skipped.jobs.push({name:'Build and test (MySQL 8.4)',status:'completed',conclusion:'skipped'});
+ assert.equal((await skipped.execute()).reuse,true);
+ const full=harness();full.jobs.push({name:'Backend unit tests (no MySQL)',status:'completed',conclusion:'success'});
+ assert.equal((await full.execute()).reuse,false,'Unexpected unit work cannot be hidden behind a full receipt.');
+});
+
+test('instruction-only selections run no test groups and their proof cannot cover application tests',async()=>{
+ const selection={mode:'selected',jobs:[],browserGroups:[],backendMode:'none'};
+ assert.deepEqual(normalizeSelection(selection),selection);
+ const h=selectiveHarness(selection);
+ assert.deepEqual(h.receipt.requiredJobs,['guided-forms-and-discovery']);
+ assert.equal(h.receipt.backendMode,'none');assert.equal((await h.execute()).reuse,true);
+ for(const required of [selected,{mode:'selected',jobs:['build-and-test'],browserGroups:[],backendMode:'unit'},FULL_SELECTION]){
+  h.selection=required;assert.equal((await h.execute()).reuse,false);
+ }
+ const full=harness();full.selection=selection;assert.equal((await full.execute()).reuse,true);
+ const missing=selectedNeeds(identity,selection);missing['guided-forms-and-discovery'].result='skipped';
+ assert.throws(()=>makeValidationReceipt({context:context(),...identity,runAttempt:1,needs:missing}));
 });
 
 test('missing policy producer identities cannot authorize reuse',async()=>{
@@ -221,6 +287,10 @@ for(const [label,mutate]of [
  ['different workflow blob',h=>h.receipt.workflowBlobSha='0'.repeat(40)],
  ['different policy',h=>h.receipt.policy='old-policy'],
  ['old schema',h=>h.receipt.schemaVersion=1],
+ ['old selective schema',h=>h.receipt.schemaVersion=2],
+ ['missing backend coverage',h=>delete h.receipt.backendMode],
+ ['unknown backend coverage',h=>h.receipt.backendMode='unknown'],
+ ['unit coverage relabelled full',h=>h.receipt.backendMode='unit'],
  ['wrong run identity',h=>h.receipt.sourceRunId=901],
  ['wrong run attempt',h=>h.receipt.sourceAttempt=1],
  ['wrong repository',h=>h.receipt.repositoryId='123'],
