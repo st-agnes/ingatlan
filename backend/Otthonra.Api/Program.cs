@@ -88,6 +88,7 @@ builder.Services.AddAuthorization(options => {
 });
 builder.Services.AddApiResponseCompression();
 builder.Services.AddLikeRefunds(builder.Configuration);
+builder.Services.AddTestEmailScenarios(builder.Configuration, deployment, development, databaseDeployment);
 builder.Services.AddSellerFeedback();
 builder.Services.AddPublicLanding(builder.Configuration);
 builder.Services.AddSingleton(SeoSettings.From(builder.Configuration, deployment));
@@ -161,6 +162,8 @@ if (databaseDeployment is null && builder.Configuration.GetValue<bool>("Database
     else if (development && builder.Configuration.GetValue<bool>("Database:SeedDemo")) await Seed.Run(db);
     // Disposable local/CI resets clear mapped rows, including the publication clock.
     await DiscoveryAlerts.EnsureSchemaAsync(db);
+    if (deployment.IsTest && builder.Configuration.GetValue<bool>("Database:SeedTestFixtures"))
+        await TestEmailScenarios.EnsureSchemaAsync(db);
     await ActivityNotificationBackfill.RunAsync(db, deployment.IsTest ? builder.Configuration["K_REVISION"] ?? TestDataSeed.CatalogVersion : "existing");
     if (app.Services.GetRequiredService<PropertyImageSettings>().Enabled && await PropertyPhotos.BackfillFingerprintsAsync(db,
         app.Services.GetRequiredService<R2PhotoStorage>(), app.Services.GetRequiredService<PropertyImageProcessor>()))
@@ -168,6 +171,7 @@ if (databaseDeployment is null && builder.Configuration.GetValue<bool>("Database
     await PropertyDuplicates.BackfillAsync(db, DateTime.UtcNow);
 }
 app.MapLikeRefunds();
+app.MapTestEmailScenarios();
 app.MapPublicLanding();
 app.MapPublicListings();
 app.MapPublicSeoListings();

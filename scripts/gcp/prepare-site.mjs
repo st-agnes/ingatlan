@@ -54,7 +54,7 @@ export const DEV_SES_EMAIL = Object.freeze({
 });
 const emailFields = ['emailEnabled', ...Object.keys(DEV_SES_EMAIL), 'emailFromAddress', 'emailFromName', 'emailPublicOrigin', 'emailAllowedRecipients'];
 const optionalEmailFields = ['emailDevRecipient'];
-const configFields = new Set(['projectId', 'projectNumber', 'region', 'serviceName', 'registry', 'sqlInstance', 'connectionName', 'databaseName', 'databaseUser', 'mysqlSecret', 'jwtSecret', 'googleGeocodingSecret', 'siteId', 'runtimeServiceAccount', 'deployServiceAccount', 'workloadIdentityProvider', ...Object.keys(DEV_PROPERTY_IMAGES), ...emailFields, ...optionalEmailFields]);
+const configFields = new Set(['projectId', 'projectNumber', 'region', 'serviceName', 'registry', 'sqlInstance', 'connectionName', 'databaseName', 'databaseUser', 'mysqlSecret', 'jwtSecret', 'googleGeocodingSecret', 'siteId', 'runtimeServiceAccount', 'deployServiceAccount', 'workloadIdentityProvider', 'emailTestScenarios', ...Object.keys(DEV_PROPERTY_IMAGES), ...emailFields, ...optionalEmailFields]);
 
 // Test delivery is deliberately limited to explicit real mailboxes. Selectors
 // never contain AWS credential values, and errors never echo supplied values.
@@ -112,6 +112,10 @@ export function validateDevConfig(input) {
       config.emailDevRecipient = config.emailDevRecipient.trim().toLowerCase();
     }
   }
+  if (Object.hasOwn(config, 'emailTestScenarios') && typeof config.emailTestScenarios !== 'boolean')
+    throw new Error('The deployment-only emailTestScenarios selector must be a boolean.');
+  if (config.emailTestScenarios === true && (config.emailEnabled !== true || !config.emailDevRecipient))
+    throw new Error('Test emails require enabled SES delivery and an explicit allowlisted DEV recipient.');
   const account = role => `otthonra-${role}-dev@${config.projectId}.iam.gserviceaccount.com`;
   if (config.runtimeServiceAccount !== account('runtime') || config.deployServiceAccount !== account('deploy')) throw new Error('Unexpected development service account.');
   if (config.workloadIdentityProvider !== `projects/${config.projectNumber}/locations/global/workloadIdentityPools/otthonra-dev/providers/github`) throw new Error('Unexpected development Workload Identity provider.');

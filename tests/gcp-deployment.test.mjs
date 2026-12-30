@@ -520,3 +520,10 @@ test('the pinned Firebase process receives the selected quota project and isolat
     assert.equal(result.stdout, 'different-project-123|/prior/firebase');
   } finally { await rm(workspace, {recursive: true, force: true}); }
 });
+
+
+test('timed test emails require an explicit boolean and the existing enabled SES redirect',()=>{
+ assert.equal(validateDevConfig({...config,emailTestScenarios:false}).emailTestScenarios,false);const enabled={...config,...sesConfig,emailDevRecipient:'tester@lakaspiac.com',emailTestScenarios:true};assert.equal(validateDevConfig(enabled).emailTestScenarios,true);
+ for(const emailTestScenarios of ['true','false',1,null,{},[]])assert.throws(()=>validateDevConfig({...enabled,emailTestScenarios}),/selector must be a boolean/);
+ for(const value of [{...config,emailTestScenarios:true},{...config,...sesConfig,emailTestScenarios:true},{...enabled,emailEnabled:false}])assert.throws(()=>validateDevConfig(value),/Test emails require/);
+});

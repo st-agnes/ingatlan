@@ -171,11 +171,33 @@ A küldési szándékot az adatbázis outboxa tárolja, a backend dolgozza fel. 
 
 A levelek HTML-címe a tárgy márkaelőtag nélküli része. Közvetlenül alatta normál betűmérettel a „Kedves [keresztnév],” megszólítás szerepel. Az „Üdvözlettel: / A lakáspiac.com csapata” aláírást közös lábléc követi a sötét–narancs logófelirattal és az „Ahol a jó üzlet rád talál.” szlogennel. Az értesítő levelek leiratkozási linkje egyszer, kisebb, visszafogott szövegként ebben a láblécben található; a fiókmegerősítő és jelszó-visszaállító leveleken nincs ilyen link. A hirdetéscímekhez nem adunk névelőt vagy idézőjelet. A kapcsolatfelvételi levelek időpontjai mellett a Megtekintem gomb, az üzenetes levelekben Megtekintés gomb szerepel. A hirdetéscímeket, pénzmozgásokat és visszajelzési adatokat a konkrét értesítés forrásából töltjük, az éppen aktív profiltól függetlenül. A statisztika, felfedezés és képszerkesztő gombjai az adott saját profilhoz, a pénzügyi gombok a Pénzügyeim oldalra vezetnek.
 
+Kölcsönös érdeklődés létrejöttekor az éppen elfogadó fél nem kap külön emailt a saját döntéséről; csak a másik félnek készül ilyen levél, ha az értesítési beállításai engedik. Az alkalmazáson belüli értesítés és azonnali visszajelzés mindkét oldalon megmarad.
+
 A fizetett képek lejáratáról szóló levél jelzi a végleges törlésig hátralévő, legfeljebb 14 napos megújítási lehetőséget. A Képek megújítása gomb az adott hirdetés képszerkesztő oldalát nyitja; önmagában nem vásárol újra képet és nem von le kreditet. A lejárat előtti figyelmeztetést nem használjuk, a korábbi lejárat utáni újravásárlási szabályok megmaradnak.
 
 Cloud Run nulla példányra skálázhat, ezért a küldési feldolgozás nem támaszkodhat kizárólag egy folyamatosan futó memóriabeli időzítőre. A meglévő, óránként UTC `:17`-kor futó `otthonra-refunds-dev` Scheduler-feladat adja az időzített felébresztést és az esedékes háttérmunka pótlását. A beállítás nem hoz létre külön SES-es Scheduler-feladatot vagy állandóan futó API-példányt. A feladat működésének és jogosultságainak leírása a [Google Cloud útmutatóban](GOOGLE-CLOUD-TEST.md#frissítés-az-automatikus-kreditvisszatérítéshez) található.
 
 Az új ajánlásokról szóló leveleket körülbelül napi összesítésként küldjük: a feldolgozás 23 órás összevonási ablakkal és címzettenkénti várakozással dolgozik. Az óránként sikeresen futó háttérellenőrzés mellett az esedékes küldés legfeljebb körülbelül egy napon belül megtörténik; időzítő- vagy szolgáltatáskiesés ezt késleltetheti. Egy értesítő levél `/#notifications?notification=<GUID>` hivatkozása a bejelentkezés és szükség esetén az email-megerősítés után az adott fiókhoz tartozó eseményt nyitja meg. A kérelem Elfogadom/Elutasítom gombjai az alkalmazásban megerősítést kérnek, a levél vagy a link előnézete nem hoz döntést. Az üzenetes gombok az értesítés pontos beszélgetéséhez vezetnek. Egy félbehagyott helyi hirdetéspiszkozatot ez a belépési útvonal nem ment el automatikusan.
+
+## 8. Telepítéshez kötött TEST levélesetek
+
+A **Deploy Google Cloud test** workflow **Test emails** jelölője alapból ki van kapcsolva. Csak az adott telepítéshez kapcsolja be az előkészített, időzített levéleseteket. Szükséges a működő SES-konfiguráció és az `emailAllowedRecipients` listában szereplő `emailDevRecipient` átirányítás. A jelölő kihagyása minden új kiadás ideiglenes `emailTestScenarios` értékét `false`-ra állítja, akkor is, ha egy régebbi konfigurációban `true` maradt; a mentett manifestet nem írja át.
+
+A levélesetek élesítése az API és a Hosting sikeres ellenőrzése után történik. A workflow ekkor kér egy friss, a rögzített TEST API-címre szóló Google ID tokent a meglévő telepítési szolgáltatásfiókhoz. Egy védett POST élesíti az aktuális revízió próbáját, a futtató egyszer megvárja a szerver által visszaadott határidőt és további öt másodpercet — első futáskor körülbelül 65 másodpercet —, majd egy második POST feldolgozza az esedékes eseteket. Nem készül új Cloud Scheduler-feladat, állandó időzítő, szolgáltatásfiók vagy IAM-jogosultság. Az inicializáló nem kapja meg sem a próbafuttatás kapcsolóját, sem az SES kulcsait; a célzott fiók beállításait csak a kiadás utáni élesítés módosítja.
+
+Az `aktivitas-elado@otthonra.local` fiók minden emailes értesítési beállítása ki van kapcsolva az új TEST-adatbetöltés után. A bejelölt próba bekapcsolja ezeket, és „Időzített e-mail-próba:” kezdetű saját ingatlant és keresést készít; a fiók korábbi aktív profilját megtartja. Az egyszeri feldolgozás hét levelet készít: képlejárat, meg nem nézett elküldött kérelem utáni kredit-visszatérítés, bejövő kérelem lejárati figyelmeztetése, visszajelzés-csomag lejárata és visszatérítése, valamint új találat a saját ingatlanhoz és a saját kereséshez. A kapcsoló nélkül ezek a külön próbaadatok és az egyszeri feldolgozás nem jönnek létre.
+
+Az események a szokásos backend-szabályokkal keletkeznek. Csak ennek a próbának a levelei kapnak azonnali, külön kézbesítést, hogy mindkét új találati levél megvizsgálható legyen; a rendes napi összevonás, az óránkénti ellenőrzés és a többi fiók beállításai változatlanok. A próba közben kikapcsolt értesítést vagy már elolvasott eseményt a küldés továbbra is kihagyja.
+
+Cloud Shellből ugyanez kifejezetten kérhető a szokásos kapcsolók mellett:
+
+```bash
+bash scripts/gcp/run-dev.sh --deploy-only --ses-email --test-emails
+```
+
+A többi használt kapcsolót, például a `--r2-images` és `--google-geocoding` értékeket tartsd meg. A parancssori útvonal még az adatbázis vagy az alkalmazás módosítása előtt ellenőrzi, hogy az aktuális Google-fiók képes-e ID tokent kérni a meglévő `otthonra-deploy-dev` szolgáltatásfiók nevében. Ha erre nincs jogosultsága, a parancs megáll, és a támogatott GitHub-workflow használatát kéri; nem ad magának új jogosultságot. A tényleges feldolgozáshoz az ellenőrzött telepítés után új tokent kér. A workflow belső `--defer-test-emails` kapcsolója csak a késői OIDC-hitelesítéshez szükséges átadást készíti elő.
+
+Egy bizonytalan hálózati vagy HTTP-hibára a futtató nem ismétli meg automatikusan a módosító kérést. Azonos revízió kézi ismétlése a szerver eredeti határidejét és egyszeri bizonylatait használja; egy már befejezett próba nem indít új levélküldést. A napló csak az állapotot és összesített darabszámokat tartalmazza, tokent, címzettet és levéltartalmat nem. A kapcsoló egy későbbi tényleges TEST telepítéskor valódi leveleket küldhet az engedélyezett átirányítási címre; az automatizált tesztek kizárólag helyettesített HTTP- és Google-parancsokkal ellenőrzik ezt az útvonalat.
 
 ## Helyi fejlesztés
 

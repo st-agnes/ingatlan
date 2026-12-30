@@ -48,6 +48,7 @@ public static class TestDataSeed
         bytes[8] = (byte)((bytes[8] & 0x3f) | 0x80);
         return Guid.ParseExact(Convert.ToHexString(bytes), "N");
     }
+    public static string LockName(string database) => "otthonra-test-seed-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(database)))[..24];
 
     /// <summary>Fully validate and construct the fixture graph before touching existing data.</summary>
     public static TestDataPlan BuildPlan(TestFixtureCatalog catalog)
@@ -82,6 +83,7 @@ public static class TestDataSeed
                 PasswordHash = Passwords.Hash(catalog.Password), EmailVerifiedAt = now, Credits = startingCredits, CreatedAt = now
             };
             users.Add(definition.Key, user);
+            if (definition.Key == "activityseller") TestEmailScenarios.SetPreferences(user, false);
             credits.Add(new CreditEntry {
                 Id = StableId("credit:" + definition.Key), UserId = user.Id, Amount = startingCredits,
                 Description = "Kezdő tesztkreditek – valódi fizetés nélkül", CreatedAt = now
@@ -278,7 +280,7 @@ public static class TestDataSeed
         var connection = db.Database.GetDbConnection();
         var openedHere = connection.State != ConnectionState.Open;
         if (openedHere) await db.Database.OpenConnectionAsync(cancellationToken);
-        var lockName = "otthonra-test-seed-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(connection.Database)))[..24];
+        var lockName = LockName(connection.Database);
         var acquired = false;
         try
         {

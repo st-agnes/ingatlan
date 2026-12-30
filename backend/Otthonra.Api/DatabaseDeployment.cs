@@ -108,6 +108,7 @@ public static class DatabaseDeployment
                 await StreetData.InitializeAsync(db, cancellationToken);
                 if (settings.SeedTestFixtures)
                 {
+                    await TestEmailScenarios.EnsureSchemaAsync(db, cancellationToken);
                     await TestDataSeed.RunAsync(db, deployment, settings.DeploymentId, cancellationToken, resetTestPhotos);
                     // A failed deployment can have committed its seed receipt
                     // before a newer failed deployment resets again. Retrying

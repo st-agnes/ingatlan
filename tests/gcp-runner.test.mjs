@@ -244,3 +244,11 @@ test('SES, R2 and geocoding opt-ins preserve the exact image independently of ar
     });
   }
 });
+
+
+test('test emails are opt-in and forwarded only for this explicit deploy invocation',async()=>{
+ await fixture('echo bootstrap-done','printf "%s\\n" "$@" > DEPLOY_ARGS\necho "Test application ready: https://otthonra-dev-123456789012.web.app/"',async({root,run})=>{
+  let result=run('--deploy-only','--test-emails');assert.equal(result.status,0,result.stderr);assert.equal(await readFile(join(root,'DEPLOY_ARGS'),'utf8'),'--test-emails\n');
+  result=run('--deploy-only');assert.equal(result.status,0,result.stderr);assert.equal(await readFile(join(root,'DEPLOY_ARGS'),'utf8'),'\n');
+ });
+});

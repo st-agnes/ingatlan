@@ -329,9 +329,11 @@ public sealed class UserReport
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 
-public sealed class AppDb(DbContextOptions<AppDb> options, EmailSettings? emailSettings = null) : DbContext(options)
+public sealed class AppDb(DbContextOptions<AppDb> options, EmailSettings? emailSettings = null,
+    TestEmailScenariosSettings? testEmailScenarios = null) : DbContext(options)
 {
     public EmailSettings? EmailSettings { get; } = emailSettings;
+    public TestEmailScenariosSettings? TestEmailScenarios { get; } = testEmailScenarios;
     public bool SuppressEmailCapture { get; set; }
     private static readonly string[] PropertyAddressFields = [nameof(Property.StreetId), nameof(Property.City), nameof(Property.District),
         nameof(Property.LocationId), nameof(Property.HouseNumber), nameof(Property.PostalCode), nameof(Property.NoPostalAddress), nameof(Property.Type)];

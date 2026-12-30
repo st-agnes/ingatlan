@@ -1,4 +1,5 @@
 using System.Data;
+using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
@@ -37,7 +38,7 @@ public sealed class EmailDeliveryService(IServiceScopeFactory scopes, EmailSetti
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct); timeout.CancelAfter(TimeSpan.FromSeconds(accountUserId is null ? 45 : 10));
             await using var scope = scopes.CreateAsyncScope(); var db = scope.ServiceProvider.GetRequiredService<AppDb>();
             var now = clock.GetUtcNow().UtcDateTime;
-            var query = db.Set<EmailOutboxItem>().AsNoTracking().Where(row => row.AvailableAt <= now
+            var query = db.Set<EmailOutboxItem>().AsNoTracking().Where(row => !row.EventKey.StartsWith(TestEmailScenarios.OutboxMarker) && row.AvailableAt <= now
                 && (row.Status == "queued" || row.Status == "leased" && row.LeaseUntil <= now));
             if (accountUserId is not null) query = query.Where(row => row.UserId == accountUserId && (row.Category == "verify" || row.Category == "reset"));
             var heads = await query.OrderBy(row => row.AvailableAt).ThenBy(row => row.Id).Take(40)
@@ -67,6 +68,53 @@ public sealed class EmailDeliveryService(IServiceScopeFactory scopes, EmailSetti
         }
         finally { if (ownsScan) running.Release(); }
     }
+    // Called only by the deployment-fenced TEST scenario service. Scenario rows
+    // keep the normal recipient/preferences/read/provider checks, but each event
+    // has its own outbox lease and never changes the ordinary category cooldown.
+    internal async Task<int> RunTestScenarioAsync(string deploymentId, Guid[] notificationIds, CancellationToken ct)
+    {
+        if (!settings.Ready || notificationIds.Length is < 1 or > TestEmailScenarios.ExpectedNotifications) return 0;
+        await using var scope = scopes.CreateAsyncScope(); var db = scope.ServiceProvider.GetRequiredService<AppDb>();
+        if (db.TestEmailScenarios is not { Enabled: true } configured || configured.DeploymentId != deploymentId) return 0;
+        await TestEmailScenarios.ValidateCurrentAsync(db, deploymentId, ct);
+        var prefix = TestEmailScenarios.OutboxPrefix(deploymentId);
+        var approved = await TestEmailScenarios.NotificationQuery(db, deploymentId).Where(row => notificationIds.Contains(row.Id))
+            .Select(row => row.Id).ToArrayAsync(ct);
+        var now = clock.GetUtcNow().UtcDateTime;
+        var candidates = await db.Set<EmailOutboxItem>().AsNoTracking().Where(row => row.UserId == TestEmailScenarios.RecipientId
+            && row.EventKey.StartsWith(prefix) && row.NotificationId != null && approved.Contains(row.NotificationId.Value)
+            && (row.Status == "queued" && (row.Attempts == 0 || row.AvailableAt <= now) || row.Status == "leased" && row.LeaseUntil <= now))
+            .OrderBy(row => row.CreatedAt).ThenBy(row => row.Id).Select(row => row.Id).Take(TestEmailScenarios.ExpectedNotifications).ToArrayAsync(ct);
+        var sent = 0; var elapsed = Stopwatch.StartNew();
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct); budget.CancelAfter(TimeSpan.FromSeconds(45));
+        try
+        {
+            for (var index = 0; index < candidates.Length; index++)
+            {
+                if (elapsed.Elapsed > TimeSpan.FromSeconds(30)) break;
+                // SES sandbox permits one message per second. Capture transports
+                // never contact SES and need no real-time pause in CI.
+                if (index > 0 && !settings.Capture) await Task.Delay(TimeSpan.FromMilliseconds(1100), budget.Token);
+                await using (var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, budget.Token))
+                {
+                    _ = await ActivityNotifications.LockUsersAsync(db, [TestEmailScenarios.RecipientId], budget.Token);
+                    var row = (await db.Set<EmailOutboxItem>().FromSqlInterpolated($"SELECT * FROM `EmailOutbox` WHERE `Id`={candidates[index]} FOR UPDATE").ToListAsync(budget.Token)).SingleOrDefault();
+                    now = clock.GetUtcNow().UtcDateTime;
+                    if (row is null || row.UserId != TestEmailScenarios.RecipientId || !row.EventKey.StartsWith(prefix, StringComparison.Ordinal)
+                        || row.NotificationId is not Guid noteId || !approved.Contains(noteId)
+                        || !(row.Status == "queued" && (row.Attempts == 0 || row.AvailableAt <= now) || row.Status == "leased" && row.LeaseUntil <= now))
+                    { await tx.CommitAsync(budget.Token); db.ChangeTracker.Clear(); continue; }
+                    row.Status = "leased"; row.LeaseId = Guid.NewGuid(); row.LeaseUntil = now.AddMinutes(2); row.Attempts++;
+                    await db.SaveChangesAsync(budget.Token); await tx.CommitAsync(budget.Token);
+                }
+                var leased = db.Set<EmailOutboxItem>().Local.Single(row => row.Id == candidates[index]);
+                sent += await DeliverAsync(db, [leased], budget.Token, scenario: true);
+                db.ChangeTracker.Clear();
+            }
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+        return sent;
+    }
     private static TimeSpan Cooldown(string category) => category switch { "message" => TimeSpan.FromMinutes(15), "discovery" => TimeSpan.FromHours(23), _ => TimeSpan.Zero };
     private async Task<EmailOutboxItem[]> ClaimAsync(AppDb db, Guid userId, string category, DateTime now, CancellationToken ct)
     {
@@ -79,14 +127,14 @@ public sealed class EmailDeliveryService(IServiceScopeFactory scopes, EmailSetti
         var earliest = state.LastSentAt?.Add(Cooldown(category));
         if (earliest > now)
         {
-            await db.Set<EmailOutboxItem>().Where(row => row.UserId == userId && row.Category == category && row.Status == "queued" && row.AvailableAt < earliest)
+            await db.Set<EmailOutboxItem>().Where(row => row.UserId == userId && row.Category == category && !row.EventKey.StartsWith(TestEmailScenarios.OutboxMarker) && row.Status == "queued" && row.AvailableAt < earliest)
                 .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.AvailableAt, earliest!.Value), ct);
             await tx.CommitAsync(ct); return [];
         }
         var account = category is "verify" or "reset";
         var pending = account
-            ? db.Set<EmailOutboxItem>().FromSqlInterpolated($"SELECT * FROM `EmailOutbox` WHERE `UserId` = {userId} AND `Category` = {category} AND `AvailableAt` <= {now} AND (`Status` = 'queued' OR (`Status` = 'leased' AND `LeaseUntil` <= {now})) ORDER BY `CreatedAt` DESC,`Id` DESC LIMIT 50 FOR UPDATE")
-            : db.Set<EmailOutboxItem>().FromSqlInterpolated($"SELECT * FROM `EmailOutbox` WHERE `UserId` = {userId} AND `Category` = {category} AND `AvailableAt` <= {now} AND (`Status` = 'queued' OR (`Status` = 'leased' AND `LeaseUntil` <= {now})) ORDER BY `AvailableAt`,`Id` LIMIT 50 FOR UPDATE");
+            ? db.Set<EmailOutboxItem>().FromSqlInterpolated($"SELECT * FROM `EmailOutbox` WHERE `UserId` = {userId} AND `Category` = {category} AND `EventKey` NOT LIKE 'test-email:%' AND `AvailableAt` <= {now} AND (`Status` = 'queued' OR (`Status` = 'leased' AND `LeaseUntil` <= {now})) ORDER BY `CreatedAt` DESC,`Id` DESC LIMIT 50 FOR UPDATE")
+            : db.Set<EmailOutboxItem>().FromSqlInterpolated($"SELECT * FROM `EmailOutbox` WHERE `UserId` = {userId} AND `Category` = {category} AND `EventKey` NOT LIKE 'test-email:%' AND `AvailableAt` <= {now} AND (`Status` = 'queued' OR (`Status` = 'leased' AND `LeaseUntil` <= {now})) ORDER BY `AvailableAt`,`Id` LIMIT 50 FOR UPDATE");
         var rows = await pending.ToArrayAsync(ct);
         // Only the newest account challenge can remain valid. Deliver it now,
         // suppressing a bounded stale backlog in the same attempt, not next hour.
@@ -96,7 +144,7 @@ public sealed class EmailDeliveryService(IServiceScopeFactory scopes, EmailSetti
         foreach (var row in rows) { row.Status = "leased"; row.LeaseId = lease; row.LeaseUntil = state.LeaseUntil; row.Attempts++; }
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); return rows;
     }
-    private async Task<int> DeliverAsync(AppDb db, EmailOutboxItem[] batch, CancellationToken ct)
+    private async Task<int> DeliverAsync(AppDb db, EmailOutboxItem[] batch, CancellationToken ct, bool scenario = false)
     {
         var first = batch[0]; var now = clock.GetUtcNow().UtcDateTime;
         try
@@ -135,7 +183,9 @@ public sealed class EmailDeliveryService(IServiceScopeFactory scopes, EmailSetti
                 acknowledgement = await transport.SendAsync(outgoing, deliveryTimeout.Token);
                 foreach (var row in valid) { row.Status = "sent"; row.SentAt = now; row.ProviderMessageId = acknowledgement; if (!settings.Capture) row.ProtectedToken = null; row.LastErrorCode = null; }
             }
-            await CompleteAsync(db, batch, acknowledgement is not null, now, ct); return acknowledgement is null ? 0 : 1;
+            if (scenario) await CompleteScenarioAsync(db, batch, ct);
+            else await CompleteAsync(db, batch, acknowledgement is not null, now, ct);
+            return acknowledgement is null ? 0 : 1;
         }
         catch (Exception error) when (error is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -146,10 +196,24 @@ public sealed class EmailDeliveryService(IServiceScopeFactory scopes, EmailSetti
                 row.LastErrorCode = error is CryptographicException or FormatException ? "invalid_payload" : "delivery_retry";
                 if (row.Status == "failed") row.ProtectedToken = null;
             }
-            await CompleteAsync(db, batch, false, now, ct); return 0;
+            if (scenario) await CompleteScenarioAsync(db, batch, ct);
+            else await CompleteAsync(db, batch, false, now, ct);
+            return 0;
         }
     }
     private static void Suppress(EmailOutboxItem row) { row.Status = "suppressed"; row.ProtectedToken = null; row.LastErrorCode = null; }
+    private static async Task CompleteScenarioAsync(AppDb db, EmailOutboxItem[] batch, CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+        _ = await ActivityNotifications.LockUsersAsync(db, [TestEmailScenarios.RecipientId], ct);
+        foreach (var row in batch)
+            await db.Set<EmailOutboxItem>().Where(item => item.Id == row.Id && item.UserId == TestEmailScenarios.RecipientId
+                && item.LeaseId == row.LeaseId && item.Status == "leased" && item.EventKey.StartsWith(TestEmailScenarios.OutboxMarker))
+                .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.Status, row.Status).SetProperty(item => item.AvailableAt, row.AvailableAt)
+                    .SetProperty(item => item.SentAt, row.SentAt).SetProperty(item => item.ProviderMessageId, row.ProviderMessageId)
+                    .SetProperty(item => item.ProtectedToken, row.ProtectedToken).SetProperty(item => item.LastErrorCode, row.LastErrorCode), ct);
+        await tx.CommitAsync(ct);
+    }
     private static async Task CompleteAsync(AppDb db, EmailOutboxItem[] batch, bool sent, DateTime now, CancellationToken ct)
     {
         var first = batch[0]; var lease = first.LeaseId;

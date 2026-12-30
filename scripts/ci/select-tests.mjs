@@ -68,7 +68,7 @@ assign([
   'tests/campaign-pages.test.mjs', 'tests/public-pages.test.mjs',
   'tests/listing-navigation.test.mjs', 'tests/profile-switch-progress.test.mjs', 'tests/gcp-deployment.test.mjs',
   'tests/gcp-verification.test.mjs', 'tests/gcp-ci-validation.test.mjs',
-  'tests/gcp-run-config.test.mjs', 'tests/gcp-initializer.test.mjs',
+  'tests/gcp-run-config.test.mjs', 'tests/gcp-test-emails.test.mjs', 'tests/gcp-initializer.test.mjs',
   'tests/gcp-bootstrap.test.mjs', 'tests/gcp-mysql.test.mjs', 'tests/gcp-firebase.test.mjs',
   'tests/gcp-runner.test.mjs', 'tests/gcp-push.test.mjs', 'tests/gcp-status.test.mjs',
   'tests/gcp-seed.test.mjs', 'tests/demo-data.test.mjs', 'tests/startup-seed-packaging.test.mjs',
@@ -122,7 +122,7 @@ assign([
   'PublicProfileTests', 'PublicSeoTests', 'PublicSitemapTests', 'RecommendationQueryTests', 'RequiredPropertyAttributesTests', 'SchemaAndInputTests',
   'SearchLocationIndexTests', 'SellerFeedbackPolicyTests', 'SellerFeedbackSchemaTests',
   'SellerFormTests', 'StreetCatalogTests', 'StreetMatchingTests',
-  'TestActivitySeedTests', 'TestDataSeedTests', 'UserNameTests'
+  'TestActivitySeedTests', 'TestDataSeedTests', 'TestEmailScenariosTests', 'UserNameTests'
 ].map(name => `backend/Otthonra.Tests/${name}.cs`), ['build-and-test']);
 assign(['backend/Otthonra.Tests/TransactionalEmailTests.cs'], ['build-and-test'], [], 'unit');
 assign(['backend/smoke-address.mjs'], ['postal-street-integration', 'onboarding-integration', 'build-and-test']);
@@ -139,7 +139,7 @@ export const SOURCE_OWNERS = Object.freeze({
   ...Object.fromEntries(EMAIL_BACKEND_PATHS.map(path => [path, ownership(['build-and-test'], [], 'unit')])),
   // These helpers validate/render local deployment configuration, not API or SQL.
   ...Object.fromEntries([
-    'scripts/gcp/bootstrap-dev.py', 'scripts/gcp/prepare-run.mjs', 'scripts/gcp/prepare-site.mjs'
+    'scripts/gcp/bootstrap-dev.py', 'scripts/gcp/prepare-run.mjs', 'scripts/gcp/prepare-site.mjs', 'scripts/gcp/run-test-emails.mjs'
   ].map(path => [path, ownership(['static-checks'])])),
   // This module also supplies demo matching geometry. Exercise every client
   // consumer plus the static matching/model contracts, without starting SQL.
@@ -199,6 +199,8 @@ export const FULL_VALIDATION_PATHS = Object.freeze([
   'backend/Otthonra.Api/PropertyAddressValidation.cs',
   'backend/Otthonra.Api/PropertyMapLocation.cs',
   'backend/Otthonra.Api/CommercialAttributes.cs',
+  // Timed TEST fixtures exercise persisted lifecycle, matching and deployment fencing.
+  'backend/Otthonra.Api/TestEmailScenarios.cs',
   'backend/Otthonra.Api/Data/test-property-addresses.json',
   'backend/Otthonra.Api/CreditPricing.cs', 'backend/Otthonra.Api/PropertyPhotoTerms.cs', 'backend/Otthonra.Api/PropertyPhotoPurchases.cs',
   'backend/Otthonra.Api/PropertyPhotos.cs', 'backend/Otthonra.Api/R2PhotoStorage.cs', 'backend/Otthonra.Api/PropertyImageProcessor.cs',
