@@ -15,6 +15,7 @@ namespace Otthonra.Tests;
 
 public sealed class TransactionalEmailTests
 {
+    private const string DefaultGreeting = "Kedves Felhasználó,\n\n";
     private static readonly EmailSecrets Secrets = new("private-test-key-purpose-separation-0123456789");
     private static EmailSettings Settings() => new(true, "eu-central-1", "noreply@lakaspiac.com", "lakáspiac.com", "https://lakaspiac.com/", "key", "secret", true, ["owner@example.com"]);
     private static EmailSettings DevSettings(string? recipient = "dev-inbox@example.com", string environment = "test", bool development = false, bool capture = false)
@@ -171,7 +172,8 @@ public sealed class TransactionalEmailTests
         Assert.Contains("\n\n123456", mail.Text); Assert.Contains("123456", mail.Html); Assert.Contains("monospace", mail.Html); Assert.DoesNotContain("másol", mail.Html, StringComparison.OrdinalIgnoreCase);
         var links = System.Text.RegularExpressions.Regex.Matches(mail.Text, @"https://lakaspiac\.com/#verify-email\?token=([A-Za-z0-9_-]+)");
         var link = Assert.Single(links.Cast<System.Text.RegularExpressions.Match>());
-        Assert.Equal(1, System.Text.RegularExpressions.Regex.Matches(mail.Html, "<a\\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Count);
+        Assert.Equal(1, System.Text.RegularExpressions.Regex.Matches(mail.Html, "#verify-email\\?token=").Count);
+        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(mail.Html, "<a\\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Count);
         Assert.Contains(link.Value, mail.Html); Assert.DoesNotContain("#reset-password", mail.Text); Assert.DoesNotContain("#email-unsubscribe", mail.Text);
         var proof = AccountEmail.DecodeVerificationLink(link.Groups[1].Value, Secrets, now);
         Assert.Equal(user.Id, proof.UserId); Assert.Equal(user.Email, proof.Email); Assert.Equal(row.EventKey[8..], proof.ChallengeHash);
@@ -251,7 +253,7 @@ public sealed class TransactionalEmailTests
         Assert.Equal(400, Assert.Throws<ApiException>(() => AccountEmail.VerificationLink(user, row, Settings(), Secrets)).Status);
     }
     [Theory]
-    [InlineData("incoming_like", "contact", null, "Júlia fel szeretné venni veled a kapcsolatot")]
+    [InlineData("incoming_like", "contact", null, "Júlia szeretné felvenni veled a kapcsolatot")]
     [InlineData("incoming_expiring", "contact", null, "Júlia kapcsolatfelvételi kérelme 24 órán belül lejár!")]
     [InlineData("match_created", "match", null, "Kölcsönös az érdeklődés - Júlia és te most már felvehetitek a kapcsolatot!")]
     [InlineData("message_received", "message", null, "Júlia üzenetet küldött neked")]
@@ -282,7 +284,7 @@ public sealed class TransactionalEmailTests
             Assert.Equal("Valaki üzenetet küldött neked", TransactionalEmail.Subject("message", notification, name));
     }
     [Theory]
-    [InlineData("incoming_like", "contact", "Valaki fel szeretné venni veled a kapcsolatot")]
+    [InlineData("incoming_like", "contact", "Valaki szeretné felvenni veled a kapcsolatot")]
     [InlineData("incoming_expiring", "contact", "Valaki kapcsolatfelvételi kérelme 24 órán belül lejár!")]
     [InlineData("match_created", "match", "Kölcsönös az érdeklődés - Valaki és te most már felvehetitek a kapcsolatot!")]
     [InlineData("message_received", "message", "Valaki üzenetet küldött neked")]
@@ -335,7 +337,7 @@ public sealed class TransactionalEmailTests
         else if (mismatch == "notification") notification.Id = Guid.NewGuid();
         else notification.UserId = Guid.NewGuid();
         var mail = EmailDeliveryService.Compose(user, [row], Settings(), Secrets, DateTime.UtcNow, notification, "Júlia");
-        Assert.Equal("lakáspiac.com – Olvasatlan üzeneted érkezett", mail.Subject);
+        Assert.Equal("lakáspiac.com – Új üzeneted érkezett", mail.Subject);
         Assert.DoesNotContain("Júlia", mail.Subject);
         Assert.Contains("#notifications?notification=" + row.NotificationId, mail.Text);
     }
@@ -374,11 +376,18 @@ public sealed class TransactionalEmailTests
         var baseLink = "https://lakaspiac.com/#notifications?notification=" + notification.Id;
         var ownLink = "https://lakaspiac.com/ingatlan/" + ownKey; var otherLink = "https://lakaspiac.com/kereses/" + otherKey;
         Assert.Contains("Júlia kapcsolatfelvételi kérelmet küldött neked", mail.Text);
-        Assert.Contains("Saját hirdetésed: " + ownLink, mail.Text); Assert.Contains("Megtekintés: " + otherLink, mail.Text);
+        Assert.Contains("Saját hirdetésed: " + ownLink, mail.Text); Assert.Contains("Megtekintem: " + otherLink, mail.Text);
+        Assert.StartsWith(DefaultGreeting + "Júlia kapcsolatfelvételi kérelmet küldött neked " + context.OwnTitle + " című", mail.Text);
+        Assert.DoesNotContain("„" + context.OwnTitle + "”", mail.Text);
         Assert.Contains("Elfogadom: " + baseLink + "&action=accept", mail.Text);
         Assert.Contains("Elutasítom: " + baseLink + "&action=reject", mail.Text);
         Assert.Contains(System.Net.WebUtility.HtmlEncode(context.OwnTitle), mail.Html); Assert.DoesNotContain(context.OwnTitle, mail.Html);
         Assert.Contains("href=\"" + ownLink + "\"", mail.Html); Assert.Contains("href=\"" + otherLink + "\"", mail.Html);
+        var dateTable = System.Text.RegularExpressions.Regex.Match(mail.Html, "<table\\b[^>]*>.*?</table>", System.Text.RegularExpressions.RegexOptions.Singleline).Value;
+        Assert.Matches("<tr><td[^>]*>Érkezett: .*?<br>Lejár: .*?</td><td align=\"right\"[^>]*>.*?Megtekintem</a></td></tr>", dateTable);
+        Assert.True(mail.Html.IndexOf(dateTable, StringComparison.Ordinal) < mail.Html.IndexOf("&amp;action=accept", StringComparison.Ordinal));
+        Assert.DoesNotContain(">" + otherLink + "</a>", mail.Html);
+        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(mail.Html, System.Text.RegularExpressions.Regex.Escape(otherLink)).Count);
         var accept = System.Net.WebUtility.HtmlEncode(baseLink + "&action=accept");
         var reject = System.Net.WebUtility.HtmlEncode(baseLink + "&action=reject");
         Assert.Matches("<a href=\"" + System.Text.RegularExpressions.Regex.Escape(accept) + "\"[^>]*background:#df743f[^>]*>Elfogadom</a>", mail.Html);
@@ -390,7 +399,7 @@ public sealed class TransactionalEmailTests
         Assert.All(hrefs, href => Assert.StartsWith("https://lakaspiac.com/", href));
         var invalidKey = context with { CounterpartPublicKey = "search-bad\" onclick=\"alert(1)" };
         var fallback = EmailDeliveryService.Compose(user, [row], Settings(), Secrets, now, notification, context: invalidKey);
-        Assert.Contains("Megtekintés: " + baseLink, fallback.Text); Assert.DoesNotContain("onclick=", fallback.Html);
+        Assert.Contains("Megtekintem: " + baseLink, fallback.Text); Assert.DoesNotContain("onclick=", fallback.Html);
     }
     [Fact]
     public void ExpiringContactUsesRequestMinutePrecisionBudapestDstDatesAndTodayWarning()
@@ -438,8 +447,8 @@ public sealed class TransactionalEmailTests
     }
     [Theory]
     [InlineData("match_created", "match", 1, "Vegyétek fel a kapcsolatot, és beszéljétek meg a következő lépést!", "Kapcsolatfelvétel")]
-    [InlineData("message_received", "message", 1, "Új, még olvasatlan üzenet vár a fiókodban.", "Üzenetek megtekintése")]
-    [InlineData("message_received", "message", 2, "Új, még olvasatlan üzenetek várnak a fiókodban.", "Üzenetek megtekintése")]
+    [InlineData("message_received", "message", 1, "Új üzeneted érkezett.", "Megtekintés")]
+    [InlineData("message_received", "message", 2, "Új üzeneteid érkeztek.", "Megtekintés")]
     public void MatchAndMessageButtonsPreserveBodyAndOpenFirstSourceMessageIntent(string kind, string category, int count, string body, string label)
     {
         var user = new User { Email = "owner@example.com" };
@@ -449,12 +458,13 @@ public sealed class TransactionalEmailTests
         EmailOutboxItem[] rows = count == 1 ? [first] : [first, later];
         var mail = EmailDeliveryService.Compose(user, rows, Settings(), Secrets, DateTime.UtcNow, notification, "Júlia");
         var link = "https://lakaspiac.com/#notifications?notification=" + notification.Id + "&view=messages";
-        Assert.StartsWith(body + "\n\n" + label + ": " + link, mail.Text);
+        Assert.StartsWith(DefaultGreeting + body + "\n\n" + label + ": " + link, mail.Text);
         Assert.Contains(System.Net.WebUtility.HtmlEncode(body), mail.Html);
         Assert.Matches("<a href=\"" + System.Text.RegularExpressions.Regex.Escape(System.Net.WebUtility.HtmlEncode(link)) + "\"[^>]*background:#df743f[^>]*>"
             + System.Text.RegularExpressions.Regex.Escape(System.Net.WebUtility.HtmlEncode(label)) + "</a>", mail.Html);
         Assert.DoesNotContain(later.NotificationId.ToString()!, mail.Text); Assert.DoesNotContain("&action=", mail.Text);
         Assert.Contains("#email-unsubscribe?token=", mail.Text);
+        Assert.DoesNotContain("olvasatlan", mail.Text, StringComparison.OrdinalIgnoreCase);
     }
     [Theory]
     [InlineData("discovery_available", "search", "című keresésedhez új ingatlanok jelentek meg", "Megtekintés")]
@@ -474,6 +484,11 @@ public sealed class TransactionalEmailTests
         var link = "https://lakaspiac.com/#notifications?notification=" + notification.Id;
         var ownLink = "https://lakaspiac.com" + PublicSeo.Path(ownKind, key);
         Assert.Contains(sentence, mail.Text); Assert.Contains(context.OwnTitle, mail.Text);
+        Assert.DoesNotContain("„" + context.OwnTitle + "”", mail.Text);
+        Assert.DoesNotContain("A " + context.OwnTitle + " című", mail.Text);
+        Assert.DoesNotContain("a " + context.OwnTitle + " című", mail.Text);
+        Assert.DoesNotContain("A(z) " + context.OwnTitle + " című", mail.Text);
+        Assert.DoesNotContain("„<a", mail.Html);
         Assert.Contains(label + ": " + link, mail.Text);
         Assert.Contains("href=\"" + ownLink + "\">" + System.Net.WebUtility.HtmlEncode(context.OwnTitle) + "</a>", mail.Html);
         Assert.Matches("<a href=\"" + System.Text.RegularExpressions.Regex.Escape(link) + "\"[^>]*background:#df743f[^>]*>"
@@ -493,10 +508,10 @@ public sealed class TransactionalEmailTests
         var context = new EmailNotificationContext(notification.Id, user.Id, "", "", "", "", "", "",
             CreditedAmount: 31, PurchasedCredits: purchased);
         var mail = EmailDeliveryService.Compose(user, [row], Settings(), Secrets, DateTime.UtcNow, notification, context: context);
-        if (purchased == true) Assert.StartsWith("Megvásárolt kreditjeidet jóváírtuk.", mail.Text);
+        if (purchased == true) Assert.StartsWith(DefaultGreeting + "Megvásárolt kreditjeidet jóváírtuk.", mail.Text);
         else
         {
-            Assert.StartsWith("31 kreditet jóváírtunk a fiókodban.", mail.Text);
+            Assert.StartsWith(DefaultGreeting + "31 kreditet jóváírtunk a fiókodban.", mail.Text);
             Assert.DoesNotContain("Megvásárolt", mail.Text); Assert.DoesNotContain("Megvásárolt", mail.Html);
         }
         Assert.Contains("#notifications?notification=" + notification.Id, mail.Text);
@@ -513,10 +528,10 @@ public sealed class TransactionalEmailTests
         var context = new EmailNotificationContext(notification.Id, user.Id, "", "property", "Kert & napfény", key, "", "");
         var mail = EmailDeliveryService.Compose(user, [row], Settings(), Secrets, DateTime.UtcNow, notification, context: context);
         const string subject = "A hirdetésed képei lejártak - újítsd meg őket, mielőtt nem késő!";
-        var body = "A „" + context.OwnTitle + "” című hirdetésed képei lejártak, és 14 napon belül törlésre kerülnek. Ha el akarod kerülni a végleges törlést, akkor újítsd meg a képeidet!";
+        var body = context.OwnTitle + " című hirdetésed képei lejártak, és 14 napon belül törlésre kerülnek. Ha el akarod kerülni a végleges törlést, akkor újítsd meg a képeidet!";
         var link = "https://lakaspiac.com/#notifications?notification=" + notification.Id;
         Assert.Equal("lakáspiac.com – " + subject, mail.Subject);
-        Assert.StartsWith(body + "\n\nKépek megújítása: " + link, mail.Text);
+        Assert.StartsWith(DefaultGreeting + body + "\n\nKépek megújítása: " + link, mail.Text);
         Assert.Contains("href=\"https://lakaspiac.com/ingatlan/" + key + "\">" + System.Net.WebUtility.HtmlEncode(context.OwnTitle) + "</a>", mail.Html);
         var decodedHtml = System.Net.WebUtility.HtmlDecode(mail.Html);
         Assert.Contains("című hirdetésed képei lejártak, és 14 napon belül törlésre kerülnek.", decodedHtml);
@@ -540,7 +555,7 @@ public sealed class TransactionalEmailTests
         var body = "Néhány kapcsolatfelvételi kérelmed nem ért célt, mert a másik fél inaktívvá vált, ezért "
             + amount.ToString(System.Globalization.CultureInfo.InvariantCulture) + " kreditet visszatérítettünk.";
         var link = "https://lakaspiac.com/#notifications?notification=" + notification.Id;
-        Assert.StartsWith(body + "\n\nMegtekintés: " + link, mail.Text);
+        Assert.StartsWith(DefaultGreeting + body + "\n\nMegtekintés: " + link, mail.Text);
         Assert.Contains(System.Net.WebUtility.HtmlEncode(body), mail.Html);
         Assert.Matches("<a href=\"" + System.Text.RegularExpressions.Regex.Escape(link) + "\"[^>]*background:#df743f[^>]*>"
             + System.Text.RegularExpressions.Regex.Escape(System.Net.WebUtility.HtmlEncode("Megtekintés")) + "</a>", mail.Html);
@@ -561,7 +576,7 @@ public sealed class TransactionalEmailTests
         context = mismatch switch { "missing-amount" => context with { CreditedAmount = null }, "zero-amount" => context with { CreditedAmount = 0 },
             "wrong-recipient" => context with { RecipientId = Guid.NewGuid() }, _ => context with { NotificationId = Guid.NewGuid() } };
         var mail = EmailDeliveryService.Compose(user, [row], Settings(), Secrets, DateTime.UtcNow, notification, context: context);
-        Assert.StartsWith("Új rendszerértesítésed érkezett. A részleteket a fiókodban találod.", mail.Text);
+        Assert.StartsWith(DefaultGreeting + "Új rendszerértesítésed érkezett. A részleteket a fiókodban találod.", mail.Text);
         Assert.DoesNotContain("inaktívvá vált", mail.Text); Assert.DoesNotContain("23 kreditet", mail.Text);
         Assert.Contains("#notifications?notification=" + notification.Id, mail.Text);
     }
@@ -578,6 +593,7 @@ public sealed class TransactionalEmailTests
             FeedbackExpiresAt: new DateTime(2026, 6, 1, 22, 30, 0, DateTimeKind.Utc));
         var mail = EmailDeliveryService.Compose(user, [row], Settings(), Secrets, processedAt, notification, context: context);
         Assert.Contains("lejáratig (2026. 06. 02.)", mail.Text);
+        Assert.StartsWith(DefaultGreeting + context.OwnTitle + " című", mail.Text);
         Assert.Contains("Igényelt visszajelzések: 20\nBeérkezett visszajelzések: 7\nJóváírt kreditek: 13", mail.Text);
         Assert.Contains("Igényelt visszajelzések: <strong>20</strong>", mail.Html);
         Assert.Contains("Beérkezett visszajelzések: <strong>7</strong>", mail.Html);
@@ -624,7 +640,7 @@ public sealed class TransactionalEmailTests
         else if (missing == "completed") context = context with { ReceivedFeedback = 20 };
         else if (missing == "credit") context = context with { CreditedAmount = null };
         var mail = EmailDeliveryService.Compose(user, [row], Settings(), Secrets, DateTime.UtcNow, notification, context: context);
-        Assert.StartsWith("Új rendszerértesítésed érkezett. A részleteket a fiókodban találod.", mail.Text);
+        Assert.StartsWith(DefaultGreeting + "Új rendszerértesítésed érkezett. A részleteket a fiókodban találod.", mail.Text);
         Assert.DoesNotContain(context.OwnTitle, mail.Text); Assert.DoesNotContain("Igényelt visszajelzések:", mail.Text);
     }
     [Fact]
@@ -646,7 +662,7 @@ public sealed class TransactionalEmailTests
     [InlineData("message")]
     [InlineData("discovery")]
     [InlineData("activity")]
-    public void EveryMailEndsWithOneTeamSignatureAfterAnyUnsubscribeLink(string category)
+    public void EveryMailKeepsSubjectPrefixGreetingSignatureAndBrandedFooterWithNotificationOnlyUnsubscribe(string category)
     {
         var user = new User { Email = "owner@example.com" };
         var row = new EmailOutboxItem { UserId = user.Id, Recipient = user.Email, Category = category, NotificationId = Guid.NewGuid(),
@@ -654,16 +670,79 @@ public sealed class TransactionalEmailTests
             ProtectedToken = Secrets.Protect(category == "verify" ? "123456" : EmailSecrets.NewToken(), "account-token") };
         var mail = EmailDeliveryService.Compose(user, [row], Settings(), Secrets, DateTime.UtcNow);
         const string signature = "Üdvözlettel:\nA lakáspiac.com csapata";
-        Assert.EndsWith(signature, mail.Text);
-        Assert.EndsWith("<p>Üdvözlettel:<br>A lakáspiac.com csapata</p></body></html>", mail.Html);
+        Assert.StartsWith(DefaultGreeting, mail.Text);
+        var h1 = System.Text.RegularExpressions.Regex.Match(mail.Html, "<h1\\b[^>]*>(.*?)</h1>").Groups[1].Value;
+        Assert.Equal(mail.Subject["lakáspiac.com – ".Length..], System.Net.WebUtility.HtmlDecode(h1));
+        Assert.DoesNotContain("lakáspiac.com – ", h1);
+        Assert.Matches("</h1><p[^>]*>" + System.Text.RegularExpressions.Regex.Escape(System.Net.WebUtility.HtmlEncode("Kedves Felhasználó,")) + "</p>", mail.Html);
+        var signatureAt = mail.Html.IndexOf("<p>Üdvözlettel:", StringComparison.Ordinal);
+        var footerAt = mail.Html.IndexOf("<table role=\"presentation\"", signatureAt, StringComparison.Ordinal);
+        Assert.True(signatureAt >= 0 && footerAt > signatureAt);
+        var footer = mail.Html[footerAt..];
+        Assert.Contains("href=\"https://lakaspiac.com/#landing\"", footer);
+        Assert.Contains("lakáspiac<span", footer); Assert.Contains(">.com</span>", footer);
+        Assert.Contains("Ahol a jó üzlet rád talál.", footer);
+        Assert.Contains(signature + "\n\nlakáspiac.com\nAhol a jó üzlet rád talál.", mail.Text);
         Assert.Equal(1, System.Text.RegularExpressions.Regex.Matches(mail.Text, "Üdvözlettel:").Count);
         Assert.Equal(1, System.Text.RegularExpressions.Regex.Matches(mail.Html, "Üdvözlettel:").Count);
         if (category is not ("verify" or "reset"))
         {
-            Assert.True(mail.Text.IndexOf("#email-unsubscribe?token=", StringComparison.Ordinal) < mail.Text.IndexOf(signature, StringComparison.Ordinal));
-            Assert.True(mail.Html.IndexOf("#email-unsubscribe?token=", StringComparison.Ordinal) < mail.Html.IndexOf("<p>Üdvözlettel:", StringComparison.Ordinal));
+            Assert.True(mail.Text.IndexOf("#email-unsubscribe?token=", StringComparison.Ordinal) > mail.Text.IndexOf(signature, StringComparison.Ordinal));
+            Assert.DoesNotContain("#email-unsubscribe?token=", mail.Html[..footerAt]);
+            Assert.Equal(1, System.Text.RegularExpressions.Regex.Matches(footer, "#email-unsubscribe\\?token=").Count);
+            Assert.Matches("<a href=\"[^\"]*#email-unsubscribe\\?token=[^\"]+\" style=\"[^\"]*font-size:12px[^\"]*\">leiratkozás</a>", footer);
+            Assert.EndsWith("leiratkozás: " + System.Text.RegularExpressions.Regex.Match(mail.Text, @"https://lakaspiac\.com/#email-unsubscribe\?token=[A-Za-z0-9_-]+").Value, mail.Text);
         }
-        else Assert.DoesNotContain("#email-unsubscribe?token=", mail.Text);
+        else
+        {
+            Assert.DoesNotContain("#email-unsubscribe?token=", mail.Text); Assert.DoesNotContain("#email-unsubscribe?token=", mail.Html);
+            Assert.EndsWith("Ahol a jó üzlet rád talál.", mail.Text);
+        }
+    }
+    [Theory]
+    [InlineData("Anna-Mária Júlia", "Anna-Mária Júlia")]
+    [InlineData("  Anna-Mária\r\nJúlia  ", "Anna-Mária Júlia")]
+    [InlineData("D'Artagnan", "D'Artagnan")]
+    [InlineData("Dr. Júlia", "Júlia")]
+    [InlineData("", "Felhasználó")]
+    [InlineData("private@example.com", "Felhasználó")]
+    [InlineData("<b>Anna</b>", "Felhasználó")]
+    [InlineData("Júlia\r\nBcc: other@example.com", "Felhasználó")]
+    public void GreetingUsesOnlySafeRecipientGivenNameWithNeutralFallback(string firstName, string expected)
+    {
+        var user = new User { Email = "owner@example.com", FirstName = firstName };
+        var row = new EmailOutboxItem { UserId = user.Id, Recipient = user.Email, Category = "message", NotificationId = Guid.NewGuid() };
+        var mail = EmailDeliveryService.Compose(user, [row], Settings(), Secrets, DateTime.UtcNow);
+        var greeting = "Kedves " + expected + ",";
+        Assert.StartsWith(greeting + "\n\n", mail.Text);
+        Assert.Matches("</h1><p[^>]*>" + System.Text.RegularExpressions.Regex.Escape(System.Net.WebUtility.HtmlEncode(greeting)) + "</p>", mail.Html);
+        Assert.DoesNotContain("private@example.com", mail.Text); Assert.DoesNotContain("other@example.com", mail.Html);
+        Assert.DoesNotContain("<b>Anna</b>", mail.Html); Assert.DoesNotContain("Bcc:", mail.Text);
+        Assert.DoesNotContain("\r", mail.Text);
+        Assert.DoesNotContain(expected, mail.Subject);
+    }
+    [Theory]
+    [InlineData("missing", 1, "Új üzeneted érkezett.")]
+    [InlineData("unrelated", 2, "Új üzeneteid érkeztek.")]
+    [InlineData("wrong-category", 1, "Új üzeneted érkezett.")]
+    public void MessageFallbackStillHasAnExplicitViewButtonWithoutInventingAMessageTarget(string mismatch, int count, string body)
+    {
+        var user = new User { Email = "owner@example.com", FirstName = "Anna" };
+        var first = new EmailOutboxItem { UserId = user.Id, Recipient = user.Email, Category = "message", NotificationId = Guid.NewGuid() };
+        var later = new EmailOutboxItem { UserId = user.Id, Recipient = user.Email, Category = "message", NotificationId = Guid.NewGuid() };
+        UserNotification? notification = mismatch == "missing" ? null : new() {
+            Id = mismatch == "unrelated" ? later.NotificationId!.Value : first.NotificationId!.Value,
+            UserId = user.Id, Kind = mismatch == "wrong-category" ? "incoming_like" : "message_received" };
+        EmailOutboxItem[] rows = count == 1 ? [first] : [first, later];
+        var mail = EmailDeliveryService.Compose(user, rows, Settings(), Secrets, DateTime.UtcNow, notification, "Júlia");
+        var link = "https://lakaspiac.com/#notifications?notification=" + first.NotificationId;
+        Assert.Equal("lakáspiac.com – " + (count > 1 ? "Új üzeneteid érkeztek" : "Új üzeneted érkezett"), mail.Subject);
+        Assert.StartsWith("Kedves Anna,\n\n" + body + "\n\nMegtekintés: " + link, mail.Text);
+        Assert.Matches("<a href=\"" + System.Text.RegularExpressions.Regex.Escape(link) + "\"[^>]*background:#df743f[^>]*>"
+            + System.Text.RegularExpressions.Regex.Escape(System.Net.WebUtility.HtmlEncode("Megtekintés")) + "</a>", mail.Html);
+        Assert.DoesNotContain("olvasatlan", mail.Text, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("&view=messages", mail.Text); Assert.DoesNotContain("&amp;view=messages", mail.Html);
+        Assert.DoesNotContain(later.NotificationId.ToString()!, mail.Text); Assert.DoesNotContain("Júlia", mail.Subject);
     }
     [Fact]
     public async Task OfficialSesTransportSendsUtf8HtmlAndPlainTextAndNeverSendsSuppressedRecipient()

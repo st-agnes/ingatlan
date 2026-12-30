@@ -312,12 +312,14 @@ public sealed class EmailDeliveryService(IServiceScopeFactory scopes, EmailSetti
             "reset" => "Az alábbi hivatkozással új jelszót állíthatsz be. A hivatkozás 30 percig használható. Ha nem te kérted, hagyd figyelmen kívül ezt az üzenetet.",
             "contact" => "Új kapcsolatfelvételi kérelmed érkezett. A részleteket a fiókodban találod.",
             "match" => "Vegyétek fel a kapcsolatot, és beszéljétek meg a következő lépést!",
-            "message" => rows.Count > 1 ? "Új, még olvasatlan üzenetek várnak a fiókodban." : "Új, még olvasatlan üzenet vár a fiókodban.",
+            "message" => rows.Count > 1 ? "Új üzeneteid érkeztek." : "Új üzeneted érkezett.",
             "discovery" => "Új, számodra megfelelő ajánlások várnak a felfedezésben.", _ => "Új rendszerértesítésed érkezett. A részleteket a fiókodban találod."
         };
-        var subject = "lakáspiac.com – " + TransactionalEmail.Subject(first.Category, notification, counterpartGivenName);
+        var heading = first.Category == "message" && rows.Count > 1 && notification?.Kind != "message_received"
+            ? "Új üzeneteid érkeztek" : TransactionalEmail.Subject(first.Category, notification, counterpartGivenName);
+        var subject = "lakáspiac.com – " + heading;
         var plain = text + "\n\n" + (code ?? link);
-        var html = "<!doctype html><html lang=\"hu\"><body><h1>" + WebUtility.HtmlEncode(subject) + "</h1><p>" + WebUtility.HtmlEncode(text)
+        var html = "<p>" + WebUtility.HtmlEncode(text)
             + (code is null ? "</p><p><a href=\"" + WebUtility.HtmlEncode(link) + "\">Megnyitás a lakáspiac.com-on</a></p>" : "</p><p style=\"font-family:ui-monospace,monospace;font-size:32px;font-weight:bold;letter-spacing:2px\">" + code + "</p>");
         if (code is not null)
         {
@@ -336,63 +338,64 @@ public sealed class EmailDeliveryService(IServiceScopeFactory scopes, EmailSetti
             var days = Math.Max(0, (int)Math.Floor((NotificationVisits.Normalize(now) - NotificationVisits.Normalize(arrived)).TotalDays));
             var age = days == 0 ? "ma" : days.ToString(CultureInfo.InvariantCulture) + " napja";
             var sentence = warning
-                ? name + " " + age + " kapcsolatfelvételi kérelmet küldött a „" + title + "” című hirdetéseddel kapcsolatban. Reagálj rá, mielőtt túl késő lesz!"
-                : name + " kapcsolatfelvételi kérelmet küldött neked a „" + title + "” című hirdetéseddel kapcsolatban:";
+                ? name + " " + age + " kapcsolatfelvételi kérelmet küldött " + title + " című hirdetéseddel kapcsolatban. Reagálj rá, mielőtt túl késő lesz!"
+                : name + " kapcsolatfelvételi kérelmet küldött neked " + title + " című hirdetéseddel kapcsolatban:";
             var arrivedText = EmailTimestamp(arrived); var expiresText = EmailTimestamp(expires);
             var accept = link + "&action=accept"; var reject = link + "&action=reject";
-            plain = sentence + "\n\nÉrkezett: " + arrivedText + "\nLejár: " + expiresText
-                + "\n\nElfogadom: " + accept + "\nElutasítom: " + reject + "\nMegtekintés: " + other + "\nSaját hirdetésed: " + own;
+            plain = sentence + "\n\nSaját hirdetésed: " + own + "\n\nÉrkezett: " + arrivedText + "\nLejár: " + expiresText
+                + "\nMegtekintem: " + other + "\n\nElfogadom: " + accept + "\nElutasítom: " + reject;
             var linkedTitle = "<a href=\"" + WebUtility.HtmlEncode(own) + "\">" + WebUtility.HtmlEncode(title) + "</a>";
             var linkedSentence = warning
-                ? WebUtility.HtmlEncode(name + " " + age + " kapcsolatfelvételi kérelmet küldött a „") + linkedTitle
-                    + "” című hirdetéseddel kapcsolatban. Reagálj rá, mielőtt túl késő lesz!"
-                : WebUtility.HtmlEncode(name) + " <a href=\"" + WebUtility.HtmlEncode(other) + "\">kapcsolatfelvételi kérelmet</a> küldött neked a „"
-                    + linkedTitle + "” című hirdetéseddel kapcsolatban:";
-            html = "<!doctype html><html lang=\"hu\"><body><h1>" + WebUtility.HtmlEncode(subject) + "</h1><p>" + linkedSentence
-                + "</p><p>Érkezett: " + WebUtility.HtmlEncode(arrivedText) + "<br>Lejár: <strong"
-                + (warning ? " style=\"background:#fff0df;color:#a52a1c;padding:4px 6px;\"" : "") + ">" + WebUtility.HtmlEncode(expiresText) + "</strong></p><p>"
-                + EmailButton(accept, "Elfogadom", true) + " " + EmailButton(reject, "Elutasítom", false) + "</p><p>"
-                + EmailButton(other, "Megtekintés", false) + (warning ? "" : "<br><a href=\"" + WebUtility.HtmlEncode(other) + "\">" + WebUtility.HtmlEncode(other) + "</a>") + "</p>";
+                ? WebUtility.HtmlEncode(name + " " + age + " kapcsolatfelvételi kérelmet küldött ") + linkedTitle
+                    + " című hirdetéseddel kapcsolatban. Reagálj rá, mielőtt túl késő lesz!"
+                : WebUtility.HtmlEncode(name) + " <a href=\"" + WebUtility.HtmlEncode(other) + "\">kapcsolatfelvételi kérelmet</a> küldött neked "
+                    + linkedTitle + " című hirdetéseddel kapcsolatban:";
+            html = "<p>" + linkedSentence + "</p><table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin:16px 0;\"><tr>"
+                + "<td style=\"vertical-align:middle;font-size:14px;line-height:1.6;\">Érkezett: " + WebUtility.HtmlEncode(arrivedText) + "<br>Lejár: <strong"
+                + (warning ? " style=\"background:#fff0df;color:#a52a1c;padding:4px 6px;\"" : "") + ">" + WebUtility.HtmlEncode(expiresText) + "</strong></td>"
+                + "<td align=\"right\" style=\"vertical-align:middle;padding-left:12px;\">" + EmailButton(other, "Megtekintem", false) + "</td></tr></table><p>"
+                + EmailButton(accept, "Elfogadom", true) + " " + EmailButton(reject, "Elutasítom", false) + "</p>";
         }
-        else if (notification?.Kind is "match_created" or "message_received")
+        else if (first.Category is "match" or "message")
         {
-            link += "&view=messages";
-            var label = notification.Kind == "match_created" ? "Kapcsolatfelvétel" : "Üzenetek megtekintése";
+            if (notification?.Kind is "match_created" or "message_received") link += "&view=messages";
+            var label = first.Category == "match" ? "Kapcsolatfelvétel" : "Megtekintés";
             plain = text + "\n\n" + label + ": " + link;
-            html = "<!doctype html><html lang=\"hu\"><body><h1>" + WebUtility.HtmlEncode(subject) + "</h1><p>" + WebUtility.HtmlEncode(text) + "</p><p>" + EmailButton(link, label, true) + "</p>";
+            html = "<p>" + WebUtility.HtmlEncode(text) + "</p><p>" + EmailButton(link, label, true) + "</p>";
         }
         else if (notification is not null && context is not null && NotificationBody(notification, context, settings, link) is { } body)
         {
             plain = body.Plain;
-            html = "<!doctype html><html lang=\"hu\"><body><h1>" + WebUtility.HtmlEncode(subject) + "</h1>" + body.Html;
+            html = body.Html;
         }
-        if (!account)
-        {
-            var unsubscribe = settings.PublicOrigin + "#email-unsubscribe?token=" + AccountEmail.UnsubscribeToken(user, first.Category, secrets, now);
-            plain += "\n\nAz ilyen e-mailekről itt iratkozhatsz le: " + unsubscribe;
-            html += "<p><a href=\"" + WebUtility.HtmlEncode(unsubscribe) + "\">Leiratkozás az ilyen e-mailekről</a></p>";
-        }
-        plain += "\n\nÜdvözlettel:\nA lakáspiac.com csapata";
-        html += "<p>Üdvözlettel:<br>A lakáspiac.com csapata</p></body></html>";
+        var recipient = PublicProfile.GivenName(user.FirstName);
+        if (recipient.Length == 0) recipient = PublicProfile.FirstName(user.Name);
+        var greeting = "Kedves " + (recipient.Length == 0 ? "Felhasználó" : recipient) + ",";
+        var unsubscribe = account ? null : settings.PublicOrigin + "#email-unsubscribe?token=" + AccountEmail.UnsubscribeToken(user, first.Category, secrets, now);
+        plain = greeting + "\n\n" + plain + "\n\nÜdvözlettel:\nA lakáspiac.com csapata\n\nlakáspiac.com\nAhol a jó üzlet rád talál."
+            + (unsubscribe is null ? "" : "\nleiratkozás: " + unsubscribe);
+        html = "<!doctype html><html lang=\"hu\"><body style=\"margin:0;color:#26352e;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.55;\">"
+            + "<div style=\"max-width:640px;margin:0 auto;padding:24px 16px;\"><h1 style=\"font-size:24px;line-height:1.3;\">" + WebUtility.HtmlEncode(heading)
+            + "</h1><p style=\"font-size:16px;\">" + WebUtility.HtmlEncode(greeting) + "</p>" + html
+            + "<p>Üdvözlettel:<br>A lakáspiac.com csapata</p>" + EmailFooter(settings, unsubscribe) + "</div></body></html>";
         return new(first.Id, first.Recipient, subject, plain, html);
     }
     private static (string Plain, string Html)? NotificationBody(UserNotification notification, EmailNotificationContext context, EmailSettings settings, string link)
     {
         var title = PublicProfile.Title(context.OwnTitle, "hirdetésed");
         var own = ListingUrl(settings, context.OwnKind, context.OwnPublicKey, link);
-        var quoted = "„" + title + "”";
-        var linked = "„<a href=\"" + WebUtility.HtmlEncode(own) + "\">" + WebUtility.HtmlEncode(title) + "</a>”";
+        var linked = "<a href=\"" + WebUtility.HtmlEncode(own) + "\">" + WebUtility.HtmlEncode(title) + "</a>";
         (string Plain, string Html) Simple(string sentence, string htmlSentence, string label = "Megtekintés") =>
             (sentence + "\n\n" + label + ": " + link,
                 "<p>" + htmlSentence + "</p><p>" + EmailButton(link, label, true) + "</p>");
         switch (notification.Kind)
         {
             case "discovery_available" when context.OwnKind == "search":
-                return Simple("A(z) " + quoted + " című keresésedhez új ingatlanok jelentek meg a lakáspiac.com-on. Nézd meg, hogy melyik tetszik neked!",
-                    "A(z) " + linked + " című keresésedhez új ingatlanok jelentek meg a lakáspiac.com-on. Nézd meg, hogy melyik tetszik neked!");
+                return Simple(title + " című keresésedhez új ingatlanok jelentek meg a lakáspiac.com-on. Nézd meg, hogy melyik tetszik neked!",
+                    linked + " című keresésedhez új ingatlanok jelentek meg a lakáspiac.com-on. Nézd meg, hogy melyik tetszik neked!");
             case "photo_expired" when context.OwnKind == "property":
-                return Simple("A " + quoted + " című hirdetésed képei lejártak, és 14 napon belül törlésre kerülnek. Ha el akarod kerülni a végleges törlést, akkor újítsd meg a képeidet!",
-                    "A " + linked + " című hirdetésed képei lejártak, és 14 napon belül törlésre kerülnek. Ha el akarod kerülni a végleges törlést, akkor újítsd meg a képeidet!", "Képek megújítása");
+                return Simple(title + " című hirdetésed képei lejártak, és 14 napon belül törlésre kerülnek. Ha el akarod kerülni a végleges törlést, akkor újítsd meg a képeidet!",
+                    linked + " című hirdetésed képei lejártak, és 14 napon belül törlésre kerülnek. Ha el akarod kerülni a végleges törlést, akkor újítsd meg a képeidet!", "Képek megújítása");
             case "credit_added" when context.CreditedAmount is > 0:
             {
                 var sentence = context.PurchasedCredits == true ? "Megvásárolt kreditjeidet jóváírtuk."
@@ -406,23 +409,23 @@ public sealed class EmailDeliveryService(IServiceScopeFactory scopes, EmailSetti
                 return Simple(sentence, WebUtility.HtmlEncode(sentence));
             }
             case "feedback_received" when context.OwnKind == "property":
-                return Simple("Egy ingatlan-kereső visszajelzést adott a " + quoted + " című ingatlanodra.",
-                    "Egy ingatlan-kereső visszajelzést adott a " + linked + " című ingatlanodra.");
+                return Simple("Egy ingatlan-kereső visszajelzést adott " + title + " című ingatlanodra.",
+                    "Egy ingatlan-kereső visszajelzést adott " + linked + " című ingatlanodra.");
             case "feedback_completed" when context.OwnKind == "property" && context.RequestedFeedback is > 0
                 && context.ReceivedFeedback is { } completed && completed >= context.RequestedFeedback.Value:
-                return Simple("A " + quoted + " című ingatlanodra beérkezett az összes, általad igényelt visszajelzés.",
-                    "A " + linked + " című ingatlanodra beérkezett az összes, általad igényelt visszajelzés.");
+                return Simple(title + " című ingatlanodra beérkezett az összes, általad igényelt visszajelzés.",
+                    linked + " című ingatlanodra beérkezett az összes, általad igényelt visszajelzés.");
             case "feedback_expired" when context.OwnKind == "property" && context.FeedbackExpiresAt is not null:
-                return Simple("A " + quoted + " című ingatlanod kapcsán igényelt visszajelzés-csomag lejárt.",
-                    "A " + linked + " című ingatlanod kapcsán igényelt visszajelzés-csomag lejárt.", "Eredmények megtekintése");
+                return Simple(title + " című ingatlanod kapcsán igényelt visszajelzés-csomag lejárt.",
+                    linked + " című ingatlanod kapcsán igényelt visszajelzés-csomag lejárt.", "Eredmények megtekintése");
             case "feedback_refund" when context.OwnKind == "property" && context.FeedbackExpiresAt is { } expiry
                 && context.RequestedFeedback is > 0 && context.ReceivedFeedback is >= 0
                 && context.ReceivedFeedback.Value < context.RequestedFeedback.Value && context.CreditedAmount is > 0:
             {
                 var date = EmailDate(expiry);
-                var sentence = "A " + quoted + " című ingatlanod kapcsán igényelt visszajelzés-csomagra a lejáratig (" + date
+                var sentence = title + " című ingatlanod kapcsán igényelt visszajelzés-csomagra a lejáratig (" + date
                     + ") nem érkezett be az igényelt visszajelzés-szám, ezért a hiányzó visszajelzések után kreditet írtunk jóvá.";
-                var htmlSentence = "A " + linked + " című ingatlanod kapcsán igényelt visszajelzés-csomagra a lejáratig (" + WebUtility.HtmlEncode(date)
+                var htmlSentence = linked + " című ingatlanod kapcsán igényelt visszajelzés-csomagra a lejáratig (" + WebUtility.HtmlEncode(date)
                     + ") nem érkezett be az igényelt visszajelzés-szám, ezért a hiányzó visszajelzések után kreditet írtunk jóvá.";
                 var requested = context.RequestedFeedback.Value.ToString(CultureInfo.InvariantCulture);
                 var received = context.ReceivedFeedback.Value.ToString(CultureInfo.InvariantCulture);
@@ -437,6 +440,13 @@ public sealed class EmailDeliveryService(IServiceScopeFactory scopes, EmailSetti
     }
     private static string ListingUrl(EmailSettings settings, string kind, string key, string fallback) => PublicListings.ValidKey(kind, key)
         ? settings.PublicOrigin.TrimEnd('/') + PublicSeo.Path(kind, key) : fallback;
+    private static string EmailFooter(EmailSettings settings, string? unsubscribe) =>
+        "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"border-top:1px solid #e1e6e1;margin-top:28px;\"><tr><td align=\"center\" style=\"padding-top:20px;\">"
+        + "<a href=\"" + WebUtility.HtmlEncode(settings.PublicOrigin + "#landing") + "\" style=\"display:inline-block;color:#26352e;font-family:Arial,Helvetica,sans-serif;font-size:24px;font-weight:800;line-height:1.2;text-decoration:none;\">lakáspiac<span style=\"color:#df7855;\">.com</span></a>"
+        + "<p style=\"margin:8px 0;color:#657269;font-size:13px;\">Ahol a jó üzlet rád talál.</p>"
+        + (unsubscribe is null ? "" : "<p style=\"margin:14px 0 0;font-size:12px;\"><a href=\"" + WebUtility.HtmlEncode(unsubscribe)
+            + "\" style=\"color:#737d75;font-size:12px;text-decoration:underline;\">leiratkozás</a></p>")
+        + "</td></tr></table>";
     private static string EmailTimestamp(DateTime value) => TimeZoneInfo.ConvertTimeFromUtc(
         DateTime.SpecifyKind(NotificationVisits.Normalize(value), DateTimeKind.Utc), TimeZoneInfo.FindSystemTimeZoneById("Europe/Budapest"))
         .ToString("yyyy. MM. dd. HH:mm", CultureInfo.InvariantCulture);
