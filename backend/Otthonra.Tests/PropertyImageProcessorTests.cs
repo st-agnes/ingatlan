@@ -42,7 +42,7 @@ public class PropertyImageProcessorTests
     public async Task JpegExifOrientationsAreAppliedToPixelsAndPrivateMetadataIsDiscarded(int origin, int width, int height, string corner)
     {
         using var stream = new MemoryStream(Orientation(Image(SKEncodedImageFormat.Jpeg), (ushort)origin));
-        var result = await new PropertyImageProcessor().ProcessAsync(stream);
+        var result = await new PropertyImageProcessor(new NoOpRedactor()).ProcessAsync(stream);
         Assert.Equal(width, result.Width); Assert.Equal(height, result.Height);
         foreach (var bytes in new[] { result.Gallery, result.Thumbnail, result.Preview })
         {
@@ -61,11 +61,42 @@ public class PropertyImageProcessorTests
     }
 
     [Theory]
+    [InlineData(2, 80, 40, "green")]
+    [InlineData(6, 40, 80, "blue")]
+    [InlineData(7, 40, 80, "yellow")]
+    public async Task RedactionReceivesTheOrientedPixelsAndItsMaskReachesEveryMetadataFreeVariant(int origin, int width, int height, string corner)
+    {
+        var redactor = new InspectingRedactor(bitmap => {
+            Assert.Equal(width, bitmap.Width); Assert.Equal(height, bitmap.Height);
+            var first = bitmap.GetPixel(width / 4, height / 4);
+            if (corner == "green") Assert.True(first.Green > 80 && first.Red < 80 && first.Blue < 80);
+            else if (corner == "blue") Assert.True(first.Blue > 180 && first.Red < 80 && first.Green < 80);
+            else Assert.True(first.Red > 180 && first.Green > 180 && first.Blue < 80);
+            using var canvas = new SKCanvas(bitmap);
+            using var paint = new SKPaint { Color = SKColors.Magenta };
+            canvas.DrawRect(0, 0, width / 2f, height / 2f, paint);
+        });
+        using var stream = new MemoryStream(Orientation(Image(SKEncodedImageFormat.Jpeg), (ushort)origin));
+        var result = await new PropertyImageProcessor(redactor).ProcessAsync(stream);
+
+        Assert.Equal(1, redactor.Calls);
+        foreach (var bytes in new[] { result.Gallery, result.Thumbnail, result.Preview })
+        {
+            Assert.DoesNotContain("PRIVATE GPS", Encoding.Latin1.GetString(bytes));
+            Assert.DoesNotContain("Exif", Encoding.Latin1.GetString(bytes));
+            using var output = SKBitmap.Decode(bytes);
+            Assert.NotNull(output); Assert.Equal(width, output.Width); Assert.Equal(height, output.Height);
+            var masked = output.GetPixel(width / 4, height / 4);
+            Assert.True(masked.Red > 180 && masked.Blue > 180 && masked.Green < 70);
+        }
+    }
+
+    [Theory]
     [InlineData(SKEncodedImageFormat.Jpeg)] [InlineData(SKEncodedImageFormat.Png)] [InlineData(SKEncodedImageFormat.Webp)]
     public async Task KnownRasterFormatsProduceBoundedWebpVariantsAndAJpegPreview(SKEncodedImageFormat format)
     {
         using var stream = new MemoryStream(Image(format, 3200, 1600));
-        var result = await new PropertyImageProcessor().ProcessAsync(stream);
+        var result = await new PropertyImageProcessor(new NoOpRedactor()).ProcessAsync(stream);
         Assert.True(result.Width <= 1920); Assert.Equal(result.Width / 2, result.Height);
         foreach (var (bytes, limit, expected) in new[] { (result.Gallery, 1920, SKEncodedImageFormat.Webp),
             (result.Thumbnail, 480, SKEncodedImageFormat.Webp), (result.Preview, 1200, SKEncodedImageFormat.Jpeg) })
@@ -82,7 +113,7 @@ public class PropertyImageProcessorTests
     {
         using var bitmap = new SKBitmap(40, 20); bitmap.Erase(SKColors.Transparent);
         using var image = SKImage.FromBitmap(bitmap); using var png = image.Encode(SKEncodedImageFormat.Png, 100);
-        using var stream = new MemoryStream(png.ToArray()); var result = await new PropertyImageProcessor().ProcessAsync(stream);
+        using var stream = new MemoryStream(png.ToArray()); var result = await new PropertyImageProcessor(new NoOpRedactor()).ProcessAsync(stream);
         using var gallery = SKBitmap.Decode(result.Gallery); using var preview = SKBitmap.Decode(result.Preview);
         Assert.Equal((byte)0, gallery.GetPixel(10, 10).Alpha);
         var white = preview.GetPixel(10, 10); Assert.Equal((byte)255, white.Alpha);
@@ -95,7 +126,7 @@ public class PropertyImageProcessorTests
     public async Task UnsupportedOrTruncatedFilesHaveOnlyASafeValidationError(string content)
     {
         using var input = new MemoryStream(Encoding.UTF8.GetBytes(content));
-        var error = await Assert.ThrowsAsync<ApiException>(() => new PropertyImageProcessor().ProcessAsync(input));
+        var error = await Assert.ThrowsAsync<ApiException>(() => new PropertyImageProcessor(new NoOpRedactor()).ProcessAsync(input));
         Assert.Equal(400, error.Status); Assert.Null(error.InnerException); Assert.DoesNotContain("canary", error.Message);
     }
 
@@ -113,7 +144,7 @@ public class PropertyImageProcessorTests
         }
         BinaryPrimitives.WriteUInt32BigEndian(png.AsSpan(29, 4), ~crc);
         using var input = new MemoryStream(png);
-        var error = await Assert.ThrowsAsync<ApiException>(() => new PropertyImageProcessor().ProcessAsync(input));
+        var error = await Assert.ThrowsAsync<ApiException>(() => new PropertyImageProcessor(new NoOpRedactor()).ProcessAsync(input));
         Assert.Equal(400, error.Status); Assert.Contains("megapixel", error.Message);
     }
 
@@ -121,12 +152,26 @@ public class PropertyImageProcessorTests
     public async Task OversizedNonseekableStreamsAreRejectedAndCancelledCallsDoNotHoldTheGlobalGate()
     {
         using var oversized = new NonseekableBytes(PropertyImageProcessor.MaximumFileBytes + 1);
-        Assert.Equal(400, (await Assert.ThrowsAsync<ApiException>(() => new PropertyImageProcessor().ProcessAsync(oversized))).Status);
+        Assert.Equal(400, (await Assert.ThrowsAsync<ApiException>(() => new PropertyImageProcessor(new NoOpRedactor()).ProcessAsync(oversized))).Status);
         using var stop = new CancellationTokenSource(); stop.Cancel();
         using var empty = new MemoryStream();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new PropertyImageProcessor().ProcessAsync(empty, stop.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new PropertyImageProcessor(new NoOpRedactor()).ProcessAsync(empty, stop.Token));
         using var valid = new MemoryStream(Image(SKEncodedImageFormat.Png));
-        Assert.NotEmpty((await new PropertyImageProcessor().ProcessAsync(valid)).Gallery);
+        Assert.NotEmpty((await new PropertyImageProcessor(new NoOpRedactor()).ProcessAsync(valid)).Gallery);
+    }
+    private sealed class NoOpRedactor : IPhotoContactRedactor
+    {
+        public void Redact(SKBitmap bitmap, CancellationToken cancellationToken) => cancellationToken.ThrowIfCancellationRequested();
+    }
+    private sealed class InspectingRedactor(Action<SKBitmap> inspect) : IPhotoContactRedactor
+    {
+        public int Calls { get; private set; }
+        public void Redact(SKBitmap bitmap, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Calls++;
+            inspect(bitmap);
+        }
     }
     private sealed class NonseekableBytes(int size) : Stream
     {

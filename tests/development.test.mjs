@@ -9,6 +9,53 @@ import {fileURLToPath} from 'node:url';
 import {developmentConfig} from '../scripts/development-config.mjs';
 
 const project=fileURLToPath(new URL('../',import.meta.url));
+test('native photo OCR packaging provides the shared library, fast English model and bounded native threads',async()=>{
+ const read=path=>readFile(join(project,path),'utf8');
+ const docker=await read('backend/Dockerfile');
+ const runtime=docker.slice(docker.indexOf('FROM mcr.microsoft.com/dotnet/aspnet:8.0'));
+ const devcontainer=await read('.devcontainer/Dockerfile');
+ const dotnet=await read('.github/actions/ci-dotnet/action.yml');
+ for(const [name,source] of [['runtime',runtime],['devcontainer',devcontainer],['CI',dotnet]]){
+  assert.match(source,/apt-get install[^\n]*--no-install-recommends libtesseract5 tesseract-ocr-eng libgomp1\b/,name);
+  assert.match(source,/TESSDATA_PREFIX=\/usr\/share\/tesseract-ocr\/5\/tessdata/,name);
+  assert.match(source,/OMP_THREAD_LIMIT=1/,name);
+  assert.doesNotMatch(source,/apt-get install[^\n]*\btesseract-ocr(?:\s|$)/,name);
+ }
+ assert.doesNotMatch(runtime,/fonts-dejavu/);
+ assert.ok(runtime.lastIndexOf('USER $APP_UID')>runtime.indexOf('apt-get install'),'The installed native dependency must still run under the application user');
+ for(const source of [devcontainer,dotnet])assert.match(source,/apt-get install[^\n]*fonts-dejavu-core/);
+ assert.match(await read('.devcontainer/compose.yml'),/dockerfile: \.devcontainer\/Dockerfile/);
+ for(const name of ['tesseract','leptonica']){
+  assert.match(runtime,new RegExp(`COPY backend/${name}-LICENSE\\.txt /app/licenses/${name}-LICENSE\\.txt`));
+  assert.match(await read('backend/THIRD-PARTY-NOTICES.txt'),new RegExp(`licenses/${name}-LICENSE\\.txt`));
+ }
+ assert.match(await read('backend/tesseract-LICENSE.txt'),/Apache License\s+Version 2\.0/);
+ assert.match(await read('backend/leptonica-LICENSE.txt'),/Copyright \(C\) 2001 Leptonica/);
+ assert.match(await read('backend/THIRD-PARTY-NOTICES.txt'),/tessdata_fast/);
+ assert.match(await read('backend/THIRD-PARTY-NOTICES.txt'),/GNU OpenMP runtime[\s\S]*GCC Runtime\nLibrary Exception, version 3\.1/);
+ for(const source of [runtime,devcontainer]){
+  assert.match(source,/test -r \/usr\/share\/doc\/libgomp1\/copyright/);
+  assert.match(source,/test -r \/usr\/share\/common-licenses\/GPL-3/);
+ }
+ assert.match(dotnet,/bash scripts\/cloud-setup\.sh --check-photo-ocr/);
+});
+
+test('native photo OCR setup check fails clearly for a missing OCR or OpenMP library or English model',async()=>{
+ const directory=await mkdtemp(join(tmpdir(),'otthonra-photo-ocr-'));
+ try{
+  const model=join(directory,'tessdata');await mkdir(model);
+  await writeFile(join(model,'eng.traineddata'),'fixture-model');
+  await writeFile(join(directory,'ldconfig'),'#!/bin/sh\nif [ "$PHOTO_OCR_TEST_LIBRARY" = present ]; then printf "%s\\n" "libtesseract.so.5 (libc6,x86-64) => /fixture/libtesseract.so.5"; fi\nif [ "$PHOTO_OCR_TEST_OPENMP" = present ]; then printf "%s\\n" "libgomp.so.1 (libc6,x86-64) => /fixture/libgomp.so.1"; fi\n',{mode:0o700});
+  const execute=environment=>spawnSync('/bin/bash',['scripts/cloud-setup.sh','--check-photo-ocr'],{
+   cwd:project,encoding:'utf8',timeout:5000,env:{...process.env,PATH:`${directory}:${process.env.PATH}`,TESSDATA_PREFIX:model,PHOTO_OCR_TEST_LIBRARY:'present',PHOTO_OCR_TEST_OPENMP:'present',...environment}
+  });
+  let result=execute({});assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/dependencies are available/);
+  result=execute({PHOTO_OCR_TEST_LIBRARY:'missing'});assert.equal(result.status,1);assert.match(result.stderr,/requires libtesseract\.so\.5/);assert.match(result.stderr,/apt-get install --no-install-recommends/);
+  result=execute({PHOTO_OCR_TEST_OPENMP:'missing'});assert.equal(result.status,1);assert.match(result.stderr,/requires libgomp\.so\.1/);assert.match(result.stderr,/tesseract-ocr-eng libgomp1/);
+  result=execute({TESSDATA_PREFIX:join(directory,'missing-model')});assert.equal(result.status,1);assert.match(result.stderr,/eng\.traineddata/);assert.match(result.stderr,/set TESSDATA_PREFIX/);
+ }finally{await rm(directory,{recursive:true,force:true});}
+});
+
 test('local SES launch settings stay disabled by default and honor explicit environment over private .env configuration', async () => {
  const launch=await readFile(join(project,'scripts/dev.mjs'),'utf8');
  const start=launch.indexOf('const apiEnvironment='),end=launch.indexOf("\n\n launch('api'",start);

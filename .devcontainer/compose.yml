@@ -1,6 +1,8 @@
 services:
   development:
-    image: mcr.microsoft.com/devcontainers/dotnet:1-8.0-bookworm
+    build:
+      context: ..
+      dockerfile: .devcontainer/Dockerfile
     command: sleep infinity
     volumes:
       - ..:/workspaces/ingatlan:cached
@@ -10,6 +12,8 @@ services:
       Database__Initialize: "true"
       Database__SeedDemo: "true"
       Credits__EnableDemoTopup: "true"
+      TESSDATA_PREFIX: /usr/share/tesseract-ocr/5/tessdata
+      OMP_THREAD_LIMIT: "1"
     depends_on:
       mysql:
         condition: service_healthy

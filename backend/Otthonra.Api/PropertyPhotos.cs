@@ -235,8 +235,7 @@ public static class PropertyPhotos
                 if (encoded is not null)
                 {
                     using var stream = new MemoryStream(encoded, writable: false);
-                    var processed = await processor.ProcessAsync(stream, cancellationToken);
-                    fingerprint = processed.Fingerprint;
+                    fingerprint = await processor.CreateFingerprintAsync(stream, cancellationToken);
                 }
                 var target = asset.PropertyId;
                 var updated = await db.PropertyPhotoAssets.Where(row => row.Id == asset.Id && row.PropertyId == target

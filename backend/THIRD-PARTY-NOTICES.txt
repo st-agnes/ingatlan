@@ -7,6 +7,40 @@ The API image includes the official proxy executable for its deployment-time
 database initializer. Normal API serving uses the separately configured proxy
 container. Frontend and map notices are in /app/THIRD-PARTY-NOTICES.txt.
 
+Tesseract OCR 5 native library (Debian package libtesseract5)
+Source: https://github.com/tesseract-ocr/tesseract
+Copyright 1988-1995 Hewlett Packard Company.
+Copyright Google Inc. and the Tesseract contributors.
+License: Apache License, Version 2.0; see licenses/tesseract-LICENSE.txt.
+
+English OCR language model (Debian package tesseract-ocr-eng)
+Source: https://github.com/tesseract-ocr/tessdata_fast
+The distribution's 4.1.0 English model is the integer fast LSTM model.
+Copyright 1988-1995 Hewlett Packard Company.
+Copyright 2006-2022 Google Inc.
+License: Apache License, Version 2.0; see licenses/tesseract-LICENSE.txt.
+
+Leptonica, the native image dependency of Tesseract
+Source: https://github.com/DanBloomberg/leptonica
+Copyright (C) 2001 Leptonica. All rights reserved.
+License: BSD-2-Clause; see licenses/leptonica-LICENSE.txt.
+
+GNU OpenMP runtime (Debian package libgomp1; libgomp.so.1)
+Source: https://gcc.gnu.org/git/?p=gcc.git;a=tree;f=libgomp
+Copyright Free Software Foundation, Inc.
+License: GNU General Public License, version 3 or later, with the GCC Runtime
+Library Exception, version 3.1. The distribution's complete copyright and
+exception text is retained in /usr/share/doc/libgomp1/copyright; the GPL text
+is retained in /usr/share/common-licenses/GPL-3 in the API image.
+The API invokes the runtime directly to keep OCR work serial on its native
+execution thread, and restores that thread's OpenMP state after the call.
+
+The API invokes Tesseract's C API in process; it does not invoke an OCR CLI
+or send image data to an external OCR service. The runtime and model are
+installed from the image distribution's packages, including their transitive
+native dependencies. Exact package versions and the distribution's complete
+copyright notices remain in /usr/share/doc/ and the dpkg package database.
+
 
 SkiaSharp 3.119.1 and SkiaSharp.NativeAssets.Linux.NoDependencies 3.119.1
 Source: https://github.com/mono/SkiaSharp/tree/v3.119.1
