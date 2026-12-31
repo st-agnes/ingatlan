@@ -1097,6 +1097,7 @@ public sealed class TransactionalEmailTests
             await db.UserNotifications.Where(row => row.UserId == owner.Id).ExecuteDeleteAsync(ct);
             await db.Set<DiscoveryAlertSubscription>().Where(row => row.Id == subscription.Id).ExecuteDeleteAsync(ct);
             await db.Set<DiscoveryAlertChange>().Where(row => row.SearchRequestId == profile.Id).ExecuteDeleteAsync(ct);
+            await db.SearchLocations.Where(row => row.SearchRequestId == profile.Id).ExecuteDeleteAsync(ct);
             await db.SearchRequests.Where(row => row.Id == profile.Id).ExecuteDeleteAsync(ct);
             await db.Users.Where(row => row.Id == owner.Id).ExecuteDeleteAsync(ct);
         }
@@ -1204,6 +1205,7 @@ public sealed class TransactionalEmailTests
             await db.Set<DiscoveryAlertChange>().Where(row => row.PropertyId == property.Id || row.SearchRequestId != null && searches.Contains(row.SearchRequestId.Value)).ExecuteDeleteAsync(ct);
             await db.PropertyNeighborhoods.Where(row => row.PropertyId == property.Id).ExecuteDeleteAsync(ct);
             await db.Properties.Where(row => row.Id == property.Id).ExecuteDeleteAsync(ct);
+            await db.SearchLocations.Where(row => searches.Contains(row.SearchRequestId)).ExecuteDeleteAsync(ct);
             await db.SearchRequests.Where(row => searches.Contains(row.Id)).ExecuteDeleteAsync(ct);
             await db.Users.Where(row => users.Contains(row.Id)).ExecuteDeleteAsync(ct);
         }
