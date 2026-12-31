@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {parseEmailRoute,emailPreferences,normalizeEmailSettings,emailActionMarkup,emailVerificationMarkup,emailSettingsMarkup} from '../dist/email-account.js';
-const token='a'.repeat(43),preferences={contactRequests:true,matches:true,messages:false,discovery:true,accountActivity:false};
+const token='a'.repeat(43),preferences={contactRequests:true,matches:true,messages:false,accountActivity:false};
 test('public email actions accept one bounded opaque token without retaining email or arbitrary return URLs',()=>{
  for(const mode of ['reset-password','email-unsubscribe'])assert.deepEqual(parseEmailRoute(`#${mode}?token=${token}&email=hidden@example.test&return=https://outside.test`),{mode,token});
  assert.deepEqual(parseEmailRoute('#verify-email'),{mode:'verify-email',token:null});assert.deepEqual(parseEmailRoute('#verify-email?token='+token),{mode:'verify-email',token});
@@ -15,7 +15,7 @@ test('verification links require one opaque token and expose only an explicit PO
  for(const state of [{link:true,canConfirm:false},{invalidLink:true}])assert.doesNotMatch(emailVerificationMarkup(state),/<form/);
 });
 test('notification preferences retain explicit false and reject incomplete or nonboolean server settings',()=>{
- assert.deepEqual(emailPreferences(preferences,{strict:true}),preferences);assert.equal(emailPreferences({messages:false}).messages,false);
+ assert.deepEqual(emailPreferences(preferences,{strict:true}),preferences);assert.deepEqual(emailPreferences({...preferences,discovery:false},{strict:true}),preferences,'Legacy discovery preference is ignored');assert.equal(emailPreferences({messages:false}).messages,false);
  const settings={email:'pelda@example.test',emailVerified:false,deliveryAvailable:true,preferences};assert.deepEqual(normalizeEmailSettings(settings),settings);
  for(const value of [null,{...settings,emailVerified:'true'},{...settings,deliveryAvailable:1},{...settings,preferences:{messages:false}},{...settings,email:'secret\naddress'}])assert.throws(()=>normalizeEmailSettings(value));
 });
@@ -28,6 +28,7 @@ test('account pages require an explicit action and never echo a private link tok
 });
 test('settings preserve separate notification categories and show disabled delivery honestly',()=>{
  const markup=emailSettingsMarkup({settings:{email:'pelda@example.test',emailVerified:false,deliveryAvailable:false,preferences}});
+ assert.match(markup,/<h3>Emailes értesítések<\/h3>/);assert.equal((markup.match(/data-email-preference=/g)||[]).length,4);assert.doesNotMatch(markup,/Új találatok|emailPreference-discovery/);for(const state of [{},{loading:true},{error:'Hiba'}])assert.match(emailSettingsMarkup(state),/<h3>Emailes értesítések<\/h3>/);
  assert.match(markup,/levélküldés.*nincs bekapcsolva/);assert.match(markup,/data-action="email-resend-verification" disabled/);assert.match(markup,/name="emailPreference-messages" data-email-preference="messages">/);assert.match(markup,/name="emailPreference-contactRequests" data-email-preference="contactRequests" checked/);
  assert.doesNotMatch(emailSettingsMarkup({settings:{emailVerified:true,deliveryAvailable:true,preferences}}),/data-action="email-resend-verification"/);
  assert.doesNotMatch(markup,/name="(?:matches|submit|reset|elements)"/,'Preference controls cannot shadow HTMLFormElement methods');

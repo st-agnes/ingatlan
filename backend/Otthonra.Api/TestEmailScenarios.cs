@@ -42,7 +42,7 @@ public sealed class TestEmailScenarios(IServiceScopeFactory scopes, TestEmailSce
     public static Guid SourceId(string deploymentId, string name) => TestDataSeed.StableId("timed-email:" + deploymentId + ":" + name);
     public static string OutboxPrefix(string deploymentId) => OutboxMarker + SourceId(deploymentId, "run").ToString("N") + ":";
     public static void SetPreferences(User user, bool enabled) =>
-        new EmailPreferences(enabled, enabled, enabled, enabled, enabled).Apply(user);
+        new EmailPreferences(enabled, enabled, enabled, enabled).Apply(user);
 
     public static Task EnsureSchemaAsync(AppDb db, CancellationToken ct = default) => db.Database.ExecuteSqlRawAsync("""
         CREATE TABLE IF NOT EXISTS `__OtthonraTestEmailScenarios` (
@@ -155,7 +155,7 @@ public sealed class TestEmailScenarios(IServiceScopeFactory scopes, TestEmailSce
         var category = TransactionalEmail.Category(note.Kind);
         return user.Id != RecipientId || note.UserId != user.Id || user.Email != "aktivitas-elado@otthonra.local"
             || user.EmailVerifiedAt is null || note.ReadAt is not null || category is null
-            || email is null || !email.Allows(user.Email) || !EmailPreferences.For(user).Allows(category);
+            || email is null || !email.Allows(user.Email) || category != "discovery" && !EmailPreferences.For(user).Allows(category);
     }
     private static async Task ReconcileMailIntentsAsync(AppDb db, User owner, string deploymentId, UserNotification[] notes, DateTime now, CancellationToken ct)
     {
@@ -176,7 +176,8 @@ public sealed class TestEmailScenarios(IServiceScopeFactory scopes, TestEmailSce
                     if (row.Status == "queued" && row.Attempts == 0) row.AvailableAt = now.AddDays(1);
                 }
             }
-            else if (SuppressMissingIntent(owner, note, db.EmailSettings))
+            else if (SuppressMissingIntent(owner, note, db.EmailSettings)
+                || note.Kind == "discovery_available" && !await TransactionalEmail.DiscoveryEnabledAsync(db, note, ct))
                 db.Set<EmailOutboxItem>().Add(new() { UserId = owner.Id, NotificationId = note.Id, Recipient = "aktivitas-elado@otthonra.local",
                     EventKey = key, Category = TransactionalEmail.Category(note.Kind)!, Status = "suppressed", CreatedAt = now, AvailableAt = now });
         }

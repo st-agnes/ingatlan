@@ -17,7 +17,7 @@ public class TestDataSeedTests
     public void TimedEmailRecipientStartsUncheckedWithoutChangingOtherFixtureOrRegistrationDefaults()
     {
         var recipient = Assert.Single(Plan.Users, user => user.Id == TestEmailScenarios.RecipientId);
-        Assert.Equal(new EmailPreferences(false, false, false, false, false), EmailPreferences.For(recipient));
+        Assert.Equal(new EmailPreferences(false, false, false, false), EmailPreferences.For(recipient));
         Assert.All(Plan.Users.Where(user => user.Id != recipient.Id), user => Assert.Equal(new EmailPreferences(), EmailPreferences.For(user)));
         Assert.Equal(new EmailPreferences(), EmailPreferences.For(new User()));
     }

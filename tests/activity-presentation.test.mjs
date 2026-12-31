@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {activityCounts,selectActivityBadge,profileActivityBadge,selectNotificationBadge,activityBadgeText,activityBadgeClasses} from '../dist/activity-presentation.js';
+import {activityCounts,summarizeProfileActivity,selectActivityBadge,profileActivityBadge,selectNotificationBadge,activityBadgeText,activityBadgeClasses} from '../dist/activity-presentation.js';
 
 const active={kind:'search',id:'active'},other={kind:'property',id:'other'};
 const fields={incoming:['unseenIncomingLikeCount','pendingIncomingLikeCount'],matches:['unseenMatchCount','totalMatchCount'],messages:['unreadMessageCount','conversationCount']};
@@ -29,3 +29,12 @@ test('malformed counts cannot create negative, infinite or NaN badge text',()=>{
  assert.deepEqual(activityCounts({unreadMessageCount:Infinity,conversationCount:-3},'messages'),{fresh:0,total:0});
  assert.equal(activityBadgeText({count:0,isNew:true}),'');assert.equal(selectActivityBadge(null,active,'messages').count,0);
 });
+
+for(const [category,[fresh,total]]of Object.entries(fields)){
+ test(`${category}: overview sums every distinct other profile without changing activity units`,()=>{
+  const third={kind:'search',id:'third',[fresh]:6,[total]:2},rows=[{...active,[fresh]:3,[total]:1},{...other,[fresh]:4,[total]:5},third,{...other,[fresh]:4,[total]:5},{kind:'property',id:'missing'}];
+  assert.deepEqual(summarizeProfileActivity(rows,active,category),{own:{fresh:3,total:1},others:{fresh:10,total:7}});
+  assert.deepEqual(summarizeProfileActivity(rows,null,category),{own:{fresh:0,total:0},others:{fresh:13,total:8}},'An absent active profile leaves an honest zero own summary');
+  assert.deepEqual(summarizeProfileActivity([{...active},{...other}],active,category),{own:{fresh:0,total:0},others:{fresh:0,total:0}});
+ });
+}

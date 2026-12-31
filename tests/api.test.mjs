@@ -91,9 +91,9 @@ test('public email actions stay same-origin, anonymous, bounded and never retry 
  globalThis.fetch=async()=>{calls.push({});return response({message:'Átmeneti hiba'},503);};await assert.rejects(requestAccountEmailAction('reset-password',{token,password:'new-password'}),error=>error.status===503);assert.equal(calls.length,4);
 });
 test('owner email preferences preserve false and resend replies never fabricate a sent email',async()=>{
- const api=adapter(),preferences={contactRequests:true,matches:false,messages:true,discovery:false,accountActivity:true},settings={email:profile.email,emailVerified:true,deliveryAvailable:false,preferences},calls=[];
+ const api=adapter(),preferences={contactRequests:true,matches:false,messages:true,accountActivity:true},settings={email:profile.email,emailVerified:true,deliveryAvailable:false,preferences},calls=[];
  globalThis.fetch=async(url,options)=>{calls.push({url,options});assert.equal(options.headers.Authorization,'Bearer sample-token');return response(url.endsWith('/resend-verification')?{deliveryAvailable:false}:settings);};
- assert.deepEqual(await api.getEmailSettings(),settings);assert.deepEqual(await api.updateEmailSettings(preferences),settings);assert.deepEqual(JSON.parse(calls[1].options.body),{preferences});assert.deepEqual(await api.resendEmailVerification(),{deliveryAvailable:false});
+ assert.deepEqual(await api.getEmailSettings(),settings);assert.deepEqual(await api.updateEmailSettings({...preferences,discovery:false}),settings);assert.deepEqual(JSON.parse(calls[1].options.body),{preferences});assert.deepEqual(await api.resendEmailVerification(),{deliveryAvailable:false});
  await assert.rejects(api.updateEmailSettings({messages:true}));assert.equal(calls.length,3);globalThis.fetch=async()=>response({...settings,emailVerified:'true'});await assert.rejects(api.getEmailSettings(),/beállításai/);
 });
 
