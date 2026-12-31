@@ -553,6 +553,10 @@ public sealed class EmailDeliveryService(IServiceScopeFactory scopes, EmailSetti
           .email-match-title { font-size:12px !important;line-height:1.15 !important; }
           .email-match-location,.email-match-parameters { font-size:10px !important;line-height:1.2 !important;margin-top:3px !important; }
         }
+        @media only screen and (max-width:340px) {
+          .email-match-visual { height:24px !important;line-height:24px !important;font-size:22px !important; }
+          .email-match-copy { padding:4px 6px !important; }
+        }
         </style></head>
         """;
     private static (string Plain, string Html) MatchListingCards(EmailNotificationContext context, EmailSettings settings)
@@ -595,8 +599,8 @@ public sealed class EmailDeliveryService(IServiceScopeFactory scopes, EmailSetti
             "<a class=\"email-match-card\" href=\"" + WebUtility.HtmlEncode(link) + "\" aria-label=\"" + WebUtility.HtmlEncode(role + ": " + title)
                 + "\" style=\"" + frame + "\">" + picture + "<span class=\"email-match-copy\" style=\"display:block;padding:10px;\">"
                 + "<strong class=\"email-match-title\" style=\"display:block;font-size:15px;line-height:1.25;\">" + WebUtility.HtmlEncode(EmailCardExcerpt(title, 36)) + "</strong>"
-                + (location.Length == 0 ? "" : "<span class=\"email-match-location\" style=\"display:block;margin-top:4px;font-size:12px;line-height:1.25;color:#657269;\">"
-                    + WebUtility.HtmlEncode(EmailCardExcerpt(location, 22)) + "</span>")
+                + (location.Length == 0 ? "" : "<span class=\"email-match-location\" style=\"display:block;margin-top:4px;font-size:12px;line-height:1.25;color:#657269;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;\">"
+                    + WebUtility.HtmlEncode(location) + "</span>")
                 + "<span class=\"email-match-parameters\" style=\"display:block;margin-top:4px;font-size:12px;line-height:1.35;\">"
                 + WebUtility.HtmlEncode(string.Join(" · ", parameters)) + "</span></span></a>");
     }

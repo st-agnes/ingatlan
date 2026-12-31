@@ -173,7 +173,10 @@ public sealed class TransactionalEmailTests
         var links = System.Text.RegularExpressions.Regex.Matches(mail.Text, @"https://lakaspiac\.com/#verify-email\?token=([A-Za-z0-9_-]+)");
         var link = Assert.Single(links.Cast<System.Text.RegularExpressions.Match>());
         Assert.Equal(1, System.Text.RegularExpressions.Regex.Matches(mail.Html, "#verify-email\\?token=").Count);
-        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(mail.Html, "<a\\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Count);
+        var hrefs = System.Text.RegularExpressions.Regex.Matches(mail.Html, "<a\\b[^>]*href=\"([^\"]+)\"", System.Text.RegularExpressions.RegexOptions.IgnoreCase)
+            .Select(match => System.Net.WebUtility.HtmlDecode(match.Groups[1].Value)).ToArray();
+        Assert.Equal(1, hrefs.Count(href => href == link.Value));
+        Assert.All(hrefs, href => Assert.Contains(href, new[] { link.Value, Settings().PublicOrigin + "#landing" }));
         Assert.Contains(link.Value, mail.Html); Assert.DoesNotContain("#reset-password", mail.Text); Assert.DoesNotContain("#email-unsubscribe", mail.Text);
         var proof = AccountEmail.DecodeVerificationLink(link.Groups[1].Value, Secrets, now);
         Assert.Equal(user.Id, proof.UserId); Assert.Equal(user.Email, proof.Email); Assert.Equal(row.EventKey[8..], proof.ChallengeHash);
