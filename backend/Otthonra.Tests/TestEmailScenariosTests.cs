@@ -168,7 +168,7 @@ public sealed class TestEmailScenariosTests
                 time.Advance(TimeSpan.FromSeconds(65));
                 var processed = await service.ProcessAsync(revision, ct);
                 Assert.True(processed.Completed); Assert.Equal("completed", processed.Phase);
-                var expectedSent = optOut ? 0 : 7; var expectedSuppressed = optOut ? 7 : 0;
+                var expectedSent = optOut ? 2 : 7; var expectedSuppressed = optOut ? 5 : 0;
                 Assert.Equal(new TestEmailScenarioCounts(7, expectedSent, 0, expectedSuppressed, 0), processed.Counts); Assert.Equal(expectedSent, transport.Count);
                 await using (var verify = Context())
                 {
@@ -177,7 +177,7 @@ public sealed class TestEmailScenariosTests
                     Assert.Equal(2, await TestEmailScenarios.NotificationQuery(verify, revision).CountAsync(row => row.Kind == "discovery_available", ct));
                     Assert.Equal(expectedSent, await verify.Set<EmailOutboxItem>().CountAsync(row => row.EventKey.StartsWith(TestEmailScenarios.OutboxPrefix(revision)) && row.Status == "sent", ct));
                     var recipient = await verify.Users.AsNoTracking().SingleAsync(user => user.Id == TestEmailScenarios.RecipientId, ct);
-                    Assert.Equal(optOut ? new EmailPreferences(false, false, false, false, false) : new EmailPreferences(), EmailPreferences.For(recipient));
+                    Assert.Equal(optOut ? new EmailPreferences(false, false, false, false) : new EmailPreferences(), EmailPreferences.For(recipient));
                     Assert.Equal(ordinaryStates, await StateSnapshot(verify, ct));
                 }
                 Assert.True((await service.ProcessAsync(revision, ct)).Completed); Assert.Equal(expectedSent, transport.Count);

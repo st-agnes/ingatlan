@@ -16,6 +16,7 @@ public sealed record EmailNotificationContext(Guid NotificationId, Guid Recipien
     int? CreditedAmount = null, bool? PurchasedCredits = null, int? RequestedFeedback = null,
     int? ReceivedFeedback = null, DateTime? FeedbackExpiresAt = null,
     EmailListingPreview? OwnListing = null, EmailListingPreview? CounterpartListing = null);
+public sealed record EmailDiscoveryContext(UserNotification Notification, EmailNotificationContext Context);
 
 // A durable per-user/category lease batches concurrent message events across instances.
 public sealed class EmailDeliveryState
@@ -155,6 +156,7 @@ public sealed class EmailDeliveryService(IServiceScopeFactory scopes, EmailSetti
         {
             var user = await db.Users.AsNoTracking().SingleOrDefaultAsync(row => row.Id == first.UserId, ct);
             var valid = new List<EmailOutboxItem>();
+            var discoveryContexts = new Dictionary<(string Kind, Guid Id), EmailDiscoveryContext>();
             UserNotification? firstNotification = null;
             foreach (var row in batch)
             {
@@ -169,9 +171,19 @@ public sealed class EmailDeliveryService(IServiceScopeFactory scopes, EmailSetti
                 }
                 else
                 {
-                    if (user.EmailVerifiedAt is null || !EmailPreferences.For(user).Allows(row.Category)) { Suppress(row); continue; }
+                    if (user.EmailVerifiedAt is null || row.Category != "discovery" && !EmailPreferences.For(user).Allows(row.Category)) { Suppress(row); continue; }
                     var notification = await db.UserNotifications.AsNoTracking().SingleOrDefaultAsync(item => item.Id == row.NotificationId && item.UserId == user.Id, ct);
                     if (notification is null || notification.ReadAt is not null) { Suppress(row); continue; }
+                    if (row.Category == "discovery" && !await TransactionalEmail.DiscoveryEnabledAsync(db, notification, ct)) { Suppress(row); continue; }
+                    if (row.Category == "discovery" && TransactionalEmail.DiscoveryProfile(notification) is { } profile
+                        && !discoveryContexts.ContainsKey(profile))
+                    {
+                        var discoveryContext = await NotificationContextAsync(db, user.Id, notification, ct);
+                        if (discoveryContext is null || discoveryContext.NotificationId != notification.Id || discoveryContext.RecipientId != user.Id
+                            || discoveryContext.OwnKind != profile.Kind || discoveryContext.OwnPublicKey != PublicLanding.SourceKey(profile.Kind, profile.Id))
+                        { Suppress(row); continue; }
+                        discoveryContexts.Add(profile, new(notification, discoveryContext));
+                    }
                     if (row.Category == "message" && !await db.Messages.AsNoTracking().AnyAsync(message => message.MatchId == notification.MatchId && message.SenderId != user.Id && message.ReadAt == null, ct))
                     { Suppress(row); continue; }
                     if (valid.Count == 0) firstNotification = notification;
@@ -181,8 +193,9 @@ public sealed class EmailDeliveryService(IServiceScopeFactory scopes, EmailSetti
             string? acknowledgement = null;
             if (valid.Count > 0)
             {
-                var context = await NotificationContextAsync(db, user!.Id, firstNotification, ct);
-                var outgoing = Compose(user!, valid, settings, secrets, now, firstNotification, context?.CounterpartGivenName, context);
+                var context = TransactionalEmail.DiscoveryProfile(firstNotification) is { } firstProfile && discoveryContexts.TryGetValue(firstProfile, out var firstDiscovery)
+                    ? firstDiscovery.Context : await NotificationContextAsync(db, user!.Id, firstNotification, ct);
+                var outgoing = Compose(user!, valid, settings, secrets, now, firstNotification, context?.CounterpartGivenName, context, discoveryContexts.Values.ToArray());
                 using var deliveryTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct); deliveryTimeout.CancelAfter(TimeSpan.FromSeconds(8));
                 acknowledgement = await transport.SendAsync(outgoing, deliveryTimeout.Token);
                 foreach (var row in valid) { row.Status = "sent"; row.SentAt = now; row.ProviderMessageId = acknowledgement; if (!settings.Capture) row.ProtectedToken = null; row.LastErrorCode = null; }
@@ -436,7 +449,8 @@ public sealed class EmailDeliveryService(IServiceScopeFactory scopes, EmailSetti
         return string.Join(" · ", coarse.Take(3)) + (coarse.Length > 3 ? " +" + (coarse.Length - 3).ToString(CultureInfo.InvariantCulture) : "");
     }
     public static OutgoingEmail Compose(User user, IReadOnlyList<EmailOutboxItem> rows, EmailSettings settings, EmailSecrets secrets, DateTime now,
-        UserNotification? notification = null, string? counterpartGivenName = null, EmailNotificationContext? context = null)
+        UserNotification? notification = null, string? counterpartGivenName = null, EmailNotificationContext? context = null,
+        IReadOnlyList<EmailDiscoveryContext>? discoveryContexts = null)
     {
         var first = rows[0]; var account = first.Category is "verify" or "reset";
         if (notification is null || notification.Id != first.NotificationId || notification.UserId != user.Id
@@ -444,6 +458,8 @@ public sealed class EmailDeliveryService(IServiceScopeFactory scopes, EmailSetti
         { notification = null; counterpartGivenName = null; context = null; }
         if (context is not null && (notification is null || context.NotificationId != notification.Id || context.RecipientId != user.Id
             || context.OwnKind != (notification.EntityKind ?? ""))) context = null;
+        EmailDiscoveryContext[] discovery = first.Category == "discovery" ? ValidDiscoveryContexts(user, rows,
+            discoveryContexts ?? (notification is not null && context is not null ? [new(notification, context)] : [])) : [];
         counterpartGivenName = context?.CounterpartGivenName ?? counterpartGivenName;
         var code = first.Category == "verify" ? secrets.Unprotect(first.ProtectedToken!, "account-token") : null;
         var link = code is not null ? AccountEmail.VerificationLink(user, first, settings, secrets)
@@ -457,8 +473,9 @@ public sealed class EmailDeliveryService(IServiceScopeFactory scopes, EmailSetti
             "message" => rows.Count > 1 ? "Új üzeneteid érkeztek." : "Új üzeneted érkezett.",
             "discovery" => "Új, számodra megfelelő ajánlások várnak a felfedezésben.", _ => "Új rendszerértesítésed érkezett. A részleteket a fiókodban találod."
         };
-        var heading = first.Category == "message" && rows.Count > 1 && notification?.Kind != "message_received"
-            ? "Új üzeneteid érkeztek" : TransactionalEmail.Subject(first.Category, notification, counterpartGivenName);
+        var heading = discovery.Length > 1 ? TransactionalEmail.Subject("discovery")
+            : first.Category == "message" && rows.Count > 1 && notification?.Kind != "message_received"
+                ? "Új üzeneteid érkeztek" : TransactionalEmail.Subject(first.Category, discovery.FirstOrDefault()?.Notification ?? notification, counterpartGivenName);
         var subject = "lakáspiac.com – " + heading;
         var styles = "";
         var plain = text + "\n\n" + (code ?? link);
@@ -520,7 +537,13 @@ public sealed class EmailDeliveryService(IServiceScopeFactory scopes, EmailSetti
                 styles = MatchListingStyles;
             }
         }
-        else if (notification is not null && context is not null && NotificationBody(notification, context, settings, link) is { } body)
+        else if (discovery.Length > 0)
+        {
+            var bodies = discovery.Select(item => NotificationBody(item.Notification, item.Context, settings,
+                settings.PublicOrigin + "#notifications?notification=" + item.Notification.Id)!.Value).ToArray();
+            plain = string.Join("\n\n", bodies.Select(body => body.Plain)); html = string.Join("", bodies.Select(body => body.Html));
+        }
+        else if (first.Category != "discovery" && notification is not null && context is not null && NotificationBody(notification, context, settings, link) is { } body)
         {
             plain = body.Plain;
             html = body.Html;
@@ -529,15 +552,35 @@ public sealed class EmailDeliveryService(IServiceScopeFactory scopes, EmailSetti
         if (recipient.Length == 0) recipient = PublicProfile.FirstName(user.Name);
         var greeting = "Kedves " + (recipient.Length == 0 ? "Felhasználó" : recipient) + ",";
         var homepage = settings.PublicOrigin + "#landing";
-        var unsubscribe = account ? null : settings.PublicOrigin + "#email-unsubscribe?token=" + AccountEmail.UnsubscribeToken(user, first.Category, secrets, now);
+        var unsubscribes = new List<(string? ProfileTitle, string Url)>();
+        if (discovery.Length > 0)
+            foreach (var item in discovery)
+                unsubscribes.Add((discovery.Length > 1 ? PublicProfile.Title(item.Context.OwnTitle, item.Context.OwnKind == "property" ? "hirdetésed" : "keresésed") : null,
+                    settings.PublicOrigin + "#email-unsubscribe?token=" + AccountEmail.UnsubscribeToken(user, "discovery", secrets, now, item.Notification)));
+        else if (!account && (first.Category != "discovery" || TransactionalEmail.DiscoveryProfile(notification) is not null))
+            unsubscribes.Add((null, settings.PublicOrigin + "#email-unsubscribe?token=" + AccountEmail.UnsubscribeToken(user, first.Category, secrets, now, notification)));
         plain = greeting + "\n\n" + plain + "\n\nÜdvözlettel:\nA lakáspiac.com csapata\n" + homepage + "\n\nlakáspiac.com\nAhol a jó üzlet rád talál."
-            + (unsubscribe is null ? "" : "\nleiratkozás: " + unsubscribe);
+            + string.Concat(unsubscribes.Select(item => "\nleiratkozás" + (item.ProfileTitle is null ? "" : " (" + item.ProfileTitle + ")") + ": " + item.Url));
         html = "<!doctype html><html lang=\"hu\">" + styles + "<body style=\"margin:0;color:#26352e;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.55;\">"
             + "<div style=\"max-width:640px;margin:0 auto;padding:24px 16px;\"><h1 style=\"font-size:24px;line-height:1.3;\">" + WebUtility.HtmlEncode(heading)
             + "</h1><p style=\"font-size:16px;\">" + WebUtility.HtmlEncode(greeting) + "</p>" + html
             + "<p>Üdvözlettel:<br>A <a href=\"" + WebUtility.HtmlEncode(homepage)
-            + "\" style=\"color:inherit;text-decoration:underline;\">lakáspiac.com</a> csapata</p>" + EmailFooter(settings, unsubscribe) + "</div></body></html>";
+            + "\" style=\"color:inherit;text-decoration:underline;\">lakáspiac.com</a> csapata</p>" + EmailFooter(settings, unsubscribes) + "</div></body></html>";
         return new(first.Id, first.Recipient, subject, plain, html);
+    }
+    private static EmailDiscoveryContext[] ValidDiscoveryContexts(User user, IReadOnlyList<EmailOutboxItem> rows, IReadOnlyList<EmailDiscoveryContext> candidates)
+    {
+        var valid = new List<EmailDiscoveryContext>(); var profiles = new HashSet<(string Kind, Guid Id)>();
+        foreach (var row in rows.Take(50))
+        {
+            if (row.Category != "discovery" || row.UserId != user.Id || row.Recipient != user.Email) continue;
+            var item = candidates.Take(50).FirstOrDefault(candidate => candidate.Notification.Id == row.NotificationId
+                && candidate.Notification.UserId == user.Id && candidate.Context.NotificationId == candidate.Notification.Id
+                && candidate.Context.RecipientId == user.Id && TransactionalEmail.DiscoveryProfile(candidate.Notification) is { } profile
+                && candidate.Context.OwnKind == profile.Kind && candidate.Context.OwnPublicKey == PublicLanding.SourceKey(profile.Kind, profile.Id));
+            if (item is not null && TransactionalEmail.DiscoveryProfile(item.Notification) is { } target && profiles.Add(target)) valid.Add(item);
+        }
+        return valid.ToArray();
     }
     private const string MatchListingStyles = """
         <head><meta name="viewport" content="width=device-width, initial-scale=1"><style>
@@ -672,12 +715,12 @@ public sealed class EmailDeliveryService(IServiceScopeFactory scopes, EmailSetti
     }
     private static string ListingUrl(EmailSettings settings, string kind, string key, string fallback) => PublicListings.ValidKey(kind, key)
         ? settings.PublicOrigin.TrimEnd('/') + PublicSeo.Path(kind, key) : fallback;
-    private static string EmailFooter(EmailSettings settings, string? unsubscribe) =>
+    private static string EmailFooter(EmailSettings settings, IReadOnlyList<(string? ProfileTitle, string Url)> unsubscribes) =>
         "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"border-top:1px solid #e1e6e1;margin-top:28px;\"><tr><td align=\"center\" style=\"padding-top:20px;\">"
         + "<a href=\"" + WebUtility.HtmlEncode(settings.PublicOrigin + "#landing") + "\" style=\"display:inline-block;color:#26352e;font-family:Arial,Helvetica,sans-serif;font-size:24px;font-weight:800;line-height:1.2;text-decoration:none;\">lakáspiac<span style=\"color:#df7855;\">.com</span></a>"
         + "<p style=\"margin:8px 0;color:#657269;font-size:13px;\">Ahol a jó üzlet rád talál.</p>"
-        + (unsubscribe is null ? "" : "<p style=\"margin:14px 0 0;font-size:12px;\"><a href=\"" + WebUtility.HtmlEncode(unsubscribe)
-            + "\" style=\"color:#737d75;font-size:12px;text-decoration:underline;\">leiratkozás</a></p>")
+        + string.Concat(unsubscribes.Select(item => "<p style=\"margin:14px 0 0;font-size:12px;\"><a href=\"" + WebUtility.HtmlEncode(item.Url)
+            + "\" style=\"color:#737d75;font-size:12px;text-decoration:underline;\">leiratkozás" + (item.ProfileTitle is null ? "" : " (" + WebUtility.HtmlEncode(item.ProfileTitle) + ")") + "</a></p>"))
         + "</td></tr></table>";
     private static string EmailTimestamp(DateTime value) => TimeZoneInfo.ConvertTimeFromUtc(
         DateTime.SpecifyKind(NotificationVisits.Normalize(value), DateTimeKind.Utc), TimeZoneInfo.FindSystemTimeZoneById("Europe/Budapest"))

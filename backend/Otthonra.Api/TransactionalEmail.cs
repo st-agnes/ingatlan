@@ -77,11 +77,11 @@ public sealed class EmailOutboxItem
     public string? ProviderMessageId { get; set; }
     public string? LastErrorCode { get; set; }
 }
-public sealed record EmailPreferences(bool ContactRequests = true, bool Matches = true, bool Messages = true, bool Discovery = true, bool AccountActivity = true)
+public sealed record EmailPreferences(bool ContactRequests = true, bool Matches = true, bool Messages = true, bool AccountActivity = true)
 {
-    public static EmailPreferences For(User user) => new(user.EmailContactRequests, user.EmailMatches, user.EmailMessages, user.EmailDiscovery, user.EmailAccountActivity);
-    public bool Allows(string category) => category switch { "contact" => ContactRequests, "match" => Matches, "message" => Messages, "discovery" => Discovery, "activity" => AccountActivity, _ => false };
-    public void Apply(User user) { user.EmailContactRequests = ContactRequests; user.EmailMatches = Matches; user.EmailMessages = Messages; user.EmailDiscovery = Discovery; user.EmailAccountActivity = AccountActivity; }
+    public static EmailPreferences For(User user) => new(user.EmailContactRequests, user.EmailMatches, user.EmailMessages, user.EmailAccountActivity);
+    public bool Allows(string category) => category switch { "contact" => ContactRequests, "match" => Matches, "message" => Messages, "activity" => AccountActivity, _ => false };
+    public void Apply(User user) { user.EmailContactRequests = ContactRequests; user.EmailMatches = Matches; user.EmailMessages = Messages; user.EmailAccountActivity = AccountActivity; }
 }
 
 /// <summary>Stable authenticated encryption for queued secrets; token lookup stores only a hash.</summary>
@@ -203,7 +203,8 @@ public static class TransactionalEmail
         foreach (var item in events)
         {
             if (!users.TryGetValue(item.UserId, out var user) || user.EmailVerifiedAt is null || !db.EmailSettings.Allows(user.Email)) continue;
-            var category = Category(item.Kind)!; if (!EmailPreferences.For(user).Allows(category)) continue;
+            var category = Category(item.Kind)!;
+            if (category == "discovery" ? !await DiscoveryEnabledAsync(db, item, ct) : !EmailPreferences.For(user).Allows(category)) continue;
             var eventKey = await TestEmailScenarios.CaptureEventKeyAsync(db, item, ct) ?? "notification:" + item.Id.ToString("N");
             if (db.Set<EmailOutboxItem>().Local.Any(row => row.UserId == user.Id && row.EventKey == eventKey)) continue;
             var now = NotificationVisits.Normalize(DateTime.UtcNow);
@@ -212,6 +213,26 @@ public static class TransactionalEmail
                 AvailableAt = eventKey.StartsWith(TestEmailScenarios.OutboxMarker, StringComparison.Ordinal) ? now.AddDays(1)
                     : category == "message" ? now.AddMinutes(5) : category == "discovery" ? now.AddHours(23) : now });
         }
+    }
+    public static (string Kind, Guid Id)? DiscoveryProfile(UserNotification? notification)
+    {
+        if (notification?.Kind != "discovery_available" || notification.EntityId is not { } id || id == Guid.Empty) return null;
+        return notification.EntityKind switch {
+            "property" when notification.SearchRequestId is null && (notification.PropertyId is null || notification.PropertyId == id) => ("property", id),
+            "search" when notification.PropertyId is null && (notification.SearchRequestId is null || notification.SearchRequestId == id) => ("search", id),
+            _ => null
+        };
+    }
+    // The profile bell is the only discovery consent. Check it again at delivery
+    // so disabling it also suppresses email already waiting in the outbox.
+    public static async Task<bool> DiscoveryEnabledAsync(AppDb db, UserNotification notification, CancellationToken ct)
+    {
+        if (DiscoveryProfile(notification) is not { } profile) return false;
+        var userId = notification.UserId; var id = profile.Id;
+        return await db.Set<DiscoveryAlertSubscription>().AsNoTracking().AnyAsync(row => row.UserId == userId && row.Enabled
+            && (profile.Kind == "property"
+                ? row.PropertyId == id && row.SearchRequestId == null && db.Properties.Any(p => p.Id == id && p.OwnerId == userId && !p.Archived && !p.Paused)
+                : row.SearchRequestId == id && row.PropertyId == null && db.SearchRequests.Any(s => s.Id == id && s.OwnerId == userId && !s.Archived && !s.Paused)), ct);
     }
     public static string Subject(string category, UserNotification? notification = null, string? counterpartGivenName = null)
     {

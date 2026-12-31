@@ -151,6 +151,70 @@ public sealed class TransactionalEmailTests
         Assert.Matches("^[0-9]{6}$", EmailSecrets.NewCode());
     }
     [Fact]
+    public void AccountPreferencesHaveFourCategoriesAndNeverReadOrChangeLegacyDiscovery()
+    {
+        var user = new User { EmailDiscovery = false };
+        var prefs = new EmailPreferences(false, true, false, false); prefs.Apply(user);
+        Assert.Equal(prefs, EmailPreferences.For(user)); Assert.False(user.EmailDiscovery);
+        user.EmailDiscovery = true; Assert.Equal(prefs, EmailPreferences.For(user));
+        var json = JsonSerializer.Serialize(EmailPreferences.For(user), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.Equal(new[] { "contactRequests", "matches", "messages", "accountActivity" }, JsonDocument.Parse(json).RootElement.EnumerateObject().Select(property => property.Name));
+        var legacyInput = JsonSerializer.Deserialize<EmailPreferences>("{\"contactRequests\":true,\"matches\":false,\"messages\":true,\"accountActivity\":true,\"discovery\":false}", new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        legacyInput.Apply(user); Assert.True(user.EmailDiscovery); Assert.Equal(new EmailPreferences(true, false, true, true), EmailPreferences.For(user));
+        Assert.False(prefs.Allows("discovery"));
+    }
+    [Theory]
+    [InlineData("property")]
+    [InlineData("search")]
+    public void DiscoveryUnsubscribeProofTargetsOnlyTheNotificationProfileAndRejectsLegacyGlobalProof(string kind)
+    {
+        var user = new User { Email = "owner@example.com", ActiveKind = kind == "property" ? "search" : "property", ActiveEntityId = Guid.NewGuid() };
+        var now = DateTime.UtcNow;
+        var note = new UserNotification { UserId = user.Id, Kind = "discovery_available", EntityKind = kind, EntityId = Guid.NewGuid() };
+        var row = new EmailOutboxItem { UserId = user.Id, Recipient = user.Email, Category = "discovery", NotificationId = note.Id };
+        var mail = EmailDeliveryService.Compose(user, [row], Settings(), Secrets, now, note);
+        var value = System.Text.RegularExpressions.Regex.Match(mail.Text, @"#email-unsubscribe\?token=([A-Za-z0-9_-]+)").Groups[1].Value;
+        var payload = AccountEmail.DecodeUnsubscribe(value, Secrets, now);
+        Assert.Equal(user.Id, payload.UserId); Assert.Equal(user.Email, payload.Email); Assert.Equal("discovery", payload.Category);
+        Assert.Equal(kind, payload.ProfileKind); Assert.Equal(note.EntityId, payload.ProfileId); Assert.NotEqual(user.ActiveEntityId, payload.ProfileId);
+        Assert.ThrowsAny<CryptographicException>(() => Secrets.Unprotect(value, "account-token"));
+        Assert.Throws<ApiException>(() => AccountEmail.DecodeUnsubscribe(value, Secrets, now.AddDays(91)));
+        Assert.Throws<ApiException>(() => AccountEmail.DecodeUnsubscribe(Secrets.Protect(JsonSerializer.Serialize(payload), "verification-link"), Secrets, now));
+        var legacy = Secrets.Protect(JsonSerializer.Serialize(new EmailUnsubscribePayload(user.Id, user.Email, "discovery", now.AddDays(90))), "unsubscribe");
+        var error = Assert.Throws<ApiException>(() => AccountEmail.DecodeUnsubscribe(legacy, Secrets, now));
+        Assert.Equal(400, error.Status); Assert.Contains("csengő", error.Message);
+        foreach (var malformed in new[] { payload with { ProfileKind = "other" }, payload with { ProfileId = Guid.Empty }, payload with { ProfileId = null },
+            payload with { Category = "message" }, payload with { UserId = Guid.Empty }, payload with { Email = "invalid" } })
+            Assert.Throws<ApiException>(() => AccountEmail.DecodeUnsubscribe(Secrets.Protect(JsonSerializer.Serialize(malformed), "unsubscribe"), Secrets, now));
+    }
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("kind")]
+    [InlineData("id")]
+    [InlineData("property")]
+    [InlineData("search")]
+    [InlineData("owner")]
+    public async Task DiscoveryWithoutAnExactNotificationProfileNeverProducesAnUnsubscribeOrQueriesSubscriptions(string mismatch)
+    {
+        var user = new User { Email = "owner@example.com" };
+        UserNotification? note = new() { UserId = user.Id, Kind = "discovery_available", EntityKind = "search", EntityId = Guid.NewGuid() };
+        var row = new EmailOutboxItem { UserId = user.Id, Recipient = user.Email, Category = "discovery", NotificationId = note.Id };
+        if (mismatch == "missing") note = null;
+        else if (mismatch == "kind") note.EntityKind = "other";
+        else if (mismatch == "id") note.EntityId = Guid.Empty;
+        else if (mismatch == "property") note.PropertyId = note.EntityId;
+        else if (mismatch == "search") note.SearchRequestId = Guid.NewGuid();
+        else note.UserId = Guid.NewGuid();
+        var mail = EmailDeliveryService.Compose(user, [row], Settings(), Secrets, DateTime.UtcNow, note);
+        Assert.DoesNotContain("#email-unsubscribe", mail.Text); Assert.DoesNotContain("#email-unsubscribe", mail.Html);
+        if (mismatch is not ("missing" or "owner"))
+        {
+            using var db = new AppDb(new DbContextOptionsBuilder<AppDb>().UseMySql("Server=localhost;Database=model;User=test;Password=test", new MySqlServerVersion(new Version(8, 4, 0))).Options);
+            Assert.False(await TransactionalEmail.DiscoveryEnabledAsync(db, note!, default));
+            Assert.Equal(System.Data.ConnectionState.Closed, db.Database.GetDbConnection().State);
+        }
+    }
+    [Fact]
     public void PendingSessionIsExplicitAndVerificationProducesDistinctFullScope()
     {
         var user = new User { Email = "owner@example.com" }; var sessions = new AccountSessions(new('k', 64));
@@ -363,6 +427,60 @@ public sealed class TransactionalEmailTests
         Assert.Equal("lakáspiac.com – Új ajánlások várnak rád", mail.Subject);
         Assert.Contains("#notifications?notification=" + first.NotificationId, mail.Text);
         Assert.DoesNotContain(later.NotificationId.ToString()!, mail.Text);
+    }
+    [Fact]
+    public void DiscoveryBatchIncludesEveryDistinctOwnedProfileAndOnlyItsScopedFooterLinks()
+    {
+        var user = new User { Email = "owner@example.com", ActiveKind = "search", ActiveEntityId = Guid.NewGuid() };
+        var propertyId = Guid.NewGuid(); var searchId = Guid.NewGuid();
+        UserNotification Note(string kind, Guid id, Guid? recipient = null) => new() { UserId = recipient ?? user.Id,
+            Kind = "discovery_available", EntityKind = kind, EntityId = id };
+        var property = Note("property", propertyId); var search = Note("search", searchId); var duplicate = Note("property", propertyId);
+        var foreign = Note("search", Guid.NewGuid(), Guid.NewGuid()); var mismatched = Note("search", Guid.NewGuid());
+        EmailOutboxItem Row(UserNotification note) => new() { UserId = user.Id, Recipient = user.Email, Category = "discovery", NotificationId = note.Id };
+        EmailDiscoveryContext Context(UserNotification note, string title) => new(note, new(note.Id, user.Id, "", note.EntityKind!, title,
+            PublicLanding.SourceKey(note.EntityKind!, note.EntityId!.Value), "", ""));
+        var rows = new[] { Row(property), Row(search), Row(duplicate), Row(foreign), Row(mismatched) };
+        var badContext = Context(mismatched, "Unrelated source");
+        badContext = badContext with { Context = badContext.Context with { OwnPublicKey = PublicLanding.SourceKey("search", Guid.NewGuid()) } };
+        var now = DateTime.UtcNow;
+        var mail = EmailDeliveryService.Compose(user, rows, Settings(), Secrets, now, property, discoveryContexts: [
+            Context(search, "Keresés & napfény"), Context(duplicate, "Duplicate profile"), Context(foreign, "Foreign profile"), badContext, Context(property, "Kert & lakás") ]);
+        Assert.Equal("lakáspiac.com – Új ajánlások várnak rád", mail.Subject);
+        Assert.Contains("Kert & lakás című hirdetésedhez új ingatlan-keresők jelentek meg", mail.Text);
+        Assert.Contains("Keresés & napfény című keresésedhez új ingatlanok jelentek meg", mail.Text);
+        Assert.Contains("#notifications?notification=" + property.Id, mail.Text); Assert.Contains("#notifications?notification=" + search.Id, mail.Text);
+        Assert.DoesNotContain(duplicate.Id.ToString(), mail.Text); Assert.DoesNotContain("Duplicate profile", mail.Text);
+        Assert.DoesNotContain("Foreign profile", mail.Text); Assert.DoesNotContain("Unrelated source", mail.Text);
+        Assert.DoesNotContain(user.ActiveEntityId.ToString()!, mail.Text);
+        var footerAt = mail.Html.IndexOf("<table role=\"presentation\"", mail.Html.IndexOf("<p>Üdvözlettel:", StringComparison.Ordinal), StringComparison.Ordinal);
+        Assert.DoesNotContain("#email-unsubscribe", mail.Html[..footerAt]);
+        Assert.Contains("leiratkozás (" + System.Net.WebUtility.HtmlEncode("Kert & lakás") + ")", mail.Html[footerAt..]);
+        Assert.Contains("leiratkozás (" + System.Net.WebUtility.HtmlEncode("Keresés & napfény") + ")", mail.Html[footerAt..]);
+        var values = System.Text.RegularExpressions.Regex.Matches(mail.Text, @"#email-unsubscribe\?token=([A-Za-z0-9_-]+)")
+            .Select(match => AccountEmail.DecodeUnsubscribe(match.Groups[1].Value, Secrets, now)).ToArray();
+        Assert.Equal(2, values.Length);
+        Assert.Equal(new[] { ("property", (Guid?)propertyId), ("search", (Guid?)searchId) }, values.Select(value => (value.ProfileKind!, value.ProfileId)));
+        Assert.All(values, value => { Assert.Equal(user.Id, value.UserId); Assert.Equal(user.Email, value.Email); Assert.Equal("discovery", value.Category); });
+        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(mail.Html[footerAt..], @"#email-unsubscribe\?token=").Count);
+    }
+    [Theory]
+    [InlineData("recipient")]
+    [InlineData("notification")]
+    [InlineData("kind")]
+    [InlineData("key")]
+    public void DiscoveryBatchIgnoresUnrelatedSourceContextWithoutRenderingItsTitle(string mismatch)
+    {
+        var user = new User { Email = "owner@example.com" };
+        var note = new UserNotification { UserId = user.Id, Kind = "discovery_available", EntityKind = "search", EntityId = Guid.NewGuid() };
+        var row = new EmailOutboxItem { UserId = user.Id, Recipient = user.Email, Category = "discovery", NotificationId = note.Id };
+        var context = new EmailNotificationContext(note.Id, user.Id, "", "search", "Unrelated title", PublicLanding.SourceKey("search", note.EntityId!.Value), "", "");
+        context = mismatch switch { "recipient" => context with { RecipientId = Guid.NewGuid() }, "notification" => context with { NotificationId = Guid.NewGuid() },
+            "kind" => context with { OwnKind = "property" }, _ => context with { OwnPublicKey = PublicLanding.SourceKey("search", Guid.NewGuid()) } };
+        var mail = EmailDeliveryService.Compose(user, [row], Settings(), Secrets, DateTime.UtcNow, note, context: context,
+            discoveryContexts: [new(note, context)]);
+        Assert.DoesNotContain("Unrelated title", mail.Text); Assert.DoesNotContain("Unrelated title", mail.Html);
+        Assert.Contains("#notifications?notification=" + note.Id, mail.Text);
     }
     [Fact]
     public void ContactTemplateEscapesTitlesAndScopesPublicListingAndDecisionLinksToItsNotification()
@@ -772,7 +890,9 @@ public sealed class TransactionalEmailTests
         var row = new EmailOutboxItem { UserId = user.Id, Recipient = user.Email, Category = category, NotificationId = Guid.NewGuid(),
             EventKey = "account:" + new string('a', 64), CreatedAt = DateTime.UtcNow,
             ProtectedToken = Secrets.Protect(category == "verify" ? "123456" : EmailSecrets.NewToken(), "account-token") };
-        var mail = EmailDeliveryService.Compose(user, [row], Settings(), Secrets, DateTime.UtcNow);
+        var notification = category == "discovery" ? new UserNotification { Id = row.NotificationId!.Value, UserId = user.Id,
+            Kind = "discovery_available", EntityKind = "search", EntityId = Guid.NewGuid() } : null;
+        var mail = EmailDeliveryService.Compose(user, [row], Settings(), Secrets, DateTime.UtcNow, notification);
         const string signature = "Üdvözlettel:\nA lakáspiac.com csapata";
         Assert.StartsWith(DefaultGreeting, mail.Text);
         var h1 = System.Text.RegularExpressions.Regex.Match(mail.Html, "<h1\\b[^>]*>(.*?)</h1>").Groups[1].Value;
@@ -882,8 +1002,16 @@ public sealed class TransactionalEmailTests
         var model = db.Database.GenerateCreateScript(); Assert.Contains("CREATE TABLE `EmailTokens`", model); Assert.Contains("CREATE TABLE `EmailOutbox`", model);
         Assert.Contains("CREATE TABLE `EmailDeliveryStates`", model); Assert.Contains("`EmailVerifiedAt` datetime(6) NULL", model); Assert.DoesNotContain("`Code`", model);
         Assert.Contains(db.Model.FindEntityType(typeof(EmailOutboxItem))!.GetIndexes(), index => index.IsUnique && index.Properties.Select(property => property.Name).SequenceEqual(new[] { "UserId", "EventKey" }));
-        var prefs = new EmailPreferences(false, true, false, true, false); var user = new User(); prefs.Apply(user); Assert.Equal(prefs, EmailPreferences.For(user));
+        var prefs = new EmailPreferences(false, true, false, false); var user = new User(); prefs.Apply(user); Assert.Equal(prefs, EmailPreferences.For(user));
         Assert.False(prefs.Allows("message")); Assert.False(prefs.Allows("verify"));
+    }
+
+    private static SearchRequest DiscoverySearch(Guid ownerId, string title, bool archived = false, bool paused = false)
+    {
+        var search = new SearchRequest { OwnerId = ownerId, Paused = paused };
+        Rules.Apply(search, new SearchInput(title, "Debrecen", null, null, "Lakás", null, null, null, null, null, null,
+            false, false, null, null, Archived: archived, LocationIds: ["city:Debrecen"]));
+        return search;
     }
 
     // Invoked from an existing real MySQL fact; no extra matrix/job or duplicated setup.
@@ -891,18 +1019,25 @@ public sealed class TransactionalEmailTests
     {
         var options = new DbContextOptionsBuilder<AppDb>().UseMySql(connection, new MySqlServerVersion(new Version(8, 4, 0))).Options;
         var settings = Settings() with { Capture = true }; var secrets = Secrets;
-        var owner = new User { Email = "mail-" + Guid.NewGuid().ToString("N") + "@example.test", FirstName = "Email", PasswordHash = Passwords.Hash("abcdef"), EmailVerifiedAt = DateTime.UtcNow };
+        var owner = new User { Email = "mail-" + Guid.NewGuid().ToString("N") + "@example.test", FirstName = "Email", PasswordHash = Passwords.Hash("abcdef"), EmailVerifiedAt = DateTime.UtcNow,
+            EmailDiscovery = false };
+        var profile = DiscoverySearch(owner.Id, "Email discovery profile");
+        var subscription = new DiscoveryAlertSubscription { UserId = owner.Id, SearchRequestId = profile.Id, Enabled = true };
         var ids = new List<Guid>();
         AppDb Context() => new(options, settings);
         try
         {
-            await using (var db = Context()) { db.Users.Add(owner); await db.SaveChangesAsync(ct); }
+            await using (var db = Context())
+            {
+                db.Users.Add(owner); db.SearchRequests.Add(profile); await db.SaveChangesAsync(ct);
+                db.Set<DiscoveryAlertSubscription>().Add(subscription); await db.SaveChangesAsync(ct);
+            }
             // A rolled-back source event must not leave a deliverable outbox row.
             Guid rollbackId;
             await using (var db = Context())
             {
                 await using var tx = await db.Database.BeginTransactionAsync(ct);
-                var note = new UserNotification { UserId = owner.Id, Kind = "discovery_available", EventKey = "email-rollback:" + Guid.NewGuid(), CreatedAt = DateTime.UtcNow }; rollbackId = note.Id;
+                var note = DiscoveryAlerts.Notification(subscription, profile.Title, DateTime.UtcNow, Guid.NewGuid()); rollbackId = note.Id;
                 db.UserNotifications.Add(note); await db.SaveChangesAsync(ct); Assert.Single(db.Set<EmailOutboxItem>().Local); await tx.RollbackAsync(ct);
             }
             await using (var db = Context()) Assert.False(await db.Set<EmailOutboxItem>().AnyAsync(row => row.NotificationId == rollbackId, ct));
@@ -910,7 +1045,7 @@ public sealed class TransactionalEmailTests
             {
                 foreach (var number in Enumerable.Range(0, 3))
                 {
-                    var note = new UserNotification { UserId = owner.Id, Kind = "discovery_available", EventKey = "email-source:" + Guid.NewGuid(), CreatedAt = DateTime.UtcNow }; ids.Add(note.Id); db.UserNotifications.Add(note);
+                    var note = DiscoveryAlerts.Notification(subscription, profile.Title, DateTime.UtcNow, Guid.NewGuid()); ids.Add(note.Id); db.UserNotifications.Add(note);
                 }
                 await db.SaveChangesAsync(ct); Assert.Equal(3, await db.Set<EmailOutboxItem>().CountAsync(row => row.UserId == owner.Id, ct));
                 await db.Set<EmailOutboxItem>().Where(row => row.UserId == owner.Id).ExecuteUpdateAsync(setters => setters.SetProperty(row => row.AvailableAt, DateTime.UtcNow.AddSeconds(-1)), ct);
@@ -961,12 +1096,127 @@ public sealed class TransactionalEmailTests
                 Assert.False(await db.Set<EmailToken>().AnyAsync(row => row.UserId == owner.Id && row.Purpose == "verify" && row.ConsumedAt == null, ct));
             }
             await CheckVerificationLinkDatabaseAsync(connection, settings, secrets, ct);
+            await CheckDiscoverySubscriptionDatabaseAsync(connection, settings, secrets, ct);
         }
         finally
         {
             await using var db = Context(); await db.Set<EmailOutboxItem>().Where(row => row.UserId == owner.Id).ExecuteDeleteAsync(ct);
             await db.Set<EmailToken>().Where(row => row.UserId == owner.Id).ExecuteDeleteAsync(ct); await db.Set<EmailDeliveryState>().Where(row => row.UserId == owner.Id).ExecuteDeleteAsync(ct);
-            await db.UserNotifications.Where(row => row.UserId == owner.Id).ExecuteDeleteAsync(ct); await db.Users.Where(row => row.Id == owner.Id).ExecuteDeleteAsync(ct);
+            await db.UserNotifications.Where(row => row.UserId == owner.Id).ExecuteDeleteAsync(ct);
+            await db.Set<DiscoveryAlertSubscription>().Where(row => row.Id == subscription.Id).ExecuteDeleteAsync(ct);
+            await db.Set<DiscoveryAlertChange>().Where(row => row.SearchRequestId == profile.Id).ExecuteDeleteAsync(ct);
+            await db.SearchLocations.Where(row => row.SearchRequestId == profile.Id).ExecuteDeleteAsync(ct);
+            await db.SearchRequests.Where(row => row.Id == profile.Id).ExecuteDeleteAsync(ct);
+            await db.Users.Where(row => row.Id == owner.Id).ExecuteDeleteAsync(ct);
+        }
+    }
+    private static async Task CheckDiscoverySubscriptionDatabaseAsync(string connection, EmailSettings settings, EmailSecrets secrets, CancellationToken ct)
+    {
+        var options = new DbContextOptionsBuilder<AppDb>().UseMySql(connection, new MySqlServerVersion(new Version(8, 4, 0))).Options;
+        AppDb Context() => new(options, settings);
+        var owner = new User { Email = "mail-discovery-" + Guid.NewGuid().ToString("N") + "@example.test", EmailVerifiedAt = DateTime.UtcNow, EmailDiscovery = false };
+        new EmailPreferences(false, false, false, false).Apply(owner);
+        var foreignOwner = new User { Email = "mail-foreign-" + Guid.NewGuid().ToString("N") + "@example.test" };
+        var users = new[] { owner.Id, foreignOwner.Id };
+        var property = new Property { OwnerId = owner.Id, StreetId = "street:aae22ff8e2d0fa698c0291dc", HouseNumber = "1", Latitude = 47.53, Longitude = 21.62 };
+        Rules.Apply(property, new PropertyInput("Subscribed property", "Debrecen", null, null, null, null, "Lakás", 60_000_000, 60, 3,
+            2, "Jó", "Tégla", false, false, [], LocationId: "city:Debrecen", StreetId: "street:aae22ff8e2d0fa698c0291dc", BuildingFloors: 5));
+        var search = DiscoverySearch(owner.Id, "Subscribed search");
+        var foreign = DiscoverySearch(foreignOwner.Id, "Foreign search");
+        var unsubscribed = DiscoverySearch(owner.Id, "No subscription");
+        var archived = DiscoverySearch(owner.Id, "Archived search", archived: true);
+        var paused = DiscoverySearch(owner.Id, "Paused search", paused: true);
+        var searches = new[] { search.Id, foreign.Id, unsubscribed.Id, archived.Id, paused.Id };
+        var propertySubscription = new DiscoveryAlertSubscription { UserId = owner.Id, PropertyId = property.Id, Enabled = true };
+        var searchSubscription = new DiscoveryAlertSubscription { UserId = owner.Id, SearchRequestId = search.Id, Enabled = true };
+        var foreignSubscription = new DiscoveryAlertSubscription { UserId = owner.Id, SearchRequestId = foreign.Id, Enabled = true };
+        var archivedSubscription = new DiscoveryAlertSubscription { UserId = owner.Id, SearchRequestId = archived.Id, Enabled = true };
+        var pausedSubscription = new DiscoveryAlertSubscription { UserId = owner.Id, SearchRequestId = paused.Id, Enabled = true };
+        UserNotification Note(string kind, Guid id) => new() { UserId = owner.Id, Kind = "discovery_available", EntityKind = kind, EntityId = id,
+            EventKey = "discovery_available:" + Guid.NewGuid().ToString("D"), CreatedAt = DateTime.UtcNow };
+        var propertyNote = Note("property", property.Id); var searchNote = Note("search", search.Id);
+        var invalidNotes = new[] { Note("search", foreign.Id), Note("search", unsubscribed.Id), Note("search", archived.Id), Note("search", paused.Id), Note("search", Guid.NewGuid()) };
+        var now = DateTime.UtcNow; var transport = new RecordingTransport();
+        string Token(UserNotification note) => AccountEmail.UnsubscribeToken(owner, "discovery", secrets, now, note);
+        try
+        {
+            await using (var db = Context())
+            {
+                db.Users.AddRange(owner, foreignOwner); db.Properties.Add(property); db.SearchRequests.AddRange(search, foreign, unsubscribed, archived, paused);
+                await db.SaveChangesAsync(ct);
+                db.Set<DiscoveryAlertSubscription>().AddRange(propertySubscription, searchSubscription, foreignSubscription, archivedSubscription, pausedSubscription);
+                await db.SaveChangesAsync(ct);
+                db.UserNotifications.AddRange([propertyNote, searchNote, .. invalidNotes]); await db.SaveChangesAsync(ct);
+                Assert.Equal(2, await db.Set<EmailOutboxItem>().CountAsync(row => row.UserId == owner.Id, ct));
+                Assert.False((await db.Users.AsNoTracking().SingleAsync(row => row.Id == owner.Id, ct)).EmailDiscovery);
+                // Simulate older queued intents too: current consent and ownership
+                // must be checked before transport even when capture predates this rule.
+                foreach (var note in invalidNotes)
+                    db.Set<EmailOutboxItem>().Add(new() { UserId = owner.Id, Recipient = owner.Email, Category = "discovery", NotificationId = note.Id,
+                        EventKey = "legacy-discovery:" + note.Id.ToString("N"), CreatedAt = now, AvailableAt = now.AddSeconds(-1) });
+                await db.SaveChangesAsync(ct);
+                var account = await db.Users.SingleAsync(row => row.Id == owner.Id, ct);
+                new EmailPreferences(true, false, true, false).Apply(account); await db.SaveChangesAsync(ct);
+                await db.Set<EmailOutboxItem>().Where(row => row.UserId == owner.Id).ExecuteUpdateAsync(setters => setters.SetProperty(row => row.AvailableAt, now.AddSeconds(-1)), ct);
+            }
+            var searchToken = Token(searchNote); var propertyToken = Token(propertyNote);
+            await using (var db = Context())
+            {
+                await db.Users.Where(row => row.Id == owner.Id).ExecuteUpdateAsync(setters => setters.SetProperty(row => row.Email, "changed-" + owner.Email), ct);
+                Assert.Equal(400, (await Assert.ThrowsAsync<ApiException>(() => AccountEmail.UnsubscribeAsync(db, searchToken, secrets, now, ct))).Status);
+                await db.Users.Where(row => row.Id == owner.Id).ExecuteUpdateAsync(setters => setters.SetProperty(row => row.Email, owner.Email), ct);
+            }
+            foreach (var invalid in invalidNotes.Where(note => note.EntityId != archived.Id && note.EntityId != paused.Id))
+            {
+                await using var db = Context();
+                Assert.Equal(400, (await Assert.ThrowsAsync<ApiException>(() => AccountEmail.UnsubscribeAsync(db, Token(invalid), secrets, now, ct))).Status);
+            }
+            await using (var db = Context())
+            {
+                var legacy = secrets.Protect(JsonSerializer.Serialize(new EmailUnsubscribePayload(owner.Id, owner.Email, "discovery", now.AddDays(90))), "unsubscribe");
+                Assert.Equal(400, (await Assert.ThrowsAsync<ApiException>(() => AccountEmail.UnsubscribeAsync(db, legacy, secrets, now, ct))).Status);
+                await AccountEmail.UnsubscribeAsync(db, searchToken, secrets, now, ct);
+                await AccountEmail.UnsubscribeAsync(db, searchToken, secrets, now, ct);
+                Assert.False((await db.Set<DiscoveryAlertSubscription>().SingleAsync(row => row.Id == searchSubscription.Id, ct)).Enabled);
+                Assert.True((await db.Set<DiscoveryAlertSubscription>().SingleAsync(row => row.Id == propertySubscription.Id, ct)).Enabled);
+                Assert.Equal(new EmailPreferences(true, false, true, false), EmailPreferences.For(await db.Users.SingleAsync(row => row.Id == owner.Id, ct)));
+            }
+            await using var services = new ServiceCollection().AddLogging().AddSingleton(settings).AddSingleton(secrets).AddSingleton(TimeProvider.System)
+                .AddSingleton<ITransactionalEmailTransport>(transport).AddDbContext<AppDb>(builder => builder.UseMySql(connection, new MySqlServerVersion(new Version(8, 4, 0))))
+                .AddSingleton<EmailDeliveryService>().BuildServiceProvider();
+            var delivery = services.GetRequiredService<EmailDeliveryService>();
+            Assert.Equal(1, await delivery.RunAsync(ct)); Assert.Equal(1, transport.Count);
+            await using (var db = Context())
+            {
+                Assert.Equal("sent", (await db.Set<EmailOutboxItem>().SingleAsync(row => row.NotificationId == propertyNote.Id, ct)).Status);
+                foreach (var id in invalidNotes.Select(note => note.Id).Append(searchNote.Id))
+                    Assert.Equal("suppressed", (await db.Set<EmailOutboxItem>().SingleAsync(row => row.NotificationId == id, ct)).Status);
+                var queuedBeforeDisable = Note("property", property.Id); db.UserNotifications.Add(queuedBeforeDisable); await db.SaveChangesAsync(ct);
+                Assert.True(await db.Set<EmailOutboxItem>().AnyAsync(row => row.NotificationId == queuedBeforeDisable.Id, ct));
+                await AccountEmail.UnsubscribeAsync(db, propertyToken, secrets, now, ct);
+                await db.Set<EmailDeliveryState>().Where(row => row.UserId == owner.Id).ExecuteUpdateAsync(setters => setters.SetProperty(row => row.LastSentAt, (DateTime?)null), ct);
+                await db.Set<EmailOutboxItem>().Where(row => row.NotificationId == queuedBeforeDisable.Id).ExecuteUpdateAsync(setters => setters.SetProperty(row => row.AvailableAt, now.AddSeconds(-1)), ct);
+            }
+            Assert.Equal(0, await delivery.RunAsync(ct)); Assert.Equal(1, transport.Count);
+            await using (var db = Context())
+            {
+                Assert.False(await db.Set<EmailOutboxItem>().AnyAsync(row => row.UserId == owner.Id && row.Status == "queued", ct));
+                Assert.False((await db.Users.AsNoTracking().SingleAsync(row => row.Id == owner.Id, ct)).EmailDiscovery);
+            }
+        }
+        finally
+        {
+            await using var db = Context();
+            await db.Set<EmailOutboxItem>().Where(row => users.Contains(row.UserId)).ExecuteDeleteAsync(ct);
+            await db.Set<EmailDeliveryState>().Where(row => users.Contains(row.UserId)).ExecuteDeleteAsync(ct);
+            await db.UserNotifications.Where(row => users.Contains(row.UserId)).ExecuteDeleteAsync(ct);
+            await db.Set<DiscoveryAlertSubscription>().Where(row => users.Contains(row.UserId)).ExecuteDeleteAsync(ct);
+            await db.Set<DiscoveryAlertChange>().Where(row => row.PropertyId == property.Id || row.SearchRequestId != null && searches.Contains(row.SearchRequestId.Value)).ExecuteDeleteAsync(ct);
+            await db.PropertyNeighborhoods.Where(row => row.PropertyId == property.Id).ExecuteDeleteAsync(ct);
+            await db.Properties.Where(row => row.Id == property.Id).ExecuteDeleteAsync(ct);
+            await db.SearchLocations.Where(row => searches.Contains(row.SearchRequestId)).ExecuteDeleteAsync(ct);
+            await db.SearchRequests.Where(row => searches.Contains(row.Id)).ExecuteDeleteAsync(ct);
+            await db.Users.Where(row => users.Contains(row.Id)).ExecuteDeleteAsync(ct);
         }
     }
     private static async Task CheckVerificationLinkDatabaseAsync(string connection, EmailSettings settings, EmailSecrets secrets, CancellationToken ct)

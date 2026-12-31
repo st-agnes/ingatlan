@@ -29,7 +29,8 @@ public sealed record EmailAddressInput(string? Email);
 public sealed record EmailTokenInput(string? Token);
 public sealed record ResetEmailPasswordInput(string? Token, string? Password);
 public sealed record EmailPreferencesInput(EmailPreferences? Preferences);
-public sealed record EmailUnsubscribePayload(Guid UserId, string Email, string Category, DateTime ExpiresAt);
+public sealed record EmailUnsubscribePayload(Guid UserId, string Email, string Category, DateTime ExpiresAt,
+    string? ProfileKind = null, Guid? ProfileId = null);
 public sealed record EmailVerificationLinkPayload(Guid UserId, string Email, string ChallengeHash, DateTime ExpiresAt);
 
 public static class AccountEmail
@@ -122,11 +123,7 @@ public static class AccountEmail
         });
         app.MapPost("/api/email/unsubscribe", async (EmailTokenInput input, AppDb db, EmailSecrets secrets, CancellationToken ct) =>
         {
-            var payload = DecodeUnsubscribe(input.Token, secrets, DateTime.UtcNow);
-            await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
-            var user = await LockUserAsync(db, payload.UserId, ct);
-            if (user.Email != payload.Email) throw InvalidToken();
-            Disable(user, payload.Category); await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
+            await UnsubscribeAsync(db, input.Token, secrets, DateTime.UtcNow, ct);
             return Results.Ok(new { unsubscribed = true });
         }).RequireRateLimiting("auth");
     }
@@ -258,23 +255,55 @@ public static class AccountEmail
         if (current is null || current.AuthVersion != version) { context.Fail("Session revoked."); return; }
         if (context.Principal?.Identity is ClaimsIdentity identity) identity.AddClaim(new Claim("server_email_verified", current.Verified ? "true" : "false"));
     }
-    public static string UnsubscribeToken(User user, string category, EmailSecrets secrets, DateTime now) =>
-        secrets.Protect(JsonSerializer.Serialize(new EmailUnsubscribePayload(user.Id, user.Email, category, now.AddDays(90))), "unsubscribe");
+    public static string UnsubscribeToken(User user, string category, EmailSecrets secrets, DateTime now, UserNotification? notification = null)
+    {
+        var profile = category == "discovery" ? TransactionalEmail.DiscoveryProfile(notification) : null;
+        if (category == "discovery" && (profile is null || notification?.UserId != user.Id)) throw InvalidToken();
+        return secrets.Protect(JsonSerializer.Serialize(new EmailUnsubscribePayload(user.Id, user.Email, category, now.AddDays(90), profile?.Kind, profile?.Id)), "unsubscribe");
+    }
     public static EmailUnsubscribePayload DecodeUnsubscribe(string? value, EmailSecrets secrets, DateTime now)
     {
         try
         {
             if (value is null || value.Length is < 32 or > 1024) throw InvalidToken();
             var payload = JsonSerializer.Deserialize<EmailUnsubscribePayload>(secrets.Unprotect(value, "unsubscribe"));
-            if (payload is null || payload.ExpiresAt <= now || !new[] { "contact", "match", "message", "discovery", "activity" }.Contains(payload.Category)) throw InvalidToken();
+            if (payload is null || payload.UserId == Guid.Empty || payload.Email is null || !EmailSettings.ValidAddress(payload.Email)
+                || payload.ExpiresAt <= now || !new[] { "contact", "match", "message", "discovery", "activity" }.Contains(payload.Category)) throw InvalidToken();
+            if (payload.Category == "discovery")
+            {
+                if (payload.ProfileKind is null && payload.ProfileId is null)
+                    throw new ApiException(400, "Ez a régi leiratkozási hivatkozás már nem használható. Az új találatok értesítéseit az adott profil csengő ikonjánál kapcsolhatod ki.");
+                if (payload.ProfileKind is not ("property" or "search") || payload.ProfileId is null || payload.ProfileId == Guid.Empty) throw InvalidToken();
+            }
+            else if (payload.ProfileKind is not null || payload.ProfileId is not null) throw InvalidToken();
             return payload;
         }
         catch (Exception error) when (error is CryptographicException or FormatException or JsonException or ArgumentException) { throw InvalidToken(); }
     }
+    public static async Task UnsubscribeAsync(AppDb db, string? value, EmailSecrets secrets, DateTime now, CancellationToken ct = default)
+    {
+        var payload = DecodeUnsubscribe(value, secrets, now);
+        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+        var user = await LockUserAsync(db, payload.UserId, ct);
+        if (user.Email != payload.Email) throw InvalidToken();
+        if (payload.Category == "discovery")
+        {
+            var id = payload.ProfileId!.Value;
+            var owned = payload.ProfileKind == "property"
+                ? await db.Properties.AsNoTracking().AnyAsync(row => row.Id == id && row.OwnerId == user.Id, ct)
+                : await db.SearchRequests.AsNoTracking().AnyAsync(row => row.Id == id && row.OwnerId == user.Id, ct);
+            if (!owned) throw InvalidToken();
+            var subscription = await DiscoveryAlerts.SubscriptionQuery(db, user.Id, payload.ProfileKind!, id).SingleOrDefaultAsync(ct);
+            if (subscription is null) throw InvalidToken();
+            subscription.Enabled = false;
+        }
+        else Disable(user, payload.Category);
+        await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
+    }
     private static void Disable(User user, string category)
     {
         switch (category) { case "contact": user.EmailContactRequests = false; break; case "match": user.EmailMatches = false; break;
-            case "message": user.EmailMessages = false; break; case "discovery": user.EmailDiscovery = false; break; case "activity": user.EmailAccountActivity = false; break;
+            case "message": user.EmailMessages = false; break; case "activity": user.EmailAccountActivity = false; break;
             default: throw InvalidToken(); }
     }
     private static ApiException InvalidToken() => new(400, "Ez a hivatkozás érvénytelen vagy lejárt. Kérj újat.");

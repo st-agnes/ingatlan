@@ -13,6 +13,18 @@ export function activityCounts(row,category){
  return {fresh,total:activityCount(row?.[fields.total])};
 }
 
+/** Summaries count each live owned profile once, retaining independent fresh/total units. */
+export function summarizeProfileActivity(rows,active,category){
+ const summary={own:{fresh:0,total:0},others:{fresh:0,total:0}},seen=new Set();
+ for(const row of Array.isArray(rows)?rows:[]){
+  if(!row?.id||!['property','search'].includes(row.kind))continue;
+  const key=JSON.stringify([row.kind,row.id]);if(seen.has(key))continue;seen.add(key);
+  const counts=activityCounts(row,category),target=sameActivityProfile(row,active)?summary.own:summary.others;
+  target.fresh+=counts.fresh;target.total+=counts.total;
+ }
+ return summary;
+}
+
 /** New active activity wins, then new elsewhere, then existing active/other items. */
 export function selectActivityBadge(rows,active,category){
  let own={fresh:0,total:0},others={fresh:0,total:0};
