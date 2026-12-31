@@ -2869,7 +2869,8 @@ function navBadgeDetails(p,count){
 }
 function patchActivityBadge(node,badge,{notification=false}={}){
  if(!node)return;node.hidden=!badge.count;node.textContent=activityBadgeText(badge);node.classList.add('profile-activity-badge');
- for(const name of ['is-active','is-inactive','is-notification','is-new','is-total'])node.classList.toggle(name,name==='is-notification'?notification:name==='is-active'?!notification&&!badge.isInactive:name==='is-inactive'?!notification&&badge.isInactive:name==='is-new'?badge.isNew:!badge.isNew);
+ const classes=new Set(activityBadgeClasses(badge,{notification}).split(' '));
+ for(const name of ['is-active','is-inactive','is-notification','is-new','is-total','is-zero-new'])node.classList.toggle(name,classes.has(name));
 }
 function updateActiveProfileNav(){
  for(const p of ['incoming','matches','messages']){const badge=navBadgeDetails(p);patchActivityBadge(document.getElementById(p+'-nav-count'),badge);document.getElementById(p+'-nav-button')?.setAttribute('aria-label',badge.label);}
@@ -3433,14 +3434,15 @@ function messageProfileCardMarkup(row,category=row.category||'messages'){
  return `<button type="button" class="message-profile-card ${active?'is-active':''}" data-action="activate-one" data-activation-page="${esc(category)}" data-kind="${row.kind}" data-id="${esc(row.profile.id)}" data-owned-profile-title="${esc(row.profile.title||'')}" aria-pressed="${active}"><span class="message-profile-icon" role="img" aria-label="${row.kind==='property'?'Ingatlan':'Keresés'}">${workspaceProfileIconMarkup(row.profile,row.kind)}</span><span class="message-profile-title">${esc(row.profile.title||'Profil')}</span>${active?'<span class="message-profile-state">Aktív profil</span>':''}<span class="${activityBadgeClasses(badge)}" aria-label="${num(badge.count)} ${activityItemLabel(category,badge.isNew)}"${badge.count?'':' hidden'}>${activityBadgeText(badge)}</span></button>`;
 }
 function activityProfileSummaryCountsMarkup(counts,isInactive){
- return `<span class="activity-profile-counts"><span class="${activityBadgeClasses({isNew:true,isInactive})}">${num(counts.fresh)} új</span><span class="${activityBadgeClasses({isNew:false,isInactive})}">${num(counts.total)} összesen</span></span>`;
+ return `<span class="activity-profile-counts"><span class="${activityBadgeClasses({count:counts.fresh,isNew:true,isInactive})}">${num(counts.fresh)} új</span><span class="${activityBadgeClasses({count:counts.total,isNew:false,isInactive})}">${num(counts.total)} összesen</span></span>`;
 }
 function activityProfileOverviewCards(rows,category){
  const own=rows.find(row=>sameActive(state?.active,{kind:row.kind,id:row.profile.id})),summary=summarizeProfileActivity(rows.map(row=>row.activity),own?state.active:null,category);
- return `<article class="activity-profile-summary ${own?'is-active':'is-unselected'}" data-profile-summary="own"${own?' aria-current="true"':''}><span class="activity-profile-summary-label">${own?(own.kind==='property'?'Ez az ingatlanod':'Ez a keresésed'):'Nincs aktív hirdetésed'}</span><strong class="activity-profile-summary-title">${own?esc(own.profile.title||'Profil'):'Válassz egy hirdetést a folytatáshoz.'}</strong>${activityProfileSummaryCountsMarkup(summary.own,false)}</article><button type="button" class="activity-profile-summary activity-profile-others" data-profile-summary="others" data-action="message-profiles" data-activity-page="${esc(category)}"><span class="activity-profile-summary-label">Többi hirdetésed</span><span class="activity-profile-summary-link">Továbbiak megtekintése ${icon('chevron')}</span>${activityProfileSummaryCountsMarkup(summary.others,true)}</button>`;
+ return `<article class="activity-profile-summary ${own?'is-active':'is-unselected'}" data-profile-summary="own"${own?' aria-current="true"':''}><span class="activity-profile-summary-label">${own?(own.kind==='property'?'Ez az ingatlanod':'Ez a keresésed'):'Nincs aktív hirdetésed'}</span>${own?'':'<span class="activity-profile-summary-placeholder">Válassz egy hirdetést a folytatáshoz.</span>'}${activityProfileSummaryCountsMarkup(summary.own,false)}</article><button type="button" class="activity-profile-summary activity-profile-others" data-profile-summary="others" data-action="message-profiles" data-activity-page="${esc(category)}"><span class="activity-profile-summary-label">Többi hirdetésed</span>${activityProfileSummaryCountsMarkup(summary.others,true)}</button>`;
 }
+function activityProfilePickerTitle(category){return category==='messages'?'Hirdetéseid beszélgetései':category==='incoming'?'Hirdetéseid kapcsolatfelvételi kérelmei':'Hirdetéseid párosításai';}
 function activityProfileOverviewMarkup(category){
- const rows=messageProfiles(category),label=category==='messages'?'Saját profilok beszélgetései':category==='incoming'?'Profilok kapcsolatfelvételi kérelmei':'Profilok párosításai';
+ const rows=messageProfiles(category),label=activityProfilePickerTitle(category);
  return rows.length>1?`<section class="activity-profile-picker" aria-label="${label}"><div id="activity-profile-overview" class="activity-profile-overview" data-activity-page="${esc(category)}" data-total-profiles="${rows.length}">${activityProfileOverviewCards(rows,category)}</div></section>`:'';
 }
 let chatComposerViewportCleanup=null;
@@ -3473,7 +3475,7 @@ function updateMessageProfilePicker(){
 }
 function openMessageProfiles(category=page){
  if(!ACTIVITY_COUNT_FIELDS[category])category='messages';
- const rows=messageProfiles(category),title=category==='messages'?'Saját profilok beszélgetései':category==='incoming'?'Profilok kapcsolatfelvételi kérelmei':'Profilok párosításai';openModal(`<section class="message-profile-popup" data-activity-page="${esc(category)}" data-owned-profile-scope><h2>${title}</h2>${ownedProfileFilterMarkup(rows.length,'message-profile-filter',{sticky:true})}<div class="message-profile-popup-list">${rows.map(row=>messageProfileCardMarkup(row,category)).join('')}</div><p class="detail-copy owned-profile-no-results" data-owned-profile-no-results hidden>Nincs a címnek megfelelő profil.</p></section>`,true);document.querySelector('.modal')?.classList?.add('profile-picker-dialog');bindOwnedProfileFilters(document.querySelector('.modal'));
+ const rows=messageProfiles(category),title=activityProfilePickerTitle(category);openModal(`<section class="message-profile-popup" data-activity-page="${esc(category)}" data-owned-profile-scope><h2>${title}</h2>${ownedProfileFilterMarkup(rows.length,'message-profile-filter',{sticky:true})}<div class="message-profile-popup-list">${rows.map(row=>messageProfileCardMarkup(row,category)).join('')}</div><p class="detail-copy owned-profile-no-results" data-owned-profile-no-results hidden>Nincs a címnek megfelelő profil.</p></section>`,true);document.querySelector('.modal')?.classList?.add('profile-picker-dialog');bindOwnedProfileFilters(document.querySelector('.modal'));
 }
 function parseMessagesRoute(hash=routeLocation.hash){
  if(hash==='#messages')return {id:null};
@@ -3954,7 +3956,8 @@ function closeModal(force=false,{restoreParent=false}={}){if(feedbackPrompt&&!fo
 function openHelp(){openModal(`<div class="eyebrow">Jókor. Jó helyen. Egymásra.</div><h2>Az otthonkeresés most kölcsönös.</h2><p class="modal-description">Két oldal, egy jó találkozás.</p><div class="help-steps"><div class="help-step"><span>1</span><div><h3>Mondd el, mit kínálsz vagy keresel.</h3><p>Tetszőleges számú ingatlant és keresést hozhatsz létre. Válaszd ki, melyikkel szeretnél éppen felfedezni.</p></div></div><div class="help-step"><span>2</span><div><h3>Először a pontos egyezéseket mutatjuk.</h3><p>Ha ezek elfogynak, részleges találatokat is kérhetsz. A „Vegyük fel a kapcsolatot!” gombbal jelezheted az érdeklődésedet, az X elutasítást jelent. Amiről már döntöttél, azt ugyanahhoz a profilhoz nem ajánljuk újra.</p></div></div><div class="help-step"><span>3</span><div><h3>A figyelemnek értéke van.</h3><p>Magánszemélyként keresői oldalon ingyen kedvelhetsz. Ingatlanközvetítőként egy keresői kedvelés 1 kredit, egy eladói ingatlanajánlás pedig mindenkinek 2 kredit.</p></div></div><div class="help-step"><span>4</span><div><h3>Kölcsönös érdeklődés? Kezdődhet a beszélgetés.</h3><p>Csak a párosítás után láthatjátok egymás elérhetőségeit, és küldhettek üzenetet.</p></div></div></div><div class="modal-actions"><button class="btn btn-dark" data-action="close">Kezdődhet a felfedezés ${icon('arrow')}</button></div>`)}
 function activationProfileBadgesMarkup(kind,id){
  const profile={kind,id},row=profileActivityRows().find(item=>sameActive(item,profile))||profile;
- return `<span class="activation-profile-badges">${[['messages','üzenet'],['incoming','kapcsolatfelvételi kérelem'],['matches','kölcsönös érdeklődés']].map(([category,label])=>{const badge=profileActivityBadge(row,state?.active,category);return `<span class="${activityBadgeClasses(badge)}" data-profile-activity="${category}">${num(badge.count)} ${badge.isNew?'új ':''}${label}</span>`;}).join('')}</span>`;
+ const badges=[['messages','üzenet'],['incoming','kapcsolatfelvételi kérelem'],['matches','kölcsönös érdeklődés']].map(([category,label])=>{const badge=profileActivityBadge(row,state?.active,category);return badge.count?`<span class="${activityBadgeClasses(badge)}" data-profile-activity="${category}">${num(badge.count)} ${badge.isNew?'új ':''}${label}</span>`:'';}).join('');
+ return `<span class="activation-profile-badges"${badges?'':' hidden'}>${badges}</span>`;
 }
 function openActivation(){
  const count=liveOwnedProfiles().length;

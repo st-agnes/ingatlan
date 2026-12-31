@@ -47,5 +47,5 @@ export function selectNotificationBadge(state){
 
 export function activityBadgeText(badge){return badge?.count?`${new Intl.NumberFormat('hu-HU').format(badge.count)}${badge.isNew?' új':''}`:'';}
 export function activityBadgeClasses(badge,{notification=false}={}){
- return `profile-activity-badge ${notification?'is-notification':badge?.isInactive?'is-inactive':'is-active'} ${badge?.isNew?'is-new':'is-total'}`;
+ return `profile-activity-badge ${notification?'is-notification':badge?.isInactive?'is-inactive':'is-active'} ${badge?.isNew?'is-new':'is-total'}${badge?.isNew&&activityCount(badge.count)===0?' is-zero-new':''}`;
 }
