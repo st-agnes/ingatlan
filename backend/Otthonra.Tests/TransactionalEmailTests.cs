@@ -1006,6 +1006,14 @@ public sealed class TransactionalEmailTests
         Assert.False(prefs.Allows("message")); Assert.False(prefs.Allows("verify"));
     }
 
+    private static SearchRequest DiscoverySearch(Guid ownerId, string title, bool archived = false, bool paused = false)
+    {
+        var search = new SearchRequest { OwnerId = ownerId, Paused = paused };
+        Rules.Apply(search, new SearchInput(title, "Debrecen", null, null, "Lakás", null, null, null, null, null, null,
+            false, false, null, null, Archived: archived, LocationIds: ["city:Debrecen"]));
+        return search;
+    }
+
     // Invoked from an existing real MySQL fact; no extra matrix/job or duplicated setup.
     internal static async Task CheckDatabaseAsync(string connection, CancellationToken ct)
     {
@@ -1013,7 +1021,7 @@ public sealed class TransactionalEmailTests
         var settings = Settings() with { Capture = true }; var secrets = Secrets;
         var owner = new User { Email = "mail-" + Guid.NewGuid().ToString("N") + "@example.test", FirstName = "Email", PasswordHash = Passwords.Hash("abcdef"), EmailVerifiedAt = DateTime.UtcNow,
             EmailDiscovery = false };
-        var profile = new SearchRequest { OwnerId = owner.Id, Title = "Email discovery profile" };
+        var profile = DiscoverySearch(owner.Id, "Email discovery profile");
         var subscription = new DiscoveryAlertSubscription { UserId = owner.Id, SearchRequestId = profile.Id, Enabled = true };
         var ids = new List<Guid>();
         AppDb Context() => new(options, settings);
@@ -1110,13 +1118,14 @@ public sealed class TransactionalEmailTests
         new EmailPreferences(false, false, false, false).Apply(owner);
         var foreignOwner = new User { Email = "mail-foreign-" + Guid.NewGuid().ToString("N") + "@example.test" };
         var users = new[] { owner.Id, foreignOwner.Id };
-        var property = new Property { OwnerId = owner.Id, Title = "Subscribed property", City = "Debrecen", LocationId = "city:Debrecen",
-            StreetId = "street:aae22ff8e2d0fa698c0291dc", HouseNumber = "1", Latitude = 47.53, Longitude = 21.62, Price = 60_000_000, Area = 60, Rooms = 3 };
-        var search = new SearchRequest { OwnerId = owner.Id, Title = "Subscribed search" };
-        var foreign = new SearchRequest { OwnerId = foreignOwner.Id, Title = "Foreign search" };
-        var unsubscribed = new SearchRequest { OwnerId = owner.Id, Title = "No subscription" };
-        var archived = new SearchRequest { OwnerId = owner.Id, Title = "Archived search", Archived = true };
-        var paused = new SearchRequest { OwnerId = owner.Id, Title = "Paused search", Paused = true };
+        var property = new Property { OwnerId = owner.Id, StreetId = "street:aae22ff8e2d0fa698c0291dc", HouseNumber = "1", Latitude = 47.53, Longitude = 21.62 };
+        Rules.Apply(property, new PropertyInput("Subscribed property", "Debrecen", null, null, null, null, "Lakás", 60_000_000, 60, 3,
+            2, "Jó", "Tégla", false, false, [], LocationId: "city:Debrecen", StreetId: "street:aae22ff8e2d0fa698c0291dc", BuildingFloors: 5));
+        var search = DiscoverySearch(owner.Id, "Subscribed search");
+        var foreign = DiscoverySearch(foreignOwner.Id, "Foreign search");
+        var unsubscribed = DiscoverySearch(owner.Id, "No subscription");
+        var archived = DiscoverySearch(owner.Id, "Archived search", archived: true);
+        var paused = DiscoverySearch(owner.Id, "Paused search", paused: true);
         var searches = new[] { search.Id, foreign.Id, unsubscribed.Id, archived.Id, paused.Id };
         var propertySubscription = new DiscoveryAlertSubscription { UserId = owner.Id, PropertyId = property.Id, Enabled = true };
         var searchSubscription = new DiscoveryAlertSubscription { UserId = owner.Id, SearchRequestId = search.Id, Enabled = true };
