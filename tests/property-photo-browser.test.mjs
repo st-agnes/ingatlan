@@ -376,6 +376,19 @@ async function verifyExpiredRenewal(browser,viewport){
  });console.log(`Expired photos ${viewport.name}: owner warning opens the image step, expired images stay visible to their owner, insufficient-credit choices and one-credit six-month renewal passed.`);
 }
 
+async function verifyRenewalCreditFeedback(browser,viewport){
+ const t=await fixture(browser,viewport,{authenticated:true,owned:true,expired:true}),{page,server}=t;
+ await inspect(t,viewport,'renewal-credit-feedback',async()=>{
+  await openOwnedEditor(page,viewport);await page.waitForFunction(()=>document.getElementById('workspace-credit-amount')?.textContent==='50');
+  await page.locator('#f-description').fill('Még nem mentett fényképes leírás');
+  await interact(viewport,page.locator('.property-photo-item.is-expired [data-photo-renew]'));
+  await page.locator('.property-photo-item.is-expired').waitFor({state:'detached'});const feedback=page.locator('#workspace-credit-feedback');await feedback.waitFor({state:'visible'});
+  assert.equal(await feedback.getAttribute('data-delta'),'-1');assert.equal(await feedback.getAttribute('data-before'),'50');assert.equal(await feedback.getAttribute('data-after'),'49');assert.equal(await page.locator('#workspace-credit-amount').innerText(),'49');assert.equal(await page.locator('#f-description').inputValue(),'Még nem mentett fényképes leírás');assert.equal(server.renewals.length,1);assert.deepEqual(server.charges,[1]);assert.equal(server.uploadRequests.length,0);assert.equal(server.updates.length,0);
+  await feedback.waitFor({state:'detached'});await interact(viewport,page.locator('#workspace-credit-balance'));await page.waitForURL('**/#credits');await page.locator('.credit-hero').waitFor();
+  assert.equal(await page.locator('#workspace-credit-amount').innerText(),'49');assert.equal(await page.locator('#workspace-credit-feedback').count(),0,'Finance must not replay the already displayed renewal debit');assert.equal(server.renewals.length,1);assert.deepEqual(server.charges,[1]);
+ });console.log(`Renewal credit feedback ${viewport.name}: the authoritative one-credit debit appears immediately above the intact editor and Finance does not replay it.`);
+}
+
 async function verifyDiscoveryHeader(browser,viewport){
  for(const role of ['property','search']){
   const t=await fixture(browser,viewport,{authenticated:true,owned:role==='property',discoveryRole:role}),{page}=t;
@@ -452,7 +465,7 @@ async function verifyEmailPhotoHandoff(browser,viewport){
  }
 }
 
-const checks=[verifyProgressLifecycle,verifyGallery,verifyOwnedCapacity,verifyExpiredRenewal,verifyAnonymousRecovery,verifyDiscoveryHeader,verifyEmailPhotoHandoff];
+const checks=[verifyProgressLifecycle,verifyGallery,verifyOwnedCapacity,verifyExpiredRenewal,verifyRenewalCreditFeedback,verifyAnonymousRecovery,verifyDiscoveryHeader,verifyEmailPhotoHandoff];
 const requestedChecks=process.env.PROPERTY_PHOTO_BROWSER_CASES?.split(',').filter(Boolean),requestedViews=process.env.PROPERTY_PHOTO_BROWSER_VIEWPORTS?.split(',').filter(Boolean);
 if(requestedChecks&&requestedChecks.length===0||requestedViews&&requestedViews.length===0)throw new Error('Empty property-photo browser selection');
 if(requestedChecks?.some(name=>![...checks,verifyTransientUploadRecovery].some(check=>check.name===name))||requestedViews?.some(name=>!viewports.some(view=>view.name===name)))throw new Error('Unknown property-photo browser case or viewport');

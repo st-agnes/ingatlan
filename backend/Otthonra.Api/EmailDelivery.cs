@@ -528,13 +528,15 @@ public sealed class EmailDeliveryService(IServiceScopeFactory scopes, EmailSetti
         var recipient = PublicProfile.GivenName(user.FirstName);
         if (recipient.Length == 0) recipient = PublicProfile.FirstName(user.Name);
         var greeting = "Kedves " + (recipient.Length == 0 ? "Felhasználó" : recipient) + ",";
+        var homepage = settings.PublicOrigin + "#landing";
         var unsubscribe = account ? null : settings.PublicOrigin + "#email-unsubscribe?token=" + AccountEmail.UnsubscribeToken(user, first.Category, secrets, now);
-        plain = greeting + "\n\n" + plain + "\n\nÜdvözlettel:\nA lakáspiac.com csapata\n\nlakáspiac.com\nAhol a jó üzlet rád talál."
+        plain = greeting + "\n\n" + plain + "\n\nÜdvözlettel:\nA lakáspiac.com csapata\n" + homepage + "\n\nlakáspiac.com\nAhol a jó üzlet rád talál."
             + (unsubscribe is null ? "" : "\nleiratkozás: " + unsubscribe);
         html = "<!doctype html><html lang=\"hu\">" + styles + "<body style=\"margin:0;color:#26352e;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.55;\">"
             + "<div style=\"max-width:640px;margin:0 auto;padding:24px 16px;\"><h1 style=\"font-size:24px;line-height:1.3;\">" + WebUtility.HtmlEncode(heading)
             + "</h1><p style=\"font-size:16px;\">" + WebUtility.HtmlEncode(greeting) + "</p>" + html
-            + "<p>Üdvözlettel:<br>A lakáspiac.com csapata</p>" + EmailFooter(settings, unsubscribe) + "</div></body></html>";
+            + "<p>Üdvözlettel:<br>A <a href=\"" + WebUtility.HtmlEncode(homepage)
+            + "\" style=\"color:inherit;text-decoration:underline;\">lakáspiac.com</a> csapata</p>" + EmailFooter(settings, unsubscribe) + "</div></body></html>";
         return new(first.Id, first.Recipient, subject, plain, html);
     }
     private const string MatchListingStyles = """
@@ -620,8 +622,8 @@ public sealed class EmailDeliveryService(IServiceScopeFactory scopes, EmailSetti
                 return Simple(title + " című hirdetésedhez új ingatlan-keresők jelentek meg a lakáspiac.com-on. Nézd meg, kik keresnek olyan ingatlant, mint a tied, és vedd fel velük a kapcsolatot!",
                     linked + " című hirdetésedhez új ingatlan-keresők jelentek meg a lakáspiac.com-on. Nézd meg, kik keresnek olyan ingatlant, mint a tied, és vedd fel velük a kapcsolatot!");
             case "photo_expired" when context.OwnKind == "property":
-                return Simple(title + " című hirdetésed képei lejártak, és 14 napon belül törlésre kerülnek. Ha el akarod kerülni a végleges törlést, akkor újítsd meg a képeidet!",
-                    linked + " című hirdetésed képei lejártak, és 14 napon belül törlésre kerülnek. Ha el akarod kerülni a végleges törlést, akkor újítsd meg a képeidet!", "Képek megújítása");
+                return Simple(title + " című hirdetésed képei lejártak, és 14 napon belül törlésre kerülnek. Ha el akarod kerülni a végleges törlést, újítsd meg a képeidet!",
+                    linked + " című hirdetésed képei lejártak, és 14 napon belül törlésre kerülnek. Ha el akarod kerülni a végleges törlést, újítsd meg a képeidet!", "Képek megújítása");
             case "credit_added" when context.CreditedAmount is > 0:
             {
                 var sentence = context.PurchasedCredits == true ? "Megvásárolt kreditjeidet jóváírtuk."
@@ -639,11 +641,11 @@ public sealed class EmailDeliveryService(IServiceScopeFactory scopes, EmailSetti
                     "Egy ingatlan-kereső visszajelzést adott " + linked + " című ingatlanodra.");
             case "feedback_completed" when context.OwnKind == "property" && context.RequestedFeedback is > 0
                 && context.ReceivedFeedback is { } completed && completed >= context.RequestedFeedback.Value:
-                return Simple(title + " című ingatlanodra beérkezett az összes, általad igényelt visszajelzés.",
-                    linked + " című ingatlanodra beérkezett az összes, általad igényelt visszajelzés.");
+                return Simple(title + " című ingatlanodra beérkezett az összes, általad igényelt visszajelzés, így a visszajelzés-csomagod lezárult.",
+                    linked + " című ingatlanodra beérkezett az összes, általad igényelt visszajelzés, így a visszajelzés-csomagod lezárult.");
             case "feedback_expired" when context.OwnKind == "property" && context.FeedbackExpiresAt is not null:
-                return Simple(title + " című ingatlanod kapcsán igényelt visszajelzés-csomag lejárt.",
-                    linked + " című ingatlanod kapcsán igényelt visszajelzés-csomag lejárt.", "Eredmények megtekintése");
+                return Simple(title + " című ingatlanod kapcsán igényelt visszajelzés-csomagod lezárult.",
+                    linked + " című ingatlanod kapcsán igényelt visszajelzés-csomagod lezárult.", "Eredmények megtekintése");
             case "feedback_refund" when context.OwnKind == "property" && context.FeedbackExpiresAt is { } expiry
                 && context.RequestedFeedback is > 0 && context.ReceivedFeedback is >= 0
                 && context.ReceivedFeedback.Value < context.RequestedFeedback.Value && context.CreditedAmount is > 0:

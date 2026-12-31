@@ -259,7 +259,7 @@ public sealed class TransactionalEmailTests
     [InlineData("message_received", "message", null, "Júlia üzenetet küldött neked")]
     [InlineData("discovery_available", "discovery", "search", "Új ingatlanok várnak rád")]
     [InlineData("discovery_available", "discovery", "property", "Új potenciális vevőket találtunk az ingatlanodhoz")]
-    [InlineData("photo_expired", "activity", "property", "A hirdetésed képei lejártak - újítsd meg őket, mielőtt nem késő!")]
+    [InlineData("photo_expired", "activity", "property", "A hirdetésed képei lejártak - újítsd meg őket, míg nem késő!")]
     [InlineData("credit_added", "activity", null, "A fiókodban krediteket írtunk jóvá")]
     [InlineData("like_refund", "activity", null, "Kredit-visszatérítést kaptál")]
     [InlineData("feedback_refund", "activity", "property", "Kredit-visszatérítést kaptál")]
@@ -566,7 +566,7 @@ public sealed class TransactionalEmailTests
     [InlineData("discovery_available", "property", "című hirdetésedhez új ingatlan-keresők jelentek meg a lakáspiac.com-on. Nézd meg, kik keresnek olyan ingatlant, mint a tied, és vedd fel velük a kapcsolatot!", "Megtekintés")]
     [InlineData("feedback_received", "property", "Egy ingatlan-kereső visszajelzést adott", "Megtekintés")]
     [InlineData("feedback_completed", "property", "beérkezett az összes, általad igényelt visszajelzés", "Megtekintés")]
-    [InlineData("feedback_expired", "property", "igényelt visszajelzés-csomag lejárt", "Eredmények megtekintése")]
+    [InlineData("feedback_expired", "property", "igényelt visszajelzés-csomagod lezárult", "Eredmények megtekintése")]
     public void ProfileNotificationBodiesUseTheirOwnedSourceTitleAndExplicitNotificationButton(string kind, string ownKind, string sentence, string label)
     {
         var user = new User { Email = "owner@example.com", ActiveKind = ownKind == "property" ? "search" : "property", ActiveEntityId = Guid.NewGuid() };
@@ -580,6 +580,11 @@ public sealed class TransactionalEmailTests
         var link = "https://lakaspiac.com/#notifications?notification=" + notification.Id;
         var ownLink = "https://lakaspiac.com" + PublicSeo.Path(ownKind, key);
         Assert.Contains(sentence, mail.Text); Assert.Contains(context.OwnTitle, mail.Text);
+        if (kind is "feedback_completed" or "feedback_expired")
+        {
+            Assert.Contains("visszajelzés-csomagod lezárult.", mail.Text);
+            Assert.DoesNotContain("visszajelzés-csomag lejárt", mail.Text);
+        }
         Assert.DoesNotContain("„" + context.OwnTitle + "”", mail.Text);
         Assert.DoesNotContain("A " + context.OwnTitle + " című", mail.Text);
         Assert.DoesNotContain("a " + context.OwnTitle + " című", mail.Text);
@@ -623,15 +628,15 @@ public sealed class TransactionalEmailTests
         var key = PublicLanding.SourceKey("property", propertyId);
         var context = new EmailNotificationContext(notification.Id, user.Id, "", "property", "Kert & napfény", key, "", "");
         var mail = EmailDeliveryService.Compose(user, [row], Settings(), Secrets, DateTime.UtcNow, notification, context: context);
-        const string subject = "A hirdetésed képei lejártak - újítsd meg őket, mielőtt nem késő!";
-        var body = context.OwnTitle + " című hirdetésed képei lejártak, és 14 napon belül törlésre kerülnek. Ha el akarod kerülni a végleges törlést, akkor újítsd meg a képeidet!";
+        const string subject = "A hirdetésed képei lejártak - újítsd meg őket, míg nem késő!";
+        var body = context.OwnTitle + " című hirdetésed képei lejártak, és 14 napon belül törlésre kerülnek. Ha el akarod kerülni a végleges törlést, újítsd meg a képeidet!";
         var link = "https://lakaspiac.com/#notifications?notification=" + notification.Id;
         Assert.Equal("lakáspiac.com – " + subject, mail.Subject);
         Assert.StartsWith(DefaultGreeting + body + "\n\nKépek megújítása: " + link, mail.Text);
         Assert.Contains("href=\"https://lakaspiac.com/ingatlan/" + key + "\">" + System.Net.WebUtility.HtmlEncode(context.OwnTitle) + "</a>", mail.Html);
         var decodedHtml = System.Net.WebUtility.HtmlDecode(mail.Html);
         Assert.Contains("című hirdetésed képei lejártak, és 14 napon belül törlésre kerülnek.", decodedHtml);
-        Assert.Contains("Ha el akarod kerülni a végleges törlést, akkor újítsd meg a képeidet!", decodedHtml);
+        Assert.Contains("Ha el akarod kerülni a végleges törlést, újítsd meg a képeidet!", decodedHtml);
         Assert.Matches("<a href=\"" + System.Text.RegularExpressions.Regex.Escape(link) + "\"[^>]*background:#df743f[^>]*>"
             + System.Text.RegularExpressions.Regex.Escape(System.Net.WebUtility.HtmlEncode("Képek megújítása")) + "</a>", mail.Html);
         Assert.DoesNotContain(user.ActiveEntityId.ToString()!, mail.Text); Assert.DoesNotContain(propertyId.ToString(), mail.Text);
@@ -774,11 +779,13 @@ public sealed class TransactionalEmailTests
         var signatureAt = mail.Html.IndexOf("<p>Üdvözlettel:", StringComparison.Ordinal);
         var footerAt = mail.Html.IndexOf("<table role=\"presentation\"", signatureAt, StringComparison.Ordinal);
         Assert.True(signatureAt >= 0 && footerAt > signatureAt);
+        var signatureHtml = mail.Html[signatureAt..footerAt];
+        Assert.Matches("A <a href=\"https://lakaspiac.com/#landing\"[^>]*>lakáspiac.com</a> csapata", signatureHtml);
         var footer = mail.Html[footerAt..];
         Assert.Contains("href=\"https://lakaspiac.com/#landing\"", footer);
         Assert.Contains("lakáspiac<span", footer); Assert.Contains(">.com</span>", footer);
         Assert.Contains("Ahol a jó üzlet rád talál.", footer);
-        Assert.Contains(signature + "\n\nlakáspiac.com\nAhol a jó üzlet rád talál.", mail.Text);
+        Assert.Contains(signature + "\nhttps://lakaspiac.com/#landing\n\nlakáspiac.com\nAhol a jó üzlet rád talál.", mail.Text);
         Assert.Equal(1, System.Text.RegularExpressions.Regex.Matches(mail.Text, "Üdvözlettel:").Count);
         Assert.Equal(1, System.Text.RegularExpressions.Regex.Matches(mail.Html, "Üdvözlettel:").Count);
         if (category is not ("verify" or "reset"))

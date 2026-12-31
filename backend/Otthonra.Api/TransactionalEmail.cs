@@ -225,7 +225,7 @@ public static class TransactionalEmail
             "message_received" => name + " üzenetet küldött neked",
             "discovery_available" when notification!.EntityKind == "search" => "Új ingatlanok várnak rád",
             "discovery_available" when notification!.EntityKind == "property" => "Új potenciális vevőket találtunk az ingatlanodhoz",
-            "photo_expired" => "A hirdetésed képei lejártak - újítsd meg őket, mielőtt nem késő!",
+            "photo_expired" => "A hirdetésed képei lejártak - újítsd meg őket, míg nem késő!",
             "credit_added" => "A fiókodban krediteket írtunk jóvá",
             "like_refund" or "feedback_refund" => "Kredit-visszatérítést kaptál",
             "feedback_received" => "Visszajelzés érkezett az ingatlanodra",
