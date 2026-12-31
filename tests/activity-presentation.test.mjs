@@ -29,6 +29,13 @@ test('malformed counts cannot create negative, infinite or NaN badge text',()=>{
  assert.deepEqual(activityCounts({unreadMessageCount:Infinity,conversationCount:-3},'messages'),{fresh:0,total:0});
  assert.equal(activityBadgeText({count:0,isNew:true}),'');assert.equal(selectActivityBadge(null,active,'messages').count,0);
 });
+test('zero-new badges retain their active, inactive or notification palette with a separate outline class',()=>{
+ for(const [scope,options]of [[{isInactive:false},{}],[{isInactive:true},{}],[{}, {notification:true}]]){
+  assert.match(activityBadgeClasses({count:0,isNew:true,...scope},options),/is-new is-zero-new$/);
+  assert.doesNotMatch(activityBadgeClasses({count:2,isNew:true,...scope},options),/is-zero-new/);
+  assert.doesNotMatch(activityBadgeClasses({count:0,isNew:false,...scope},options),/is-zero-new/);
+ }
+});
 
 for(const [category,[fresh,total]]of Object.entries(fields)){
  test(`${category}: overview sums every distinct other profile without changing activity units`,()=>{
