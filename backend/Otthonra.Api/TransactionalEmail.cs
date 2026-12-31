@@ -221,11 +221,11 @@ public static class TransactionalEmail
         return kind switch {
             "incoming_like" => name + " szeretné felvenni veled a kapcsolatot",
             "incoming_expiring" => name + " kapcsolatfelvételi kérelme 24 órán belül lejár!",
-            "match_created" => "Kölcsönös az érdeklődés - " + name + " és te most már felvehetitek a kapcsolatot!",
+            "match_created" => "Kölcsönös az érdeklődés! " + name + " és te most már felvehetitek a kapcsolatot.",
             "message_received" => name + " üzenetet küldött neked",
             "discovery_available" when notification!.EntityKind == "search" => "Új ingatlanok várnak rád",
             "discovery_available" when notification!.EntityKind == "property" => "Új potenciális vevőket találtunk az ingatlanodhoz",
-            "photo_expired" => "A hirdetésed képei lejártak - újítsd meg őket, mielőtt nem késő!",
+            "photo_expired" => "A hirdetésed képei lejártak - újítsd meg őket, míg nem késő!",
             "credit_added" => "A fiókodban krediteket írtunk jóvá",
             "like_refund" or "feedback_refund" => "Kredit-visszatérítést kaptál",
             "feedback_received" => "Visszajelzés érkezett az ingatlanodra",

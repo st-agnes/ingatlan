@@ -173,7 +173,10 @@ public sealed class TransactionalEmailTests
         var links = System.Text.RegularExpressions.Regex.Matches(mail.Text, @"https://lakaspiac\.com/#verify-email\?token=([A-Za-z0-9_-]+)");
         var link = Assert.Single(links.Cast<System.Text.RegularExpressions.Match>());
         Assert.Equal(1, System.Text.RegularExpressions.Regex.Matches(mail.Html, "#verify-email\\?token=").Count);
-        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(mail.Html, "<a\\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Count);
+        var hrefs = System.Text.RegularExpressions.Regex.Matches(mail.Html, "<a\\b[^>]*href=\"([^\"]+)\"", System.Text.RegularExpressions.RegexOptions.IgnoreCase)
+            .Select(match => System.Net.WebUtility.HtmlDecode(match.Groups[1].Value)).ToArray();
+        Assert.Equal(1, hrefs.Count(href => href == link.Value));
+        Assert.All(hrefs, href => Assert.Contains(href, new[] { link.Value, Settings().PublicOrigin + "#landing" }));
         Assert.Contains(link.Value, mail.Html); Assert.DoesNotContain("#reset-password", mail.Text); Assert.DoesNotContain("#email-unsubscribe", mail.Text);
         var proof = AccountEmail.DecodeVerificationLink(link.Groups[1].Value, Secrets, now);
         Assert.Equal(user.Id, proof.UserId); Assert.Equal(user.Email, proof.Email); Assert.Equal(row.EventKey[8..], proof.ChallengeHash);
@@ -255,11 +258,11 @@ public sealed class TransactionalEmailTests
     [Theory]
     [InlineData("incoming_like", "contact", null, "Júlia szeretné felvenni veled a kapcsolatot")]
     [InlineData("incoming_expiring", "contact", null, "Júlia kapcsolatfelvételi kérelme 24 órán belül lejár!")]
-    [InlineData("match_created", "match", null, "Kölcsönös az érdeklődés - Júlia és te most már felvehetitek a kapcsolatot!")]
+    [InlineData("match_created", "match", null, "Kölcsönös az érdeklődés! Júlia és te most már felvehetitek a kapcsolatot.")]
     [InlineData("message_received", "message", null, "Júlia üzenetet küldött neked")]
     [InlineData("discovery_available", "discovery", "search", "Új ingatlanok várnak rád")]
     [InlineData("discovery_available", "discovery", "property", "Új potenciális vevőket találtunk az ingatlanodhoz")]
-    [InlineData("photo_expired", "activity", "property", "A hirdetésed képei lejártak - újítsd meg őket, mielőtt nem késő!")]
+    [InlineData("photo_expired", "activity", "property", "A hirdetésed képei lejártak - újítsd meg őket, míg nem késő!")]
     [InlineData("credit_added", "activity", null, "A fiókodban krediteket írtunk jóvá")]
     [InlineData("like_refund", "activity", null, "Kredit-visszatérítést kaptál")]
     [InlineData("feedback_refund", "activity", "property", "Kredit-visszatérítést kaptál")]
@@ -286,7 +289,7 @@ public sealed class TransactionalEmailTests
     [Theory]
     [InlineData("incoming_like", "contact", "Valaki szeretné felvenni veled a kapcsolatot")]
     [InlineData("incoming_expiring", "contact", "Valaki kapcsolatfelvételi kérelme 24 órán belül lejár!")]
-    [InlineData("match_created", "match", "Kölcsönös az érdeklődés - Valaki és te most már felvehetitek a kapcsolatot!")]
+    [InlineData("match_created", "match", "Kölcsönös az érdeklődés! Valaki és te most már felvehetitek a kapcsolatot.")]
     [InlineData("message_received", "message", "Valaki üzenetet küldött neked")]
     public void MissingCounterpartGivenNameUsesValakiForEveryPersonalSubject(string kind, string category, string expected)
     {
@@ -414,8 +417,12 @@ public sealed class TransactionalEmailTests
         var mail = EmailDeliveryService.Compose(user, [row], Settings(), Secrets, arrived.AddMinutes(20), notification, context: context);
         Assert.Contains("Júlia ma kapcsolatfelvételi kérelmet küldött", mail.Text);
         Assert.Contains("Érkezett: 2026. 03. 29. 01:45", mail.Text); Assert.Contains("Lejár: 2026. 03. 29. 03:15", mail.Text);
-        Assert.Contains("Reagálj rá, mielőtt túl késő lesz!", mail.Text);
+        Assert.Contains("Reagálj rá, míg nem késő!", mail.Text);
         Assert.Matches("<strong[^>]*background:#fff0df[^>]*>2026\\. 03\\. 29\\. 03:15</strong>", mail.Html);
+        var dates = System.Text.RegularExpressions.Regex.Match(mail.Html, "<table\\b[^>]*>.*?</table>", System.Text.RegularExpressions.RegexOptions.Singleline).Value;
+        Assert.DoesNotContain("width=\"100%\"", dates); Assert.DoesNotContain("align=\"right\"", dates);
+        var view = System.Text.RegularExpressions.Regex.Match(dates, "<a\\b[^>]*>Megtekintem</a>").Value;
+        Assert.NotEmpty(view); Assert.Contains("background:#eef6fa", view); Assert.Contains("border-radius:20px", view);
         Assert.DoesNotContain("2026. 03. 31.", mail.Text);
         var yesterday = context with { RequestCreatedAt = arrived.AddHours(-24).AddMinutes(-1) };
         var later = EmailDeliveryService.Compose(user, [row], Settings(), Secrets, arrived, notification, context: yesterday);
@@ -467,10 +474,102 @@ public sealed class TransactionalEmailTests
         Assert.DoesNotContain("olvasatlan", mail.Text, StringComparison.OrdinalIgnoreCase);
     }
     [Theory]
+    [InlineData("property")]
+    [InlineData("search")]
+    public void MatchEmailShowsOwnListingFirstAndTheExactOtherListingBeforeItsConversationButton(string ownKind)
+    {
+        var user = new User { Email = "owner@example.com", FirstName = "Ágnes", ActiveKind = ownKind == "property" ? "search" : "property", ActiveEntityId = Guid.NewGuid() };
+        var propertyId = Guid.NewGuid(); var searchId = Guid.NewGuid();
+        var property = new EmailListingPreview("property", "Kert & napfény", PublicLanding.SourceKey("property", propertyId), "Debrecen",
+            ["Lakás", "68 000 000 Ft", "62 m²", "3 szoba"], "https://cdn.example.com/photo.jpg");
+        var search = new EmailListingPreview("search", "Csendes otthont keresek", PublicLanding.SourceKey("search", searchId), "Debrecen",
+            ["Lakás", "Legfeljebb 88 000 000 Ft", "Legalább 45 m²", "Legalább 2 szoba"]);
+        var own = ownKind == "property" ? property : search; var other = ownKind == "property" ? search : property;
+        var notification = new UserNotification { UserId = user.Id, Kind = "match_created", MatchId = Guid.NewGuid(),
+            EntityKind = ownKind, EntityId = ownKind == "property" ? propertyId : searchId, PropertyId = propertyId, SearchRequestId = searchId };
+        var row = new EmailOutboxItem { UserId = user.Id, Recipient = user.Email, Category = "match", NotificationId = notification.Id };
+        var context = new EmailNotificationContext(notification.Id, user.Id, "Bence", ownKind, own.Title, own.PublicKey, other.Kind, other.PublicKey,
+            OwnListing: own, CounterpartListing: other);
+        var mail = EmailDeliveryService.Compose(user, [row], Settings(), Secrets, DateTime.UtcNow, notification, context: context);
+        const string heading = "Kölcsönös az érdeklődés! Bence és te most már felvehetitek a kapcsolatot.";
+        var introduction = ownKind == "property" ? "Az ingatlanod párba állt Bence keresésével." : "A keresésed párba állt Bence ingatlanával.";
+        var ownLink = "https://lakaspiac.com" + PublicSeo.Path(own.Kind, own.PublicKey);
+        var otherLink = "https://lakaspiac.com" + PublicSeo.Path(other.Kind, other.PublicKey);
+        Assert.Equal("lakáspiac.com – " + heading, mail.Subject);
+        Assert.Contains("<h1 style=\"font-size:24px;line-height:1.3;\">" + System.Net.WebUtility.HtmlEncode(heading) + "</h1>", mail.Html);
+        Assert.StartsWith("Kedves Ágnes,\n\n" + introduction + "\n\nSaját hirdetésed: " + own.Title, mail.Text);
+        Assert.True(mail.Text.IndexOf(ownLink, StringComparison.Ordinal) < mail.Text.IndexOf(otherLink, StringComparison.Ordinal));
+        var ownCard = mail.Html.IndexOf("class=\"email-match-card\" href=\"" + ownLink, StringComparison.Ordinal);
+        var otherCard = mail.Html.IndexOf("class=\"email-match-card\" href=\"" + otherLink, StringComparison.Ordinal);
+        Assert.True(ownCard >= 0 && otherCard > ownCard);
+        Assert.Contains("&#128279;", mail.Html); Assert.Contains("&#128269;", mail.Html);
+        Assert.Contains("src=\"https://cdn.example.com/photo.jpg\"", mail.Html);
+        Assert.Contains(System.Net.WebUtility.HtmlEncode(property.Title), mail.Html);
+        Assert.DoesNotContain("<svg", mail.Html); Assert.DoesNotContain("<script", mail.Html);
+        Assert.True(otherCard < mail.Html.IndexOf(System.Net.WebUtility.HtmlEncode("Vegyétek fel a kapcsolatot, és beszéljétek meg a következő lépést!"), StringComparison.Ordinal));
+        Assert.Contains("Kapcsolatfelvétel: https://lakaspiac.com/#notifications?notification=" + notification.Id + "&view=messages", mail.Text);
+        Assert.DoesNotContain(user.ActiveEntityId.ToString()!, mail.Text);
+    }
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("kind")]
+    [InlineData("key")]
+    [InlineData("match")]
+    public void MatchCardsDoNotRenderAnUnrelatedOrUnavailablePreview(string mismatch)
+    {
+        var user = new User { Email = "owner@example.com" };
+        var propertyKey = PublicLanding.SourceKey("property", Guid.NewGuid()); var searchKey = PublicLanding.SourceKey("search", Guid.NewGuid());
+        var notification = new UserNotification { UserId = user.Id, Kind = "match_created", EntityKind = "property", MatchId = Guid.NewGuid() };
+        var row = new EmailOutboxItem { UserId = user.Id, Recipient = user.Email, Category = "match", NotificationId = notification.Id };
+        EmailListingPreview? unrelated = new("property", "Másik fiók titkos hirdetése", propertyKey, "Titkos helyszín", ["Titkos paraméter"], "https://cdn.example.com/secret.jpg");
+        unrelated = mismatch switch { "missing" => null, "kind" => unrelated with { Kind = "search" },
+            "key" => unrelated with { PublicKey = PublicLanding.SourceKey("property", Guid.NewGuid()) }, _ => unrelated };
+        if (mismatch == "match") notification.MatchId = null;
+        var context = new EmailNotificationContext(notification.Id, user.Id, "Bence", "property", "Saját ingatlanom", propertyKey, "search", searchKey,
+            OwnListing: unrelated, CounterpartListing: new("search", "Kapcsolódó keresés", searchKey, "Debrecen", ["Lakás"]));
+        var mail = EmailDeliveryService.Compose(user, [row], Settings(), Secrets, DateTime.UtcNow, notification, context: context);
+        Assert.DoesNotContain("Másik fiók", mail.Text); Assert.DoesNotContain("Titkos", mail.Text);
+        Assert.DoesNotContain("secret.jpg", mail.Html); Assert.DoesNotContain("Titkos", mail.Html);
+        if (mismatch == "match") Assert.DoesNotContain("email-match-pair", mail.Html);
+        else Assert.Contains("Ez a hirdetés már nem érhető el.", mail.Text);
+        Assert.Contains("&view=messages", mail.Text);
+    }
+    [Fact]
+    public void MatchPropertyPreviewUsesOnlyVisiblePaidPhotosAndCoarseLocation()
+    {
+        var now = new DateTime(2026, 12, 31, 10, 0, 0, DateTimeKind.Utc);
+        const string expired = "https://cdn.example.com/expired.jpg", visible = "https://cdn.example.com/visible.jpg";
+        var property = new Property { LocationId = "city:Debrecen", City = "Debrecen", Title = "Eladó lakás", Type = "Lakás",
+            Price = 68_000_000m, Area = 62m, Rooms = 3m, WholeRooms = 2, HalfRooms = 2, HouseNumber = "17/C",
+            ImagesJson = JsonSerializer.Serialize(new[] { expired, visible, "http://cdn.example.com/insecure.jpg" }) };
+        PropertyPhotoTerms.Write(property, [new PaidPhotoSlot(Guid.NewGuid(), expired, now.AddSeconds(-1))]);
+        var preview = Assert.IsType<EmailListingPreview>(EmailDeliveryService.PropertyListingPreview(property, now));
+        Assert.Equal(visible, preview.ImageUrl); Assert.Equal("Debrecen", preview.Location);
+        Assert.DoesNotContain(property.HouseNumber, preview.Location); Assert.Contains("2 egész + 2 fél szoba", preview.Parameters);
+        Assert.Equal(PublicLanding.SourceKey("property", property.Id), preview.PublicKey);
+        property.Archived = true; Assert.Null(EmailDeliveryService.PropertyListingPreview(property, now));
+    }
+    [Fact]
+    public void MatchSearchPreviewNeverDisclosesTheCounterpartsPrivateMaximum()
+    {
+        var search = new SearchRequest { LocationIdsJson = JsonSerializer.Serialize(new[] { "city:Debrecen" }), Type = "Lakás", Title = "Lakást keresek",
+            MinPrice = 40_000_000m, MaxPrice = 123_456_789m, PublicMaxPrice = 88_000_000m, MinArea = 45m, MaxArea = 80m, MinRooms = 2m, MaxRooms = 4m };
+        var other = Assert.IsType<EmailListingPreview>(EmailDeliveryService.SearchListingPreview(search));
+        var own = Assert.IsType<EmailListingPreview>(EmailDeliveryService.SearchListingPreview(search, own: true));
+        var culture = System.Globalization.CultureInfo.GetCultureInfo("hu-HU");
+        var secret = search.MaxPrice.Value.ToString("#,0.##", culture); var advertised = search.PublicMaxPrice.Value.ToString("#,0.##", culture);
+        Assert.DoesNotContain(other.Parameters, value => value.Contains(secret, StringComparison.Ordinal));
+        Assert.Contains(other.Parameters, value => value.Contains(advertised, StringComparison.Ordinal));
+        Assert.Contains(own.Parameters, value => value.Contains(secret, StringComparison.Ordinal));
+        Assert.Null(other.ImageUrl); Assert.Equal("Debrecen", other.Location);
+        search.Archived = true; Assert.Null(EmailDeliveryService.SearchListingPreview(search));
+    }
+    [Theory]
     [InlineData("discovery_available", "search", "című keresésedhez új ingatlanok jelentek meg", "Megtekintés")]
+    [InlineData("discovery_available", "property", "című hirdetésedhez új ingatlan-keresők jelentek meg a lakáspiac.com-on. Nézd meg, kik keresnek olyan ingatlant, mint a tied, és vedd fel velük a kapcsolatot!", "Megtekintés")]
     [InlineData("feedback_received", "property", "Egy ingatlan-kereső visszajelzést adott", "Megtekintés")]
     [InlineData("feedback_completed", "property", "beérkezett az összes, általad igényelt visszajelzés", "Megtekintés")]
-    [InlineData("feedback_expired", "property", "igényelt visszajelzés-csomag lejárt", "Eredmények megtekintése")]
+    [InlineData("feedback_expired", "property", "igényelt visszajelzés-csomagod lezárult", "Eredmények megtekintése")]
     public void ProfileNotificationBodiesUseTheirOwnedSourceTitleAndExplicitNotificationButton(string kind, string ownKind, string sentence, string label)
     {
         var user = new User { Email = "owner@example.com", ActiveKind = ownKind == "property" ? "search" : "property", ActiveEntityId = Guid.NewGuid() };
@@ -484,6 +583,11 @@ public sealed class TransactionalEmailTests
         var link = "https://lakaspiac.com/#notifications?notification=" + notification.Id;
         var ownLink = "https://lakaspiac.com" + PublicSeo.Path(ownKind, key);
         Assert.Contains(sentence, mail.Text); Assert.Contains(context.OwnTitle, mail.Text);
+        if (kind is "feedback_completed" or "feedback_expired")
+        {
+            Assert.Contains("visszajelzés-csomagod lezárult.", mail.Text);
+            Assert.DoesNotContain("visszajelzés-csomag lejárt", mail.Text);
+        }
         Assert.DoesNotContain("„" + context.OwnTitle + "”", mail.Text);
         Assert.DoesNotContain("A " + context.OwnTitle + " című", mail.Text);
         Assert.DoesNotContain("a " + context.OwnTitle + " című", mail.Text);
@@ -527,15 +631,15 @@ public sealed class TransactionalEmailTests
         var key = PublicLanding.SourceKey("property", propertyId);
         var context = new EmailNotificationContext(notification.Id, user.Id, "", "property", "Kert & napfény", key, "", "");
         var mail = EmailDeliveryService.Compose(user, [row], Settings(), Secrets, DateTime.UtcNow, notification, context: context);
-        const string subject = "A hirdetésed képei lejártak - újítsd meg őket, mielőtt nem késő!";
-        var body = context.OwnTitle + " című hirdetésed képei lejártak, és 14 napon belül törlésre kerülnek. Ha el akarod kerülni a végleges törlést, akkor újítsd meg a képeidet!";
+        const string subject = "A hirdetésed képei lejártak - újítsd meg őket, míg nem késő!";
+        var body = context.OwnTitle + " című hirdetésed képei lejártak, és 14 napon belül törlésre kerülnek. Ha el akarod kerülni a végleges törlést, újítsd meg a képeidet!";
         var link = "https://lakaspiac.com/#notifications?notification=" + notification.Id;
         Assert.Equal("lakáspiac.com – " + subject, mail.Subject);
         Assert.StartsWith(DefaultGreeting + body + "\n\nKépek megújítása: " + link, mail.Text);
         Assert.Contains("href=\"https://lakaspiac.com/ingatlan/" + key + "\">" + System.Net.WebUtility.HtmlEncode(context.OwnTitle) + "</a>", mail.Html);
         var decodedHtml = System.Net.WebUtility.HtmlDecode(mail.Html);
         Assert.Contains("című hirdetésed képei lejártak, és 14 napon belül törlésre kerülnek.", decodedHtml);
-        Assert.Contains("Ha el akarod kerülni a végleges törlést, akkor újítsd meg a képeidet!", decodedHtml);
+        Assert.Contains("Ha el akarod kerülni a végleges törlést, újítsd meg a képeidet!", decodedHtml);
         Assert.Matches("<a href=\"" + System.Text.RegularExpressions.Regex.Escape(link) + "\"[^>]*background:#df743f[^>]*>"
             + System.Text.RegularExpressions.Regex.Escape(System.Net.WebUtility.HtmlEncode("Képek megújítása")) + "</a>", mail.Html);
         Assert.DoesNotContain(user.ActiveEntityId.ToString()!, mail.Text); Assert.DoesNotContain(propertyId.ToString(), mail.Text);
@@ -552,7 +656,7 @@ public sealed class TransactionalEmailTests
         var row = new EmailOutboxItem { UserId = user.Id, Recipient = user.Email, Category = "activity", NotificationId = notification.Id };
         var context = new EmailNotificationContext(notification.Id, user.Id, "", "search", "Saját keresés", PublicLanding.SourceKey("search", Guid.NewGuid()), "", "", CreditedAmount: amount);
         var mail = EmailDeliveryService.Compose(user, [row], Settings(), Secrets, DateTime.UtcNow, notification, context: context);
-        var body = "Néhány kapcsolatfelvételi kérelmed nem ért célt, mert a másik fél inaktívvá vált, ezért "
+        var body = "Egy kapcsolatfelvételi kérelmed nem ért célt, mert a másik fél inaktívvá vált, ezért "
             + amount.ToString(System.Globalization.CultureInfo.InvariantCulture) + " kreditet visszatérítettünk.";
         var link = "https://lakaspiac.com/#notifications?notification=" + notification.Id;
         Assert.StartsWith(DefaultGreeting + body + "\n\nMegtekintés: " + link, mail.Text);
@@ -678,11 +782,13 @@ public sealed class TransactionalEmailTests
         var signatureAt = mail.Html.IndexOf("<p>Üdvözlettel:", StringComparison.Ordinal);
         var footerAt = mail.Html.IndexOf("<table role=\"presentation\"", signatureAt, StringComparison.Ordinal);
         Assert.True(signatureAt >= 0 && footerAt > signatureAt);
+        var signatureHtml = mail.Html[signatureAt..footerAt];
+        Assert.Matches("A <a href=\"https://lakaspiac.com/#landing\"[^>]*>lakáspiac.com</a> csapata", signatureHtml);
         var footer = mail.Html[footerAt..];
         Assert.Contains("href=\"https://lakaspiac.com/#landing\"", footer);
         Assert.Contains("lakáspiac<span", footer); Assert.Contains(">.com</span>", footer);
         Assert.Contains("Ahol a jó üzlet rád talál.", footer);
-        Assert.Contains(signature + "\n\nlakáspiac.com\nAhol a jó üzlet rád talál.", mail.Text);
+        Assert.Contains(signature + "\nhttps://lakaspiac.com/#landing\n\nlakáspiac.com\nAhol a jó üzlet rád talál.", mail.Text);
         Assert.Equal(1, System.Text.RegularExpressions.Regex.Matches(mail.Text, "Üdvözlettel:").Count);
         Assert.Equal(1, System.Text.RegularExpressions.Regex.Matches(mail.Html, "Üdvözlettel:").Count);
         if (category is not ("verify" or "reset"))
