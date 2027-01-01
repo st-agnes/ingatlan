@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -48,6 +49,9 @@ public sealed class R2PhotoStorage(IHttpClientFactory clients, PropertyImageSett
 {
     public const string HttpClientName = "property-r2-images";
     private static readonly string[] Variants = ["gallery.webp", "thumb.webp", "preview.jpg"];
+    // Shared across storage instances: two admitted photos must not each open
+    // an independent set of connections while their CPU work is pipelined.
+    private static readonly SemaphoreSlim PutGate = new(3, 3);
     public void EnsureConfigured() => settings.Validate();
     public PhotoVariantUrls Urls(Guid assetId)
     {
@@ -60,10 +64,37 @@ public sealed class R2PhotoStorage(IHttpClientFactory clients, PropertyImageSett
         EnsureConfigured(); ValidateId(assetId);
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         budget.CancelAfter(TimeSpan.FromSeconds(45));
-        // Bounded sequential writes avoid multiplying memory and connection usage per upload.
-        await SendAsync(HttpMethod.Put, assetId, Variants[0], photo.Gallery, "image/webp", budget.Token, cancellationToken);
-        await SendAsync(HttpMethod.Put, assetId, Variants[1], photo.Thumbnail, "image/webp", budget.Token, cancellationToken);
-        await SendAsync(HttpMethod.Put, assetId, Variants[2], photo.Preview, "image/jpeg", budget.Token, cancellationToken);
+        Exception? failure = null;
+        async Task PutVariantAsync(string variant, byte[] body, string contentType)
+        {
+            var entered = false;
+            try
+            {
+                await PutGate.WaitAsync(budget.Token);
+                entered = true;
+                budget.Token.ThrowIfCancellationRequested();
+                await SendAsync(HttpMethod.Put, assetId, variant, body, contentType, budget.Token, cancellationToken);
+            }
+            catch (Exception error)
+            {
+                // Record the original sanitized failure before cancelling its
+                // siblings; their cancellation must not replace that failure.
+                if (error is not OperationCanceledException || !budget.IsCancellationRequested)
+                    Interlocked.CompareExchange(ref failure, error, null);
+                budget.Cancel();
+            }
+            finally { if (entered) PutGate.Release(); }
+        }
+        // The encoded arrays already exist and ByteArrayContent borrows them.
+        // Always join every writer before the caller can reset its lease,
+        // retry the same keys, or queue garbage for a removed asset.
+        await Task.WhenAll(
+            PutVariantAsync(Variants[0], photo.Gallery, "image/webp"),
+            PutVariantAsync(Variants[1], photo.Thumbnail, "image/webp"),
+            PutVariantAsync(Variants[2], photo.Preview, "image/jpeg"));
+        cancellationToken.ThrowIfCancellationRequested();
+        if (failure is not null) ExceptionDispatchInfo.Capture(failure).Throw();
+        if (budget.IsCancellationRequested) throw Unavailable();
     }
     /// <summary>
     /// Deployment-only reading of an already owned gallery object. The caller

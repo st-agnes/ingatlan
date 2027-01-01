@@ -1,9 +1,12 @@
 using System.Diagnostics;
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Win32.SafeHandles;
 using SkiaSharp;
+
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Otthonra.Tests")]
 
 namespace Otthonra.Api;
 
@@ -294,13 +297,12 @@ public sealed class TesseractPhotoContactRedactor(IPhotoTextRecognizer? recogniz
     private static void Blur(SKBitmap image, SKRectI area)
     {
         using var crop = new SKBitmap(new SKImageInfo(area.Width, area.Height, SKColorType.Bgra8888, SKAlphaType.Premul));
-        using (var source = SKImage.FromBitmap(image))
-        using (var cropCanvas = new SKCanvas(crop))
+        using (var source = image.PeekPixels())
         {
-            using var copy = new SKPaint { BlendMode = SKBlendMode.Src };
-            cropCanvas.DrawImage(source, new SKRect(area.Left, area.Top, area.Right, area.Bottom),
-                new SKRect(0, 0, area.Width, area.Height), new SKSamplingOptions(SKFilterMode.Nearest), copy);
+            if (!source.ReadPixels(crop.Info, crop.GetPixels(), crop.RowBytes, area.Left, area.Top))
+                throw Unavailable();
         }
+        crop.SetImmutable();
         // The entire padded crop is blurred with clamped edges, including pixels
         // against the image border. A local mean wash additionally removes low
         // frequency glyph contrast; no unblurred source is composited back in.
@@ -329,8 +331,8 @@ public sealed class TesseractPhotoContactRedactor(IPhotoTextRecognizer? recogniz
 }
 
 /// <summary>
-/// Tesseract 5's stable C API; the image never leaves this process. Exactly one
-/// lazy engine is retained, without images/results/adaptive learning between
+/// Tesseract 5's stable C API; the image never leaves this process. A small
+/// pool of lazy engines is retained, without images/results/adaptive learning between
 /// requests. OpenMP parallelism is disabled in a scope on the calling thread;
 /// process packaging additionally supplies OMP_THREAD_LIMIT=1.
 /// </summary>
@@ -340,8 +342,11 @@ internal sealed class NativePhotoTextRecognizer : IPhotoTextRecognizer
     private const int TimeoutMilliseconds = 4000;
     private const int WordLevel = 3;
     private const int LineLevel = 2;
-    private static readonly object EngineGate = new();
-    private static readonly Lazy<EngineHandle> Engine = new(CreateEngine, LazyThreadSafetyMode.ExecutionAndPublication);
+    private static readonly PhotoOcrEnginePool<EngineHandle> Engines = new(
+        PropertyImageProcessor.MaximumConcurrentWork, CreateEngine, handle => {
+            Native.TessBaseAPIClear(handle);
+            Native.TessBaseAPIClearAdaptiveClassifier(handle);
+        });
     private static readonly Native.CancelFunction Cancel = ShouldCancel;
 
     public IReadOnlyList<PhotoOcrWord> Recognize(SKBitmap image, CancellationToken cancellationToken)
@@ -349,37 +354,41 @@ internal sealed class NativePhotoTextRecognizer : IPhotoTextRecognizer
         cancellationToken.ThrowIfCancellationRequested();
         if (image.Width <= 0 || image.Height <= 0 || Math.Max(image.Width, image.Height) > 1920)
             throw TesseractPhotoContactRedactor.Unavailable();
-        var waiting = Stopwatch.StartNew();
-        while (!Monitor.TryEnter(EngineGate, 50))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (waiting.ElapsedMilliseconds >= TimeoutMilliseconds) throw TesseractPhotoContactRedactor.Unavailable();
-        }
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
             using var singleThread = new SingleThreadedOpenMp();
-            var handle = Engine.Value;
+            using var engine = Engines.Rent(TimeSpan.FromMilliseconds(TimeoutMilliseconds), cancellationToken);
+            var handle = engine.Value;
             // Choose OCR-only polarity before compositing transparency. White
             // lettering on a transparent PNG would disappear on a white matte.
             // The original gallery pixels and their alpha remain unchanged.
-            using var pixels = new SKBitmap(new SKImageInfo(image.Width, image.Height, SKColorType.Rgba8888, SKAlphaType.Opaque));
-            var invertTransparentForeground = ShouldInvertTransparentForeground(image);
-            using (var canvas = new SKCanvas(pixels))
+            using (var pixels = new SKBitmap(new SKImageInfo(image.Width, image.Height, SKColorType.Rgba8888, SKAlphaType.Opaque)))
             {
-                canvas.Clear(invertTransparentForeground ? SKColors.Black : SKColors.White);
-                canvas.DrawBitmap(image, 0, 0);
-                // Inverting this opaque black-matted surface is equivalent to
-                // inverting foreground RGB before compositing onto white; alpha
-                // edges stay antialiased. There is still just one OCR invocation.
-                if (invertTransparentForeground) canvas.DrawColor(SKColors.White, SKBlendMode.Difference);
+                try
+                {
+                    var invertTransparentForeground = ShouldInvertTransparentForeground(image);
+                    using (var sourcePixels = image.PeekPixels())
+                    using (var source = SKImage.FromPixels(sourcePixels))
+                    using (var canvas = new SKCanvas(pixels))
+                    {
+                        canvas.Clear(invertTransparentForeground ? SKColors.Black : SKColors.White);
+                        canvas.DrawImage(source, 0, 0);
+                        // Inverting the opaque matte preserves antialiased alpha
+                        // edges while keeping exactly one recognition invocation.
+                        if (invertTransparentForeground) canvas.DrawColor(SKColors.White, SKBlendMode.Difference);
+                    }
+                    // SetImage copies into Tesseract's Pix. Release the temporary
+                    // RGBA matte before recognition allocates its working buffers.
+                    Native.TessBaseAPISetImage(handle, pixels.GetPixels(), pixels.Width, pixels.Height, 4, pixels.RowBytes);
+                }
+                finally { pixels.Erase(SKColors.Transparent); }
             }
             var monitor = IntPtr.Zero;
             var iterator = IntPtr.Zero;
             var stateHandle = default(GCHandle);
             try
             {
-                Native.TessBaseAPISetImage(handle, pixels.GetPixels(), pixels.Width, pixels.Height, 4, pixels.RowBytes);
                 monitor = Native.TessMonitorCreate();
                 if (monitor == IntPtr.Zero) throw TesseractPhotoContactRedactor.Unavailable();
                 var state = new CancelState(cancellationToken, Stopwatch.GetTimestamp() + (long)(Stopwatch.Frequency * (TimeoutMilliseconds / 1000d)));
@@ -387,7 +396,7 @@ internal sealed class NativePhotoTextRecognizer : IPhotoTextRecognizer
                 Native.TessMonitorSetCancelThis(monitor, GCHandle.ToIntPtr(stateHandle));
                 Native.TessMonitorSetCancelFunc(monitor, Cancel);
                 Native.TessMonitorSetDeadlineMSecs(monitor, TimeoutMilliseconds);
-                // This stays synchronous under both gates until native work has
+                // This stays synchronous under its exclusive engine lease until native work has
                 // stopped. A canceled Task must never release the upload gate
                 // while a detached native recognizer is still running.
                 var result = Native.TessBaseAPIRecognize(handle, monitor);
@@ -431,15 +440,11 @@ internal sealed class NativePhotoTextRecognizer : IPhotoTextRecognizer
                 if (iterator != IntPtr.Zero) Native.TessResultIteratorDelete(iterator);
                 if (monitor != IntPtr.Zero) Native.TessMonitorDelete(monitor);
                 if (stateHandle.IsAllocated) stateHandle.Free();
-                Native.TessBaseAPIClear(handle);
-                Native.TessBaseAPIClearAdaptiveClassifier(handle);
-                pixels.Erase(SKColors.Transparent);
             }
         }
         catch (OperationCanceledException) { throw; }
         catch (ApiException) { throw; }
         catch (Exception) { throw TesseractPhotoContactRedactor.Unavailable(); }
-        finally { Monitor.Exit(EngineGate); }
     }
 
     private static EngineHandle CreateEngine()
@@ -568,5 +573,46 @@ internal sealed class NativePhotoTextRecognizer : IPhotoTextRecognizer
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern void TessMonitorSetCancelThis(IntPtr monitor, IntPtr state);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern void TessMonitorSetCancelFunc(IntPtr monitor, CancelFunction callback);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern void TessMonitorSetDeadlineMSecs(IntPtr monitor, int milliseconds);
+    }
+}
+
+/// <summary>Exclusive, bounded engine leases; a sequential caller reuses the most recently cleared engine.</summary>
+internal sealed class PhotoOcrEnginePool<T> where T : class, IDisposable
+{
+    private readonly ConcurrentStack<T> available = new();
+    private readonly SemaphoreSlim slots;
+    private readonly Func<T> create;
+    private readonly Action<T> clear;
+
+    public PhotoOcrEnginePool(int capacity, Func<T> create, Action<T> clear)
+    {
+        slots = new SemaphoreSlim(capacity, capacity);
+        this.create = create;
+        this.clear = clear;
+    }
+
+    public Lease Rent(TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        if (!slots.Wait(timeout, cancellationToken)) throw TesseractPhotoContactRedactor.Unavailable();
+        try { return new Lease(this, available.TryPop(out var engine) ? engine : create()); }
+        catch { slots.Release(); throw; }
+    }
+
+    private void Return(T engine)
+    {
+        try
+        {
+            try { clear(engine); }
+            catch { engine.Dispose(); throw; }
+            available.Push(engine);
+        }
+        finally { slots.Release(); }
+    }
+
+    internal sealed class Lease(PhotoOcrEnginePool<T> pool, T value) : IDisposable
+    {
+        private PhotoOcrEnginePool<T>? owner = pool;
+        public T Value { get; } = value;
+        public void Dispose() => Interlocked.Exchange(ref owner, null)?.Return(Value);
     }
 }

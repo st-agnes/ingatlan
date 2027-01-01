@@ -660,6 +660,7 @@ jobs:
               'Otthonra.Tests.MatchingGeographyTests.MySqlCanonicalPrimaryKeysKeepKomloAndKomloDistinct',
               'Otthonra.Tests.PropertyPhotosTests.RealMySqlSerializesCapacityChargesAndAssetOwnershipWhileR2UsesAnInMemoryTransport',
               'Otthonra.Tests.PropertyPhotoTermsTests.RealMySqlExpiresRenewsAndPurgesPaidPhotosExactlyOnce',
+              'Otthonra.Tests.PropertyPhotoUploadConcurrencyTests.PendingDuplicateKeepsItsLeaseAndExactByteIdentityWhileTheFirstUploadWaitsForR2',
               'Otthonra.Tests.PropertyDuplicateDatabaseTests.PrivateDuplicateLinksAreConcurrentMonotonicPagedAndDeploymentBackfillIsResumable',
               'Otthonra.Tests.TestEmailScenariosTests.RealMySqlArmsOnceRunsRealLifecycleAndDiscoveryAndFencesANewerReset'
           }

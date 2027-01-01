@@ -267,6 +267,195 @@ public class PhotoContactRedactionTests
         Assert.Equal(fingerprint, redactedUpload.Fingerprint);
     }
 
+    [Fact]
+    public void EnginePoolCreatesOnlyOnDemandKeepsLeasesIsolatedAndReusesTheMostRecentlyClearedEngine()
+    {
+        var created = 0;
+        var pool = new PhotoOcrEnginePool<FakeEngine>(2, () => new(++created), engine => {
+            engine.Dirty = false;
+            engine.Clears++;
+        });
+        var first = pool.Rent(TimeSpan.Zero, CancellationToken.None);
+        var firstEngine = first.Value;
+        firstEngine.Dirty = true;
+        first.Dispose();
+        first.Dispose();
+        Assert.Equal(1, firstEngine.Clears);
+        Assert.False(firstEngine.Dirty);
+        var reused = pool.Rent(TimeSpan.Zero, CancellationToken.None);
+        Assert.Same(firstEngine, reused.Value);
+        Assert.Equal(1, created);
+
+        var other = pool.Rent(TimeSpan.Zero, CancellationToken.None);
+        Assert.NotSame(reused.Value, other.Value);
+        Assert.Equal(2, created);
+        reused.Value.Dirty = true;
+        Assert.False(other.Value.Dirty);
+        Assert.Equal(503, Assert.Throws<ApiException>(() => pool.Rent(TimeSpan.Zero, CancellationToken.None)).Status);
+        using var stop = new CancellationTokenSource(); stop.Cancel();
+        Assert.ThrowsAny<OperationCanceledException>(() => pool.Rent(TimeSpan.Zero, stop.Token));
+
+        var lastReturned = other.Value;
+        reused.Dispose();
+        other.Dispose();
+        using var last = pool.Rent(TimeSpan.Zero, CancellationToken.None);
+        Assert.Same(lastReturned, last.Value);
+        Assert.Equal(2, created);
+    }
+
+    [Fact]
+    public void EnginePoolReleasesFailedCreationAndDisposesAnEngineWhoseClearFails()
+    {
+        var creations = 0;
+        var failClear = true;
+        var pool = new PhotoOcrEnginePool<FakeEngine>(1, () => {
+            if (++creations == 1) throw new IOException("creation failed");
+            return new(creations);
+        }, engine => {
+            engine.Clears++;
+            if (failClear) throw new IOException("clear failed");
+            engine.Dirty = false;
+        });
+        Assert.Throws<IOException>(() => pool.Rent(TimeSpan.Zero, CancellationToken.None));
+        var failed = pool.Rent(TimeSpan.Zero, CancellationToken.None);
+        var failedEngine = failed.Value;
+        Assert.Throws<IOException>(() => failed.Dispose());
+        Assert.True(failedEngine.Disposed);
+        failClear = false;
+        Action failRecognition = () => {
+            using var lease = pool.Rent(TimeSpan.Zero, CancellationToken.None);
+            var recovered = lease.Value;
+            recovered.Dirty = true;
+            throw new InvalidOperationException("recognition failed");
+        };
+        Assert.Throws<InvalidOperationException>(failRecognition);
+        using var retry = pool.Rent(TimeSpan.Zero, CancellationToken.None);
+        Assert.NotSame(failedEngine, retry.Value);
+        Assert.False(retry.Value.Dirty);
+        Assert.Equal(1, retry.Value.Clears);
+        Assert.Equal(3, creations);
+    }
+
+    [Fact]
+    public async Task CancellingAnEngineWaitDoesNotReleaseOrReuseTheOccupiedEngine()
+    {
+        var pool = new PhotoOcrEnginePool<FakeEngine>(1, () => new(1), engine => engine.Dirty = false);
+        using var occupied = pool.Rent(TimeSpan.Zero, CancellationToken.None);
+        occupied.Value.Dirty = true;
+        using var started = new ManualResetEventSlim();
+        using var stop = new CancellationTokenSource();
+        var waiting = Task.Run(() => {
+            started.Set();
+            return pool.Rent(TimeSpan.FromSeconds(30), stop.Token);
+        });
+        Assert.True(started.Wait(TimeSpan.FromSeconds(15)));
+        stop.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await waiting);
+        Assert.True(occupied.Value.Dirty);
+        Assert.Equal(503, Assert.Throws<ApiException>(() => pool.Rent(TimeSpan.Zero, CancellationToken.None)).Status);
+        occupied.Dispose();
+        using var retry = pool.Rent(TimeSpan.Zero, CancellationToken.None);
+        Assert.Same(occupied.Value, retry.Value);
+        Assert.False(retry.Value.Dirty);
+    }
+
+    [Fact]
+    public async Task ConcurrentNativeRecognitionsKeepTheirOwnImageAndContactCoordinates()
+    {
+        using var start = new ManualResetEventSlim();
+        Task<IReadOnlyList<SKRectI>> Recognize(string text, int baseline) =>
+            Task.Factory.StartNew(() => {
+                using var bitmap = new SKBitmap(1800, 500);
+                using (var canvas = new SKCanvas(bitmap))
+                using (var typeface = SKTypeface.FromFamilyName("DejaVu Sans"))
+                using (var font = new SKFont(typeface, 64))
+                using (var paint = new SKPaint { Color = SKColors.Black, IsAntialias = true })
+                {
+                    canvas.Clear(SKColors.White);
+                    canvas.DrawText(text, 60, baseline, font, paint);
+                    canvas.Flush();
+                }
+                Assert.True(start.Wait(TimeSpan.FromSeconds(15)));
+                var words = NativePhotoTextRecognizer.Shared.Recognize(bitmap, CancellationToken.None);
+                return TesseractPhotoContactRedactor.FindAreas(words, bitmap.Width, bitmap.Height);
+            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        var upper = Recognize("seller@example.hu", 160);
+        var lower = Recognize("+36 30 123 4567", 390);
+        start.Set();
+        var areas = await Task.WhenAll(upper, lower);
+        Assert.NotEmpty(areas[0]); Assert.NotEmpty(areas[1]);
+        Assert.All(areas[0], area => Assert.True(area.Bottom < 240));
+        Assert.All(areas[1], area => Assert.True(area.Top > 240));
+        // A subsequent page must not inherit either prior image/results.
+        using var blank = new SKBitmap(300, 150);
+        blank.Erase(SKColors.White);
+        Assert.Empty(NativePhotoTextRecognizer.Shared.Recognize(blank, CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData(false)] [InlineData(true)]
+    public void ExactCropKeepsThePreviousBlurPixelsIncludingClippedAndTransparentEdges(bool transparent)
+    {
+        using var bitmap = new SKBitmap(400, 160);
+        for (var y = 0; y < bitmap.Height; y++)
+        for (var x = 0; x < bitmap.Width; x++)
+            bitmap.SetPixel(x, y, new SKColor((byte)(x * 3 + y), (byte)(x + y * 5), (byte)(x * 7 + y * 3),
+                transparent ? (byte)(50 + (x + y) % 206) : (byte)255));
+        using var expected = bitmap.Copy();
+        var words = new[] {
+            new PhotoOcrWord("first@example.hu", new(0, 0, 130, 35), 1, 100),
+            new PhotoOcrWord("+36 30 123 4567", new(210, 115, 400, 160), 2, 100)
+        };
+        foreach (var area in TesseractPhotoContactRedactor.FindAreas(words, bitmap.Width, bitmap.Height))
+            FrozenBlur(expected, area);
+
+        new TesseractPhotoContactRedactor(new FixedRecognizer(words)).Redact(bitmap, CancellationToken.None);
+
+        for (var y = 0; y < bitmap.Height; y++)
+        for (var x = 0; x < bitmap.Width; x++)
+            Assert.Equal(expected.GetPixel(x, y), bitmap.GetPixel(x, y));
+    }
+
+    private sealed class FakeEngine(int id) : IDisposable
+    {
+        public int Id { get; } = id;
+        public bool Dirty { get; set; }
+        public int Clears { get; set; }
+        public bool Disposed { get; private set; }
+        public void Dispose() => Disposed = true;
+    }
+
+    // Frozen crop/render path protects exact blur and alpha behavior while the
+    // production code replaces the whole-gallery snapshot with a pixel crop.
+    private static void FrozenBlur(SKBitmap image, SKRectI area)
+    {
+        using var crop = new SKBitmap(new SKImageInfo(area.Width, area.Height, SKColorType.Bgra8888, SKAlphaType.Premul));
+        using (var source = SKImage.FromBitmap(image))
+        using (var cropCanvas = new SKCanvas(crop))
+        using (var copy = new SKPaint { BlendMode = SKBlendMode.Src })
+            cropCanvas.DrawImage(source, new SKRect(area.Left, area.Top, area.Right, area.Bottom),
+                new SKRect(0, 0, area.Width, area.Height), new SKSamplingOptions(SKFilterMode.Nearest), copy);
+        long red = 0, green = 0, blue = 0, count = 0;
+        var stepX = Math.Max(1, area.Width / 24);
+        var stepY = Math.Max(1, area.Height / 24);
+        for (var y = 0; y < area.Height; y += stepY)
+        for (var x = 0; x < area.Width; x += stepX)
+        {
+            var color = crop.GetPixel(x, y);
+            red += color.Red; green += color.Green; blue += color.Blue; count++;
+        }
+        using var canvas = new SKCanvas(image);
+        canvas.ClipRect(new SKRect(area.Left, area.Top, area.Right, area.Bottom));
+        using var filter = SKImageFilter.CreateBlur(Math.Max(12f, Math.Min(128f, area.Height * .9f)),
+            Math.Max(12f, Math.Min(128f, area.Height * .9f)), SKShaderTileMode.Clamp);
+        using var paint = new SKPaint { ImageFilter = filter, BlendMode = SKBlendMode.Src };
+        using var croppedImage = SKImage.FromBitmap(crop);
+        canvas.DrawImage(croppedImage, area.Left, area.Top, paint);
+        using var wash = new SKPaint { Color = new SKColor((byte)(red / count), (byte)(green / count), (byte)(blue / count), 192) };
+        canvas.DrawRect(new SKRect(area.Left, area.Top, area.Right, area.Bottom), wash);
+        canvas.Flush();
+    }
+
     private static PhotoOcrWord[] Words(params string[] fragments)
     {
         var x = 20;

@@ -19,6 +19,7 @@ test('native photo OCR packaging provides the shared library, fast English model
   assert.match(source,/apt-get install[^\n]*--no-install-recommends libtesseract5 tesseract-ocr-eng libgomp1\b/,name);
   assert.match(source,/TESSDATA_PREFIX=\/usr\/share\/tesseract-ocr\/5\/tessdata/,name);
   assert.match(source,/OMP_THREAD_LIMIT=1/,name);
+  assert.match(source,/MALLOC_MMAP_THRESHOLD_=131072/,name);
   assert.doesNotMatch(source,/apt-get install[^\n]*\btesseract-ocr(?:\s|$)/,name);
  }
  assert.doesNotMatch(runtime,/fonts-dejavu/);

@@ -37,6 +37,7 @@ export const MAX_PROPERTY_PHOTO_EDGE=1920;
 // Even a modest-size PNG can otherwise take a minute to upload on mobile.
 const propertyPhotoOriginalByteLimit=1024*1024;
 const propertyPhotoQuality=.85;
+const propertyPhotoUploadConcurrency=2;
 const acceptedTypes=new Set(['image/jpeg','image/png','image/webp']);
 const error=(message,code)=>Object.assign(new Error(message),{code});
 const photoDecodeError=()=>error('A fájl nem olvasható fényképként. Válassz másik JPEG, PNG vagy WebP képet.','PHOTO_DECODE_FAILED');
@@ -289,23 +290,66 @@ export function createPropertyPhotoSession({scopeId,images=[],photoCapacity=10,b
    await ready;assertCurrent();if(lastMutationError)throw lastMutationError;const desired=plan();if(desired.cost>0&&(consented!==desired.photoCapacity||consentedCredits!==desired.cost))throw report(error(`A fizetett képekhez ${desired.cost} kredit (${formatCreditPrice(desired.cost)}) szükséges. Válaszd ki újra a fizetett képeket.`,'PHOTO_CAPACITY_CONSENT_REQUIRED'));
    if(photos.some(photo=>photo.file)&&(!currentOwner||typeof upload!=='function'))throw report(error('A fényképek feltöltéséhez jelentkezz be. A kiválasztott képeket megőriztük.','PHOTO_AUTH_REQUIRED'));
    if(!authoritativeSlots||desired.cost>0)throw report(error('A fényképhelyeket még nem aktiváltuk. Fejezd be a fizetést, majd próbáld újra.','PHOTO_PAYMENT_REQUIRED'));
-   preparing=true;pendingController=new AbortController();const abort=()=>pendingController?.abort();signal?.addEventListener('abort',abort,{once:true});const capturedOwner=currentOwner,total=photos.filter(photo=>photo.file).length;let completed=photos.filter(photo=>photo.file&&photo.url&&photo.uploadedOwnerKey===capturedOwner).length,pendingPhoto=null;
-   const nextPhoto=()=>photos.find(photo=>photo.file&&(!photo.url||photo.uploadedOwnerKey!==capturedOwner));
-   progressTo({completed,total,current:Math.min(completed+1,total),name:nextPhoto()?.name||'',percent:total?Math.round(completed/total*100):100,phase:'uploading'});
-   try{for(let index=0;index<photos.length;index++){
-     assertCurrent();if(currentOwner!==capturedOwner)throw cancelled();const photo=photos[index];if(!photo.file||photo.url&&photo.uploadedOwnerKey===capturedOwner)continue;
-     const uploadProgress={completed,total,current:completed+1,name:photo.name};pendingPhoto=uploadProgress;
-     progressTo({...pendingPhoto,percent:Math.round(completed/total*100),phase:'uploading'});
-     const uploadFile=typeof globalThis.File==='function'&&photo.file.name!==photo.name?new File([photo.file],photo.name,{type:photo.type||photo.file.type}):photo.file;
-     const onRetry=({attempt,maxAttempts}={})=>{
-      if(pendingPhoto!==uploadProgress||!current()||currentOwner!==capturedOwner||pendingController?.signal.aborted||!Number.isSafeInteger(attempt)||!Number.isSafeInteger(maxAttempts)||attempt<2||maxAttempts<attempt)return;
-      progressTo({...uploadProgress,percent:Math.round(completed/total*100),phase:'uploading',retryAttempt:attempt,retryLimit:maxAttempts});
-     };
-     const uploaded=await upload(uploadFile,{requestId:photo.id,signal:pendingController.signal,onRetry});assertCurrent();if(currentOwner!==capturedOwner)throw cancelled();const url=safeUrl(uploaded?.url);if(!url)throw error('A fényképfeltöltés nem adott használható képcímet. Próbáld újra.','PHOTO_UPLOAD_INVALID');
-     const next=[...photos];next[index]={...photo,url,thumbnailUrl:safeUrl(uploaded.thumbnailUrl)||url,previewUrl:safeUrl(uploaded.previewUrl)||url,width:uploaded.width??photo.width,height:uploaded.height??photo.height,uploadedOwnerKey:capturedOwner};await persist(next);completed++;pendingPhoto=null;progressTo({completed,total,current:Math.min(completed+1,total),name:nextPhoto()?.name||'',percent:Math.round(completed/total*100),phase:'uploading'});
+   preparing=true;pendingController=new AbortController();const abort=()=>pendingController?.abort();signal?.addEventListener('abort',abort,{once:true});
+   const capturedOwner=currentOwner,selected=photos.filter(photo=>photo.file).map((photo,index)=>({photo,current:index+1})),total=selected.length;
+   const uploadedForOwner=photo=>!!photo.file&&!!photo.url&&photo.uploadedOwnerKey===capturedOwner;
+   const pending=selected.filter(entry=>!uploadedForOwner(entry.photo)),activeUploads=new Map();
+   let completed=photos.filter(uploadedForOwner).length,cursor=0,firstFailure=null,receiptChain=Promise.resolve();
+   const assertUploadCurrent=()=>{assertCurrent();if(currentOwner!==capturedOwner)throw cancelled();};
+   const rememberFailure=(reason,detail)=>{firstFailure??={reason,detail};};
+   const uploadProgress=preferred=>{
+    completed=photos.filter(uploadedForOwner).length;
+    const retrying=[...activeUploads.values()].find(detail=>detail.retryAttempt);
+    const detail=firstFailure?.detail||(preferred?.retryAttempt?preferred:null)||retrying||preferred||activeUploads.values().next().value||(pending[cursor]?{current:pending[cursor].current,name:pending[cursor].photo.name}:null);
+    progressTo({completed,total,current:detail?.current??Math.min(completed+1,total),name:detail?.name||'',percent:total?Math.round(completed/total*100):100,active:activeUploads.size,phase:'uploading',...(detail?.retryAttempt?{retryAttempt:detail.retryAttempt,retryLimit:detail.retryLimit}:{})});
+   };
+   const keepReceipt=(entry,uploaded,url)=>{
+    // IndexedDB revisions and parent change notifications commit in one order,
+    // even when a later network upload finishes before an earlier one. Always
+    // merge into the latest acknowledged array, preserving the selected order.
+    const saving=receiptChain.then(async()=>{
+     assertUploadCurrent();
+     if(!photos.some(photo=>photo.id===entry.photo.id&&photo.file))throw cancelled();
+     await persist(photos.map(photo=>photo.id===entry.photo.id?{...photo,url,thumbnailUrl:safeUrl(uploaded.thumbnailUrl)||url,previewUrl:safeUrl(uploaded.previewUrl)||url,width:uploaded.width??photo.width,height:uploaded.height??photo.height,uploadedOwnerKey:capturedOwner}:photo));
+    });
+    // A failed receipt does not discard another already-started upload's
+    // successful receipt. Its worker still records the first failure below.
+    receiptChain=saving.catch(()=>{});return saving;
+   };
+   const worker=async()=>{
+    while(!firstFailure){
+     let entry,detail;
+     try{
+      assertUploadCurrent();entry=pending[cursor++];if(!entry)return;
+      detail={current:entry.current,name:entry.photo.name,networkPending:true};activeUploads.set(entry.photo.id,detail);uploadProgress(detail);
+      const photo=entry.photo,uploadFile=typeof globalThis.File==='function'&&photo.file.name!==photo.name?new File([photo.file],photo.name,{type:photo.type||photo.file.type}):photo.file;
+      const onRetry=({attempt,maxAttempts}={})=>{
+       if(activeUploads.get(photo.id)!==detail||!detail.networkPending||!current()||currentOwner!==capturedOwner||pendingController?.signal.aborted||!Number.isSafeInteger(attempt)||!Number.isSafeInteger(maxAttempts)||attempt<2||maxAttempts<attempt)return;
+       detail.retryAttempt=attempt;detail.retryLimit=maxAttempts;uploadProgress(detail);
+      };
+      const uploaded=await upload(uploadFile,{requestId:photo.id,signal:pendingController.signal,onRetry});detail.networkPending=false;delete detail.retryAttempt;delete detail.retryLimit;assertUploadCurrent();
+      const url=safeUrl(uploaded?.url);if(!url)throw error('A fényképfeltöltés nem adott használható képcímet. Próbáld újra.','PHOTO_UPLOAD_INVALID');
+      await keepReceipt(entry,uploaded,url);
+     }catch(reason){rememberFailure(reason,detail);}
+     finally{
+      if(entry)activeUploads.delete(entry.photo.id);
+      try{uploadProgress();}catch(reason){rememberFailure(reason,detail);}
+     }
     }
-    assertCurrent();preparedRevision=revision;progressTo({completed:total,total,current:total,percent:100,phase:'saving'});return {images:photos.map(photo=>photo.url),photoCapacity:desired.photoCapacity,photoPurchaseCredits:desired.cost,revision};
-   }catch(reason){progressTo({...progress,phase:'error'});throw report(uploadFailure(reason,pendingPhoto));}finally{signal?.removeEventListener('abort',abort);preparing=false;pendingController=null;if(current())viewChanged();}
+   };
+   try{
+    uploadProgress();
+    // Continuous workers refill a freed slot immediately; there is no barrier
+    // between pairs. A slot includes the durable receipt acknowledgement.
+    await Promise.all(Array.from({length:Math.min(propertyPhotoUploadConcurrency,pending.length)},()=>worker()));
+    await receiptChain;
+    if(firstFailure)throw firstFailure.reason;
+    assertUploadCurrent();preparedRevision=revision;progressTo({completed:total,total,current:total,percent:100,active:0,phase:'saving'});return {images:photos.map(photo=>photo.url),photoCapacity:desired.photoCapacity,photoPurchaseCredits:desired.cost,revision};
+   }catch(reason){
+    completed=photos.filter(uploadedForOwner).length;
+    const detail=firstFailure?.detail,failed=detail?{completed,total,current:detail.current,name:detail.name}:null;
+    progressTo({...progress,...failed,completed,active:0,phase:'error'});throw report(uploadFailure(reason,failed));
+   }finally{signal?.removeEventListener('abort',abort);preparing=false;pendingController=null;if(current())viewChanged();}
    });chain=operation.catch(()=>{});return operation;},
   async commit(){await chain;await ready;assertCurrent();await store.clear(scopeId,{ownerKey:currentOwner,revision:preparedRevision??revision});revision=0;preparedRevision=null;},
   onViewChange(callback){viewChanged=callback;},cleanup(){if(current()&&selectionCount>0)onProgress({phase:'selection-done',completed:0,total:0});disposed=true;pendingController?.abort();for(const url of viewUrls.values())objectUrls.revokeObjectURL(url);viewUrls.clear();viewChanged=()=>{};},dispose(){api.cleanup();}

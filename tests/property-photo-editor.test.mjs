@@ -4,6 +4,7 @@ import {createPropertyPhotoSession,propertyPhotoCapacityPlan,validatePropertyPho
 
 const file=(name='otthon.jpg',type='image/jpeg')=>Object.assign(new Blob(['photo'],{type}),{name});
 const png=(width,height)=>{const bytes=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGOQr7f/DwADewHd7G6LTwAAAABJRU5ErkJggg==','base64');bytes.writeUInt32BE(width,16);bytes.writeUInt32BE(height,20);return Object.assign(new Blob([bytes],{type:'image/png'}),{name:'original.png'});};
+const tick=()=>new Promise(resolve=>setImmediate(resolve));
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
 function fixture(initial=null){
  let record=initial,clears=0,urlSequence=0;const uploads=[],changes=[],revoked=[];
@@ -199,6 +200,63 @@ test('queued edits never change a prepared upload snapshot or let its receipt er
  assert.deepEqual(prepared.images,ids.map(id=>'https://photos.test/'+id));assert.deepEqual(f.record.photos.map(photo=>photo.id),[ids[1],ids[0]]);assert.ok(prepared.revision<f.record.revision);await assert.rejects(session.commit(),/revision conflict/);assert.equal(f.clears,0);assert.ok(f.record.photos.every(photo=>photo.file instanceof Blob));session.cleanup();
 });
 
+test('two continuous upload workers refill a freed slot before its slower partner finishes and preserve selected order',async()=>{
+ const f=fixture(),replies=new Map(),starts=[],started=new Map(),updates=[];let active=0,peak=0,settled=false;
+ const names=['first.jpg','second.jpg','third.jpg','fourth.jpg'];for(const name of names){replies.set(name,deferred());started.set(name,deferred());}
+ const session=createPropertyPhotoSession({...f.options,ownerKey:'owner-a',onProgress:value=>updates.push({...value}),upload:async(photo,options)=>{
+  starts.push(photo.name);active++;peak=Math.max(peak,active);started.get(photo.name).resolve();
+  try{await replies.get(photo.name).promise;return await f.options.upload(photo,options);}finally{active--;}
+ }});await session.ready;await session.addFiles(names.map(name=>file(name)));const ids=f.record.photos.map(photo=>photo.id);
+ const saving=session.prepareForSave().finally(()=>{settled=true;});await started.get(names[1]).promise;
+ assert.deepEqual(starts,names.slice(0,2));assert.equal(active,2);
+ replies.get(names[1]).resolve();await started.get(names[2]).promise;
+ assert.deepEqual(starts,names.slice(0,3),'The third image starts while the first image remains held');assert.equal(f.record.photos[0].url,undefined);assert.equal(f.record.photos[1].url,'https://photos.test/'+ids[1]);
+ replies.get(names[2]).resolve();await started.get(names[3]).promise;
+ replies.get(names[3]).resolve();await tick();assert.equal(settled,false);assert.equal(session.getProgress().completed,3);assert.equal(session.getProgress().active,1);assert.equal(session.getProgress().name,names[0]);
+ assert.ok(updates.every(update=>!Number.isInteger(update.active)||update.active<=2));assert.ok(updates.every(update=>update.phase!=='saving'),'A held upload prevents final save even when later images are durable');
+ replies.get(names[0]).resolve();const prepared=await saving;
+ assert.equal(peak,2);assert.deepEqual(prepared.images,ids.map(id=>'https://photos.test/'+id));assert.deepEqual(f.record.photos.map(photo=>photo.id),ids);assert.equal(f.record.revision,5);session.cleanup();
+});
+
+test('out-of-order network completions serialize durable receipt writes and merge against the latest acknowledged revision',async()=>{
+ const f=fixture(),replyA=deferred(),replyB=deferred(),saveGate=deferred(),saveStarted=deferred(),save=f.store.save,retries=new Map(),updates=[];let holds=true,writing=0,peakWriting=0;
+ const session=createPropertyPhotoSession({...f.options,ownerKey:'owner-a',onProgress:value=>updates.push(value),upload:async(photo,options)=>{retries.set(photo.name,options.onRetry);await (photo.name==='first.jpg'?replyA:replyB).promise;return f.options.upload(photo,options);}});await session.ready;await session.addFiles([file('first.jpg'),file('second.jpg')]);const ids=f.record.photos.map(photo=>photo.id);
+ f.store.save=async(...args)=>{writing++;peakWriting=Math.max(peakWriting,writing);try{if(holds){holds=false;saveStarted.resolve();await saveGate.promise;}return await save(...args);}finally{writing--;}};
+ const saving=session.prepareForSave();await tick();replyB.resolve();await saveStarted.promise;replyA.resolve();await tick();
+ const beforeLateRetry=updates.length;retries.get('second.jpg')({attempt:2,maxAttempts:4});assert.equal(updates.length,beforeLateRetry,'A completed network request cannot restart retry feedback while its receipt waits for local persistence');
+ assert.equal(writing,1);assert.equal(f.record.photos.filter(photo=>photo.url).length,0);assert.equal(session.getProgress().completed,0,'A network response is not a completed photo until its receipt is durable');
+ saveGate.resolve();const prepared=await saving;
+ assert.equal(peakWriting,1);assert.equal(f.record.revision,3);assert.deepEqual(prepared.images,ids.map(id=>'https://photos.test/'+id));assert.deepEqual(f.record.photos.map(photo=>photo.url),prepared.images);session.cleanup();
+});
+
+test('a failed upload stops new scheduling but waits for an already-started successful receipt and resumes only missing images',async()=>{
+ const f=fixture(),first=deferred(),second=deferred(),starts=[],failure=Object.assign(new Error('storage unavailable'),{status:503});let failing=true,finished=false;
+ const session=createPropertyPhotoSession({...f.options,ownerKey:'owner-a',upload:async(photo,options)=>{starts.push(photo.name);if(failing)await (photo.name==='first.jpg'?first:second).promise;return f.options.upload(photo,options);}});await session.ready;await session.addFiles([file('first.jpg'),file('second.jpg'),file('third.jpg')]);const ids=f.record.photos.map(photo=>photo.id);
+ const saving=session.prepareForSave().finally(()=>{finished=true;}),rejected=assert.rejects(saving,reason=>{assert.equal(reason.status,503);assert.deepEqual(reason.propertyPhotoUpload,{completed:1,total:3,current:1,name:'first.jpg'});return true;});
+ await tick();assert.deepEqual(starts,['first.jpg','second.jpg']);first.reject(failure);await tick();assert.equal(finished,false);assert.equal(session.isPreparing(),true);assert.deepEqual(starts,['first.jpg','second.jpg']);
+ second.resolve();await rejected;assert.equal(session.isPreparing(),false);assert.equal(f.record.photos[0].url,undefined);assert.equal(f.record.photos[1].url,'https://photos.test/'+ids[1]);assert.equal(f.record.photos[2].url,undefined);assert.equal(session.getProgress().name,'first.jpg');assert.equal(session.getProgress().completed,1);
+ failing=false;const prepared=await session.prepareForSave();assert.deepEqual(starts,['first.jpg','second.jpg','first.jpg','third.jpg']);assert.deepEqual(prepared.images,ids.map(id=>'https://photos.test/'+id));session.cleanup();
+});
+
+test('one failed durable receipt does not discard another started upload or overwrite its acknowledged revision',async()=>{
+ const f=fixture(),save=f.store.save;let fail=true;const starts=[];
+ const session=createPropertyPhotoSession({...f.options,ownerKey:'owner-a',upload:async(photo,options)=>{starts.push(photo.name);return f.options.upload(photo,options);}});await session.ready;await session.addFiles([file('first.jpg'),file('second.jpg'),file('third.jpg')]);const ids=f.record.photos.map(photo=>photo.id);
+ f.store.save=async(...args)=>{if(fail){fail=false;throw new Error('receipt storage failed');}return save(...args);};
+ await assert.rejects(session.prepareForSave(),reason=>{assert.deepEqual(reason.propertyPhotoUpload,{completed:1,total:3,current:1,name:'first.jpg'});return /receipt storage/.test(reason.message);});
+ assert.deepEqual(starts,['first.jpg','second.jpg']);assert.equal(f.record.photos[0].url,undefined);assert.equal(f.record.photos[1].url,'https://photos.test/'+ids[1]);assert.equal(f.record.photos[2].url,undefined);
+ const prepared=await session.prepareForSave();assert.deepEqual(starts,['first.jpg','second.jpg','first.jpg','third.jpg']);assert.deepEqual(prepared.images,ids.map(id=>'https://photos.test/'+id));session.cleanup();
+});
+
+test('external cancellation aborts both upload workers without starting queued images or publishing late receipts',async()=>{
+ const f=fixture(),controller=new AbortController(),started=[],aborted=[],updates=[];
+ const session=createPropertyPhotoSession({...f.options,ownerKey:'owner-a',signal:controller.signal,onProgress:value=>updates.push(value),upload:async(photo,{signal})=>{
+  started.push(photo.name);await new Promise((resolve,reject)=>signal.addEventListener('abort',()=>{aborted.push(photo.name);reject(Object.assign(new Error('cancelled'),{code:'API_READ_CANCELLED'}));},{once:true}));
+  return {url:'https://photos.test/late'};
+ }});await session.ready;await session.addFiles([file('first.jpg'),file('second.jpg'),file('third.jpg')]);
+ const saving=session.prepareForSave(),rejected=assert.rejects(saving,reason=>reason.code==='API_READ_CANCELLED'||reason.code==='PHOTO_EDITOR_STALE');await tick();assert.deepEqual(started,['first.jpg','second.jpg']);const observed=updates.length;
+ controller.abort();await rejected;assert.deepEqual(aborted,['first.jpg','second.jpg']);assert.equal(updates.length,observed);assert.equal(f.record.photos.filter(photo=>photo.url).length,0);assert.equal(session.isPreparing(),false);session.cleanup();
+});
+
 test('the free picker keeps the first available files and paid selection approves only retained extra photos',async()=>{
  const f=fixture(),session=createPropertyPhotoSession(f.options);await session.ready;
  const chosen=Array.from({length:12},(_,i)=>file(`free-${i}.jpg`));assert.equal(session.getSelectionNotice(),null);await session.addFiles(chosen);await session.flush();
@@ -275,7 +333,9 @@ test('retry progress retains the current file and durable count and late callbac
   return f.options.upload(photo,options);
  }});await session.ready;await session.addFiles([file('first.jpg'),file('second.jpg')]);
  const saving=session.prepareForSave();await started.promise;
- assert.deepEqual(updates.at(-1),{completed:1,total:2,current:2,name:'second.jpg',percent:50,phase:'uploading',retryAttempt:2,retryLimit:4});
+ assert.deepEqual(updates.at(-1),{completed:0,total:2,current:2,name:'second.jpg',percent:0,active:2,phase:'uploading',retryAttempt:2,retryLimit:4});
+ await tick();retry({attempt:3,maxAttempts:4});
+ assert.deepEqual(updates.at(-1),{completed:1,total:2,current:2,name:'second.jpg',percent:50,active:1,phase:'uploading',retryAttempt:3,retryLimit:4});
  const beforeInvalid=updates.length;retry({attempt:0,maxAttempts:4});retry({attempt:5,maxAttempts:4});assert.equal(updates.length,beforeInvalid);
  session.cleanup();const retired=updates.length;retry({attempt:3,maxAttempts:4});assert.equal(updates.length,retired,'An old upload retry cannot remount the blocking dialog');held.resolve();await assert.rejects(saving,reason=>reason.code==='PHOTO_EDITOR_STALE');assert.equal(updates.length,retired);
  assert.equal(f.record.photos.filter(photo=>photo.url).length,1);assert.equal(f.record.photos[1].url,undefined);assert.equal(f.clears,0);

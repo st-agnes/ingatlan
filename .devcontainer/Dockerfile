@@ -6,5 +6,6 @@ RUN apt-get update \
     && test -r /usr/share/common-licenses/GPL-3 \
     && rm -rf /var/lib/apt/lists/*
 ENV TESSDATA_PREFIX=/usr/share/tesseract-ocr/5/tessdata \
-    OMP_THREAD_LIMIT=1
+    OMP_THREAD_LIMIT=1 \
+    MALLOC_MMAP_THRESHOLD_=131072
 USER vscode

@@ -43,7 +43,9 @@ export function createPhotoUploadProgress(isCurrent = () => true) {
   const completed=Math.min(total,count(value.completed)),percent=Math.round(completed/total*100),local=processing.has(phase);
   mount();currentPhase=phase;lastTotal=total;
   overlay.querySelector('#photo-upload-progress-title').textContent=phase==='saving'?'Mentjük a hirdetésedet…':local?'Fényképek előkészítése':'Fényképek feltöltése';
-  const currentPhoto=Math.min(total,Math.max(completed+1,count(value.current)));
+  // Parallel uploads can finish out of order. An explicit ordinal belongs to
+  // the named source photo, even when more later photos are already durable.
+  const currentPhoto=Math.min(total,count(value.current)||completed+1);
   const retry=Number.isSafeInteger(value.retryAttempt)&&Number.isSafeInteger(value.retryLimit)&&value.retryAttempt>=2&&value.retryLimit>=value.retryAttempt?`Újrapróbáljuk a feltöltést (${value.retryAttempt}/${value.retryLimit}). `:'';
   overlay.querySelector('.photo-upload-progress-status').textContent=phase==='saving'?'A képek feltöltődtek, az ingatlan adatait mentjük.':phase==='selection-saving'?'Mentjük az előkészített képeket a böngészőben…':local?`${Math.min(total,count(value.current)).toLocaleString('hu-HU')} / ${total.toLocaleString('hu-HU')} kép előkészítése · ${completed.toLocaleString('hu-HU')} elkészült · ${percent}%`:`${retry}${completed<total?`${currentPhoto.toLocaleString('hu-HU')}. kép feltöltése · `:''}${completed.toLocaleString('hu-HU')} / ${total.toLocaleString('hu-HU')} kép feltöltve · ${percent}%`;
   const filename=overlay.querySelector('.photo-upload-progress-file');filename.textContent=value.name||'';filename.hidden=!value.name;

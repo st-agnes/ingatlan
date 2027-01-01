@@ -409,6 +409,8 @@ internal static class PhotoBench
         [
             new("clean-1920x1080.jpg", 1920, 1080, SKEncodedImageFormat.Jpeg, false, false),
             new("contact-1920x1080.jpg", 1920, 1080, SKEncodedImageFormat.Jpeg, false, true),
+            new("contact-square-1920x1920.jpg", 1920, 1920, SKEncodedImageFormat.Jpeg, false, true),
+            new("contact-square-alpha-1920x1920.webp", 1920, 1920, SKEncodedImageFormat.Webp, true, true),
             new("contact-portrait-1080x1920.jpg", 1080, 1920, SKEncodedImageFormat.Jpeg, false, true),
             new("contact-alpha-1920x1080.webp", 1920, 1080, SKEncodedImageFormat.Webp, true, true),
             new("contact-large-4000x3000.jpg", 4000, 3000, SKEncodedImageFormat.Jpeg, false, true),

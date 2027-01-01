@@ -1,4 +1,5 @@
 using SkiaSharp;
+using System.Runtime.InteropServices;
 
 namespace Otthonra.Api;
 
@@ -10,7 +11,8 @@ public sealed class PropertyImageProcessor
 {
     public const int MaximumFileBytes = 15 * 1024 * 1024;
     public const long MaximumPixels = 40_000_000;
-    private static readonly SemaphoreSlim ProcessingGate = new(1, 1);
+    public static readonly int MaximumConcurrentWork = Math.Clamp(Environment.ProcessorCount, 1, 2);
+    private static readonly SemaphoreSlim ProcessingGate = new(MaximumConcurrentWork, MaximumConcurrentWork);
     private readonly IPhotoContactRedactor redactor;
 
     public PropertyImageProcessor(IPhotoContactRedactor? redactor = null) =>
@@ -29,10 +31,15 @@ public sealed class PropertyImageProcessor
             // let Skia images share the canvas instead of copying it again.
             gallery.SetImmutable();
             var galleryBytes = Encode(gallery, SKEncodedImageFormat.Webp, 82);
-            using var thumb = Render(gallery, SKEncodedOrigin.TopLeft, gallery.Width, gallery.Height, 480, false);
-            var thumbnailBytes = Encode(thumb, SKEncodedImageFormat.Webp, 76);
+            byte[] thumbnailBytes;
+            using (var thumb = Render(gallery, SKEncodedOrigin.TopLeft, gallery.Width, gallery.Height, 480, false))
+            {
+                thumb.SetImmutable();
+                thumbnailBytes = Encode(thumb, SKEncodedImageFormat.Webp, 76);
+            }
             ct.ThrowIfCancellationRequested();
             using var preview = Render(gallery, SKEncodedOrigin.TopLeft, gallery.Width, gallery.Height, 1200, true);
+            preview.SetImmutable();
             var previewBytes = Encode(preview, SKEncodedImageFormat.Jpeg, 82);
             ct.ThrowIfCancellationRequested();
             return new ProcessedPhoto(galleryBytes, thumbnailBytes, previewBytes, gallery.Width, gallery.Height, fingerprint);
@@ -70,30 +77,69 @@ public sealed class PropertyImageProcessor
 
     private static async Task<SKBitmap> DecodeAsync(Stream input, CancellationToken cancellationToken)
     {
-        using var bytes = new MemoryStream();
-        var buffer = new byte[64 * 1024];
-        while (true)
+        // HTTP form files and backfill buffers are already seekable. Decode them
+        // directly, without a second MemoryStream, ToArray and native SKData copy.
+        // An arbitrary nonseekable caller needs just one bounded rewind buffer.
+        using var buffered = input.CanSeek ? null : new MemoryStream();
+        if (buffered is not null)
         {
-            var read = await input.ReadAsync(buffer.AsMemory(), cancellationToken);
-            if (read == 0) break;
-            if (bytes.Length + read > MaximumFileBytes) throw TooLarge();
-            bytes.Write(buffer, 0, read);
+            var buffer = new byte[64 * 1024];
+            while (true)
+            {
+                var read = await input.ReadAsync(buffer.AsMemory(), cancellationToken);
+                if (read == 0) break;
+                if (buffered.Length + read > MaximumFileBytes) throw TooLarge();
+                buffered.Write(buffer, 0, read);
+            }
+            buffered.Position = 0;
         }
-        var encoded = bytes.ToArray();
-        if (!SupportedMagic(encoded)) throw InvalidImage();
+        else
+        {
+            var start = input.Position;
+            var declaredLength = input.Length - start;
+            if (declaredLength < 0) throw InvalidImage();
+            if (declaredLength > MaximumFileBytes) throw TooLarge();
+            var buffer = new byte[64 * 1024];
+            long actualLength = 0;
+            while (true)
+            {
+                var read = await input.ReadAsync(buffer.AsMemory(), cancellationToken);
+                if (read == 0) break;
+                actualLength += read;
+                if (actualLength > MaximumFileBytes) throw TooLarge();
+            }
+            if (actualLength != declaredLength) throw InvalidImage();
+            input.Position = start;
+        }
+        using var encoded = new BoundedImageStream(buffered ?? input);
+        var magic = new byte[12];
+        var length = 0;
+        while (length < magic.Length)
+        {
+            var read = await encoded.ReadAsync(magic.AsMemory(length), cancellationToken);
+            if (read == 0) break;
+            length += read;
+        }
+        if (!SupportedMagic(magic.AsSpan(0, length))) throw InvalidImage();
+        encoded.Position = 0;
         cancellationToken.ThrowIfCancellationRequested();
-        using var data = SKData.CreateCopy(encoded);
-        using var codec = SKCodec.Create(data);
-        if (codec is null || codec.EncodedFormat is not (SKEncodedImageFormat.Jpeg or SKEncodedImageFormat.Png or SKEncodedImageFormat.Webp)) throw InvalidImage();
+        using var nativeStream = new ImageCodecStream(encoded);
+        using var codec = SKCodec.Create(nativeStream);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (nativeStream.Failed || codec is null || codec.EncodedFormat is not (SKEncodedImageFormat.Jpeg or SKEncodedImageFormat.Png or SKEncodedImageFormat.Webp)) throw InvalidImage();
         var original = codec.Info;
         if (original.Width <= 0 || original.Height <= 0 || (long)original.Width * original.Height > MaximumPixels) throw TooLarge();
-        if (codec.FrameCount > 1) throw new ApiException(400, "Animált kép helyett állóképet válassz.");
+        var frameCount = codec.FrameCount;
+        cancellationToken.ThrowIfCancellationRequested();
+        if (nativeStream.Failed) throw InvalidImage();
+        if (frameCount > 1) throw new ApiException(400, "Animált kép helyett állóképet válassz.");
         // JPEG codecs can decode directly to a smaller surface. Other formats remain bounded by the pixel limit.
         var sample = codec.GetScaledDimensions(Math.Min(1f, 1920f / Math.Max(original.Width, original.Height)));
         if (sample.Width <= 0 || sample.Height <= 0 || (long)sample.Width * sample.Height > MaximumPixels) throw InvalidImage();
         using var bitmap = new SKBitmap(new SKImageInfo(sample.Width, sample.Height, SKColorType.Bgra8888, SKAlphaType.Premul));
-        if (codec.GetPixels(bitmap.Info, bitmap.GetPixels()) != SKCodecResult.Success) throw InvalidImage();
+        var decoded = codec.GetPixels(bitmap.Info, bitmap.GetPixels());
         cancellationToken.ThrowIfCancellationRequested();
+        if (decoded != SKCodecResult.Success || nativeStream.Failed) throw InvalidImage();
         // SKImage.FromBitmap otherwise copies a mutable bitmap. At the accepted
         // 40 MP limit that unnecessary second surface alone costs about 153 MiB.
         bitmap.SetImmutable();
@@ -102,6 +148,116 @@ public sealed class PropertyImageProcessor
         // Dispose the potentially forty-megapixel decode before native OCR
         // allocates its working buffers for the bounded oriented canvas.
         return Render(bitmap, codec.EncodedOrigin, width, height, 1920, false);
+    }
+
+    // Skia owns this view, never the caller's stream. Relative seeks preserve
+    // decoding from the caller's current position and cannot leave the accepted
+    // image segment, including when a codec rewinds to inspect later frames.
+    private sealed class BoundedImageStream : Stream
+    {
+        private readonly Stream input;
+        private readonly long start;
+        private readonly long length;
+
+        public BoundedImageStream(Stream input)
+        {
+            this.input = input;
+            start = input.Position;
+            length = input.Length - start;
+            if (length < 0) throw InvalidImage();
+            if (length > MaximumFileBytes) throw TooLarge();
+        }
+
+        public override bool CanRead => input.CanRead;
+        public override bool CanSeek => true;
+        public override bool CanWrite => false;
+        public override long Length => length;
+        public override long Position { get => input.Position - start; set => Seek(value, SeekOrigin.Begin); }
+        public override int Read(byte[] buffer, int offset, int count) =>
+            input.Read(buffer, offset, (int)Math.Min(count, Math.Max(0, length - Position)));
+        public override int Read(Span<byte> buffer) =>
+            input.Read(buffer[..(int)Math.Min(buffer.Length, Math.Max(0, length - Position))]);
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            input.ReadAsync(buffer[..(int)Math.Min(buffer.Length, Math.Max(0, length - Position))], cancellationToken);
+        public override long Seek(long offset, SeekOrigin origin)
+        {
+            var position = origin switch {
+                SeekOrigin.Begin => offset,
+                SeekOrigin.Current => checked(Position + offset),
+                SeekOrigin.End => checked(length + offset),
+                _ => throw new ArgumentOutOfRangeException(nameof(origin))
+            };
+            if (position < 0 || position > length) throw new IOException("Invalid image stream position.");
+            input.Position = checked(start + position);
+            return position;
+        }
+        public override void Flush() => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    // Managed stream exceptions must not escape a reverse native callback.
+    // Malformed offsets simply fail a seek; real read failures invalidate the
+    // entire decode even if a codec can otherwise recover a partial image.
+    private sealed class ImageCodecStream : SKManagedStream
+    {
+        private readonly BoundedImageStream input;
+        private readonly byte[] scratch = new byte[64 * 1024];
+        public ImageCodecStream(BoundedImageStream input) : base(input, disposeManagedStream: false) => this.input = input;
+        public bool Failed { get; private set; }
+        protected override IntPtr OnRead(IntPtr buffer, IntPtr size)
+        {
+            try
+            {
+                var requested = size.ToInt64();
+                if (requested < 0) { Failed = true; return IntPtr.Zero; }
+                var count = (int)Math.Min(requested, Math.Max(0, input.Length - input.Position));
+                var total = 0;
+                while (total < count)
+                {
+                    var read = input.Read(scratch, 0, Math.Min(scratch.Length, count - total));
+                    if (read == 0) break;
+                    if (buffer != IntPtr.Zero) Marshal.Copy(scratch, 0, IntPtr.Add(buffer, total), read);
+                    total += read;
+                }
+                return (IntPtr)total;
+            }
+            catch (Exception error) when (IsStreamFailure(error)) { Failed = true; return IntPtr.Zero; }
+        }
+        protected override IntPtr OnPeek(IntPtr buffer, IntPtr size)
+        {
+            try
+            {
+                var position = input.Position;
+                var read = OnRead(buffer, size);
+                input.Position = position;
+                return read;
+            }
+            catch (Exception error) when (IsStreamFailure(error)) { Failed = true; return IntPtr.Zero; }
+        }
+        protected override bool OnSeek(IntPtr position)
+        {
+            try
+            {
+                var target = position.ToInt64();
+                if (target < 0 || target > input.Length) return false;
+                input.Position = target;
+                return true;
+            }
+            catch (Exception error) when (IsStreamFailure(error)) { Failed = true; return false; }
+        }
+        protected override bool OnMove(int offset)
+        {
+            try { return OnSeek((IntPtr)checked(input.Position + offset)); }
+            catch (Exception error) when (IsStreamFailure(error)) { Failed = true; return false; }
+        }
+        protected override bool OnRewind() => OnSeek(IntPtr.Zero);
+        // A codec may use this one seekable view, but may not create an unsafe
+        // stock wrapper over it or outlive the caller's processing operation.
+        protected override IntPtr OnDuplicate() => IntPtr.Zero;
+        protected override IntPtr OnFork() => IntPtr.Zero;
+        private static bool IsStreamFailure(Exception error) =>
+            error is IOException or ArgumentException or InvalidOperationException or NotSupportedException or OverflowException or OperationCanceledException;
     }
 
     private static bool SupportedMagic(ReadOnlySpan<byte> bytes) =>

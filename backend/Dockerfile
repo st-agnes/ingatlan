@@ -29,9 +29,12 @@ COPY backend/THIRD-PARTY-NOTICES.txt /app/THIRD-PARTY-BACKEND-NOTICES.txt
 COPY backend/cloud-sql-proxy-LICENSE.txt /app/licenses/cloud-sql-proxy-LICENSE.txt
 COPY backend/tesseract-LICENSE.txt /app/licenses/tesseract-LICENSE.txt
 COPY backend/leptonica-LICENSE.txt /app/licenses/leptonica-LICENSE.txt
+# Return large native image buffers to the OS instead of retaining them in
+# glibc's adaptively growing malloc arenas across successive uploads.
 ENV ASPNETCORE_HTTP_PORTS=8080 \
     TESSDATA_PREFIX=/usr/share/tesseract-ocr/5/tessdata \
-    OMP_THREAD_LIMIT=1
+    OMP_THREAD_LIMIT=1 \
+    MALLOC_MMAP_THRESHOLD_=131072
 USER $APP_UID
 EXPOSE 8080
 ENTRYPOINT ["dotnet", "Otthonra.Api.dll"]

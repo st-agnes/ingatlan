@@ -48,7 +48,7 @@ public sealed record PropertyPhotoAttachmentInput(string[]? Images);
 public static class PropertyPhotos
 {
     public static readonly TimeSpan StagingLifetime = TimeSpan.FromDays(7);
-    private static readonly SemaphoreSlim UploadGate = new(1, 1);
+    private static readonly SemaphoreSlim UploadGate = new(2, 2);
     public static void Configure(ModelBuilder b)
     {
         PropertyPhotoTerms.Configure(b);
@@ -90,7 +90,8 @@ public static class PropertyPhotos
             storage.EnsureConfigured();
             if (!request.HasFormContentType) throw new ApiException(400, "Válassz egy JPEG-, PNG- vagy WebP-képet.");
             if (request.ContentLength > PropertyImageProcessor.MaximumFileBytes + 65536) throw new ApiException(413, "A kép legfeljebb 15 MiB lehet.");
-            // Reject rather than queue unbounded 15-MiB request bodies on a small serverless instance.
+            // Admit one next photo while another awaits R2, but reject rather
+            // than queue unbounded 15-MiB request bodies on a small instance.
             if (!await UploadGate.WaitAsync(0, ct)) throw new ApiException(429, "Egy másik kép feldolgozása folyamatban van. Próbáld újra rövidesen.");
             Guid? processingAssetId = null;
             var leaseId = Guid.NewGuid();
@@ -103,36 +104,41 @@ public static class PropertyPhotos
                     throw new ApiException(400, "Érvénytelen képfeltöltés vagy feltöltési azonosító.");
                 var file = form.Files.GetFile("file");
                 if (file is null || file.Length <= 0 || file.Length > PropertyImageProcessor.MaximumFileBytes) throw new ApiException(413, "A kép legfeljebb 15 MiB lehet.");
-                await using var bytes = new MemoryStream();
-                await using (var stream = file.OpenReadStream()) await stream.CopyToAsync(bytes, ct);
-                var sha = Convert.ToHexString(SHA256.HashData(bytes.GetBuffer().AsSpan(0, (int)bytes.Length)));
                 var uid = principal.UserId(); var now = clock.GetUtcNow().UtcDateTime;
                 PropertyPhotoAsset asset;
-                await using (var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct))
+                ProcessedPhoto processed;
+                // ReadFormAsync already buffers multipart files. Hash and
+                // rewind that owned stream instead of making a second full
+                // encoded copy, and release it before the remote writes.
+                await using (var bytes = file.OpenReadStream())
                 {
-                    _ = await ActivityNotifications.LockUsersAsync(db, [uid], ct);
-                    asset = await db.PropertyPhotoAssets.SingleOrDefaultAsync(a => a.OwnerId == uid && a.RequestId == requestId, ct)
-                        ?? new PropertyPhotoAsset { OwnerId = uid, RequestId = requestId, Sha256 = sha, CreatedAt = now, ExpiresAt = now + StagingLifetime };
-                    if (asset.Sha256 != sha) throw new ApiException(409, "Ezzel az azonosítóval már másik képet töltöttél fel.");
-                    if (asset.Status == "deleting" || asset.PropertyId == null && asset.ExpiresAt <= now)
-                        throw new ApiException(409, "Ez a feltöltés lejárt. Válaszd ki újra a képet.");
-                    if (asset.Status == "processing" && asset.LeaseExpiresAt > now)
-                        throw new ApiException(429, "A kép feltöltése folyamatban van. Próbáld újra rövidesen.");
-                    if (asset.Status != "ready")
+                    var sha = Convert.ToHexString(await SHA256.HashDataAsync(bytes, ct));
+                    await using (var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct))
                     {
-                        if (await db.PropertyPhotoAssets.CountAsync(a => a.OwnerId == uid && a.PropertyId == null, ct) >= 300 && db.Entry(asset).State == EntityState.Detached)
-                            throw new ApiException(429, "Túl sok mentésre váró képed van. Mentsd az ingatlan adatlapját, majd folytasd.");
-                        if (db.Entry(asset).State == EntityState.Detached) { asset.Url = storage.Urls(asset.Id).Gallery; db.PropertyPhotoAssets.Add(asset); }
-                        asset.Status = "processing"; asset.LeaseId = leaseId; asset.LeaseExpiresAt = now.AddMinutes(2);
-                        asset.ExpiresAt = now + StagingLifetime;
-                        await db.SaveChangesAsync(ct);
+                        _ = await ActivityNotifications.LockUsersAsync(db, [uid], ct);
+                        asset = await db.PropertyPhotoAssets.SingleOrDefaultAsync(a => a.OwnerId == uid && a.RequestId == requestId, ct)
+                            ?? new PropertyPhotoAsset { OwnerId = uid, RequestId = requestId, Sha256 = sha, CreatedAt = now, ExpiresAt = now + StagingLifetime };
+                        if (asset.Sha256 != sha) throw new ApiException(409, "Ezzel az azonosítóval már másik képet töltöttél fel.");
+                        if (asset.Status == "deleting" || asset.PropertyId == null && asset.ExpiresAt <= now)
+                            throw new ApiException(409, "Ez a feltöltés lejárt. Válaszd ki újra a képet.");
+                        if (asset.Status == "processing" && asset.LeaseExpiresAt > now)
+                            throw new ApiException(429, "A kép feltöltése folyamatban van. Próbáld újra rövidesen.");
+                        if (asset.Status != "ready")
+                        {
+                            if (await db.PropertyPhotoAssets.CountAsync(a => a.OwnerId == uid && a.PropertyId == null, ct) >= 300 && db.Entry(asset).State == EntityState.Detached)
+                                throw new ApiException(429, "Túl sok mentésre váró képed van. Mentsd az ingatlan adatlapját, majd folytasd.");
+                            if (db.Entry(asset).State == EntityState.Detached) { asset.Url = storage.Urls(asset.Id).Gallery; db.PropertyPhotoAssets.Add(asset); }
+                            asset.Status = "processing"; asset.LeaseId = leaseId; asset.LeaseExpiresAt = now.AddMinutes(2);
+                            asset.ExpiresAt = now + StagingLifetime;
+                            await db.SaveChangesAsync(ct);
+                        }
+                        await tx.CommitAsync(ct);
                     }
-                    await tx.CommitAsync(ct);
+                    processingAssetId = asset.Id;
+                    if (asset.Status == "ready") return Results.Ok(Receipt(asset));
+                    bytes.Position = 0;
+                    processed = await processor.ProcessAsync(bytes, ct);
                 }
-                processingAssetId = asset.Id;
-                if (asset.Status == "ready") return Results.Ok(Receipt(asset));
-                bytes.Position = 0;
-                var processed = await processor.ProcessAsync(bytes, ct);
                 await storage.PutAsync(asset.Id, processed, ct);
                 await using (var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct))
                 {

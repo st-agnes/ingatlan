@@ -159,6 +159,134 @@ public class PropertyImageProcessorTests
         using var valid = new MemoryStream(Image(SKEncodedImageFormat.Png));
         Assert.NotEmpty((await new PropertyImageProcessor(new NoOpRedactor()).ProcessAsync(valid)).Gallery);
     }
+
+    [Fact]
+    public async Task SeekableInputIsDecodedDirectlyFromItsCurrentPositionAndRemainsCallerOwned()
+    {
+        var image = Image(SKEncodedImageFormat.Png);
+        using var input = new ObservedStream(new byte[] { 1, 2, 3, 4 }.Concat(image).ToArray());
+        input.Position = 4;
+
+        var photo = await new PropertyImageProcessor(new NoOpRedactor()).ProcessAsync(input);
+
+        Assert.Equal(80, photo.Width);
+        Assert.True(input.SynchronousReads > 0, "Skia should read the caller's seekable stream directly.");
+        Assert.True(input.CanRead);
+        Assert.False(input.Disposed);
+        input.Position = 4;
+        Assert.Equal(137, input.ReadByte());
+    }
+
+    [Fact]
+    public async Task NonseekableChunkedInputUsesOneRewindBufferWithoutTakingCallerOwnership()
+    {
+        using var input = new ObservedStream(Image(SKEncodedImageFormat.Png), seekable: false);
+
+        var photo = await new PropertyImageProcessor(new NoOpRedactor()).ProcessAsync(input);
+
+        Assert.Equal(80, photo.Width);
+        Assert.Equal(0, input.SynchronousReads);
+        Assert.False(input.Disposed);
+        Assert.True(input.CanRead);
+    }
+
+    [Fact]
+    public async Task ActualSeekableByteLimitCannotBeBypassedByAnUnderreportedLength()
+    {
+        using var input = new ObservedStream(new byte[PropertyImageProcessor.MaximumFileBytes + 1],
+            reportedLength: PropertyImageProcessor.MaximumFileBytes);
+        var error = await Assert.ThrowsAsync<ApiException>(() => new PropertyImageProcessor(new NoOpRedactor()).ProcessAsync(input));
+
+        Assert.Equal(400, error.Status);
+        Assert.Contains("15 MB", error.Message);
+        Assert.False(input.Disposed);
+    }
+
+    [Fact]
+    public async Task TruncatedDeclaredLengthFailsSafelyAndDoesNotCloseTheCallerStream()
+    {
+        var bytes = Image(SKEncodedImageFormat.Png);
+        using var input = new ObservedStream(bytes, reportedLength: bytes.Length + 1);
+        Assert.Equal(400, (await Assert.ThrowsAsync<ApiException>(() => new PropertyImageProcessor(new NoOpRedactor()).ProcessAsync(input))).Status);
+        Assert.False(input.Disposed);
+    }
+
+    [Fact]
+    public async Task AStreamReadFailureInsideTheNativeCodecReturnsOnlyASafeValidationError()
+    {
+        using var input = new ObservedStream(Image(SKEncodedImageFormat.Png),
+            synchronousFailure: new IOException("private-canary native stream failure"));
+        var error = await Assert.ThrowsAsync<ApiException>(() => new PropertyImageProcessor(new NoOpRedactor()).ProcessAsync(input));
+        Assert.Equal(400, error.Status);
+        Assert.Null(error.InnerException);
+        Assert.DoesNotContain("private-canary", error.Message);
+        Assert.False(input.Disposed);
+    }
+
+    [Theory]
+    [InlineData(false)] [InlineData(true)]
+    public async Task NativeReadCancellationCannotEscapeTheCallbackAndTheCallerTokenTakesPrecedence(bool cancelCaller)
+    {
+        using var stop = new CancellationTokenSource();
+        using var input = new ObservedStream(Image(SKEncodedImageFormat.Png),
+            synchronousFailure: new OperationCanceledException("private-canary unrelated stream cancellation"),
+            onSynchronousRead: cancelCaller ? stop.Cancel : null);
+        if (cancelCaller)
+        {
+            var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                new PropertyImageProcessor(new NoOpRedactor()).ProcessAsync(input, stop.Token));
+            Assert.Equal(stop.Token, error.CancellationToken);
+            Assert.Null(error.InnerException);
+            Assert.DoesNotContain("private-canary", error.Message);
+        }
+        else
+        {
+            var error = await Assert.ThrowsAsync<ApiException>(() =>
+                new PropertyImageProcessor(new NoOpRedactor()).ProcessAsync(input, stop.Token));
+            Assert.Equal(400, error.Status);
+            Assert.Null(error.InnerException);
+            Assert.DoesNotContain("private-canary", error.Message);
+        }
+        Assert.False(input.Disposed);
+    }
+
+    [Fact]
+    public async Task NativeWorkUsesTheCpuBoundAndAWaitingCancellationReleasesNoActivePermit()
+    {
+        Assert.Equal(Math.Clamp(Environment.ProcessorCount, 1, 2), PropertyImageProcessor.MaximumConcurrentWork);
+        var bytes = Image(SKEncodedImageFormat.Png);
+        using var entered = new CountdownEvent(PropertyImageProcessor.MaximumConcurrentWork);
+        using var finish = new ManualResetEventSlim();
+        var active = 0;
+        var peak = 0;
+        var redactor = new InspectingRedactor(_ => {
+            var concurrent = Interlocked.Increment(ref active);
+            lock (entered) peak = Math.Max(peak, concurrent);
+            entered.Signal();
+            try { Assert.True(finish.Wait(TimeSpan.FromSeconds(15))); }
+            finally { Interlocked.Decrement(ref active); }
+        });
+        var workers = Enumerable.Range(0, PropertyImageProcessor.MaximumConcurrentWork).Select(_ =>
+            Task.Factory.StartNew(async () => {
+                using var input = new MemoryStream(bytes);
+                return await new PropertyImageProcessor(redactor).ProcessAsync(input);
+            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap()).ToArray();
+        try
+        {
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(15)));
+            using var stop = new CancellationTokenSource();
+            using var waitingInput = new MemoryStream(bytes);
+            var waiting = new PropertyImageProcessor(new NoOpRedactor()).ProcessAsync(waitingInput, stop.Token);
+            Assert.False(waiting.IsCompleted);
+            stop.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting);
+            Assert.Equal(PropertyImageProcessor.MaximumConcurrentWork, active);
+        }
+        finally { finish.Set(); await Task.WhenAll(workers); }
+        Assert.Equal(PropertyImageProcessor.MaximumConcurrentWork, peak);
+        using var retry = new MemoryStream(bytes);
+        Assert.NotEmpty((await new PropertyImageProcessor(new NoOpRedactor()).ProcessAsync(retry)).Gallery);
+    }
     private sealed class NoOpRedactor : IPhotoContactRedactor
     {
         public void Redact(SKBitmap bitmap, CancellationToken cancellationToken) => cancellationToken.ThrowIfCancellationRequested();
@@ -190,5 +318,49 @@ public class PropertyImageProcessorTests
         public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
         public override void SetLength(long value) => throw new NotSupportedException();
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+    private sealed class ObservedStream : MemoryStream
+    {
+        private readonly byte[] bytes;
+        private readonly bool seekable;
+        private readonly long? reportedLength;
+        private readonly Exception? synchronousFailure;
+        private readonly Action? onSynchronousRead;
+        public ObservedStream(byte[] bytes, bool seekable = true, long? reportedLength = null,
+            Exception? synchronousFailure = null, Action? onSynchronousRead = null) : base(bytes)
+        {
+            this.bytes = bytes;
+            this.seekable = seekable;
+            this.reportedLength = reportedLength;
+            this.synchronousFailure = synchronousFailure;
+            this.onSynchronousRead = onSynchronousRead;
+        }
+        public int SynchronousReads { get; private set; }
+        public bool Disposed { get; private set; }
+        public override bool CanSeek => seekable && base.CanSeek;
+        public override long Length => reportedLength ?? base.Length;
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            SynchronousReads++;
+            onSynchronousRead?.Invoke();
+            if (synchronousFailure is not null) throw synchronousFailure;
+            return base.Read(buffer, offset, count);
+        }
+        public override int Read(Span<byte> buffer)
+        {
+            SynchronousReads++;
+            onSynchronousRead?.Invoke();
+            if (synchronousFailure is not null) throw synchronousFailure;
+            return base.Read(buffer);
+        }
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var read = (int)Math.Min(bytes.Length - base.Position, Math.Min(buffer.Length, seekable ? buffer.Length : 7));
+            bytes.AsMemory((int)base.Position, read).CopyTo(buffer);
+            base.Position += read;
+            return ValueTask.FromResult(read);
+        }
+        protected override void Dispose(bool disposing) { Disposed = true; base.Dispose(disposing); }
     }
 }

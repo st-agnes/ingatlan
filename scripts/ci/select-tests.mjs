@@ -117,6 +117,7 @@ assign([
   'NeighborhoodMatchingTests', 'NeighborhoodRuntimeDataTests', 'NotificationVisitsTests',
   'PasswordValidationTests', 'PaymentSignatureTests', 'PhotoPaymentTests', 'PhoneRequirementTests', 'PrebuiltStreetCatalogParityTests',
   'PrebuiltStreetIndexFormatTests', 'PropertyAddressValidationTests', 'PropertyAttributeTests', 'PropertyGeocodingTests', 'PropertyMapLocationTests', 'CommercialAttributesTests',
+  'PropertyPhotoUploadConcurrencyTests',
   'PublicBudgetPublicTests', 'PublicBudgetTests', 'PublicLandingTests',
   'PublicListingConnectionsTests', 'PublicListingContextTests', 'PublicListingsTests',
   'PublicProfileTests', 'PublicSeoTests', 'PublicSitemapTests', 'RecommendationQueryTests', 'RequiredPropertyAttributesTests', 'SchemaAndInputTests',

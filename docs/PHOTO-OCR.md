@@ -4,9 +4,11 @@ A fényképfeldolgozás a Tesseract 5 C API-ját közvetlenül, az API folyamat�
 
 A [backend Dockerfile](../backend/Dockerfile) a futtatóképen `--no-install-recommends` kapcsolóval a `libtesseract5`, `tesseract-ocr-eng` és `libgomp1` csomagokat kéri. A csomagkezelő ezek natív függőségeit, köztük a Leptonicát is telepíti. A kép megtartja a nem root alkalmazásfelhasználót. Az OCR nem igényel telepített betűkészletet; a tesztképek előállításához a CI és a fejlesztői konténer külön `fonts-dejavu-core` csomagot használ.
 
-Az alapértelmezett `TESSDATA_PREFIX=/usr/share/tesseract-ocr/5/tessdata` a modellt tartalmazó könyvtárra mutat. Más helyi modellkönyvtárhoz ezt a változót kell megadni. Az `OMP_THREAD_LIMIT=1` egy OpenMP-szálra korlátozza az egyidejű natív munkát; ezt a futtatókép, a fejlesztői konténer és a CI is beállítja.
+Az alapértelmezett `TESSDATA_PREFIX=/usr/share/tesseract-ocr/5/tessdata` a modellt tartalmazó könyvtárra mutat. Más helyi modellkönyvtárhoz ezt a változót kell megadni. Az `OMP_THREAD_LIMIT=1` az egyes felismerések belső OpenMP-munkáját korlátozza; ezt a futtatókép, a fejlesztői konténer és a CI is beállítja.
 
-A natív hívás ezen felül az aktuális végrehajtószál OpenMP-beállításait menti, soros végrehajtást kér, majd visszaállítja azokat. Ez közvetlen helyi indításkor, az `OMP_THREAD_LIMIT` változó nélkül is érvényes. Egyszerre egy kép feldolgozása futhat az API-folyamatban. A Tesseract felismerése 4 másodperces natív időkorlátot és megszakításjelzést kap; a mintakeresés külön legfeljebb 1 másodpercet használhat. A felismerés hibája vagy időtúllépése újrapróbálható hibát ad, ellenőrizetlen képet nem mentünk az R2-be.
+A Linux-futtatókép, a fejlesztői konténer és a CI `MALLOC_MMAP_THRESHOLD_=131072` beállítást is kap. A glibc így nem emeli adaptívan a nagy blokkok közvetlen leképezésének küszöbét: a felszabadult nagy natív képpufferek külön visszaadhatók az operációs rendszernek, ahelyett hogy későbbi feltöltések között az allokátor arénáiban maradnának. Ez nem memória- vagy párhuzamossági korlát, nem csökkenti az egyszerre szükséges élő pixeleket. Több leképezés és felszabadítás CPU-többletet okozhat; az alábbi mérés ezt a beállítást is külön összehasonlítja. Közvetlen helyi indításkor a folyamat indulása előtt kell megadni, nem kérésenként változtatni.
+
+A natív hívás ezen felül az aktuális végrehajtószál OpenMP-beállításait menti, soros végrehajtást kér, majd visszaállítja azokat. Ez közvetlen helyi indításkor, az `OMP_THREAD_LIMIT` változó nélkül is érvényes. Az API-folyamat a .NET által látott processzorszám alapján legfeljebb `Math.Clamp(Environment.ProcessorCount, 1, 2)` képen végezhet egyszerre dekódolást, OCR-t és kódolást. A Tesseract felismerése 4 másodperces natív időkorlátot és megszakításjelzést kap; a mintakeresés külön legfeljebb 1 másodpercet használhat. A felismerés hibája vagy időtúllépése újrapróbálható hibát ad, ellenőrizetlen képet nem mentünk az R2-be.
 
 ## Felismerés és hatókör
 
@@ -17,6 +19,40 @@ A talált szavak területét ráhagyással, erős Gauss-elmosással és helyi sz
 Ez az új feltöltési útvonal védelme: a már kész objektumok, korábbi feltöltési bizonylatok és régi/külső HTTPS-képhivatkozások változatlanok. Nem töltünk le külső képeket OCR céljára. A telepítéskori ujjlenyomat-visszatöltés csak privát jellemzőket számol, OCR és újraközlés nélkül.
 
 Az OCR nem garantál minden felirat felismerését: apró, halvány, áttetsző, elfordított vagy több sorba tördelt elérhetőség kimaradhat. Távoli vagy külön sorba eső részleteket szándékosan nem illesztünk össze, hogy független számokat ne minősítsünk telefonszámnak. A valódi natív felismerést és az összes tárolt képméret elmosását a kötelező egységteszt ellenőrzi.
+
+## Korlátozott párhuzamosság és memória
+
+A böngésző a nagy kiválasztott képeket helyben legfeljebb 1920 képpontos oldalhosszra méretezi és webes formátumra kódolja. Ez az előkészítés továbbra is képenként halad, hogy ne tartson egyszerre több nagy dekódolt eredetit. A végső feltöltést két folyamatos munkás végzi: amint az egyik kép feltöltése és helyi bizonylatmentése befejeződött, azonnal indíthatja a következőt. A párhuzamos válaszok helyi vázlatba mentése soros, mindig a legutóbb visszaigazolt fotólistába történik, az eredeti sorrend, képenkénti UUID, tulajdonos és munkamenet megőrzésével. Hiba után új kép már nem indul; a folyamat megvárja a megkezdett munkák és sikeres bizonylataik mentésének befejezését, majd a hiányzó képekkel újrapróbálható hibát jelez. Útvonal- vagy fiókváltás a meglévő megszakítási és munkamenet-ellenőrzésekkel leállítja az adott műveletet. A végső, sorrendezett fotólista csak az összes szükséges bizonylat után kerül az ingatlanhoz.
+
+A HTTP-végpont folyamatonként legfeljebb két feltöltést enged be, a harmadikat már a törzs beolvasása előtt 429 válasszal elutasítja. Ez egy CPU mellett a következő kép feldolgozását átfedheti az előző R2-írásaival; a CPU-igényes rész ekkor soros marad. Legalább két látható processzor mellett legfeljebb két natív feldolgozás futhat. Az OCR-motorok ugyanekkora, igény szerint létrehozott készletből kapnak kizárólagos kölcsönzést. Egyidejű munkák külön natív handle-t használnak; a legutóbb visszaadott motor kerül először újra használatba, így a soros hívások nem inicializálnak szükségtelenül második motort. A motor képe, eredménye és adaptív állapota siker, hiba és megszakítás után is törlődik. A nem törölhető motor felszabadul, nem kerül vissza a készletbe. A natív munka végig szinkron marad a kölcsönzés alatt; megszakításkor sem marad leválasztott OCR-feladat.
+
+A multipart-beolvasás által már pufferelt, visszatekerhető fájlstreamből készül a feltöltés pontos bájtazonosítója, majd visszatekerés után közvetlenül ebből dekódol a Skia. Nincs újabb teljes `MemoryStream`, `ToArray` és `SKData.CreateCopy` lánc. A feldolgozó a ténylegesen olvasott bájtokat és a stream hosszát is ellenőrzi; a 15 MiB/40 MP bemeneti korlát változatlan. Nem visszatekerhető hívóstreamhez egyetlen korlátozott visszatekerési puffer készül. A natív olvasás 64 KiB-os átmeneti pufferen és a fogadott képrészre korlátozott streamnézeten halad, nem veszi át a hívó streamjének tulajdonjogát. Hibás seek vagy olvasás nem dobhat kivételt natív visszahíváson keresztül; a feldolgozó biztonságos hibává alakítja, a hívó saját megszakításjelzésének elsőbbségével. A végpont az eredeti fájlstreamet az R2-írások előtt lezárja.
+
+A privát v1 ujjlenyomat és az OCR-mattolás rövid élettartamú, csak olvasó pixelnézetet használ a teljes, módosítható galériafelület másolása helyett. A tulajdonos bitmap a nézet utolsó használatáig életben marad, és a nézet megszűnik, mielőtt a galéria pixelei módosulhatnának. A Tesseract `SetImage` saját Pix-másolatot készít; az átmeneti RGBA-mattfelület ezért már a felismerés előtt törlődik és felszabadul. Az elmosás a kivágott terület pixeleit közvetlenül másolja, nem készít minden találathoz újabb teljes galériamásolatot. Az elkészült kivágás és a nyilvános változatok kódolás előtt immutable állapotba kerülnek; a thumbnail pixelpuffere a preview létrehozása előtt felszabadul. A v1 ujjlenyomat és az elmosás korábbi pixeleredményét külön paritástesztek őrzik.
+
+A JPEG továbbra is használhat natív csökkentett felbontású dekódolást. A PNG az elfogadott eredeti felbontásra dekódolódik, és csak utána készül a legfeljebb 1920-as felület: 40 MP-nél a képpontonként 4 bájtos pixelpuffer önmagában körülbelül 153 MiB. A streamelés ezt a dekódolt felületet nem szünteti meg, és az inkrementális Skia PNG-dekódolás sem jelent automatikus, sorpufferes kicsinyítést. Az inputkorlátok, kimeneti méretek és kódolási minőségek nem változtak.
+
+A galéria, thumbnail és preview kódolt bájttömbjei csak sikeres OCR és elmosás után jutnak az R2-tárolóhoz. A három változat párhuzamosan írható, de minden R2-tárolópéldány közös, folyamatonként legfeljebb három aktív PUT-ot engedő kaput használ. A HTTP-tartalom a már elkészült tömbökre hivatkozik, nem készít újabb teljes bájtmásolatokat. Egy író hibája megszakítja a testvérírókat, és a hívás mindegyik megkezdett író teljes leállását megvárja, mielőtt hibát adna vissza. Így a feltöltési lease helyreállítása, azonos kulcsok újrapróbálása és az árva objektumok takarítása nem versenyez háttérben maradt PUT-okkal. A kész bizonylat csak mindhárom tárolt változat után véglegesíthető.
+
+## Teljes API-feltöltési sorozatok az optimalizálás után
+
+Ez a külön helyi próba már a tényleges HTTP-végpontot, tulajdonoshoz kötött feltöltési bizonylatokat, MySQL-t, OCR-t, mindhárom kódolást és aláírt HTTPS-tárhelyírásokat is tartalmazta. Nem élő Cloud Run/R2-mérés: a helyi TLS-tárhelyfixture PUT-onként 50 ms késleltetést adott, majd eldobta az adatokat. Egy tízképes sorozat tíz feltöltési POST-ból és egy végső, sorrendezett fotólista-PUT-ból állt; mindegyikhez pontosan 30 tárhely-PUT tartozott. A generálás a mérésen kívül történt, valódi levelet vagy felhasználói fotót nem használtunk.
+
+A bemenet a PhotoBench `contact-square-1920x1920.jpg` szintetikus képe: 3,6864 MP, 122 266 bájt, telefonnal és emailcímmel. Ez a normál böngészős előkészítés legnagyobb négyzetes felülete; nem reprezentatív átlag minden fényképre. A futtató a fent megadott Debian 13 / .NET 8.0.34 / Tesseract 5.5 környezetet használta, egy ténylegesen látható CPU-val, swap nélkül. A valódi postai katalógus betöltve, a MySQL külön folyamatban volt. A CPU és az RSS az API-folyamaté; a cgroup az API-konténert méri, a tmpfs-szel és a rövid diagnosztikai kiolvasással együtt. A külön MySQL és a Cloud SQL proxy nincs ezekben benne.
+
+Minden sikeres sor új API-konténerben, tíz bemelegítő képpel, majd három tízképes mért sorozattal készült, kényszerített GC nélkül. Az idő a három teljes sorozat átlaga, a CPU a folyamat teljes felhasznált CPU-ideje képenként. A mintavételezett RSS-csúcs a mért sorozatoké; a konténer teljes élettartamára vonatkozó cgroup-csúcs a bemelegítést is tartalmazza. A második optimalizált ismétlés újabb friss konténer volt. A megosztott gép terhelése és a natív allokátor változékonysága miatt a különbségeket nem garantált százalékos gyorsulásként kezeljük.
+
+| Változat | API-memóriakeret | Natív mmap-küszöb | 10 kép átlagos ideje (s) | CPU/kép (ms) | Csúcs-RSS (MiB) | Cgroup-csúcs (MiB) |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| Korábbi `100978`, egy feltöltés | 1 GiB | glibc alapérték | 13,93 | 1259 | 675,2 | 602,4 |
+| Korábbi `100978`, egy feltöltés | 512 MiB | 128 KiB | 16,92 | 1556 | 477,3 | 358,3 |
+| Optimalizált, két folyamatos feltöltés | 1 GiB | glibc alapérték | 9,45 | 935 | 723,8 | 608,7 |
+| Optimalizált, két folyamatos feltöltés | 512 MiB | 128 KiB | 12,35 | 1223 | 474,4 | 365,4 |
+| Ugyanez, külön megismételve | 512 MiB | 128 KiB | 10,59 | 1045 | 492,0 | 368,1 |
+
+A korábbi és az optimalizált változat is OOM miatt leállt egy külön, hosszabb 512 MiB-os próbában az allokátor alapbeállításával. A pixelmásolatok megszüntetése tehát önmagában nem jelentett kisebb tartós RSS-t; a két teljes feltöltés átfedése további élő állapotot is tart. A választott 128 KiB-os beállítással az optimalizált változat mindkét negyvenképes futása végigment ugyanebben a keretben. A tárhelyre írt képbájtok összege minden tízképes sorozatnál azonos, 744 030 bájt volt. A külön pixelparitás- és natív felismerési tesztek az ujjlenyomat és az elmosás eredményét is ellenőrzik.
+
+Ez rövid, felső normál felbontású sorozatpróba, nem korlátlan terhelési vagy memóriaszivárgási bizonyítás. Nem igazolja, hogy több nagy egyidejű általános API-kéréssel vagy a külön elfogadott 40 MP-os közvetlen bemenettel minden eset belefér 512 MiB-ba. A Cloud Run CPU-, memória- és példányszám-beállítása nem változott. A telepített disztribúció natív könyvtárverziói és az R2 tényleges késleltetése eltérhetnek; az eredményekből önmagukban havi költség nem számítható.
 
 ## Fejlesztői környezet
 
@@ -39,9 +75,9 @@ A szokásos `bash scripts/cloud-setup.sh` ugyanezt ellenőrzi a .NET-előkészí
 
 A Tesseract és a modell Apache-2.0, a Leptonica BSD-2-Clause licencű. A képpel szállított forrás- és licencjelöléseket a [backend jegyzék](../backend/THIRD-PARTY-NOTICES.txt) tartalmazza; a disztribúció pontos csomagverziói és szerzői jogi állományai is a képen maradnak.
 
-## Feldolgozási idő és memória
+## Korábbi feldolgozási idő és memória (`100978` alapállapot)
 
-A 2026-12-31-i mérés a végleges feldolgozót használta, külön OCR nélküli és OCR-es folyamatokkal. Mind a 12 folyamat friss, hálózat nélküli Docker-konténerben futott, **1 CPU, 512 MiB memória, swap nélkül**. A valódi, 123 354 utcát tartalmazó postai katalógust a mérés előtt betöltöttük; ez a memóriaszámokban benne van. A képenkénti idő a `ProcessAsync` teljes munkája: beolvasás, dekódolás, orientáció, privát ujjlenyomat, adott esetben OCR/elmosás, majd mindhárom kódolt változat előállítása. A katalógus betöltése nem része ennek az időnek.
+A 2026-12-31-i mérés a `100978` alapállapot korábbi, soros feldolgozóját használta, külön OCR nélküli és OCR-es folyamatokkal. Az alábbi táblázat történeti összehasonlítás, nem a fent leírt stream-, pixel- és párhuzamossági változtatások mérése. Mind a 12 folyamat friss, hálózat nélküli Docker-konténerben futott, **1 CPU, 512 MiB memória, swap nélkül**. A valódi, 123 354 utcát tartalmazó postai katalógust a mérés előtt betöltöttük; ez a memóriaszámokban benne van. A képenkénti idő a `ProcessAsync` teljes munkája: beolvasás, dekódolás, orientáció, privát ujjlenyomat, adott esetben OCR/elmosás, majd mindhárom kódolt változat előállítása. A katalógus betöltése nem része ennek az időnek.
 
 Környezet: x64 Debian 13, .NET 8.0.34, SkiaSharp 3.119.0, Tesseract 5.5.0, `tesseract-ocr-eng` 4.1.0, 4 113 088 bájtos fast modell. A program szerver-GC-t kér, de az egyetlen látható processzor mellett a .NET ténylegesen workstation GC-t használt. A termelési Dockerfile Debian-alapú .NET 8 képe saját disztribúciós Tesseract 5 csomagot telepít; ez a helyi mérés **nem a telepített Cloud Run HTTP/MySQL-folyamat mérése**.
 
@@ -66,11 +102,13 @@ Az RSS a teljes folyamat natív memóriáját és a leképezett fájlokat is sz�
 
 Egy külön, 20 egymást követő 1920×1080-as képet feldolgozó próba is végigment ugyanebben a keretben. OCR nélkül a meleg medián 215,6 ms, a folyamat csúcs-RSS-e 218,2 MiB volt; OCR-rel 413,8 ms és 263,7 MiB. Az OCR-es meleg P95 729,2 ms, a cgroup-csúcs 184,7 MiB volt. Az első feldolgozás utáni RSS 238,3 MiB-ról a huszadik után 264,1 MiB-ra nőtt, a kizárólag a próba végén kért GC után 261,7 MiB maradt. Ez rövid ismételt használati mérés, nem korlátlan futási időre szóló memóriaszivárgás-vizsgálat.
 
-A mérés nem tartalmaz élő HTTP-kéréseket, MySQL-kapcsolatokat vagy több egyidejű alkalmazáskérést. Az 512 MiB-os helyi siker ezért önmagában nem bizonyítja, hogy a teljes kiszolgáló minden terhelés mellett belefér ugyanekkora keretbe. A folyamatonkénti képfeldolgozás továbbra is soros.
+A mérés nem tartalmaz élő HTTP-kéréseket, MySQL-kapcsolatokat vagy több egyidejű alkalmazáskérést. Az 512 MiB-os helyi siker ezért önmagában nem bizonyítja, hogy a teljes kiszolgáló minden terhelés mellett belefér ugyanekkora keretbe. Ebben a korábbi alapállapotban a folyamatonkénti képfeldolgozás soros volt.
 
 ### A mérés megismétlése
 
 A [PhotoBench](../backend/Otthonra.PhotoBench/Program.cs) kizárólag kézzel indított segédprogram, nem külön futó szolgáltatás. A képeket külön generáló folyamat készíti, így a 40 MP-os tesztkép előállítása nem szennyezi a mért folyamat memória-csúcsát. A [runner](../scripts/benchmark-photo-ocr.mjs) minden képhez és módhoz új konténert indít. Nem tölt le konténerképet: a helyi .NET-futtatót, natív könyvtárakat és a már elkészített tesztképeket csak olvasható kötésekkel használja. Az eredmény JSON-ban a környezet, hideg/meleg idő, CPU-idő, mintánkénti memória, folyamat- és cgroup-csúcs is szerepel. Felismert szöveget nem ír ki.
+
+Az alábbi parancsok az aktuális munkafa feldolgozóját mérik. A történeti táblázat reprodukciójához a `100978` forrásállapot és az ott felsorolt futtatókörnyezet szükséges; a kézzel indított PhotoBench továbbra sem helyettesíti a teljes HTTP/MySQL-feltöltési folyamat mérését.
 
 ```sh
 dotnet build backend/Otthonra.PhotoBench/Otthonra.PhotoBench.csproj --configuration Release --artifacts-path .local/photo-bench/build

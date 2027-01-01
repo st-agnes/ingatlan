@@ -25,6 +25,7 @@ public class R2PhotoStorageTests
     private sealed class Requests(Func<int, HttpStatusCode>? status = null, Exception? failure = null,
         Func<int, HttpResponseMessage>? response = null) : HttpMessageHandler, IHttpClientFactory
     {
+        private readonly object itemsGate = new();
         public List<Captured> Items { get; } = [];
         public HttpClient CreateClient(string name)
         {
@@ -34,13 +35,160 @@ public class R2PhotoStorageTests
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            Items.Add(new(request.Method.Method, request.RequestUri!, request.Headers.GetValues("Authorization").Single(),
+            var item = new Captured(request.Method.Method, request.RequestUri!, request.Headers.GetValues("Authorization").Single(),
                 request.Headers.GetValues("x-amz-content-sha256").Single(), request.Headers.GetValues("x-amz-date").Single(),
                 request.Content?.Headers.ContentType?.MediaType, request.Content is null ? [] : await request.Content.ReadAsByteArrayAsync(cancellationToken),
-                request.Headers.CacheControl?.ToString() ?? "", request.Content?.Headers.ContentMD5));
+                request.Headers.CacheControl?.ToString() ?? "", request.Content?.Headers.ContentMD5);
+            int number;
+            lock (itemsGate) { Items.Add(item); number = Items.Count; }
             if (failure is not null) throw failure;
-            return response?.Invoke(Items.Count) ?? new(status?.Invoke(Items.Count) ?? HttpStatusCode.OK);
+            return response?.Invoke(number) ?? new(status?.Invoke(number) ?? HttpStatusCode.OK);
         }
+    }
+
+    private sealed class ConcurrentPuts(Func<int, CancellationToken, Task<HttpResponseMessage>> response) : HttpMessageHandler, IHttpClientFactory
+    {
+        private int calls, active, maximumActive;
+        public int Calls => Volatile.Read(ref calls);
+        public int Active => Volatile.Read(ref active);
+        public int MaximumActive => Volatile.Read(ref maximumActive);
+        public HttpClient CreateClient(string name)
+        {
+            Assert.Equal(R2PhotoStorage.HttpClientName, name);
+            return new(this, disposeHandler: false);
+        }
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Assert.Equal(HttpMethod.Put, request.Method);
+            var number = Interlocked.Increment(ref calls);
+            var current = Interlocked.Increment(ref active);
+            int previous;
+            do { previous = Volatile.Read(ref maximumActive); }
+            while (current > previous && Interlocked.CompareExchange(ref maximumActive, current, previous) != previous);
+            try { return await response(number, cancellationToken); }
+            finally { Interlocked.Decrement(ref active); }
+        }
+    }
+
+    private static TaskCompletionSource Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    [Fact]
+    public async Task PutOverlapsDerivativesWithOneThreeConnectionLimitAcrossStorageInstances()
+    {
+        var entered = Signal(); var release = Signal();
+        using var requests = new ConcurrentPuts(async (number, token) => {
+            if (number == 3) entered.TrySetResult();
+            await release.Task.WaitAsync(token);
+            return new(HttpStatusCode.OK);
+        });
+        var first = new R2PhotoStorage(requests, Settings(), new Clock()).PutAsync(Asset, Photo());
+        var second = new R2PhotoStorage(requests, Settings(), new Clock()).PutAsync(Guid.NewGuid(), Photo());
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(3, requests.Calls); Assert.Equal(3, requests.Active);
+            Assert.False(first.IsCompleted); Assert.False(second.IsCompleted);
+        }
+        finally { release.TrySetResult(); await Task.WhenAll(first, second); }
+        Assert.Equal(6, requests.Calls); Assert.Equal(3, requests.MaximumActive); Assert.Equal(0, requests.Active);
+    }
+
+    [Fact]
+    public async Task CancellationWhileWaitingForTheSharedPutLimitDoesNotStartWritesOrCancelAnotherPhoto()
+    {
+        var entered = Signal(); var release = Signal();
+        using var requests = new ConcurrentPuts(async (number, token) => {
+            if (number == 3) entered.TrySetResult();
+            await release.Task.WaitAsync(token);
+            return new(HttpStatusCode.OK);
+        });
+        var first = new R2PhotoStorage(requests, Settings(), new Clock()).PutAsync(Asset, Photo());
+        using var caller = new CancellationTokenSource();
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var waiting = new R2PhotoStorage(requests, Settings(), new Clock()).PutAsync(Guid.NewGuid(), Photo(), caller.Token);
+            caller.Cancel();
+            var failure = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting);
+            Assert.Equal(caller.Token, failure.CancellationToken);
+            Assert.Equal(3, requests.Calls); Assert.Equal(3, requests.Active); Assert.False(first.IsCompleted);
+        }
+        finally { release.TrySetResult(); await first; }
+        await new R2PhotoStorage(requests, Settings(), new Clock()).PutAsync(Guid.NewGuid(), Photo());
+        Assert.Equal(6, requests.Calls); Assert.Equal(3, requests.MaximumActive); Assert.Equal(0, requests.Active);
+    }
+
+    [Fact]
+    public async Task PutFailureCancelsAndDrainsSiblingsBeforeReturningItsSanitizedError()
+    {
+        var entered = Signal(); var fail = Signal(); var cancelled = Signal(); var cleanup = Signal(); var cancellations = 0;
+        using var requests = new ConcurrentPuts(async (number, token) => {
+            if (number == 3) entered.TrySetResult();
+            if (number == 1) { await fail.Task; return new(HttpStatusCode.BadRequest); }
+            try { await Task.Delay(Timeout.InfiniteTimeSpan, token); }
+            catch (OperationCanceledException)
+            {
+                if (Interlocked.Increment(ref cancellations) == 2) cancelled.TrySetResult();
+                // Simulate transport cleanup that outlives cancellation. The
+                // upload must not allow a retry to race these old writers.
+                await cleanup.Task;
+                throw;
+            }
+            return new(HttpStatusCode.OK);
+        });
+        var pending = new R2PhotoStorage(requests, Settings(), new Clock()).PutAsync(Asset, Photo());
+        ApiException? failure = null;
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5)); fail.TrySetResult();
+            await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.False(pending.IsCompleted); Assert.Equal(2, requests.Active);
+        }
+        finally
+        {
+            fail.TrySetResult(); cleanup.TrySetResult();
+            failure = await Assert.ThrowsAsync<ApiException>(() => pending);
+        }
+        Assert.NotNull(failure); Assert.Equal(502, failure.Status); Assert.Null(failure.InnerException);
+        Assert.DoesNotContain("cloudflarestorage", failure.Message); Assert.Equal(0, requests.Active);
+        using var retry = new Requests();
+        await new R2PhotoStorage(retry, Settings(), new Clock()).PutAsync(Asset, Photo());
+        Assert.Equal(3, retry.Items.Count);
+    }
+
+    [Fact]
+    public async Task CallerCancellationDrainsAllWritersAndPreservesTheCallerToken()
+    {
+        var entered = Signal(); var cancelled = Signal(); var cleanup = Signal(); var cancellations = 0;
+        using var caller = new CancellationTokenSource();
+        using var requests = new ConcurrentPuts(async (number, token) => {
+            if (number == 3) entered.TrySetResult();
+            try { await Task.Delay(Timeout.InfiniteTimeSpan, token); }
+            catch (OperationCanceledException)
+            {
+                if (Interlocked.Increment(ref cancellations) == 3) cancelled.TrySetResult();
+                await cleanup.Task;
+                throw;
+            }
+            return new(HttpStatusCode.OK);
+        });
+        var pending = new R2PhotoStorage(requests, Settings(), new Clock()).PutAsync(Asset, Photo(), caller.Token);
+        OperationCanceledException? failure = null;
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5)); caller.Cancel();
+            await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.False(pending.IsCompleted); Assert.Equal(3, requests.Active);
+        }
+        finally
+        {
+            caller.Cancel(); cleanup.TrySetResult();
+            failure = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+        }
+        Assert.NotNull(failure); Assert.Equal(caller.Token, failure.CancellationToken); Assert.Equal(0, requests.Active);
+        using var retry = new Requests();
+        await new R2PhotoStorage(retry, Settings(), new Clock()).PutAsync(Asset, Photo());
+        Assert.Equal(3, retry.Items.Count);
     }
 
     [Fact]
@@ -53,7 +201,7 @@ public class R2PhotoStorageTests
         var payloads = new[] { "gallery", "thumb", "preview" };
         for (var i = 0; i < names.Length; i++)
         {
-            var item = requests.Items[i];
+            var item = Assert.Single(requests.Items, item => item.Uri.AbsolutePath.EndsWith("/" + names[i], StringComparison.Ordinal));
             Assert.Equal("PUT", item.Method);
             Assert.Equal(Endpoint + "/photos-dev/property-photos/" + Asset.ToString("N") + "/" + names[i], item.Uri.AbsoluteUri);
             Assert.Equal(Encoding.UTF8.GetBytes(payloads[i]), item.Body);
@@ -65,7 +213,7 @@ public class R2PhotoStorageTests
         }
         // Independent AWS SigV4 vector: canonical PUT URI, empty query, host/hash/date headers, region auto/service s3.
         Assert.Equal("AWS4-HMAC-SHA256 Credential=test-access-key-123456/20261214/auto/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=384424586d1183cee72dac8ba6d72257682040da8215a20c27a3c4329e0b0389",
-            requests.Items[0].Authorization);
+            Assert.Single(requests.Items, item => item.Uri.AbsolutePath.EndsWith("/gallery.webp", StringComparison.Ordinal)).Authorization);
         var urls = storage.Urls(Asset);
         Assert.Equal("https://photos.example.test/property-photos/" + Asset.ToString("N") + "/gallery.webp", urls.Gallery);
         Assert.EndsWith("/thumb.webp", urls.Thumbnail); Assert.EndsWith("/preview.jpg", urls.Preview);
