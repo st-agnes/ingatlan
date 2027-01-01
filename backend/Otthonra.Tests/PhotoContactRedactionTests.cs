@@ -213,6 +213,47 @@ public class PhotoContactRedactionTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RealInProcessTesseractRemovesWhiteContactsOverAPaleSkyFromEveryPublishedVariant(bool darkEmail)
+    {
+        // A photograph's dark foreground can determine the global OCR threshold
+        // even though the overlaid lettering is white against a pale sky. The
+        // mixed-polarity case also requires finding the white telephone after an
+        // ordinary black email address has already been recognized.
+        using var bitmap = SkyContactFixture(darkEmail);
+        var encoded = Encode(bitmap);
+        using var originalInput = new MemoryStream(encoded);
+        var original = await new PropertyImageProcessor(new NoOpRedactor()).ProcessAsync(originalInput);
+        using var redactedInput = new MemoryStream(encoded);
+        var redacted = await new PropertyImageProcessor().ProcessAsync(redactedInput);
+
+        foreach (var pair in new[] {
+            (original.Gallery, redacted.Gallery), (original.Thumbnail, redacted.Thumbnail), (original.Preview, redacted.Preview)
+        })
+        {
+            using var before = SKBitmap.Decode(pair.Item1);
+            using var after = SKBitmap.Decode(pair.Item2);
+            Assert.NotNull(before); Assert.NotNull(after);
+            Assert.Equal(before.Width, after.Width); Assert.Equal(before.Height, after.Height);
+            var phone = Scale(new(110, 125, 750, 215), before.Width / 1280d);
+            var email = Scale(new(110, 245, 850, 325), before.Width / 1280d);
+            foreach (var contact in new[] { phone, email })
+            {
+                Assert.True(EdgeEnergy(before, contact) > 0);
+                Assert.True(ChangedPixels(before, after, contact) > contact.Width * contact.Height / 100,
+                    "A contact over the photographic sky was not redacted.");
+                Assert.True(EdgeEnergy(after, contact) < EdgeEnergy(before, contact) * 0.8,
+                    "Contact lettering over the photographic sky still has sharp readable edges.");
+            }
+            var ordinaryText = Scale(new(80, 395, 1200, 470), before.Width / 1280d);
+            Assert.True(EdgeEnergy(before, ordinaryText) > 0);
+            Assert.True(EdgeEnergy(after, ordinaryText) >= EdgeEnergy(before, ordinaryText) * 0.85,
+                "Ordinary property text should remain readable.");
+        }
+    }
+
     [Fact]
     public async Task RedactionFailureReturnsNoPhotoAndReleasesTheProcessingGate()
     {
@@ -500,6 +541,46 @@ public class PhotoContactRedactionTests
         canvas.DrawText("Modern spacious apartment", 60, 110, font, paint);
         canvas.DrawText("seller@example.hu", 60, 240, font, paint);
         canvas.DrawText("+36 30 123 4567", 60, 370, font, paint);
+        canvas.Flush();
+        return bitmap;
+    }
+
+    private static SKBitmap SkyContactFixture(bool darkEmail)
+    {
+        var bitmap = new SKBitmap(1280, 960);
+        using var canvas = new SKCanvas(bitmap);
+        using var gradient = SKShader.CreateLinearGradient(new(0, 0), new(1280, 520),
+            new[] { new SKColor(190, 202, 214), new SKColor(220, 226, 232), new SKColor(198, 208, 220) },
+            null, SKShaderTileMode.Clamp);
+        using var sky = new SKPaint { Shader = gradient };
+        canvas.DrawRect(0, 0, bitmap.Width, bitmap.Height, sky);
+        using var cloud = new SKPaint { Color = new SKColor(255, 255, 255, 14), IsAntialias = true };
+        for (var index = 0; index < 14; index++)
+            canvas.DrawOval(new SKRect(-400 + index * 110, 50 + index % 4 * 85, 550 + index * 110, 125 + index % 4 * 85), cloud);
+
+        // Dense, deterministic darker shapes stand in for the buildings and
+        // railings below the sky, without storing a real person's photograph.
+        using var foreground = new SKPaint { Color = new SKColor(55, 62, 70) };
+        canvas.DrawRect(0, 520, bitmap.Width, bitmap.Height - 520, foreground);
+        var random = new Random(1729);
+        for (var y = 520; y < bitmap.Height; y += 22)
+        for (var x = 0; x < bitmap.Width; x += 24)
+        {
+            var shade = random.Next(35, 155);
+            foreground.Color = new SKColor((byte)shade, (byte)(shade + 6), (byte)(shade + 10));
+            canvas.DrawRect(x, y, 16 + random.Next(8), 8 + random.Next(12), foreground);
+        }
+
+        using var typeface = SKTypeface.FromFamilyName("DejaVu Sans");
+        using var phoneFont = new SKFont(typeface, 64);
+        using var emailFont = new SKFont(typeface, 54);
+        using var ordinaryFont = new SKFont(typeface, 38);
+        using var text = new SKPaint { Color = SKColors.White, IsAntialias = true };
+        canvas.DrawText("06 70 123 4567", 120, 190, phoneFont, text);
+        text.Color = darkEmail ? SKColors.Black : SKColors.White;
+        canvas.DrawText("seller@example.hu", 120, 305, emailFont, text);
+        text.Color = SKColors.Black;
+        canvas.DrawText("Sunny apartment with a balcony", 100, 450, ordinaryFont, text);
         canvas.Flush();
         return bitmap;
     }
