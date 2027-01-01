@@ -19,6 +19,10 @@ public sealed class PropertyPhotoUploadConcurrencyTests
         "test-access-key-123456", "test-secret-key-1234567890");
     private static AppDb Context(string connection) => new(new DbContextOptionsBuilder<AppDb>().UseMySql(connection,
         new MySqlServerVersion(new Version(8, 4, 0))).Options);
+    private static Property PhotoProperty(User owner, string title = "Teszt") => new() { OwnerId = owner.Id, Title = title,
+        City = "Debrecen", LocationId = "city:Debrecen", StreetId = "street:aae22ff8e2d0fa698c0291dc", HouseNumber = "1",
+        Latitude = 47.53, Longitude = 21.62, Price = 60_000_000, Area = 60, Rooms = 3, Floor = 2, BuildingFloors = 5,
+        Condition = "Jó", Building = "Tégla", HeatingType = "Gázkazán" };
     private static PhotoUploadInput Input(string[]? retained = null, Guid? requestId = null) => new(requestId ?? Guid.NewGuid(), new string('a', 64), 100, 50,
         new(1, "0123456789abcdef", "fedcba9876543210"), retained ?? [],
         [new("gallery.webp", "image/webp", 100, new string('b', 64)), new("thumb.webp", "image/webp", 20, new string('c', 64)), new("preview.jpg", "image/jpeg", 50, new string('d', 64))]);
@@ -87,13 +91,13 @@ public sealed class PropertyPhotoUploadConcurrencyTests
         var connection = Environment.GetEnvironmentVariable("ConnectionStrings__MySql")!;
         Assert.Equal("otthonra_ci", new MySqlConnectionStringBuilder(connection).Database);
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(2)); var ct = deadline.Token;
-        await using var setup = Context(connection); await setup.Database.EnsureCreatedAsync(ct);
+        await using var setup = Context(connection); await setup.Database.EnsureCreatedAsync(ct); await SchemaUpgrade.ApplyAsync(setup, ct);
         var now = DateTime.UtcNow; var owner = new User { Email = "direct-photo-" + Guid.NewGuid().ToString("N") + "@example.test", FirstName = "Anna", EmailVerifiedAt = now, Credits = 25 };
         var foreign = new User { Email = "direct-photo-" + Guid.NewGuid().ToString("N") + "@example.test", FirstName = "Péter", EmailVerifiedAt = now };
         var unverified = new User { Email = "direct-photo-" + Guid.NewGuid().ToString("N") + "@example.test", FirstName = "Éva" };
-        var property = new Property { OwnerId = owner.Id, Title = "Teszt", City = "Debrecen" };
-        var other = new Property { OwnerId = owner.Id, Title = "Másik", City = "Debrecen" };
-        var unverifiedProperty = new Property { OwnerId = unverified.Id, Title = "Nem megerősített", City = "Debrecen" };
+        var property = PhotoProperty(owner);
+        var other = PhotoProperty(owner, "Másik");
+        var unverifiedProperty = PhotoProperty(unverified, "Nem megerősített");
         using var heads = new Heads(); var storage = new R2PhotoStorage(heads, Settings(), TimeProvider.System);
         try
         {
@@ -120,7 +124,7 @@ public sealed class PropertyPhotoUploadConcurrencyTests
             }
             // Legacy ready receipts are retained under the verified owner lock, without uploading or decoding again.
             unverified.EmailVerifiedAt = now;
-            var legacyOther = new Property { OwnerId = unverified.Id, Title = "Régi képek másik ingatlan", City = "Debrecen" };
+            var legacyOther = PhotoProperty(unverified, "Régi képek másik ingatlan");
             var legacy = Enumerable.Range(0, 9).Select(_ => new PropertyPhotoAsset { OwnerId = unverified.Id, RequestId = Guid.NewGuid(),
                 Status = "ready", Sha256 = new string('a', 64), ExpiresAt = now.AddDays(7) }).ToArray();
             foreach (var previous in legacy) previous.Url = storage.Urls(previous.Id).Gallery;
@@ -183,6 +187,9 @@ public sealed class PropertyPhotoUploadConcurrencyTests
             var ids = await setup.PropertyPhotoAssets.Where(a => a.OwnerId == owner.Id || a.OwnerId == unverified.Id).Select(a => a.Id).ToArrayAsync(ct);
             foreach (var id in ids) await setup.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM `__PropertyPhotoGarbage` WHERE `AssetId`={id}", ct);
             await setup.PropertyPhotoAssets.Where(a => a.OwnerId == owner.Id || a.OwnerId == unverified.Id).ExecuteDeleteAsync(ct);
+            await setup.Set<DiscoveryAlertChange>().Where(row => row.PropertyId != null
+                && setup.Properties.Any(p => p.Id == row.PropertyId && (p.OwnerId == owner.Id || p.OwnerId == unverified.Id))).ExecuteDeleteAsync(ct);
+            await setup.PropertyNeighborhoods.Where(row => setup.Properties.Any(p => p.Id == row.PropertyId && (p.OwnerId == owner.Id || p.OwnerId == unverified.Id))).ExecuteDeleteAsync(ct);
             await setup.Properties.Where(p => p.OwnerId == owner.Id || p.OwnerId == unverified.Id).ExecuteDeleteAsync(ct);
             await setup.Users.Where(u => u.Id == owner.Id || u.Id == foreign.Id || u.Id == unverified.Id).ExecuteDeleteAsync(ct);
         }
@@ -195,9 +202,9 @@ public sealed class PropertyPhotoUploadConcurrencyTests
         var connection = Environment.GetEnvironmentVariable("ConnectionStrings__MySql")!;
         Assert.Equal("otthonra_ci", new MySqlConnectionStringBuilder(connection).Database);
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(2)); var ct = deadline.Token;
-        await using var setup = Context(connection); await setup.Database.EnsureCreatedAsync(ct);
+        await using var setup = Context(connection); await setup.Database.EnsureCreatedAsync(ct); await SchemaUpgrade.ApplyAsync(setup, ct);
         var now = DateTime.UtcNow; var owner = new User { Email = "direct-complete-" + Guid.NewGuid().ToString("N") + "@example.test", FirstName = "Anna", EmailVerifiedAt = now, Credits = 25 };
-        var property = new Property { OwnerId = owner.Id, Title = "Teszt", City = "Debrecen" };
+        var property = PhotoProperty(owner);
         var free = Enumerable.Range(0, 10).Select(i => "https://legacy.example.test/" + i + ".jpg").ToArray();
         var oldPaid = "https://legacy.example.test/paid.jpg"; var slot = new PaidPhotoSlot(Guid.NewGuid(), oldPaid, now.AddMinutes(4));
         property.ImagesJson = JsonSerializer.Serialize(free.Append(oldPaid)); PropertyPhotoTerms.Write(property, [slot]);
@@ -283,6 +290,9 @@ public sealed class PropertyPhotoUploadConcurrencyTests
         {
             await setup.PropertyPhotoAssets.Where(a => a.OwnerId == owner.Id).ExecuteDeleteAsync(ct);
             await setup.Set<PhotoPurchase>().Where(p => p.OwnerId == owner.Id).ExecuteDeleteAsync(ct);
+            await setup.Set<DiscoveryAlertChange>().Where(row => row.PropertyId != null
+                && setup.Properties.Any(p => p.Id == row.PropertyId && p.OwnerId == owner.Id)).ExecuteDeleteAsync(ct);
+            await setup.PropertyNeighborhoods.Where(row => setup.Properties.Any(p => p.Id == row.PropertyId && p.OwnerId == owner.Id)).ExecuteDeleteAsync(ct);
             await setup.Properties.Where(p => p.OwnerId == owner.Id).ExecuteDeleteAsync(ct);
             await setup.Users.Where(u => u.Id == owner.Id).ExecuteDeleteAsync(ct);
         }

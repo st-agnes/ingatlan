@@ -61,7 +61,7 @@ async function recognize(imageData,core,id){
   context.putImageData(new ImageData(rgba,imageData.width,imageData.height),0,0);
   const image=new Uint8Array(await(await canvas.convertToBlob({type:'image/png'})).arrayBuffer());
   // Encoding owns its bytes now: release the three staging surfaces before
-  // loading/recognition allocates the independent WASM heap (about33MiB at1920²).
+  // loading/recognition allocates the independent WASM heap (about32MiB at1920²).
   gray.fill(0);gray=null;rgba.fill(0);rgba=null;canvas.width=0;canvas.height=0;
   const worker=await ocr(id);report(id,'recognizing',30);
   let timer;

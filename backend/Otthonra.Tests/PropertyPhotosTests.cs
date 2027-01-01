@@ -390,10 +390,12 @@ public sealed class PropertyPhotosTests
         var connection = Environment.GetEnvironmentVariable("ConnectionStrings__MySql")!;
         Assert.Equal("otthonra_ci", new MySqlConnectionStringBuilder(connection).Database);
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(2)); var ct = deadline.Token;
-        await using var db = Context(connection); await db.Database.EnsureCreatedAsync(ct);
+        await using var db = Context(connection); await db.Database.EnsureCreatedAsync(ct); await SchemaUpgrade.ApplyAsync(db, ct);
         var now = NotificationVisits.Normalize(DateTime.UtcNow); var clock = new PhotoClock(now);
         var owner = new User { Email = "direct-cleanup-" + Guid.NewGuid().ToString("N") + "@example.test", FirstName = "Anna", EmailVerifiedAt = now };
-        var property = new Property { OwnerId = owner.Id, Title = "Teszt", City = "Debrecen" };
+        var property = new Property { OwnerId = owner.Id, Title = "Teszt", City = "Debrecen", LocationId = "city:Debrecen",
+            StreetId = "street:aae22ff8e2d0fa698c0291dc", HouseNumber = "1", Latitude = 47.53, Longitude = 21.62,
+            Price = 60_000_000, Area = 60, Rooms = 3, Floor = 2, BuildingFloors = 5, Condition = "Jó", Building = "Tégla", HeatingType = "Gázkazán" };
         using var transport = new Transport(); var settings = Settings(); var storage = new R2PhotoStorage(transport, settings, clock);
         var asset = new PropertyPhotoAsset { OwnerId = owner.Id, UploadPropertyId = property.Id, RequestId = Guid.NewGuid(),
             Status = "uploading", UploadRight = "free:0", UploadManifestJson = "{}", UploadExpiresAt = now.AddMinutes(5), ExpiresAt = now.AddMinutes(20), Sha256 = new string('a', 64) };
@@ -423,6 +425,8 @@ public sealed class PropertyPhotosTests
         {
             await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM `__PropertyPhotoGarbage` WHERE `AssetId`={asset.Id}", ct);
             await db.PropertyPhotoAssets.Where(a => a.OwnerId == owner.Id).ExecuteDeleteAsync(ct);
+            await db.Set<DiscoveryAlertChange>().Where(row => row.PropertyId == property.Id).ExecuteDeleteAsync(ct);
+            await db.PropertyNeighborhoods.Where(row => row.PropertyId == property.Id).ExecuteDeleteAsync(ct);
             await db.Properties.Where(p => p.OwnerId == owner.Id).ExecuteDeleteAsync(ct);
             await db.Users.Where(u => u.Id == owner.Id).ExecuteDeleteAsync(ct);
         }
