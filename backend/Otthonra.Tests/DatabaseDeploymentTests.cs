@@ -104,7 +104,7 @@ public class DatabaseDeploymentTests
         var production = DatabaseDeployment.ContractHashFor("production", false, false);
         Assert.Equal(4, new[] { ordinary, fixtures, development, production }.Distinct().Count());
         Assert.Equal(fixtures, DatabaseDeployment.ContractHashFor("test", true, false));
-        Assert.Equal("20270107-deployment-initialization-v21-ses-email", DatabaseDeployment.ProtocolVersion);
+        Assert.Equal("20270108-deployment-initialization-v22-client-photos", DatabaseDeployment.ProtocolVersion);
         Assert.Equal("20261228-decision-reconsideration", SchemaUpgrade.DecisionReconsiderationVersion);
         Assert.Equal("20261221-whole-search-room-bounds", SchemaUpgrade.WholeSearchRoomsVersion);
         Assert.Equal("20261226-land-property-profiles", SchemaUpgrade.LandProfilesVersion);
@@ -114,6 +114,7 @@ public class DatabaseDeploymentTests
         Assert.Equal("20261213-profile-activity-statistics", SchemaUpgrade.ActivityStatisticsVersion);
         Assert.Equal("20261214-expiring-photo-slots", PropertyPhotoTerms.Version);
         Assert.Equal("20270105-photo-purchase-activation", PhotoPurchases.Version);
+        Assert.Equal("20270108-direct-r2-photo-uploads", PropertyPhotos.Version);
         Assert.Equal("20270106-paused-listings", ListingPause.Version);
         Assert.Equal("20270107-ses-transactional-email", TransactionalEmail.Version);
     }

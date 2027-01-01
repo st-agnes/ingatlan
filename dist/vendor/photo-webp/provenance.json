@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "package": "@jsquash/webp",
+  "version": "2.1.0",
+  "tarball": "https://registry.npmjs.org/@jsquash/webp/-/webp-2.1.0.tgz",
+  "integrity": "sha512-mlt1U6XOF3m1szcs2f70ZuwRZxqC5un52uMVYazJyEq+TERi/hQPQKHSZbBSr2TbfIB2eJxTgpTh8G8brcfiaw==",
+  "files": [
+    {
+      "file": "encode.js",
+      "bytes": 434,
+      "sha256": "cb7f47dffb19258b7103cc2767b7238e147979679753d881f94680c5e67a2f00"
+    },
+    {
+      "file": "encode.core.js",
+      "bytes": 1150,
+      "sha256": "f603e32fe893455e00830edb079765964490a3d28ed9f3b838451ecf033578ef"
+    },
+    {
+      "file": "codec.js",
+      "bytes": 2598,
+      "sha256": "b67199eeb36a18243ec9e981e757026e2fa1d7fb48eda2b41f8889f8d56224d1"
+    },
+    {
+      "file": "features.js",
+      "bytes": 993,
+      "sha256": "0672e0da34d351ae6cfe895271a768b4e076490796e848905c502c43275edb4a"
+    },
+    {
+      "file": "meta.js",
+      "bytes": 1060,
+      "sha256": "bc34d9832efee0915572e56759853280723f225f5d24649b920dd995ec819a62"
+    },
+    {
+      "file": "LICENSE",
+      "bytes": 11343,
+      "sha256": "8c3690b09c168f196446cf5904332023bbc15eb92b6a7cee470ac829e6a65d20"
+    },
+    {
+      "file": "codec/enc/webp_enc.js",
+      "bytes": 32338,
+      "sha256": "52dae0aafa5bc10e3ca01487af0534158031842d8f630b3a9edcd6f7e6274909"
+    },
+    {
+      "file": "codec/enc/webp_enc.wasm",
+      "bytes": 293535,
+      "sha256": "01ad66d904b43c8f8367405a2ddce8d5533b9c49e3fc10fad81706353259dbdc"
+    },
+    {
+      "file": "codec/enc/webp_enc_simd.js",
+      "bytes": 32348,
+      "sha256": "343fe30473ac610bee8bfb03a21dcad859cb52a994919b194c57d63897910bd4"
+    },
+    {
+      "file": "codec/enc/webp_enc_simd.wasm",
+      "bytes": 340102,
+      "sha256": "819793ce8a11cee0de45defbf99d9282422c5799a76679fe7dd6ced0ec57b707"
+    }
+  ]
+}

@@ -49,7 +49,7 @@ test('backend coverage unions promote unit to integration without hiding fronten
 });
 
 test('DEV deployment helpers have explicit mocked configuration coverage without SQL or browsers', () => {
-  for (const path of ['scripts/gcp/bootstrap-dev.py', 'scripts/gcp/prepare-run.mjs', 'scripts/gcp/prepare-site.mjs']) {
+  for (const path of ['scripts/gcp/bootstrap-dev.py', 'scripts/gcp/prepare-run.mjs', 'scripts/gcp/prepare-site.mjs', 'scripts/gcp/r2-direct-upload-cors.json']) {
     assert.equal(classifyPath(path).kind, 'selected');
     const plan = selected(path);
     assert.deepEqual(plan.jobs, ['static-checks']); assert.deepEqual(plan.browserGroups, []); assert.equal(plan.backendMode, 'none');
@@ -73,7 +73,7 @@ const expectedBrowsers = [
   'tests/wizard-dock-browser.test.mjs', 'tests/seller-form-browser.test.mjs',
   'tests/broker-browser.test.mjs', 'tests/interaction-browser.test.mjs', 'tests/connection-requests-browser.test.mjs',
   'tests/matching-browser.test.mjs', 'tests/seller-feedback-browser.test.mjs',
-  'tests/conversation-layout-browser.test.mjs', 'tests/property-photo-browser.test.mjs', 'tests/onboarding-browser.test.mjs',
+  'tests/conversation-layout-browser.test.mjs', 'tests/property-photo-browser.test.mjs', 'tests/property-photo-processing-browser.test.mjs', 'tests/onboarding-browser.test.mjs',
   'tests/public-listings-browser.test.mjs', 'tests/landing-refund-browser.test.mjs',
   'tests/tab-resume-browser.test.mjs', 'tests/activity-notifications-browser.test.mjs'
 ];
@@ -158,19 +158,27 @@ test('persistent message read helper has explicit shared full-validation ownersh
   fullCoverage(selected(path));
 });
 
-test('native contact-image processing and its benchmark retain explicit shared coverage', () => {
+test('removed server OCR and benchmark paths retain conservative deletion coverage', () => {
   for (const path of ['backend/Otthonra.Api/PhotoContactRedaction.cs',
+    'backend/Otthonra.Tests/PhotoContactRedactionTests.cs',
     'backend/Otthonra.PhotoBench/Otthonra.PhotoBench.csproj', 'backend/Otthonra.PhotoBench/Program.cs',
     'scripts/benchmark-photo-ocr.mjs', '.devcontainer/Dockerfile']) {
     assert.deepEqual(classifyPath(path), {kind: 'full'}, path);
     fullCoverage(selected(path));
   }
-  const tests = selected('backend/Otthonra.Tests/PhotoContactRedactionTests.cs');
-  assert.equal(tests.mode, 'selected');
-  assert.deepEqual(tests.jobs, ['build-and-test']);
-  assert.equal(tests.backendMode, 'unit');
   for (const path of ['backend/tesseract-LICENSE.txt', 'backend/leptonica-LICENSE.txt', 'docs/PHOTO-OCR.md'])
     assert.deepEqual(selected(path).jobs, ['static-checks']);
+});
+
+test('client photo processing and every pinned worker, model and encoder asset have exact frontend ownership',async()=>{
+ const paths=['dist/property-photo-input.js','dist/property-photo-processing.js','dist/property-photo-processing-core.js','dist/property-photo-worker.js'];
+ async function visit(directory){for(const entry of await readdir(new URL(directory+'/',root),{withFileTypes:true})){const path=directory+'/'+entry.name;if(entry.isDirectory())await visit(path);else if(entry.isFile())paths.push(path);}}
+ for(const directory of ['dist/vendor/photo-ocr','dist/vendor/photo-webp'])await visit(directory);
+ for(const path of paths){const plan=selected(path);assert.equal(classifyPath(path).kind,'selected',path);assert.deepEqual(plan.jobs,['static-checks','browser-tests'],path);assert.deepEqual(plan.browserGroups,['workspace','onboarding'],path);assert.equal(plan.backendMode,'none',path);}
+ assert.deepEqual(selected('tests/property-photo-processing-core.test.mjs').jobs,['static-checks']);
+ assert.deepEqual(selected('tests/property-photo-processing-browser.test.mjs').browserGroups,['workspace']);
+ const workflow=await readFile(new URL('.github/workflows/ci.yml',root),'utf8');assert.match(workflow,/node(?: --test)? tests\/property-photo-processing-core\.test\.mjs/,'The classified core regression must actually run in static checks');
+ for(const path of ['dist/vendor/photo-ocr/unreviewed.js','dist/vendor/photo-webp/codec/enc/unreviewed.wasm']){assert.equal(classifyPath(path).kind,'unknown');fullCoverage(selected(path));}
 });
 
 test('duplicate detection and edit restrictions explicitly retain backend and database coverage', () => {

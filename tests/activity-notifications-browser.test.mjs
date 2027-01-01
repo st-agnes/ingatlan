@@ -508,6 +508,20 @@ async function profileActivityNavigation(browser,viewport){
  },`profile-activity-${viewport.name}`);
 }
 
+async function assertCompactProfileOverview(page){
+ const geometry=await page.locator('#activity-profile-overview').evaluate(row=>[...row.querySelectorAll('.activity-profile-summary')].map(card=>{
+  const body=card.querySelector('.activity-profile-summary-body'),label=card.querySelector('.activity-profile-summary-label'),counts=card.querySelector('.activity-profile-counts'),box=card.getBoundingClientRect(),bodyBox=body.getBoundingClientRect(),labelBox=label.getBoundingClientRect(),countBox=counts.getBoundingClientRect(),text=document.createRange();text.selectNodeContents(label);
+  return {height:box.height,selected:card.classList.contains('is-active'),tab:bodyBox.top-labelBox.top,overlap:labelBox.bottom-bodyBox.top,textClearance:bodyBox.top-text.getBoundingClientRect().bottom,countInset:countBox.top-bodyBox.top,overflow:card.scrollWidth>card.clientWidth+1,badges:[...counts.children].map(badge=>{const rect=badge.getBoundingClientRect();return {size:parseFloat(getComputedStyle(badge).fontSize),left:rect.left-bodyBox.left,right:bodyBox.right-rect.right};})};
+ }));
+ assert.equal(geometry.length,2);
+ for(const card of geometry){
+  assert.ok(card.tab>=20&&card.overlap>=8&&card.textClearance>=0,`The whole label protrudes above and behind its card: ${JSON.stringify(card)}`);
+  assert.equal(card.overflow,false,'Summary tabs and counts fit their card');
+  assert.ok(card.badges.every(badge=>badge.size>=13&&badge.left>=0&&badge.right>=0),'Both count lines remain legible and contained');
+  if(card.selected){assert.ok(card.height<=100,`The selected summary stays compact: ${JSON.stringify(card)}`);assert.ok(card.countInset<=12,'Counts sit immediately inside the rectangle');}
+ }
+}
+
 async function profileOverviewLayouts(browser,viewport){
  const t=await fixture(browser,viewport),{page,server}=t;server.includeProfileActivity=true;server.pendingPairCount=0;server.matches=[];
  const polishOnly=process.env.ACTIVITY_BROWSER_POLISH_ONLY==='1';
@@ -521,7 +535,7 @@ async function profileOverviewLayouts(browser,viewport){
    for(const category of ['incoming','matches','messages']){
     await page.goto(origin+'/#'+category,{waitUntil:'domcontentloaded'});await page.locator('.topbar').waitFor();await page.locator('#workspace-refresh-status').waitFor({state:'hidden'});await finishProfileSwitch(page);
     assert.equal(await page.locator('#activity-profile-overview').count(),size===2?1:0,`${size} live profiles determine overview visibility independently of zero activity`);
-    if(size===2){assert.equal(await page.locator('.activity-profile-summary').count(),2);assert.equal(await page.locator('[data-profile-summary="own"] .activity-profile-summary-label').innerText(),'Nincs aktív hirdetésed');assert.equal(await page.locator('.activity-profile-summary.is-active').count(),0);assert.equal(await page.locator('.activity-profile-summary-placeholder').innerText(),'Válassz egy hirdetést a folytatáshoz.');for(const scope of ['own','others'])assert.equal(await page.locator(`[data-profile-summary="${scope}"] .activity-profile-counts`).innerText(),'0 új\n0 összesen');await assertZeroNewOutline(page.locator('[data-profile-summary="own"] .is-new'),'rgb(190, 50, 54)');await assertZeroNewOutline(page.locator('[data-profile-summary="others"] .is-new'),'rgb(43, 97, 181)');}
+    if(size===2){assert.equal(await page.locator('.activity-profile-summary').count(),2);assert.equal(await page.locator('[data-profile-summary="own"] .activity-profile-summary-label').innerText(),'Nincs aktív hirdetésed');assert.equal(await page.locator('.activity-profile-summary.is-active').count(),0);assert.equal(await page.locator('.activity-profile-summary-placeholder').innerText(),'Válassz egy hirdetést a folytatáshoz.');for(const scope of ['own','others'])assert.equal(await page.locator(`[data-profile-summary="${scope}"] .activity-profile-counts`).innerText(),'0 új\n0 összesen');await assertZeroNewOutline(page.locator('[data-profile-summary="own"] .is-new'),'rgb(190, 50, 54)');await assertZeroNewOutline(page.locator('[data-profile-summary="others"] .is-new'),'rgb(43, 97, 181)');await assertCompactProfileOverview(page);}
     assert.equal(server.activations.length,0,'Rendering a missing active profile never activates another listing');
     if(size===2&&category==='messages')await screenshot(page,`profile-polish-zero-${viewport.name}.png`);
    }
@@ -534,7 +548,7 @@ async function profileOverviewLayouts(browser,viewport){
   for(const category of ['incoming','matches','messages']){
    await page.goto(origin+'/#'+category,{waitUntil:'domcontentloaded'});await page.locator('#activity-profile-overview').waitFor();await page.locator('#workspace-refresh-status').waitFor({state:'hidden'});await finishProfileSwitch(page);
    assert.equal(await page.locator('#activity-profile-overview').getAttribute('data-total-profiles'),'12');assert.equal(await page.locator('[data-profile-summary="own"] .activity-profile-summary-label').innerText(),'Ez a keresésed');assert.equal(await page.locator('[data-profile-summary="own"] .activity-profile-counts').innerText(),'2 új\n5 összesen');assert.equal(await page.locator('[data-profile-summary="others"] .activity-profile-counts').innerText(),'7 új\n15 összesen','All other property/search activity is included once, paused profiles retained, missing zero and archived excluded');
-   const overview=page.locator('#activity-profile-overview'),title={incoming:'Hirdetéseid kapcsolatfelvételi kérelmei',matches:'Hirdetéseid párosításai',messages:'Hirdetéseid beszélgetései'}[category];assert.equal(await overview.locator('.activity-profile-summary-title,.activity-profile-summary-link').count(),0);assert.doesNotMatch(await overview.innerText(),/Továbbiak megtekintése|Első eladó ingatlan/);assert.equal(await overview.locator('[data-profile-summary="others"]').getAttribute('aria-label'),null);assert.equal(await overview.locator('..').getAttribute('aria-label'),title);
+   const overview=page.locator('#activity-profile-overview'),title={incoming:'Hirdetéseid kapcsolatfelvételi kérelmei',matches:'Hirdetéseid párosításai',messages:'Hirdetéseid beszélgetései'}[category];assert.equal(await overview.locator('.activity-profile-summary-title,.activity-profile-summary-link').count(),0);assert.doesNotMatch(await overview.innerText(),/Továbbiak megtekintése|Első eladó ingatlan/);assert.equal(await overview.locator('[data-profile-summary="others"]').getAttribute('aria-label'),null);assert.equal(await overview.locator('..').getAttribute('aria-label'),title);await assertCompactProfileOverview(page);
    await interact(viewport,overview.locator('[data-profile-summary="others"]'));await page.locator('.message-profile-popup').waitFor();assert.equal(await page.locator('.message-profile-popup h2').innerText(),title);await page.keyboard.press('Escape');await page.locator('.message-profile-popup').waitFor({state:'detached'});
    await screenshot(page,`profile-overview-${category}-${viewport.name}.png`);
   }

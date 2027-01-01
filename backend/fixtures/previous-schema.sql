@@ -55,6 +55,7 @@ DROP TABLE IF EXISTS `PropertyDuplicateMutex`;
 ALTER TABLE `Properties` DROP INDEX `IX_Properties_DuplicateAddress`;
 DELETE FROM `__OtthonraSchemaVersions` WHERE `Version`='20261218-private-property-duplicates-and-edit-limit';
 DROP TABLE IF EXISTS `PropertyPhotoAssets`;
+DELETE FROM `__OtthonraSchemaVersions` WHERE `Version`='20270108-direct-r2-photo-uploads';
 DROP TABLE IF EXISTS `PhotoRenewalReceipts`;
 DROP TABLE IF EXISTS `__PropertyPhotoGarbage`;
 ALTER TABLE `Properties` DROP INDEX `IX_Properties_PhotoWorkAt_Id`, DROP INDEX `IX_Properties_OwnerId_PhotoWorkAt_Id`, DROP COLUMN `PhotoSlotsJson`, DROP COLUMN `PhotoWorkAt`;

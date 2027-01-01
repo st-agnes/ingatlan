@@ -3,13 +3,10 @@ description: Install .NET 8 and reuse downloaded packages without caching build 
 runs:
   using: composite
   steps:
-    - name: Install native photo OCR test dependencies
+    - name: Bound retained legacy image buffers
       shell: bash
       run: |
-        sudo apt-get update
-        sudo apt-get install -y --no-install-recommends libtesseract5 tesseract-ocr-eng libgomp1 fonts-dejavu-core
-        TESSDATA_PREFIX=/usr/share/tesseract-ocr/5/tessdata bash scripts/cloud-setup.sh --check-photo-ocr
-        printf '%s\n' 'TESSDATA_PREFIX=/usr/share/tesseract-ocr/5/tessdata' 'OMP_THREAD_LIMIT=1' 'MALLOC_MMAP_THRESHOLD_=131072' >> "$GITHUB_ENV"
+        printf '%s\n' 'MALLOC_MMAP_THRESHOLD_=131072' >> "$GITHUB_ENV"
     - uses: actions/setup-dotnet@v4
       with:
         dotnet-version: 8.0.x

@@ -12,8 +12,6 @@ services:
       Database__Initialize: "true"
       Database__SeedDemo: "true"
       Credits__EnableDemoTopup: "true"
-      TESSDATA_PREFIX: /usr/share/tesseract-ocr/5/tessdata
-      OMP_THREAD_LIMIT: "1"
     depends_on:
       mysql:
         condition: service_healthy

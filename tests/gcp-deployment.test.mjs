@@ -6,7 +6,7 @@ import {join, resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
-import {DEV_PROPERTY_IMAGES, DEV_SES_EMAIL, hostingConfig, prepareSite, validateDevConfig} from '../scripts/gcp/prepare-site.mjs';
+import {DEV_PROPERTY_IMAGES, DEV_SES_EMAIL, PHOTO_PROCESSING_VENDOR_RELEASES, hostingConfig, prepareSite, validateDevConfig} from '../scripts/gcp/prepare-site.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const config = Object.freeze({
@@ -20,6 +20,17 @@ const config = Object.freeze({
   deployServiceAccount: 'otthonra-deploy-dev@ingatlan-513620.iam.gserviceaccount.com',
   workloadIdentityProvider: 'projects/123456789012/locations/global/workloadIdentityPools/otthonra-dev/providers/github'
 });
+test('direct R2 uploads permit only the explicit DEV Hosting origin and signed PUT headers',async()=>{
+ const cors=JSON.parse(await readFile(join(root,'scripts/gcp/r2-direct-upload-cors.json'),'utf8'));
+ assert.equal(cors.length,1);const rule=cors[0];
+ assert.deepEqual(Object.keys(rule).sort(),['AllowedOrigins','AllowedMethods','AllowedHeaders','ExposeHeaders','MaxAgeSeconds'].sort());
+ assert.deepEqual(rule.AllowedOrigins,['https://otthonra-dev-120611818277.web.app']);
+ const origin=new URL(rule.AllowedOrigins[0]);assert.equal(origin.protocol,'https:');assert.equal(origin.hostname,'otthonra-dev-120611818277.web.app');assert.equal(origin.origin,rule.AllowedOrigins[0]);
+ assert.deepEqual(rule.AllowedMethods,['PUT']);
+ assert.deepEqual(rule.AllowedHeaders,['Content-Type','If-None-Match','x-amz-checksum-sha256']);
+ assert.deepEqual(rule.ExposeHeaders,['ETag','x-amz-checksum-sha256']);assert.equal(rule.MaxAgeSeconds,300);
+ assert.doesNotMatch(JSON.stringify(cors),/\*/,'Origins, methods and headers never expand to a wildcard');
+});
 const required = ['index.html','app.js','attribute-card-art.js','contact-policy.js','demo-property-addresses.js','property-address.js','phone-number.js','user-names.js','energy-rating.js','interest.js','public-listings.js','public-listings.css','style.css','api.js','model.js','matching.js','matching-presentation.js','public-profile.js','feedback.js','onboarding.js','locations.js','locations-data.js','agglomerations-data.js','neighborhoods-data.js','neighborhood-demo-points.js','street-demo-data.js','data/streets.json.gz','regions-data.js','attributes.js','land-attributes.js','commercial-attributes.js','photo-upload-progress.js','photo-upload-progress.css','accounts.js','runtime-config.js','data/settlements.json','data/agglomerations.json','THIRD-PARTY-NOTICES.txt'];
 required.push('location-map.js', 'location-map.css', 'data/map/index.json', 'data/map/hierarchy.json', 'data/map/labels.json', 'data/map/style.json', 'vendor/maplibre/maplibre-gl.mjs', 'vendor/maplibre/maplibre-gl-worker.mjs', 'vendor/maplibre/maplibre-gl.css', 'vendor/maplibre/LICENSE.txt', 'vendor/maplibre/provenance.json');
 required.push('campaign-pages.js','campaign-pages.css','landing-carousel.js','landing-carousel.css');
@@ -27,8 +38,11 @@ required.push('listing-entry.js');
 required.push('activity-presentation.js', 'credit-pricing.js');
 required.push('email-account.js','email-notification-entry.js');
 required.push('property-photo-editor.js', 'property-photo-editor.css', 'property-photo-drafts.js', 'property-photo-gallery.js', 'property-photo-gallery.css', 'property-photo-policy.js');
+required.push('property-photo-input.js','property-photo-processing.js','property-photo-processing-core.js','property-photo-worker.js');
+const photoVendorFiles=Object.entries(PHOTO_PROCESSING_VENDOR_RELEASES).flatMap(([directory,release])=>[`vendor/${directory}/provenance.json`,...Object.keys(release.files).map(name=>`vendor/${directory}/${name}`)]);
+required.push(...photoVendorFiles);
 const realIndex = await readFile(join(root,'dist/index.html'),'utf8');
-const vendorAssets = new Map(await Promise.all(required.filter(name => name.startsWith('vendor/maplibre/')).map(async name => [name, await readFile(join(root, 'dist', name))])));
+const vendorAssets = new Map(await Promise.all(required.filter(name => name.startsWith('vendor/')).map(async name => [name, await readFile(join(root, 'dist', name))])));
 const mapLayer = JSON.stringify({type:'FeatureCollection', features:[]});
 const mapLayerName = `city-${createHash('sha256').update(mapLayer).digest('hex').slice(0,20)}.json`;
 const mapVersion = 'fixture-map-v1', labelVersion = 'fixture-labels-v1';
@@ -176,6 +190,9 @@ test('one pinned rewrite covers API and dynamic SEO paths without concurrent upd
   const moduleHeaders = value.headers.find(rule => rule.source === '**/*.mjs');
   assert.ok(moduleHeaders, 'MapLibre modules and its worker need an explicit JavaScript MIME type with nosniff');
   assert.equal(moduleHeaders.headers.find(header => header.key === 'Content-Type')?.value, 'text/javascript; charset=utf-8');
+  assert.equal(value.headers.find(rule=>rule.source==='**/*.wasm')?.headers.find(header=>header.key==='Content-Type')?.value,'application/wasm');
+  assert.equal(value.headers.find(rule=>rule.source==='**/*.gz')?.headers.find(header=>header.key==='Content-Type')?.value,'application/gzip');
+  assert.ok(value.headers.every(rule=>rule.headers.every(header=>header.key!=='Content-Encoding')),'The OCR loader decompresses its gzip model itself');
 });
 
 test('frontend packaging enables the real hosted test API while preserving the source demo and excluding deployment metadata', async () => {
@@ -197,6 +214,8 @@ test('frontend packaging enables the real hosted test API while preserving the s
     assert.equal(await readFile(join(output, 'public/data/map', mapLayerName), 'utf8'), mapLayer);
     assert.deepEqual(await readFile(join(output, 'public/vendor/maplibre/LICENSE.txt')), vendorAssets.get('vendor/maplibre/LICENSE.txt'));
     assert.deepEqual(await readFile(join(output, 'public/vendor/maplibre/maplibre-gl-worker.mjs')), vendorAssets.get('vendor/maplibre/maplibre-gl-worker.mjs'));
+    for(const name of photoVendorFiles)assert.deepEqual(await readFile(join(output,'public',name)),vendorAssets.get(name),`The complete pinned worker/model/codec distribution includes ${name}`);
+    for(const name of ['property-photo-input.js','property-photo-processing.js','property-photo-processing-core.js','property-photo-worker.js'])assert.equal(await readFile(join(output,'public',name),'utf8'),`fixture: ${name}`);
     assert.equal(await readFile(join(output, 'public/data/map', townLayerName), 'utf8'), townLayer);
     assert.deepEqual(JSON.parse(await readFile(join(output, 'public/data/map/labels.json'), 'utf8')), labelsFixture());
     assert.equal(await readFile(join(output, 'public/THIRD-PARTY-NOTICES.txt'), 'utf8'), 'fixture: THIRD-PARTY-NOTICES.txt');
@@ -246,7 +265,7 @@ test('hidden files, unknown files and symlinks are refused before replacing a pr
 });
 
 test('an incomplete frontend cannot replace a working staged release', async () => {
-  for (const missing of ['attribute-card-art.js','contact-policy.js','demo-property-addresses.js','property-address.js','phone-number.js','user-names.js','energy-rating.js','interest.js','public-listings.js','public-listings.css','landing-carousel.js','landing-carousel.css','locations.js','accounts.js','matching.js','matching-presentation.js','public-profile.js','feedback.js','onboarding.js','location-map.js','location-map.css','vendor/maplibre/maplibre-gl.mjs','vendor/maplibre/maplibre-gl-worker.mjs','vendor/maplibre/maplibre-gl.css','vendor/maplibre/LICENSE.txt','vendor/maplibre/provenance.json','data/map/index.json','data/map/hierarchy.json','data/map/labels.json','data/map/style.json']) await fixture(async ({source, output}) => {
+  for (const missing of ['property-photo-input.js','property-photo-processing.js','property-photo-processing-core.js','property-photo-worker.js','vendor/photo-ocr/tesseract-core-lstm.wasm','vendor/photo-ocr/eng.traineddata.gz','vendor/photo-ocr/LICENSE-tesseract.txt','vendor/photo-ocr/provenance.json','vendor/photo-webp/codec/enc/webp_enc_simd.wasm','vendor/photo-webp/LICENSE','vendor/photo-webp/provenance.json','attribute-card-art.js','contact-policy.js','demo-property-addresses.js','property-address.js','phone-number.js','user-names.js','energy-rating.js','interest.js','public-listings.js','public-listings.css','landing-carousel.js','landing-carousel.css','locations.js','accounts.js','matching.js','matching-presentation.js','public-profile.js','feedback.js','onboarding.js','location-map.js','location-map.css','vendor/maplibre/maplibre-gl.mjs','vendor/maplibre/maplibre-gl-worker.mjs','vendor/maplibre/maplibre-gl.css','vendor/maplibre/LICENSE.txt','vendor/maplibre/provenance.json','data/map/index.json','data/map/hierarchy.json','data/map/labels.json','data/map/style.json']) await fixture(async ({source, output}) => {
     await mkdir(output); await writeFile(join(output, 'sentinel'), 'previous-release');
     await rm(join(source, missing));
     await assert.rejects(prepareSite({config, source, output}), new RegExp('Missing frontend file '+missing.replaceAll('.', '\\.')));
@@ -276,6 +295,24 @@ test('the renderer, worker and release provenance must all match the independent
     await assert.rejects(prepareSite({config, source, output}), /MapLibre/);
     assert.equal(await readFile(join(output, 'sentinel'), 'utf8'), 'previous-release');
   });
+});
+
+test('photo workers, models, encoder bytes and provenance cannot be rewritten or expanded during packaging',async()=>{
+ for(const directory of ['photo-ocr','photo-webp'])for(const kind of ['version','manifest','changed','rewritten','extra'])await fixture(async({source,output})=>{
+  await mkdir(output);await writeFile(join(output,'sentinel'),'previous-release');
+  const key=`vendor/${directory}/provenance.json`,provenance=JSON.parse(vendorAssets.get(key).toString('utf8'));
+  if(kind==='version'){if(directory==='photo-ocr')provenance.tesseractJs='unreviewed';else provenance.version='unreviewed';}
+  if(kind==='manifest')provenance.files.pop();
+  if(kind==='extra')await writeFile(join(source,'vendor',directory,'unreviewed.wasm'),'unexpected');
+  if(kind==='changed'||kind==='rewritten'){
+   const entry=provenance.files.find(entry=>entry.file.endsWith('.wasm')),content=Buffer.concat([vendorAssets.get(`vendor/${directory}/${entry.file}`),Buffer.from('changed')]);
+   await writeFile(join(source,'vendor',directory,entry.file),content);
+   if(kind==='rewritten'){entry.bytes=content.length;entry.sha256=createHash('sha256').update(content).digest('hex');}
+  }
+  await writeFile(join(source,key),JSON.stringify(provenance));
+  await assert.rejects(prepareSite({config,source,output}),/Photo processing|refusing to publish/);
+  assert.equal(await readFile(join(output,'sentinel'),'utf8'),'previous-release');
+ });
 });
 
 test('map layers must be present, content-addressed and explicitly listed before replacing Hosting files', async () => {

@@ -41,7 +41,7 @@ public sealed record DatabaseInitializationReceipt(string DeploymentId, string D
 /// <summary>One deployment-time writer; serving replicas only verify a few indexed receipt/metadata rows.</summary>
 public static class DatabaseDeployment
 {
-    public const string ProtocolVersion = "20270107-deployment-initialization-v21-ses-email";
+    public const string ProtocolVersion = "20270108-deployment-initialization-v22-client-photos";
     public const string ReceiptTable = "__OtthonraDeploymentInitializations";
     // Packaging tests keep this tiny serving contract aligned with the embedded fixture header.
     public const string ExpectedTestDataVersion = "20261227-test-fixtures-v24";
@@ -232,6 +232,7 @@ public static class DatabaseDeployment
                     AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@profileActivitySchema)
                     AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@activityStatisticsSchema)
                     AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@propertyImagesSchema)
+                    AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@directPhotoUploadsSchema)
                     AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@requiredStreetSchema)
                     AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@propertyDuplicatesSchema)
                     AND EXISTS (SELECT 1 FROM `__OtthonraSchemaVersions` WHERE `Version`=@wholeSearchRoomsSchema)
@@ -265,6 +266,7 @@ public static class DatabaseDeployment
         command.Parameters.AddWithValue("@profileActivitySchema", SchemaUpgrade.ProfileActivityVersion);
         command.Parameters.AddWithValue("@activityStatisticsSchema", SchemaUpgrade.ActivityStatisticsVersion);
         command.Parameters.AddWithValue("@propertyImagesSchema", SchemaUpgrade.PropertyImagesVersion);
+        command.Parameters.AddWithValue("@directPhotoUploadsSchema", PropertyPhotos.Version);
         command.Parameters.AddWithValue("@requiredStreetSchema", SchemaUpgrade.RequiredStreetVersion);
         command.Parameters.AddWithValue("@propertyDuplicatesSchema", SchemaUpgrade.PropertyDuplicatesVersion);
         command.Parameters.AddWithValue("@wholeSearchRoomsSchema", SchemaUpgrade.WholeSearchRoomsVersion);

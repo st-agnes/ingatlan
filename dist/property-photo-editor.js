@@ -1,5 +1,8 @@
-import {loadPropertyPhotoDraft,savePropertyPhotoDraft,clearPropertyPhotoDraft} from './property-photo-drafts.js';
-import {DEFAULT_PHOTO_CAPACITY,MAX_PAID_PROPERTY_PHOTOS,MAX_PROPERTY_PHOTOS as PHOTO_LIMIT,MAX_PHOTO_UPLOAD_BYTES,normalizePhotoCapacity,photoCapacityCost} from './property-photo-policy.js';
+import {loadPropertyPhotoDraft,savePropertyPhotoDraft,clearPropertyPhotoDraft,normalizeProcessedPropertyPhoto} from './property-photo-drafts.js';
+import {processPropertyPhoto,releasePropertyPhotoProcessor} from './property-photo-processing.js';
+import {validatePropertyPhotoFile} from './property-photo-input.js';
+export {MAX_PROPERTY_PHOTO_BYTES,MAX_PROPERTY_PHOTO_PIXELS,MAX_PROPERTY_PHOTO_EDGE,validatePropertyPhotoFile,inspectPropertyPhoto} from './property-photo-input.js';
+import {DEFAULT_PHOTO_CAPACITY,MAX_PAID_PROPERTY_PHOTOS,MAX_PROPERTY_PHOTOS as PHOTO_LIMIT,normalizePhotoCapacity,photoCapacityCost} from './property-photo-policy.js';
 import {formatCreditPrice} from './credit-pricing.js';
 
 export const MAX_PROPERTY_PHOTOS=PHOTO_LIMIT;
@@ -30,153 +33,8 @@ export function propertyPhotoCapacityPlan(count,currentCapacity=10,requestedCapa
  return {count,currentCapacity:current,photoCapacity:desired,cost:photoCapacityCost(current,desired)};
 }
 
-export const MAX_PROPERTY_PHOTO_BYTES=MAX_PHOTO_UPLOAD_BYTES;
-// Only the older Image fallback needs this decoding bound; originals are resized without a pixel limit.
-export const MAX_PROPERTY_PHOTO_PIXELS=40_000_000;
-export const MAX_PROPERTY_PHOTO_EDGE=1920;
-// Even a modest-size PNG can otherwise take a minute to upload on mobile.
-const propertyPhotoOriginalByteLimit=1024*1024;
-const propertyPhotoQuality=.85;
-const propertyPhotoUploadConcurrency=2;
-const acceptedTypes=new Set(['image/jpeg','image/png','image/webp']);
 const error=(message,code)=>Object.assign(new Error(message),{code});
-const photoDecodeError=()=>error('A fájl nem olvasható fényképként. Válassz másik JPEG, PNG vagy WebP képet.','PHOTO_DECODE_FAILED');
-const photoResizeError=()=>error('A böngésző nem tudta átméretezni ezt a fényképet. Próbáld újabb böngészővel vagy válassz másik képet.','PHOTO_RESIZE_UNAVAILABLE');
-const photoDimensions=(width,height)=>Number.isInteger(width)&&Number.isInteger(height)&&width>0&&height>0;
-const photoText=(bytes,offset,length)=>String.fromCharCode(...bytes.subarray(offset,offset+length));
-
-export function validatePropertyPhotoFile(file){
- if(!file||!Number.isSafeInteger(file.size)||typeof file.arrayBuffer!=='function'||!acceptedTypes.has(file.type))throw error('JPEG, PNG vagy WebP fényképet válassz.','PHOTO_TYPE_INVALID');
- if(file.size<=0)throw error('Az üres fájl nem tölthető fel.','PHOTO_EMPTY');
- return true;
-}
-
-// The first TIFF directory carries orientation. Large metadata payloads are never read in full.
-function photoExifOrientation(bytes){
- let start=photoText(bytes,0,6)==='Exif\0\0'?6:0;
- if(bytes.length<start+8)return null;
- const order=photoText(bytes,start,2);if(order!=='II'&&order!=='MM')return null;
- const little=order==='II',view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
- const u16=offset=>view.getUint16(offset,little),u32=offset=>view.getUint32(offset,little);
- if(u16(start+2)!==42)return null;
- const directory=start+u32(start+4);if(directory<start+8||directory+2>bytes.length)return null;
- const count=u16(directory);if(directory+2+count*12>bytes.length)return null;
- for(let index=0;index<count;index++){
-  const offset=directory+2+index*12;if(u16(offset)!==0x112)continue;
-  if(u16(offset+2)!==3||u32(offset+4)!==1)return null;
-  const orientation=u16(offset+8);return orientation>=1&&orientation<=8?orientation:null;
- }
- return 1;
-}
-
-async function propertyPhotoHeader(file){
- if(typeof file.slice!=='function')throw photoDecodeError();
- let readBytes=0,reads=0,orientation=1;
- const read=async(offset,length)=>{
-  if(!Number.isSafeInteger(offset)||!Number.isSafeInteger(length)||offset<0||length<0||offset+length>file.size||length>65536||(readBytes+=length)>512*1024||++reads>16384)throw photoDecodeError();
-  const bytes=new Uint8Array(await file.slice(offset,offset+length).arrayBuffer());if(bytes.length!==length)throw photoDecodeError();return bytes;
- };
- const exif=async(offset,length)=>{
-  const value=photoExifOrientation(await read(offset,Math.min(length,65536)));
-  // An incomplete EXIF directory cannot safely determine the scaled decoding axis.
-  if(value===null)throw photoDecodeError();orientation=value;
- };
- const first=await read(0,Math.min(file.size,32));let width,height;
- if(first[0]===0xff&&first[1]===0xd8){
-  let offset=2,complete=false;
-  for(let index=0;index<256;index++){
-   let marker=await read(offset,2);if(marker[0]!==0xff)throw photoDecodeError();offset++;
-   while(marker[1]===0xff){marker=await read(offset++,2);}
-   const type=marker[1];offset++;
-   if(type===0xda||type===0xd9){complete=true;break;}
-   if(type===0x01||type>=0xd0&&type<=0xd7)continue;
-   if(type===0x00||type===0xd8)throw photoDecodeError();
-   const lengthBytes=await read(offset,2),length=lengthBytes[0]*256+lengthBytes[1];if(length<2||offset+length>file.size)throw photoDecodeError();
-   if([0xc0,0xc1,0xc2,0xc3,0xc5,0xc6,0xc7,0xc9,0xca,0xcb,0xcd,0xce,0xcf].includes(type)){
-    if(length<8)throw photoDecodeError();const frame=await read(offset+2,5);height=frame[1]*256+frame[2];width=frame[3]*256+frame[4];
-   }else if(type===0xe1&&length>=8){const signature=await read(offset+2,6);if(photoText(signature,0,6)==='Exif\0\0')await exif(offset+2,length-2);}
-   offset+=length;
-  }
-  if(!complete)throw photoDecodeError();
- }else if(first.length>=24&&photoText(first,0,8)==='\x89PNG\r\n\x1a\n'){
-  if(photoText(first,12,4)!=='IHDR')throw photoDecodeError();
-  const view=new DataView(first.buffer,first.byteOffset,first.byteLength);if(view.getUint32(8)!==13)throw photoDecodeError();width=view.getUint32(16);height=view.getUint32(20);
-  let offset=8,complete=false;
-  for(let index=0;index<8192;index++){
-   const chunk=await read(offset,8),length=new DataView(chunk.buffer).getUint32(0),type=photoText(chunk,4,4);if(offset+12+length>file.size)throw photoDecodeError();
-   if(type==='eXIf')await exif(offset+8,length);
-   offset+=12+length;if(type==='IEND'){complete=true;break;}
-  }
-  if(!complete)throw photoDecodeError();
- }else if(first.length>=20&&photoText(first,0,4)==='RIFF'&&photoText(first,8,4)==='WEBP'){
-  const end=new DataView(first.buffer,first.byteOffset,first.byteLength).getUint32(4,true)+8;if(end>file.size)throw photoDecodeError();
-  let offset=12;
-  for(let index=0;offset<end&&index<8192;index++){
-   const chunk=await read(offset,8),length=new DataView(chunk.buffer).getUint32(4,true),type=photoText(chunk,0,4);if(offset+8+length+(length%2)>end)throw photoDecodeError();
-   if(type==='VP8X'){
-    if(length<10)throw photoDecodeError();const frame=await read(offset+8,10);width=1+frame[4]+frame[5]*256+frame[6]*65536;height=1+frame[7]+frame[8]*256+frame[9]*65536;
-   }else if(type==='VP8 '&&!width){
-    if(length<10)throw photoDecodeError();const frame=await read(offset+8,10);if(frame[3]!==0x9d||frame[4]!==1||frame[5]!==0x2a)throw photoDecodeError();width=(frame[6]+frame[7]*256)&0x3fff;height=(frame[8]+frame[9]*256)&0x3fff;
-   }else if(type==='VP8L'&&!width){
-    if(length<5)throw photoDecodeError();const frame=await read(offset+8,5);if(frame[0]!==0x2f)throw photoDecodeError();width=1+frame[1]+((frame[2]&0x3f)<<8);height=1+(frame[2]>>6)+(frame[3]<<2)+((frame[4]&0x0f)<<10);
-   }else if(type==='EXIF')await exif(offset+8,length);
-   offset+=8+length+(length%2);
-  }
-  if(offset!==end)throw photoDecodeError();
- }else throw photoDecodeError();
- if(!photoDimensions(width,height))throw photoDecodeError();
- return orientation>=5&&orientation<=8?{width:height,height:width}:{width,height};
-}
-
-async function propertyPhotoImageFallback(file,header){
- if(header.width*header.height>MAX_PROPERTY_PHOTO_PIXELS||typeof globalThis.Image!=='function'||typeof globalThis.URL?.createObjectURL!=='function')throw photoResizeError();
- const image=new Image(),url=URL.createObjectURL(file);
- try{
-  if(typeof image.decode==='function'){image.src=url;await image.decode();}else await new Promise((resolve,reject)=>{image.onload=resolve;image.onerror=reject;image.src=url;});
-  return {image,width:image.naturalWidth,height:image.naturalHeight,release(){image.onload=null;image.onerror=null;image.src='';URL.revokeObjectURL(url);}};
- }catch(reason){image.onload=null;image.onerror=null;image.src='';URL.revokeObjectURL(url);throw reason;}
-}
-
-async function propertyPhotoDecode(file,header){
- if(typeof globalThis.createImageBitmap==='function'){
-  const options={imageOrientation:'from-image'};
-  if(Math.max(header.width,header.height)>MAX_PROPERTY_PHOTO_EDGE){options[header.width>=header.height?'resizeWidth':'resizeHeight']=MAX_PROPERTY_PHOTO_EDGE;options.resizeQuality='high';}
-  try{
-   const bitmap=await globalThis.createImageBitmap(file,options);
-   if(bitmap.width*bitmap.height>MAX_PROPERTY_PHOTO_PIXELS){bitmap.close();throw photoResizeError();}
-   return {image:bitmap,width:bitmap.width,height:bitmap.height,release(){bitmap.close();}};
-  }catch(reason){if(reason?.code)throw reason;if(header.width*header.height>MAX_PROPERTY_PHOTO_PIXELS)throw photoResizeError();}
- }
- return propertyPhotoImageFallback(file,header);
-}
-
-async function propertyPhotoEncode(decoded){
- const scale=Math.min(1,MAX_PROPERTY_PHOTO_EDGE/Math.max(decoded.width,decoded.height)),width=Math.max(1,Math.round(decoded.width*scale)),height=Math.max(1,Math.round(decoded.height*scale));
- let canvas;
- try{
-  if(typeof globalThis.document?.createElement==='function')canvas=document.createElement('canvas');else if(typeof globalThis.OffscreenCanvas==='function')canvas=new OffscreenCanvas(width,height);else throw photoResizeError();
-  canvas.width=width;canvas.height=height;const context=canvas.getContext('2d');if(!context)throw photoResizeError();
-  context.imageSmoothingEnabled=true;context.imageSmoothingQuality='high';context.drawImage(decoded.image,0,0,width,height);
-  const encode=type=>typeof canvas.convertToBlob==='function'?canvas.convertToBlob({type,quality:propertyPhotoQuality}):new Promise((resolve,reject)=>{if(typeof canvas.toBlob!=='function'){reject(photoResizeError());return;}canvas.toBlob(resolve,type,propertyPhotoQuality);});
-  let file;try{file=await encode('image/webp');}catch{}
-  if(!file||file.type!=='image/webp'){
-   context.globalCompositeOperation='destination-over';context.fillStyle='#fff';context.fillRect(0,0,width,height);file=await encode('image/jpeg');
-  }
-  if(!file?.size||!['image/webp','image/jpeg'].includes(file.type)||file.size>MAX_PROPERTY_PHOTO_BYTES)throw photoResizeError();
-  return {width,height,file};
- }finally{if(canvas){canvas.width=0;canvas.height=0;}}
-}
-
-export async function inspectPropertyPhoto(file){
- validatePropertyPhotoFile(file);let decoded;
- try{
-  const header=await propertyPhotoHeader(file);decoded=await propertyPhotoDecode(file,header);
-  if(!photoDimensions(decoded.width,decoded.height))throw photoDecodeError();
-  if(Math.max(header.width,header.height,decoded.width,decoded.height)<=MAX_PROPERTY_PHOTO_EDGE&&file.size<=propertyPhotoOriginalByteLimit)return {width:decoded.width,height:decoded.height};
-  return await propertyPhotoEncode(decoded);
- }catch(reason){if(reason?.code)throw reason;throw photoDecodeError();}
- finally{decoded?.release();}
-}
+const propertyPhotoUploadConcurrency=2;
 
 function confirmedActivePhotoRights(value,at=Date.now()){
  if(!value||!Number.isInteger(value.photoCapacity)||value.photoCapacity<10||value.photoCapacity>MAX_PROPERTY_PHOTOS||!Array.isArray(value.photoSlots))throw error('A fényképhelyeket még nem aktiváltuk. Fejezd be a fizetést, majd próbáld újra.','PHOTO_PAYMENT_REQUIRED');
@@ -185,10 +43,10 @@ function confirmedActivePhotoRights(value,at=Date.now()){
  return{photoCapacity:value.photoCapacity,photoSlots:slots};
 }
 /** Originals and their immutable upload receipts stay local until the property acknowledges its save. */
-export function createPropertyPhotoSession({scopeId,images=[],photoCapacity=10,basePhotoCapacity=10,photoSlots:initialSlots=null,ownerKey=null,allowOwnerChange=false,upload,onRenew,onProgress=()=>{},onChange=()=>{},onError=()=>{},isCurrent=()=>true,signal,now=Date.now,store={load:loadPropertyPhotoDraft,save:savePropertyPhotoDraft,clear:clearPropertyPhotoDraft},inspect=inspectPropertyPhoto,objectUrls=globalThis.URL}={}){
+export function createPropertyPhotoSession({scopeId,images=[],photoCapacity=10,basePhotoCapacity=10,photoSlots:initialSlots=null,ownerKey=null,allowOwnerChange=false,propertyId=null,upload,cancelUpload,onRenew,onProgress=()=>{},onChange=()=>{},onError=()=>{},isCurrent=()=>true,signal,now=Date.now,store={load:loadPropertyPhotoDraft,save:savePropertyPhotoDraft,clear:clearPropertyPhotoDraft},process=processPropertyPhoto,objectUrls=globalThis.URL}={}){
  if(typeof scopeId!=='string'||!scopeId.trim())throw error('A fényképekhez hiányzik a piszkozat azonosítója.','PHOTO_SCOPE_REQUIRED');
  let currentOwner=owner(ownerKey),disposed=false,invalidated=false,preparing=false,renewing=false,selectionCount=0,selectionProgress=null,selectionNotice=null,revision=0,preparedRevision=null,photos=[],consented=null,consentedCredits=null,chain=Promise.resolve(),pendingController=null,lastMutationError=null,paidCapacity=capacity(basePhotoCapacity),slots=normalizeSlots(initialSlots),progress=null;
- let authoritativeSlots=Array.isArray(initialSlots);const viewUrls=new Map();let viewChanged=()=>{};
+ let authoritativeSlots=Array.isArray(initialSlots);const boundUrls=new Set(images.map(item=>typeof item==='string'?item:item?.url));const viewUrls=new Map();let viewChanged=()=>{};
  if(authoritativeSlots){const verified=confirmedActivePhotoRights({photoCapacity:10+normalizeSlots(initialSlots).filter(slot=>!expired(slot,now())).length,photoSlots:initialSlots},now());paidCapacity=verified.photoCapacity;slots=verified.photoSlots;}else{paidCapacity=10;slots=null;}
  const current=()=>!disposed&&!invalidated&&!signal?.aborted&&isCurrent();
  const assertCurrent=()=>{if(!current())throw cancelled();};
@@ -212,7 +70,7 @@ export function createPropertyPhotoSession({scopeId,images=[],photoCapacity=10,b
   if(purchasedCount>MAX_PAID_PROPERTY_PHOTOS||photoCapacity>MAX_PROPERTY_PHOTOS)throw error('Legfeljebb 100 fizetett fényképhelyed lehet.','PHOTO_LIMIT');
   return {count:entries.length,currentCapacity,photoCapacity,cost,paidCount:purchasedCount,availableSlots:Math.max(0,currentCapacity-nonpaid-activePaidPhotos),remainingPaid:Math.max(0,MAX_PAID_PROPERTY_PHOTOS-purchasedCount)};
  };
- const urlFor=photo=>{if(photo.file){if(!viewUrls.has(photo.id))viewUrls.set(photo.id,objectUrls.createObjectURL(photo.file));return viewUrls.get(photo.id);}return photo.thumbnailUrl||photo.url||'';};
+ const urlFor=photo=>{if(photo.file){if(!viewUrls.has(photo.id))viewUrls.set(photo.id,objectUrls.createObjectURL(photo.processed?.variants.find(variant=>variant.name==='gallery.webp')?.file||photo.file));return viewUrls.get(photo.id);}return photo.thumbnailUrl||photo.url||'';};
  const snapshot=()=>({images:photos.map(photo=>photo.file?urlFor(photo):photo.url),photoCapacity:plan().photoCapacity,photoPurchaseCredits:plan().cost});
  const releaseRemoved=()=>{const ids=new Set(photos.map(photo=>photo.id));for(const [id,url] of viewUrls)if(!ids.has(id)){objectUrls.revokeObjectURL(url);viewUrls.delete(id);}};
  const publish=()=>{if(current()){releaseRemoved();onChange({images:photos.map(photo=>photo.url).filter(Boolean),photoCapacity:plan().photoCapacity,photoPurchaseCredits:plan().cost});viewChanged();}};
@@ -228,10 +86,10 @@ export function createPropertyPhotoSession({scopeId,images=[],photoCapacity=10,b
   photos=photos.map(attachSlot);plan();viewChanged();return snapshot();
  })();
  ready.catch(report);
- const persist=async(next,approval=consented,approvedCredits=consentedCredits)=>{
+ const persist=async(next,approval=consented,approvedCredits=consentedCredits,{notify=true}={})=>{
   assertCurrent();const nextPlan=plan(next),authorized=Number.isInteger(approval)&&approval>=10&&Number.isSafeInteger(approvedCredits)&&approvedCredits>=nextPlan.cost,consentedCapacity=authorized?nextPlan.photoCapacity:null,creditApproval=authorized?nextPlan.cost:null;
   const saved=await store.save(scopeId,{ownerKey:currentOwner,photos:next,photoSlots:slots,photoCapacity:nextPlan.photoCapacity,basePhotoCapacity:nextPlan.currentCapacity,consentedCapacity,consentedCredits:creditApproval,revision});assertCurrent();
-  revision=saved.revision;photos=saved.photos;consented=consentedCapacity;consentedCredits=creditApproval;publish();
+  revision=saved.revision;photos=saved.photos;consented=consentedCapacity;consentedCredits=creditApproval;if(notify)publish();
  };
  const change=(fn,{barrier=true,photoSelection=false}={})=>{const action=chain.then(async()=>{await ready;assertCurrent();if(preparing||renewing)throw error('Várd meg a fényképek módosítását.','PHOTO_UPLOAD_BUSY');const result=await fn();if(barrier)lastMutationError=null;return result;});chain=action.catch(()=>{});return action.catch(reason=>{if(photoSelection)reason.photoSelection=true;if(barrier)lastMutationError=reason;throw report(reason);});};
  const add=(files,{paid=false}={})=>{
@@ -246,7 +104,9 @@ export function createPropertyPhotoSession({scopeId,images=[],photoCapacity=10,b
    const additions=[];
    for(const [index,file] of accepted.entries()){
     selectionTo({phase:'processing',completed:index,total,current:index+1,name:file.name||'Fénykép',percent:Math.round(index/total*100)});
-    validatePropertyPhotoFile(file);const {file:optimizedFile,...dimensions}=await inspect(file);assertCurrent();const storedFile=optimizedFile||file;if(storedFile.size>MAX_PROPERTY_PHOTO_BYTES)throw error('A böngésző nem tudta megfelelő méretűre alakítani a fényképet. Válassz másik képet.','PHOTO_RESIZE_UNAVAILABLE');additions.push({id:uuid(),file:storedFile,name:file.name||'Fénykép',type:storedFile.type,size:storedFile.size,...dimensions});
+    validatePropertyPhotoFile(file);const id=uuid(),controller=new AbortController();pendingController=controller;const abort=()=>controller.abort();signal?.addEventListener('abort',abort,{once:true});let processed;
+    try{processed=normalizeProcessedPropertyPhoto(await process(file,{signal:controller.signal,onProgress:stage=>selectionTo({...selectionProgress,stage})}));assertCurrent();}finally{signal?.removeEventListener('abort',abort);if(pendingController===controller)pendingController=null;}
+    additions.push({id,file,name:file.name||'Fénykép',type:file.type,size:file.size,width:processed.width,height:processed.height,processed});
     selectionTo({phase:'processing',completed:index+1,total,current:index+1,name:file.name||'Fénykép',percent:Math.round((index+1)/total*100)});
    }
    selectionTo({phase:'saving',completed:total,total,current:total,name:'',percent:100});
@@ -254,7 +114,7 @@ export function createPropertyPhotoSession({scopeId,images=[],photoCapacity=10,b
    if(nextPlan.cost>approvedBudget)throw error('A képhelyek díja időközben megváltozott. Válaszd ki újra a fizetett képeket.','PHOTO_CAPACITY_CONSENT_REQUIRED');
    if(paid)await persist(next,nextPlan.photoCapacity,nextPlan.cost);else await persist(next);
   },{photoSelection:true}).catch(reason=>{selectionTo({...selectionProgress,phase:'error'});throw reason;}).finally(()=>{
-   selectionCount--;if(!selectionCount){const failed=selectionProgress?.phase==='error';if(!failed)selectionProgress=null;if(current())onProgress({phase:failed?'selection-error':'selection-done',completed:0,total:0});}if(current())viewChanged();
+   releasePropertyPhotoProcessor();selectionCount--;if(!selectionCount){const failed=selectionProgress?.phase==='error';if(!failed)selectionProgress=null;if(current())onProgress({phase:failed?'selection-error':'selection-done',completed:0,total:0});}if(current())viewChanged();
   });
   chain=operation.catch(()=>{});return operation;
  };
@@ -264,7 +124,15 @@ export function createPropertyPhotoSession({scopeId,images=[],photoCapacity=10,b
   getPlan:()=>({...plan(),consented:plan().cost===0||consented===plan().photoCapacity&&consentedCredits===plan().cost,confirmed:plan().cost===0||consented===plan().photoCapacity&&consentedCredits===plan().cost}),
   getPhotos:()=>{let free=0;return photos.map((photo,index)=>{const isPaid=!!photo.slotId||free++>=10;return {id:photo.id,name:photo.name||'Fénykép',src:urlFor(photo),index,local:!!photo.file,uploaded:!!photo.file&&!!photo.url&&photo.uploadedOwnerKey===currentOwner,slotId:photo.slotId??null,expiresAt:photo.expiresAt??null,expired:!!photo.slotId&&expired(photo,now()),isPaid};});},
   getProgress:()=>progress,getSelectionProgress:()=>selectionProgress?{...selectionProgress}:null,getSelectionNotice:()=>selectionNotice?{...selectionNotice}:null,isSelecting:()=>selectionCount>0,isPreparing:()=>preparing||renewing||selectionCount>0,addFiles:files=>add(files),addPaidFiles:files=>add(files,{paid:true}),moveTo,
-  remove:id=>change(async()=>{if(photos.some(photo=>photo.id===id))await persist(photos.filter(photo=>photo.id!==id));}),
+  remove:id=>change(async()=>{const photo=photos.find(photo=>photo.id===id);if(!photo)return;
+   if(photo.reservation&&!boundUrls.has(photo.url)){
+    if(typeof cancelUpload!=='function')throw error('A fénykép eltávolítása most nem sikerült. Próbáld újra.','PHOTO_UPLOAD_CANCEL_REQUIRED');
+    // Record removal intent first: a lost local deletion acknowledgement must
+    // never replay an explicitly canceled server reservation.
+    await persist(photos.map(item=>item.id===id?{...item,cancelPending:true}:item));
+    await cancelUpload(photo.reservation.id,{propertyId:photo.reservation.propertyId,requestId:photo.id});assertCurrent();
+   }
+   await persist(photos.filter(photo=>photo.id!==id));}),
   move:(id,direction)=>{const from=photos.findIndex(photo=>photo.id===id);return [-1,1].includes(direction)?moveTo(id,from+direction):Promise.resolve();},
   // Retained for old saved drafts; there is no separate place-purchase control.
   setPhotoCapacity:()=>change(()=>persist(photos)),
@@ -273,7 +141,7 @@ export function createPropertyPhotoSession({scopeId,images=[],photoCapacity=10,b
   async validateForSave(){await api.flush();const desired=plan();if(desired.cost>0&&(consented!==desired.photoCapacity||consentedCredits!==desired.cost))throw report(error(`A fizetett képekhez ${desired.cost} kredit (${formatCreditPrice(desired.cost)}) szükséges. Válaszd ki újra a fizetett képeket.`,'PHOTO_CAPACITY_CONSENT_REQUIRED'));return api.getPlan();},
   setActivePhotoRights:property=>change(async()=>{
    if(!currentOwner||property?.ownerId!==currentOwner||typeof property.id!=='string'||!property.id)throw error('A fényképhelyek másik fiókhoz tartoznak.','PHOTO_PAYMENT_REQUIRED');
-   const verified=confirmedActivePhotoRights(property,now());slots=verified.photoSlots;paidCapacity=verified.photoCapacity;authoritativeSlots=true;await persist(photos.map(attachSlot));return api.getPlan();
+   const verified=confirmedActivePhotoRights(property,now());if(Array.isArray(property.images)){boundUrls.clear();for(const url of property.images)boundUrls.add(url);}slots=verified.photoSlots;paidCapacity=verified.photoCapacity;authoritativeSlots=true;await persist(photos.map(attachSlot));return api.getPlan();
   }),
   async setOwnerKey(value){const next=owner(value);if(currentOwner&&next!==currentOwner){invalidated=true;pendingController?.abort();throw cancelled();}return change(async()=>{if(next===currentOwner)return;currentOwner=next;await persist(photos);return snapshot();});},
   renew:id=>change(async()=>{
@@ -286,13 +154,15 @@ export function createPropertyPhotoSession({scopeId,images=[],photoCapacity=10,b
     slots=normalizeSlots(property.photoSlots);const next=photos.map(item=>{const {renewalRequestId,...kept}=item;return attachSlot(kept);});await persist(next);
    }finally{renewing=false;pendingController=null;if(current())viewChanged();}
   },{barrier:false}),
-  prepareForSave(){const operation=chain.then(async()=>{
+  prepareForSave({propertyId:targetPropertyId=propertyId}={}){const operation=chain.then(async()=>{
    await ready;assertCurrent();if(lastMutationError)throw lastMutationError;const desired=plan();if(desired.cost>0&&(consented!==desired.photoCapacity||consentedCredits!==desired.cost))throw report(error(`A fizetett képekhez ${desired.cost} kredit (${formatCreditPrice(desired.cost)}) szükséges. Válaszd ki újra a fizetett képeket.`,'PHOTO_CAPACITY_CONSENT_REQUIRED'));
    if(photos.some(photo=>photo.file)&&(!currentOwner||typeof upload!=='function'))throw report(error('A fényképek feltöltéséhez jelentkezz be. A kiválasztott képeket megőriztük.','PHOTO_AUTH_REQUIRED'));
    if(!authoritativeSlots||desired.cost>0)throw report(error('A fényképhelyeket még nem aktiváltuk. Fejezd be a fizetést, majd próbáld újra.','PHOTO_PAYMENT_REQUIRED'));
+   if(photos.some(photo=>photo.cancelPending))throw report(error('Egy fénykép eltávolítása még nem fejeződött be. Távolítsd el újra, majd folytasd a mentést.','PHOTO_UPLOAD_CANCEL_PENDING'));
+   if(photos.some(photo=>photo.file)&&(typeof targetPropertyId!=='string'||!targetPropertyId.trim()||targetPropertyId.length>200))throw report(error('A fényképekhez hiányzik a létrehozott ingatlan azonosítója. Próbáld újra.','PHOTO_PROPERTY_REQUIRED'));
    preparing=true;pendingController=new AbortController();const abort=()=>pendingController?.abort();signal?.addEventListener('abort',abort,{once:true});
    const capturedOwner=currentOwner,selected=photos.filter(photo=>photo.file).map((photo,index)=>({photo,current:index+1})),total=selected.length;
-   const uploadedForOwner=photo=>!!photo.file&&!!photo.url&&photo.uploadedOwnerKey===capturedOwner;
+   const uploadedForOwner=photo=>!!photo.file&&!!photo.url&&photo.uploadedOwnerKey===capturedOwner&&(!photo.uploadContext||photo.uploadContext.propertyId===targetPropertyId);
    const pending=selected.filter(entry=>!uploadedForOwner(entry.photo)),activeUploads=new Map();
    let completed=photos.filter(uploadedForOwner).length,cursor=0,firstFailure=null,receiptChain=Promise.resolve();
    const assertUploadCurrent=()=>{assertCurrent();if(currentOwner!==capturedOwner)throw cancelled();};
@@ -302,6 +172,9 @@ export function createPropertyPhotoSession({scopeId,images=[],photoCapacity=10,b
     const retrying=[...activeUploads.values()].find(detail=>detail.retryAttempt);
     const detail=firstFailure?.detail||(preferred?.retryAttempt?preferred:null)||retrying||preferred||activeUploads.values().next().value||(pending[cursor]?{current:pending[cursor].current,name:pending[cursor].photo.name}:null);
     progressTo({completed,total,current:detail?.current??Math.min(completed+1,total),name:detail?.name||'',percent:total?Math.round(completed/total*100):100,active:activeUploads.size,phase:'uploading',...(detail?.retryAttempt?{retryAttempt:detail.retryAttempt,retryLimit:detail.retryLimit}:{})});
+   };
+   const keepLocal=(entry,value)=>{
+    const saving=receiptChain.then(async()=>{assertUploadCurrent();if(!photos.some(photo=>photo.id===entry.photo.id&&photo.file))throw cancelled();await persist(photos.map(photo=>photo.id===entry.photo.id?{...photo,...value}:photo),consented,consentedCredits,{notify:false});});receiptChain=saving.catch(()=>{});return saving;
    };
    const keepReceipt=(entry,uploaded,url)=>{
     // IndexedDB revisions and parent change notifications commit in one order,
@@ -322,12 +195,15 @@ export function createPropertyPhotoSession({scopeId,images=[],photoCapacity=10,b
      try{
       assertUploadCurrent();entry=pending[cursor++];if(!entry)return;
       detail={current:entry.current,name:entry.photo.name,networkPending:true};activeUploads.set(entry.photo.id,detail);uploadProgress(detail);
-      const photo=entry.photo,uploadFile=typeof globalThis.File==='function'&&photo.file.name!==photo.name?new File([photo.file],photo.name,{type:photo.type||photo.file.type}):photo.file;
+      let photo=photos.find(item=>item.id===entry.photo.id);
+      if(!photo.processed){const processed=normalizeProcessedPropertyPhoto(await process(photo.file,{signal:pendingController.signal}));assertUploadCurrent();await keepLocal(entry,{processed,width:processed.width,height:processed.height});photo=photos.find(item=>item.id===photo.id);}
+      if(photo.uploadContext&&(photo.uploadContext.ownerKey!==capturedOwner||photo.uploadContext.propertyId!==targetPropertyId))throw error('A fénykép másik hirdetés feltöltéséhez tartozik. Válaszd ki újra.','PHOTO_PROPERTY_MISMATCH');
+      if(!photo.uploadContext){await keepLocal(entry,{uploadContext:{ownerKey:capturedOwner,propertyId:targetPropertyId,retainedImages:photos.filter(item=>item.url&&(!item.file||uploadedForOwner(item)&&!item.uploadContext)).map(item=>item.url)}});photo=photos.find(item=>item.id===photo.id);}
       const onRetry=({attempt,maxAttempts}={})=>{
        if(activeUploads.get(photo.id)!==detail||!detail.networkPending||!current()||currentOwner!==capturedOwner||pendingController?.signal.aborted||!Number.isSafeInteger(attempt)||!Number.isSafeInteger(maxAttempts)||attempt<2||maxAttempts<attempt)return;
        detail.retryAttempt=attempt;detail.retryLimit=maxAttempts;uploadProgress(detail);
       };
-      const uploaded=await upload(uploadFile,{requestId:photo.id,signal:pendingController.signal,onRetry});detail.networkPending=false;delete detail.retryAttempt;delete detail.retryLimit;assertUploadCurrent();
+      const uploaded=await upload({...photo.processed,name:photo.name},{propertyId:targetPropertyId,retainedImages:photo.uploadContext.retainedImages,requestId:photo.id,signal:pendingController.signal,onRetry,onReservation:reservation=>keepLocal(entry,{reservation:{id:reservation.id,propertyId:targetPropertyId,expiresAt:reservation.expiresAt}})});detail.networkPending=false;delete detail.retryAttempt;delete detail.retryLimit;assertUploadCurrent();
       const url=safeUrl(uploaded?.url);if(!url)throw error('A fényképfeltöltés nem adott használható képcímet. Próbáld újra.','PHOTO_UPLOAD_INVALID');
       await keepReceipt(entry,uploaded,url);
      }catch(reason){rememberFailure(reason,detail);}
@@ -349,10 +225,10 @@ export function createPropertyPhotoSession({scopeId,images=[],photoCapacity=10,b
     completed=photos.filter(uploadedForOwner).length;
     const detail=firstFailure?.detail,failed=detail?{completed,total,current:detail.current,name:detail.name}:null;
     progressTo({...progress,...failed,completed,active:0,phase:'error'});throw report(uploadFailure(reason,failed));
-   }finally{signal?.removeEventListener('abort',abort);preparing=false;pendingController=null;if(current())viewChanged();}
+   }finally{signal?.removeEventListener('abort',abort);preparing=false;pendingController=null;releasePropertyPhotoProcessor();if(current())viewChanged();}
    });chain=operation.catch(()=>{});return operation;},
   async commit(){await chain;await ready;assertCurrent();await store.clear(scopeId,{ownerKey:currentOwner,revision:preparedRevision??revision});revision=0;preparedRevision=null;},
-  onViewChange(callback){viewChanged=callback;},cleanup(){if(current()&&selectionCount>0)onProgress({phase:'selection-done',completed:0,total:0});disposed=true;pendingController?.abort();for(const url of viewUrls.values())objectUrls.revokeObjectURL(url);viewUrls.clear();viewChanged=()=>{};},dispose(){api.cleanup();}
+  onViewChange(callback){viewChanged=callback;},cleanup(){if(current()&&selectionCount>0)onProgress({phase:'selection-done',completed:0,total:0});disposed=true;pendingController?.abort();releasePropertyPhotoProcessor();for(const url of viewUrls.values())objectUrls.revokeObjectURL(url);viewUrls.clear();viewChanged=()=>{};},dispose(){api.cleanup();}
  };
  return api;
 }
@@ -512,6 +388,6 @@ export async function prepareStoredPropertyPhotos(scopeId,options={}){
  const verified=confirmedActivePhotoRights({photoCapacity:options.basePhotoCapacity,photoSlots:options.photoSlots},typeof options.now==='function'?options.now():Date.now());
  const fallback={images:[...(options.images||[])],photoCapacity:verified.photoCapacity,photoPurchaseCredits:0};
  if(!options.store&&!globalThis.indexedDB?.open){const expiredUrls=new Set(verified.photoSlots.filter(slot=>expired(slot,Date.now())).map(slot=>slot.url));if(fallback.images.filter(url=>!expiredUrls.has(url)).length>verified.photoCapacity)throw error('A fényképhelyeket még nem aktiváltuk. Fejezd be a fizetést, majd próbáld újra.','PHOTO_PAYMENT_REQUIRED');return fallback;}
- const session=createPropertyPhotoSession({...options,scopeId,onChange:()=>{},onError:()=>{}});try{await session.ready;return await session.prepareForSave();}finally{session.cleanup();}
+ const session=createPropertyPhotoSession({...options,scopeId,onChange:()=>{},onError:()=>{}});try{await session.ready;return await session.prepareForSave({propertyId:options.propertyId});}finally{session.cleanup();}
 }
 export async function commitStoredPropertyPhotos(scopeId,options={}){if(globalThis.indexedDB?.open)await clearPropertyPhotoDraft(scopeId,options);}

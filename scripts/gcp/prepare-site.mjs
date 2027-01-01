@@ -23,7 +23,138 @@ codeFiles.add('credit-pricing.js');
 codeFiles.add('email-account.js');
 codeFiles.add('email-notification-entry.js');
 for(const name of ['commercial-attributes.js','photo-upload-progress.js','photo-upload-progress.css'])codeFiles.add(name);
-for (const name of ['property-photo-editor.js', 'property-photo-editor.css', 'property-photo-drafts.js', 'property-photo-gallery.js', 'property-photo-gallery.css', 'property-photo-policy.js']) codeFiles.add(name);
+for (const name of ['property-photo-editor.js', 'property-photo-editor.css', 'property-photo-drafts.js', 'property-photo-gallery.js', 'property-photo-gallery.css', 'property-photo-policy.js', 'property-photo-input.js', 'property-photo-processing.js', 'property-photo-processing-core.js', 'property-photo-worker.js']) codeFiles.add(name);
+// Pin reviewed OCR/encoder bytes independently of each shipped provenance manifest.
+export const PHOTO_PROCESSING_VENDOR_RELEASES = Object.freeze({
+  "photo-ocr": {
+    "metadata": {
+      "schemaVersion": 1,
+      "tesseractJs": "7.0.0",
+      "core": "7.0.0",
+      "model": "eng tessdata_fast 4.1.0",
+      "mode": "LSTM-only, runtime-detected SIMD, same-origin worker and assets"
+    },
+    "files": {
+      "tesseract.min.js": {
+        "bytes": 62961,
+        "sha256": "000c27d9cd0def655f77b36c72a389c0ab13793aa31cb4d7aab56d09c0afbc7e"
+      },
+      "worker.min.js": {
+        "bytes": 111307,
+        "sha256": "576b7df7e3393e137e51849357c9adb53fe7ac1bb69bfa06cf3d61520f182c6d"
+      },
+      "tesseract.min.js.LICENSE.txt": {
+        "bytes": 149,
+        "sha256": "cdf963ced7d25a0f98901a547647b4d6e2dbe0197fd78c87a059a87b0e542fe2"
+      },
+      "worker.min.js.LICENSE.txt": {
+        "bytes": 466,
+        "sha256": "45f54171aeaa1d10c0c1a66f374b7bba1f02472b1487fbe892eec04f840002ac"
+      },
+      "LICENSE-tesseract-js.md": {
+        "bytes": 11357,
+        "sha256": "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1"
+      },
+      "tesseract-core-lstm.js": {
+        "bytes": 89261,
+        "sha256": "6510efc4e8b45c5465df30679b9911ffe0071cd2ee982fa064e6f5136ef2de85"
+      },
+      "tesseract-core-lstm.wasm": {
+        "bytes": 2855361,
+        "sha256": "66b17df6e20c5329a17ffa9c202a47eaa3e32500b253d4c7f38e7f2bc01457c3"
+      },
+      "tesseract-core-simd-lstm.js": {
+        "bytes": 89271,
+        "sha256": "e48e2f02ddae3716c8dd24bf41cd290d4efa96892d689cdc4013c2545d63f469"
+      },
+      "tesseract-core-simd-lstm.wasm": {
+        "bytes": 2857601,
+        "sha256": "34e8d50cac216427d86bf397d610fdd9f49492539bbcdfbfccc4eda20c810bea"
+      },
+      "LICENSE-tesseract-core.txt": {
+        "bytes": 11358,
+        "sha256": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08"
+      },
+      "eng.traineddata.gz": {
+        "bytes": 1967599,
+        "sha256": "f1c22599ed6fd3eb821d87fdb43e09f98b61179a4abe38c43cfca2cdcb9f5ec2",
+        "decodedBytes": 4113088,
+        "decodedSha256": "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2"
+      },
+      "sha256.min.js": {
+        "bytes": 9229,
+        "sha256": "4b53da9acab6a5d4010107be2025002fe1a22da64804dd5200b46895cb899219"
+      },
+      "LICENSE-js-sha256.txt": {
+        "bytes": 1076,
+        "sha256": "0fea2e0cffe72ee17adc25c42e55daf5c87c6e9cd5b3362ee4213890bda0ee7c"
+      },
+      "LICENSE-tesseract.txt": {
+        "bytes": 11358,
+        "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+      },
+      "LICENSE-leptonica.txt": {
+        "bytes": 1280,
+        "sha256": "edb56adaa0597ef0dbf9f1fba41a0cd9d47bb75fbee5674eb529ead0194d9b50"
+      }
+    }
+  },
+  "photo-webp": {
+    "metadata": {
+      "schemaVersion": 1,
+      "package": "@jsquash/webp",
+      "version": "2.1.0",
+      "tarball": "https://registry.npmjs.org/@jsquash/webp/-/webp-2.1.0.tgz",
+      "integrity": "sha512-mlt1U6XOF3m1szcs2f70ZuwRZxqC5un52uMVYazJyEq+TERi/hQPQKHSZbBSr2TbfIB2eJxTgpTh8G8brcfiaw=="
+    },
+    "files": {
+      "encode.js": {
+        "bytes": 434,
+        "sha256": "cb7f47dffb19258b7103cc2767b7238e147979679753d881f94680c5e67a2f00"
+      },
+      "encode.core.js": {
+        "bytes": 1150,
+        "sha256": "f603e32fe893455e00830edb079765964490a3d28ed9f3b838451ecf033578ef"
+      },
+      "codec.js": {
+        "bytes": 2598,
+        "sha256": "b67199eeb36a18243ec9e981e757026e2fa1d7fb48eda2b41f8889f8d56224d1"
+      },
+      "features.js": {
+        "bytes": 993,
+        "sha256": "0672e0da34d351ae6cfe895271a768b4e076490796e848905c502c43275edb4a"
+      },
+      "meta.js": {
+        "bytes": 1060,
+        "sha256": "bc34d9832efee0915572e56759853280723f225f5d24649b920dd995ec819a62"
+      },
+      "LICENSE": {
+        "bytes": 11343,
+        "sha256": "8c3690b09c168f196446cf5904332023bbc15eb92b6a7cee470ac829e6a65d20"
+      },
+      "codec/enc/webp_enc.js": {
+        "bytes": 32338,
+        "sha256": "52dae0aafa5bc10e3ca01487af0534158031842d8f630b3a9edcd6f7e6274909"
+      },
+      "codec/enc/webp_enc.wasm": {
+        "bytes": 293535,
+        "sha256": "01ad66d904b43c8f8367405a2ddce8d5533b9c49e3fc10fad81706353259dbdc"
+      },
+      "codec/enc/webp_enc_simd.js": {
+        "bytes": 32348,
+        "sha256": "343fe30473ac610bee8bfb03a21dcad859cb52a994919b194c57d63897910bd4"
+      },
+      "codec/enc/webp_enc_simd.wasm": {
+        "bytes": 340102,
+        "sha256": "819793ce8a11cee0de45defbf99d9282422c5799a76679fe7dd6ced0ec57b707"
+      }
+    }
+  }
+});
+for(const [directory,release] of Object.entries(PHOTO_PROCESSING_VENDOR_RELEASES)){
+  codeFiles.add(`vendor/${directory}/provenance.json`);
+  for(const name of Object.keys(release.files))codeFiles.add(`vendor/${directory}/${name}`);
+}
 const mapCityFile = /^data\/map\/city-[a-f0-9]{20}\.json$/;
 const mapTownFile = /^data\/map\/town-[a-f0-9]{20}\.json$/;
 // Verified from the integrity-checked public npm 6.19.0 archive. Pin the bytes
@@ -139,6 +270,10 @@ export function hostingConfig(config) {
       {key: 'X-Robots-Tag', value: 'noindex, nofollow'}
     ]}, {source: '**/*.mjs', headers: [
       {key: 'Content-Type', value: 'text/javascript; charset=utf-8'}
+    ]}, {source: '**/*.wasm', headers: [
+      {key: 'Content-Type', value: 'application/wasm'}
+    ]}, {source: '**/*.gz', headers: [
+      {key: 'Content-Type', value: 'application/gzip'}
     ]}],
     // Keep every dynamic public/API path in ONE pinned rewrite: Firebase CLI
     // replaces the same service concurrently if separate rewrites repeat it.
@@ -219,6 +354,27 @@ async function validateMapLibre(source) {
     if (!declared || content.length !== expected.bytes || declared.bytes !== expected.bytes
       || digest !== expected.sha256 || declared.sha256 !== expected.sha256 || declared.gitBlob !== gitBlob) {
       throw new Error(`MapLibre asset does not match the pinned release: ${name}.`);
+    }
+  }
+}
+
+async function validatePhotoVendors(source) {
+  for (const [directory, release] of Object.entries(PHOTO_PROCESSING_VENDOR_RELEASES)) {
+    let provenance;
+    try { provenance = JSON.parse(await readFile(join(source, 'vendor', directory, 'provenance.json'), 'utf8')); }
+    catch { throw new Error('Invalid photo processing release provenance.'); }
+    if (!provenance || Object.entries(release.metadata).some(([key, value]) => provenance[key] !== value)
+      || !Array.isArray(provenance.files) || provenance.files.length !== Object.keys(release.files).length) {
+      throw new Error('Photo processing provenance does not match the pinned release.');
+    }
+    const declared = new Map(provenance.files.map(entry => [entry?.file, entry]));
+    if (declared.size !== provenance.files.length) throw new Error('Duplicate photo processing provenance entry.');
+    for (const [name, expected] of Object.entries(release.files)) {
+      const entry = declared.get(name), content = await readFile(join(source, 'vendor', directory, name));
+      if (!entry || Object.entries(expected).some(([key, value]) => entry[key] !== value)
+        || content.length !== expected.bytes || createHash('sha256').update(content).digest('hex') !== expected.sha256) {
+        throw new Error(`Photo processing asset does not match the pinned release: ${directory}/${name}.`);
+      }
     }
   }
 }
@@ -363,6 +519,7 @@ export async function prepareSite({config, source = join(projectRoot, 'dist'), o
   const filesByKey = new Map(files.map(file => [file.key, file]));
   for (const required of codeFiles) if (!files.some(file => file.key === required)) throw new Error(`Missing frontend file ${required}.`);
   await validateMapLibre(source);
+  await validatePhotoVendors(source);
   const mapIndex = JSON.parse(await readFile(join(source, 'data/map/index.json'), 'utf8'));
   if (mapIndex.schemaVersion !== 1 || !Array.isArray(mapIndex.cities) || !mapIndex.cities.length) throw new Error('Invalid neighborhood map manifest.');
   const listed = new Set();

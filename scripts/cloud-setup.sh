@@ -2,23 +2,6 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-export TESSDATA_PREFIX="${TESSDATA_PREFIX:-/usr/share/tesseract-ocr/5/tessdata}"
-export OMP_THREAD_LIMIT=1
-for ocr_native_library in libtesseract.so.5 libgomp.so.1; do
-  if ! command -v ldconfig >/dev/null 2>&1 || ! ldconfig -p 2>/dev/null | awk -v library="$ocr_native_library" '$1 == library { found = 1 } END { exit !found }'; then
-    printf 'Native photo OCR requires %s. On Debian/Ubuntu: sudo apt-get update && sudo apt-get install --no-install-recommends libtesseract5 tesseract-ocr-eng libgomp1 fonts-dejavu-core. Rebuild the supplied devcontainer, or see docs/PHOTO-OCR.md.\n' "$ocr_native_library" >&2
-    exit 1
-  fi
-done
-if [ ! -r "$TESSDATA_PREFIX/eng.traineddata" ]; then
-  echo "Native photo OCR requires readable $TESSDATA_PREFIX/eng.traineddata. Install tesseract-ocr-eng or set TESSDATA_PREFIX to its tessdata directory; see docs/PHOTO-OCR.md." >&2
-  exit 1
-fi
-if [ "${1:-}" = '--check-photo-ocr' ]; then
-  printf '%s\n' 'Native photo OCR dependencies are available.'
-  exit 0
-fi
-
 if ! command -v node >/dev/null 2>&1; then
   echo 'Node.js 20+ is required. The supplied devcontainer installs Node.js 22 automatically.' >&2
   exit 1

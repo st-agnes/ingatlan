@@ -35,7 +35,7 @@ const browserFiles=[
  'tests/browser.test.mjs','tests/street-search-browser.test.mjs','tests/attributes-browser.test.mjs',
  'tests/areas-browser.test.mjs','tests/neighborhood-search-browser.test.mjs','tests/neighborhood-map-browser.test.mjs',
  'tests/wizard-dock-browser.test.mjs','tests/seller-form-browser.test.mjs','tests/broker-browser.test.mjs',
- 'tests/interaction-browser.test.mjs','tests/connection-requests-browser.test.mjs','tests/matching-browser.test.mjs','tests/seller-feedback-browser.test.mjs','tests/conversation-layout-browser.test.mjs','tests/property-photo-browser.test.mjs',
+ 'tests/interaction-browser.test.mjs','tests/connection-requests-browser.test.mjs','tests/matching-browser.test.mjs','tests/seller-feedback-browser.test.mjs','tests/conversation-layout-browser.test.mjs','tests/property-photo-browser.test.mjs','tests/property-photo-processing-browser.test.mjs',
  'tests/onboarding-browser.test.mjs','tests/landing-refund-browser.test.mjs','tests/tab-resume-browser.test.mjs',
  'tests/activity-notifications-browser.test.mjs','tests/public-listings-browser.test.mjs'
 ];
@@ -117,8 +117,9 @@ test('real UI flows run once in the scoped integration job with their current AP
 });
 
 test('offline Node contracts run exactly once under static checks, without an API build dependency',()=>{
- const commands=runText(jobs['static-checks']).split('\n').map(line=>line.trim()).filter(line=>/^node tests\/[^\s]+\.mjs(?:\s|$)/.test(line));
+ const commands=runText(jobs['static-checks']).split('\n').map(line=>line.trim()).filter(line=>/^node(?: --test)? tests\/[^\s]+\.mjs(?:\s|$)/.test(line));
  assert.ok(commands.includes('node tests/onboarding.test.mjs'));assert.ok(commands.includes('node tests/gcp-deployment.test.mjs'));
+ assert.ok(commands.includes('node --test tests/property-photo-processing-core.test.mjs'));
  assert.equal(new Set(commands).size,commands.length,'The static suite must not repeat its own offline contracts');
  for(const command of commands){
   const owners=Object.entries(jobs).flatMap(([id,job])=>runText(job).split('\n').filter(line=>line.trim()===command).map(()=>id));
@@ -172,9 +173,9 @@ test('email backend unit mode runs one compilation without a MySQL service, API 
  assert.doesNotMatch(unitCommands,/Layer=Database|\bdocker\b|\bnode\b|scripts\/dev\.mjs|setup-email-capture|playwright/);
  for(const step of steps.filter(step=>!unit.includes(step)))assert.ok(step.if?.includes("needs.plan.outputs.backend_mode == 'integration'"),step.name||step.uses);
  const integrationBuilds=selected('integration').filter(step=>step.run?.includes('dotnet build '));
- assert.equal(integrationBuilds.length,2,'The manual benchmark is compiled separately, reusing the already built API');
+ assert.equal(integrationBuilds.length,1,'All API and database facts reuse the same compiled test assembly');
  assert.equal(integrationBuilds.filter(step=>step.run.includes('dotnet build backend/Otthonra.Tests/')).length,1);
- assert.match(integrationBuilds.find(step=>step.name==='Compile the manual photo OCR benchmark without rebuilding the API').run,/dotnet build backend\/Otthonra.PhotoBench\/Otthonra.PhotoBench.csproj --configuration Release --no-restore --no-dependencies/);
+ assert.doesNotMatch(runText(job),/Otthonra\.PhotoBench|manual photo OCR benchmark/);
  assert.equal(selected('integration').filter(step=>step.run?.includes('dotnet test ')).length,2);
  const result=unit.find(step=>step.uses==='actions/upload-artifact@v4');
  assert.equal(backendValue(result.with.name,'unit'),'dotnet-test-results-unit');
@@ -227,12 +228,14 @@ test('API unit and real database facts use complementary filters on the existing
   }
  }
  assert.deepEqual(facts.sort(),[
+  'DirectUploadCancellationWaitsForSignedExpiryAndGarbageRemovesLateWritesWithoutReusingReceipts',
   'FreshCachingSha2AuthenticationOverLoopbackTcpRequiresPublicKeyRetrieval',
   'MySqlCanonicalPrimaryKeysKeepKomloAndKomloDistinct',
-  'PendingDuplicateKeepsItsLeaseAndExactByteIdentityWhileTheFirstUploadWaitsForR2',
   'PrivateDuplicateLinksAreConcurrentMonotonicPagedAndDeploymentBackfillIsResumable',
   'RealMySqlArmsOnceRunsRealLifecycleAndDiscoveryAndFencesANewerReset',
+  'RealMySqlCompletionSupportsPartialRetryLostAcknowledgementAndFullPaidReplacementWithoutRenewing',
   'RealMySqlExpiresRenewsAndPurgesPaidPhotosExactlyOnce',
+  'RealMySqlReservationsAuthorizeBeforePresigningAndConcurrentClaimsCannotOversubscribe',
   'RealMySqlSerializesCapacityChargesAndAssetOwnershipWhileR2UsesAnInMemoryTransport',
   'StaleEditorsRestoreTheirExplicitLocationListsWithoutResurrectingOtherEditorsLinks'
  ]);
@@ -248,7 +251,9 @@ test('the actual TRX partition proof rejects lost, repeated, skipped or cross-la
   'Otthonra.Tests.MatchingGeographyTests.MySqlCanonicalPrimaryKeysKeepKomloAndKomloDistinct',
   'Otthonra.Tests.PropertyPhotosTests.RealMySqlSerializesCapacityChargesAndAssetOwnershipWhileR2UsesAnInMemoryTransport',
   'Otthonra.Tests.PropertyPhotoTermsTests.RealMySqlExpiresRenewsAndPurgesPaidPhotosExactlyOnce',
-  'Otthonra.Tests.PropertyPhotoUploadConcurrencyTests.PendingDuplicateKeepsItsLeaseAndExactByteIdentityWhileTheFirstUploadWaitsForR2',
+  'Otthonra.Tests.PropertyPhotoUploadConcurrencyTests.RealMySqlReservationsAuthorizeBeforePresigningAndConcurrentClaimsCannotOversubscribe',
+  'Otthonra.Tests.PropertyPhotoUploadConcurrencyTests.RealMySqlCompletionSupportsPartialRetryLostAcknowledgementAndFullPaidReplacementWithoutRenewing',
+  'Otthonra.Tests.PropertyPhotosTests.DirectUploadCancellationWaitsForSignedExpiryAndGarbageRemovesLateWritesWithoutReusingReceipts',
   'Otthonra.Tests.PropertyDuplicateDatabaseTests.PrivateDuplicateLinksAreConcurrentMonotonicPagedAndDeploymentBackfillIsResumable',
   'Otthonra.Tests.TestEmailScenariosTests.RealMySqlArmsOnceRunsRealLifecycleAndDiscoveryAndFencesANewerReset'
  ];
@@ -258,7 +263,7 @@ test('the actual TRX partition proof rejects lost, repeated, skipped or cross-la
  const execute=(mode='integration')=>execFileSync('python3',['-c',script],{cwd:directory,encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:5000,env:{...process.env,CI_BACKEND_MODE:mode}});
  try{
   await writeFile(join(path,'api-unit-tests.trx'),xml(unit));await writeFile(join(path,'database-tests.trx'),xml(database));
-  assert.match(execute(),/API unit cases: 6; database facts: 8; no overlap or skipped cases/);
+  assert.match(execute(),/API unit cases: 6; database facts: 10; no overlap or skipped cases/);
   for(const rows of [database.slice(1),[...database,database[0]]]){
    await writeFile(join(path,'database-tests.trx'),xml(rows));assert.throws(execute);
   }

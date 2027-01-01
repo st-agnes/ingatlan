@@ -24,7 +24,7 @@ const browserTests = {
     'tests/wizard-dock-browser.test.mjs', 'tests/seller-form-browser.test.mjs',
     'tests/broker-browser.test.mjs', 'tests/interaction-browser.test.mjs',
     'tests/matching-browser.test.mjs', 'tests/seller-feedback-browser.test.mjs',
-    'tests/conversation-layout-browser.test.mjs', 'tests/property-photo-browser.test.mjs',
+    'tests/conversation-layout-browser.test.mjs', 'tests/property-photo-browser.test.mjs', 'tests/property-photo-processing-browser.test.mjs',
     'tests/connection-requests-browser.test.mjs'
   ],
   onboarding: [
@@ -55,7 +55,7 @@ function assign(paths, jobs, groups = [], backendMode) {
   }
 }
 assign([
-  'tests/ci-email-capture.test.mjs', 'tests/credit-pricing.test.mjs', 'tests/property-photo-policy.test.mjs', 'tests/property-photo-editor.test.mjs', 'tests/property-photo-drafts.test.mjs', 'tests/property-photo-gallery.test.mjs',
+  'tests/ci-email-capture.test.mjs', 'tests/credit-pricing.test.mjs', 'tests/property-photo-policy.test.mjs', 'tests/property-photo-editor.test.mjs', 'tests/property-photo-drafts.test.mjs', 'tests/property-photo-gallery.test.mjs', 'tests/property-photo-processing-core.test.mjs',
   'tests/model.test.mjs', 'tests/connection-requests.test.mjs', 'tests/match-score-badges.test.mjs', 'tests/feedback.test.mjs', 'tests/seller-feedback-model.test.mjs',
   'tests/matching.test.mjs', 'tests/public-profile.test.mjs', 'tests/smoke-privacy.test.mjs',
   'tests/frontend.test.mjs', 'tests/api.test.mjs', 'tests/seller-feedback-api.test.mjs',
@@ -126,7 +126,6 @@ assign([
   'TestActivitySeedTests', 'TestDataSeedTests', 'TestEmailScenariosTests', 'UserNameTests'
 ].map(name => `backend/Otthonra.Tests/${name}.cs`), ['build-and-test']);
 assign(['backend/Otthonra.Tests/TransactionalEmailTests.cs'], ['build-and-test'], [], 'unit');
-assign(['backend/Otthonra.Tests/PhotoContactRedactionTests.cs'], ['build-and-test'], [], 'unit');
 assign(['backend/smoke-address.mjs'], ['postal-street-integration', 'onboarding-integration', 'build-and-test']);
 assign(['backend/smoke-email.mjs'], ['postal-street-integration', 'onboarding-integration', 'build-and-test', 'seed-importer']);
 assign(['backend/smoke-privacy.mjs'], ['static-checks', 'build-and-test']);
@@ -141,7 +140,7 @@ export const SOURCE_OWNERS = Object.freeze({
   ...Object.fromEntries(EMAIL_BACKEND_PATHS.map(path => [path, ownership(['build-and-test'], [], 'unit')])),
   // These helpers validate/render local deployment configuration, not API or SQL.
   ...Object.fromEntries([
-    'scripts/gcp/bootstrap-dev.py', 'scripts/gcp/prepare-run.mjs', 'scripts/gcp/prepare-site.mjs', 'scripts/gcp/run-test-emails.mjs'
+    'scripts/gcp/bootstrap-dev.py', 'scripts/gcp/prepare-run.mjs', 'scripts/gcp/prepare-site.mjs', 'scripts/gcp/run-test-emails.mjs', 'scripts/gcp/r2-direct-upload-cors.json'
   ].map(path => [path, ownership(['static-checks'])])),
   // This module also supplies demo matching geometry. Exercise every client
   // consumer plus the static matching/model contracts, without starting SQL.
@@ -159,6 +158,40 @@ export const SOURCE_OWNERS = Object.freeze({
   'dist/listing-entry.js': ownership(['static-checks'], ['workspace', 'onboarding']),
   'dist/email-account.js': ownership(['static-checks'], ['workspace', 'onboarding']),
   'dist/email-notification-entry.js': ownership(['static-checks'], ['workspace', 'onboarding']),
+  // Same-origin image preparation is client-only, including every reviewed worker/model/codec asset.
+  ...Object.fromEntries([
+    'dist/property-photo-input.js',
+    'dist/property-photo-processing.js',
+    'dist/property-photo-processing-core.js',
+    'dist/property-photo-worker.js',
+    'dist/vendor/photo-ocr/LICENSE-js-sha256.txt',
+    'dist/vendor/photo-ocr/LICENSE-leptonica.txt',
+    'dist/vendor/photo-ocr/LICENSE-tesseract-core.txt',
+    'dist/vendor/photo-ocr/LICENSE-tesseract-js.md',
+    'dist/vendor/photo-ocr/LICENSE-tesseract.txt',
+    'dist/vendor/photo-ocr/eng.traineddata.gz',
+    'dist/vendor/photo-ocr/provenance.json',
+    'dist/vendor/photo-ocr/sha256.min.js',
+    'dist/vendor/photo-ocr/tesseract-core-lstm.js',
+    'dist/vendor/photo-ocr/tesseract-core-lstm.wasm',
+    'dist/vendor/photo-ocr/tesseract-core-simd-lstm.js',
+    'dist/vendor/photo-ocr/tesseract-core-simd-lstm.wasm',
+    'dist/vendor/photo-ocr/tesseract.min.js',
+    'dist/vendor/photo-ocr/tesseract.min.js.LICENSE.txt',
+    'dist/vendor/photo-ocr/worker.min.js',
+    'dist/vendor/photo-ocr/worker.min.js.LICENSE.txt',
+    'dist/vendor/photo-webp/LICENSE',
+    'dist/vendor/photo-webp/codec.js',
+    'dist/vendor/photo-webp/codec/enc/webp_enc.js',
+    'dist/vendor/photo-webp/codec/enc/webp_enc.wasm',
+    'dist/vendor/photo-webp/codec/enc/webp_enc_simd.js',
+    'dist/vendor/photo-webp/codec/enc/webp_enc_simd.wasm',
+    'dist/vendor/photo-webp/encode.core.js',
+    'dist/vendor/photo-webp/encode.js',
+    'dist/vendor/photo-webp/features.js',
+    'dist/vendor/photo-webp/meta.js',
+    'dist/vendor/photo-webp/provenance.json',
+  ].map(path => [path, ownership(['static-checks'], ['workspace', 'onboarding'])])),
   'dist/property-photo-editor.js': ownership(['static-checks'], ['workspace','onboarding']),
   'dist/property-photo-editor.css': ownership(['static-checks'], ['workspace','onboarding']),
   'dist/photo-upload-progress.js': ownership(['static-checks'], ['workspace','onboarding']),
@@ -206,9 +239,7 @@ export const FULL_VALIDATION_PATHS = Object.freeze([
   'backend/Otthonra.Api/Data/test-property-addresses.json',
   'backend/Otthonra.Api/CreditPricing.cs', 'backend/Otthonra.Api/PropertyPhotoTerms.cs', 'backend/Otthonra.Api/PropertyPhotoPurchases.cs',
   'backend/Otthonra.Api/PropertyPhotos.cs', 'backend/Otthonra.Api/R2PhotoStorage.cs', 'backend/Otthonra.Api/PropertyImageProcessor.cs',
-  'backend/Otthonra.Api/PhotoContactRedaction.cs',
-  'backend/Otthonra.PhotoBench/Otthonra.PhotoBench.csproj', 'backend/Otthonra.PhotoBench/Program.cs',
-  'scripts/benchmark-photo-ocr.mjs', '.devcontainer/Dockerfile',
+  '.devcontainer/Dockerfile',
   'backend/Otthonra.Api/PropertyImageFingerprint.cs', 'backend/Otthonra.Api/PropertyDuplicates.cs', 'backend/Otthonra.Api/PropertyParameterEdits.cs',
   // Shared persisted conversation read contract and deployment schema.
   'backend/Otthonra.Api/ConversationMessages.cs',
@@ -256,11 +287,18 @@ function documentationPath(path) {
     'dist/vendor/maplibre/LICENSE.txt'].includes(path)
     || /^docs\/.+\.(?:md|txt)$/.test(path);
 }
+// Exact former server OCR paths keep conservative deletion/rename coverage,
+// without pretending the removed implementation is part of the active inventory.
+const retiredServerPhotoPaths = new Set([
+  'backend/Otthonra.Api/PhotoContactRedaction.cs', 'backend/Otthonra.Tests/PhotoContactRedactionTests.cs',
+  'backend/Otthonra.PhotoBench/Otthonra.PhotoBench.csproj', 'backend/Otthonra.PhotoBench/Program.cs',
+  'scripts/benchmark-photo-ocr.mjs'
+]);
 export function classifyPath(path) {
   if (!validPath(path)) return {kind: 'unknown'};
   if (instructionPath(path)) return {kind: 'ignored'};
   if (policyPath(path)) return {kind: 'policy'};
-  if (FULL_VALIDATION_PATHS.includes(path)) return {kind: 'full'};
+  if (FULL_VALIDATION_PATHS.includes(path) || retiredServerPhotoPaths.has(path)) return {kind: 'full'};
   const owner = (Object.hasOwn(TEST_OWNERS, path) ? TEST_OWNERS[path] : null)
     ?? (Object.hasOwn(SOURCE_OWNERS, path) ? SOURCE_OWNERS[path] : null)
     ?? (documentationPath(path) ? ownership(['static-checks']) : null);

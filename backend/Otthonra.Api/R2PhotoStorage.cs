@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Net;
-using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -49,9 +48,8 @@ public sealed class R2PhotoStorage(IHttpClientFactory clients, PropertyImageSett
 {
     public const string HttpClientName = "property-r2-images";
     private static readonly string[] Variants = ["gallery.webp", "thumb.webp", "preview.jpg"];
-    // Shared across storage instances: two admitted photos must not each open
-    // an independent set of connections while their CPU work is pipelined.
-    private static readonly SemaphoreSlim PutGate = new(3, 3);
+    public static readonly TimeSpan UploadLifetime = TimeSpan.FromMinutes(5);
+    private static readonly SemaphoreSlim HeadGate = new(3, 3);
     public void EnsureConfigured() => settings.Validate();
     public PhotoVariantUrls Urls(Guid assetId)
     {
@@ -59,42 +57,70 @@ public sealed class R2PhotoStorage(IHttpClientFactory clients, PropertyImageSett
         var root = settings.PublicBaseUrl!.TrimEnd('/') + "/" + Prefix(assetId);
         return new(root + Variants[0], root + Variants[1], root + Variants[2]);
     }
-    public async Task PutAsync(Guid assetId, ProcessedPhoto photo, CancellationToken cancellationToken = default)
+    /// <summary>Presigns only the immutable manifest: clients cannot change content type, checksum or overwrite an object.</summary>
+    public PhotoUploadTarget[] Presign(Guid assetId, PhotoUploadVariant[] variants, DateTime expiresAt)
+    {
+        EnsureConfigured(); ValidateId(assetId);
+        var now = clock.GetUtcNow();
+        // SigV4 timestamps have whole-second precision. Round the absolute deadline down,
+        // so a subsecond paid-slot expiry can never authorize a later write.
+        var signedAt = new DateTime(now.UtcDateTime.Ticks - now.UtcDateTime.Ticks % TimeSpan.TicksPerSecond, DateTimeKind.Utc);
+        var seconds = (int)Math.Floor((expiresAt - signedAt).TotalSeconds);
+        if (seconds is < 1 or > 301) throw new ApiException(409, "A feltöltési engedély lejárt. Próbáld újra.");
+        var stamp = now.UtcDateTime.ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture);
+        var date = stamp[..8]; var scope = date + "/auto/s3/aws4_request";
+        return variants.Select(variant => {
+            var checksum = Convert.ToBase64String(Convert.FromHexString(variant.Sha256));
+            const string signed = "content-length;content-type;host;if-none-match;x-amz-checksum-sha256";
+            var parameters = new Dictionary<string, string> {
+                ["X-Amz-Algorithm"] = "AWS4-HMAC-SHA256", ["X-Amz-Credential"] = settings.AccessKeyId + "/" + scope,
+                ["X-Amz-Date"] = stamp, ["X-Amz-Expires"] = seconds.ToString(CultureInfo.InvariantCulture), ["X-Amz-SignedHeaders"] = signed
+            };
+            var query = string.Join('&', parameters.OrderBy(pair => pair.Key, StringComparer.Ordinal)
+                .Select(pair => Uri.EscapeDataString(pair.Key) + "=" + Uri.EscapeDataString(pair.Value)));
+            var uri = new Uri(settings.Endpoint!.TrimEnd('/') + "/" + settings.Bucket + "/" + Prefix(assetId) + variant.Name);
+            var headers = $"content-length:{variant.Bytes.ToString(CultureInfo.InvariantCulture)}\ncontent-type:{variant.ContentType}\nhost:{uri.Host}\nif-none-match:*\nx-amz-checksum-sha256:{checksum}\n";
+            var canonical = "PUT\n" + uri.AbsolutePath + "\n" + query + "\n" + headers + "\n" + signed + "\nUNSIGNED-PAYLOAD";
+            var toSign = "AWS4-HMAC-SHA256\n" + stamp + "\n" + scope + "\n" + Hex(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
+            var key = Hmac(Encoding.UTF8.GetBytes("AWS4" + settings.SecretAccessKey), date);
+            key = Hmac(Hmac(Hmac(key, "auto"), "s3"), "aws4_request");
+            return new PhotoUploadTarget(variant.Name, uri.AbsoluteUri + "?" + query + "&X-Amz-Signature=" + Hex(Hmac(key, toSign)),
+                new Dictionary<string, string> { ["Content-Type"] = variant.ContentType, ["If-None-Match"] = "*", ["x-amz-checksum-sha256"] = checksum });
+        }).ToArray();
+    }
+    /// <summary>Verify bounded metadata only; no uploaded image body reaches the API.</summary>
+    public async Task VerifyAsync(Guid assetId, PhotoUploadVariant[] variants, CancellationToken cancellationToken = default)
     {
         EnsureConfigured(); ValidateId(assetId);
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         budget.CancelAfter(TimeSpan.FromSeconds(45));
-        Exception? failure = null;
-        async Task PutVariantAsync(string variant, byte[] body, string contentType)
+        try
         {
-            var entered = false;
-            try
+            foreach (var variant in variants)
             {
-                await PutGate.WaitAsync(budget.Token);
-                entered = true;
-                budget.Token.ThrowIfCancellationRequested();
-                await SendAsync(HttpMethod.Put, assetId, variant, body, contentType, budget.Token, cancellationToken);
+                await HeadGate.WaitAsync(budget.Token);
+                try
+                {
+                    using var request = new HttpRequestMessage(HttpMethod.Head,
+                        settings.Endpoint!.TrimEnd('/') + "/" + settings.Bucket + "/" + Prefix(assetId) + variant.Name);
+                    request.Headers.TryAddWithoutValidation("x-amz-checksum-mode", "ENABLED");
+                    Sign(request, [], clock.GetUtcNow());
+                    using var response = await clients.CreateClient(HttpClientName).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, budget.Token);
+                    if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests) throw Unavailable();
+                    if (response.StatusCode == HttpStatusCode.NotFound) throw new ApiException(409, "A kép feltöltése még nem teljes. Próbáld újra.");
+                    if (!response.IsSuccessStatusCode) throw Failure();
+                    var checksum = response.Headers.TryGetValues("x-amz-checksum-sha256", out var values) ? values.SingleOrDefault() : null;
+                    if (response.Content.Headers.ContentLength != variant.Bytes
+                        || response.Content.Headers.ContentType?.MediaType != variant.ContentType
+                        || checksum != Convert.ToBase64String(Convert.FromHexString(variant.Sha256)))
+                        throw new ApiException(409, "A feltöltött kép nem egyezik az engedélyezett képpel. Válaszd ki újra.");
+                }
+                finally { HeadGate.Release(); }
             }
-            catch (Exception error)
-            {
-                // Record the original sanitized failure before cancelling its
-                // siblings; their cancellation must not replace that failure.
-                if (error is not OperationCanceledException || !budget.IsCancellationRequested)
-                    Interlocked.CompareExchange(ref failure, error, null);
-                budget.Cancel();
-            }
-            finally { if (entered) PutGate.Release(); }
         }
-        // The encoded arrays already exist and ByteArrayContent borrows them.
-        // Always join every writer before the caller can reset its lease,
-        // retry the same keys, or queue garbage for a removed asset.
-        await Task.WhenAll(
-            PutVariantAsync(Variants[0], photo.Gallery, "image/webp"),
-            PutVariantAsync(Variants[1], photo.Thumbnail, "image/webp"),
-            PutVariantAsync(Variants[2], photo.Preview, "image/jpeg"));
-        cancellationToken.ThrowIfCancellationRequested();
-        if (failure is not null) ExceptionDispatchInfo.Capture(failure).Throw();
-        if (budget.IsCancellationRequested) throw Unavailable();
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { throw Unavailable(); }
+        catch (OperationCanceledException) { throw new OperationCanceledException(cancellationToken); }
+        catch (Exception error) when (error is HttpRequestException or IOException or InvalidOperationException) { throw Failure(); }
     }
     /// <summary>
     /// Deployment-only reading of an already owned gallery object. The caller
@@ -295,8 +321,10 @@ public sealed class R2PhotoStorage(IHttpClientFactory clients, PropertyImageSett
         request.Headers.Host = host;
         request.Headers.TryAddWithoutValidation("x-amz-date", stamp);
         request.Headers.TryAddWithoutValidation("x-amz-content-sha256", payloadHash);
-        const string signed = "host;x-amz-content-sha256;x-amz-date";
-        var headers = $"host:{host}\nx-amz-content-sha256:{payloadHash}\nx-amz-date:{stamp}\n";
+        var checksumMode = request.Headers.Contains("x-amz-checksum-mode");
+        var signed = checksumMode ? "host;x-amz-checksum-mode;x-amz-content-sha256;x-amz-date" : "host;x-amz-content-sha256;x-amz-date";
+        var headers = $"host:{host}\n" + (checksumMode ? "x-amz-checksum-mode:ENABLED\n" : "")
+            + $"x-amz-content-sha256:{payloadHash}\nx-amz-date:{stamp}\n";
         // All query parameters are constructed and sorted by the storage client;
         // retaining their encoded representation is required for ListObjectsV2.
         var canonical = request.Method.Method + "\n" + request.RequestUri.AbsolutePath + "\n" + request.RequestUri.Query.TrimStart('?')

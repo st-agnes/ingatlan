@@ -7,6 +7,21 @@ const RECORDS = 'drafts', USAGE = 'usage';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const URL_FIELDS = ['url', 'thumbnailUrl', 'previewUrl'];
+const VARIANTS = {'gallery.webp': 'image/webp', 'thumb.webp': 'image/webp', 'preview.jpg': 'image/jpeg'};
+const SHA256 = /^[a-f0-9]{64}$/;
+
+/** Validate the immutable client result at both persistence and API boundaries. */
+export function normalizeProcessedPropertyPhoto(value) {
+ if (!value || value.version !== 1 || !SHA256.test(value.sourceSha256) || !Number.isInteger(value.width) || !Number.isInteger(value.height) || value.width < 1 || value.height < 1 || Math.max(value.width, value.height) > 1920 || !Array.isArray(value.variants) || value.variants.length !== 3) throw failure('PHOTO_PROCESSED_INVALID', 'A fénykép előkészített adatai érvénytelenek. Válaszd ki újra a képet.');
+ const fingerprint = value.fingerprint;
+ if (fingerprint !== null && (!fingerprint || fingerprint.version !== 1 || !/^[a-f0-9]{16}$/.test(fingerprint.differenceHash) || !/^[a-f0-9]{16}$/.test(fingerprint.averageHash))) throw failure('PHOTO_PROCESSED_INVALID', 'A fénykép előkészített adatai érvénytelenek.');
+ const seen = new Set(), variants = value.variants.map(variant => {
+  if (!variant || seen.has(variant.name) || VARIANTS[variant.name] !== variant.contentType || !SHA256.test(variant.sha256) || !Number.isSafeInteger(variant.bytes) || variant.bytes < 1 || variant.bytes > PROPERTY_PHOTO_MAX_FILE_BYTES || !isBlob(variant.file) || variant.file.size !== variant.bytes || variant.file.type !== variant.contentType) throw failure('PHOTO_PROCESSED_INVALID', 'A fénykép előkészített változata érvénytelen.');
+  seen.add(variant.name); return {name: variant.name, contentType: variant.contentType, bytes: variant.bytes, sha256: variant.sha256, file: variant.file};
+ });
+ if (variants.reduce((total, variant) => total + variant.bytes, 0) > 20 * 1024 * 1024) throw failure('PHOTO_PROCESSED_INVALID', 'A fénykép előkészített változatai túl nagyok.');
+ return {version: 1, sourceSha256: value.sourceSha256, width: value.width, height: value.height, fingerprint: fingerprint === null ? null : {version: 1, differenceHash: fingerprint.differenceHash, averageHash: fingerprint.averageHash}, variants};
+}
 
 export class PropertyPhotoDraftError extends Error {
  constructor(code, message, cause) { super(message, {cause}); this.name = 'PropertyPhotoDraftError'; this.code = code; }
@@ -39,9 +54,10 @@ function normalizePhotos(photos, owner, maxPhotos) {
   if (!photo || typeof photo.id !== 'string' || !UUID.test(photo.id) || ids.has(photo.id.toLowerCase())) throw failure('PHOTO_DRAFT_INVALID', 'Az egyik fénykép azonosítója érvénytelen.');
   const id = photo.id.toLowerCase(); ids.add(id);
   const file = photo.file ?? null;
-  if (file !== null && (!isBlob(file) || !TYPES.has(file.type.toLowerCase()) || file.size <= 0 || !Number.isSafeInteger(file.size) || file.size > PROPERTY_PHOTO_MAX_FILE_BYTES)) throw failure('PHOTO_DRAFT_FILE', 'JPEG, PNG vagy WebP fényképet válassz, fájlonként legfeljebb 15 MiB méretben.');
+  if (file !== null && (!isBlob(file) || !TYPES.has(file.type.toLowerCase()) || file.size <= 0 || !Number.isSafeInteger(file.size) || file.size > (photo.processed ? PROPERTY_PHOTO_MAX_DRAFT_BYTES : PROPERTY_PHOTO_MAX_FILE_BYTES))) throw failure('PHOTO_DRAFT_FILE', 'JPEG, PNG vagy WebP fényképet válassz, fájlonként legfeljebb 15 MiB méretben.');
   bytes += file?.size || 0;
   const result = {id, file, name: String(photo.name || file?.name || 'Fénykép').replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 255), type: file?.type || String(photo.type || ''), size: file?.size || 0};
+  if (photo.processed != null) { result.processed = normalizeProcessedPropertyPhoto(photo.processed); bytes += result.processed.variants.reduce((total, variant) => total + variant.bytes, 0); }
   for (const field of ['width', 'height']) if (Number.isSafeInteger(photo[field]) && photo[field] > 0) result[field] = photo[field];
   // A purchased place follows its saved image when reordered; moving it into
   // the first ten positions must never turn an expired image into a free one.
@@ -52,6 +68,13 @@ function normalizePhotos(photos, owner, maxPhotos) {
   // Originals stay useful after an interrupted authenticated upload, but its
   // account-scoped result must never be reused by an anonymous/other session.
   const stagedOwner = ownerKey(photo.uploadedOwnerKey);
+  const context = photo.uploadContext;
+  if (file && owner && context?.ownerKey === owner && typeof context.propertyId === 'string' && context.propertyId && context.propertyId.length <= 200 && Array.isArray(context.retainedImages) && context.retainedImages.length <= PROPERTY_PHOTO_MAX_COUNT && context.retainedImages.every(value => safeUrl(value))) {
+   result.uploadContext = {ownerKey: owner, propertyId: context.propertyId, retainedImages: [...context.retainedImages]};
+   const reservation = photo.reservation;
+   if (reservation && UUID.test(reservation.id) && reservation.propertyId === context.propertyId && Number.isFinite(Date.parse(reservation.expiresAt))) result.reservation = {id: reservation.id.toLowerCase(), propertyId: context.propertyId, expiresAt: new Date(reservation.expiresAt).toISOString()};
+   if (photo.cancelPending === true && result.reservation) result.cancelPending = true;
+  }
   if (!file || owner && stagedOwner === owner) {
    for (const field of URL_FIELDS) { const url = safeUrl(photo[field]); if (url) result[field] = url; }
    if (file && result.url) result.uploadedOwnerKey = owner;
@@ -143,7 +166,7 @@ export function createPropertyPhotoDraftStore({indexedDB = globalThis.indexedDB,
     if (reassign && current.photos.some(photo => !isBlob(photo?.file))) throw failure('PHOTO_DRAFT_OWNER_MISMATCH', 'Az egyik fénykép helyi példánya hiányzik. A másik fiókban való feltöltéshez válaszd ki újra a fényképeket.');
     const source = reassign ? current.photos.map(photo => {
      const result = {...photo};
-     for (const field of [...URL_FIELDS, 'uploadedOwnerKey', 'slotId', 'renewalRequestId', 'expiresAt', 'expired']) delete result[field];
+     for (const field of [...URL_FIELDS, 'uploadedOwnerKey', 'uploadContext', 'reservation', 'cancelPending', 'slotId', 'renewalRequestId', 'expiresAt', 'expired']) delete result[field];
      return result;
     }) : current.photos;
     const normalized = normalizePhotos(source, owner, maxPhotos);
@@ -151,7 +174,7 @@ export function createPropertyPhotoDraftStore({indexedDB = globalThis.indexedDB,
     if (baseCapacity > desiredCapacity) throw failure('PHOTO_DRAFT_INVALID', 'A kiválasztott fényképkapacitás érvénytelen.');
     const approvedReassignment = reassign && Number.isInteger(current.consentedCapacity) && current.consentedCapacity >= desiredCapacity && Number.isInteger(current.consentedCredits) && current.consentedCredits >= desiredCapacity - 10;
     const result = {...current, scopeId: key, ownerKey: owner, photos: normalized.photos, photoSlots: reassign ? null : normalizeSlots(current.photoSlots), photoCapacity: desiredCapacity, basePhotoCapacity: baseCapacity, consentedCapacity: reassign ? (approvedReassignment ? desiredCapacity : null) : consent(current.consentedCapacity, desiredCapacity), consentedCredits: reassign ? (approvedReassignment ? desiredCapacity - 10 : null) : creditConsent(current.consentedCredits)};
-    const claim = current.ownerKey !== owner, removeStaged = current.photos.some(photo => photo.file && URL_FIELDS.some(field => photo[field]) && (!owner || photo.uploadedOwnerKey !== owner));
+    const claim = current.ownerKey !== owner, removeStaged = current.photos.some(photo => photo.file && ((URL_FIELDS.some(field => photo[field]) && (!owner || photo.uploadedOwnerKey !== owner)) || (photo.uploadContext && photo.uploadContext.ownerKey !== owner)));
     if (claim || removeStaged) {
      result.revision = (current.revision || 0) + 1; result.updatedAt = now();
      records.put(result); usage.put({scopeId: key, bytes: normalized.bytes, updatedAt: result.updatedAt});

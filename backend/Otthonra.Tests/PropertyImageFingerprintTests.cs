@@ -24,6 +24,10 @@ public class PropertyImageFingerprintTests
 
         var expected = FrozenVersionOne(bitmap);
         Assert.NotNull(expected);
+        // The client uses these same raw RGBA scenes. Keep stored version-one
+        // hashes compatible across browser software sampling and native backfill.
+        Assert.Equal(transparent ? "59bb6addbb66a65b" : "591940000242a259", expected.DifferenceHash.ToString("x16"));
+        Assert.Equal(transparent ? "adc93824cb3276e9" : "a9c93800c33252a9", expected.AverageHash.ToString("x16"));
         Assert.Equal(expected, PropertyImageFingerprint.Create(bitmap));
         Assert.Equal(original, bitmap.GetPixel(44, 37));
         Assert.False(bitmap.IsImmutable);
@@ -91,10 +95,10 @@ public class PropertyImageFingerprintTests
         return data.ToArray();
     }
 
-    private static async Task<ProcessedPhoto> Process(byte[] bytes)
+    private static async Task<PropertyImageFingerprint?> Fingerprint(byte[] bytes)
     {
         using var stream = new MemoryStream(bytes);
-        return await new PropertyImageProcessor().ProcessAsync(stream);
+        return await new PropertyImageProcessor().CreateFingerprintAsync(stream);
     }
 
     [Theory]
@@ -104,8 +108,8 @@ public class PropertyImageFingerprintTests
     public async Task ServerFingerprintsRecognizeResizedAndRecompressedImages(SKEncodedImageFormat format,
         int width, int height, int quality)
     {
-        var first = (await Process(Scene(SKEncodedImageFormat.Png))).Fingerprint;
-        var second = (await Process(Scene(format, width, height, quality))).Fingerprint;
+        var first = await Fingerprint(Scene(SKEncodedImageFormat.Png));
+        var second = await Fingerprint(Scene(format, width, height, quality));
         Assert.NotNull(first); Assert.NotNull(second);
         Assert.Equal(1, first.Version); Assert.Equal(first.Version, second.Version);
         Assert.InRange(PropertyImageFingerprint.Distance(first.DifferenceHash, second.DifferenceHash), 0, 3);
@@ -117,8 +121,8 @@ public class PropertyImageFingerprintTests
     [Fact]
     public async Task DifferentVisualContentDoesNotShareACorroboratingFingerprint()
     {
-        var first = (await Process(Scene(SKEncodedImageFormat.Png))).Fingerprint!;
-        var other = (await Process(Scene(SKEncodedImageFormat.Png, different: true))).Fingerprint!;
+        var first = await Fingerprint(Scene(SKEncodedImageFormat.Png));
+        var other = await Fingerprint(Scene(SKEncodedImageFormat.Png, different: true));
         Assert.NotNull(first); Assert.NotNull(other);
         Assert.True(PropertyImageFingerprint.Distance(first.AverageHash, other.AverageHash) > 6);
     }
@@ -134,14 +138,18 @@ public class PropertyImageFingerprintTests
         oriented.Write(new byte[] { 69, 120, 105, 102, 0, 0, 73, 73, 42, 0, 8, 0, 0, 0,
             1, 0, 18, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0 });
         oriented.Write(jpeg.AsSpan(2));
-        var rotated = await Process(oriented.ToArray());
-        Assert.Equal(512, rotated.Width); Assert.Equal(576, rotated.Height);
-        var canonical = await Process(rotated.Gallery);
-        Assert.NotNull(rotated.Fingerprint); Assert.NotNull(canonical.Fingerprint);
-        Assert.InRange(PropertyImageFingerprint.Distance(rotated.Fingerprint.DifferenceHash,
-            canonical.Fingerprint.DifferenceHash), 0, 3);
-        Assert.InRange(PropertyImageFingerprint.Distance(rotated.Fingerprint.AverageHash,
-            canonical.Fingerprint.AverageHash), 0, 6);
+        using var source = SKBitmap.Decode(jpeg);
+        using var canonicalPixels = new SKBitmap(source.Height, source.Width);
+        for (var y = 0; y < source.Height; y++)
+        for (var x = 0; x < source.Width; x++)
+            canonicalPixels.SetPixel(source.Height - 1 - y, x, source.GetPixel(x, y));
+        using var canonicalImage = SKImage.FromBitmap(canonicalPixels);
+        using var canonicalBytes = canonicalImage.Encode(SKEncodedImageFormat.Png, 100);
+        var rotated = await Fingerprint(oriented.ToArray());
+        var canonical = await Fingerprint(canonicalBytes.ToArray());
+        Assert.NotNull(rotated); Assert.NotNull(canonical);
+        Assert.InRange(PropertyImageFingerprint.Distance(rotated.DifferenceHash, canonical.DifferenceHash), 0, 3);
+        Assert.InRange(PropertyImageFingerprint.Distance(rotated.AverageHash, canonical.AverageHash), 0, 6);
     }
 
     [Theory]
@@ -152,23 +160,23 @@ public class PropertyImageFingerprintTests
         bitmap.Erase(transparent ? SKColors.Transparent : SKColors.Beige);
         using var image = SKImage.FromBitmap(bitmap);
         using var data = image.Encode(SKEncodedImageFormat.Png, 100);
-        Assert.Null((await Process(data.ToArray())).Fingerprint);
+        Assert.Null(await Fingerprint(data.ToArray()));
     }
 
     [Fact]
     public async Task TinyPicturesHaveNoPerceptualEvidence()
     {
-        Assert.Null((await Process(Scene(SKEncodedImageFormat.Png, 8, 8))).Fingerprint);
+        Assert.Null(await Fingerprint(Scene(SKEncodedImageFormat.Png, 8, 8)));
     }
 
     [Fact]
     public async Task StoredFingerprintsAreServerPrivateAndAbsentFromReceipts()
     {
-        var photo = await Process(Scene(SKEncodedImageFormat.Png));
+        var fingerprint = await Fingerprint(Scene(SKEncodedImageFormat.Png));
         var asset = new PropertyPhotoAsset { Url = "https://photos.example/property-photos/private/gallery.webp" };
-        PropertyPhotos.ApplyFingerprint(asset, photo.Fingerprint);
+        PropertyPhotos.ApplyFingerprint(asset, fingerprint);
         Assert.NotNull(asset.FingerprintVersion); Assert.NotNull(asset.DifferenceHash); Assert.NotNull(asset.AverageHash);
-        Assert.Equal(photo.Fingerprint!.Band0, asset.FingerprintBand0);
+        Assert.Equal(fingerprint!.Band0, asset.FingerprintBand0);
         var json = JsonSerializer.Serialize(PropertyPhotos.Receipt(asset));
         foreach (var privateName in new[] { "Fingerprint", "DifferenceHash", "AverageHash", "Band", "Sha256" })
             Assert.DoesNotContain(privateName, json, StringComparison.OrdinalIgnoreCase);

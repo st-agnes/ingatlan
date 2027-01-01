@@ -1,8 +1,11 @@
 using System.Data;
 using System.Security.Claims;
-using System.Security.Cryptography;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
+using MySqlConnector;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace Otthonra.Api;
 
@@ -12,6 +15,12 @@ public sealed class PropertyPhotoAsset
     public Guid OwnerId { get; set; }
     public Guid RequestId { get; set; }
     public Guid? PropertyId { get; set; }
+    [JsonIgnore] public Guid? UploadPropertyId { get; set; }
+    [JsonIgnore] public string? UploadManifestJson { get; set; }
+    [JsonIgnore] public string? UploadRight { get; set; }
+    [JsonIgnore] public DateTime? UploadExpiresAt { get; set; }
+    [JsonIgnore] public DateTime? UploadBoundAt { get; set; }
+    [JsonIgnore] public DateTime? CancelledAt { get; set; }
     public string Sha256 { get; set; } = "";
     // Private detection data. Older or low-information photos deliberately have
     // no perceptual fingerprint; upload receipts never include these columns.
@@ -44,17 +53,52 @@ public static class PropertyPhotoCapacity
 }
 
 public sealed record PropertyPhotoAttachmentInput(string[]? Images);
+public sealed record PhotoUploadVariant(string Name, string ContentType, long Bytes, string Sha256);
+public sealed record PhotoUploadFingerprint(int Version, string DifferenceHash, string AverageHash);
+public sealed record PhotoUploadInput(Guid RequestId, string SourceSha256, int Width, int Height,
+    PhotoUploadFingerprint? Fingerprint, string[] RetainedImages, PhotoUploadVariant[] Variants);
+public sealed record PhotoUploadAction(Guid RequestId);
+public sealed record PhotoUploadTarget(string Name, string Url, Dictionary<string, string> Headers);
+
+/// <summary>TEST resets hold these same locks; never issue a URL for a row outside their garbage snapshot.</summary>
+public sealed class PropertyPhotoUploadResetGate(bool enabled)
+{
+    public async Task<object> ReserveAsync(AppDb db, Guid uid, Guid propertyId, PhotoUploadInput input,
+        R2PhotoStorage storage, DateTime now, CancellationToken ct)
+    {
+        if (!enabled) return await PropertyPhotos.ReserveAsync(db, uid, propertyId, input, storage, now, ct);
+        var settings = new MySqlConnectionStringBuilder(db.Database.GetConnectionString()
+            ?? throw new InvalidOperationException("The photo database is not configured.")) { Pooling = false };
+        // A dedicated unpooled session releases every advisory lock even when a caller is cancelled.
+        await using var guard = new MySqlConnection(settings.ConnectionString);
+        await guard.OpenAsync(ct);
+        var deploymentLock = "otthonra-deployment-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(settings.Database)))[..24];
+        foreach (var name in new[] { deploymentLock, TestDataSeed.LockName(settings.Database) })
+        {
+            await using var command = guard.CreateCommand(); command.CommandText = "SELECT GET_LOCK(@name,0)";
+            command.Parameters.AddWithValue("@name", name);
+            if (Convert.ToInt32(await command.ExecuteScalarAsync(ct)) != 1)
+                throw new ApiException(429, "A tesztadatok frissítése folyamatban van. Próbáld újra rövidesen.");
+        }
+        return await PropertyPhotos.ReserveAsync(db, uid, propertyId, input, storage, now, ct);
+    }
+}
 
 public static class PropertyPhotos
 {
     public static readonly TimeSpan StagingLifetime = TimeSpan.FromDays(7);
-    private static readonly SemaphoreSlim UploadGate = new(2, 2);
+    public const string Version = "20270108-direct-r2-photo-uploads";
+    public static readonly TimeSpan ReservationLifetime = TimeSpan.FromMinutes(20);
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     public static void Configure(ModelBuilder b)
     {
         PropertyPhotoTerms.Configure(b);
         b.Entity<PropertyPhotoAsset>().ToTable("PropertyPhotoAssets");
         b.Entity<PropertyPhotoAsset>().HasIndex(a => new { a.OwnerId, a.RequestId }).IsUnique();
         b.Entity<PropertyPhotoAsset>().HasIndex(a => a.Url).IsUnique();
+        b.Entity<PropertyPhotoAsset>().HasIndex(a => new { a.UploadPropertyId, a.ExpiresAt });
+        b.Entity<PropertyPhotoAsset>().Property(a => a.UploadManifestJson).HasColumnType("longtext");
+        b.Entity<PropertyPhotoAsset>().HasOne<Property>().WithMany().HasForeignKey(a => a.UploadPropertyId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<PropertyPhotoAsset>().HasIndex(a => new { a.Status, a.ExpiresAt });
         b.Entity<PropertyPhotoAsset>().HasIndex(a => new { a.PropertyId, a.ExpiresAt });
         for (var band = 0; band < 4; band++)
@@ -71,10 +115,12 @@ public static class PropertyPhotos
         b.Entity<PropertyPhotoAsset>().Property(a => a.Url).HasMaxLength(700).UseCollation("ascii_bin").HasCharSet("ascii");
         b.Entity<PropertyPhotoAsset>().Property(a => a.Sha256).HasMaxLength(64).UseCollation("ascii_bin").HasCharSet("ascii");
         b.Entity<PropertyPhotoAsset>().Property(a => a.Status).HasMaxLength(20);
+        b.Entity<PropertyPhotoAsset>().Property(a => a.UploadRight).HasMaxLength(40).UseCollation("ascii_bin").HasCharSet("ascii");
     }
     public static IServiceCollection AddPropertyPhotos(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddSingleton(PropertyImageSettings.From(configuration));
+        services.AddSingleton(new PropertyPhotoUploadResetGate(string.Equals(configuration["Deployment:Environment"]?.Trim(), "test", StringComparison.OrdinalIgnoreCase)));
         services.AddSingleton<PropertyImageProcessor>();
         services.AddSingleton<R2PhotoStorage>();
         services.AddSingleton<PropertyPhotoCleanup>();
@@ -84,107 +130,220 @@ public static class PropertyPhotos
     }
     public static RouteGroupBuilder MapPropertyPhotos(this RouteGroupBuilder api)
     {
-        api.MapPost("/property-photos", async (HttpRequest request, AppDb db, ClaimsPrincipal principal,
-            PropertyImageProcessor processor, R2PhotoStorage storage, TimeProvider clock, CancellationToken ct) =>
+        api.MapPost("/properties/{id:guid}/photo-uploads", async (Guid id, PhotoUploadInput input, AppDb db,
+            ClaimsPrincipal principal, R2PhotoStorage storage, PropertyPhotoUploadResetGate resetGate, TimeProvider clock, CancellationToken ct) =>
+            Results.Ok(await resetGate.ReserveAsync(db, principal.UserId(), id, input, storage, clock.GetUtcNow().UtcDateTime, ct)))
+            .RequireRateLimiting("photo-upload");
+        api.MapPost("/properties/{id:guid}/photo-uploads/{assetId:guid}/complete", async (Guid id, Guid assetId,
+            PhotoUploadAction input, AppDb db, ClaimsPrincipal principal, R2PhotoStorage storage, TimeProvider clock, CancellationToken ct) =>
+            Results.Ok(await CompleteAsync(db, principal.UserId(), id, assetId, input.RequestId, storage, clock, ct)))
+            .RequireRateLimiting("photo-upload");
+        api.MapDelete("/properties/{id:guid}/photo-uploads/{assetId:guid}", async (Guid id, Guid assetId,
+            [Microsoft.AspNetCore.Mvc.FromBody] PhotoUploadAction input, AppDb db, ClaimsPrincipal principal, TimeProvider clock, CancellationToken ct) =>
         {
-            storage.EnsureConfigured();
-            if (!request.HasFormContentType) throw new ApiException(400, "Válassz egy JPEG-, PNG- vagy WebP-képet.");
-            if (request.ContentLength > PropertyImageProcessor.MaximumFileBytes + 65536) throw new ApiException(413, "A kép legfeljebb 15 MiB lehet.");
-            // Admit one next photo while another awaits R2, but reject rather
-            // than queue unbounded 15-MiB request bodies on a small instance.
-            if (!await UploadGate.WaitAsync(0, ct)) throw new ApiException(429, "Egy másik kép feldolgozása folyamatban van. Próbáld újra rövidesen.");
-            Guid? processingAssetId = null;
-            var leaseId = Guid.NewGuid();
-            try
-            {
-                var limit = request.HttpContext.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>();
-                if (limit is not null && !limit.IsReadOnly) limit.MaxRequestBodySize = PropertyImageProcessor.MaximumFileBytes + 65536;
-                var form = await request.ReadFormAsync(ct);
-                if (form.Files.Count != 1 || !Guid.TryParse(form["requestId"], out var requestId) || requestId == Guid.Empty)
-                    throw new ApiException(400, "Érvénytelen képfeltöltés vagy feltöltési azonosító.");
-                var file = form.Files.GetFile("file");
-                if (file is null || file.Length <= 0 || file.Length > PropertyImageProcessor.MaximumFileBytes) throw new ApiException(413, "A kép legfeljebb 15 MiB lehet.");
-                var uid = principal.UserId(); var now = clock.GetUtcNow().UtcDateTime;
-                PropertyPhotoAsset asset;
-                ProcessedPhoto processed;
-                // ReadFormAsync already buffers multipart files. Hash and
-                // rewind that owned stream instead of making a second full
-                // encoded copy, and release it before the remote writes.
-                await using (var bytes = file.OpenReadStream())
-                {
-                    var sha = Convert.ToHexString(await SHA256.HashDataAsync(bytes, ct));
-                    await using (var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct))
-                    {
-                        _ = await ActivityNotifications.LockUsersAsync(db, [uid], ct);
-                        asset = await db.PropertyPhotoAssets.SingleOrDefaultAsync(a => a.OwnerId == uid && a.RequestId == requestId, ct)
-                            ?? new PropertyPhotoAsset { OwnerId = uid, RequestId = requestId, Sha256 = sha, CreatedAt = now, ExpiresAt = now + StagingLifetime };
-                        if (asset.Sha256 != sha) throw new ApiException(409, "Ezzel az azonosítóval már másik képet töltöttél fel.");
-                        if (asset.Status == "deleting" || asset.PropertyId == null && asset.ExpiresAt <= now)
-                            throw new ApiException(409, "Ez a feltöltés lejárt. Válaszd ki újra a képet.");
-                        if (asset.Status == "processing" && asset.LeaseExpiresAt > now)
-                            throw new ApiException(429, "A kép feltöltése folyamatban van. Próbáld újra rövidesen.");
-                        if (asset.Status != "ready")
-                        {
-                            if (await db.PropertyPhotoAssets.CountAsync(a => a.OwnerId == uid && a.PropertyId == null, ct) >= 300 && db.Entry(asset).State == EntityState.Detached)
-                                throw new ApiException(429, "Túl sok mentésre váró képed van. Mentsd az ingatlan adatlapját, majd folytasd.");
-                            if (db.Entry(asset).State == EntityState.Detached) { asset.Url = storage.Urls(asset.Id).Gallery; db.PropertyPhotoAssets.Add(asset); }
-                            asset.Status = "processing"; asset.LeaseId = leaseId; asset.LeaseExpiresAt = now.AddMinutes(2);
-                            asset.ExpiresAt = now + StagingLifetime;
-                            await db.SaveChangesAsync(ct);
-                        }
-                        await tx.CommitAsync(ct);
-                    }
-                    processingAssetId = asset.Id;
-                    if (asset.Status == "ready") return Results.Ok(Receipt(asset));
-                    bytes.Position = 0;
-                    processed = await processor.ProcessAsync(bytes, ct);
-                }
-                await storage.PutAsync(asset.Id, processed, ct);
-                await using (var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct))
-                {
-                    _ = await ActivityNotifications.LockUsersAsync(db, [uid], ct);
-                    await db.Entry(asset).ReloadAsync(ct);
-                    if (db.Entry(asset).State == EntityState.Detached)
-                    {
-                        await QueueGarbageAsync(db, asset.Id, clock.GetUtcNow().UtcDateTime, ct);
-                        await tx.CommitAsync(ct);
-                        throw new ApiException(409, "A feltöltés lejárt. Válaszd ki újra a képet.");
-                    }
-                    if (asset.Status != "processing" || asset.LeaseId != leaseId || asset.LeaseExpiresAt <= clock.GetUtcNow().UtcDateTime)
-                        throw new ApiException(409, "A feltöltés időközben megváltozott. Próbáld újra rövidesen.");
-                    asset.Width = processed.Width; asset.Height = processed.Height; asset.Status = "ready";
-                    ApplyFingerprint(asset, processed.Fingerprint);
-                    asset.LeaseId = null; asset.LeaseExpiresAt = null;
-                    await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
-                }
-                return Results.Ok(Receipt(asset));
-            }
-            catch
-            {
-                // Request cancellation must not strand the caller's UUID behind
-                // a lease. A bounded independent SQL operation permits an immediate
-                // retry while retaining any partial objects for the same safe key.
-                if (processingAssetId is { } interrupted)
-                {
-                    using var recovery = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                    try
-                    {
-                        await db.PropertyPhotoAssets.Where(a => a.Id == interrupted && a.LeaseId == leaseId && a.Status == "processing")
-                            .ExecuteUpdateAsync(set => set.SetProperty(a => a.Status, "pending").SetProperty(a => a.LeaseId, (Guid?)null)
-                                .SetProperty(a => a.LeaseExpiresAt, (DateTime?)null), recovery.Token);
-                        var status = await db.PropertyPhotoAssets.AsNoTracking().Where(a => a.Id == interrupted).Select(a => a.Status).SingleOrDefaultAsync(recovery.Token);
-                        if (status is null or "deleting")
-                            await QueueGarbageAsync(db, interrupted, clock.GetUtcNow().UtcDateTime, recovery.Token);
-                    }
-                    catch (Exception) { /* The durable lease/TTL and reset garbage receipt allow a later retry. */ }
-                }
-                throw;
-            }
-            finally { UploadGate.Release(); }
-        }).RequireRateLimiting("photo-upload").DisableAntiforgery();
+            await CancelAsync(db, principal.UserId(), id, assetId, input.RequestId, clock.GetUtcNow().UtcDateTime, ct);
+            return Results.NoContent();
+        }).RequireRateLimiting("photo-upload");
         PropertyPhotoTerms.Map(api);
         return api;
     }
+
+    public static PhotoUploadInput ValidateUpload(PhotoUploadInput input)
+    {
+        static bool Hash(string? value, int length) => value is not null && value.Length == length && value.All(Uri.IsHexDigit);
+        if (input.RequestId == Guid.Empty || !Hash(input.SourceSha256, 64) || input.Width is < 1 or > 1920 || input.Height is < 1 or > 1920
+            || input.RetainedImages is null || input.RetainedImages.Length > PropertyPhotoTerms.Maximum
+            || input.RetainedImages.Any(url => string.IsNullOrEmpty(url) || url.Length > 2000)
+            || input.RetainedImages.Distinct(StringComparer.Ordinal).Count() != input.RetainedImages.Length
+            || input.Variants is not { Length: 3 }) throw new ApiException(400, "Érvénytelen képfeltöltési jegyzék.");
+        var expected = new Dictionary<string, string>(StringComparer.Ordinal) { ["gallery.webp"] = "image/webp", ["thumb.webp"] = "image/webp", ["preview.jpg"] = "image/jpeg" };
+        if (input.Variants.Any(v => v is null || !expected.TryGetValue(v.Name ?? "", out var type) || type != v.ContentType
+            || v.Bytes is < 1 or > 15 * 1024 * 1024 || !Hash(v.Sha256, 64))
+            || input.Variants.Select(v => v.Name).Distinct(StringComparer.Ordinal).Count() != 3
+            || input.Variants.Sum(v => v.Bytes) > 20 * 1024 * 1024)
+            throw new ApiException(400, "Érvénytelen képfeltöltési változatok.");
+        var fingerprint = input.Fingerprint;
+        if (fingerprint is not null && (fingerprint.Version != PropertyImageFingerprint.CurrentVersion
+            || !Hash(fingerprint.DifferenceHash, 16) || !Hash(fingerprint.AverageHash, 16)))
+            throw new ApiException(400, "Érvénytelen képujjlenyomat.");
+        return input with { SourceSha256 = input.SourceSha256.ToLowerInvariant(),
+            RetainedImages = input.RetainedImages.Order(StringComparer.Ordinal).ToArray(),
+            Variants = input.Variants.OrderBy(v => v.Name, StringComparer.Ordinal).Select(v => v with { Sha256 = v.Sha256.ToLowerInvariant() }).ToArray(),
+            Fingerprint = fingerprint is null ? null : fingerprint with { DifferenceHash = fingerprint.DifferenceHash.ToLowerInvariant(), AverageHash = fingerprint.AverageHash.ToLowerInvariant() } };
+    }
+    private static async Task<(User Owner, Property Property)> LockUploadAsync(AppDb db, Guid uid, Guid propertyId, CancellationToken ct)
+    {
+        var owner = (await ActivityNotifications.LockUsersAsync(db, [uid], ct)).SingleOrDefault()
+            ?? throw new ApiException(404, "A felhasználó nem található.");
+        await db.Entry(owner).ReloadAsync(ct);
+        if (owner.EmailVerifiedAt is null) throw new ApiException(403, "Előbb erősítsd meg az e-mail-címedet.");
+        var property = (await db.Properties.FromSqlInterpolated($"SELECT * FROM `Properties` WHERE `Id`={propertyId} FOR UPDATE").ToListAsync(ct))
+            .SingleOrDefault(p => p.OwnerId == uid && !p.Archived) ?? throw new ApiException(404, "Az ingatlan nem található.");
+        await db.Entry(property).ReloadAsync(ct);
+        if (property.OwnerId != uid || property.Archived) throw new ApiException(404, "Az ingatlan nem található.");
+        return (owner, property);
+    }
+    private static async Task EnsureActiveAsync(AppDb db, Property property, CancellationToken ct)
+    {
+        if (await db.Set<PhotoPurchase>().AnyAsync(p => p.PropertyId == property.Id && p.Status == "pending", ct)
+            || PropertyPhotoTerms.Read(property).Any(s => s.ExpiresAt is null))
+            throw new ApiException(409, "Előbb fizesd ki a függőben lévő képhelyvásárlást.");
+    }
+    private static string PaidRight(Guid id) => "paid:" + id.ToString("N");
+    private static bool ActiveRight(Property property, string? right, DateTime now) => right is not null &&
+        (right.StartsWith("free:", StringComparison.Ordinal) && int.TryParse(right.AsSpan(5), out var index) && index is >= 0 and < PropertyPhotoTerms.Free
+        || PropertyPhotoTerms.Read(property).Any(s => s.ExpiresAt > now && PaidRight(s.Id) == right));
+
+    public static async Task<object> ReserveAsync(AppDb db, Guid uid, Guid propertyId, PhotoUploadInput supplied,
+        R2PhotoStorage storage, DateTime now, CancellationToken ct = default)
+    {
+        var input = ValidateUpload(supplied); var manifest = JsonSerializer.Serialize(input, Json);
+        storage.EnsureConfigured(); now = NotificationVisits.Normalize(now);
+        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+        var (_, property) = await LockUploadAsync(db, uid, propertyId, ct);
+        var asset = await db.PropertyPhotoAssets.SingleOrDefaultAsync(a => a.OwnerId == uid && a.RequestId == input.RequestId, ct);
+        if (asset is not null)
+        {
+            await db.Entry(asset).ReloadAsync(ct);
+            if (asset.UploadPropertyId != propertyId || asset.UploadManifestJson != manifest)
+                throw new ApiException(409, "Ez a feltöltési azonosító már másik képhez tartozik.");
+            if (asset.CancelledAt is not null || asset.Status is "deleting" or "expired") throw new ApiException(409, "Ez a feltöltés már nem használható. Válaszd ki újra a képet.");
+            if (asset.Status == "ready")
+            {
+                if (asset.PropertyId is null && asset.ExpiresAt <= now) throw new ApiException(409, "Ez a feltöltés lejárt. Válaszd ki újra a képet.");
+                await tx.CommitAsync(ct); return UploadReceipt(asset);
+            }
+        }
+        await EnsureActiveAsync(db, property, ct);
+        var claims = await db.PropertyPhotoAssets.Where(a => a.OwnerId == uid && a.UploadPropertyId == propertyId && a.Id != (asset == null ? Guid.Empty : asset.Id)
+            && a.CancelledAt == null && (a.Status == "uploading" || a.Status == "ready")
+            && (a.PropertyId != null || a.UploadManifestJson != null && a.UploadBoundAt == null && a.ExpiresAt > now)).ToListAsync(ct);
+        // Pre-direct-upload receipts remain usable, but only their verified owner may retain them.
+        // Scope them on first admission; omitted legacy receipts never hold an independent reservation.
+        var legacy = await db.PropertyPhotoAssets.Where(a => input.RetainedImages.Contains(a.Url) && a.OwnerId == uid && a.Status == "ready"
+            && a.CancelledAt == null && a.PropertyId == null && a.UploadManifestJson == null && a.ExpiresAt > now
+            && (a.UploadPropertyId == null || a.UploadPropertyId == propertyId)).ToListAsync(ct);
+        var current = Dto.Strings(property.ImagesJson).ToHashSet(StringComparer.Ordinal);
+        if (input.RetainedImages.Any(url => !current.Contains(url) && !claims.Any(a => a.Url == url && a.Status == "ready" && a.PropertyId == null) && !legacy.Any(a => a.Url == url)))
+            throw new ApiException(409, "A megtartott fényképek listája időközben megváltozott.");
+        var retained = input.RetainedImages.ToHashSet(StringComparer.Ordinal);
+        var paid = PropertyPhotoTerms.Read(property);
+        var paidUrls = paid.Where(s => s.Url is not null).Select(s => s.Url!).ToHashSet(StringComparer.Ordinal);
+        var occupied = claims.Where(a => a.PropertyId == null || retained.Contains(a.Url)).Select(a => a.UploadRight!).Where(r => r is not null).ToHashSet(StringComparer.Ordinal);
+        foreach (var slot in paid.Where(s => s.Url is not null && retained.Contains(s.Url))) occupied.Add(PaidRight(slot.Id));
+        // Bound free rights are stable once assigned. Older images fill the remaining indices deterministically.
+        var freeCurrent = Dto.Strings(property.ImagesJson).Where(url => !paidUrls.Contains(url)).Order(StringComparer.Ordinal).ToArray();
+        var freeMap = new Dictionary<string, string>(StringComparer.Ordinal);
+        var assigned = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var url in freeCurrent)
+        {
+            var right = claims.FirstOrDefault(a => a.Url == url)?.UploadRight;
+            if (right?.StartsWith("free:", StringComparison.Ordinal) == true && assigned.Add(right)) freeMap[url] = right;
+        }
+        foreach (var url in freeCurrent.Where(url => !freeMap.ContainsKey(url)))
+        {
+            var right = Enumerable.Range(0, PropertyPhotoTerms.Free).Select(i => "free:" + i).FirstOrDefault(r => !assigned.Contains(r));
+            if (right is null) throw new ApiException(409, "A fényképhelyek megváltoztak.");
+            assigned.Add(right); freeMap[url] = right;
+        }
+        foreach (var entry in freeMap.Where(pair => retained.Contains(pair.Key))) occupied.Add(entry.Value);
+        var rights = Enumerable.Range(0, PropertyPhotoTerms.Free).Select(i => "free:" + i)
+            .Concat(paid.Where(s => s.ExpiresAt > now).Select(s => PaidRight(s.Id))).ToArray();
+        foreach (var previous in legacy.OrderBy(a => a.Url, StringComparer.Ordinal))
+        {
+            var right = previous.UploadRight;
+            if (right is null || right == asset?.UploadRight || !rights.Contains(right, StringComparer.Ordinal) || occupied.Contains(right))
+                right = rights.FirstOrDefault(candidate => !occupied.Contains(candidate) && candidate != asset?.UploadRight);
+            if (right is null) throw new ApiException(409, "Nincs elég aktív fényképhely a korábban feltöltött képekhez.");
+            previous.UploadPropertyId = propertyId; previous.UploadRight = right; occupied.Add(right);
+        }
+        var selected = asset?.UploadRight;
+        if (selected is not null && (!rights.Contains(selected, StringComparer.Ordinal) || occupied.Contains(selected)))
+            throw new ApiException(409, "A lefoglalt fényképhely időközben megváltozott. Válaszd ki újra a képet.");
+        selected ??= rights.FirstOrDefault(r => !occupied.Contains(r));
+        if (selected is null) throw new ApiException(409, "Nincs szabad, aktív fényképhely. Távolíts el egy képet, vagy vásárolj képhelyet.");
+        if (asset is null)
+        {
+            asset = new PropertyPhotoAsset { OwnerId = uid, RequestId = input.RequestId, UploadPropertyId = propertyId,
+                Sha256 = input.SourceSha256, UploadManifestJson = manifest, Width = input.Width, Height = input.Height, CreatedAt = now };
+            asset.Url = storage.Urls(asset.Id).Gallery;
+            var feature = input.Fingerprint;
+            // Client evidence is untrusted observational data; derive the private bands here.
+            ApplyFingerprint(asset, feature is null ? null : new PropertyImageFingerprint(
+                Convert.ToUInt64(feature.DifferenceHash, 16), Convert.ToUInt64(feature.AverageHash, 16)));
+            db.PropertyPhotoAssets.Add(asset);
+        }
+        asset.UploadRight = selected; asset.Status = "uploading";
+        var uploadExpiresAt = now + R2PhotoStorage.UploadLifetime;
+        var paidDeadline = paid.SingleOrDefault(slot => PaidRight(slot.Id) == selected)?.ExpiresAt;
+        asset.UploadExpiresAt = paidDeadline.HasValue && paidDeadline.Value < uploadExpiresAt ? paidDeadline.Value : uploadExpiresAt;
+        asset.ExpiresAt = now + ReservationLifetime;
+        await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
+        return UploadReceipt(asset, storage.Presign(asset.Id, input.Variants, asset.UploadExpiresAt.Value));
+    }
+    private static async Task<PropertyPhotoAsset> FindUploadAsync(AppDb db, Guid uid, Guid propertyId, Guid assetId, Guid requestId, CancellationToken ct)
+    {
+        if (requestId == Guid.Empty) throw new ApiException(400, "Hiányzó feltöltési azonosító.");
+        var asset = await db.PropertyPhotoAssets.SingleOrDefaultAsync(a => a.Id == assetId && a.OwnerId == uid && a.UploadPropertyId == propertyId && a.RequestId == requestId, ct)
+            ?? throw new ApiException(404, "A feltöltés nem található.");
+        await db.Entry(asset).ReloadAsync(ct);
+        return asset;
+    }
+    public static async Task<object> CompleteAsync(AppDb db, Guid uid, Guid propertyId, Guid assetId, Guid requestId,
+        R2PhotoStorage storage, TimeProvider clock, CancellationToken ct = default)
+    {
+        PropertyPhotoAsset asset;
+        await using (var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct))
+        {
+            var (_, property) = await LockUploadAsync(db, uid, propertyId, ct);
+            asset = await FindUploadAsync(db, uid, propertyId, assetId, requestId, ct);
+            if (asset.CancelledAt is not null || asset.Status is "deleting" or "expired") throw new ApiException(409, "A feltöltés már nem használható.");
+            if (asset.Status == "ready")
+            {
+                if (asset.PropertyId is null && asset.ExpiresAt <= clock.GetUtcNow().UtcDateTime) throw new ApiException(409, "Ez a feltöltés lejárt. Válaszd ki újra a képet.");
+                await tx.CommitAsync(ct); return UploadReceipt(asset);
+            }
+            await EnsureActiveAsync(db, property, ct);
+            if (asset.ExpiresAt <= clock.GetUtcNow().UtcDateTime || !ActiveRight(property, asset.UploadRight, clock.GetUtcNow().UtcDateTime))
+                throw new ApiException(409, "A feltöltési engedély lejárt. Próbáld újra.");
+            await tx.CommitAsync(ct);
+        }
+        var manifest = JsonSerializer.Deserialize<PhotoUploadInput>(asset.UploadManifestJson!, Json)!;
+        await storage.VerifyAsync(asset.Id, manifest.Variants, ct);
+        await using (var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct))
+        {
+            var (_, property) = await LockUploadAsync(db, uid, propertyId, ct);
+            asset = await FindUploadAsync(db, uid, propertyId, assetId, requestId, ct);
+            var now = clock.GetUtcNow().UtcDateTime;
+            if (asset.CancelledAt is not null || asset.Status is "deleting" or "expired" || asset.ExpiresAt <= now)
+                throw new ApiException(409, "A feltöltés időközben lejárt.");
+            if (asset.Status == "ready") { await tx.CommitAsync(ct); return UploadReceipt(asset); }
+            await EnsureActiveAsync(db, property, ct);
+            if (!ActiveRight(property, asset.UploadRight, now)) throw new ApiException(409, "A fényképhely időközben lejárt.");
+            asset.Status = "ready"; asset.ExpiresAt = now + StagingLifetime;
+            await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
+        }
+        return UploadReceipt(asset);
+    }
+    public static async Task CancelAsync(AppDb db, Guid uid, Guid propertyId, Guid assetId, Guid requestId, DateTime now, CancellationToken ct = default)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+        _ = await LockUploadAsync(db, uid, propertyId, ct);
+        var asset = await FindUploadAsync(db, uid, propertyId, assetId, requestId, ct);
+        if (asset.PropertyId is not null) throw new ApiException(409, "A mentett fényképet az ingatlan adatlapján távolítsd el.");
+        if (asset.CancelledAt is null)
+        {
+            asset.CancelledAt = now; asset.Status = "deleting"; asset.ExpiresAt = asset.UploadExpiresAt > now ? asset.UploadExpiresAt : now;
+            await QueueGarbageAsync(db, asset.Id, asset.UploadExpiresAt > now ? asset.UploadExpiresAt.Value : now, ct);
+            await db.SaveChangesAsync(ct);
+        }
+        await tx.CommitAsync(ct);
+    }
+    public static object UploadReceipt(PropertyPhotoAsset asset, PhotoUploadTarget[]? uploads = null) => new {
+        asset.Id, propertyId = asset.UploadPropertyId, status = asset.Status == "ready" ? "ready" : "uploading", url = asset.Url,
+        thumbnailUrl = asset.Url.Replace("/gallery.webp", "/thumb.webp", StringComparison.Ordinal),
+        previewUrl = asset.Url.Replace("/gallery.webp", "/preview.jpg", StringComparison.Ordinal), asset.Width, asset.Height,
+        expiresAt = asset.UploadExpiresAt, uploads = uploads ?? [] };
     public static object Receipt(PropertyPhotoAsset asset) => new { asset.Id, url = asset.Url,
         thumbnailUrl = asset.Url.Replace("/gallery.webp", "/thumb.webp", StringComparison.Ordinal),
         previewUrl = asset.Url.Replace("/gallery.webp", "/preview.jpg", StringComparison.Ordinal), asset.Width, asset.Height };
@@ -288,17 +447,34 @@ public static class PropertyPhotos
         var publicBase = settings.PublicBaseUrl ?? "";
         if (publicBase.Length > 0 && urls.Any(url => Managed(url, publicBase) && !known.Contains(url)))
             throw new ApiException(400, "A feltöltött kép nem található. Töltsd fel újra.");
+        var newlyBound = assets.Where(a => supplied.Contains(a.Url) && a.PropertyId is null).Select(a => a.Id).ToHashSet();
         foreach (var asset in assets)
         {
             if (supplied.Contains(asset.Url))
             {
                 if (asset.OwnerId != owner.Id || asset.Status != "ready" || asset.PropertyId.HasValue && asset.PropertyId != property.Id
+                    || asset.UploadPropertyId.HasValue && asset.UploadPropertyId != property.Id || asset.CancelledAt is not null
                     || asset.PropertyId == null && asset.ExpiresAt <= now)
                     throw new ApiException(403, "Ez a feltöltött kép nem használható ennél az ingatlannál.");
                 asset.PropertyId = property.Id; asset.ExpiresAt = null;
+                if (asset.UploadPropertyId is not null) asset.UploadBoundAt ??= now;
             }
             else if (asset.PropertyId == property.Id) { asset.PropertyId = null; asset.ExpiresAt = now + StagingLifetime; }
         }
+        // Reserved paid rights keep their original identity and deadline when replacing a full editor list.
+        var slots = PropertyPhotoTerms.Read(property).ToList();
+        var incoming = assets.Where(a => supplied.Contains(a.Url) && a.UploadRight is not null).ToArray();
+        if (incoming.Select(a => a.UploadRight).Distinct(StringComparer.Ordinal).Count() != incoming.Length)
+            throw new ApiException(409, "Ugyanazt a fényképhelyet több kép nem használhatja.");
+        foreach (var asset in incoming.Where(a => a.UploadRight!.StartsWith("paid:", StringComparison.Ordinal)))
+        {
+            var index = slots.FindIndex(slot => PaidRight(slot.Id) == asset.UploadRight);
+            if (index < 0 || newlyBound.Contains(asset.Id) && (slots[index].ExpiresAt <= now || slots[index].ExpiresAt is null)
+                || slots[index].Url is not null && slots[index].Url != asset.Url && supplied.Contains(slots[index].Url!))
+                throw new ApiException(409, "A lefoglalt fizetett fényképhely már nem használható.");
+            slots[index] = slots[index] with { Url = asset.Url };
+        }
+        PropertyPhotoTerms.Write(property, slots);
         PropertyPhotoTerms.Assign(property, owner, requestedCapacity, db, now, approvedCredits);
     }
 }
@@ -339,6 +515,8 @@ public sealed class PropertyPhotoCleanup(IServiceScopeFactory scopes, R2PhotoSto
             {
                 await storage.DeleteAsync(item.AssetId, ct);
                 await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM `__PropertyPhotoGarbage` WHERE `AssetId`={item.AssetId} AND `Generation`={item.Generation}", ct);
+                await db.PropertyPhotoAssets.Where(a => a.Id == item.AssetId && a.PropertyId == null && a.CancelledAt != null)
+                    .ExecuteUpdateAsync(set => set.SetProperty(a => a.Status, "expired").SetProperty(a => a.ExpiresAt, (DateTime?)null), ct);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception) { logger.LogWarning("A reset property photo cleanup will be retried."); }
@@ -354,11 +532,14 @@ public sealed class PropertyPhotoCleanup(IServiceScopeFactory scopes, R2PhotoSto
                 {
                     _ = await ActivityNotifications.LockUsersAsync(db, [candidate.OwnerId], ct);
                     var asset = await db.PropertyPhotoAssets.SingleOrDefaultAsync(a => a.Id == candidate.Id, ct);
-                    if (asset is null || asset.PropertyId != null || asset.ExpiresAt > now || asset.Status == "processing" && asset.LeaseExpiresAt > now) continue;
+                    if (asset is null || asset.PropertyId != null || asset.ExpiresAt > now || asset.UploadExpiresAt >= now
+                        || asset.Status == "processing" && asset.LeaseExpiresAt > now) continue;
                     asset.Status = "deleting"; await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
                 }
                 await storage.DeleteAsync(candidate.Id, ct); // Remote work is outside all account/property transactions.
-                await db.PropertyPhotoAssets.Where(a => a.Id == candidate.Id && a.PropertyId == null && a.Status == "deleting").ExecuteDeleteAsync(ct);
+                await db.PropertyPhotoAssets.Where(a => a.Id == candidate.Id && a.PropertyId == null && a.Status == "deleting" && a.UploadPropertyId != null)
+                    .ExecuteUpdateAsync(set => set.SetProperty(a => a.Status, "expired").SetProperty(a => a.ExpiresAt, (DateTime?)null), ct);
+                await db.PropertyPhotoAssets.Where(a => a.Id == candidate.Id && a.PropertyId == null && a.Status == "deleting" && a.UploadPropertyId == null).ExecuteDeleteAsync(ct);
                 db.ChangeTracker.Clear();
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }

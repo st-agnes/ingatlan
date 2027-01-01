@@ -1,7 +1,7 @@
 import {COMMERCIAL_PROPERTY_FIELDS,COMMERCIAL_SEARCH_FIELDS,isCommercialProperty,hasRoomParameters,normalizePropertyCommercial,normalizeSearchCommercial} from './commercial-attributes.js';
 import {hasNoPostalAddress,validateMapPropertyAddress} from './property-address.js';
 import {LAND_PROPERTY_FIELDS,LAND_SEARCH_FIELDS,isLandProperty} from './land-attributes.js';
-import {MAX_PROPERTY_PHOTOS,MAX_PHOTO_UPLOAD_BYTES,normalizePhotoCapacity} from './property-photo-policy.js';
+import {MAX_PROPERTY_PHOTOS,normalizePhotoCapacity} from './property-photo-policy.js';
 import {assertDescriptionContactFree,containsContactDetails} from './contact-policy.js';
 import {normalizeUserNames,userDisplayName,publicUserFirstName} from './user-names.js';
 import {normalizeHungarianPhone} from './phone-number.js';
@@ -15,6 +15,8 @@ import { getLocation, MAX_SEARCH_LOCATIONS, resolveLegacyLocations, isPropertyLo
 import {normalizePropertyRooms,normalizePropertyAttributes, normalizeSearchAttributes} from './attributes.js';
 import {normalizeAccountType,likeCost,normalizeReportReason,normalizeListingProfilePagination,normalizeIncomingPagination,REPORT_REASON_OPTIONS} from './accounts.js';
 import {sanitizeTeaserPrefill,originFromListing,prefillFromSearchClone} from './onboarding.js';
+
+import {normalizeProcessedPropertyPhoto} from './property-photo-drafts.js';
 
 export const API_CONFIG_KEY = 'otthonra.api';
 export const AUTH_ATTEMPT_KEY = 'otthonra.auth.attempt';
@@ -103,7 +105,7 @@ async function request(baseUrl, token, path, method = 'GET', body, {signal,cance
       requireCurrentRead(readSignal);
       let payload = null, jsonResponse = false;
       if (raw) { try { payload = JSON.parse(raw); jsonResponse = true; } catch { if (response.ok) throw new Error('Az API érvénytelen JSON-választ küldött.'); } }
-      if (!response.ok) { const error = new Error(errorMessage(payload, response.status, path)); error.status = response.status;if(payload?.code==='listing_paused')error.code='LISTING_PAUSED';if(payload?.code==='incoming_request_unavailable')error.code='INCOMING_REQUEST_UNAVAILABLE';if(payload?.code==='email_verification_required')error.code='EMAIL_VERIFICATION_REQUIRED';error.responseFormat=jsonResponse?'json':'non-json';const retryAfter=Number(response.headers?.get?.('Retry-After'));if(response.status===429&&Number.isFinite(retryAfter)&&retryAfter>0)error.retryAfterMs=Math.min(5000,retryAfter*1000); throw error; }
+      if (!response.ok) { const error = new Error(errorMessage(payload, response.status, path)); error.status = response.status;if(payload?.code==='listing_paused')error.code='LISTING_PAUSED';if(payload?.code==='incoming_request_unavailable')error.code='INCOMING_REQUEST_UNAVAILABLE';if(payload?.code==='email_verification_required')error.code='EMAIL_VERIFICATION_REQUIRED';if(typeof payload?.code==='string'&&/^photo_[a-z0-9_]+$/.test(payload.code))error.code=payload.code.toUpperCase();error.responseFormat=jsonResponse?'json':'non-json';const retryAfter=Number(response.headers?.get?.('Retry-After'));if(response.status===429&&Number.isFinite(retryAfter)&&retryAfter>0)error.retryAfterMs=Math.min(5000,retryAfter*1000); throw error; }
       return payload;
     };
     return await Promise.race([transport(), aborted]);
@@ -117,6 +119,60 @@ async function request(baseUrl, token, path, method = 'GET', body, {signal,cance
     readSignal?.removeEventListener('abort', cancelRead);
     controller.signal.removeEventListener('abort', abortListener);
   }
+}
+
+const propertyPhotoVariantTypes=Object.freeze({'gallery.webp':'image/webp','thumb.webp':'image/webp','preview.jpg':'image/jpeg'});
+const propertyPhotoUuid=value=>typeof value==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(value)&&!/^0{8}-(?:0{4}-){3}0{12}$/.test(value);
+const propertyPhotoTarget=id=>{if(typeof id!=='string'||!id.trim()||id.length>200)throw new Error('Érvénytelen ingatlanazonosító.');return `/properties/${encodeURIComponent(id)}/photo-uploads`;};
+const invalidPhotoUpload=()=>Object.assign(new Error('A képfeltöltés válasza érvénytelen.'),{code:'PHOTO_UPLOAD_INVALID'});
+function photoUploadReceipt(value,propertyId,{reservation=false}={}){
+ if(!value||!propertyPhotoUuid(value.id)||value.propertyId!==propertyId||!['url','thumbnailUrl','previewUrl'].every(key=>{try{const url=new URL(value[key]);return url.protocol==='https:'&&!url.username&&!url.password&&!url.hash;}catch{return false;}})||!Number.isInteger(value.width)||!Number.isInteger(value.height)||Math.min(value.width,value.height)<1||Math.max(value.width,value.height)>1920)throw invalidPhotoUpload();
+ if(reservation&&(!['uploading','ready'].includes(value.status)||!Number.isFinite(Date.parse(value.expiresAt))||!Array.isArray(value.uploads)||value.uploads.length!==(value.status==='ready'?0:3)))throw invalidPhotoUpload();
+ return value;
+}
+function signedPhotoUploads(value,bundle){
+ const seen=new Set(),asset=value.id.replaceAll('-','').toLowerCase();
+ return value.uploads.map(upload=>{
+  const variant=bundle.variants.find(item=>item.name===upload?.name);let url;
+  try{url=new URL(upload?.url);}catch{throw invalidPhotoUpload();}
+  if(!variant||seen.has(variant.name)||url.protocol!=='https:'||url.port||url.username||url.password||url.hash||!/^[a-f0-9]{32}(?:\.eu)?\.r2\.cloudflarestorage\.com$/.test(url.hostname)||!new RegExp(`^/[a-z0-9][a-z0-9-]{1,61}[a-z0-9]/property-photos/${asset}/${variant.name.replace('.', '\\.')}$`).test(url.pathname)||!url.search)throw invalidPhotoUpload();
+  seen.add(variant.name);
+  const headers={};if(!upload.headers||typeof upload.headers!=='object'||Array.isArray(upload.headers))throw invalidPhotoUpload();
+  for(const [name,header] of Object.entries(upload.headers)){const key=name.toLowerCase();if(!['content-type','x-amz-checksum-sha256','if-none-match'].includes(key)||Object.hasOwn(headers,key)||typeof header!=='string'||/[\r\n]/.test(header))throw invalidPhotoUpload();headers[key]=header;}
+  const checksum=globalThis.btoa(String.fromCharCode(...Uint8Array.from(variant.sha256.match(/../g),hex=>parseInt(hex,16))));
+  if(headers['content-type']!==propertyPhotoVariantTypes[variant.name]||headers['x-amz-checksum-sha256']!==checksum||headers['if-none-match']!=='*'||Object.keys(headers).length!==3)throw invalidPhotoUpload();
+  return {url:url.href,headers,file:variant.file};
+ });
+}
+let directPhotoActive=0;
+const directPhotoWaiters=[];
+async function directPhotoSlot(signal){
+ requireCurrentRead(signal);
+ if(directPhotoActive>=3)await new Promise((resolve,reject)=>{
+  const waiter={resolve:()=>{signal?.removeEventListener('abort',cancel);resolve();}};
+  const cancel=()=>{const index=directPhotoWaiters.indexOf(waiter);if(index>=0)directPhotoWaiters.splice(index,1);reject(readCancelled());};
+  directPhotoWaiters.push(waiter);signal?.addEventListener('abort',cancel,{once:true});if(signal?.aborted)cancel();
+ });else directPhotoActive++;
+ // A released slot transfers directly to its next waiter.
+ return ()=>{const next=directPhotoWaiters.shift();if(next)next.resolve();else directPhotoActive--;};
+}
+async function photoRetryWait(delayMs,signal){
+ requireCurrentRead(signal);
+ await new Promise((resolve,reject)=>{const cancel=()=>{clearTimeout(timer);signal?.removeEventListener('abort',cancel);reject(readCancelled());};const timer=setTimeout(()=>{signal?.removeEventListener('abort',cancel);resolve();},delayMs);signal?.addEventListener('abort',cancel,{once:true});if(signal?.aborted)cancel();});
+}
+async function putDirectPropertyPhoto(upload,{signal,timeoutMs}){
+ const controller=new AbortController(),cancel=()=>controller.abort(),timeoutError=()=>Object.assign(new Error('A képfeltöltés időkerete lejárt. Próbáld újra.'),{code:'PHOTO_UPLOAD_TIMEOUT'});
+ let release,timer;signal?.addEventListener('abort',cancel,{once:true});timer=setTimeout(cancel,timeoutMs);
+ try{
+  requireCurrentRead(signal);release=await directPhotoSlot(controller.signal);requireCurrentRead(signal);
+  const aborted=new Promise((_resolve,reject)=>{const abort=()=>reject(signal?.aborted?readCancelled():timeoutError());controller.signal.addEventListener('abort',abort,{once:true});if(controller.signal.aborted)abort();});
+  const response=await Promise.race([fetch(upload.url,{method:'PUT',headers:upload.headers,body:upload.file,signal:controller.signal,credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',cache:'no-store'}),aborted]);
+  requireCurrentRead(signal);
+  // Conditional creation may have succeeded before an acknowledgement was lost.
+  // Completion verifies every object's size and checksum independently.
+  if(!response.ok&&response.status!==412)throw Object.assign(new Error(`A képfeltöltés nem sikerült (${response.status}). Próbáld újra.`),{status:response.status,code:'PHOTO_DIRECT_UPLOAD_FAILED'});
+ }catch(reason){if(signal?.aborted)throw readCancelled();if(controller.signal.aborted)throw timeoutError();throw reason;}
+ finally{clearTimeout(timer);signal?.removeEventListener('abort',cancel);release?.();}
 }
 
 const rows = value => Array.isArray(value) ? value : (value?.items || []);
@@ -874,31 +930,51 @@ export class ApiModel {
     if(!property||property.id!==id||!slot||slot.id!==slotId||!Number.isSafeInteger(result.credits)||result.credits<0||![0,1].includes(result.charged))throw new Error('Az újravásárlás válasza érvénytelen.');
     return {property,credits:result.credits,charged:result.charged,slot};
   }
-  async uploadPropertyPhoto(file, {requestId,signal,onRetry}={}) {
-    if(typeof Blob==='undefined'||!(file instanceof Blob)||!file.size||file.size>MAX_PHOTO_UPLOAD_BYTES)throw new Error('Válassz legfeljebb 15 MB méretű képfájlt.');
-    if(typeof requestId!=='string'||!/^([\da-f]{8}-([\da-f]{4}-){3}[\da-f]{12})$/i.test(requestId))throw new Error('Érvénytelen képfeltöltési azonosító.');
-    const body=new FormData();body.append('file',file,file.name||'ingatlan.jpg');body.append('requestId',requestId);
-    // This endpoint alone has a server receipt keyed by owner + requestId +
-    // immutable bytes. Never apply this retry policy to registration, creation,
-    // credits or other writes. An application JSON503 remains a normal error.
-    const started=Date.now(),budgetMs=90000;let result,lastError,busyRetries=0,upstreamRetries=0;
-    for(let attempt=0;;attempt++){
-      requireCurrentRead(signal);
-      const remaining=budgetMs-(Date.now()-started);if(remaining<=0)throw lastError||new Error('A képfeltöltés időkerete lejárt. Próbáld újra.');
-      try{result=await this.call('/property-photos','POST',body,{signal,cancelAcknowledgement:true,timeoutMs:Math.min(60000,remaining)});break;}
-      catch(error){
-        lastError=error;if(signal?.aborted)throw error;
-        let delayMs;
-        if(error.status===429&&busyRetries<3){delayMs=Math.min(5000,error.retryAfterMs??400*2**busyRetries);busyRetries++;}
-        else if(error.status===503&&error.responseFormat==='non-json'&&upstreamRetries<2)delayMs=1000*2**upstreamRetries++;
-        else throw error;
-        if(budgetMs-(Date.now()-started)<=delayMs)throw error;
-        try{onRetry?.({attempt:attempt+2,maxAttempts:6,delayMs});}catch{}
-        await new Promise((resolve,reject)=>{const cancel=()=>{clearTimeout(timer);signal?.removeEventListener('abort',cancel);reject(readCancelled());};const timer=setTimeout(()=>{signal?.removeEventListener('abort',cancel);resolve();},delayMs);signal?.addEventListener('abort',cancel,{once:true});if(signal?.aborted)cancel();});
+  async cancelPropertyPhotoUpload(assetId,{propertyId,requestId,signal}={}) {
+    if(!propertyPhotoUuid(assetId)||!propertyPhotoUuid(requestId))throw new Error('Érvénytelen képfeltöltési azonosító.');
+    await this.call(`${propertyPhotoTarget(propertyId)}/${assetId.toLowerCase()}`,'DELETE',{requestId:requestId.toLowerCase()},{signal,cancelAcknowledgement:true});
+  }
+  async uploadPropertyPhoto(processed,{propertyId,requestId,retainedImages=[],signal,onRetry,onReservation}={}) {
+    if(!propertyPhotoUuid(requestId))throw new Error('Érvénytelen képfeltöltési azonosító.');
+    const path=propertyPhotoTarget(propertyId),bundle=normalizeProcessedPropertyPhoto(processed);
+    const body={requestId:requestId.toLowerCase(),sourceSha256:bundle.sourceSha256,width:bundle.width,height:bundle.height,fingerprint:bundle.fingerprint,retainedImages:propertyImages(retainedImages,{requireArray:true}),variants:bundle.variants.map(({file,...metadata})=>metadata)};
+    const started=Date.now(),budgetMs=90000;let busyRetries=0,upstreamRetries=0,retryCount=0,lastError;
+    const remaining=()=>{requireCurrentRead(signal);const value=budgetMs-(Date.now()-started);if(value<=0)throw lastError||new Error('A képfeltöltés időkerete lejárt. Próbáld újra.');return value;};
+    const waitRetry=async(delayMs)=>{if(remaining()<=delayMs)throw lastError;try{onRetry?.({attempt:++retryCount+1,maxAttempts:18,delayMs});}catch{}await photoRetryWait(delayMs,signal);};
+    const api=async(route,payload)=>{
+      for(;;){try{return await this.call(route,'POST',payload,{signal,cancelAcknowledgement:true,timeoutMs:Math.min(60000,remaining())});}
+       catch(reason){lastError=reason;if(signal?.aborted)throw reason;
+        if(reason.status===429&&busyRetries<3)await waitRetry(Math.min(5000,reason.retryAfterMs??400*2**busyRetries++));
+        else if(reason.status===503&&reason.responseFormat==='non-json'&&upstreamRetries<2)await waitRetry(1000*2**upstreamRetries++);
+        else throw reason;
+       }
+      }
+    };
+    for(let remint=0;;remint++){
+      const reservation=photoUploadReceipt(await api(path,body),propertyId,{reservation:true});
+      if(reservation.width!==bundle.width||reservation.height!==bundle.height)throw invalidPhotoUpload();
+      const uploads=signedPhotoUploads(reservation,bundle);requireCurrentRead(signal);
+      if(onReservation)await onReservation({id:reservation.id,propertyId,status:reservation.status,expiresAt:reservation.expiresAt});requireCurrentRead(signal);
+      if(reservation.status==='ready')return reservation;
+      try{
+        if(Date.parse(reservation.expiresAt)<=Date.now()+1000)throw Object.assign(new Error('A feltöltési cím lejárt.'),{code:'PHOTO_UPLOAD_URL_EXPIRED'});
+        let firstError;
+        // Observe every started PUT before releasing the parent upload worker.
+        await Promise.all(uploads.map(async upload=>{for(let attempt=0;;attempt++){
+          try{await putDirectPropertyPhoto(upload,{signal,timeoutMs:Math.min(60000,remaining())});return;}
+          catch(reason){lastError=reason;if(signal?.aborted){firstError??=reason;return;}
+            if(attempt<2&&(reason instanceof TypeError||reason.code==='PHOTO_UPLOAD_TIMEOUT'||[408,429,500,502,503,504].includes(reason.status))){try{await waitRetry(400*2**attempt);continue;}catch(failed){firstError??=failed;return;}}
+            firstError??=reason;return;
+          }
+        }}));
+        if(firstError)throw firstError;
+        const result=photoUploadReceipt(await api(`${path}/${reservation.id}/complete`,{requestId:requestId.toLowerCase()}),propertyId);
+        if(result.id!==reservation.id||result.width!==bundle.width||result.height!==bundle.height)throw invalidPhotoUpload();return result;
+      }catch(reason){lastError=reason;if(signal?.aborted)throw reason;
+        if(remint<1&&(reason.code==='PHOTO_UPLOAD_URL_EXPIRED'||reason.status===403&&Date.parse(reservation.expiresAt)<=Date.now()+5000))continue;
+        throw reason;
       }
     }
-    if(!result||!['url','thumbnailUrl','previewUrl'].every(key=>{try{return new URL(result[key]).protocol==='https:';}catch{return false;}}))throw new Error('A képfeltöltés válasza érvénytelen.');
-    return result;
   }
   async saveEntity(kind, data, id, {creationRequestId}={}) {
     if (!['property','search'].includes(kind)) throw new Error('Érvénytelen profiltípus.');
