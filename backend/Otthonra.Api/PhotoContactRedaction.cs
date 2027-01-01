@@ -360,27 +360,15 @@ internal sealed class NativePhotoTextRecognizer : IPhotoTextRecognizer
             using var singleThread = new SingleThreadedOpenMp();
             using var engine = Engines.Rent(TimeSpan.FromMilliseconds(TimeoutMilliseconds), cancellationToken);
             var handle = engine.Value;
-            // Choose OCR-only polarity before compositing transparency. White
-            // lettering on a transparent PNG would disappear on a white matte.
-            // The original gallery pixels and their alpha remain unchanged.
-            using (var pixels = new SKBitmap(new SKImageInfo(image.Width, image.Height, SKColorType.Rgba8888, SKAlphaType.Opaque)))
+            // The OCR-only view also brings white lettering on pale photographic
+            // backgrounds into the same single recognition pass as dark text.
+            using (var pixels = CreateRecognitionImage(image, cancellationToken))
             {
                 try
                 {
-                    var invertTransparentForeground = ShouldInvertTransparentForeground(image);
-                    using (var sourcePixels = image.PeekPixels())
-                    using (var source = SKImage.FromPixels(sourcePixels))
-                    using (var canvas = new SKCanvas(pixels))
-                    {
-                        canvas.Clear(invertTransparentForeground ? SKColors.Black : SKColors.White);
-                        canvas.DrawImage(source, 0, 0);
-                        // Inverting the opaque matte preserves antialiased alpha
-                        // edges while keeping exactly one recognition invocation.
-                        if (invertTransparentForeground) canvas.DrawColor(SKColors.White, SKBlendMode.Difference);
-                    }
                     // SetImage copies into Tesseract's Pix. Release the temporary
-                    // RGBA matte before recognition allocates its working buffers.
-                    Native.TessBaseAPISetImage(handle, pixels.GetPixels(), pixels.Width, pixels.Height, 4, pixels.RowBytes);
+                    // grayscale view before recognition allocates working buffers.
+                    Native.TessBaseAPISetImage(handle, pixels.GetPixels(), pixels.Width, pixels.Height, 1, pixels.RowBytes);
                 }
                 finally { pixels.Erase(SKColors.Transparent); }
             }
@@ -445,6 +433,124 @@ internal sealed class NativePhotoTextRecognizer : IPhotoTextRecognizer
         catch (OperationCanceledException) { throw; }
         catch (ApiException) { throw; }
         catch (Exception) { throw TesseractPhotoContactRedactor.Unavailable(); }
+    }
+
+    private static SKBitmap CreateRecognitionImage(SKBitmap image, CancellationToken cancellationToken)
+    {
+        var grayscale = new SKBitmap(new SKImageInfo(image.Width, image.Height, SKColorType.Gray8, SKAlphaType.Opaque));
+        try
+        {
+            // Composite first so transparent white lettering does not disappear.
+            // The borrowed source view ends before any OCR-only pixels change.
+            using (var matte = new SKBitmap(new SKImageInfo(image.Width, image.Height, SKColorType.Rgba8888, SKAlphaType.Opaque)))
+            {
+                try
+                {
+                    var invert = ShouldInvertTransparentForeground(image);
+                    using (var sourcePixels = image.PeekPixels())
+                    using (var source = SKImage.FromPixels(sourcePixels))
+                    using (var canvas = new SKCanvas(matte))
+                    {
+                        canvas.Clear(invert ? SKColors.Black : SKColors.White);
+                        canvas.DrawImage(source, 0, 0);
+                        if (invert) canvas.DrawColor(SKColors.White, SKBlendMode.Difference);
+                    }
+                    GC.KeepAlive(image);
+                    using var mattePixels = matte.PeekPixels();
+                    if (!mattePixels.ReadPixels(grayscale.Info, grayscale.GetPixels(), grayscale.RowBytes))
+                        throw TesseractPhotoContactRedactor.Unavailable();
+                }
+                finally { matte.Erase(SKColors.Transparent); }
+            }
+            EnhanceBrightText(grayscale, cancellationToken);
+            return grayscale;
+        }
+        catch { grayscale.Dispose(); throw; }
+    }
+
+    private static void EnhanceBrightText(SKBitmap grayscale, CancellationToken cancellationToken)
+    {
+        // A dark foreground can determine the full photograph's Otsu threshold,
+        // swallowing white letters over a pale sky. Estimate their local backdrop
+        // with separable 41-pixel median filters and darken bright thin strokes in
+        // light regions. Existing dark text and white-on-dark polarity are kept.
+        // A mean filter would mistake white gaps around dark letters for bright
+        // strokes and join those letters; the median rejects thin ink outliers.
+        // All three buffers are one byte per pixel, and none touches the gallery.
+        using var horizontal = new SKBitmap(grayscale.Info);
+        using var background = new SKBitmap(grayscale.Info);
+        try
+        {
+            var pixels = grayscale.GetPixelSpan();
+            var scratch = horizontal.GetPixelSpan();
+            var local = background.GetPixelSpan();
+            var width = grayscale.Width; var height = grayscale.Height; var stride = grayscale.RowBytes;
+            MedianBackground(pixels, scratch, width, height, stride, vertical: false, cancellationToken);
+            MedianBackground(scratch, local, width, height, stride, vertical: true, cancellationToken);
+            for (var y = 0; y < height; y++)
+            {
+                if ((y & 31) == 0) cancellationToken.ThrowIfCancellationRequested();
+                var row = y * stride;
+                for (var x = 0; x < width; x++)
+                {
+                    var index = row + x;
+                    if (local[index] < 160) continue;
+                    var brightStroke = Math.Max(0, pixels[index] - local[index]);
+                    pixels[index] = (byte)Math.Min(pixels[index], Math.Max(0, 255 - 12 * brightStroke));
+                }
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+        finally { horizontal.Erase(SKColors.Transparent); background.Erase(SKColors.Transparent); }
+    }
+
+    private static void MedianBackground(ReadOnlySpan<byte> source, Span<byte> destination, int width, int height,
+        int stride, bool vertical, CancellationToken cancellationToken)
+    {
+        const int radius = 20;
+        var lines = vertical ? width : height;
+        var length = vertical ? height : width;
+        var step = vertical ? stride : 1;
+        var lineStep = vertical ? 1 : stride;
+        Span<int> histogram = stackalloc int[256];
+        Span<int> groups = stackalloc int[16];
+        for (var line = 0; line < lines; line++)
+        {
+            if ((line & 31) == 0) cancellationToken.ThrowIfCancellationRequested();
+            var start = line * lineStep;
+            histogram.Clear();
+            groups.Clear();
+            for (var offset = -radius; offset <= radius; offset++)
+            {
+                var value = source[start + Math.Clamp(offset, 0, length - 1) * step];
+                histogram[value]++; groups[value >> 4]++;
+            }
+            var median = 0; var below = 0;
+            while (below + histogram[median] <= radius) below += histogram[median++];
+            for (var position = 0; position < length; position++)
+            {
+                destination[start + position * step] = (byte)median;
+                var removed = source[start + Math.Max(position - radius, 0) * step];
+                var added = source[start + Math.Min(position + radius + 1, length - 1) * step];
+                histogram[removed]--; groups[removed >> 4]--;
+                if (removed < median) below--;
+                histogram[added]++; groups[added >> 4]++;
+                if (added < median) below++;
+                // Skip complete 16-value groups when the median jumps far.
+                // A checkerboard must not walk all 256 bins for every pixel.
+                while (below > radius)
+                {
+                    if ((median & 15) == 0) { median -= 16; below -= groups[median >> 4]; }
+                    else below -= histogram[--median];
+                }
+                while (below + histogram[median] <= radius)
+                {
+                    if ((median & 15) == 0 && below + groups[median >> 4] <= radius)
+                    { below += groups[median >> 4]; median += 16; }
+                    else below += histogram[median++];
+                }
+            }
+        }
     }
 
     private static EngineHandle CreateEngine()
