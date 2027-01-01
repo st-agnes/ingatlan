@@ -158,6 +158,21 @@ test('persistent message read helper has explicit shared full-validation ownersh
   fullCoverage(selected(path));
 });
 
+test('native contact-image processing and its benchmark retain explicit shared coverage', () => {
+  for (const path of ['backend/Otthonra.Api/PhotoContactRedaction.cs',
+    'backend/Otthonra.PhotoBench/Otthonra.PhotoBench.csproj', 'backend/Otthonra.PhotoBench/Program.cs',
+    'scripts/benchmark-photo-ocr.mjs', '.devcontainer/Dockerfile']) {
+    assert.deepEqual(classifyPath(path), {kind: 'full'}, path);
+    fullCoverage(selected(path));
+  }
+  const tests = selected('backend/Otthonra.Tests/PhotoContactRedactionTests.cs');
+  assert.equal(tests.mode, 'selected');
+  assert.deepEqual(tests.jobs, ['build-and-test']);
+  assert.equal(tests.backendMode, 'unit');
+  for (const path of ['backend/tesseract-LICENSE.txt', 'backend/leptonica-LICENSE.txt', 'docs/PHOTO-OCR.md'])
+    assert.deepEqual(selected(path).jobs, ['static-checks']);
+});
+
 test('duplicate detection and edit restrictions explicitly retain backend and database coverage', () => {
   for (const path of ['backend/Otthonra.Api/PropertyImageFingerprint.cs',
     'backend/Otthonra.Api/PropertyDuplicates.cs', 'backend/Otthonra.Api/PropertyParameterEdits.cs']) {

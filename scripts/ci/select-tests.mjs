@@ -117,6 +117,7 @@ assign([
   'NeighborhoodMatchingTests', 'NeighborhoodRuntimeDataTests', 'NotificationVisitsTests',
   'PasswordValidationTests', 'PaymentSignatureTests', 'PhotoPaymentTests', 'PhoneRequirementTests', 'PrebuiltStreetCatalogParityTests',
   'PrebuiltStreetIndexFormatTests', 'PropertyAddressValidationTests', 'PropertyAttributeTests', 'PropertyGeocodingTests', 'PropertyMapLocationTests', 'CommercialAttributesTests',
+  'PropertyPhotoUploadConcurrencyTests',
   'PublicBudgetPublicTests', 'PublicBudgetTests', 'PublicLandingTests',
   'PublicListingConnectionsTests', 'PublicListingContextTests', 'PublicListingsTests',
   'PublicProfileTests', 'PublicSeoTests', 'PublicSitemapTests', 'RecommendationQueryTests', 'RequiredPropertyAttributesTests', 'SchemaAndInputTests',
@@ -125,6 +126,7 @@ assign([
   'TestActivitySeedTests', 'TestDataSeedTests', 'TestEmailScenariosTests', 'UserNameTests'
 ].map(name => `backend/Otthonra.Tests/${name}.cs`), ['build-and-test']);
 assign(['backend/Otthonra.Tests/TransactionalEmailTests.cs'], ['build-and-test'], [], 'unit');
+assign(['backend/Otthonra.Tests/PhotoContactRedactionTests.cs'], ['build-and-test'], [], 'unit');
 assign(['backend/smoke-address.mjs'], ['postal-street-integration', 'onboarding-integration', 'build-and-test']);
 assign(['backend/smoke-email.mjs'], ['postal-street-integration', 'onboarding-integration', 'build-and-test', 'seed-importer']);
 assign(['backend/smoke-privacy.mjs'], ['static-checks', 'build-and-test']);
@@ -204,6 +206,9 @@ export const FULL_VALIDATION_PATHS = Object.freeze([
   'backend/Otthonra.Api/Data/test-property-addresses.json',
   'backend/Otthonra.Api/CreditPricing.cs', 'backend/Otthonra.Api/PropertyPhotoTerms.cs', 'backend/Otthonra.Api/PropertyPhotoPurchases.cs',
   'backend/Otthonra.Api/PropertyPhotos.cs', 'backend/Otthonra.Api/R2PhotoStorage.cs', 'backend/Otthonra.Api/PropertyImageProcessor.cs',
+  'backend/Otthonra.Api/PhotoContactRedaction.cs',
+  'backend/Otthonra.PhotoBench/Otthonra.PhotoBench.csproj', 'backend/Otthonra.PhotoBench/Program.cs',
+  'scripts/benchmark-photo-ocr.mjs', '.devcontainer/Dockerfile',
   'backend/Otthonra.Api/PropertyImageFingerprint.cs', 'backend/Otthonra.Api/PropertyDuplicates.cs', 'backend/Otthonra.Api/PropertyParameterEdits.cs',
   // Shared persisted conversation read contract and deployment schema.
   'backend/Otthonra.Api/ConversationMessages.cs',
@@ -246,6 +251,7 @@ function instructionPath(path) {
 function documentationPath(path) {
   return ['README.md', 'backend/README.md', 'LICENSE', 'LICENSE.txt',
     'backend/THIRD-PARTY-NOTICES.txt', 'backend/cloud-sql-proxy-LICENSE.txt',
+    'backend/tesseract-LICENSE.txt', 'backend/leptonica-LICENSE.txt',
     'dist/THIRD-PARTY-NOTICES.txt', 'dist/vendor/leaflet/LICENSE',
     'dist/vendor/maplibre/LICENSE.txt'].includes(path)
     || /^docs\/.+\.(?:md|txt)$/.test(path);

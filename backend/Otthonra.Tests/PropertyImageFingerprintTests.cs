@@ -8,6 +8,71 @@ namespace Otthonra.Tests;
 
 public class PropertyImageFingerprintTests
 {
+    [Theory]
+    [InlineData(false)] [InlineData(true)]
+    public void BorrowedPixelsKeepTheFrozenVersionOneSamplingAndDoNotRetainMutableScenePixels(bool transparent)
+    {
+        using var bitmap = new SKBitmap(137, 93);
+        for (var y = 0; y < bitmap.Height; y++)
+        for (var x = 0; x < bitmap.Width; x++)
+        {
+            var light = (x / 17 * 3 + y / 12 * 5 + x / 17 * (y / 12)) % 7 < 3;
+            var color = light ? new SKColor(216, 225, 203) : new SKColor(39, 49, 61);
+            bitmap.SetPixel(x, y, color.WithAlpha(transparent ? (byte)(80 + (x * 3 + y * 5) % 176) : (byte)255));
+        }
+        var original = bitmap.GetPixel(44, 37);
+
+        var expected = FrozenVersionOne(bitmap);
+        Assert.NotNull(expected);
+        Assert.Equal(expected, PropertyImageFingerprint.Create(bitmap));
+        Assert.Equal(original, bitmap.GetPixel(44, 37));
+        Assert.False(bitmap.IsImmutable);
+        bitmap.Erase(SKColors.White);
+        Assert.Null(PropertyImageFingerprint.Create(bitmap));
+    }
+
+    // Frozen pre-optimization reference: keep the original snapshots, two-stage
+    // sampling, integer luma and thresholds to protect stored version-one hashes.
+    private static PropertyImageFingerprint? FrozenVersionOne(SKBitmap source)
+    {
+        byte[] Samples(int width, int height)
+        {
+            using var reduced = Resize(source, 72, 64);
+            using var sample = Resize(reduced, width, height);
+            return Enumerable.Range(0, width * height).Select(index => {
+                var pixel = sample.GetPixel(index % width, index / width);
+                return (byte)((299 * pixel.Red + 587 * pixel.Green + 114 * pixel.Blue + 500) / 1000);
+            }).ToArray();
+        }
+        SKBitmap Resize(SKBitmap image, int width, int height)
+        {
+            var output = new SKBitmap(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Opaque));
+            using var canvas = new SKCanvas(output);
+            canvas.Clear(SKColors.White);
+            canvas.Scale((float)width / image.Width, (float)height / image.Height);
+            using var snapshot = SKImage.FromBitmap(image);
+            canvas.DrawImage(snapshot, 0, 0, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None));
+            canvas.Flush();
+            return output;
+        }
+        var differences = Samples(9, 8);
+        var averages = Samples(8, 8);
+        var mean = averages.Average(value => (double)value);
+        var variance = averages.Average(value => (value - mean) * (value - mean));
+        if (variance < 144 || averages.Max() - averages.Min() < 40) return null;
+        ulong differenceHash = 0, averageHash = 0;
+        for (var y = 0; y < 8; y++)
+        for (var x = 0; x < 8; x++)
+        {
+            var bit = y * 8 + x;
+            if (differences[y * 9 + x] - differences[y * 9 + x + 1] >= 4) differenceHash |= 1UL << bit;
+            if (averages[bit] > mean) averageHash |= 1UL << bit;
+        }
+        if (System.Numerics.BitOperations.PopCount(differenceHash) is < 4 or > 60
+            || System.Numerics.BitOperations.PopCount(averageHash) is < 6 or > 58) return null;
+        return new(differenceHash, averageHash);
+    }
+
     private static byte[] Scene(SKEncodedImageFormat format, int width = 576, int height = 512,
         int quality = 95, bool different = false)
     {

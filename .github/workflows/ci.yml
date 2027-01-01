@@ -615,6 +615,11 @@ jobs:
         run: |
           dotnet restore backend/Otthonra.Tests/Otthonra.Tests.csproj
           dotnet build backend/Otthonra.Tests/Otthonra.Tests.csproj --configuration Release --no-restore
+      - name: Compile the manual photo OCR benchmark without rebuilding the API
+        if: needs.plan.outputs.backend_mode == 'integration'
+        run: |
+          dotnet restore backend/Otthonra.PhotoBench/Otthonra.PhotoBench.csproj
+          dotnet build backend/Otthonra.PhotoBench/Otthonra.PhotoBench.csproj --configuration Release --no-restore --no-dependencies
       - name: Create a fresh account for the proxy TCP authentication regression
         if: needs.plan.outputs.backend_mode == 'integration'
         run: docker exec --env MYSQL_PWD=ci-only-root-password "${{ job.services.mysql.id }}" mysql --user=root --execute="CREATE USER 'otthonra_proxy_ci'@'%' IDENTIFIED WITH caching_sha2_password BY 'ci-only-proxy-password'; GRANT SELECT ON otthonra_ci.* TO 'otthonra_proxy_ci'@'%';"
@@ -655,6 +660,7 @@ jobs:
               'Otthonra.Tests.MatchingGeographyTests.MySqlCanonicalPrimaryKeysKeepKomloAndKomloDistinct',
               'Otthonra.Tests.PropertyPhotosTests.RealMySqlSerializesCapacityChargesAndAssetOwnershipWhileR2UsesAnInMemoryTransport',
               'Otthonra.Tests.PropertyPhotoTermsTests.RealMySqlExpiresRenewsAndPurgesPaidPhotosExactlyOnce',
+              'Otthonra.Tests.PropertyPhotoUploadConcurrencyTests.PendingDuplicateKeepsItsLeaseAndExactByteIdentityWhileTheFirstUploadWaitsForR2',
               'Otthonra.Tests.PropertyDuplicateDatabaseTests.PrivateDuplicateLinksAreConcurrentMonotonicPagedAndDeploymentBackfillIsResumable',
               'Otthonra.Tests.TestEmailScenariosTests.RealMySqlArmsOnceRunsRealLifecycleAndDiscoveryAndFencesANewerReset'
           }

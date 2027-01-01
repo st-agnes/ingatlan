@@ -69,9 +69,13 @@ public sealed record PropertyImageFingerprint(ulong DifferenceHash, ulong Averag
             using var canvas = new SKCanvas(target);
             canvas.Clear(SKColors.White);
             canvas.Scale((float)width / source.Width, (float)height / source.Height);
-            using var image = SKImage.FromBitmap(source);
+            // This read-only view ends before the upload surface can be redacted.
+            // FromBitmap snapshots a mutable gallery, despite the tiny output.
+            using var pixels = source.PeekPixels();
+            using var image = SKImage.FromPixels(pixels);
             canvas.DrawImage(image, 0, 0, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None));
             canvas.Flush();
+            GC.KeepAlive(source);
             return target;
         }
         catch { target.Dispose(); throw; }
