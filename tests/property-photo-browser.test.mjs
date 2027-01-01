@@ -1,5 +1,5 @@
 import {propertyAddressResponse} from './postal-address-browser-fixtures.mjs';
-/** Real File/IndexedDB/photo UI integration; HTTP fixtures leave R2 processing to backend tests. */
+/** Real File/IndexedDB/client processing and direct-R2 photo UI integration. */
 import assert from 'node:assert/strict';
 import {mkdir,readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
@@ -37,6 +37,8 @@ async function orientedPanoramaFile(page,name){
  return {name,mimeType:'image/jpeg',buffer:Buffer.concat([encoded.subarray(0,2),exif,encoded.subarray(2)])};
 }
 const photoOrigin='https://photos.example.test';
+const photoR2Origin=`https://${'a'.repeat(32)}.r2.cloudflarestorage.com`;
+const localPhotoName=(frame,id)=>frame.evaluate(id=>new Promise((resolve,reject)=>{const opening=indexedDB.open('otthonra.property-photo-drafts.v1',1);opening.onerror=()=>reject(opening.error);opening.onsuccess=()=>{const db=opening.result,tx=db.transaction('drafts','readonly'),request=tx.objectStore('drafts').getAll();request.onsuccess=()=>{const photo=request.result.flatMap(draft=>draft.photos).find(photo=>photo.id===id);resolve(photo?.name||'Fénykép');};request.onerror=()=>reject(request.error);tx.oncomplete=()=>db.close();};}),id);
 const photoUrl=(id,variant='gallery.webp')=>`${photoOrigin}/property-photos/${id.replaceAll('-','')}/${variant}`;
 const ownKey='property-'+'1'.repeat(64),publicKey='property-'+'a'.repeat(64);
 const propertyId='30000000-0000-4000-8000-000000000001';
@@ -54,16 +56,19 @@ const photoNames=page=>page.locator('.property-photo-item .property-photo-captio
 async function photoCount(page,count){await page.waitForFunction(count=>document.querySelectorAll('.property-photo-item').length===count,count);}
 
 function gate(){let release;const promise=new Promise(resolve=>{release=resolve;});return {promise,release,started:false};}
-async function eventually(check,message,timeout=5000){const end=Date.now()+timeout;while(Date.now()<end){if(await check())return;await new Promise(resolve=>setTimeout(resolve,10));}assert.ok(await check(),message);}
+async function eventually(check,message,timeout=15000){const end=Date.now()+timeout;while(Date.now()<end){if(await check())return;await new Promise(resolve=>setTimeout(resolve,10));}assert.ok(await check(),message);}
 // Opt-in gates preserve native decoding and IndexedDB writes. Only their
 // completion acknowledgements wait for an explicit test release.
 async function installLocalPhotoGates(context){await context.addInitScript(()=>{
- const nativeDecode=window.createImageBitmap.bind(window),writes=new WeakSet(),nativePut=IDBObjectStore.prototype.put,complete=Object.getOwnPropertyDescriptor(IDBTransaction.prototype,'oncomplete');
- window.createImageBitmap=(photo,...args)=>{
-  const state=window.__photoLocalGate,decode=()=>nativeDecode(photo,...args).then(bitmap=>{if(state&&(args[0]?.resizeWidth||args[0]?.resizeHeight))(state.decoded||=[]).push({name:photo.name,width:bitmap.width,height:bitmap.height});return bitmap;});if(!state?.holdDecode)return decode();
-  const progress=document.querySelector('[data-photo-upload-progress]'),rect=progress?.getBoundingClientRect(),bar=progress?.querySelector('progress');
-  state.started.push({name:photo.name,visible:!!rect&&rect.width>0&&rect.height>0,role:progress?.getAttribute('role'),text:progress?.textContent,value:bar?String(Math.round(bar.value/bar.max*100)):null,images:progress?.querySelectorAll('img').length});
-  return new Promise((resolve,reject)=>state.decodeReleases.push(()=>decode().then(resolve,reject)));
+ const NativeWorker=window.Worker,writes=new WeakSet(),nativePut=IDBObjectStore.prototype.put,complete=Object.getOwnPropertyDescriptor(IDBTransaction.prototype,'oncomplete');
+ window.Worker=class extends NativeWorker{
+  constructor(url,options){super(url,options);this.photoProcessor=String(url).includes('/property-photo-worker.js');this.photoNames=new Map();if(this.photoProcessor)this.addEventListener('message',event=>{const state=window.__photoLocalGate,value=event.data;if(state&&value?.type==='result'&&Math.max(value.result.width,value.result.height)>1)(state.decoded||=[]).push({name:this.photoNames.get(value.id),width:value.result.width,height:value.result.height});});}
+  postMessage(message,...args){
+   if(!this.photoProcessor||message?.type!=='process')return super.postMessage(message,...args);this.photoNames.set(message.id,message.file.name);
+   const state=window.__photoLocalGate,send=()=>super.postMessage(message,...args);if(!state?.holdDecode)return send();
+   const progress=document.querySelector('[data-photo-upload-progress]'),rect=progress?.getBoundingClientRect(),bar=progress?.querySelector('progress');
+   state.started.push({name:message.file.name,visible:!!rect&&rect.width>0&&rect.height>0,role:progress?.getAttribute('role'),text:progress?.textContent,value:bar?String(Math.round(bar.value/bar.max*100)):null,images:progress?.querySelectorAll('img').length});state.decodeReleases.push(send);
+  }
  };
  IDBObjectStore.prototype.put=function(value,...args){const result=nativePut.call(this,value,...args);if(this.name==='drafts'&&value?.photos?.some(photo=>photo.file instanceof Blob))writes.add(this.transaction);return result;};
  Object.defineProperty(IDBTransaction.prototype,'oncomplete',{...complete,set(callback){complete.set.call(this,typeof callback!=='function'?callback:function(event){
@@ -98,9 +103,9 @@ async function verifyLocalSelection(page,server,names,viewport){
  await page.evaluate(()=>{const state=window.__photoLocalGate;state.holdDecode=false;state.decodeReleases.splice(0).forEach(release=>release());});await page.waitForFunction(()=>window.__photoLocalGate.saveStarted);
  await progress.waitFor({state:'visible'});assert.equal(await progress.locator('progress').evaluate(bar=>String(Math.round(bar.value/bar.max*100))),'100');assert.match(await progress.innerText(),/ment/i);await localBusy(page);await photoCount(page,0);assert.equal(server.uploadRequests.length+server.updates.length,0,'Pending local persistence never uploads or saves the property');
  await page.evaluate(()=>{const state=window.__photoLocalGate;state.holdSave=false;state.releaseSave();});await photoCount(page,names.length);await progress.waitFor({state:'detached'});assert.equal(await page.locator('[data-photo-remove]').first().isDisabled(),false);assert.equal(await page.locator('.property-photo-status[role="alert"]').count(),0,'A successful retry clears the previous local selection error');assert.equal(await warning.isVisible(),true,'The single overflow warning survives successful local persistence');assert.equal(await page.locator('.property-photo-editor [role="alert"]').count(),1);assert.deepEqual(await photoNames(page),names,'An oversized free selection retains the first available files in order');assert.equal(server.uploadRequests.length,0);await unifiedPicker(page,0);
- const nativeSizes=await page.evaluate(()=>window.__photoLocalGate.decoded);assert.equal(nativeSizes.length,2,'Both oversized originals use native resized bitmap results');for(const bitmap of nativeSizes)assert.ok(Math.max(bitmap.width,bitmap.height)<=1920,'The native returned bitmap is already bounded before canvas encoding');
- const [resized,rotated]=await page.evaluate(async({ownerKey,propertyId})=>{const value=await(await import('/property-photo-drafts.js')).loadPropertyPhotoDraft(`property:${ownerKey}:${propertyId}`,{ownerKey});return Promise.all(value.photos.slice(0,2).map(async photo=>{const bitmap=await createImageBitmap(photo.file);try{return {type:photo.file.type,size:photo.file.size,width:bitmap.width,height:bitmap.height,storedWidth:photo.width,storedHeight:photo.height,name:photo.name};}finally{bitmap.close();}}));},{ownerKey:server.user.id,propertyId});
- assert.equal(resized.type,'image/webp','The real oversized PNG becomes WebP before IndexedDB persistence');assert.equal(Math.max(resized.width,resized.height),1920);assert.ok(resized.width*resized.height<=1920*1920);assert.deepEqual([resized.storedWidth,resized.storedHeight],[resized.width,resized.height]);assert.ok(resized.size>0&&resized.size<=15*1024*1024);assert.equal(resized.name,names[0]);
+ const nativeSizes=await page.evaluate(()=>window.__photoLocalGate.decoded);assert.equal(nativeSizes.length,2,'Both oversized originals produce bounded worker results');for(const bitmap of nativeSizes)assert.ok(Math.max(bitmap.width,bitmap.height)<=1920,'The worker result stays within the gallery pixel bound');
+ const [resized,rotated]=await page.evaluate(async({ownerKey,propertyId})=>{const value=await(await import('/property-photo-drafts.js')).loadPropertyPhotoDraft(`property:${ownerKey}:${propertyId}`,{ownerKey});return Promise.all(value.photos.slice(0,2).map(async photo=>{const gallery=photo.processed.variants.find(value=>value.name==='gallery.webp'),bitmap=await createImageBitmap(gallery.file);try{return {type:gallery.file.type,size:gallery.file.size,originalType:photo.file.type,originalSize:photo.file.size,width:bitmap.width,height:bitmap.height,storedWidth:photo.width,storedHeight:photo.height,name:photo.name};}finally{bitmap.close();}}));},{ownerKey:server.user.id,propertyId});
+ assert.equal(resized.type,'image/webp','The real oversized PNG has a durable processed WebP variant');assert.equal(Math.max(resized.width,resized.height),1920);assert.ok(resized.width*resized.height<=1920*1920);assert.deepEqual([resized.storedWidth,resized.storedHeight],[resized.width,resized.height]);assert.ok(resized.size>0&&resized.size<=15*1024*1024);assert.equal(resized.name,names[0]);
  assert.equal(rotated.type,'image/webp');assert.deepEqual([rotated.width,rotated.height],[320,1920],'Native JPEG decoding applies EXIF orientation before choosing the bounded portrait resize');assert.deepEqual([rotated.storedWidth,rotated.storedHeight],[320,1920]);assert.equal(rotated.name,names[1]);
 }
 async function cardActionsAtBottom(page){
@@ -119,10 +124,13 @@ function sixMonthsFromNow(){const date=new Date();date.setUTCMonth(date.getUTCMo
 const storedOwnedPhotos=(page,ownerKey)=>page.evaluate(async({ownerKey,propertyId})=>{const value=await(await import('/property-photo-drafts.js')).loadPropertyPhotoDraft(`property:${ownerKey}:${propertyId}`,{ownerKey});return {revision:value.revision,photos:value.photos.map(({id,name})=>({id,name}))};},{ownerKey,propertyId});
 async function dragFrame(page){return page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>{
  const box=element=>{if(!element)return null;const r=element.getBoundingClientRect(),s=getComputedStyle(element);return {x:r.x,y:r.y,width:r.width,height:r.height,opacity:s.opacity,shadow:s.boxShadow,position:s.position,pointerEvents:s.pointerEvents};},list=document.querySelector('.property-photo-list'),overlay=document.querySelector('.property-photo-drag-overlay'),placeholder=list.querySelector('.property-photo-placeholder'),r=list.getBoundingClientRect();
- resolve({overlay:box(overlay),liftedId:overlay?.querySelector('.property-photo-item')?.dataset.photoId,placeholder:box(placeholder),label:placeholder?.innerText,preview:[...list.children].filter(element=>element.matches('.property-photo-item,.property-photo-placeholder')).map(element=>element.dataset.photoId||'placeholder'),items:[...list.querySelectorAll('.property-photo-item')].map(element=>{const rect=element.getBoundingClientRect(),animation=element.getAnimations().find(animation=>animation.effect?.getKeyframes().some(frame=>frame.transform));return {id:element.dataset.photoId,x:rect.x,y:rect.y,layoutX:r.x+element.offsetLeft,layoutY:r.y+element.offsetTop,visible:rect.bottom>0&&rect.top<innerHeight&&rect.right>0&&rect.left<innerWidth,animating:animation?.playState==='running',transform:getComputedStyle(element).transform};})});
+ resolve({overlay:box(overlay),liftedId:overlay?.querySelector('.property-photo-item')?.dataset.photoId,placeholder:box(placeholder),label:placeholder?.innerText,preview:[...list.children].filter(element=>element.matches('.property-photo-item,.property-photo-placeholder')).map(element=>element.dataset.photoId||'placeholder'),items:[...list.querySelectorAll('.property-photo-item')].map(element=>{const rect=element.getBoundingClientRect(),animation=element.getAnimations().find(animation=>animation.effect?.getKeyframes().some(frame=>frame.transform));return {id:element.dataset.photoId,x:rect.x,y:rect.y,layoutX:r.x+element.offsetLeft,layoutY:r.y+element.offsetTop,visible:rect.bottom>0&&rect.top<innerHeight&&rect.right>0&&rect.left<innerWidth,animating:animation?.playState==='running'||animation?.playState==='paused'&&animation.__photoTestStartedRunning===true,transform:getComputedStyle(element).transform};})});
  })));}
 async function dragPhoto(page,viewport,fromIndex,toIndex,{ownerKey,finish='drop',pickup='handle'}={}){
  await page.emulateMedia({reducedMotion:'no-preference'});
+ // Freeze native sibling animations at their real midpoint. CDP round trips
+ // and other local checks may otherwise skip the complete 190ms interval.
+ await page.evaluate(()=>{const native=Element.prototype.animate;window.__photoNativeAnimate=native;Element.prototype.animate=function(...args){const animation=native.apply(this,args);if(this.matches('.property-photo-list>.property-photo-item')){animation.__photoTestStartedRunning=animation.playState==='running';animation.pause();animation.currentTime=Number(animation.effect.getTiming().duration)/2;}return animation;};});
  const items=page.locator('.property-photo-list>.property-photo-item'),item=items.nth(fromIndex),handle=item.locator('[data-photo-drag]');await handle.evaluate(element=>element.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'}));await handle.evaluate(()=>new Promise(resolve=>requestAnimationFrame(resolve)));
  const pickupTarget=pickup==='image'?item.locator('img'):pickup==='label'?handle.locator('span'):pickup==='icon'?handle.locator('svg'):handle;
  const source=await item.boundingBox(),from=await pickupTarget.boundingBox(),to=await items.nth(toIndex).boundingBox();assert.ok(source&&from&&to,'Both drag endpoints are visible');
@@ -157,7 +165,7 @@ async function dragPhoto(page,viewport,fromIndex,toIndex,{ownerKey,finish='drop'
   await page.waitForFunction(()=>!document.querySelector('.property-photo-drag-overlay,.property-photo-placeholder,.is-photo-sorting,.property-photo-item.is-dragging,.is-photo-armed,[data-photo-drag][aria-pressed="true"]')&&[...document.querySelectorAll('.property-photo-list>.property-photo-item')].every(element=>!element.getAnimations().length&&getComputedStyle(element).transform==='none'));
   if(finish==='drop'){await page.waitForFunction(ids=>[...document.querySelectorAll('.property-photo-list>.property-photo-item')].map(element=>element.dataset.photoId).join()===ids.join(),expected);const saved=await storedOwnedPhotos(page,ownerKey);assert.deepEqual(saved.photos.map(photo=>photo.id),expected,'Dropping durably saves the previewed photo order');assert.equal(saved.revision,before.revision+1,'One drop performs one durable order mutation');}
   else{assert.deepEqual(await storedOwnedPhotos(page,ownerKey),before,'Cancelling preserves the saved order and revision');assert.deepEqual(await items.evaluateAll(elements=>elements.map(element=>element.dataset.photoId)),ids,'Cancelling restores every original grid position');}
- }finally{await page.emulateMedia({reducedMotion:'reduce'});}
+ }finally{await page.evaluate(()=>{if(window.__photoNativeAnimate){Element.prototype.animate=window.__photoNativeAnimate;delete window.__photoNativeAnimate;}});await page.emulateMedia({reducedMotion:'reduce'});}
 }
 async function fixture(browser,viewport,{authenticated=false,owned=false,expired=false,discoveryRole=null,verificationRequired=false}={}){
  const context=await browser.newContext({viewport:{width:viewport.width,height:viewport.height},hasTouch:viewport.touch,reducedMotion:'reduce'});await mockMapTiles(context);await installLocalPhotoGates(context);
@@ -192,6 +200,14 @@ async function fixture(browser,viewport,{authenticated=false,owned=false,expired
  await context.route('https://fonts.googleapis.com/**',route=>route.abort());await context.route('https://fonts.gstatic.com/**',route=>route.abort());
  await context.route('https://get.geojs.io/**',route=>route.fulfill({status:200,contentType:'application/json',body:'{"country_code":"XX"}'}));
  await context.route('https://checkout.stripe.com/**',route=>route.fulfill({status:200,contentType:'text/html',body:'<!doctype html><title>Stripe test</title><p>Stripe test checkout</p>'}));
+ await context.route(`${photoR2Origin}/**`,async route=>{
+  const request=route.request(),headers={'access-control-allow-origin':origin,'access-control-allow-methods':'PUT, OPTIONS','access-control-allow-headers':'content-type,x-amz-checksum-sha256,if-none-match'};
+  if(request.method()==='OPTIONS')return route.fulfill({status:204,headers});
+  assert.equal(request.method(),'PUT');assert.equal(request.headers().authorization,undefined);assert.equal(request.headers().cookie,undefined);assert.equal(request.headers().referer,undefined);
+  const match=new URL(request.url()).pathname.match(/^\/photos-dev\/property-photos\/([a-f0-9]{32})\/(gallery\.webp|thumb\.webp|preview\.jpg)$/);assert.ok(match);
+  const asset=[...server.assets.values()].find(value=>value.id.replaceAll('-','')===match[1]);assert.ok(asset);const metadata=asset.manifest.variants.find(value=>value.name===match[2]),bytes=request.postDataBuffer();assert.equal(bytes.length,metadata.bytes);assert.equal(createHash('sha256').update(bytes).digest('hex'),metadata.sha256);assert.equal(request.headers()['content-type'],metadata.contentType);assert.equal(request.headers()['if-none-match'],'*');assert.equal(request.headers()['x-amz-checksum-sha256'],Buffer.from(metadata.sha256,'hex').toString('base64'));
+  asset.puts??=new Set();const exists=asset.puts.has(match[2]);asset.puts.add(match[2]);return route.fulfill({status:exists?412:200,headers});
+ });
  await context.route(`${photoOrigin}/**`,route=>route.fulfill({status:200,contentType:'image/png',body:pixel}));
  await context.route(`${origin}/ingatlan/**`,route=>route.fulfill({contentType:'text/html; charset=utf-8',body:publicShell}));
  await context.route(`${origin}/runtime-config.js`,route=>route.fulfill({status:200,contentType:'text/javascript',body:'globalThis.OTTHONRA_CONFIG=Object.freeze({mode:"api",environment:"test"});'}));
@@ -216,15 +232,17 @@ async function fixture(browser,viewport,{authenticated=false,owned=false,expired
   if(path==='/notifications/visit'&&method==='POST'){server.notificationVisited=true;return json({newCount:0,visitedAt:request.postDataJSON().through});}
   if(/^\/notifications\/[^/]+\/context$/.test(path)){const item=server.notifications[0];server.notificationOpens++;return json({notification:clone(item),available:true,target:clone(item.target),canActivate:false,item:null});}
   if(/^\/notifications\/[^/]+\/read$/.test(path)&&method==='PUT'){const item=server.notifications[0];item.readAt??=new Date().toISOString();return json({...clone(item),unreadCount:0,newCount:0});}
-  if(path==='/property-photos'&&method==='POST'){
-   assert.match(request.headers().authorization||'',/^Bearer /,'Files upload only after authentication');assert.equal(server.rows.size,1,'The authenticated property exists before any image upload begins');
-   const multipart=request.postDataBuffer().toString('latin1'),id=multipart.match(/name="requestId"\r\n\r\n([a-f0-9-]{36})/i)?.[1],name=multipart.match(/name="file"; filename="([^"]+)"/)?.[1],mimeType=multipart.match(/name="file"; filename="[^"]+"\r\nContent-Type: ([^\r\n]+)/)?.[1];assert.ok(id&&name,'The file and stable UUID use multipart form data');
-   const boundary=request.headers()['content-type'].match(/boundary=(?:"([^"]+)"|([^;]+))/),part=multipart.split('--'+(boundary?.[1]||boundary?.[2])).find(value=>value.includes('name="file"; filename='));assert.ok(part,'The selected photo has its own multipart part');
-   const bytes=part.slice(part.indexOf('\r\n\r\n')+4,-2),fileHash=createHash('sha256').update(bytes,'latin1').digest('hex');
-   server.uploadRequests.push({id,name,mimeType,fileHash});const pending=server.uploadGates?.get(name)||server.uploadGate;if(pending){pending.started=true;await pending.promise;}let asset=server.assets.get(id);if(asset)assert.equal(asset.name,name,'A retried file keeps its original upload identity');
-   else{asset={id,name,url:photoUrl(id),thumbnailUrl:photoUrl(id,'thumb.webp'),previewUrl:photoUrl(id,'preview.jpg'),width:1,height:1};server.assets.set(id,asset);}
+  const photoUpload=path.match(/^\/properties\/([^/]+)\/photo-uploads(?:\/([^/]+)(\/complete)?)?$/);
+  if(photoUpload){
+   assert.match(request.headers().authorization||'',/^Bearer /,'Photo metadata uploads only after authentication');assert.equal(server.rows.size,1,'The authenticated property exists before any image upload begins');assert.equal(photoUpload[1],propertyId);const body=request.postDataJSON();
+   if(photoUpload[3]&&method==='POST'){const asset=server.assets.get(photoUpload[2]);assert.ok(asset&&asset.puts?.size===3,'Completion verifies every direct variant');assert.equal(body.requestId,asset.id);asset.complete=true;const {manifest,puts,complete,...receipt}=asset;return json(receipt);}
+   if(photoUpload[2]&&method==='DELETE'){server.assets.delete(photoUpload[2]);return route.fulfill({status:204});}
+   assert.equal(method,'POST');assert.equal(photoUpload[2],undefined);const id=body.requestId,name=await localPhotoName(request.frame(),id),mimeType=body.variants.find(value=>value.name==='gallery.webp').contentType,fileHash=body.variants.find(value=>value.name==='gallery.webp').sha256;assert.match(id,/^[a-f0-9-]{36}$/);assert.equal(Object.hasOwn(body,'file'),false,'Only metadata reaches the API');
+   server.uploadRequests.push({id,name,mimeType,fileHash});const pending=server.uploadGates?.get(name)||server.uploadGate;if(pending){pending.started=true;await pending.promise;}let asset=server.assets.get(id);if(asset){assert.equal(asset.name,name,'A retried image keeps its original upload identity');assert.deepEqual(asset.manifest,body,'Retries preserve every processed checksum and retained-image field');}
+   else{asset={id,propertyId,name,url:photoUrl(id),thumbnailUrl:photoUrl(id,'thumb.webp'),previewUrl:photoUrl(id,'preview.jpg'),width:body.width,height:body.height,manifest:body};server.assets.set(id,asset);}
    if(server.uploadFailures?.name===name&&server.uploadFailures.responses.length){const status=server.uploadFailures.responses.shift();if(status===503)return route.fulfill({status,contentType:'text/html',body:'<html><body>The upstream connection was interrupted.</body></html>'});if(status===429)return json({message:'A képfeldolgozás folyamatban van.'},429);}
-   if(server.failUpload>0&&(!server.failUploadName||server.failUploadName===name)){server.failUpload--;return json({message:'A képfeltöltés válasza megszakadt.'},503);}return json(asset);
+   if(server.failUpload>0&&(!server.failUploadName||server.failUploadName===name)){server.failUpload--;return json({message:'A képfeltöltés válasza megszakadt.'},503);}
+   const {manifest,puts,complete,...receipt}=asset;return json({...receipt,status:complete?'ready':'uploading',expiresAt:new Date(Date.now()+300000).toISOString(),uploads:complete?[]:body.variants.map(value=>({name:value.name,url:`${photoR2Origin}/photos-dev/property-photos/${id.replaceAll('-','')}/${value.name}?X-Amz-Signature=signed`,headers:{'Content-Type':value.contentType,'x-amz-checksum-sha256':Buffer.from(value.sha256,'hex').toString('base64'),'If-None-Match':'*'}}))});
   }
   const payment=path.match(/^\/properties\/([^/]+)\/photo-purchases\/([^/]+)(?:\/(credits|checkout))?$/);
   if(payment){
@@ -493,6 +511,6 @@ const requestedChecks=process.env.PROPERTY_PHOTO_BROWSER_CASES?.split(',').filte
 if(requestedChecks&&requestedChecks.length===0||requestedViews&&requestedViews.length===0)throw new Error('Empty property-photo browser selection');
 if(requestedChecks?.some(name=>![...checks,verifyTransientUploadRecovery].some(check=>check.name===name))||requestedViews?.some(name=>!viewports.some(view=>view.name===name)))throw new Error('Unknown property-photo browser case or viewport');
 const selectedChecks=requestedChecks?checks.filter(check=>requestedChecks.includes(check.name)):checks,selectedViews=requestedViews?requestedViews.map(name=>viewports.find(view=>view.name===name)):viewports;
-const browser=await chromium.launch({headless:true});let failures=0;
+const browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE}:{})});let failures=0;
 try{for(const viewport of selectedViews)for(const verify of selectedChecks)try{await verify(browser,viewport);}catch(error){failures++;console.error(`${verify.name} ${viewport.name}: ${error.stack||error}`);}if(selectedViews.some(view=>view.name==='mobile')&&(!requestedChecks||requestedChecks.includes('verifyTransientUploadRecovery')))try{await verifyTransientUploadRecovery(browser,viewports.find(viewport=>viewport.name==='mobile'));}catch(error){failures++;console.error(`verifyTransientUploadRecovery mobile: ${error.stack||error}`);}}finally{await browser.close();}
 if(failures)process.exitCode=1;

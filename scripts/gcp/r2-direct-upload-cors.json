@@ -1,0 +1,9 @@
+[
+  {
+    "AllowedOrigins": ["https://otthonra-dev-120611818277.web.app"],
+    "AllowedMethods": ["PUT"],
+    "AllowedHeaders": ["Content-Type", "If-None-Match", "x-amz-checksum-sha256"],
+    "ExposeHeaders": ["ETag", "x-amz-checksum-sha256"],
+    "MaxAgeSeconds": 300
+  }
+]

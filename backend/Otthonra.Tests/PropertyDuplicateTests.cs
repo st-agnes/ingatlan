@@ -233,7 +233,7 @@ public sealed class PropertyDuplicateDatabaseTests
             await setup.SaveChangesAsync(ct);
             using var richStream = new MemoryStream(richBytes);
             var processor = new PropertyImageProcessor();
-            var expectedFingerprint = (await processor.ProcessAsync(richStream, ct)).Fingerprint;
+            var expectedFingerprint = await processor.CreateFingerprintAsync(richStream, ct);
             Assert.NotNull(expectedFingerprint);
             await using (var migration = Context())
             {

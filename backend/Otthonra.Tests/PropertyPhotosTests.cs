@@ -129,8 +129,7 @@ public sealed class PropertyPhotosTests
         try
         {
             setup.AddRange(owner, foreign, property, asset, stolen); await setup.SaveChangesAsync(ct);
-            await storage.PutAsync(asset.Id, new("webp"u8.ToArray(), "thumb"u8.ToArray(), "jpeg"u8.ToArray(), 100, 50), ct);
-            Assert.Equal(3, transport.Operations.Count); // No credential or actual network dependency.
+            Assert.Empty(transport.Operations); // Reservation/binding never carries image bytes through the API.
             async Task Save(int capacity, string url)
             {
                 await using var db = Context(connection);
@@ -378,4 +377,59 @@ public sealed class PropertyPhotosTests
             await db.Users.Where(user => user.Id == sentinel.Id).ExecuteDeleteAsync(ct);
         }
     }
+    private sealed class PhotoClock(DateTime now) : TimeProvider
+    {
+        public DateTime Now { get; set; } = now;
+        public override DateTimeOffset GetUtcNow() => new(Now, TimeSpan.Zero);
+    }
+
+    [MySqlCachingSha2Fact]
+    [Trait("Layer", "Database")]
+    public async Task DirectUploadCancellationWaitsForSignedExpiryAndGarbageRemovesLateWritesWithoutReusingReceipts()
+    {
+        var connection = Environment.GetEnvironmentVariable("ConnectionStrings__MySql")!;
+        Assert.Equal("otthonra_ci", new MySqlConnectionStringBuilder(connection).Database);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(2)); var ct = deadline.Token;
+        await using var db = Context(connection); await db.Database.EnsureCreatedAsync(ct); await SchemaUpgrade.ApplyAsync(db, ct);
+        var now = NotificationVisits.Normalize(DateTime.UtcNow); var clock = new PhotoClock(now);
+        var owner = new User { Email = "direct-cleanup-" + Guid.NewGuid().ToString("N") + "@example.test", FirstName = "Anna", EmailVerifiedAt = now };
+        var property = new Property { OwnerId = owner.Id, Title = "Teszt", City = "Debrecen", LocationId = "city:Debrecen",
+            StreetId = "street:aae22ff8e2d0fa698c0291dc", HouseNumber = "1", Latitude = 47.53, Longitude = 21.62,
+            Price = 60_000_000, Area = 60, Rooms = 3, Floor = 2, BuildingFloors = 5, Condition = "Jó", Building = "Tégla", HeatingType = "Gázkazán" };
+        using var transport = new Transport(); var settings = Settings(); var storage = new R2PhotoStorage(transport, settings, clock);
+        var asset = new PropertyPhotoAsset { OwnerId = owner.Id, UploadPropertyId = property.Id, RequestId = Guid.NewGuid(),
+            Status = "uploading", UploadRight = "free:0", UploadManifestJson = "{}", UploadExpiresAt = now.AddMinutes(5), ExpiresAt = now.AddMinutes(20), Sha256 = new string('a', 64) };
+        asset.Url = storage.Urls(asset.Id).Gallery;
+        var services = new ServiceCollection(); services.AddDbContext<AppDb>(options => options.UseMySql(connection, new MySqlServerVersion(new Version(8, 4, 0))));
+        await using var provider = services.BuildServiceProvider();
+        var cleanup = new PropertyPhotoCleanup(provider.GetRequiredService<IServiceScopeFactory>(), storage, settings, clock, NullLogger<PropertyPhotoCleanup>.Instance);
+        try
+        {
+            db.AddRange(owner, property, asset); await db.SaveChangesAsync(ct);
+            await using (var cancel = Context(connection)) await PropertyPhotos.CancelAsync(cancel, owner.Id, property.Id, asset.Id, asset.RequestId, now, ct);
+            await cleanup.RunAsync(ct); Assert.Empty(transport.Operations);
+            clock.Now = now.AddMinutes(6); await cleanup.RunAsync(ct);
+            Assert.Equal(3, transport.Operations.Count);
+            var tombstone = await db.PropertyPhotoAssets.AsNoTracking().SingleAsync(a => a.Id == asset.Id, ct);
+            Assert.Equal("expired", tombstone.Status); Assert.Null(tombstone.ExpiresAt); Assert.Equal(asset.RequestId, tombstone.RequestId);
+            Assert.Equal(1L, await db.Database.SqlQuery<long>($"SELECT COUNT(*) AS `Value` FROM `__PropertyPhotoGarbage` WHERE `AssetId`={asset.Id}").SingleAsync(ct));
+            // A writer admitted just before signed expiry may complete after the first delete.
+            // The durable receipt forces another delete beyond the expiry safety delay.
+            clock.Now = now.AddMinutes(11); await cleanup.RunAsync(ct); Assert.Equal(6, transport.Operations.Count);
+            Assert.Equal(0L, await db.Database.SqlQuery<long>($"SELECT COUNT(*) AS `Value` FROM `__PropertyPhotoGarbage` WHERE `AssetId`={asset.Id}").SingleAsync(ct));
+            await using var replay = Context(connection);
+            Assert.Equal(409, (await Assert.ThrowsAsync<ApiException>(() => PropertyPhotos.CompleteAsync(replay, owner.Id, property.Id, asset.Id, asset.RequestId, storage, clock, ct))).Status);
+            Assert.Equal(6, transport.Operations.Count);
+        }
+        finally
+        {
+            await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM `__PropertyPhotoGarbage` WHERE `AssetId`={asset.Id}", ct);
+            await db.PropertyPhotoAssets.Where(a => a.OwnerId == owner.Id).ExecuteDeleteAsync(ct);
+            await db.Set<DiscoveryAlertChange>().Where(row => row.PropertyId == property.Id).ExecuteDeleteAsync(ct);
+            await db.PropertyNeighborhoods.Where(row => row.PropertyId == property.Id).ExecuteDeleteAsync(ct);
+            await db.Properties.Where(p => p.OwnerId == owner.Id).ExecuteDeleteAsync(ct);
+            await db.Users.Where(u => u.Id == owner.Id).ExecuteDeleteAsync(ct);
+        }
+    }
+
 }

@@ -309,7 +309,7 @@ public static class TestDataSeed
             await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
             // Staged/public R2 objects outlive SQL rows. Retain only opaque IDs
             // in a native queue before the authorized TEST reset removes owners.
-            await Execute(db, connection, "INSERT INTO `__PropertyPhotoGarbage` (`AssetId`,`CreatedAt`) SELECT `Id`,UTC_TIMESTAMP(6) FROM `PropertyPhotoAssets` ON DUPLICATE KEY UPDATE `Generation`=`Generation`+1,`CreatedAt`=VALUES(`CreatedAt`)", cancellationToken);
+            await Execute(db, connection, "INSERT INTO `__PropertyPhotoGarbage` (`AssetId`,`CreatedAt`) SELECT `Id`,GREATEST(UTC_TIMESTAMP(6),COALESCE(`UploadExpiresAt`,UTC_TIMESTAMP(6))) FROM `PropertyPhotoAssets` ON DUPLICATE KEY UPDATE `Generation`=`Generation`+1,`CreatedAt`=VALUES(`CreatedAt`)", cancellationToken);
             var cleanupRequired = resetPhotos is not null || Convert.ToInt32(await Scalar(db, connection,
                 "SELECT EXISTS(SELECT 1 FROM `__PropertyPhotoGarbage` LIMIT 1) OR EXISTS(SELECT 1 FROM `__OtthonraTestPhotoCleanup` WHERE `Id`=1 AND `CompletedAt` IS NULL)", cancellationToken)) != 0;
             await Execute(db, connection, "INSERT INTO `__OtthonraTestPhotoCleanup` (`Id`,`RevisionId`,`Before`,`CompletedAt`) VALUES (1,@revision,UTC_TIMESTAMP(6),"

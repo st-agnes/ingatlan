@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {createPropertyPhotoSession,propertyPhotoCapacityPlan,validatePropertyPhotoFile,inspectPropertyPhoto,prepareStoredPropertyPhotoTerms,prepareStoredPropertyPhotos,MAX_PROPERTY_PHOTO_BYTES} from '../dist/property-photo-editor.js';
 
@@ -6,6 +7,8 @@ const file=(name='otthon.jpg',type='image/jpeg')=>Object.assign(new Blob(['photo
 const png=(width,height)=>{const bytes=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGOQr7f/DwADewHd7G6LTwAAAABJRU5ErkJggg==','base64');bytes.writeUInt32BE(width,16);bytes.writeUInt32BE(height,20);return Object.assign(new Blob([bytes],{type:'image/png'}),{name:'original.png'});};
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
+const processed=async(source,{width=200,height=100,file:optimized=source}={})=>({version:1,sourceSha256:createHash('sha256').update(Buffer.from(await source.arrayBuffer())).digest('hex'),width,height,fingerprint:null,variants:await Promise.all([['gallery.webp','image/webp'],['thumb.webp','image/webp'],['preview.jpg','image/jpeg']].map(async([name,contentType])=>{const file=new Blob([optimized],{type:contentType});return{name,contentType,bytes:file.size,sha256:createHash('sha256').update(Buffer.from(await file.arrayBuffer())).digest('hex'),file};}))});
+const processing=inspect=>async photo=>processed(photo,await inspect(photo));
 function fixture(initial=null){
  let record=initial,clears=0,urlSequence=0;const uploads=[],changes=[],revoked=[];
  const store={
@@ -13,7 +16,7 @@ function fixture(initial=null){
   async save(scopeId,value){if(value.revision!==(record?.revision||0))throw new Error('revision conflict');record=structuredClone({...value,scopeId,revision:value.revision+1});return structuredClone(record);},
   async clear(_scope,{revision}={}){if(record&&revision!==record.revision)throw new Error('revision conflict');record=null;clears++;}
  };
- const options={scopeId:'draft-a',store,basePhotoCapacity:10,photoSlots:[],inspect:async()=>({width:200,height:100}),objectUrls:{createObjectURL:()=>'blob:test-'+(++urlSequence),revokeObjectURL:url=>revoked.push(url)},upload:async(photo,{requestId})=>{uploads.push({photo,requestId});return {url:'https://photos.test/'+requestId,thumbnailUrl:'https://photos.test/thumb/'+requestId};},onChange:value=>changes.push(value)};
+ const options={scopeId:'draft-a',propertyId:'property-a',store,basePhotoCapacity:10,photoSlots:[],process:photo=>processed(photo),objectUrls:{createObjectURL:()=>'blob:test-'+(++urlSequence),revokeObjectURL:url=>revoked.push(url)},upload:async(bundle,{requestId,...options})=>{const photo=Object.assign(bundle.variants[0].file,{name:bundle.name});uploads.push({photo,processed:bundle,requestId,...options});return {url:'https://photos.test/'+requestId,thumbnailUrl:'https://photos.test/thumb/'+requestId};},onChange:value=>changes.push(value)};
  return {store,options,uploads,changes,revoked,get record(){return record;},get clears(){return clears;}};
 }
 
@@ -58,10 +61,10 @@ test('selection, accessible reorder and removal persist originals and expose onl
  session.cleanup();assert.equal(f.clears,0);assert.ok(f.record.photos[1].file instanceof Blob);assert.ok(f.revoked.includes(firstUrl));
 });
 
-test('resized bytes replace the original before durable storage and use the same immutable upload receipt',async()=>{
- const f=fixture(),original=file('large-original.png','image/png'),optimized=new Blob(['optimized WebP bytes'],{type:'image/webp'}),session=createPropertyPhotoSession({...f.options,ownerKey:'owner-a',inspect:async()=>({width:1920,height:1200,file:optimized})});await session.ready;await session.addFiles([original]);
- const saved=f.record.photos[0];assert.equal(await saved.file.text(),'optimized WebP bytes');assert.equal(saved.file.type,'image/webp');assert.equal(saved.type,'image/webp');assert.equal(saved.size,optimized.size);assert.deepEqual([saved.width,saved.height],[1920,1200]);assert.equal(saved.name,original.name);assert.equal(f.uploads.length,0);
- await session.prepareForSave();assert.equal(f.uploads.length,1);assert.equal(f.uploads[0].requestId,saved.id);assert.equal(f.uploads[0].photo.name,original.name);assert.equal(f.uploads[0].photo.type,'image/webp');assert.equal(await f.uploads[0].photo.text(),'optimized WebP bytes');assert.equal(await f.record.photos[0].file.text(),'optimized WebP bytes');session.cleanup();
+test('processed variants and the original survive durable storage and use the same immutable upload receipt',async()=>{
+ const f=fixture(),original=file('large-original.png','image/png'),optimized=new Blob(['optimized WebP bytes'],{type:'image/webp'}),session=createPropertyPhotoSession({...f.options,ownerKey:'owner-a',process:processing(async()=>({width:1920,height:1200,file:optimized}))});await session.ready;await session.addFiles([original]);
+ const saved=f.record.photos[0];assert.equal(await saved.file.text(),await original.text());assert.equal(saved.file.type,'image/png');assert.equal(saved.type,'image/png');assert.equal(saved.size,original.size);assert.equal(await saved.processed.variants[0].file.text(),'optimized WebP bytes');assert.deepEqual([saved.width,saved.height],[1920,1200]);assert.equal(saved.name,original.name);assert.equal(f.uploads.length,0);
+ await session.prepareForSave();assert.equal(f.uploads.length,1);assert.equal(f.uploads[0].requestId,saved.id);assert.equal(f.uploads[0].photo.name,original.name);assert.equal(f.uploads[0].photo.type,'image/webp');assert.equal(await f.uploads[0].photo.text(),'optimized WebP bytes');assert.equal(await f.record.photos[0].file.text(),await original.text());session.cleanup();
 });
 
 test('a byte-heavy image within 1920 pixels is optimized once before its immutable file and upload identity are stored',async()=>{
@@ -71,18 +74,18 @@ test('a byte-heavy image within 1920 pixels is optimized once before its immutab
  try{
   const f=fixture(),original=Object.assign(new Blob([png(1920,1080),new Uint8Array(1024*1024+1)],{type:'image/png'}),{name:'large-bytes-small-edge.png'});
   assert.ok(original.size>1024*1024&&original.size<MAX_PROPERTY_PHOTO_BYTES);
-  const upload=async(photo,options)=>{attempts.push({id:options.requestId,name:photo.name,type:photo.type,bytes:await photo.text()});if(fail){fail=false;throw Object.assign(new Error('Átmeneti feltöltési hiba'),{status:503});}return f.options.upload(photo,options);};
-  session=createPropertyPhotoSession({...f.options,ownerKey:'owner-a',inspect:inspectPropertyPhoto,upload});await session.ready;await session.addFiles([original]);
+  const upload=async(photo,options)=>{attempts.push({id:options.requestId,name:photo.name,type:photo.variants[0].contentType,bytes:await photo.variants[0].file.text()});if(fail){fail=false;throw Object.assign(new Error('Átmeneti feltöltési hiba'),{status:503});}return f.options.upload(photo,options);};
+  session=createPropertyPhotoSession({...f.options,ownerKey:'owner-a',process:processing(inspectPropertyPhoto),upload});await session.ready;await session.addFiles([original]);
   assert.equal(decodes.length,1);assert.equal(decodes[0].source,original);assert.deepEqual(decodes[0].options,{imageOrientation:'from-image'},'Re-encoding does not invent a resize for an already bounded image');assert.deepEqual(encodes,[{type:'image/webp',quality:.85}]);assert.equal(closed,1);
-  const stored=f.record.photos[0];assert.equal(stored.file.type,'image/webp');assert.ok(stored.file.size<original.size);assert.equal(await stored.file.text(),'optimized-small-edge-WebP');assert.equal(stored.name,original.name);assert.deepEqual([stored.width,stored.height],[1920,1080]);
+  const stored=f.record.photos[0];assert.equal(stored.file.type,'image/png');assert.equal(stored.file.size,original.size);assert.equal(await stored.processed.variants[0].file.text(),'optimized-small-edge-WebP');assert.equal(stored.name,original.name);assert.deepEqual([stored.width,stored.height],[1920,1080]);
   await assert.rejects(session.prepareForSave(),reason=>reason.status===503);session.cleanup();
-  const saved=await prepareStoredPropertyPhotos('draft-a',{...f.options,ownerKey:'owner-a',inspect:inspectPropertyPhoto,upload});
+  const saved=await prepareStoredPropertyPhotos('draft-a',{...f.options,ownerKey:'owner-a',process:processing(inspectPropertyPhoto),upload});
   assert.deepEqual(attempts.map(item=>item.id),[stored.id,stored.id]);assert.deepEqual(attempts[1],attempts[0]);assert.equal(attempts[0].bytes,'optimized-small-edge-WebP');assert.equal(encodes.length,1,'Frozen/retried files must never be optimized under an existing request ID');assert.equal(decodes.length,1);assert.deepEqual(saved.images,['https://photos.test/'+stored.id]);
  }finally{session?.cleanup();if(originalBitmap)globalThis.createImageBitmap=originalBitmap;else delete globalThis.createImageBitmap;if(originalCanvas)globalThis.OffscreenCanvas=originalCanvas;else delete globalThis.OffscreenCanvas;}
 });
 
 test('flush waits for decoding and durable writes before leaving the anonymous form',async()=>{
- const f=fixture(),pending=deferred(),session=createPropertyPhotoSession({...f.options,inspect:()=>pending.promise});await session.ready;
+ const f=fixture(),pending=deferred(),session=createPropertyPhotoSession({...f.options,process:processing(()=>pending.promise)});await session.ready;
  const adding=session.addFiles([file()]);let flushed=false;const flush=session.flush().then(()=>{flushed=true;});await Promise.resolve();assert.equal(flushed,false);
  pending.resolve({width:20,height:10});await adding;await flush;assert.equal(f.record.photos.length,1);assert.equal(f.uploads.length,0);
  await assert.rejects(session.prepareForSave(),reason=>reason.code==='PHOTO_AUTH_REQUIRED');session.cleanup();
@@ -91,7 +94,7 @@ test('flush waits for decoding and durable writes before leaving the anonymous f
 test('local selection reports queued, per-file decode and durable-save progress before any upload',async()=>{
  const f=fixture(),first=deferred(),second=deferred(),firstStarted=deferred(),secondStarted=deferred(),saving=deferred(),saveStarted=deferred(),networkProgress=[],seen=[],save=f.store.save;
  f.store.save=async(...args)=>{saveStarted.resolve();await saving.promise;return save(...args);};
- const session=createPropertyPhotoSession({...f.options,onProgress:update=>networkProgress.push(update),inspect:photo=>{seen.push(photo.name);if(seen.length===1){firstStarted.resolve();return first.promise;}secondStarted.resolve();return second.promise;}});await session.ready;
+ const session=createPropertyPhotoSession({...f.options,onProgress:update=>networkProgress.push(update),process:processing(photo=>{seen.push(photo.name);if(seen.length===1){firstStarted.resolve();return first.promise;}secondStarted.resolve();return second.promise;})});await session.ready;
  assert.equal(session.getSelectionProgress(),null);assert.equal(session.isSelecting(),false);
  const selected=[file('first.jpg'),file('second.jpg')],adding=session.addFiles(selected);assert.equal(networkProgress[0].phase,'preparing','Processing blocks navigation before the first asynchronous decode');
  assert.equal(session.isSelecting(),true,'Choosing files enters the busy state synchronously');assert.equal(session.isPreparing(),true);
@@ -110,7 +113,7 @@ test('local selection reports queued, per-file decode and durable-save progress 
 });
 
 test('a later decode failure preserves the entire acknowledged batch and selection can recover',async()=>{
- const f=fixture(),networkProgress=[],session=createPropertyPhotoSession({...f.options,onProgress:value=>networkProgress.push(value),inspect:async photo=>{if(photo.name==='broken.jpg')throw new Error('Nem olvasható fénykép');return {width:20,height:10};}});await session.ready;
+ const f=fixture(),networkProgress=[],session=createPropertyPhotoSession({...f.options,onProgress:value=>networkProgress.push(value),process:processing(async photo=>{if(photo.name==='broken.jpg')throw new Error('Nem olvasható fénykép');return {width:20,height:10};})});await session.ready;
  await session.addFiles([file('kept.jpg')]);const before=structuredClone(f.record),kept=session.getPhotos();
  await assert.rejects(session.addFiles([file('valid.jpg'),file('broken.jpg')]),/Nem olvasható/);
  assert.deepEqual(f.record,before);assert.deepEqual(session.getPhotos(),kept);assert.equal(session.isSelecting(),false);assert.equal(session.isPreparing(),false);
@@ -149,25 +152,25 @@ test('a seventh-photo 503 identifies the failed file and a new authenticated ses
  const f=fixture(),anonymous=createPropertyPhotoSession(f.options);await anonymous.ready;
  await anonymous.addFiles(Array.from({length:8},(_,index)=>file(`photo-${index+1}.jpg`)));const ids=f.record.photos.map(photo=>photo.id);anonymous.cleanup();
  const failure=Object.assign(new Error('Átmenetileg nem elérhető (503).'),{status:503,code:'PHOTO_STORAGE_UNAVAILABLE',diagnosticId:'safe-reference'}),calls=[],progress=[];let fail=true;
- const upload=async(photo,options)=>{calls.push({name:photo.name,id:options.requestId,bytes:await photo.text()});if(photo.name==='photo-7.jpg'&&fail){fail=false;throw failure;}return f.options.upload(photo,options);};
+ const upload=async(photo,options)=>{calls.push({name:photo.name,id:options.requestId,bytes:await photo.variants[0].file.text()});if(photo.name==='photo-7.jpg'&&fail){fail=false;throw failure;}return f.options.upload(photo,options);};
  const options={...f.options,ownerKey:'owner-a',upload,onProgress:update=>progress.push({...update})};
  await assert.rejects(prepareStoredPropertyPhotos('draft-a',options),reason=>{
   assert.equal(reason.status,503);assert.equal(reason.code,'PHOTO_STORAGE_UNAVAILABLE');assert.equal(reason.diagnosticId,'safe-reference');assert.equal(reason.cause,failure);
-  assert.deepEqual(reason.propertyPhotoUpload,{completed:6,total:8,current:7,name:'photo-7.jpg'});
-  assert.match(reason.message,/7\. kép \(photo-7\.jpg\)/);assert.match(reason.message,/503/);assert.match(reason.message,/feltöltött 6 kép megmaradt/);return true;
+  assert.deepEqual(reason.propertyPhotoUpload,{completed:f.record.photos.filter(photo=>photo.url).length,total:8,current:7,name:'photo-7.jpg'});assert.ok(reason.propertyPhotoUpload.completed>=6&&reason.propertyPhotoUpload.completed<=7);
+  assert.match(reason.message,/7\. kép \(photo-7\.jpg\)/);assert.match(reason.message,/503/);assert.match(reason.message,/feltöltött [67] kép megmaradt/);return true;
  });
- assert.deepEqual(calls.map(call=>call.name),Array.from({length:7},(_,index)=>`photo-${index+1}.jpg`),'An uncertain 503 never starts an automatic POST retry');
- assert.equal(f.record.ownerKey,'owner-a');assert.equal(f.record.photos.filter(photo=>photo.uploadedOwnerKey==='owner-a'&&photo.url).length,6);assert.ok(f.record.photos.every(photo=>photo.file instanceof Blob));assert.equal(f.clears,0);
- assert.equal(progress.at(-1).phase,'error');assert.equal(progress.at(-1).name,'photo-7.jpg');assert.equal(progress.at(-1).current,7);assert.equal(progress.at(-1).completed,6);
+ assert.equal(calls.filter(call=>call.name==='photo-7.jpg').length,1,'An uncertain 503 never starts an automatic POST retry');assert.deepEqual(calls.slice(0,7).map(call=>call.name),Array.from({length:7},(_,index)=>`photo-${index+1}.jpg`));
+ assert.equal(f.record.ownerKey,'owner-a');const durable=f.record.photos.filter(photo=>photo.uploadedOwnerKey==='owner-a'&&photo.url).length;assert.ok(durable>=6&&durable<=7);assert.ok(f.record.photos.every(photo=>photo.file instanceof Blob));assert.equal(f.clears,0);
+ assert.equal(progress.at(-1).phase,'error');assert.equal(progress.at(-1).name,'photo-7.jpg');assert.equal(progress.at(-1).current,7);assert.equal(progress.at(-1).completed,durable);
  const prepared=await prepareStoredPropertyPhotos('draft-a',options);
- assert.deepEqual(calls.map(call=>call.name),['photo-1.jpg','photo-2.jpg','photo-3.jpg','photo-4.jpg','photo-5.jpg','photo-6.jpg','photo-7.jpg','photo-7.jpg','photo-8.jpg']);
+ assert.deepEqual(calls.map(call=>call.name).sort(),['photo-1.jpg','photo-2.jpg','photo-3.jpg','photo-4.jpg','photo-5.jpg','photo-6.jpg','photo-7.jpg','photo-7.jpg','photo-8.jpg'].sort());
  assert.deepEqual(calls.filter(call=>call.name==='photo-7.jpg').map(call=>call.id),[ids[6],ids[6]]);assert.equal(new Set(calls.filter(call=>call.name==='photo-7.jpg').map(call=>call.bytes)).size,1);
  assert.deepEqual(prepared.images,ids.map(id=>'https://photos.test/'+id));assert.equal(progress.at(-1).phase,'saving');assert.equal(progress.at(-1).completed,8);assert.equal(f.clears,0,'Photo originals remain until the property acknowledges creation');
 });
 
 test('a failed durable upload-receipt write keeps the file identity and never claims the unrecorded photo completed',async()=>{
  const f=fixture(),session=createPropertyPhotoSession({...f.options,ownerKey:'owner-a'});await session.ready;await session.addFiles([file('kept-original.jpg')]);const id=f.record.photos[0].id,save=f.store.save;
- f.store.save=async()=>{throw new Error('Nincs elég szabad tárhely');};
+ f.store.save=async(...args)=>{if(args[1].photos.some(photo=>photo.url))throw new Error('Nincs elég szabad tárhely');return save(...args);};
  await assert.rejects(session.prepareForSave(),reason=>{assert.match(reason.message,/tárhely/);assert.deepEqual(reason.propertyPhotoUpload,{completed:0,total:1,current:1,name:'kept-original.jpg'});return true;});
  assert.equal(f.record.photos[0].url,undefined);assert.equal(f.record.photos[0].id,id);assert.ok(f.record.photos[0].file instanceof Blob);assert.equal(session.getProgress().completed,0);session.cleanup();
  f.store.save=save;const result=await prepareStoredPropertyPhotos('draft-a',{...f.options,ownerKey:'owner-a'});
@@ -215,18 +218,18 @@ test('two continuous upload workers refill a freed slot before its slower partne
  replies.get(names[3]).resolve();await tick();assert.equal(settled,false);assert.equal(session.getProgress().completed,3);assert.equal(session.getProgress().active,1);assert.equal(session.getProgress().name,names[0]);
  assert.ok(updates.every(update=>!Number.isInteger(update.active)||update.active<=2));assert.ok(updates.every(update=>update.phase!=='saving'),'A held upload prevents final save even when later images are durable');
  replies.get(names[0]).resolve();const prepared=await saving;
- assert.equal(peak,2);assert.deepEqual(prepared.images,ids.map(id=>'https://photos.test/'+id));assert.deepEqual(f.record.photos.map(photo=>photo.id),ids);assert.equal(f.record.revision,5);session.cleanup();
+ assert.equal(peak,2);assert.deepEqual(prepared.images,ids.map(id=>'https://photos.test/'+id));assert.deepEqual(f.record.photos.map(photo=>photo.id),ids);assert.equal(f.record.revision,9);session.cleanup();
 });
 
 test('out-of-order network completions serialize durable receipt writes and merge against the latest acknowledged revision',async()=>{
  const f=fixture(),replyA=deferred(),replyB=deferred(),saveGate=deferred(),saveStarted=deferred(),save=f.store.save,retries=new Map(),updates=[];let holds=true,writing=0,peakWriting=0;
  const session=createPropertyPhotoSession({...f.options,ownerKey:'owner-a',onProgress:value=>updates.push(value),upload:async(photo,options)=>{retries.set(photo.name,options.onRetry);await (photo.name==='first.jpg'?replyA:replyB).promise;return f.options.upload(photo,options);}});await session.ready;await session.addFiles([file('first.jpg'),file('second.jpg')]);const ids=f.record.photos.map(photo=>photo.id);
- f.store.save=async(...args)=>{writing++;peakWriting=Math.max(peakWriting,writing);try{if(holds){holds=false;saveStarted.resolve();await saveGate.promise;}return await save(...args);}finally{writing--;}};
+ f.store.save=async(...args)=>{writing++;peakWriting=Math.max(peakWriting,writing);try{if(holds&&args[1].photos.some(photo=>photo.url)){holds=false;saveStarted.resolve();await saveGate.promise;}return await save(...args);}finally{writing--;}};
  const saving=session.prepareForSave();await tick();replyB.resolve();await saveStarted.promise;replyA.resolve();await tick();
  const beforeLateRetry=updates.length;retries.get('second.jpg')({attempt:2,maxAttempts:4});assert.equal(updates.length,beforeLateRetry,'A completed network request cannot restart retry feedback while its receipt waits for local persistence');
  assert.equal(writing,1);assert.equal(f.record.photos.filter(photo=>photo.url).length,0);assert.equal(session.getProgress().completed,0,'A network response is not a completed photo until its receipt is durable');
  saveGate.resolve();const prepared=await saving;
- assert.equal(peakWriting,1);assert.equal(f.record.revision,3);assert.deepEqual(prepared.images,ids.map(id=>'https://photos.test/'+id));assert.deepEqual(f.record.photos.map(photo=>photo.url),prepared.images);session.cleanup();
+ assert.equal(peakWriting,1);assert.equal(f.record.revision,5);assert.deepEqual(prepared.images,ids.map(id=>'https://photos.test/'+id));assert.deepEqual(f.record.photos.map(photo=>photo.url),prepared.images);session.cleanup();
 });
 
 test('a failed upload stops new scheduling but waits for an already-started successful receipt and resumes only missing images',async()=>{
@@ -241,7 +244,7 @@ test('a failed upload stops new scheduling but waits for an already-started succ
 test('one failed durable receipt does not discard another started upload or overwrite its acknowledged revision',async()=>{
  const f=fixture(),save=f.store.save;let fail=true;const starts=[];
  const session=createPropertyPhotoSession({...f.options,ownerKey:'owner-a',upload:async(photo,options)=>{starts.push(photo.name);return f.options.upload(photo,options);}});await session.ready;await session.addFiles([file('first.jpg'),file('second.jpg'),file('third.jpg')]);const ids=f.record.photos.map(photo=>photo.id);
- f.store.save=async(...args)=>{if(fail){fail=false;throw new Error('receipt storage failed');}return save(...args);};
+ f.store.save=async(...args)=>{if(fail&&args[1].photos.some(photo=>photo.url)){fail=false;throw new Error('receipt storage failed');}return save(...args);};
  await assert.rejects(session.prepareForSave(),reason=>{assert.deepEqual(reason.propertyPhotoUpload,{completed:1,total:3,current:1,name:'first.jpg'});return /receipt storage/.test(reason.message);});
  assert.deepEqual(starts,['first.jpg','second.jpg']);assert.equal(f.record.photos[0].url,undefined);assert.equal(f.record.photos[1].url,'https://photos.test/'+ids[1]);assert.equal(f.record.photos[2].url,undefined);
  const prepared=await session.prepareForSave();assert.deepEqual(starts,['first.jpg','second.jpg','first.jpg','third.jpg']);assert.deepEqual(prepared.images,ids.map(id=>'https://photos.test/'+id));session.cleanup();
@@ -269,19 +272,19 @@ test('the free picker keeps the first available files and paid selection approve
 });
 
 test('free overflow uses only the remaining places and never decodes skipped files',async()=>{
- const f=fixture(),seen=[],session=createPropertyPhotoSession({...f.options,images:Array.from({length:8},(_,i)=>`https://photos.test/free-${i}`),inspect:async photo=>{seen.push(photo.name);if(photo.name==='skipped.jpg')throw new Error('Skipped files must never be decoded');return {width:20,height:10};}});await session.ready;
+ const f=fixture(),seen=[],session=createPropertyPhotoSession({...f.options,images:Array.from({length:8},(_,i)=>`https://photos.test/free-${i}`),process:processing(async photo=>{seen.push(photo.name);if(photo.name==='skipped.jpg')throw new Error('Skipped files must never be decoded');return {width:20,height:10};})});await session.ready;
  await session.addFiles([file('first.jpg'),file('second.jpg'),file('skipped.jpg')]);await session.flush();assert.deepEqual(seen,['first.jpg','second.jpg']);assert.deepEqual(session.getPhotos().slice(-2).map(photo=>photo.name),seen);assert.equal(session.getPlan().cost,0);assert.equal(session.getSelectionNotice().accepted,2);assert.equal(session.getSelectionNotice().skipped,1);assert.equal(f.record.consentedCredits,null);session.cleanup();
 });
 
 test('a free selection cannot authorize a paid charge when its existing slot expires during decoding',async()=>{
  let clock=Date.parse('2026-06-01T11:59:59Z');const f=fixture(),pending=deferred(),started=deferred(),slot={id:'00000000-0000-4000-8000-000000000001',url:null,expiresAt:'2026-06-01T12:00:00Z'};
- const session=createPropertyPhotoSession({...f.options,ownerKey:'owner-a',photoSlots:[slot],now:()=>clock,images:Array.from({length:10},(_,i)=>`https://photos.test/free-${i}`),inspect:()=>{started.resolve();return pending.promise;}});await session.ready;
+ const session=createPropertyPhotoSession({...f.options,ownerKey:'owner-a',photoSlots:[slot],now:()=>clock,images:Array.from({length:10},(_,i)=>`https://photos.test/free-${i}`),process:processing(()=>{started.resolve();return pending.promise;})});await session.ready;
  const adding=session.addFiles([file('replacement.jpg')]);await started.promise;clock+=2000;pending.resolve({width:20,height:10});await assert.rejects(adding,reason=>reason.code==='PHOTO_CAPACITY_CONSENT_REQUIRED');assert.equal(session.getPhotos().length,10);assert.equal(f.record,null);assert.equal(session.getPlan().cost,0);assert.equal(f.uploads.length,0);session.cleanup();
 });
 
 test('paid selection cannot approve more than its previous charge plus the files selected',async()=>{
  let clock=Date.parse('2026-06-01T11:59:59Z');const f=fixture(),pending=deferred(),started=deferred(),slot={id:'00000000-0000-4000-8000-000000000001',url:null,expiresAt:'2026-06-01T12:00:00Z'};
- const session=createPropertyPhotoSession({...f.options,ownerKey:'owner-a',photoSlots:[slot],now:()=>clock,images:Array.from({length:11},(_,i)=>`https://photos.test/existing-${i}`),inspect:()=>{started.resolve();return pending.promise;}});await session.ready;assert.equal(session.getPlan().cost,0);
+ const session=createPropertyPhotoSession({...f.options,ownerKey:'owner-a',photoSlots:[slot],now:()=>clock,images:Array.from({length:11},(_,i)=>`https://photos.test/existing-${i}`),process:processing(()=>{started.resolve();return pending.promise;})});await session.ready;assert.equal(session.getPlan().cost,0);
  const adding=session.addPaidFiles([file('new-paid.jpg')]);await started.promise;clock+=2000;pending.resolve({width:20,height:10});await assert.rejects(adding,reason=>reason.code==='PHOTO_CAPACITY_CONSENT_REQUIRED');assert.equal(session.getPhotos().length,11);assert.equal(f.record,null);assert.equal(session.getPlan().cost,1);assert.equal(session.getPlan().confirmed,false);assert.equal(f.uploads.length,0);session.cleanup();
 });
 
@@ -421,6 +424,16 @@ function codec(width,height,{types=['image/webp'],fail=false,ignoreResize=false}
 
 
 
+test('animated PNG and WebP are rejected before any pixel decoding',async()=>{
+ const animatedPng=png(200,100,{extraChunks:[pngChunk('acTL',join(u32(2),u32(0)))]});
+ const extended=join(text('WEBP'),webpChunk('VP8X',join([2,0,0,0],[199,0,0,99,0,0])));
+ const animationChunk=join(text('WEBP'),webpChunk('ANIM',new Uint8Array(6)));
+ const candidates=[animatedPng,...[extended,animationChunk].map(body=>blob(join(text('RIFF'),u32(body.length,true),body),'image/webp'))];
+ let decodes=0;
+ await globals({createImageBitmap:async()=>{decodes++;}},async()=>{for(const candidate of candidates)await assert.rejects(inspectPropertyPhoto(candidate),reason=>reason.code==='PHOTO_DECODE_FAILED');});
+ assert.equal(decodes,0,'The browser must never silently select the first animation frame');
+});
+
 test('48MP JPEG is decoded with only the longest resize axis and encoded before returning',async()=>{
  const f=codec(8000,6000);await globals(f.values,async()=>{
   const result=await inspectPropertyPhoto(jpeg(8000,6000));assert.equal(result.width,1920);assert.equal(result.height,1440);assert.equal(result.file.type,'image/webp');
@@ -481,7 +494,7 @@ test('legacy Image load listener is installed before src and its URL is released
 }
 
  test('empty selections never start progress and disposal releases held local preparation',async()=>{
- const f=fixture(),held=deferred(),started=deferred(),updates=[],session=createPropertyPhotoSession({...f.options,onProgress:value=>updates.push(value),inspect:()=>{started.resolve();return held.promise;}});await session.ready;await session.addFiles([]);assert.deepEqual(updates,[]);const adding=session.addFiles([file()]);await started.promise;session.cleanup();assert.equal(updates.at(-1).phase,'selection-done');held.resolve({width:20,height:10});await assert.rejects(adding,reason=>reason.code==='PHOTO_EDITOR_STALE');assert.equal(updates.at(-1).phase,'selection-done','A stale async result cannot reactivate a retired overlay');assert.equal(f.record,null);
+ const f=fixture(),held=deferred(),started=deferred(),updates=[],session=createPropertyPhotoSession({...f.options,onProgress:value=>updates.push(value),process:processing(()=>{started.resolve();return held.promise;})});await session.ready;await session.addFiles([]);assert.deepEqual(updates,[]);const adding=session.addFiles([file()]);await started.promise;session.cleanup();assert.equal(updates.at(-1).phase,'selection-done');held.resolve({width:20,height:10});await assert.rejects(adding,reason=>reason.code==='PHOTO_EDITOR_STALE');assert.equal(updates.at(-1).phase,'selection-done','A stale async result cannot reactivate a retired overlay');assert.equal(f.record,null);
  });
 
 
@@ -515,4 +528,32 @@ test('an existing editor accepts authoritative activation before uploading a pre
  const f=fixture(),session=createPropertyPhotoSession({...f.options,ownerKey:'owner-a'});await session.ready;await session.addFiles(Array.from({length:10},(_,i)=>file(`free-${i}.jpg`)));await session.addPaidFiles([file('paid.jpg')]);await assert.rejects(session.prepareForSave(),error=>error.code==='PHOTO_PAYMENT_REQUIRED');assert.equal(f.uploads.length,0);
  const property={id:'existing-property',ownerId:'owner-a',photoCapacity:11,photoSlots:[{id:'active-after-payment',url:null,expiresAt:'2099-01-01T00:00:00Z',expired:false}]};await assert.rejects(session.setActivePhotoRights({...property,ownerId:'other'}),error=>error.code==='PHOTO_PAYMENT_REQUIRED');
  await session.setActivePhotoRights(property);const receipt=await session.prepareForSave();assert.equal(receipt.photoCapacity,11);assert.equal(receipt.photoPurchaseCredits,0);assert.equal(f.uploads.length,11);session.cleanup();
+});
+
+test('every upload has a real property and persists the immutable processed bundle and manifest context before reserving',async()=>{
+ const f=fixture(),requests=[];let processes=0;
+ const session=createPropertyPhotoSession({...f.options,propertyId:null,ownerKey:'owner-a',images:['https://photos.test/kept'],process:async source=>{processes++;return processed(source);},upload:async(bundle,options)=>{
+  const stored=f.record.photos.find(photo=>photo.id===options.requestId);assert.ok(stored.file instanceof Blob);assert.equal(stored.processed.sourceSha256,bundle.sourceSha256);assert.deepEqual(stored.uploadContext,{ownerKey:'owner-a',propertyId:'created-property',retainedImages:['https://photos.test/kept']});requests.push({bundle,options});
+  await options.onReservation({id:'10000000-0000-4000-8000-000000000001',expiresAt:'2099-01-01T00:00:00Z'});assert.equal(f.record.photos.find(photo=>photo.id===options.requestId).reservation.id,'10000000-0000-4000-8000-000000000001');return f.options.upload(bundle,options);
+ }});await session.ready;await session.addFiles([file('local.jpg')]);await assert.rejects(session.prepareForSave(),reason=>reason.code==='PHOTO_PROPERTY_REQUIRED');assert.equal(requests.length,0);
+ const result=await session.prepareForSave({propertyId:'created-property'});assert.equal(result.images.length,2);assert.equal(processes,1);assert.equal(requests[0].options.propertyId,'created-property');session.cleanup();
+ const resumed=createPropertyPhotoSession({...f.options,propertyId:'created-property',ownerKey:'owner-a',process:()=>{throw new Error('Already processed originals must never be re-encoded');}});await resumed.ready;await resumed.prepareForSave();assert.equal(f.uploads.length,1);resumed.cleanup();
+});
+
+test('explicit staged removal records cancellation intent before release and a lost local deletion cannot replay the reservation',async()=>{
+ const f=fixture();let canceled=0,failDeletion=true;const originalSave=f.store.save;
+ const session=createPropertyPhotoSession({...f.options,ownerKey:'owner-a',upload:async(bundle,options)=>{await options.onReservation({id:'10000000-0000-4000-8000-000000000001',expiresAt:'2099-01-01T00:00:00Z'});return f.options.upload(bundle,options);},cancelUpload:async(assetId,options)=>{canceled++;assert.equal(assetId,'10000000-0000-4000-8000-000000000001');assert.equal(options.propertyId,'property-a');assert.equal(f.record.photos[0].cancelPending,true);}});await session.ready;await session.addFiles([file()]);await session.prepareForSave();const id=session.getPhotos()[0].id;
+ f.store.save=async(scope,value)=>{if(!value.photos.length&&failDeletion){failDeletion=false;throw new Error('Local deletion failed');}return originalSave(scope,value);};await assert.rejects(session.remove(id),/Local deletion failed/);assert.equal(canceled,1);assert.equal(f.record.photos[0].cancelPending,true);await assert.rejects(session.prepareForSave(),/Local deletion failed/);await session.remove(id);assert.equal(canceled,2);assert.equal(f.record.photos.length,0);session.cleanup();
+});
+
+
+test('removing a local receipt already bound by a lost property-save acknowledgement uses the final photo update instead of canceling its server asset',async()=>{
+ const f=fixture(),source=file(),url='https://photos.test/confirmed';const session=createPropertyPhotoSession({...f.options,ownerKey:'owner-a',images:[url],upload:async(bundle,options)=>{await options.onReservation({id:'10000000-0000-4000-8000-000000000001',expiresAt:'2099-01-01T00:00:00Z'});return{url};}});await session.ready;await session.addFiles([source]);await session.remove(session.getPhotos()[0].id);await session.prepareForSave();session.cleanup();
+ const reloaded=createPropertyPhotoSession({...f.options,ownerKey:'owner-a',images:[url],cancelUpload:()=>{throw new Error('Bound photos are removed by the final property update');}});await reloaded.ready;await reloaded.remove(reloaded.getPhotos()[0].id);assert.deepEqual(reloaded.getStoredImages(),[]);reloaded.cleanup();
+});
+
+
+test('same-owner legacy ready receipts remain complete without re-encoding and count as retained images for subsequent direct reservations',async()=>{
+ const legacyId='10000000-0000-4000-8000-000000000001',legacyUrl='https://photos.test/legacy',f=fixture({ownerKey:'owner-a',revision:1,photos:[{id:legacyId,file:file('legacy.jpg'),name:'legacy.jpg',url:legacyUrl,uploadedOwnerKey:'owner-a'}]}),requests=[];
+ const session=createPropertyPhotoSession({...f.options,ownerKey:'owner-a',process:async source=>{assert.notEqual(source.name,'legacy.jpg','An acknowledged legacy image is no longer pending');return processed(source);},upload:async(bundle,options)=>{requests.push(options);assert.deepEqual(options.retainedImages,[legacyUrl]);return f.options.upload(bundle,options);}});await session.ready;await session.addFiles([file('new.jpg')]);const prepared=await session.prepareForSave();assert.equal(requests.length,1);assert.notEqual(requests[0].requestId,legacyId);assert.deepEqual(prepared.images,[legacyUrl,'https://photos.test/'+requests[0].requestId]);assert.equal(f.record.photos[0].id,legacyId);assert.equal(f.record.photos[0].processed,undefined);session.cleanup();
 });

@@ -206,6 +206,17 @@ public static class SchemaUpgrade
             await EnsureIndex(connection, "__PropertyPhotoGarbage", "IX_PropertyPhotoGarbage_CreatedAt_AssetId", "CREATE INDEX `IX_PropertyPhotoGarbage_CreatedAt_AssetId` ON `__PropertyPhotoGarbage` (`CreatedAt`,`AssetId`)", cancellationToken);
             await EnsureColumn(connection, "PropertyPhotoAssets", "LeaseId", "char(36) COLLATE ascii_general_ci NULL", cancellationToken);
             await EnsureColumn(connection, "PropertyPhotoAssets", "LeaseExpiresAt", "datetime(6) NULL", cancellationToken);
+            await EnsureColumn(connection, "PropertyPhotoAssets", "UploadPropertyId", "char(36) COLLATE ascii_general_ci NULL", cancellationToken);
+            await EnsureColumn(connection, "PropertyPhotoAssets", "UploadManifestJson", "longtext NULL", cancellationToken);
+            await EnsureColumn(connection, "PropertyPhotoAssets", "UploadRight", "varchar(40) CHARACTER SET ascii COLLATE ascii_bin NULL", cancellationToken);
+            await EnsureColumn(connection, "PropertyPhotoAssets", "UploadExpiresAt", "datetime(6) NULL", cancellationToken);
+            await EnsureColumn(connection, "PropertyPhotoAssets", "UploadBoundAt", "datetime(6) NULL", cancellationToken);
+            await EnsureColumn(connection, "PropertyPhotoAssets", "CancelledAt", "datetime(6) NULL", cancellationToken);
+            await EnsureIndex(connection, "PropertyPhotoAssets", "IX_PropertyPhotoAssets_UploadPropertyId_ExpiresAt",
+                "CREATE INDEX `IX_PropertyPhotoAssets_UploadPropertyId_ExpiresAt` ON `PropertyPhotoAssets` (`UploadPropertyId`,`ExpiresAt`)", cancellationToken);
+            if (Convert.ToInt32(await Scalar(connection, "SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_NAME='FK_PropertyPhotoAssets_Properties_UploadPropertyId'", cancellationToken)) == 0)
+                await Execute(connection, "ALTER TABLE `PropertyPhotoAssets` ADD CONSTRAINT `FK_PropertyPhotoAssets_Properties_UploadPropertyId` FOREIGN KEY (`UploadPropertyId`) REFERENCES `Properties` (`Id`) ON DELETE RESTRICT", cancellationToken);
+            await Execute(connection, "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`,`AppliedAt`) VALUES (@version,UTC_TIMESTAMP(6))", cancellationToken, ("version", PropertyPhotos.Version));
             await UpgradePropertyDuplicates(connection, cancellationToken);
             await Execute(connection, "INSERT IGNORE INTO `__OtthonraSchemaVersions` (`Version`,`AppliedAt`) VALUES (@version,UTC_TIMESTAMP(6))", cancellationToken, ("version", PropertyImagesVersion));
             await UpgradePhotoTerms(connection, repairSyntheticPropertyAttributes, cancellationToken);
@@ -941,7 +952,7 @@ public static class SchemaUpgrade
         await using (var garbage = connection.CreateCommand())
         {
             garbage.Transaction = transaction;
-            garbage.CommandText = "INSERT INTO `__PropertyPhotoGarbage` (`AssetId`,`CreatedAt`) SELECT `Id`,UTC_TIMESTAMP(6) FROM `PropertyPhotoAssets` ON DUPLICATE KEY UPDATE `Generation`=`Generation`+1,`CreatedAt`=VALUES(`CreatedAt`)";
+            garbage.CommandText = "INSERT INTO `__PropertyPhotoGarbage` (`AssetId`,`CreatedAt`) SELECT `Id`,GREATEST(UTC_TIMESTAMP(6),COALESCE(`UploadExpiresAt`,UTC_TIMESTAMP(6))) FROM `PropertyPhotoAssets` ON DUPLICATE KEY UPDATE `Generation`=`Generation`+1,`CreatedAt`=VALUES(`CreatedAt`)";
             await garbage.ExecuteNonQueryAsync(cancellationToken);
         }
         foreach (var table in TestDataSeed.DeletionOrder(db.Model).Where(table => table != "PropertyDuplicateMutex"))

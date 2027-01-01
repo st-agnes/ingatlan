@@ -12,12 +12,14 @@ public class PropertyImageProcessorTests
     {
         using var bitmap = new SKBitmap(width, height);
         using var canvas = new SKCanvas(bitmap);
-        canvas.Clear(SKColors.Transparent);
-        using var paint = new SKPaint { Color = SKColors.Red };
-        canvas.DrawRect(0, 0, width / 2f, height / 2f, paint);
-        paint.Color = SKColors.Green; canvas.DrawRect(width / 2f, 0, width / 2f, height / 2f, paint);
-        paint.Color = SKColors.Blue; canvas.DrawRect(0, height / 2f, width / 2f, height / 2f, paint);
-        paint.Color = SKColors.Yellow; canvas.DrawRect(width / 2f, height / 2f, width / 2f, height / 2f, paint);
+        using var paint = new SKPaint { IsAntialias = false };
+        for (var y = 0; y < 8; y++)
+        for (var x = 0; x < 8; x++)
+        {
+            var light = (x * 3 + y * 5 + x * y) % 7 < 3;
+            paint.Color = light ? new SKColor(216, 225, 203) : new SKColor(39, 49, 61);
+            canvas.DrawRect(x * width / 8f, y * height / 8f, width / 8f + 1, height / 8f + 1, paint);
+        }
         using var image = SKImage.FromBitmap(bitmap); using var data = image.Encode(format, 95);
         return data.ToArray();
     }
@@ -35,89 +37,61 @@ public class PropertyImageProcessorTests
     }
 
     [Theory]
-    [InlineData(1, 80, 40, "red")] [InlineData(2, 80, 40, "green")]
-    [InlineData(3, 80, 40, "yellow")] [InlineData(4, 80, 40, "blue")]
-    [InlineData(5, 40, 80, "red")] [InlineData(6, 40, 80, "blue")]
-    [InlineData(7, 40, 80, "yellow")] [InlineData(8, 40, 80, "green")]
-    public async Task JpegExifOrientationsAreAppliedToPixelsAndPrivateMetadataIsDiscarded(int origin, int width, int height, string corner)
+    [InlineData(1, 80, 40)] [InlineData(2, 80, 40)]
+    [InlineData(3, 80, 40)] [InlineData(4, 80, 40)]
+    [InlineData(5, 40, 80)] [InlineData(6, 40, 80)]
+    [InlineData(7, 40, 80)] [InlineData(8, 40, 80)]
+    public async Task JpegExifOrientationsAreAppliedBeforeCreatingHistoricalFingerprints(int origin, int width, int height)
     {
-        using var stream = new MemoryStream(Orientation(Image(SKEncodedImageFormat.Jpeg), (ushort)origin));
-        var result = await new PropertyImageProcessor(new NoOpRedactor()).ProcessAsync(stream);
-        Assert.Equal(width, result.Width); Assert.Equal(height, result.Height);
-        foreach (var bytes in new[] { result.Gallery, result.Thumbnail, result.Preview })
+        var jpeg = Image(SKEncodedImageFormat.Jpeg);
+        using var source = SKBitmap.Decode(jpeg);
+        using var expected = new SKBitmap(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
+        for (var y = 0; y < height; y++)
+        for (var x = 0; x < width; x++)
         {
-            Assert.DoesNotContain("PRIVATE GPS", Encoding.Latin1.GetString(bytes)); Assert.DoesNotContain("Exif", Encoding.Latin1.GetString(bytes));
-            using var image = SKBitmap.Decode(bytes); Assert.NotNull(image);
-            Assert.Equal(width, image.Width); Assert.Equal(height, image.Height);
-            var pixel = image.GetPixel(width / 4, height / 4);
-            switch (corner)
-            {
-                case "red": Assert.True(pixel.Red > 180 && pixel.Green < 80 && pixel.Blue < 80); break;
-                case "green": Assert.True(pixel.Green > 80 && pixel.Red < 80 && pixel.Blue < 80); break;
-                case "blue": Assert.True(pixel.Blue > 180 && pixel.Red < 80 && pixel.Green < 80); break;
-                default: Assert.True(pixel.Red > 180 && pixel.Green > 180 && pixel.Blue < 80); break;
-            }
+            // Independent pixel coordinates protect all reflected and rotated
+            // EXIF cases without exposing or encoding a backfill image.
+            var (sx, sy) = origin switch {
+                2 => (source.Width - 1 - x, y),
+                3 => (source.Width - 1 - x, source.Height - 1 - y),
+                4 => (x, source.Height - 1 - y),
+                5 => (y, x),
+                6 => (y, source.Height - 1 - x),
+                7 => (source.Width - 1 - y, source.Height - 1 - x),
+                8 => (source.Width - 1 - y, x),
+                _ => (x, y)
+            };
+            expected.SetPixel(x, y, source.GetPixel(sx, sy));
         }
-    }
-
-    [Theory]
-    [InlineData(2, 80, 40, "green")]
-    [InlineData(6, 40, 80, "blue")]
-    [InlineData(7, 40, 80, "yellow")]
-    public async Task RedactionReceivesTheOrientedPixelsAndItsMaskReachesEveryMetadataFreeVariant(int origin, int width, int height, string corner)
-    {
-        var redactor = new InspectingRedactor(bitmap => {
-            Assert.Equal(width, bitmap.Width); Assert.Equal(height, bitmap.Height);
-            var first = bitmap.GetPixel(width / 4, height / 4);
-            if (corner == "green") Assert.True(first.Green > 80 && first.Red < 80 && first.Blue < 80);
-            else if (corner == "blue") Assert.True(first.Blue > 180 && first.Red < 80 && first.Green < 80);
-            else Assert.True(first.Red > 180 && first.Green > 180 && first.Blue < 80);
-            using var canvas = new SKCanvas(bitmap);
-            using var paint = new SKPaint { Color = SKColors.Magenta };
-            canvas.DrawRect(0, 0, width / 2f, height / 2f, paint);
-        });
-        using var stream = new MemoryStream(Orientation(Image(SKEncodedImageFormat.Jpeg), (ushort)origin));
-        var result = await new PropertyImageProcessor(redactor).ProcessAsync(stream);
-
-        Assert.Equal(1, redactor.Calls);
-        foreach (var bytes in new[] { result.Gallery, result.Thumbnail, result.Preview })
-        {
-            Assert.DoesNotContain("PRIVATE GPS", Encoding.Latin1.GetString(bytes));
-            Assert.DoesNotContain("Exif", Encoding.Latin1.GetString(bytes));
-            using var output = SKBitmap.Decode(bytes);
-            Assert.NotNull(output); Assert.Equal(width, output.Width); Assert.Equal(height, output.Height);
-            var masked = output.GetPixel(width / 4, height / 4);
-            Assert.True(masked.Red > 180 && masked.Blue > 180 && masked.Green < 70);
-        }
+        using var stream = new MemoryStream(Orientation(jpeg, (ushort)origin));
+        var result = await new PropertyImageProcessor().CreateFingerprintAsync(stream);
+        Assert.NotNull(result);
+        Assert.Equal(PropertyImageFingerprint.Create(expected), result);
+        Assert.Equal(1, result.Version);
     }
 
     [Theory]
     [InlineData(SKEncodedImageFormat.Jpeg)] [InlineData(SKEncodedImageFormat.Png)] [InlineData(SKEncodedImageFormat.Webp)]
-    public async Task KnownRasterFormatsProduceBoundedWebpVariantsAndAJpegPreview(SKEncodedImageFormat format)
+    public async Task KnownRasterFormatsCreateHistoricalFingerprintsForLargeImages(SKEncodedImageFormat format)
     {
         using var stream = new MemoryStream(Image(format, 3200, 1600));
-        var result = await new PropertyImageProcessor(new NoOpRedactor()).ProcessAsync(stream);
-        Assert.True(result.Width <= 1920); Assert.Equal(result.Width / 2, result.Height);
-        foreach (var (bytes, limit, expected) in new[] { (result.Gallery, 1920, SKEncodedImageFormat.Webp),
-            (result.Thumbnail, 480, SKEncodedImageFormat.Webp), (result.Preview, 1200, SKEncodedImageFormat.Jpeg) })
-        {
-            using var data = SKData.CreateCopy(bytes); using var codec = SKCodec.Create(data);
-            Assert.NotNull(codec); Assert.Equal(expected, codec.EncodedFormat);
-            Assert.True(Math.Max(codec.Info.Width, codec.Info.Height) <= limit); Assert.Equal(codec.Info.Width / 2, codec.Info.Height);
-            Assert.Equal(SKEncodedOrigin.TopLeft, codec.EncodedOrigin);
-        }
+        using var bounded = new MemoryStream(Image(format, 1920, 960));
+        var processor = new PropertyImageProcessor();
+        var result = await processor.CreateFingerprintAsync(stream);
+        var reference = await processor.CreateFingerprintAsync(bounded);
+        Assert.NotNull(result); Assert.NotNull(reference);
+        Assert.Equal(1, result.Version);
+        Assert.InRange(PropertyImageFingerprint.Distance(result.DifferenceHash, reference.DifferenceHash), 0, 3);
+        Assert.InRange(PropertyImageFingerprint.Distance(result.AverageHash, reference.AverageHash), 0, 6);
     }
 
     [Fact]
-    public async Task TransparencyIsKeptInWebpAndFlattenedOntoWhiteForJpeg()
+    public async Task TransparentImagesDoNotFabricateHistoricalFingerprintEvidence()
     {
         using var bitmap = new SKBitmap(40, 20); bitmap.Erase(SKColors.Transparent);
         using var image = SKImage.FromBitmap(bitmap); using var png = image.Encode(SKEncodedImageFormat.Png, 100);
-        using var stream = new MemoryStream(png.ToArray()); var result = await new PropertyImageProcessor(new NoOpRedactor()).ProcessAsync(stream);
-        using var gallery = SKBitmap.Decode(result.Gallery); using var preview = SKBitmap.Decode(result.Preview);
-        Assert.Equal((byte)0, gallery.GetPixel(10, 10).Alpha);
-        var white = preview.GetPixel(10, 10); Assert.Equal((byte)255, white.Alpha);
-        Assert.True(white.Red > 245 && white.Green > 245 && white.Blue > 245);
+        using var stream = new MemoryStream(png.ToArray());
+        Assert.Null(await new PropertyImageProcessor().CreateFingerprintAsync(stream));
     }
 
     [Theory]
@@ -126,7 +100,7 @@ public class PropertyImageProcessorTests
     public async Task UnsupportedOrTruncatedFilesHaveOnlyASafeValidationError(string content)
     {
         using var input = new MemoryStream(Encoding.UTF8.GetBytes(content));
-        var error = await Assert.ThrowsAsync<ApiException>(() => new PropertyImageProcessor(new NoOpRedactor()).ProcessAsync(input));
+        var error = await Assert.ThrowsAsync<ApiException>(() => new PropertyImageProcessor().CreateFingerprintAsync(input));
         Assert.Equal(400, error.Status); Assert.Null(error.InnerException); Assert.DoesNotContain("canary", error.Message);
     }
 
@@ -144,7 +118,7 @@ public class PropertyImageProcessorTests
         }
         BinaryPrimitives.WriteUInt32BigEndian(png.AsSpan(29, 4), ~crc);
         using var input = new MemoryStream(png);
-        var error = await Assert.ThrowsAsync<ApiException>(() => new PropertyImageProcessor(new NoOpRedactor()).ProcessAsync(input));
+        var error = await Assert.ThrowsAsync<ApiException>(() => new PropertyImageProcessor().CreateFingerprintAsync(input));
         Assert.Equal(400, error.Status); Assert.Contains("megapixel", error.Message);
     }
 
@@ -152,12 +126,12 @@ public class PropertyImageProcessorTests
     public async Task OversizedNonseekableStreamsAreRejectedAndCancelledCallsDoNotHoldTheGlobalGate()
     {
         using var oversized = new NonseekableBytes(PropertyImageProcessor.MaximumFileBytes + 1);
-        Assert.Equal(400, (await Assert.ThrowsAsync<ApiException>(() => new PropertyImageProcessor(new NoOpRedactor()).ProcessAsync(oversized))).Status);
+        Assert.Equal(400, (await Assert.ThrowsAsync<ApiException>(() => new PropertyImageProcessor().CreateFingerprintAsync(oversized))).Status);
         using var stop = new CancellationTokenSource(); stop.Cancel();
         using var empty = new MemoryStream();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new PropertyImageProcessor(new NoOpRedactor()).ProcessAsync(empty, stop.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new PropertyImageProcessor().CreateFingerprintAsync(empty, stop.Token));
         using var valid = new MemoryStream(Image(SKEncodedImageFormat.Png));
-        Assert.NotEmpty((await new PropertyImageProcessor(new NoOpRedactor()).ProcessAsync(valid)).Gallery);
+        Assert.NotNull(await new PropertyImageProcessor().CreateFingerprintAsync(valid));
     }
 
     [Fact]
@@ -167,9 +141,9 @@ public class PropertyImageProcessorTests
         using var input = new ObservedStream(new byte[] { 1, 2, 3, 4 }.Concat(image).ToArray());
         input.Position = 4;
 
-        var photo = await new PropertyImageProcessor(new NoOpRedactor()).ProcessAsync(input);
+        var fingerprint = await new PropertyImageProcessor().CreateFingerprintAsync(input);
 
-        Assert.Equal(80, photo.Width);
+        Assert.NotNull(fingerprint); Assert.Equal(1, fingerprint.Version);
         Assert.True(input.SynchronousReads > 0, "Skia should read the caller's seekable stream directly.");
         Assert.True(input.CanRead);
         Assert.False(input.Disposed);
@@ -182,9 +156,9 @@ public class PropertyImageProcessorTests
     {
         using var input = new ObservedStream(Image(SKEncodedImageFormat.Png), seekable: false);
 
-        var photo = await new PropertyImageProcessor(new NoOpRedactor()).ProcessAsync(input);
+        var fingerprint = await new PropertyImageProcessor().CreateFingerprintAsync(input);
 
-        Assert.Equal(80, photo.Width);
+        Assert.NotNull(fingerprint); Assert.Equal(1, fingerprint.Version);
         Assert.Equal(0, input.SynchronousReads);
         Assert.False(input.Disposed);
         Assert.True(input.CanRead);
@@ -195,7 +169,7 @@ public class PropertyImageProcessorTests
     {
         using var input = new ObservedStream(new byte[PropertyImageProcessor.MaximumFileBytes + 1],
             reportedLength: PropertyImageProcessor.MaximumFileBytes);
-        var error = await Assert.ThrowsAsync<ApiException>(() => new PropertyImageProcessor(new NoOpRedactor()).ProcessAsync(input));
+        var error = await Assert.ThrowsAsync<ApiException>(() => new PropertyImageProcessor().CreateFingerprintAsync(input));
 
         Assert.Equal(400, error.Status);
         Assert.Contains("15 MB", error.Message);
@@ -207,7 +181,7 @@ public class PropertyImageProcessorTests
     {
         var bytes = Image(SKEncodedImageFormat.Png);
         using var input = new ObservedStream(bytes, reportedLength: bytes.Length + 1);
-        Assert.Equal(400, (await Assert.ThrowsAsync<ApiException>(() => new PropertyImageProcessor(new NoOpRedactor()).ProcessAsync(input))).Status);
+        Assert.Equal(400, (await Assert.ThrowsAsync<ApiException>(() => new PropertyImageProcessor().CreateFingerprintAsync(input))).Status);
         Assert.False(input.Disposed);
     }
 
@@ -216,7 +190,7 @@ public class PropertyImageProcessorTests
     {
         using var input = new ObservedStream(Image(SKEncodedImageFormat.Png),
             synchronousFailure: new IOException("private-canary native stream failure"));
-        var error = await Assert.ThrowsAsync<ApiException>(() => new PropertyImageProcessor(new NoOpRedactor()).ProcessAsync(input));
+        var error = await Assert.ThrowsAsync<ApiException>(() => new PropertyImageProcessor().CreateFingerprintAsync(input));
         Assert.Equal(400, error.Status);
         Assert.Null(error.InnerException);
         Assert.DoesNotContain("private-canary", error.Message);
@@ -234,7 +208,7 @@ public class PropertyImageProcessorTests
         if (cancelCaller)
         {
             var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-                new PropertyImageProcessor(new NoOpRedactor()).ProcessAsync(input, stop.Token));
+                new PropertyImageProcessor().CreateFingerprintAsync(input, stop.Token));
             Assert.Equal(stop.Token, error.CancellationToken);
             Assert.Null(error.InnerException);
             Assert.DoesNotContain("private-canary", error.Message);
@@ -242,7 +216,7 @@ public class PropertyImageProcessorTests
         else
         {
             var error = await Assert.ThrowsAsync<ApiException>(() =>
-                new PropertyImageProcessor(new NoOpRedactor()).ProcessAsync(input, stop.Token));
+                new PropertyImageProcessor().CreateFingerprintAsync(input, stop.Token));
             Assert.Equal(400, error.Status);
             Assert.Null(error.InnerException);
             Assert.DoesNotContain("private-canary", error.Message);
@@ -251,7 +225,7 @@ public class PropertyImageProcessorTests
     }
 
     [Fact]
-    public async Task NativeWorkUsesTheCpuBoundAndAWaitingCancellationReleasesNoActivePermit()
+    public async Task FingerprintDecodingUsesTheCpuBoundAndAWaitingCancellationReleasesNoActivePermit()
     {
         Assert.Equal(Math.Clamp(Environment.ProcessorCount, 1, 2), PropertyImageProcessor.MaximumConcurrentWork);
         var bytes = Image(SKEncodedImageFormat.Png);
@@ -259,24 +233,25 @@ public class PropertyImageProcessorTests
         using var finish = new ManualResetEventSlim();
         var active = 0;
         var peak = 0;
-        var redactor = new InspectingRedactor(_ => {
-            var concurrent = Interlocked.Increment(ref active);
-            lock (entered) peak = Math.Max(peak, concurrent);
-            entered.Signal();
-            try { Assert.True(finish.Wait(TimeSpan.FromSeconds(15))); }
-            finally { Interlocked.Decrement(ref active); }
-        });
         var workers = Enumerable.Range(0, PropertyImageProcessor.MaximumConcurrentWork).Select(_ =>
             Task.Factory.StartNew(async () => {
-                using var input = new MemoryStream(bytes);
-                return await new PropertyImageProcessor(redactor).ProcessAsync(input);
+                var firstRead = 0;
+                using var input = new ObservedStream(bytes, onSynchronousRead: () => {
+                    if (Interlocked.Exchange(ref firstRead, 1) != 0) return;
+                    var concurrent = Interlocked.Increment(ref active);
+                    lock (entered) peak = Math.Max(peak, concurrent);
+                    entered.Signal();
+                    try { Assert.True(finish.Wait(TimeSpan.FromSeconds(15))); }
+                    finally { Interlocked.Decrement(ref active); }
+                });
+                return await new PropertyImageProcessor().CreateFingerprintAsync(input);
             }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap()).ToArray();
         try
         {
             Assert.True(entered.Wait(TimeSpan.FromSeconds(15)));
             using var stop = new CancellationTokenSource();
             using var waitingInput = new MemoryStream(bytes);
-            var waiting = new PropertyImageProcessor(new NoOpRedactor()).ProcessAsync(waitingInput, stop.Token);
+            var waiting = new PropertyImageProcessor().CreateFingerprintAsync(waitingInput, stop.Token);
             Assert.False(waiting.IsCompleted);
             stop.Cancel();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting);
@@ -285,21 +260,7 @@ public class PropertyImageProcessorTests
         finally { finish.Set(); await Task.WhenAll(workers); }
         Assert.Equal(PropertyImageProcessor.MaximumConcurrentWork, peak);
         using var retry = new MemoryStream(bytes);
-        Assert.NotEmpty((await new PropertyImageProcessor(new NoOpRedactor()).ProcessAsync(retry)).Gallery);
-    }
-    private sealed class NoOpRedactor : IPhotoContactRedactor
-    {
-        public void Redact(SKBitmap bitmap, CancellationToken cancellationToken) => cancellationToken.ThrowIfCancellationRequested();
-    }
-    private sealed class InspectingRedactor(Action<SKBitmap> inspect) : IPhotoContactRedactor
-    {
-        public int Calls { get; private set; }
-        public void Redact(SKBitmap bitmap, CancellationToken cancellationToken)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            Calls++;
-            inspect(bitmap);
-        }
+        Assert.NotNull(await new PropertyImageProcessor().CreateFingerprintAsync(retry));
     }
     private sealed class NonseekableBytes(int size) : Stream
     {

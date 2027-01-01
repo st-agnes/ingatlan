@@ -26,6 +26,7 @@ const activityStatisticsVersion='20261213-profile-activity-statistics';
 const wholeSearchRoomsVersion='20261221-whole-search-room-bounds';
 const constructionYearVersion='20261221-construction-year-and-lift-floors';
 const reconsiderVersion='20261228-decision-reconsideration';
+const directPhotoUploadsVersion='20270108-direct-r2-photo-uploads';
 const requestedAt=new Date(Date.now()-60000),timestamp=offset=>new Date(requestedAt.getTime()+offset).toISOString();
 const readUser='otthonra_init_readonly_ci',readPassword='ci-only-deployment-read-password';
 const children=new Set(),pause=milliseconds=>new Promise(done=>setTimeout(done,milliseconds));
@@ -311,6 +312,16 @@ try{
  query(`CREATE USER '${readUser}'@'%' IDENTIFIED BY '${readPassword}'; GRANT SELECT ON otthonra_ci.* TO '${readUser}'@'%'`,{admin:true});
  readUserCreated=true;
  const readOnly=settings('ci-deployment-a',0,{ConnectionStrings__MySql:connection.replace('User=otthonra;Password=ci-only-password',`User=${readUser};Password=${readPassword}`)+';AllowPublicKeyRetrieval=true'});
+ const directPhotoAppliedAt=query(`SELECT DATE_FORMAT(AppliedAt,'%Y-%m-%d %H:%i:%s.%f') FROM __OtthonraSchemaVersions WHERE Version='${directPhotoUploadsVersion}'`);
+ assert.match(directPhotoAppliedAt,/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{6}$/);
+ query(`DELETE FROM __OtthonraSchemaVersions WHERE Version='${directPhotoUploadsVersion}'`);
+ try{
+  await rejectsServing(readOnly);
+  await initialize(a,{success:false});
+  assert.equal(query(`SELECT COUNT(*) FROM __OtthonraSchemaVersions WHERE Version='${directPhotoUploadsVersion}'`),'0','Serving and completed initialization cannot invent a missing direct-upload schema receipt.');
+  assert.equal(receipts(),aReceipt,'A missing photo-upload schema must not replace any completed deployment receipt.');
+ }finally{query(`INSERT INTO __OtthonraSchemaVersions (Version,AppliedAt) VALUES ('${directPhotoUploadsVersion}','${directPhotoAppliedAt}')`);}
+ assert.equal(artifacts(),aArtifacts,'Readiness rejection must leave existing initialization artifacts intact.');
  for(let restart=0;restart<2;restart++)await serve(readOnly,async({origin,health})=>{
   derivedNeighborhoodStorage();
   assert.equal(health.neighborhoodCount,4308);assert.equal(health.streetCount,123354);

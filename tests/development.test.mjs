@@ -9,52 +9,23 @@ import {fileURLToPath} from 'node:url';
 import {developmentConfig} from '../scripts/development-config.mjs';
 
 const project=fileURLToPath(new URL('../',import.meta.url));
-test('native photo OCR packaging provides the shared library, fast English model and bounded native threads',async()=>{
+test('historical fingerprint backfill retains bounded image buffers without provisioning server OCR',async()=>{
  const read=path=>readFile(join(project,path),'utf8');
  const docker=await read('backend/Dockerfile');
  const runtime=docker.slice(docker.indexOf('FROM mcr.microsoft.com/dotnet/aspnet:8.0'));
  const devcontainer=await read('.devcontainer/Dockerfile');
  const dotnet=await read('.github/actions/ci-dotnet/action.yml');
- for(const [name,source] of [['runtime',runtime],['devcontainer',devcontainer],['CI',dotnet]]){
-  assert.match(source,/apt-get install[^\n]*--no-install-recommends libtesseract5 tesseract-ocr-eng libgomp1\b/,name);
-  assert.match(source,/TESSDATA_PREFIX=\/usr\/share\/tesseract-ocr\/5\/tessdata/,name);
-  assert.match(source,/OMP_THREAD_LIMIT=1/,name);
-  assert.match(source,/MALLOC_MMAP_THRESHOLD_=131072/,name);
-  assert.doesNotMatch(source,/apt-get install[^\n]*\btesseract-ocr(?:\s|$)/,name);
+ const setup=await read('scripts/cloud-setup.sh');
+ const compose=await read('.devcontainer/compose.yml');
+ for(const [name,source] of [['runtime',runtime],['devcontainer',devcontainer],['CI',dotnet],['setup',setup],['compose',compose]]){
+  assert.doesNotMatch(source,/libtesseract|tesseract-ocr|libgomp|TESSDATA_PREFIX|OMP_THREAD_LIMIT|eng\.traineddata|check-photo-ocr/,name);
  }
- assert.doesNotMatch(runtime,/fonts-dejavu/);
- assert.ok(runtime.lastIndexOf('USER $APP_UID')>runtime.indexOf('apt-get install'),'The installed native dependency must still run under the application user');
- for(const source of [devcontainer,dotnet])assert.match(source,/apt-get install[^\n]*fonts-dejavu-core/);
- assert.match(await read('.devcontainer/compose.yml'),/dockerfile: \.devcontainer\/Dockerfile/);
- for(const name of ['tesseract','leptonica']){
-  assert.match(runtime,new RegExp(`COPY backend/${name}-LICENSE\\.txt /app/licenses/${name}-LICENSE\\.txt`));
-  assert.match(await read('backend/THIRD-PARTY-NOTICES.txt'),new RegExp(`licenses/${name}-LICENSE\\.txt`));
- }
- assert.match(await read('backend/tesseract-LICENSE.txt'),/Apache License\s+Version 2\.0/);
- assert.match(await read('backend/leptonica-LICENSE.txt'),/Copyright \(C\) 2001 Leptonica/);
- assert.match(await read('backend/THIRD-PARTY-NOTICES.txt'),/tessdata_fast/);
- assert.match(await read('backend/THIRD-PARTY-NOTICES.txt'),/GNU OpenMP runtime[\s\S]*GCC Runtime\nLibrary Exception, version 3\.1/);
- for(const source of [runtime,devcontainer]){
-  assert.match(source,/test -r \/usr\/share\/doc\/libgomp1\/copyright/);
-  assert.match(source,/test -r \/usr\/share\/common-licenses\/GPL-3/);
- }
- assert.match(dotnet,/bash scripts\/cloud-setup\.sh --check-photo-ocr/);
-});
-
-test('native photo OCR setup check fails clearly for a missing OCR or OpenMP library or English model',async()=>{
- const directory=await mkdtemp(join(tmpdir(),'otthonra-photo-ocr-'));
- try{
-  const model=join(directory,'tessdata');await mkdir(model);
-  await writeFile(join(model,'eng.traineddata'),'fixture-model');
-  await writeFile(join(directory,'ldconfig'),'#!/bin/sh\nif [ "$PHOTO_OCR_TEST_LIBRARY" = present ]; then printf "%s\\n" "libtesseract.so.5 (libc6,x86-64) => /fixture/libtesseract.so.5"; fi\nif [ "$PHOTO_OCR_TEST_OPENMP" = present ]; then printf "%s\\n" "libgomp.so.1 (libc6,x86-64) => /fixture/libgomp.so.1"; fi\n',{mode:0o700});
-  const execute=environment=>spawnSync('/bin/bash',['scripts/cloud-setup.sh','--check-photo-ocr'],{
-   cwd:project,encoding:'utf8',timeout:5000,env:{...process.env,PATH:`${directory}:${process.env.PATH}`,TESSDATA_PREFIX:model,PHOTO_OCR_TEST_LIBRARY:'present',PHOTO_OCR_TEST_OPENMP:'present',...environment}
-  });
-  let result=execute({});assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/dependencies are available/);
-  result=execute({PHOTO_OCR_TEST_LIBRARY:'missing'});assert.equal(result.status,1);assert.match(result.stderr,/requires libtesseract\.so\.5/);assert.match(result.stderr,/apt-get install --no-install-recommends/);
-  result=execute({PHOTO_OCR_TEST_OPENMP:'missing'});assert.equal(result.status,1);assert.match(result.stderr,/requires libgomp\.so\.1/);assert.match(result.stderr,/tesseract-ocr-eng libgomp1/);
-  result=execute({TESSDATA_PREFIX:join(directory,'missing-model')});assert.equal(result.status,1);assert.match(result.stderr,/eng\.traineddata/);assert.match(result.stderr,/set TESSDATA_PREFIX/);
- }finally{await rm(directory,{recursive:true,force:true});}
+ for(const source of [runtime,devcontainer,dotnet])assert.match(source,/MALLOC_MMAP_THRESHOLD_=131072/);
+ assert.match(runtime,/USER \$APP_UID/);
+ assert.match(compose,/dockerfile: \.devcontainer\/Dockerfile/);
+ assert.doesNotMatch(runtime,/COPY backend\/(?:tesseract|leptonica)-LICENSE/);
+ assert.match(await read('backend/Otthonra.Api/Otthonra.Api.csproj'),/PackageReference Include="SkiaSharp/);
+ assert.match(setup,/dotnet restore backend\/Otthonra.Tests\/Otthonra.Tests\.csproj/);
 });
 
 test('local SES launch settings stay disabled by default and honor explicit environment over private .env configuration', async () => {
@@ -131,6 +102,9 @@ test('development static server serves JavaScript with correct MIME and rejects 
   const module=await h.request('/vendor/maplibre/'+file,'HEAD');
   assert.equal(module.status,200);assert.equal(module.headers['Content-Type'],'text/javascript; charset=utf-8');
   assert.equal(module.headers['X-Content-Type-Options'],'nosniff');assert.equal(module.body,'');
+ }
+ for(const [path,type]of [['/vendor/photo-ocr/tesseract-core-lstm.wasm','application/wasm'],['/vendor/photo-webp/codec/enc/webp_enc_simd.wasm','application/wasm'],['/vendor/photo-ocr/eng.traineddata.gz','application/gzip']]){
+  const asset=await h.request(path,'HEAD');assert.equal(asset.status,200);assert.equal(asset.headers['Content-Type'],type);assert.equal(asset.headers['Content-Encoding'],undefined,'The OCR loader decompresses its gzip model itself');assert.equal(asset.body,'');
  }
  assert.equal((await h.request('/%00')).status,400);
  assert.equal((await h.request('/%5c..%5c.env')).status,400);

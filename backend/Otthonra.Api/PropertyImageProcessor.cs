@@ -1,50 +1,17 @@
 using SkiaSharp;
 using System.Runtime.InteropServices;
 
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Otthonra.Tests")]
+
 namespace Otthonra.Api;
 
-public sealed record ProcessedPhoto(byte[] Gallery, byte[] Thumbnail, byte[] Preview, int Width, int Height,
-    PropertyImageFingerprint? Fingerprint = null);
-
-/// <summary>Decode known raster formats once, apply orientation, and emit metadata-free bounded derivatives.</summary>
+/// <summary>Decode and orient bounded stored images for historical version-one fingerprint backfill.</summary>
 public sealed class PropertyImageProcessor
 {
     public const int MaximumFileBytes = 15 * 1024 * 1024;
     public const long MaximumPixels = 40_000_000;
     public static readonly int MaximumConcurrentWork = Math.Clamp(Environment.ProcessorCount, 1, 2);
     private static readonly SemaphoreSlim ProcessingGate = new(MaximumConcurrentWork, MaximumConcurrentWork);
-    private readonly IPhotoContactRedactor redactor;
-
-    public PropertyImageProcessor(IPhotoContactRedactor? redactor = null) =>
-        this.redactor = redactor ?? TesseractPhotoContactRedactor.Shared;
-
-    public Task<ProcessedPhoto> ProcessAsync(Stream input, CancellationToken cancellationToken = default) =>
-        WithImageAsync(input, (gallery, ct) =>
-        {
-            // Fingerprints remain private observations of the original scene,
-            // preserving the existing version-one duplicate comparison contract.
-            var fingerprint = PropertyImageFingerprint.Create(gallery);
-            ct.ThrowIfCancellationRequested();
-            redactor.Redact(gallery, ct);
-            ct.ThrowIfCancellationRequested();
-            // From this point every operation is read-only. Immutable pixels
-            // let Skia images share the canvas instead of copying it again.
-            gallery.SetImmutable();
-            var galleryBytes = Encode(gallery, SKEncodedImageFormat.Webp, 82);
-            byte[] thumbnailBytes;
-            using (var thumb = Render(gallery, SKEncodedOrigin.TopLeft, gallery.Width, gallery.Height, 480, false))
-            {
-                thumb.SetImmutable();
-                thumbnailBytes = Encode(thumb, SKEncodedImageFormat.Webp, 76);
-            }
-            ct.ThrowIfCancellationRequested();
-            using var preview = Render(gallery, SKEncodedOrigin.TopLeft, gallery.Width, gallery.Height, 1200, true);
-            preview.SetImmutable();
-            var previewBytes = Encode(preview, SKEncodedImageFormat.Jpeg, 82);
-            ct.ThrowIfCancellationRequested();
-            return new ProcessedPhoto(galleryBytes, thumbnailBytes, previewBytes, gallery.Width, gallery.Height, fingerprint);
-        }, cancellationToken);
-
     // Deployment backfill computes only private fingerprints of already stored
     // photos. It neither republishes images nor performs contact recognition.
     public Task<PropertyImageFingerprint?> CreateFingerprintAsync(Stream input, CancellationToken cancellationToken = default) =>
@@ -145,9 +112,9 @@ public sealed class PropertyImageProcessor
         bitmap.SetImmutable();
         var rotate = codec.EncodedOrigin is SKEncodedOrigin.LeftTop or SKEncodedOrigin.RightTop or SKEncodedOrigin.RightBottom or SKEncodedOrigin.LeftBottom;
         var width = rotate ? bitmap.Height : bitmap.Width; var height = rotate ? bitmap.Width : bitmap.Height;
-        // Dispose the potentially forty-megapixel decode before native OCR
-        // allocates its working buffers for the bounded oriented canvas.
-        return Render(bitmap, codec.EncodedOrigin, width, height, 1920, false);
+        // Release the potentially forty-megapixel decode before sampling the
+        // bounded oriented canvas for the historical fingerprint.
+        return Render(bitmap, codec.EncodedOrigin, width, height, 1920);
     }
 
     // Skia owns this view, never the caller's stream. Relative seeks preserve
@@ -265,15 +232,15 @@ public sealed class PropertyImageProcessor
         || bytes.Length >= 8 && bytes[..8].SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 })
         || bytes.Length >= 12 && bytes[..4].SequenceEqual("RIFF"u8) && bytes.Slice(8, 4).SequenceEqual("WEBP"u8);
 
-    private static SKBitmap Render(SKBitmap source, SKEncodedOrigin origin, int width, int height, int maximum, bool opaque)
+    private static SKBitmap Render(SKBitmap source, SKEncodedOrigin origin, int width, int height, int maximum)
     {
         var ratio = Math.Min(1d, (double)maximum / Math.Max(width, height));
         var output = new SKBitmap(new SKImageInfo(Math.Max(1, (int)Math.Round(width * ratio)), Math.Max(1, (int)Math.Round(height * ratio)),
-            SKColorType.Bgra8888, opaque ? SKAlphaType.Opaque : SKAlphaType.Premul));
+            SKColorType.Bgra8888, SKAlphaType.Premul));
         try
         {
             using var canvas = new SKCanvas(output);
-            canvas.Clear(opaque ? SKColors.White : SKColors.Transparent);
+            canvas.Clear(SKColors.Transparent);
             canvas.Scale((float)output.Width / width, (float)output.Height / height);
             var w = source.Width; var h = source.Height;
             var matrix = origin switch {
@@ -299,13 +266,6 @@ public sealed class PropertyImageProcessor
     private static SKMatrix Matrix(float a, float b, float c, float d, float e, float f) => new() {
         ScaleX = a, SkewX = b, TransX = c, SkewY = d, ScaleY = e, TransY = f, Persp0 = 0, Persp1 = 0, Persp2 = 1
     };
-    private static byte[] Encode(SKBitmap bitmap, SKEncodedImageFormat format, int quality)
-    {
-        using var image = SKImage.FromBitmap(bitmap);
-        using var result = image.Encode(format, quality);
-        if (result is null || result.Size == 0) throw InvalidImage();
-        return result.ToArray();
-    }
     private static ApiException InvalidImage() => new(400, "Nem olvasható kép. JPEG, PNG vagy WebP formátumú fényképet válassz.");
     private static ApiException TooLarge() => new(400, "A kép legfeljebb 15 MB és 40 megapixel lehet.");
 }

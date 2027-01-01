@@ -1,4 +1,5 @@
 import test, { afterEach } from 'node:test';
+import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {locations,MAX_SEARCH_LOCATIONS} from '../dist/locations.js';
 import { ApiModel, API_CONFIG_KEY, connectApi, getModel, disconnectApi, hostedMode, deploymentEnvironment, fetchLanding, fetchLandingBatch, fetchPublicListing, publicListingFromApi, detectLandingRegion, getListingMap, listingContextFromApi,listingProfilesFromApi,listingConnectionFromApi,listingEntryFromApi,findPublicLocations,findPublicStreets,validatePublicPropertyAddress,requestAccountEmailAction } from '../dist/api.js';
@@ -140,69 +141,89 @@ test('a paused discovery stage remains authoritative without another account rea
  const page=await api.recommendations();assert.equal(page.stage,'paused');assert.deepEqual(page.items,[]);assert.deepEqual(page.active,api.active);assert.equal(calls,1);
 });
 
-test('photo upload uses authenticated multipart bytes and the original idempotency key without a JSON content type',async()=>{
- const key='1d581964-9b99-4c45-906a-578bc83917ee',file=new Blob(['test-photo-bytes'],{type:'image/jpeg'}),asset={id:key,url:'https://photos.example.test/gallery.webp',thumbnailUrl:'https://photos.example.test/thumb.webp',previewUrl:'https://photos.example.test/preview.jpg',width:100,height:50};let calls=0;
- globalThis.fetch=async(url,options)=>{calls++;assert.equal(url,'https://api.example.hu/api/property-photos');assert.equal(options.method,'POST');assert.equal(options.headers.Authorization,'Bearer sample-token');assert.equal(options.headers['Content-Type'],undefined);assert.ok(options.body instanceof FormData);assert.equal(options.body.get('requestId'),key);assert.equal(await options.body.get('file').text(),'test-photo-bytes');return response(asset);};
- assert.deepEqual(await adapter().uploadPropertyPhoto(file,{requestId:key}),asset);assert.equal(calls,1);
-});
-
-test('photo upload rejects oversized or invalid requests locally and never automatically replays an uncertain POST',async()=>{
- let calls=0;globalThis.fetch=async()=>{calls++;return response({message:'Bizonytalan feltöltési válasz'},503);};
- const api=adapter(),key='1d581964-9b99-4c45-906a-578bc83917ee';
- await assert.rejects(api.uploadPropertyPhoto(new Blob([]),{requestId:key}),/15 MB/);
- await assert.rejects(api.uploadPropertyPhoto(new Blob(['x']),{requestId:'bad'}),/azonosító/);
- await assert.rejects(api.uploadPropertyPhoto(new Blob([new Uint8Array(15*1024*1024+1)]),{requestId:key}),/15 MB/);assert.equal(calls,0);
- await assert.rejects(api.uploadPropertyPhoto(new Blob(['jpeg'],{type:'image/jpeg'}),{requestId:key}),error=>error.status===503);assert.equal(calls,1);
-});
-
-// Preserve real transport timeouts; accelerate only the explicitly bounded backoff.
+const photoRetryKey='1d581964-9b99-4c45-906a-578bc83917ee';
+const photoR2Origin=`https://${'a'.repeat(32)}.r2.cloudflarestorage.com`;
+const photoBundle=(text='immutable-photo')=>({version:1,sourceSha256:createHash('sha256').update(text).digest('hex'),width:100,height:50,fingerprint:null,variants:[['gallery.webp','image/webp'],['thumb.webp','image/webp'],['preview.jpg','image/jpeg']].map(([name,contentType])=>{const file=new Blob([text],{type:contentType});return{name,contentType,bytes:file.size,sha256:createHash('sha256').update(text).digest('hex'),file};})});
+const photoRetryReceipt={id:photoRetryKey,propertyId:ids.property,url:'https://photos.example.test/gallery.webp',thumbnailUrl:'https://photos.example.test/thumb.webp',previewUrl:'https://photos.example.test/preview.jpg',width:100,height:50};
+const photoReservation=(bundle,{ready=false,...overrides}={})=>({...photoRetryReceipt,status:ready?'ready':'uploading',expiresAt:new Date(Date.now()+300000).toISOString(),uploads:ready?[]:bundle.variants.map(variant=>({name:variant.name,url:`${photoR2Origin}/photos-dev/property-photos/${photoRetryKey.replaceAll('-','')}/${variant.name}?X-Amz-Signature=signed`,headers:{'Content-Type':variant.contentType,'x-amz-checksum-sha256':Buffer.from(variant.sha256,'hex').toString('base64'),'If-None-Match':'*'}})),...overrides});
+const photoUploadOptions={propertyId:ids.property,requestId:photoRetryKey};
+const opaquePhotoFailure=()=>({ok:false,status:503,text:async()=>'<html>Connection to the instance had an error</html>'});
+// Preserve real transport timeouts; accelerate only explicitly bounded backoff.
 async function withoutPhotoRetryDelay(work){
  const original=globalThis.setTimeout;globalThis.setTimeout=(callback,delay,...args)=>original(callback,delay<=5000?0:delay,...args);
  try{return await work();}finally{globalThis.setTimeout=original;}
 }
-const photoRetryKey='1d581964-9b99-4c45-906a-578bc83917ee';
-const photoRetryReceipt={url:'https://photos.example.test/gallery.webp',thumbnailUrl:'https://photos.example.test/thumb.webp',previewUrl:'https://photos.example.test/preview.jpg'};
-const opaquePhotoFailure=()=>({ok:false,status:503,text:async()=>'<html>Connection to the instance had an error</html>'});
 
-test('an opaque Cloud Run photo503 can resume through an active lease without changing the multipart bytes or consuming the busy retry budget',async()=>withoutPhotoRetryDelay(async()=>{
- let calls=0,body;const retries=[];
- globalThis.fetch=async(_url,options)=>{
-  calls++;if(body)assert.equal(options.body,body);else body=options.body;
-  assert.equal(options.body.get('requestId'),photoRetryKey);assert.equal(await options.body.get('file').text(),'immutable-photo');
-  if(calls===1)return opaquePhotoFailure();if(calls<=4)return response({message:'A kép feltöltése folyamatban van.'},429);return response(photoRetryReceipt);
+test('photo upload reserves metadata then sends only processed variants directly to R2 and completes the original UUID',async()=>{
+ const bundle=photoBundle('test-photo-bytes'),calls=[],reservation=photoReservation(bundle),api=adapter();let persisted=false;
+ globalThis.fetch=async(url,options)=>{
+  calls.push({url,options});if(url.startsWith(photoR2Origin)){
+   assert.equal(persisted,true,'Reservation metadata is durable before the first PUT');assert.equal(options.method,'PUT');assert.equal(options.credentials,'omit');assert.equal(options.referrerPolicy,'no-referrer');assert.equal(options.redirect,'error');assert.equal(options.headers.Authorization,undefined);assert.equal(options.headers.Cookie,undefined);assert.equal(await options.body.text(),'test-photo-bytes');assert.ok(bundle.variants.some(variant=>variant.file===options.body));return response(null,200);
+  }
+  assert.equal(options.headers.Authorization,'Bearer sample-token');assert.equal(options.headers['Content-Type'],'application/json');const body=JSON.parse(options.body);assert.ok(!(options.body instanceof FormData));
+  if(url.endsWith('/complete')){assert.deepEqual(body,{requestId:photoRetryKey});return response(photoRetryReceipt);}
+  assert.equal(url,`https://api.example.hu/api/properties/${ids.property}/photo-uploads`);assert.deepEqual(body,{requestId:photoRetryKey,sourceSha256:bundle.sourceSha256,width:100,height:50,fingerprint:null,retainedImages:[],variants:bundle.variants.map(({file,...metadata})=>metadata)});return response(reservation);
  };
- assert.deepEqual(await adapter().uploadPropertyPhoto(new Blob(['immutable-photo'],{type:'image/jpeg'}),{requestId:photoRetryKey,onRetry:value=>retries.push(value)}),photoRetryReceipt);
- assert.equal(calls,5);assert.deepEqual(retries.map(value=>value.attempt),[2,3,4,5]);assert.deepEqual(retries.map(value=>value.delayMs),[1000,400,800,1600]);
+ assert.deepEqual(await api.uploadPropertyPhoto(bundle,{...photoUploadOptions,onReservation:async value=>{assert.equal(value.id,photoRetryKey);persisted=true;}}),photoRetryReceipt);assert.equal(calls.length,5);
+});
+
+test('photo upload rejects oversized or invalid requests locally and never automatically replays an uncertain application POST',async()=>{
+ let calls=0;globalThis.fetch=async()=>{calls++;return response({message:'Bizonytalan feltöltési válasz'},503);};const api=adapter(),oversized=photoBundle();oversized.variants[0]={...oversized.variants[0],file:new Blob([new Uint8Array(15*1024*1024+1)],{type:'image/webp'}),bytes:15*1024*1024+1};
+ await assert.rejects(api.uploadPropertyPhoto(new Blob([]),photoUploadOptions),error=>error.code==='PHOTO_PROCESSED_INVALID');
+ await assert.rejects(api.uploadPropertyPhoto(photoBundle(),{...photoUploadOptions,requestId:'bad'}),/azonosító/);
+ await assert.rejects(api.uploadPropertyPhoto(oversized,photoUploadOptions),error=>error.code==='PHOTO_PROCESSED_INVALID');await assert.rejects(api.uploadPropertyPhoto(photoBundle(),{requestId:photoRetryKey}),/ingatlanazonosító/);assert.equal(calls,0);
+ await assert.rejects(api.uploadPropertyPhoto(photoBundle(),photoUploadOptions),error=>error.status===503);assert.equal(calls,1);
+});
+
+test('an opaque Cloud Run photo503 can resume through an active reservation without changing metadata or consuming the busy retry budget',async()=>withoutPhotoRetryDelay(async()=>{
+ let calls=0,body;const retries=[],bundle=photoBundle(),receipt=photoReservation(bundle,{ready:true});
+ globalThis.fetch=async(_url,options)=>{calls++;if(body)assert.equal(options.body,body);else body=options.body;assert.equal(JSON.parse(options.body).requestId,photoRetryKey);if(calls===1)return opaquePhotoFailure();if(calls<=4)return response({message:'A kép feltöltése folyamatban van.'},429);return response(receipt);};
+ assert.deepEqual(await adapter().uploadPropertyPhoto(bundle,{...photoUploadOptions,onRetry:value=>retries.push(value)}),receipt);assert.equal(calls,5);assert.deepEqual(retries.map(value=>value.attempt),[2,3,4,5]);assert.deepEqual(retries.map(value=>value.delayMs),[1000,400,800,1600]);
 }));
 
 test('opaque photo failures have a finite independent retry budget and report the last HTTP failure',async()=>withoutPhotoRetryDelay(async()=>{
- let calls=0;const sequence=[503,429,503,429,429,503],retries=[];
- globalThis.fetch=async()=>sequence[calls++]===503?opaquePhotoFailure():response({message:'Feldolgozás folyamatban'},429);
- await assert.rejects(adapter().uploadPropertyPhoto(new Blob(['immutable-photo']),{requestId:photoRetryKey,onRetry:value=>retries.push(value)}),error=>error.status===503&&error.responseFormat==='non-json');
- assert.equal(calls,6);assert.deepEqual(retries.map(value=>value.attempt),[2,3,4,5,6]);assert.ok(retries.every(value=>value.maxAttempts===6));
+ let calls=0;const sequence=[503,429,503,429,429,503],retries=[];globalThis.fetch=async()=>sequence[calls++]===503?opaquePhotoFailure():response({message:'Feldolgozás folyamatban'},429);
+ await assert.rejects(adapter().uploadPropertyPhoto(photoBundle(),{...photoUploadOptions,onRetry:value=>retries.push(value)}),error=>error.status===503&&error.responseFormat==='non-json');assert.equal(calls,6);assert.deepEqual(retries.map(value=>value.attempt),[2,3,4,5,6]);assert.ok(retries.every(value=>value.maxAttempts===18));
 }));
 
-test('photo retry cancellation stops before another POST even when cancelled in the progress callback',async()=>withoutPhotoRetryDelay(async()=>{
- const controller=new AbortController();let calls=0;globalThis.fetch=async()=>{calls++;return opaquePhotoFailure();};
- await assert.rejects(adapter().uploadPropertyPhoto(new Blob(['immutable-photo']),{requestId:photoRetryKey,signal:controller.signal,onRetry:()=>controller.abort()}),error=>error.code==='API_READ_CANCELLED');assert.equal(calls,1);
+test('photo retry cancellation stops before another POST even when canceled in the progress callback',async()=>withoutPhotoRetryDelay(async()=>{
+ const controller=new AbortController();let calls=0;globalThis.fetch=async()=>{calls++;return opaquePhotoFailure();};await assert.rejects(adapter().uploadPropertyPhoto(photoBundle(),{...photoUploadOptions,signal:controller.signal,onRetry:()=>controller.abort()}),error=>error.code==='API_READ_CANCELLED');assert.equal(calls,1);
 }));
 
 test('slow photo retries share one time budget rather than starting a fresh minute on every attempt',async()=>withoutPhotoRetryDelay(async()=>{
- const original=Date.now;let time=0,calls=0;const timeouts=[],api=adapter();Date.now=()=>time;
- api.call=async(_path,_method,_body,options)=>{timeouts.push(options.timeoutMs);time+=calls++===0?60000:30000;throw Object.assign(new Error('Upstream503'),{status:503,responseFormat:'non-json'});};
- try{await assert.rejects(api.uploadPropertyPhoto(new Blob(['immutable-photo']),{requestId:photoRetryKey,onRetry:({delayMs})=>{time+=delayMs;}}),error=>error.status===503);assert.equal(calls,2);assert.deepEqual(timeouts,[60000,29000]);}finally{Date.now=original;}
+ const original=Date.now;let time=0,calls=0;const timeouts=[],api=adapter();Date.now=()=>time;api.call=async(_path,_method,_body,options)=>{timeouts.push(options.timeoutMs);time+=calls++===0?60000:30000;throw Object.assign(new Error('Upstream503'),{status:503,responseFormat:'non-json'});};
+ try{await assert.rejects(api.uploadPropertyPhoto(photoBundle(),{...photoUploadOptions,onRetry:({delayMs})=>{time+=delayMs;}}),error=>error.status===503);assert.equal(calls,2);assert.deepEqual(timeouts,[60000,29000]);}finally{Date.now=original;}
 }));
 
 test('opaque503 does not make arbitrary application or financial writes automatically retry',async()=>{
- let calls=0;globalThis.fetch=async()=>{calls++;return opaquePhotoFailure();};
- await assert.rejects(adapter().call('/properties','POST',{}),error=>error.status===503);assert.equal(calls,1);
- await assert.rejects(adapter().renewPropertyPhotoSlot(ids.property,'40000000-0000-4000-8000-000000000001',{requestId:photoRetryKey}),error=>error.status===503);assert.equal(calls,2);
+ let calls=0;globalThis.fetch=async()=>{calls++;return opaquePhotoFailure();};await assert.rejects(adapter().call('/properties','POST',{}),error=>error.status===503);assert.equal(calls,1);await assert.rejects(adapter().renewPropertyPhotoSlot(ids.property,'40000000-0000-4000-8000-000000000001',{requestId:photoRetryKey}),error=>error.status===503);assert.equal(calls,2);
 });
 
-test('a busy image processor may reject a retryable upload without changing its file or receipt identity',async()=>{
- const key='1d581964-9b99-4c45-906a-578bc83917ee',asset={url:'https://photos.example.test/gallery.webp',thumbnailUrl:'https://photos.example.test/thumb.webp',previewUrl:'https://photos.example.test/preview.jpg'};let calls=0;
- globalThis.fetch=async(_url,options)=>{calls++;assert.equal(options.body.get('requestId'),key);assert.equal(await options.body.get('file').text(),'jpeg');return calls===1?response({message:'Feldolgozás folyamatban'},429):response(asset);};
- assert.deepEqual(await adapter().uploadPropertyPhoto(new Blob(['jpeg'],{type:'image/jpeg'}),{requestId:key}),asset);assert.equal(calls,2);
+test('a busy image reservation may reject a retryable upload without changing its manifest or receipt identity',async()=>withoutPhotoRetryDelay(async()=>{
+ const bundle=photoBundle('jpeg'),asset=photoReservation(bundle,{ready:true});let calls=0,first;globalThis.fetch=async(_url,options)=>{calls++;first??=options.body;assert.equal(options.body,first);assert.equal(JSON.parse(options.body).requestId,photoRetryKey);return calls===1?response({message:'Feldolgozás folyamatban'},429):response(asset);};assert.deepEqual(await adapter().uploadPropertyPhoto(bundle,photoUploadOptions),asset);assert.equal(calls,2);
+}));
+
+test('direct photo PUT rejects foreign origins paths and credential headers before any bytes leave the browser',async()=>{
+ const bundle=photoBundle();for(const mutate of [value=>value.uploads[0].url='https://evil.test/photo',value=>value.uploads[0].url=value.uploads[0].url.replace('/property-photos/','/private/'),value=>value.uploads[0].headers.Authorization='Bearer secret',value=>value.uploads[0].headers['x-amz-checksum-sha256']='wrong',value=>value.uploads[0].url=value.uploads[0].url.replace('https:','http:'),value=>value.uploads[0].url=value.uploads[0].url.replace('https://','https://user:pass@')]){let calls=0;const reservation=photoReservation(bundle);mutate(reservation);globalThis.fetch=async()=>{calls++;return response(reservation);};await assert.rejects(adapter().uploadPropertyPhoto(bundle,photoUploadOptions),error=>error.code==='PHOTO_UPLOAD_INVALID');assert.equal(calls,1);}
+});
+
+test('direct photo conditional acknowledgement completes with authoritative checksum verification and transient retries keep exact blobs',async()=>withoutPhotoRetryDelay(async()=>{
+ const bundle=photoBundle(),attempts=new Map();let completes=0;globalThis.fetch=async(url,options)=>{if(url.startsWith(photoR2Origin)){const old=attempts.get(url)||[];old.push(options.body);attempts.set(url,old);if(url.includes('gallery.webp')&&old.length===1)throw new TypeError('Connection lost');return response(null,url.includes('gallery.webp')?412:200);}if(url.endsWith('/complete')){completes++;return response(photoRetryReceipt);}return response(photoReservation(bundle));};assert.deepEqual(await adapter().uploadPropertyPhoto(bundle,photoUploadOptions),photoRetryReceipt);assert.equal(completes,1);const gallery=[...attempts].find(([url])=>url.includes('gallery.webp'))[1];assert.equal(gallery.length,2);assert.equal(gallery[0],gallery[1]);
+}));
+
+test('expired direct upload URLs remint the same immutable manifest without repeating completed assets',async()=>{
+ const bundle=photoBundle(),bodies=[];let reserves=0,puts=0;globalThis.fetch=async(url,options)=>{if(url.startsWith(photoR2Origin)){puts++;return response(null,200);}if(url.endsWith('/complete'))return response(photoRetryReceipt);bodies.push(options.body);return response(photoReservation(bundle,reserves++===0?{expiresAt:new Date(Date.now()-1000).toISOString()}:{}));};await adapter().uploadPropertyPhoto(bundle,photoUploadOptions);assert.equal(reserves,2);assert.equal(puts,3);assert.equal(bodies[0],bodies[1]);
+});
+
+test('explicit photo cancellation is authenticated and bound to property asset and original request UUID',async()=>{
+ let calls=0;globalThis.fetch=async(url,options)=>{calls++;assert.equal(url,`https://api.example.hu/api/properties/${ids.property}/photo-uploads/${photoRetryKey}`);assert.equal(options.method,'DELETE');assert.deepEqual(JSON.parse(options.body),{requestId:photoRetryKey});return response(null,204);};await adapter().cancelPropertyPhotoUpload(photoRetryKey,photoUploadOptions);assert.equal(calls,1);
+});
+
+test('direct variant requests share three continuous slots across uploads and canceled waiters release no foreign slot',async()=>{
+ const bundle=photoBundle(),releases=[],controller=new AbortController();let active=0,peak=0,puts=0;
+ globalThis.fetch=async(url)=>{if(url.startsWith(photoR2Origin)){puts++;active++;peak=Math.max(peak,active);return new Promise(resolve=>releases.push(()=>{active--;resolve(response(null,200));}));}if(url.endsWith('/complete'))return response(photoRetryReceipt);return response(photoReservation(bundle));};
+ const first=adapter().uploadPropertyPhoto(bundle,photoUploadOptions),second=adapter().uploadPropertyPhoto(bundle,{...photoUploadOptions,signal:controller.signal}),secondRejected=assert.rejects(second,reason=>reason.code==='API_READ_CANCELLED');await new Promise(resolve=>setImmediate(resolve));assert.equal(puts,3);assert.equal(active,3);controller.abort();await secondRejected;assert.equal(puts,3,'Canceled queued variants never start a request');releases.splice(0).forEach(release=>release());await first;
+ const third=adapter().uploadPropertyPhoto(bundle,photoUploadOptions),fourth=adapter().uploadPropertyPhoto(bundle,photoUploadOptions);await new Promise(resolve=>setImmediate(resolve));assert.equal(active,3);releases.shift()();await new Promise(resolve=>setImmediate(resolve));assert.equal(active,3,'A waiting variant immediately fills the freed slot');while(puts<9||releases.length){releases.splice(0).forEach(release=>release());await new Promise(resolve=>setImmediate(resolve));}await Promise.all([third,fourth]);assert.equal(peak,3);assert.equal(active,0);assert.equal(puts,9);
 });
 
 test('photo writes keep linear selected capacity and leave mixed expired ownership validation to the server',async()=>{

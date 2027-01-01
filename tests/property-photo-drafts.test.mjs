@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {createPropertyPhotoDraftStore, PROPERTY_PHOTO_MAX_FILE_BYTES} from '../dist/property-photo-drafts.js';
 import {createPropertyPhotoSession,prepareStoredPropertyPhotos} from '../dist/property-photo-editor.js';
@@ -67,6 +68,7 @@ function indexedDatabase() {
 const id = number => `00000000-0000-4000-8000-${String(number).padStart(12, '0')}`;
 const photo = (number, text = `original ${number}`) => ({id: id(number), file: new Blob([text], {type: 'image/jpeg'}), name: `photo-${number}.jpg`});
 const remote = number => ({id: id(number), file: null, url: `https://photos.example/${number}.jpg`});
+const processed=async source=>({version:1,sourceSha256:createHash('sha256').update(Buffer.from(await source.arrayBuffer())).digest('hex'),width:200,height:100,fingerprint:null,variants:await Promise.all([['gallery.webp','image/webp'],['thumb.webp','image/webp'],['preview.jpg','image/jpeg']].map(async([name,contentType])=>{const file=new Blob([source],{type:contentType});return{name,contentType,bytes:file.size,sha256:createHash('sha256').update(Buffer.from(await file.arrayBuffer())).digest('hex'),file};}))});
 const setup = options => { const indexedDB = indexedDatabase(); return {indexedDB, store: createPropertyPhotoDraftStore({indexedDB, ...options})}; };
 const rejects = (promise, code) => assert.rejects(promise, error => error.code === code && !!error.message);
 
@@ -243,7 +245,7 @@ test('an uncommitted onboarding draft can recover anonymously and upload every o
  assert.deepEqual(anonymous.getPhotos().map(row=>row.id),[id(2),id(1)]);assert.deepEqual(anonymous.getStoredImages(),[]);
  await assert.rejects(anonymous.prepareForSave(),error=>error.code==='PHOTO_AUTH_REQUIRED');anonymous.cleanup();
  const recovered=await store.load('onboarding-handoff');assert.equal(recovered.ownerKey,null);assert.equal(await recovered.photos[1].file.text(),'original 1');
- const options={scopeId:'onboarding-handoff',store,allowOwnerChange:true,ownerKey:'owner-b',objectUrls,upload:async(file,request)=>{uploads.push({id:request.requestId,bytes:await file.text()});return {url:'https://photos.example/owner-b/'+request.requestId};}};
+ const options={scopeId:'onboarding-handoff',propertyId:'created-property',process:processed,store,allowOwnerChange:true,ownerKey:'owner-b',objectUrls,upload:async(bundle,request)=>{uploads.push({id:request.requestId,bytes:await bundle.variants[0].file.text()});return {url:'https://photos.example/owner-b/'+request.requestId};}};
  await assert.rejects(prepareStoredPropertyPhotos('onboarding-handoff',options),error=>error.code==='PHOTO_PAYMENT_REQUIRED');assert.equal(uploads.length,0);
  const prepared=await prepareStoredPropertyPhotos('onboarding-handoff',{...options,basePhotoCapacity:10,photoSlots:[]});
  assert.deepEqual(uploads,[{id:id(2),bytes:'original 2'},{id:id(1),bytes:'original 1'}]);
@@ -268,4 +270,17 @@ test('onboarding handoff never transfers remote-only property images and leaves 
  await rejects(store.load('owned-property',{ownerKey:'owner-b',allowOwnerChange:true}),'PHOTO_DRAFT_OWNER_MISMATCH');
  await rejects(store.load('owned-property',{allowOwnerChange:true}),'PHOTO_DRAFT_OWNER_MISMATCH');
  const retained=await store.load('owned-property',{ownerKey:'owner-a'});assert.equal(retained.revision,original.revision);assert.equal(retained.photos[1].url,remote(2).url);assert.equal(await retained.photos[0].file.text(),'original 1');
+});
+
+
+test('processed variants and original UUID are durable across reload and owner changes drop reservations only',async()=>{
+ const {indexedDB,store}=setup(),original=photo(1),bundle=await processed(original.file),context={ownerKey:'owner-a',propertyId:'property-a',retainedImages:['https://photos.example/old.webp']},reservation={id:id(2),propertyId:'property-a',expiresAt:'2099-01-01T00:00:00Z'};
+ await store.save('processed',{ownerKey:'owner-a',photos:[{...original,processed:bundle,uploadContext:context,reservation,url:'https://photos.example/staged.webp',uploadedOwnerKey:'owner-a'}]});await store.close();
+ const reloaded=createPropertyPhotoDraftStore({indexedDB}),kept=await reloaded.load('processed',{ownerKey:'owner-a'});assert.equal(kept.photos[0].id,original.id);assert.equal(await kept.photos[0].file.text(),'original 1');assert.deepEqual(kept.photos[0].uploadContext,context);assert.equal(kept.photos[0].reservation.id,reservation.id);assert.deepEqual(kept.photos[0].processed.variants.map(value=>value.sha256),bundle.variants.map(value=>value.sha256));
+ const moved=await reloaded.load('processed',{ownerKey:'owner-b',allowOwnerChange:true});assert.equal(moved.photos[0].url,undefined);assert.equal(moved.photos[0].reservation,undefined);assert.equal(moved.photos[0].uploadContext,undefined);assert.equal(await moved.photos[0].processed.variants[0].file.text(),'original 1');assert.equal(moved.photos[0].processed.sourceSha256,bundle.sourceSha256);
+});
+
+test('draft quota includes every processed blob and malformed bundles never persist',async()=>{
+ const original=photo(1),bundle=await processed(original.file),total=original.file.size+bundle.variants.reduce((sum,value)=>sum+value.bytes,0),{store}=setup({maxBytes:total-1});await rejects(store.save('too-large',{photos:[{...original,processed:bundle}]}),'PHOTO_DRAFT_QUOTA');
+ const {store:valid}=setup({maxBytes:total});const saved=await valid.save('fits',{photos:[{...original,processed:bundle}]});assert.equal(saved.photos[0].processed.variants.length,3);for(const mutate of [value=>value.variants[0].bytes++,value=>value.variants[0].sha256='bad',value=>value.variants[1].name=value.variants[0].name,value=>value.fingerprint={version:1,differenceHash:'0',averageHash:'0'}]){const changed=structuredClone(bundle);mutate(changed);await rejects(valid.save('invalid',{photos:[{...original,processed:changed}]}),'PHOTO_PROCESSED_INVALID');}
 });
