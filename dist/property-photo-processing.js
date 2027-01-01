@@ -46,7 +46,11 @@ export function processPropertyPhoto(file,options={}){
  pending++;
  const operation=chain.then(()=>run(file,options)).finally(()=>{
   pending--;
-  if(!pending){if(releaseWhenIdle){releaseWhenIdle=false;stop();}else idleTimer=setTimeout(()=>stop(),30000);}
+  if(!pending){
+   clearTimeout(idleTimer);idleTimer=null;
+   if(releaseWhenIdle){releaseWhenIdle=false;stop();}
+   else{const idleWorker=processor;idleTimer=setTimeout(()=>{if(!pending&&processor===idleWorker)stop(idleWorker);},30000);}
+  }
  });
  chain=operation.catch(()=>{});return operation;
 }

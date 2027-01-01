@@ -2,6 +2,29 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {findContactAreas,createOcrGray,redactContactAreas,createPhotoFingerprint} from '../dist/property-photo-processing-core.js';
 
+test('a queued canceled photo cannot leave a stale idle timer that terminates the next active worker',async()=>{
+ const original={Worker:globalThis.Worker,setTimeout:globalThis.setTimeout,clearTimeout:globalThis.clearTimeout};
+ const timers=new Map();let sequence=0,worker;
+ class FakeWorker extends EventTarget{
+  constructor(){super();worker=this;this.terminated=false;this.hold=false;}
+  postMessage(message){this.message=message;if(!this.hold)queueMicrotask(()=>this.complete());}
+  complete(){this.dispatchEvent(new MessageEvent('message',{data:{id:this.message.id,type:'result',result:{version:1,variants:[{},{},{}]}}}));}
+  terminate(){this.terminated=true;}
+ }
+ globalThis.Worker=FakeWorker;globalThis.setTimeout=(callback,delay)=>{const id=++sequence;timers.set(id,{callback,delay});return id;};globalThis.clearTimeout=id=>timers.delete(id);
+ let api;
+ try{
+  api=await import(`../dist/property-photo-processing.js?lifecycle=${Date.now()}`);
+  const file=new Blob(['synthetic']);await api.processPropertyPhoto(file);
+  const oldIdle=[...timers.values()].find(timer=>timer.delay===30000).callback;
+  const abort=new AbortController();abort.abort();await assert.rejects(api.processPropertyPhoto(file,{signal:abort.signal}),error=>error.code==='PHOTO_PROCESS_CANCELLED');
+  assert.equal([...timers.values()].filter(timer=>timer.delay===30000).length,1,'An early-aborted job replaces rather than leaks the old idle deadline');
+  worker.hold=true;const next=api.processPropertyPhoto(file);for(let n=0;n<3;n++)await Promise.resolve();
+  oldIdle();assert.equal(worker.terminated,false,'A timer already queued before cancellation cannot kill active OCR');
+  worker.complete();await next;const idle=[...timers.values()].find(timer=>timer.delay===30000);assert.ok(idle);idle.callback();assert.equal(worker.terminated,true);assert.equal(timers.size,0);
+ }finally{api?.releasePropertyPhotoProcessor();for(const [key,value]of Object.entries(original))if(value===undefined)delete globalThis[key];else globalThis[key]=value;}
+});
+
 const rectangle=(left,top,right,bottom)=>({left,top,right,bottom});
 function words(fragments){let left=20;return fragments.map(text=>{const width=Math.max(10,text.length*10),word={text,bounds:rectangle(left,30,left+width,60),lineId:1,confidence:100};left+=width+4;return word;});}
 const covers=(outer,inner)=>outer.left<=inner.left&&outer.top<=inner.top&&outer.right>=inner.right&&outer.bottom>=inner.bottom;

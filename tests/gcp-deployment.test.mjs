@@ -195,6 +195,18 @@ test('one pinned rewrite covers API and dynamic SEO paths without concurrent upd
   assert.ok(value.headers.every(rule=>rule.headers.every(header=>header.key!=='Content-Encoding')),'The OCR loader decompresses its gzip model itself');
 });
 
+test('only public photo vendor assets may revalidate cached bytes across deployments',()=>{
+  const headers=hostingConfig(config).hosting.headers,cacheRules=headers.filter(rule=>rule.headers.some(header=>header.key==='Cache-Control'));
+  assert.deepEqual(cacheRules.map(rule=>rule.source),['**','/vendor/photo-ocr/**','/vendor/photo-webp/**']);
+  const cacheFor=path=>cacheRules.filter(rule=>rule.source==='**'||path.startsWith(rule.source.slice(0,-2))).at(-1).headers.find(header=>header.key==='Cache-Control').value;
+  for(const path of ['/vendor/photo-ocr/tesseract-core-simd-lstm.wasm','/vendor/photo-ocr/eng.traineddata.gz','/vendor/photo-ocr/provenance.json','/vendor/photo-webp/codec/enc/webp_enc.wasm','/vendor/photo-webp/LICENSE']){
+    assert.equal(cacheFor(path),'public, max-age=0, must-revalidate',path);
+    assert.doesNotMatch(cacheFor(path),/immutable|no-store/,'New releases must always revalidate these unversioned paths');
+  }
+  for(const path of ['/','/app.js','/runtime-config.js','/property-photo-worker.js','/api','/api/me','/api/properties/opaque/photos','/ingatlan/property-opaque','/vendor/photo-ocr-private/private.wasm','/vendor/maplibre/maplibre-gl.mjs'])assert.equal(cacheFor(path),'no-store',path);
+  assert.ok(headers.every(rule=>rule.headers.every(header=>header.key!=='Content-Encoding')),'The model remains a raw gzip file for the OCR loader');
+});
+
 test('frontend packaging enables the real hosted test API while preserving the source demo and excluding deployment metadata', async () => {
   await fixture(async ({source, output}) => {
     await writeFile(join(source, 'data/neighborhoods.json.gz'), 'server-only-boundaries');
