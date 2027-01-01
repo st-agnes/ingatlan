@@ -274,7 +274,11 @@ export function hostingConfig(config) {
       {key: 'Content-Type', value: 'application/wasm'}
     ]}, {source: '**/*.gz', headers: [
       {key: 'Content-Type', value: 'application/gzip'}
-    ]}],
+    ]}, ...['/vendor/photo-ocr/**', '/vendor/photo-webp/**'].map(source => ({source, headers: [
+      // Reuse public model/codec bytes and compiled WASM while checking each
+      // request against the current deployment. Private/application paths keep no-store.
+      {key: 'Cache-Control', value: 'public, max-age=0, must-revalidate'}
+    ]}))],
     // Keep every dynamic public/API path in ONE pinned rewrite: Firebase CLI
     // replaces the same service concurrently if separate rewrites repeat it.
     rewrites: [{regex: '^/(api(/.*)?|ingatlan/[^/]+/?|kereses/[^/]+/?|sitemap\\.xml|sitemaps/[^/]+\\.xml)$', run: {

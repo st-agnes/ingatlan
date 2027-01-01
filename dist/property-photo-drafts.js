@@ -1,4 +1,4 @@
-/** Local photo originals live in IndexedDB, never in the JSON onboarding draft. */
+/** Local photo bytes live in IndexedDB, never in the JSON onboarding draft. */
 export const PROPERTY_PHOTO_MAX_FILE_BYTES = 15 * 1024 * 1024;
 export const PROPERTY_PHOTO_MAX_DRAFT_BYTES = 256 * 1024 * 1024;
 export const PROPERTY_PHOTO_MAX_COUNT = 110;
@@ -27,11 +27,34 @@ export class PropertyPhotoDraftError extends Error {
  constructor(code, message, cause) { super(message, {cause}); this.name = 'PropertyPhotoDraftError'; this.code = code; }
 }
 const failure = (code, message, cause) => new PropertyPhotoDraftError(code, message, cause);
+/** Safe diagnostics contain error names/categories only, never provider messages or photo metadata. */
+export function propertyPhotoDraftStorageDiagnostic(error) {
+ const names = new Set(['QuotaExceededError', 'NotReadableError', 'InvalidStateError', 'AbortError', 'UnknownError', 'SecurityError', 'NotSupportedError', 'NotFoundError', 'VersionError', 'DataCloneError', 'DataError', 'ConstraintError', 'TransactionInactiveError', 'TypeError', 'BlockedError', 'Error']);
+ let cause = error;
+ for (let depth = 0; depth < 4 && cause; depth++, cause = cause.cause) {
+  const causeName = names.has(cause.causeName) ? cause.causeName : names.has(cause.name) ? cause.name : null;
+  if (!causeName || causeName === 'PropertyPhotoDraftError') continue;
+  const category = causeName === 'QuotaExceededError' ? 'quota' : causeName === 'NotReadableError' ? 'unreadable'
+   : ['InvalidStateError', 'SecurityError', 'NotSupportedError', 'NotFoundError', 'VersionError', 'BlockedError'].includes(causeName) ? 'unavailable'
+   : ['DataCloneError', 'DataError', 'ConstraintError', 'TypeError'].includes(causeName) ? 'data'
+   : ['AbortError', 'TransactionInactiveError'].includes(causeName) ? 'transaction' : 'unknown';
+  return {causeName, category};
+ }
+ return {causeName: 'UnknownError', category: error?.code === 'PHOTO_DRAFT_QUOTA' ? 'quota' : 'unknown'};
+}
 function storageFailure(error) {
  if (error instanceof PropertyPhotoDraftError) return error;
- if (error?.name === 'QuotaExceededError') return failure('PHOTO_DRAFT_QUOTA', 'Nincs elég szabad tárhely a fényképek megőrzéséhez. Törölj néhány képet vagy korábbi piszkozatot, majd próbáld újra. A módosításokat nem mentettük el.', error);
- return failure('PHOTO_DRAFT_STORAGE', 'A fényképeket most nem tudjuk megőrizni ebben a böngészőben. A módosításokat nem mentettük el; próbáld újra.', error);
+ const diagnostic = propertyPhotoDraftStorageDiagnostic(error);
+ const message = diagnostic.category === 'unreadable' ? 'A böngésző már nem tudja olvasni a kiválasztott fényképet. Válaszd ki újra a képet. A módosításokat nem mentettük el.'
+  : diagnostic.category === 'unavailable' ? 'A böngésző helyi fényképtára most nem érhető el. Zárd be a webhely régebbi lapjait, majd próbáld újra. A módosításokat nem mentettük el.'
+  : 'A fényképeket most nem tudjuk megőrizni ebben a böngészőben. A módosításokat nem mentettük el; próbáld újra.';
+ const result = diagnostic.category === 'quota'
+  ? failure('PHOTO_DRAFT_QUOTA', 'Nincs elég szabad tárhely a fényképek megőrzéséhez. Törölj néhány képet vagy korábbi piszkozatot, majd próbáld újra. A módosításokat nem mentettük el.', error)
+  : failure('PHOTO_DRAFT_STORAGE', message, error);
+ result.causeName = diagnostic.causeName; result.storageCategory = diagnostic.category;
+ return result;
 }
+
 function scopeKey(value) {
  if (typeof value !== 'string' || !value || value.length > 250 || /[\u0000-\u0020\u007f]/.test(value)) throw failure('PHOTO_DRAFT_INVALID', 'A fényképek piszkozatának azonosítója hiányzik.');
  return value;
@@ -53,11 +76,15 @@ function normalizePhotos(photos, owner, maxPhotos) {
  const items = photos.map(photo => {
   if (!photo || typeof photo.id !== 'string' || !UUID.test(photo.id) || ids.has(photo.id.toLowerCase())) throw failure('PHOTO_DRAFT_INVALID', 'Az egyik fénykép azonosítója érvénytelen.');
   const id = photo.id.toLowerCase(); ids.add(id);
-  const file = photo.file ?? null;
-  if (file !== null && (!isBlob(file) || !TYPES.has(file.type.toLowerCase()) || file.size <= 0 || !Number.isSafeInteger(file.size) || file.size > (photo.processed ? PROPERTY_PHOTO_MAX_DRAFT_BYTES : PROPERTY_PHOTO_MAX_FILE_BYTES))) throw failure('PHOTO_DRAFT_FILE', 'JPEG, PNG vagy WebP fényképet válassz, fájlonként legfeljebb 15 MiB méretben.');
-  bytes += file?.size || 0;
-  const result = {id, file, name: String(photo.name || file?.name || 'Fénykép').replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 255), type: file?.type || String(photo.type || ''), size: file?.size || 0};
-  if (photo.processed != null) { result.processed = normalizeProcessedPropertyPhoto(photo.processed); bytes += result.processed.variants.reduce((total, variant) => total + variant.bytes, 0); }
+  const processed = photo.processed == null ? null : normalizeProcessedPropertyPhoto(photo.processed);
+  // Once processing succeeded, the sanitized gallery is the canonical local
+  // upload file. Keeping its source File adds no recovery capability and can
+  // leave a delayed IDB clone dependent on a mobile document-provider handle.
+  const local = photo.file ?? null, file = local && processed ? processed.variants.find(variant => variant.name === 'gallery.webp').file : local;
+  if (file !== null && (!isBlob(file) || !TYPES.has(file.type.toLowerCase()) || file.size <= 0 || !Number.isSafeInteger(file.size) || file.size > PROPERTY_PHOTO_MAX_FILE_BYTES)) throw failure('PHOTO_DRAFT_FILE', 'JPEG, PNG vagy WebP fényképet válassz, fájlonként legfeljebb 15 MiB méretben.');
+  bytes += processed ? processed.variants.reduce((total, variant) => total + variant.bytes, 0) : file?.size || 0;
+  const result = {id, file, name: String(photo.name || local?.name || 'Fénykép').replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 255), type: file?.type || String(photo.type || ''), size: file?.size || 0};
+  if (processed) result.processed = processed;
   for (const field of ['width', 'height']) if (Number.isSafeInteger(photo[field]) && photo[field] > 0) result[field] = photo[field];
   // A purchased place follows its saved image when reordered; moving it into
   // the first ten positions must never turn an expired image into a free one.
@@ -83,6 +110,19 @@ function normalizePhotos(photos, owner, maxPhotos) {
   return result;
  });
  return {photos: items, bytes};
+}
+async function snapshotSourceFiles(normalized) {
+ for (const photo of normalized.photos) {
+  if (!photo.processed && photo.file && Object.prototype.toString.call(photo.file) === '[object File]') {
+   const source = photo.file;
+   try {
+    const bytes = await source.arrayBuffer();
+    if (bytes.byteLength !== source.size) throw Object.assign(new Error(), {name: 'NotReadableError'});
+    photo.file = new Blob([bytes], {type: source.type});
+   } catch (error) { throw storageFailure(error); }
+  }
+ }
+ return normalized;
 }
 function creditConsent(value) {
  if (value === undefined || value === null) return null;
@@ -110,28 +150,53 @@ export function createPropertyPhotoDraftStore({indexedDB = globalThis.indexedDB,
  let databasePromise = null;
  const byteLimitError = () => failure('PHOTO_DRAFT_QUOTA', `A fényképpiszkozatok legfeljebb ${maxBytes % (1024 * 1024) === 0 ? `${maxBytes / (1024 * 1024)} MiB` : `${maxBytes} bájt`} tárhelyet használhatnak. Törölj néhány képet vagy korábbi piszkozatot, majd próbáld újra. A módosításokat nem mentettük el.`);
  function database() {
-  if (!databasePromise) databasePromise = new Promise((resolve, reject) => {
-   if (!indexedDB?.open) { reject(storageFailure()); return; }
-   let request, blocked = false;
-   try { request = indexedDB.open(dbName, 1); } catch (error) { reject(storageFailure(error)); return; }
-   request.onupgradeneeded = () => { const db = request.result; for (const name of [RECORDS, USAGE]) if (!db.objectStoreNames.contains(name)) db.createObjectStore(name, {keyPath: 'scopeId'}); };
-   request.onerror = () => reject(storageFailure(request.error));
-   request.onblocked = () => { blocked = true; reject(failure('PHOTO_DRAFT_STORAGE', 'A fényképek mentéséhez zárd be a webhely régebbi lapjait, majd próbáld újra.')); };
-   request.onsuccess = () => { const db = request.result; if (blocked) { db.close(); return; } db.onversionchange = () => { db.close(); databasePromise = null; }; resolve(db); };
-  }).catch(error => { databasePromise = null; throw error; });
+  if (!databasePromise) {
+   let pending;
+   pending = new Promise((resolve, reject) => {
+    if (!indexedDB?.open) { reject(storageFailure(Object.assign(new Error(), {name: 'NotSupportedError'}))); return; }
+    let request, failed = false;
+    const fail = error => { failed = true; reject(storageFailure(error)); };
+    try { request = indexedDB.open(dbName, 1); } catch (error) { fail(error); return; }
+    request.onupgradeneeded = () => {
+     try { const db = request.result; for (const name of [RECORDS, USAGE]) if (!db.objectStoreNames.contains(name)) db.createObjectStore(name, {keyPath: 'scopeId'}); }
+     catch (error) { fail(error); try { request.transaction?.abort(); } catch {} }
+    };
+    request.onerror = event => fail(request.error || event?.target?.error);
+    request.onblocked = () => fail(Object.assign(new Error(), {name: 'BlockedError'}));
+    request.onsuccess = () => {
+     const db = request.result;
+     if (failed) { db.close(); return; }
+     const invalidate = () => { if (databasePromise === pending) databasePromise = null; };
+     db.onversionchange = () => { invalidate(); db.close(); }; db.onclose = invalidate;
+     resolve(db);
+    };
+   }).catch(error => { if (databasePromise === pending) databasePromise = null; throw error; });
+   databasePromise = pending;
+  }
   return databasePromise;
  }
  async function transaction(mode, action) {
-  const db = await database();
+  // Only a failed transaction constructor is known to have performed no write.
+  // Reopen that stale connection once; never replay an aborted/uncertain write.
+  let tx;
+  for (let attempt = 0; ; attempt++) {
+   const pending = database(), db = await pending;
+   try { tx = db.transaction([RECORDS, USAGE], mode); break; }
+   catch (error) {
+    if (error?.name !== 'InvalidStateError' || attempt) throw storageFailure(error);
+    if (databasePromise === pending) databasePromise = null;
+    try { db.close(); } catch {}
+   }
+  }
   return new Promise((resolve, reject) => {
-   let tx, result, problem;
-   try { tx = db.transaction([RECORDS, USAGE], mode); } catch (error) { reject(storageFailure(error)); return; }
+   let result, problem;
    tx.oncomplete = () => resolve(result);
-   tx.onabort = () => reject(storageFailure(problem || tx.error));
-   tx.onerror = () => { problem ||= tx.error; };
+   tx.onabort = event => reject(storageFailure(problem || tx.error || event?.target?.error || Object.assign(new Error(), {name: 'AbortError'})));
+   tx.onerror = event => { problem ||= event?.target?.error || tx.error; };
    Promise.resolve().then(() => action(tx.objectStore(RECORDS), tx.objectStore(USAGE))).then(value => { result = value; }).catch(error => { problem = error; try { tx.abort(); } catch { reject(storageFailure(error)); } });
   });
  }
+
  function capacity(value) {
   if (!Number.isInteger(value) || value < 10 || value > PROPERTY_PHOTO_MAX_COUNT) throw failure('PHOTO_DRAFT_INVALID', 'A kiválasztott fényképkapacitás érvénytelen.');
   return value;
@@ -177,7 +242,7 @@ export function createPropertyPhotoDraftStore({indexedDB = globalThis.indexedDB,
     const claim = current.ownerKey !== owner, removeStaged = current.photos.some(photo => photo.file && ((URL_FIELDS.some(field => photo[field]) && (!owner || photo.uploadedOwnerKey !== owner)) || (photo.uploadContext && photo.uploadContext.ownerKey !== owner)));
     if (claim || removeStaged) {
      result.revision = (current.revision || 0) + 1; result.updatedAt = now();
-     records.put(result); usage.put({scopeId: key, bytes: normalized.bytes, updatedAt: result.updatedAt});
+     await Promise.all([requestResult(records.put(result)), requestResult(usage.put({scopeId: key, bytes: normalized.bytes, updatedAt: result.updatedAt}))]);
     }
     return result;
    });
@@ -186,6 +251,7 @@ export function createPropertyPhotoDraftStore({indexedDB = globalThis.indexedDB,
    const key = scopeKey(scopeId), owner = ownerKey(requestedOwner), normalized = normalizePhotos(photos, owner, maxPhotos), desiredCapacity = capacity(photoCapacity), baseCapacity = capacity(basePhotoCapacity), approvedCapacity = consent(consentedCapacity, desiredCapacity);
    if (baseCapacity > desiredCapacity) throw failure('PHOTO_DRAFT_INVALID', 'A kiválasztott fényképkapacitás érvénytelen.');
    if (normalized.bytes > maxBytes) throw byteLimitError();
+   await snapshotSourceFiles(normalized);
    return transaction('readwrite', async (records, usage) => {
     const [current, summaries] = await Promise.all([requestResult(records.get(key)), requestResult(usage.getAll())]);
     checkOwner(current, owner);
@@ -194,7 +260,7 @@ export function createPropertyPhotoDraftStore({indexedDB = globalThis.indexedDB,
     if (other.length >= maxDrafts) throw storageFailure({name: 'QuotaExceededError'});
     if (other.reduce((sum, row) => sum + row.bytes, 0) + normalized.bytes > maxBytes) throw byteLimitError();
     const result = {scopeId: key, ownerKey: owner, photos: normalized.photos, photoSlots: normalizeSlots(photoSlots), photoCapacity: desiredCapacity, basePhotoCapacity: baseCapacity, consentedCapacity: approvedCapacity, consentedCredits: creditConsent(consentedCredits), revision: (current?.revision || 0) + 1, updatedAt: now()};
-    records.put(result); usage.put({scopeId: key, bytes: normalized.bytes, updatedAt: result.updatedAt}); return result;
+    await Promise.all([requestResult(records.put(result)), requestResult(usage.put({scopeId: key, bytes: normalized.bytes, updatedAt: result.updatedAt}))]); return result;
    });
   },
   async clear(scopeId, options = {}) {
@@ -205,7 +271,7 @@ export function createPropertyPhotoDraftStore({indexedDB = globalThis.indexedDB,
      if (requestedOwner !== undefined) checkOwner(current, requestedOwner);
      if (Object.hasOwn(options, 'revision') && (!Number.isSafeInteger(options.revision) || options.revision !== current.revision)) throw failure('PHOTO_DRAFT_CONFLICT', 'A fényképek közben egy másik lapon megváltoztak. A legutóbbi módosításokat megőriztük.');
     }
-    records.delete(key); usage.delete(key);
+    await Promise.all([requestResult(records.delete(key)), requestResult(usage.delete(key))]);
    });
   },
   async close() { const pending = databasePromise; databasePromise = null; if (pending) (await pending).close(); }

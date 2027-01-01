@@ -81,6 +81,13 @@ try{
   assert.deepEqual(main.errors,[]);
   console.log(`Real client OCR: contacts blurred in all3 derivatives, ordinary text preserved, hashes verified, responsive page (${result.ms}ms).`);
 
+  const assetCount=main.requests.filter(x=>x.url.includes('/vendor/photo-')).length,warm=await run(main.page);
+  assert.equal(warm.phases.includes('loading'),false,'The next file reuses the already initialized engine');
+  assert.equal(main.requests.filter(x=>x.url.includes('/vendor/photo-')).length,assetCount,'A warm file downloads no model/core assets');
+  assert.equal(await main.page.evaluate(()=>window.__processingWorkers),1);
+  assert.deepEqual(warm.variants.map(x=>x.bytes),result.variants.map(x=>x.bytes),'Lossless Gray8 staging remains deterministic across files');
+  console.log(`Warm client OCR reuses one engine without asset downloads (${warm.ms}ms).`);
+
   // An aborted job must release the processing queue and its WASM worker.
   const recovery=await main.page.evaluate(async()=>{
    const api=await import('/property-photo-processing.js'),abort=new AbortController();let code;
@@ -89,6 +96,13 @@ try{
   });
   assert.equal(recovery.code,'PHOTO_PROCESS_CANCELLED');assert.equal(recovery.variants,3);assert.equal(recovery.workers,2);
   console.log('Client processing abort, queued retry and throwing progress callback recovery passed.');
+  const corrupt=await main.page.evaluate(async()=>{
+   const api=await import('/property-photo-processing.js');let code;
+   try{await api.processPropertyPhoto(new File(['broken'],'broken.png',{type:'image/png'}));}catch(error){code=error.code;}
+   const next=await api.processPropertyPhoto(window.__photoSource);api.releasePropertyPhotoProcessor();return {code,variants:next.variants.length};
+  });
+  assert.equal(corrupt.code,'PHOTO_PROCESSING_FAILED');assert.equal(corrupt.variants,3);assert.deepEqual(main.errors,[]);
+  console.log('Bad source during parallel cold initialization fails safely and the next image still completes.');
  }finally{await main.context.close();}
 
  const fallback=await setup({fallback:true});

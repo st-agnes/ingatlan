@@ -1,25 +1,34 @@
 import test from 'node:test';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
-import {createPropertyPhotoDraftStore, PROPERTY_PHOTO_MAX_FILE_BYTES} from '../dist/property-photo-drafts.js';
+import {createPropertyPhotoDraftStore, PROPERTY_PHOTO_MAX_FILE_BYTES, propertyPhotoDraftStorageDiagnostic} from '../dist/property-photo-drafts.js';
 import {createPropertyPhotoSession,prepareStoredPropertyPhotos} from '../dist/property-photo-editor.js';
 
 // Transactional IndexedDB double: requests finish asynchronously, transactions
 // serialize across independently opened connections, and aborted writes roll back.
 function indexedDatabase() {
- const tables = new Map(), queue = []; let running = null, writeError = null;
+ const tables = new Map(), queue = []; let running = null, writeError = null, requestErrorOnly = false, transactionErrors = [], openError = null, blocked = false;
+ const namedError = name => Object.assign(new Error(), {name});
  const schedule = () => { if (!running && queue.length) { running = queue.shift(); running.start(); } };
  const factory = {
-  transactionModes: [],
-  failWrite(error = Object.assign(new Error('disk full'), {name: 'QuotaExceededError'})) { writeError = error; },
+  transactionModes: [], opens: 0, closes: 0,
+  failWrite(error = Object.assign(new Error('disk full'), {name: 'QuotaExceededError'}), options = {}) { writeError = error; requestErrorOnly = options.requestErrorOnly === true; },
+  failTransaction(...errors) { transactionErrors.push(...errors); },
+  failOpen(error) { openError = error; },
+  blockOpen() { blocked = true; },
   open() {
+   factory.opens++;
    const request = {};
    queueMicrotask(() => {
+    if (openError) { request.error = openError; openError = null; request.onerror?.({target: request}); return; }
+    let closed = false;
     request.result = {
      objectStoreNames: {contains: name => tables.has(name)},
      createObjectStore(name) { tables.set(name, new Map()); },
-     close() {},
+     close() { closed = true; factory.closes++; },
      transaction(names, mode) {
+      if (transactionErrors.length) throw transactionErrors.shift();
+      if (closed) throw namedError('InvalidStateError');
       factory.transactionModes.push(mode);
       let active = false, ended = false, count = 0, timer, copy;
       const operations = [];
@@ -37,7 +46,7 @@ function indexedDatabase() {
        const run = () => queueMicrotask(() => {
         if (ended) return;
         try { request.result = fn(); count--; request.onsuccess?.(); finish(); }
-        catch (error) { request.error = error; tx.error = error; request.onerror?.(); tx.onerror?.(); tx.abort(); }
+        catch (error) { request.error = error; tx.error = requestErrorOnly ? namedError('AbortError') : error; requestErrorOnly = false; request.onerror?.({target: request}); tx.onerror?.({target: request}); tx.abort(); }
        });
        if (active) run(); else operations.push(run);
        return request;
@@ -58,6 +67,7 @@ function indexedDatabase() {
       queue.push(tx); queueMicrotask(schedule); return tx;
      }
     };
+    if (blocked) { blocked = false; request.onblocked?.(); }
     request.onupgradeneeded?.(); request.onsuccess?.();
    });
    return request;
@@ -281,6 +291,85 @@ test('processed variants and original UUID are durable across reload and owner c
 });
 
 test('draft quota includes every processed blob and malformed bundles never persist',async()=>{
- const original=photo(1),bundle=await processed(original.file),total=original.file.size+bundle.variants.reduce((sum,value)=>sum+value.bytes,0),{store}=setup({maxBytes:total-1});await rejects(store.save('too-large',{photos:[{...original,processed:bundle}]}),'PHOTO_DRAFT_QUOTA');
+ const original=photo(1),bundle=await processed(original.file),total=bundle.variants.reduce((sum,value)=>sum+value.bytes,0),{store}=setup({maxBytes:total-1});await rejects(store.save('too-large',{photos:[{...original,processed:bundle}]}),'PHOTO_DRAFT_QUOTA');
  const {store:valid}=setup({maxBytes:total});const saved=await valid.save('fits',{photos:[{...original,processed:bundle}]});assert.equal(saved.photos[0].processed.variants.length,3);for(const mutate of [value=>value.variants[0].bytes++,value=>value.variants[0].sha256='bad',value=>value.variants[1].name=value.variants[0].name,value=>value.fingerprint={version:1,differenceHash:'0',averageHash:'0'}]){const changed=structuredClone(bundle);mutate(changed);await rejects(valid.save('invalid',{photos:[{...original,processed:changed}]}),'PHOTO_PROCESSED_INVALID');}
+});
+
+test('ten prepared photos persist only canonical sanitized blobs and never read expired source Files', async () => {
+ const {indexedDB,store}=setup({maxBytes:330});let sourceReads=0;
+ const photos=Array.from({length:10},(_,index)=>{
+  const source=new File(['a'.repeat(1000)],`source-${index}.jpg`,{type:'image/jpeg'});
+  source.arrayBuffer=async()=>{sourceReads++;throw new DOMException('private source pathname','NotReadableError');};
+  const variants=[['gallery.webp','image/webp',20],['thumb.webp','image/webp',5],['preview.jpg','image/jpeg',8]].map(([name,contentType,bytes])=>{
+   const file=new Blob(['x'.repeat(bytes)],{type:contentType});return{name,contentType,bytes,sha256:createHash('sha256').update('x'.repeat(bytes)).digest('hex'),file};
+  });
+  return{id:id(index+1),file:source,name:`photo-${index}.jpg`,processed:{version:1,sourceSha256:'a'.repeat(64),width:200,height:100,fingerprint:null,variants}};
+ });
+ const saved=await store.save('ten-prepared',{photos,revision:0});assert.equal(saved.photos.length,10);assert.equal(sourceReads,0);assert.equal(saved.revision,1);
+ for(const row of saved.photos){const gallery=row.processed.variants.find(v=>v.name==='gallery.webp');assert.equal(row.file,gallery.file);assert.equal(row.type,'image/webp');assert.equal(row.size,20);assert.equal(row.processed.sourceSha256,'a'.repeat(64));}
+ await store.close();const reloaded=await createPropertyPhotoDraftStore({indexedDB,maxBytes:330}).load('ten-prepared');
+ assert.equal(reloaded.photos.length,10);assert.deepEqual(reloaded.photos.map(row=>row.id),photos.map(row=>row.id));
+ assert.ok(reloaded.photos.every(row=>row.file===row.processed.variants.find(v=>v.name==='gallery.webp').file));
+ await rejects(store.save('over-global-limit',{photos:[remote(11),photo(12,'x')]}),'PHOTO_DRAFT_QUOTA');
+});
+
+test('raw legacy Files become exact owned byte snapshots outside IndexedDB without changing receipts', async () => {
+ const {store}=setup();let reads=0;
+ const file=new File(['unchanged source bytes'],'original.jpg',{type:'image/jpeg'}),read=file.arrayBuffer.bind(file);
+ file.arrayBuffer=async()=>{reads++;return read();};
+ const saved=await store.save('legacy-file',{ownerKey:'owner-a',photos:[{id:id(1),file,name:'original.jpg',url:'https://photos.example/acknowledged.webp',uploadedOwnerKey:'owner-a'}]});
+ assert.equal(reads,1);assert.equal(saved.photos[0].file instanceof File,false);assert.equal(await saved.photos[0].file.text(),'unchanged source bytes');assert.equal(saved.photos[0].id,id(1));assert.equal(saved.photos[0].name,'original.jpg');assert.equal(saved.photos[0].uploadedOwnerKey,'owner-a');assert.equal(saved.photos[0].url,'https://photos.example/acknowledged.webp');
+ await store.save('legacy-file',{...saved});assert.equal(reads,1,'Owned Blob snapshots are not copied again on metadata writes');
+});
+
+test('unreadable legacy Files fail before a transaction and retain the prior revision', async () => {
+ const {indexedDB,store}=setup(),previous=await store.save('unreadable',{photos:[photo(1)]}),count=indexedDB.transactionModes.length;
+ const file=new File(['missing'],'removed.jpg',{type:'image/jpeg'});file.arrayBuffer=async()=>{throw new DOMException('private filename@example.test','NotReadableError');};
+ await assert.rejects(store.save('unreadable',{photos:[{id:id(2),file}],revision:previous.revision}),reason=>{
+  assert.equal(reason.code,'PHOTO_DRAFT_STORAGE');assert.equal(reason.causeName,'NotReadableError');assert.equal(reason.storageCategory,'unreadable');assert.doesNotMatch(reason.message,/filename|example|OCR/);return true;
+ });
+ assert.equal(indexedDB.transactionModes.length,count);const kept=await store.load('unreadable');assert.equal(kept.revision,previous.revision);assert.equal(kept.photos[0].id,id(1));
+});
+
+test('request-target IndexedDB failures retain the real cause and atomically roll back both stores', async () => {
+ const {indexedDB,store}=setup({maxBytes:15}),previous=await store.save('request-error',{photos:[photo(1,'old')]}),opens=indexedDB.opens,count=indexedDB.transactionModes.length;
+ indexedDB.failWrite(new DOMException('private byte contents','UnknownError'),{requestErrorOnly:true});
+ await assert.rejects(store.save('request-error',{photos:[photo(2,'replacement')],revision:previous.revision}),reason=>{
+  assert.equal(reason.code,'PHOTO_DRAFT_STORAGE');assert.equal(reason.causeName,'UnknownError');assert.deepEqual(propertyPhotoDraftStorageDiagnostic(reason),{causeName:'UnknownError',category:'unknown'});assert.doesNotMatch(reason.message,/private byte contents/);return true;
+ });
+ assert.equal(indexedDB.opens,opens);assert.equal(indexedDB.transactionModes.length,count+1,'An aborted write is never silently replayed');
+ const kept=await store.load('request-error');assert.equal(kept.revision,previous.revision);assert.equal(await kept.photos[0].file.text(),'old');
+ await store.save('other-after-abort',{photos:[photo(3,'remaining12!')]});
+});
+
+test('only an InvalidStateError before transaction creation reopens once and rechecks revisions', async () => {
+ const {indexedDB,store}=setup(),first=await store.save('reopen',{photos:[photo(1)]}),other=createPropertyPhotoDraftStore({indexedDB});
+ const latest=await other.save('reopen',{...first,photos:[photo(2)]});let opens=indexedDB.opens;
+ indexedDB.failTransaction(new DOMException('connection closed','InvalidStateError'));
+ await rejects(store.save('reopen',{...first,photos:[photo(3)]}),'PHOTO_DRAFT_CONFLICT');assert.equal(indexedDB.opens,opens+1);assert.equal((await store.load('reopen')).photos[0].id,id(2));
+ indexedDB.failTransaction(new DOMException('connection closed','InvalidStateError'));
+ const saved=await store.save('reopen',{...latest,photos:[photo(4)]});assert.equal(saved.revision,latest.revision+1);
+ opens=indexedDB.opens;indexedDB.failTransaction(new DOMException('closed','InvalidStateError'),new DOMException('still closed','InvalidStateError'));
+ await assert.rejects(store.save('reopen',{...saved}),reason=>reason.code==='PHOTO_DRAFT_STORAGE'&&reason.causeName==='InvalidStateError');assert.equal(indexedDB.opens,opens+1,'One failed reopen cannot create an unbounded retry loop');
+});
+
+test('quota, clone and abort failures are not retried and diagnostics contain names only', async () => {
+ for(const name of ['QuotaExceededError','DataCloneError','AbortError']){
+  const {indexedDB,store}=setup();await store.save('not-replayed',{photos:[photo(1)]});const opens=indexedDB.opens,count=indexedDB.transactionModes.length;
+  indexedDB.failWrite(new DOMException('private photo contents',name),{requestErrorOnly:true});
+  await assert.rejects(store.save('not-replayed',{photos:[photo(2)]}),reason=>reason.causeName===name);
+  assert.equal(indexedDB.opens,opens);assert.equal(indexedDB.transactionModes.length,count+1);assert.equal((await store.load('not-replayed')).photos[0].id,id(1));
+ }
+ assert.deepEqual(propertyPhotoDraftStorageDiagnostic({name:'contact@example.test',message:'private'}),{causeName:'UnknownError',category:'unknown'});
+ const {indexedDB,store}=setup();indexedDB.failOpen(new DOMException('private backend details','SecurityError'));
+ await assert.rejects(store.save('open-error',{photos:[photo(1)]}),reason=>reason.causeName==='SecurityError'&&reason.storageCategory==='unavailable');
+ await store.save('open-error',{photos:[photo(1)]});assert.equal(indexedDB.opens,2,'A later explicit attempt can reopen after an open failure');
+ const blocked=setup();blocked.indexedDB.blockOpen();await assert.rejects(blocked.store.save('blocked',{photos:[photo(1)]}),reason=>reason.causeName==='BlockedError'&&reason.storageCategory==='unavailable');assert.equal(blocked.indexedDB.closes,1,'A late blocked-open success releases its unused connection');
+});
+
+test('compacted prepared bytes still enforce aggregate quota across concurrent connections', async () => {
+ const indexedDB=indexedDatabase(),first=createPropertyPhotoDraftStore({indexedDB,maxBytes:40}),second=createPropertyPhotoDraftStore({indexedDB,maxBytes:40});
+ const source=photo(1,'12345678'),bundle=await processed(source.file);
+ const settled=await Promise.allSettled([first.save('parallel-first',{photos:[{...source,processed:bundle}]}),second.save('parallel-second',{photos:[{...source,id:id(2),processed:bundle}]})]);
+ assert.equal(settled.filter(row=>row.status==='fulfilled').length,1);assert.equal(settled.find(row=>row.status==='rejected').reason.code,'PHOTO_DRAFT_QUOTA');
 });

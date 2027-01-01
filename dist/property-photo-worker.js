@@ -51,25 +51,21 @@ function wordsFromTsv(tsv){
  return words;
 }
 
-async function recognize(imageData,core,id){
- let gray=core.createOcrGray(imageData);const canvas=new OffscreenCanvas(imageData.width,imageData.height);
- let rgba;
+async function recognize(imageData,core,id,initializing){
+ let gray=core.createOcrGray(imageData),image;
  try{
-  rgba=new Uint8ClampedArray(gray.length*4);
-  for(let i=0;i<gray.length;i++){rgba[i*4]=rgba[i*4+1]=rgba[i*4+2]=gray[i];rgba[i*4+3]=255;}
-  const context=canvas.getContext('2d');if(!context)throw safeError();
-  context.putImageData(new ImageData(rgba,imageData.width,imageData.height),0,0);
-  const image=new Uint8Array(await(await canvas.convertToBlob({type:'image/png'})).arrayBuffer());
-  // Encoding owns its bytes now: release the three staging surfaces before
-  // loading/recognition allocates the independent WASM heap (about32MiB at1920²).
-  gray.fill(0);gray=null;rgba.fill(0);rgba=null;canvas.width=0;canvas.height=0;
-  const worker=await ocr(id);report(id,'recognizing',30);
+  // Leptonica reads binary PGM directly: preserve every Gray8 pixel without
+  // RGBA expansion, another canvas, PNG compression or another lossy encoding.
+  const header=new TextEncoder().encode(`P5\n${imageData.width} ${imageData.height}\n255\n`);
+  image=new Uint8Array(header.length+gray.length);image.set(header);image.set(gray,header.length);
+  gray.fill(0);gray=null;
+  const worker=await initializing;report(id,'recognizing',30);
   let timer;
   try{
    const result=await Promise.race([worker.recognize(image,{rotateAuto:false},{text:false,tsv:true,blocks:false}),new Promise((_,reject)=>{timer=setTimeout(()=>{recognizer=null;worker.terminate();reject(safeError());},30000);})]);
    return wordsFromTsv(result.data.tsv);
   }finally{clearTimeout(timer);image.fill(0);try{await worker.removeFile('/input');}catch{recognizer=null;await worker.terminate();}}
- }finally{gray?.fill(0);rgba?.fill(0);canvas.width=0;canvas.height=0;}
+ }finally{gray?.fill(0);image?.fill(0);}
 }
 
 async function encodedVariant(source,name,maxEdge,type,quality,white=false){
@@ -96,12 +92,14 @@ self.addEventListener('message',async event=>{
  try{
   if(typeof OffscreenCanvas!=='function'||typeof createImageBitmap!=='function'||typeof WebAssembly!=='object')throw safeError();
   const [input,core]=await load(id);input.validatePropertyPhotoFile(file);report(id,'preparing',5);
+  // Download/initialize the one OCR engine while the source is hashed/decoded.
+  const initializing=ocr(id);initializing.catch(()=>{});
   const sourceSha256=await sourceHash(file);decoded=await input.decodePropertyPhoto(file);
   const ratio=Math.min(1,1920/Math.max(decoded.width,decoded.height)),width=Math.max(1,Math.round(decoded.width*ratio)),height=Math.max(1,Math.round(decoded.height*ratio));
   canvas=new OffscreenCanvas(width,height);const context=canvas.getContext('2d',{willReadFrequently:true});if(!context)throw safeError();
   context.imageSmoothingEnabled=true;context.imageSmoothingQuality='high';context.drawImage(decoded.image,0,0,width,height);decoded.release();decoded=null;
   pixels=context.getImageData(0,0,width,height);const fingerprint=core.createPhotoFingerprint(pixels);
-  const words=await recognize(pixels,core,id),areas=core.findContactAreas(words,width,height);core.redactContactAreas(pixels,areas);words.length=0;context.putImageData(pixels,0,0);pixels.data.fill(0);pixels=null;
+  const words=await recognize(pixels,core,id,initializing),areas=core.findContactAreas(words,width,height);core.redactContactAreas(pixels,areas);words.length=0;context.putImageData(pixels,0,0);pixels.data.fill(0);pixels=null;
   report(id,'encoding',65);
   const variants=[];
   variants.push(await encodedVariant(canvas,'gallery.webp',1920,'image/webp',.82));
@@ -110,7 +108,9 @@ self.addEventListener('message',async event=>{
   if(variants.reduce((total,item)=>total+item.bytes,0)>20*1024*1024)throw safeError();
   self.postMessage({type:'result',id,result:{version:1,sourceSha256,width,height,fingerprint,variants}});
  }catch{
-  if(recognizer){try{const worker=await recognizer;await worker.terminate();}catch{}recognizer=null;}
+  // Never wait for a cold model download to report a bad source file. The
+  // coordinator immediately terminates this worker and its child on error.
+  if(recognizer){recognizer.then(worker=>worker.terminate()).catch(()=>{});recognizer=null;}
   self.postMessage({type:'error',id,code:'PHOTO_PROCESSING_FAILED',message:'A fénykép helyi feldolgozása nem sikerült. Próbáld újra.'});
  }finally{pixels?.data.fill(0);decoded?.release();if(canvas){canvas.width=0;canvas.height=0;}busy=false;}
 });
