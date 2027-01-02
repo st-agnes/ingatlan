@@ -203,7 +203,7 @@ test('only public photo vendor assets may revalidate cached bytes across deploym
     assert.equal(cacheFor(path),'public, max-age=0, must-revalidate',path);
     assert.doesNotMatch(cacheFor(path),/immutable|no-store/,'New releases must always revalidate these unversioned paths');
   }
-  for(const path of ['/','/app.js','/runtime-config.js','/property-photo-worker.js','/api','/api/me','/api/properties/opaque/photos','/ingatlan/property-opaque','/vendor/photo-ocr-private/private.wasm','/vendor/maplibre/maplibre-gl.mjs'])assert.equal(cacheFor(path),'no-store',path);
+  for(const path of ['/','/app.js','/runtime-config.js','/property-photo-worker.js','/api','/api/me','/api/properties/opaque/photos','/ingatlan/property-opaque','/vendor/photo-scene-ocr-private/private.wasm','/vendor/maplibre/maplibre-gl.mjs'])assert.equal(cacheFor(path),'no-store',path);
   assert.ok(headers.every(rule=>rule.headers.every(header=>header.key!=='Content-Encoding')),'The model remains a raw gzip file for the OCR loader');
 });
 
