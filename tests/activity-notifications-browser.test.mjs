@@ -511,11 +511,13 @@ async function profileActivityNavigation(browser,viewport){
 async function assertCompactProfileOverview(page){
  const geometry=await page.locator('#activity-profile-overview').evaluate(row=>[...row.querySelectorAll('.activity-profile-summary')].map(card=>{
   const body=card.querySelector('.activity-profile-summary-body'),label=card.querySelector('.activity-profile-summary-label'),counts=card.querySelector('.activity-profile-counts'),box=card.getBoundingClientRect(),bodyBox=body.getBoundingClientRect(),labelBox=label.getBoundingClientRect(),countBox=counts.getBoundingClientRect(),text=document.createRange();text.selectNodeContents(label);
-  return {height:box.height,selected:card.classList.contains('is-active'),tab:bodyBox.top-labelBox.top,overlap:labelBox.bottom-bodyBox.top,textClearance:bodyBox.top-text.getBoundingClientRect().bottom,countInset:countBox.top-bodyBox.top,overflow:card.scrollWidth>card.clientWidth+1,badges:[...counts.children].map(badge=>{const rect=badge.getBoundingClientRect();return {size:parseFloat(getComputedStyle(badge).fontSize),left:rect.left-bodyBox.left,right:bodyBox.right-rect.right};})};
+  const natural=card.cloneNode(true);natural.style.cssText='position:fixed;left:0;top:0;width:max-content;max-width:none;visibility:hidden';row.append(natural);const naturalWidth=natural.getBoundingClientRect().width;natural.remove();
+  return {width:box.width,naturalWidth,height:box.height,selected:card.classList.contains('is-active'),tab:bodyBox.top-labelBox.top,overlap:labelBox.bottom-bodyBox.top,textClearance:bodyBox.top-text.getBoundingClientRect().bottom,countInset:countBox.top-bodyBox.top,overflow:card.scrollWidth>card.clientWidth+1||row.scrollWidth>row.clientWidth+1,badges:[...counts.children].map(badge=>{const rect=badge.getBoundingClientRect();return {size:parseFloat(getComputedStyle(badge).fontSize),left:rect.left-bodyBox.left,right:bodyBox.right-rect.right};})};
  }));
  assert.equal(geometry.length,2);
  for(const card of geometry){
   assert.ok(card.tab>=20&&card.overlap>=8&&card.textClearance>=0,`The whole label protrudes above and behind its card: ${JSON.stringify(card)}`);
+  assert.ok(card.width<=card.naturalWidth+1,`Summary panels only occupy the width their content needs: ${JSON.stringify(card)}`);
   assert.equal(card.overflow,false,'Summary tabs and counts fit their card');
   assert.ok(card.badges.every(badge=>badge.size>=13&&badge.left>=0&&badge.right>=0),'Both count lines remain legible and contained');
   if(card.selected){assert.ok(card.height<=100,`The selected summary stays compact: ${JSON.stringify(card)}`);assert.ok(card.countInset<=12,'Counts sit immediately inside the rectangle');}

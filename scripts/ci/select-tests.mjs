@@ -5,7 +5,9 @@ export const CI_JOB_IDS = Object.freeze([
   'static-checks', 'container-package', 'browser-tests',
   'postal-street-integration', 'onboarding-integration', 'build-and-test', 'seed-importer'
 ]);
-export const BROWSER_GROUP_IDS = Object.freeze(['map', 'locations', 'workspace', 'onboarding']);
+export const UI_BROWSER_GROUP_IDS = Object.freeze(['map', 'locations', 'workspace', 'onboarding']);
+export const OCR_BROWSER_GROUP_IDS = Object.freeze(['photo-ocr-1', 'photo-ocr-2']);
+export const BROWSER_GROUP_IDS = Object.freeze([...UI_BROWSER_GROUP_IDS, ...OCR_BROWSER_GROUP_IDS]);
 export const MAX_CHANGED_PATHS = 10000;
 export const EMAIL_BACKEND_PATHS = Object.freeze([
   'backend/Otthonra.Api/AccountEmail.cs',
@@ -24,14 +26,16 @@ const browserTests = {
     'tests/wizard-dock-browser.test.mjs', 'tests/seller-form-browser.test.mjs',
     'tests/broker-browser.test.mjs', 'tests/interaction-browser.test.mjs',
     'tests/matching-browser.test.mjs', 'tests/seller-feedback-browser.test.mjs',
-    'tests/conversation-layout-browser.test.mjs', 'tests/property-photo-browser.test.mjs', 'tests/property-photo-processing-browser.test.mjs',
+    'tests/conversation-layout-browser.test.mjs', 'tests/property-photo-browser.test.mjs',
     'tests/connection-requests-browser.test.mjs'
   ],
   onboarding: [
     'tests/onboarding-browser.test.mjs', 'tests/public-listings-browser.test.mjs',
     'tests/landing-refund-browser.test.mjs', 'tests/tab-resume-browser.test.mjs',
     'tests/activity-notifications-browser.test.mjs'
-  ]
+  ],
+  'photo-ocr-1': ['tests/property-photo-processing-browser.test.mjs'],
+  'photo-ocr-2': ['tests/property-photo-processing-browser.test.mjs']
 };
 
 function ownership(jobs = [], browserGroups = [], backendMode = jobs.includes('build-and-test') ? 'integration' : 'none') {
@@ -75,6 +79,7 @@ assign([
   'tests/neighborhood-runtime-data.test.py', 'tests/street-data.test.py'
 ], ['static-checks']);
 for (const [group, paths] of Object.entries(browserTests)) assign(paths, [], [group]);
+assign(['tests/property-photo-ocr-cases.mjs'], ['static-checks'], OCR_BROWSER_GROUP_IDS);
 assign(['tests/onboarding.test.mjs', 'tests/listing-entry.test.mjs', 'tests/activity-presentation.test.mjs', 'tests/email-account.test.mjs', 'tests/email-notification-entry.test.mjs'], ['static-checks']);
 assign(['tests/hosted-browser.test.mjs', 'tests/feedback-scenario-browser.test.mjs'], ['onboarding-integration']);
 assign([
@@ -129,7 +134,7 @@ assign(['backend/Otthonra.Tests/TransactionalEmailTests.cs'], ['build-and-test']
 assign(['backend/smoke-address.mjs'], ['postal-street-integration', 'onboarding-integration', 'build-and-test']);
 assign(['backend/smoke-email.mjs'], ['postal-street-integration', 'onboarding-integration', 'build-and-test', 'seed-importer']);
 assign(['backend/smoke-privacy.mjs'], ['static-checks', 'build-and-test']);
-assign(['tests/editor-browser-helpers.mjs', 'tests/map-browser-network.mjs'], ['static-checks', 'onboarding-integration'], BROWSER_GROUP_IDS);
+assign(['tests/editor-browser-helpers.mjs', 'tests/map-browser-network.mjs'], ['static-checks', 'onboarding-integration'], UI_BROWSER_GROUP_IDS);
 
 // Export the inventory so its coverage can be checked against the real workflow
 // and browser runner. The planner itself never reads repository files or APIs.
@@ -144,7 +149,7 @@ export const SOURCE_OWNERS = Object.freeze({
   ].map(path => [path, ownership(['static-checks'])])),
   // This module also supplies demo matching geometry. Exercise every client
   // consumer plus the static matching/model contracts, without starting SQL.
-  'dist/location-map.js': ownership(['static-checks'], BROWSER_GROUP_IDS),
+  'dist/location-map.js': ownership(['static-checks'], UI_BROWSER_GROUP_IDS),
   // Map styling and its rendering engine do not change geographic/matching data.
   'dist/location-map.css': ownership(['static-checks'], ['map', 'onboarding']),
   'dist/vendor/maplibre/maplibre-gl.css': ownership(['static-checks'], ['map', 'onboarding']),
@@ -164,22 +169,28 @@ export const SOURCE_OWNERS = Object.freeze({
     'dist/property-photo-processing.js',
     'dist/property-photo-processing-core.js',
     'dist/property-photo-worker.js',
-    'dist/vendor/photo-ocr/LICENSE-js-sha256.txt',
-    'dist/vendor/photo-ocr/LICENSE-leptonica.txt',
-    'dist/vendor/photo-ocr/LICENSE-tesseract-core.txt',
-    'dist/vendor/photo-ocr/LICENSE-tesseract-js.md',
-    'dist/vendor/photo-ocr/LICENSE-tesseract.txt',
-    'dist/vendor/photo-ocr/eng.traineddata.gz',
-    'dist/vendor/photo-ocr/provenance.json',
-    'dist/vendor/photo-ocr/sha256.min.js',
-    'dist/vendor/photo-ocr/tesseract-core-lstm.js',
-    'dist/vendor/photo-ocr/tesseract-core-lstm.wasm',
-    'dist/vendor/photo-ocr/tesseract-core-simd-lstm.js',
-    'dist/vendor/photo-ocr/tesseract-core-simd-lstm.wasm',
-    'dist/vendor/photo-ocr/tesseract.min.js',
-    'dist/vendor/photo-ocr/tesseract.min.js.LICENSE.txt',
-    'dist/vendor/photo-ocr/worker.min.js',
-    'dist/vendor/photo-ocr/worker.min.js.LICENSE.txt',
+    'dist/property-photo-scene-ocr.js',
+    'dist/property-photo-runtime.js',
+    'dist/property-photo-kernels.js',
+    'dist/property-photo-detector.js',
+    'dist/property-photo-recognizer.js',
+    'dist/property-photo-rec-layers.js',
+    'scripts/photo-kernels.c',
+    'scripts/prepare-photo-detector.py',
+    'scripts/prepare-photo-recognizer.py',
+    'dist/vendor/photo-scene-ocr/provenance.json',
+    'dist/vendor/photo-scene-ocr/kernels.wasm',
+    'dist/vendor/photo-scene-ocr/detector-graph.json',
+    'dist/vendor/photo-scene-ocr/detector-weights.bin',
+    'dist/vendor/photo-scene-ocr/LICENSE-onnxruntime.txt',
+    'dist/vendor/photo-scene-ocr/ThirdPartyNotices-onnxruntime.txt',
+    'dist/vendor/photo-scene-ocr/LICENSE-paddleocr.txt',
+    'dist/vendor/photo-scene-ocr/sha256.min.js',
+    'dist/vendor/photo-scene-ocr/LICENSE-js-sha256.txt',
+    'dist/vendor/photo-scene-ocr/ppocrv5-mobile-det.yml',
+    'dist/vendor/photo-scene-ocr/ppocrv6-small-rec.onnx',
+    'dist/vendor/photo-scene-ocr/ppocrv6-small-rec.yml',
+    'dist/vendor/photo-scene-ocr/ppocrv6-small-rec-dict.json',
     'dist/vendor/photo-webp/LICENSE',
     'dist/vendor/photo-webp/codec.js',
     'dist/vendor/photo-webp/codec/enc/webp_enc.js',
@@ -191,7 +202,7 @@ export const SOURCE_OWNERS = Object.freeze({
     'dist/vendor/photo-webp/features.js',
     'dist/vendor/photo-webp/meta.js',
     'dist/vendor/photo-webp/provenance.json',
-  ].map(path => [path, ownership(['static-checks'], ['workspace', 'onboarding'])])),
+  ].map(path => [path, ownership(['static-checks'], ['workspace', 'onboarding', ...OCR_BROWSER_GROUP_IDS])])),
   'dist/property-photo-editor.js': ownership(['static-checks'], ['workspace','onboarding']),
   'dist/property-photo-editor.css': ownership(['static-checks'], ['workspace','onboarding']),
   'dist/photo-upload-progress.js': ownership(['static-checks'], ['workspace','onboarding']),
@@ -200,15 +211,16 @@ export const SOURCE_OWNERS = Object.freeze({
   'dist/property-photo-gallery.js': ownership(['static-checks'], ['workspace','onboarding']),
   'dist/property-photo-gallery.css': ownership(['static-checks'], ['workspace','onboarding']),
   'dist/credit-pricing.js': ownership(['static-checks'], ['workspace','onboarding']),
-  'dist/property-photo-policy.js': ownership(['static-checks'], ['workspace','onboarding']),
+  // The decoder consumes the byte limit exported by this module.
+  'dist/property-photo-policy.js': ownership(['static-checks'], ['workspace','onboarding', ...OCR_BROWSER_GROUP_IDS]),
   'dist/activity-presentation.js': ownership(['static-checks'], ['workspace']),
   'dist/matching-presentation.js': ownership(['static-checks'], ['workspace', 'onboarding']),
   'dist/interest.js': ownership(['static-checks'], ['workspace', 'onboarding']),
   // Frontend controls are verified against simulated API contracts. Real API,
   // persistence and full-stack checks have their own backend/contract ownership.
-  'dist/app.js': ownership(['static-checks'], BROWSER_GROUP_IDS),
-  'dist/style.css': ownership(['static-checks'], BROWSER_GROUP_IDS),
-  'dist/attribute-card-art.js': ownership(['static-checks'], BROWSER_GROUP_IDS),
+  'dist/app.js': ownership(['static-checks'], UI_BROWSER_GROUP_IDS),
+  'dist/style.css': ownership(['static-checks'], UI_BROWSER_GROUP_IDS),
+  'dist/attribute-card-art.js': ownership(['static-checks'], UI_BROWSER_GROUP_IDS),
   // Deployment prerendering and client campaign rendering share this pure
   // presentation module. Static checks include actual Hosting fixture packaging.
   'dist/campaign-pages.js': ownership(['static-checks'], ['onboarding']),
@@ -224,12 +236,13 @@ export const SOURCE_OWNERS = Object.freeze({
     'dist/neighborhoods-data.js', 'dist/onboarding.js', 'dist/phone-number.js', 'dist/property-address.js', 'dist/demo-property-addresses.js',
     'dist/public-profile.js', 'dist/regions-data.js', 'dist/street-demo-data.js',
     'dist/user-names.js'
-  ].map(path => [path, ownership(['static-checks'], BROWSER_GROUP_IDS)]))
+  ].map(path => [path, ownership(['static-checks'], UI_BROWSER_GROUP_IDS)]))
 });
 
 // Explicit conservative ownership distinguishes reviewed full dependencies from
 // an accidentally omitted new UI/test file. Research tests remain full-only.
 export const FULL_VALIDATION_PATHS = Object.freeze([
+  '.gitattributes', // Checkout byte policy affects pinned data and release artifacts.
   'dist/data/credit-pricing.json', 'scripts/generate-credit-pricing.mjs',
   'backend/Otthonra.Api/PropertyAddressValidation.cs',
   'backend/Otthonra.Api/PropertyMapLocation.cs',
@@ -294,10 +307,36 @@ const retiredServerPhotoPaths = new Set([
   'backend/Otthonra.PhotoBench/Otthonra.PhotoBench.csproj', 'backend/Otthonra.PhotoBench/Program.cs',
   'scripts/benchmark-photo-ocr.mjs'
 ]);
+// The retired OCR paths still select client checks for deletions/renames;
+// they are deliberately outside the inventory of files required to exist.
+const retiredClientOcrPaths = new Set([
+  'dist/vendor/photo-scene-ocr/ort.wasm.min.mjs',
+  'dist/vendor/photo-scene-ocr/ort-wasm-simd-threaded.mjs',
+  'dist/vendor/photo-scene-ocr/ort-wasm-simd-threaded.wasm',
+  'dist/vendor/photo-scene-ocr/ppocrv5-mobile-det.onnx',
+  'dist/vendor/photo-scene-ocr/ppocrv6-small-rec-index.onnx',
+  'dist/vendor/photo-ocr/LICENSE-js-sha256.txt',
+  'dist/vendor/photo-ocr/LICENSE-leptonica.txt',
+  'dist/vendor/photo-ocr/LICENSE-tesseract-core.txt',
+  'dist/vendor/photo-ocr/LICENSE-tesseract-js.md',
+  'dist/vendor/photo-ocr/LICENSE-tesseract.txt',
+  'dist/vendor/photo-ocr/eng.traineddata.gz',
+  'dist/vendor/photo-ocr/provenance.json',
+  'dist/vendor/photo-ocr/sha256.min.js',
+  'dist/vendor/photo-ocr/tesseract-core-lstm.js',
+  'dist/vendor/photo-ocr/tesseract-core-lstm.wasm',
+  'dist/vendor/photo-ocr/tesseract-core-simd-lstm.js',
+  'dist/vendor/photo-ocr/tesseract-core-simd-lstm.wasm',
+  'dist/vendor/photo-ocr/tesseract.min.js',
+  'dist/vendor/photo-ocr/tesseract.min.js.LICENSE.txt',
+  'dist/vendor/photo-ocr/worker.min.js',
+  'dist/vendor/photo-ocr/worker.min.js.LICENSE.txt'
+]);
 export function classifyPath(path) {
   if (!validPath(path)) return {kind: 'unknown'};
   if (instructionPath(path)) return {kind: 'ignored'};
   if (policyPath(path)) return {kind: 'policy'};
+  if (retiredClientOcrPaths.has(path)) return {kind: 'selected', owner: ownership(['static-checks'], ['workspace', 'onboarding', ...OCR_BROWSER_GROUP_IDS])};
   if (FULL_VALIDATION_PATHS.includes(path) || retiredServerPhotoPaths.has(path)) return {kind: 'full'};
   const owner = (Object.hasOwn(TEST_OWNERS, path) ? TEST_OWNERS[path] : null)
     ?? (Object.hasOwn(SOURCE_OWNERS, path) ? SOURCE_OWNERS[path] : null)

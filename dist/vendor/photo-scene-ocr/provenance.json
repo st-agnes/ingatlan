@@ -1,0 +1,87 @@
+{
+  "schemaVersion": 1,
+  "runtime": "Single-threaded WebAssembly SIMD kernels built from scripts/photo-kernels.c with routines adapted from ONNX Runtime 1.23.2 MLAS (MIT)",
+  "detector": "PaddlePaddle PP-OCRv5_mobile_det_onnx e6f4fa85f00e168c862bc462aebca69eef9b3d3d (Apache-2.0)",
+  "recognizer": "PaddlePaddle PP-OCRv6_small_rec_onnx b8f84f0b80c529de40b4fbb3544b84fa7233a513 (Apache-2.0)",
+  "dictionary": "Derived in original order from the pinned recognition inference.yml with a CTC blank at 0, character_dict, then space (18710 classes)",
+  "files": [
+    {
+      "file": "kernels.wasm",
+      "upstream": "https://github.com/microsoft/onnxruntime/tree/v1.23.2/onnxruntime/core/mlas",
+      "bytes": 14556,
+      "sha256": "4e0c8dd433eb336bc46c240e3708f95ed0fa290fad89b45be176647d2dea9c90",
+      "transform": "scripts/photo-kernels.c compiles local OCR routines and adapted MLAS arithmetic to WebAssembly SIMD"
+    },
+    {
+      "file": "LICENSE-onnxruntime.txt",
+      "upstream": "https://raw.githubusercontent.com/microsoft/onnxruntime/v1.23.2/LICENSE",
+      "bytes": 1073,
+      "sha256": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c"
+    },
+    {
+      "file": "ThirdPartyNotices-onnxruntime.txt",
+      "upstream": "https://raw.githubusercontent.com/microsoft/onnxruntime/v1.23.2/ThirdPartyNotices.txt",
+      "bytes": 326866,
+      "sha256": "e9e90971a8e75a9a8ac0c6412e29c1202d079998389915aa485f46c816c3b4cc"
+    },
+    {
+      "file": "LICENSE-paddleocr.txt",
+      "upstream": "https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/5cf92330404ea5860077b488557bdce2268e980e/LICENSE",
+      "bytes": 11376,
+      "sha256": "3840c5c0c61c294264d2dd77b8777be6ddd90121ef4e0e64abcd22edea581d6e"
+    },
+    {
+      "file": "sha256.min.js",
+      "upstream": "https://registry.npmjs.org/js-sha256/-/js-sha256-0.11.1.tgz",
+      "bytes": 9229,
+      "sha256": "4b53da9acab6a5d4010107be2025002fe1a22da64804dd5200b46895cb899219"
+    },
+    {
+      "file": "LICENSE-js-sha256.txt",
+      "upstream": "https://registry.npmjs.org/js-sha256/-/js-sha256-0.11.1.tgz",
+      "bytes": 1076,
+      "sha256": "0fea2e0cffe72ee17adc25c42e55daf5c87c6e9cd5b3362ee4213890bda0ee7c"
+    },
+    {
+      "file": "detector-graph.json",
+      "upstream": "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/e6f4fa85f00e168c862bc462aebca69eef9b3d3d/inference.onnx",
+      "bytes": 8982,
+      "sha256": "a36dfb6a623eaf1da29651a567e58e4582ee6552eedcc45f78813af21adf3591",
+      "sourceSha256": "a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d",
+      "transform": "scripts/prepare-photo-detector.py applies ONNX Runtime 1.23.2 extended CPU optimizations and exports detector instructions"
+    },
+    {
+      "file": "detector-weights.bin",
+      "upstream": "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/e6f4fa85f00e168c862bc462aebca69eef9b3d3d/inference.onnx",
+      "bytes": 4686404,
+      "sha256": "b396be7f226166d4638e8d2f4d761e8f4e4d393e9f1690db25593ec0006078e2",
+      "sourceSha256": "a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d",
+      "transform": "scripts/prepare-photo-detector.py applies ONNX Runtime 1.23.2 extended CPU optimizations and exports little-endian FP32 tensors in first-use order"
+    },
+    {
+      "file": "ppocrv5-mobile-det.yml",
+      "upstream": "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/e6f4fa85f00e168c862bc462aebca69eef9b3d3d/inference.yml",
+      "bytes": 903,
+      "sha256": "98069072e1b6b37d727fd9d9f11725faa46d6ea0de012f2ed26caea011c37699"
+    },
+    {
+      "file": "ppocrv6-small-rec.onnx",
+      "upstream": "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/inference.onnx",
+      "bytes": 21159378,
+      "sha256": "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634"
+    },
+    {
+      "file": "ppocrv6-small-rec.yml",
+      "upstream": "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/inference.yml",
+      "bytes": 150579,
+      "sha256": "ab078671bb49f06228eadccd34f1bb501e157f7a047095ffb943ba81512c77d1"
+    },
+    {
+      "file": "ppocrv6-small-rec-dict.json",
+      "upstream": "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/inference.yml",
+      "bytes": 192050,
+      "sha256": "80e30dfddf9a72d6f2bc3a637d61ef84d6e476f317caba0a27495bc5fdfd4abe",
+      "transform": "JSON([\"blank\", ...PostProcess.character_dict, \" \"]); UTF-8/JSON escapes only"
+    }
+  ]
+}

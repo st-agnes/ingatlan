@@ -38,7 +38,12 @@ required.push('listing-entry.js');
 required.push('activity-presentation.js', 'credit-pricing.js');
 required.push('email-account.js','email-notification-entry.js');
 required.push('property-photo-editor.js', 'property-photo-editor.css', 'property-photo-drafts.js', 'property-photo-gallery.js', 'property-photo-gallery.css', 'property-photo-policy.js');
-required.push('property-photo-input.js','property-photo-processing.js','property-photo-processing-core.js','property-photo-worker.js');
+const photoWorkerFiles = [
+  'property-photo-input.js', 'property-photo-processing.js', 'property-photo-processing-core.js',
+  'property-photo-worker.js', 'property-photo-scene-ocr.js', 'property-photo-runtime.js',
+  'property-photo-kernels.js', 'property-photo-detector.js', 'property-photo-recognizer.js', 'property-photo-rec-layers.js'
+];
+required.push(...photoWorkerFiles);
 const photoVendorFiles=Object.entries(PHOTO_PROCESSING_VENDOR_RELEASES).flatMap(([directory,release])=>[`vendor/${directory}/provenance.json`,...Object.keys(release.files).map(name=>`vendor/${directory}/${name}`)]);
 required.push(...photoVendorFiles);
 const realIndex = await readFile(join(root,'dist/index.html'),'utf8');
@@ -197,13 +202,13 @@ test('one pinned rewrite covers API and dynamic SEO paths without concurrent upd
 
 test('only public photo vendor assets may revalidate cached bytes across deployments',()=>{
   const headers=hostingConfig(config).hosting.headers,cacheRules=headers.filter(rule=>rule.headers.some(header=>header.key==='Cache-Control'));
-  assert.deepEqual(cacheRules.map(rule=>rule.source),['**','/vendor/photo-ocr/**','/vendor/photo-webp/**']);
+  assert.deepEqual(cacheRules.map(rule=>rule.source),['**','/vendor/photo-scene-ocr/**','/vendor/photo-webp/**']);
   const cacheFor=path=>cacheRules.filter(rule=>rule.source==='**'||path.startsWith(rule.source.slice(0,-2))).at(-1).headers.find(header=>header.key==='Cache-Control').value;
-  for(const path of ['/vendor/photo-ocr/tesseract-core-simd-lstm.wasm','/vendor/photo-ocr/eng.traineddata.gz','/vendor/photo-ocr/provenance.json','/vendor/photo-webp/codec/enc/webp_enc.wasm','/vendor/photo-webp/LICENSE']){
+  for(const path of ['/vendor/photo-scene-ocr/kernels.wasm','/vendor/photo-scene-ocr/detector-graph.json','/vendor/photo-scene-ocr/detector-weights.bin','/vendor/photo-scene-ocr/ppocrv6-small-rec.onnx','/vendor/photo-scene-ocr/provenance.json','/vendor/photo-webp/codec/enc/webp_enc.wasm','/vendor/photo-webp/LICENSE']){
     assert.equal(cacheFor(path),'public, max-age=0, must-revalidate',path);
     assert.doesNotMatch(cacheFor(path),/immutable|no-store/,'New releases must always revalidate these unversioned paths');
   }
-  for(const path of ['/','/app.js','/runtime-config.js','/property-photo-worker.js','/api','/api/me','/api/properties/opaque/photos','/ingatlan/property-opaque','/vendor/photo-ocr-private/private.wasm','/vendor/maplibre/maplibre-gl.mjs'])assert.equal(cacheFor(path),'no-store',path);
+  for(const path of ['/','/app.js','/runtime-config.js','/property-photo-worker.js','/api','/api/me','/api/properties/opaque/photos','/ingatlan/property-opaque','/vendor/photo-scene-ocr-private/private.wasm','/vendor/maplibre/maplibre-gl.mjs'])assert.equal(cacheFor(path),'no-store',path);
   assert.ok(headers.every(rule=>rule.headers.every(header=>header.key!=='Content-Encoding')),'The model remains a raw gzip file for the OCR loader');
 });
 
@@ -227,7 +232,7 @@ test('frontend packaging enables the real hosted test API while preserving the s
     assert.deepEqual(await readFile(join(output, 'public/vendor/maplibre/LICENSE.txt')), vendorAssets.get('vendor/maplibre/LICENSE.txt'));
     assert.deepEqual(await readFile(join(output, 'public/vendor/maplibre/maplibre-gl-worker.mjs')), vendorAssets.get('vendor/maplibre/maplibre-gl-worker.mjs'));
     for(const name of photoVendorFiles)assert.deepEqual(await readFile(join(output,'public',name)),vendorAssets.get(name),`The complete pinned worker/model/codec distribution includes ${name}`);
-    for(const name of ['property-photo-input.js','property-photo-processing.js','property-photo-processing-core.js','property-photo-worker.js'])assert.equal(await readFile(join(output,'public',name),'utf8'),`fixture: ${name}`);
+    for(const name of photoWorkerFiles)assert.equal(await readFile(join(output,'public',name),'utf8'),`fixture: ${name}`);
     assert.equal(await readFile(join(output, 'public/data/map', townLayerName), 'utf8'), townLayer);
     assert.deepEqual(JSON.parse(await readFile(join(output, 'public/data/map/labels.json'), 'utf8')), labelsFixture());
     assert.equal(await readFile(join(output, 'public/THIRD-PARTY-NOTICES.txt'), 'utf8'), 'fixture: THIRD-PARTY-NOTICES.txt');
@@ -277,7 +282,7 @@ test('hidden files, unknown files and symlinks are refused before replacing a pr
 });
 
 test('an incomplete frontend cannot replace a working staged release', async () => {
-  for (const missing of ['property-photo-input.js','property-photo-processing.js','property-photo-processing-core.js','property-photo-worker.js','vendor/photo-ocr/tesseract-core-lstm.wasm','vendor/photo-ocr/eng.traineddata.gz','vendor/photo-ocr/LICENSE-tesseract.txt','vendor/photo-ocr/provenance.json','vendor/photo-webp/codec/enc/webp_enc_simd.wasm','vendor/photo-webp/LICENSE','vendor/photo-webp/provenance.json','attribute-card-art.js','contact-policy.js','demo-property-addresses.js','property-address.js','phone-number.js','user-names.js','energy-rating.js','interest.js','public-listings.js','public-listings.css','landing-carousel.js','landing-carousel.css','locations.js','accounts.js','matching.js','matching-presentation.js','public-profile.js','feedback.js','onboarding.js','location-map.js','location-map.css','vendor/maplibre/maplibre-gl.mjs','vendor/maplibre/maplibre-gl-worker.mjs','vendor/maplibre/maplibre-gl.css','vendor/maplibre/LICENSE.txt','vendor/maplibre/provenance.json','data/map/index.json','data/map/hierarchy.json','data/map/labels.json','data/map/style.json']) await fixture(async ({source, output}) => {
+  for (const missing of [...photoWorkerFiles,'vendor/photo-scene-ocr/kernels.wasm','vendor/photo-scene-ocr/detector-graph.json','vendor/photo-scene-ocr/detector-weights.bin','vendor/photo-scene-ocr/ppocrv6-small-rec.onnx','vendor/photo-scene-ocr/LICENSE-paddleocr.txt','vendor/photo-scene-ocr/provenance.json','vendor/photo-webp/codec/enc/webp_enc_simd.wasm','vendor/photo-webp/LICENSE','vendor/photo-webp/provenance.json','attribute-card-art.js','contact-policy.js','demo-property-addresses.js','property-address.js','phone-number.js','user-names.js','energy-rating.js','interest.js','public-listings.js','public-listings.css','landing-carousel.js','landing-carousel.css','locations.js','accounts.js','matching.js','matching-presentation.js','public-profile.js','feedback.js','onboarding.js','location-map.js','location-map.css','vendor/maplibre/maplibre-gl.mjs','vendor/maplibre/maplibre-gl-worker.mjs','vendor/maplibre/maplibre-gl.css','vendor/maplibre/LICENSE.txt','vendor/maplibre/provenance.json','data/map/index.json','data/map/hierarchy.json','data/map/labels.json','data/map/style.json']) await fixture(async ({source, output}) => {
     await mkdir(output); await writeFile(join(output, 'sentinel'), 'previous-release');
     await rm(join(source, missing));
     await assert.rejects(prepareSite({config, source, output}), new RegExp('Missing frontend file '+missing.replaceAll('.', '\\.')));
@@ -310,10 +315,10 @@ test('the renderer, worker and release provenance must all match the independent
 });
 
 test('photo workers, models, encoder bytes and provenance cannot be rewritten or expanded during packaging',async()=>{
- for(const directory of ['photo-ocr','photo-webp'])for(const kind of ['version','manifest','changed','rewritten','extra'])await fixture(async({source,output})=>{
+ for(const directory of ['photo-scene-ocr','photo-webp'])for(const kind of ['version','manifest','changed','rewritten','extra'])await fixture(async({source,output})=>{
   await mkdir(output);await writeFile(join(output,'sentinel'),'previous-release');
   const key=`vendor/${directory}/provenance.json`,provenance=JSON.parse(vendorAssets.get(key).toString('utf8'));
-  if(kind==='version'){if(directory==='photo-ocr')provenance.tesseractJs='unreviewed';else provenance.version='unreviewed';}
+  if(kind==='version')provenance.schemaVersion='unreviewed';
   if(kind==='manifest')provenance.files.pop();
   if(kind==='extra')await writeFile(join(source,'vendor',directory,'unreviewed.wasm'),'unexpected');
   if(kind==='changed'||kind==='rewritten'){

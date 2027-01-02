@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {planTestSelection} from '../scripts/ci/change-scope.mjs';
-import {CI_JOB_IDS, BROWSER_GROUP_IDS} from '../scripts/ci/select-tests.mjs';
+import {CI_JOB_IDS, BROWSER_GROUP_IDS, UI_BROWSER_GROUP_IDS, OCR_BROWSER_GROUP_IDS} from '../scripts/ci/select-tests.mjs';
 
 const BASE = 'a'.repeat(40), HEAD = 'b'.repeat(40), TREE = 'c'.repeat(40), FEATURE = 'd'.repeat(40);
 const REPOSITORY_ID = 1441962351;
@@ -104,6 +104,19 @@ test('trusted email-only ranges select backend units while configuration stays s
   result = await h.execute(); assertSelected(result, ['static-checks', 'build-and-test']); assert.equal(result.selection.backendMode, 'unit');
   h.comparison.files.push({filename: 'backend/Otthonra.Tests/MatchingTests.cs', status: 'modified'});
   result = await h.execute(); assertSelected(result, ['static-checks', 'build-and-test']); assert.equal(result.selection.backendMode, 'integration');
+});
+
+test('trusted photo ranges select both explicit OCR shards while UI-only ranges do not',async()=>{
+ for(const event of ['push','pull_request']){
+  const h=harness(event);h.comparison.files=[{filename:'tests/property-photo-processing-browser.test.mjs',status:'modified'}];
+  assertSelected(await h.execute(),['browser-tests'],[...OCR_BROWSER_GROUP_IDS]);
+  h.comparison.files=[{filename:'tests/property-photo-ocr-cases.mjs',status:'modified'}];
+  assertSelected(await h.execute(),['static-checks','browser-tests'],[...OCR_BROWSER_GROUP_IDS]);
+  h.comparison.files=[{filename:'dist/property-photo-worker.js',status:'modified'}];
+  assertSelected(await h.execute(),['static-checks','browser-tests'],['workspace','onboarding',...OCR_BROWSER_GROUP_IDS]);
+  h.comparison.files=[{filename:'dist/style.css',status:'modified'}];
+  assertSelected(await h.execute(),['static-checks','browser-tests'],[...UI_BROWSER_GROUP_IDS]);
+ }
 });
 
 test('a multi-commit push includes every changed dependency rather than only the tip commit', async () => {

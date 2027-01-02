@@ -158,200 +158,144 @@ export function findContactAreas(words,width,height){
  return mergeAreas(padded,tick);
 }
 
-function invertTransparentForeground(data,width,height){
- const columns=Math.min(32,width),rows=Math.min(32,height);let transparent=0,alphaSum=0,visibleLuma=0;
- for(let y=0;y<rows;y++)for(let x=0;x<columns;x++){
-  const index=(Math.floor((2*y+1)*height/(2*rows))*width+Math.floor((2*x+1)*width/(2*columns)))*4,alpha=data[index+3];
-  if(alpha<224)transparent++;alphaSum+=alpha;visibleLuma+=Math.floor((77*data[index]+150*data[index+1]+29*data[index+2])/256)*alpha;
- }
- return transparent*2>=columns*rows&&alphaSum>0&&visibleLuma>=192*alphaSum;
-}
-function medianBackground(source,destination,width,height,vertical){
- const radius=20,lines=vertical?width:height,length=vertical?height:width,step=vertical?width:1,lineStep=vertical?1:width;
- const histogram=new Int32Array(256),groups=new Int32Array(16);
- for(let line=0;line<lines;line++){
-  histogram.fill(0);groups.fill(0);const start=line*lineStep;
-  for(let offset=-radius;offset<=radius;offset++){const value=source[start+Math.max(0,Math.min(length-1,offset))*step];histogram[value]++;groups[value>>4]++;}
-  let median=0,below=0;while(below+histogram[median]<=radius)below+=histogram[median++];
-  for(let position=0;position<length;position++){
-   destination[start+position*step]=median;
-   const removed=source[start+Math.max(position-radius,0)*step],added=source[start+Math.min(position+radius+1,length-1)*step];
-   histogram[removed]--;groups[removed>>4]--;if(removed<median)below--;
-   histogram[added]++;groups[added>>4]++;if(added<median)below++;
-   while(below>radius){if((median&15)===0){median-=16;below-=groups[median>>4];}else below-=histogram[--median];}
-   while(below+histogram[median]<=radius){if((median&15)===0&&below+groups[median>>4]<=radius){below+=groups[median>>4];median+=16;}else below+=histogram[median++];}
-  }
- }
-}
-
-/** Private Gray8 OCR view: alpha matte/polarity, then the frozen separable 41-pixel median contrast pass. */
-export function createOcrGray(image){
- const {data,width,height}=imagePixels(image),pixels=new Uint8Array(width*height),invert=invertTransparentForeground(data,width,height);
- for(let index=0,pixel=0;index<data.length;index+=4,pixel++){
-  const alpha=data[index+3],matte=invert?0:255;
-  let red=Math.round((data[index]*alpha+matte*(255-alpha))/255),green=Math.round((data[index+1]*alpha+matte*(255-alpha))/255),blue=Math.round((data[index+2]*alpha+matte*(255-alpha))/255);
-  if(invert){red=255-red;green=255-green;blue=255-blue;}
-  pixels[pixel]=(77*red+150*green+29*blue+128)>>8;
- }
- const horizontal=new Uint8Array(pixels.length),background=new Uint8Array(pixels.length);
- try{
-  medianBackground(pixels,horizontal,width,height,false);medianBackground(horizontal,background,width,height,true);
-  for(let index=0;index<pixels.length;index++)if(background[index]>=160){const brightStroke=Math.max(0,pixels[index]-background[index]);pixels[index]=Math.min(pixels[index],Math.max(0,255-12*brightStroke));}
-  return pixels;
- }finally{horizontal.fill(0);background.fill(0);}
-}
-
-const OCR_SCAN_EDGE=960,OCR_COMPONENT_LIMIT=128,OCR_CONTEXT_LIMIT=256,OCR_SEED_LIMIT=4096,OCR_LINE_LIMIT=4,OCR_ANGLE_LIMIT=Math.PI*25/180;
+const MAX_MULTILINE_ROWS=512,MAX_MULTILINE_PATHS=4096;
 const median=values=>{const sorted=values.slice().sort((a,b)=>a-b),middle=sorted.length>>1;return sorted.length%2?sorted[middle]:(sorted[middle-1]+sorted[middle])/2;};
-
-// Reuse one four-channel sample. Premultiplied interpolation ignores invisible
-// colors in transparent inputs and never allocates a resized RGBA image.
-function samplePixel(data,width,height,x,y,sample){
- const left=Math.floor(x),top=Math.floor(y),fx=x-left,fy=y-top;
- sample.fill(0);let alpha=0;
- for(let row=0;row<2;row++)for(let column=0;column<2;column++){
-  const sx=Math.max(0,Math.min(width-1,left+column)),sy=Math.max(0,Math.min(height-1,top+row)),index=(sy*width+sx)*4,weight=(column?fx:1-fx)*(row?fy:1-fy),opacity=data[index+3]*weight;
-  alpha+=opacity;for(let channel=0;channel<3;channel++)sample[channel]+=data[index+channel]*opacity;
- }
- if(alpha)for(let channel=0;channel<3;channel++)sample[channel]/=alpha;
- sample[3]=alpha;
+const multilinePhonePart=/^[+\d\s()[\].\/\-\u2010\u2011\u2012\u2013\u2014]+$/u;
+const multilineEmailPart=/^[a-zA-Z0-9.!#$%&'*/=?^`{|}~+_@-]+$/u;
+const propertyNumericLabel=/^(?:[aá]r|m[eé]ret|alapter[uü]let|telekter[uü]let|szoba(?:sz[aá]m)?|emelet|[eé]p[ií]t[eé]s|[eé]p[uü]lt|[eé]v(?:sz[aá]m)?|d[aá]tum|helyrajzi(?:\s+sz[aá]m)?|hrsz)$/iu;
+const multilineAngleDelta=(first,second)=>Math.abs(Math.atan2(Math.sin(first-second),Math.cos(first-second)));
+function multilineNumericContext(text,tick){
+ const value=text.trim().replace(/[:;=]+$/u,'').trim();if(propertyNumericLabel.test(value))return true;
+ let position=0;while(position<value.length&&/[+\d\s.,()[\]\/\-]/u.test(value[position])){tick();position++;}
+ return nonContactUnit(value,position);
 }
-function retainComponent(items,item,limit){
- if(items.length<limit){items.push(item);return;}
- let smallest=0;for(let index=1;index<items.length;index++)if(items[index].area<items[smallest].area)smallest=index;
- if(item.area>items[smallest].area)items[smallest]=item;
+function multilineCalendarPart(text){
+ const match=text.trim().match(/^(\d{1,4})\s*([./-])\s*(\d{1,2})(?:\s*[./-]\s*(\d{1,4}))?\.?$/u);if(!match)return false;
+ const first=Number(match[1]),middle=Number(match[3]),last=Number(match[4]);
+ if(match[4])return match[1].length===4&&first>=1800&&first<=2200&&middle>=1&&middle<=12&&last>=1&&last<=31||match[4].length===4&&last>=1800&&last<=2200&&first>=1&&first<=31&&middle>=1&&middle<=12;
+ return match[1].length===4&&first>=1800&&first<=2200&&middle>=1&&middle<=12;
 }
-function maskComponents(mask,width,height,bit,queue){
- const items=[],context=[];let sequence=0;
- for(let start=0;start<mask.length;start++){
-  if(!(mask[start]&bit))continue;
-  let head=0,tail=1,left=width,top=height,right=0,bottom=0,sumX=0,sumY=0;queue[0]=start;mask[start]&=~bit;
-  while(head<tail){
-   const index=queue[head++],x=index%width,y=Math.floor(index/width);left=Math.min(left,x);right=Math.max(right,x+1);top=Math.min(top,y);bottom=Math.max(bottom,y+1);sumX+=x;sumY+=y;
-   for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
-    const nx=x+dx,ny=y+dy;if(nx<0||nx>=width||ny<0||ny>=height)continue;
-    const next=ny*width+nx;if(mask[next]&bit){mask[next]&=~bit;queue[tail++]=next;}
-   }
-  }
-  const w=right-left,h=bottom-top,fill=tail/(w*h),aspect=w/h;
-  if(h>height*.32||w>width*.30||tail<6||h<3||w<1||aspect<.04||aspect>3||fill<.055||fill>.90)continue;
-  const item={id:++sequence,left,top,right,bottom,width:w,height:h,area:tail,x:sumX/tail,y:sumY/tail};
-  retainComponent(context,item,OCR_CONTEXT_LIMIT);
-  if(h>=6&&w>=2&&tail>=16&&aspect>=.075&&aspect<=2.4&&fill<=.70)retainComponent(items,item,OCR_COMPONENT_LIMIT);
- }
- items.sort((a,b)=>a.x-b.x||a.y-b.y);return {items,context};
+function multilineWordGeometry(word,bounds,width,height,tick){
+ const quad=word.layoutQuad??word.quad;
+ if(word.angle!==undefined&&(!Number.isFinite(word.angle)||Math.abs(word.angle)>Math.PI))throw invalid();
+ for(const value of [word.quad,word.layoutQuad])if(value!==undefined&&(!Array.isArray(value)||value.length!==4||!value.every(point=>point&&Number.isFinite(point.x)&&Number.isFinite(point.y))))throw invalid();
+ const points=quad?quad.map(point=>{tick();return {x:Math.max(0,Math.min(width,point.x)),y:Math.max(0,Math.min(height,point.y))};}):[{x:bounds.left,y:bounds.top},{x:bounds.right,y:bounds.top},{x:bounds.right,y:bounds.bottom},{x:bounds.left,y:bounds.bottom}];
+ const angle=word.angle??(quad?Math.atan2(points[1].y-points[0].y,points[1].x-points[0].x):0),cos=Math.cos(angle),sin=Math.sin(angle),vertical=points.map(point=>-point.x*sin+point.y*cos),horizontal=points.map(point=>point.x*cos+point.y*sin),glyphHeight=Math.max(...vertical)-Math.min(...vertical);
+ if(quad&&(glyphHeight<1e-6||Math.max(...horizontal)-Math.min(...horizontal)<1e-6))throw invalid();
+ // A rotated AABB alone cannot recover glyph height. Keep legacy horizontal
+ // callers, but require detector quadrilaterals for oriented multiline joins.
+ return {points,angle,glyphHeight,oriented:!!quad||Math.abs(angle)<1e-8};
 }
-function fitOcrLine(items){
- let x=0,y=0;for(const item of items){x+=item.x;y+=item.y;}x/=items.length;y/=items.length;
- let numerator=0,denominator=0;for(const item of items){const dx=item.x-x;numerator+=dx*(item.y-y);denominator+=dx*dx;}
- if(denominator<1)return null;const slope=numerator/denominator;return {slope,intercept:y-slope*x};
-}
-function refineOcrLine(input){
- if(input.length<5)return null;let items=input;
- for(let pass=0;pass<2;pass++){
-  const fit=fitOcrLine(items);if(!fit)return null;
-  const height=median(items.map(item=>item.height)),normal=Math.hypot(1,fit.slope);
-  items=items.filter(item=>Math.abs(item.y-fit.slope*item.x-fit.intercept)/normal<=.35*height&&item.height>=.50*height&&item.height<=1.85*height);
-  if(items.length<5)return null;
- }
- const fit=fitOcrLine(items),height=median(items.map(item=>item.height)),angle=Math.atan(fit.slope);if(Math.abs(angle)>OCR_ANGLE_LIMIT)return null;
- const left=Math.min(...items.map(item=>item.left)),right=Math.max(...items.map(item=>item.right));if(right-left<3*height)return null;
- const residuals=items.map(item=>Math.abs(item.y-fit.slope*item.x-fit.intercept)/Math.hypot(1,fit.slope));if(Math.max(...residuals)>.40*height)return null;
- const residual=median(residuals);return {items,angle,height,score:items.length*Math.sqrt(height)/(1+residual/height)};
-}
-function overlappingSupport(a,b){
- let shared=0;for(const first of a.items)for(const second of b.items)if(first.id===second.id){shared++;break;}
- return shared/Math.min(a.items.length,b.items.length)>=.65;
-}
-function findMaskLines(items){
- const best=[];let seeds=0;
- outer:for(let first=0;first<items.length;first++)for(let last=first+1;last<items.length;last++){
-  const a=items[first],b=items[last],dx=b.x-a.x,height=(a.height+b.height)/2;
-  if(dx<.35*height||dx>6*height||Math.max(a.height,b.height)>2*Math.min(a.height,b.height))continue;
-  const slope=(b.y-a.y)/dx;if(Math.abs(Math.atan(slope))>OCR_ANGLE_LIMIT)continue;if(++seeds>OCR_SEED_LIMIT)break outer;
-  const intercept=a.y-slope*a.x,normal=Math.hypot(1,slope);let run=[];
-  function finish(){
-   const candidate=refineOcrLine(run);run=[];if(!candidate)return;
-   const duplicate=best.findIndex(previous=>overlappingSupport(candidate,previous));
-   if(duplicate>=0){if(best[duplicate].score>=candidate.score)return;best.splice(duplicate,1);}
-   best.push(candidate);best.sort((a,b)=>b.score-a.score);if(best.length>8)best.length=8;
-  }
-  for(const item of items){
-   if(item.height<.45*height||item.height>2.1*height||Math.abs(item.y-slope*item.x-intercept)/normal>.45*height)continue;
-   if(run.length&&item.left-run.at(-1).right>1.75*height)finish();run.push(item);
-  }
-  finish();
- }
- return best;
-}
-function orientedComponent(item,cos,sin,sx=1,sy=1){
- let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
- for(const x of [item.left*sx,item.right*sx])for(const y of [item.top*sy,item.bottom*sy]){
-  const u=x*cos+y*sin,v=-x*sin+y*cos;left=Math.min(left,u);right=Math.max(right,u);top=Math.min(top,v);bottom=Math.max(bottom,v);
- }
- return {left,top,right,bottom};
-}
-function candidateFromLine(line,context,kind,sx,sy){
- const fittedAngle=Math.atan(Math.tan(line.angle)*sy/sx),angle=Math.abs(fittedAngle)<=Math.PI*5/180?0:fittedAngle,cos=Math.cos(angle),sin=Math.sin(angle),height=line.height*sy,items=line.items.slice();
- let bounds=items.map(item=>orientedComponent(item,cos,sin,sx,sy)).reduce(union);
- // Include nearby smaller same-color letters/units before cropping, even when
- // they could not seed the line. Geometry proposes OCR; it never proves contact.
- for(let pass=0;pass<2;pass++)for(const item of context){
-  if(items.includes(item)||item.height*sy<.18*height||item.height*sy>1.85*height)continue;
-  const box=orientedComponent(item,cos,sin,sx,sy),center=(box.top+box.bottom)/2;
-  if(center<bounds.top-.2*height||center>bounds.bottom+.2*height||box.right<bounds.left-height||box.left>bounds.right+height)continue;
-  bounds=union(bounds,box);items.push(item);
- }
- // Keep a bounded horizontal neighborhood for differently colored suffixes.
- // Both isolated and original-luma OCR use exactly this transform, allowing a
- // context pass to veto an explicit adjacent currency/measurement unit.
- const contextBounds={...bounds,left:bounds.left-2*height,right:bounds.right+4*height};
- return {kind,angle,bounds,contextBounds,medianHeight:height,componentCount:line.items.length,contextComponentCount:items.length-line.items.length,score:line.score};
+function multilineAligned(a,b){
+ const tolerance=Math.max(8,.8*Math.min(a.height,b.height));
+ return Math.min(Math.abs(a.bounds.left-b.bounds.left),Math.abs(a.bounds.right-b.bounds.right),Math.abs((a.bounds.left+a.bounds.right-b.bounds.left-b.bounds.right)/2))<=tolerance;
 }
 
-/** Bounded color/geometry proposals, never a contact or redaction decision. */
-export function findOcrLineCandidates(image){
- const {data,width,height}=imagePixels(image),ratio=Math.min(1,OCR_SCAN_EDGE/Math.max(width,height)),scanWidth=Math.max(1,Math.round(width*ratio)),scanHeight=Math.max(1,Math.round(height*ratio)),mask=new Uint8Array(scanWidth*scanHeight),queue=new Uint32Array(mask.length),sample=new Float64Array(4),sx=width/scanWidth,sy=height/scanHeight;
- try{
-  for(let y=0;y<scanHeight;y++)for(let x=0;x<scanWidth;x++){
-   samplePixel(data,width,height,(x+.5)*sx-.5,(y+.5)*sy-.5,sample);if(sample[3]<128)continue;
-   const [r,g,b]=sample,index=y*scanWidth+x;if(r>150&&r-Math.max(g,b)>80)mask[index]|=1;if(Math.min(r,g,b)>220)mask[index]|=2;
+/** Same-pass rows only. Optional source quad[4{x,y}]+angle permit oriented joins;
+ * layoutQuad may narrow an expanded crop for layout, never for redaction.
+ * never concatenate words from independent recognition passes or retries. */
+export function findMultilineContactAreas(words,width,height){
+ dimensions(width,height);if(!Array.isArray(words)||words.length>MAX_WORDS)throw invalid();
+ const tick=budget(),lines=new Map(),rows=[];
+ for(const word of words){
+  tick();if(!word||typeof word.text!=='string'||word.text.length>MAX_WORD_CHARACTERS)throw invalid();
+  if(!word.text.trim())continue;
+  if(!(Number.isSafeInteger(word.lineId)||typeof word.lineId==='string'&&word.lineId.length>0&&word.lineId.length<=128))throw invalid();
+  const bounds=clip(word.bounds,width,height);if(bounds.right<=bounds.left||bounds.bottom<=bounds.top)continue;
+  const line=lines.get(word.lineId)||[];line.push({text:word.text,bounds,...multilineWordGeometry(word,bounds,width,height,tick)});lines.set(word.lineId,line);
+ }
+ function rowFrom(run){
+  if(!run.length)return;
+  const text=run.map(word=>word.text).join(' ').trim();if(text.length>MAX_RUN_CHARACTERS)throw invalid();tick(text.length);
+  const bounds=run.reduce((area,word)=>area?union(area,word.bounds):word.bounds,null),angle=run[0].angle,height=median(run.map(word=>word.glyphHeight)),points=run.flatMap(word=>word.points),oriented=height>0&&run.every(word=>word.oriented&&multilineAngleDelta(word.angle,angle)<=Math.PI/18),digits=text.replace(/\D/gu,''),compact=text.replace(/\s/gu,'');
+  const phone=multilinePhonePart.test(text)&&digits.length>0&&digits.length<=17&&!text.slice(1).includes('+')&&!multilineCalendarPart(text);
+  const email=compact.length<=254&&multilineEmailPart.test(compact)&&!/[a-zA-Z0-9]\s+[a-zA-Z0-9]/u.test(text);
+  rows.push({text,bounds,height,angle,points,oriented,digits,phone,email:email?compact:null,context:multilineNumericContext(text,tick)});
+ }
+ for(const line of lines.values()){
+  line.sort((a,b)=>a.bounds.left-b.bounds.left);let run=[];
+  for(const word of line){
+   tick();if(run.length){const previous=run.at(-1).bounds;if(word.bounds.left-previous.right>Math.max(24,2*Math.max(previous.bottom-previous.top,word.bounds.bottom-word.bounds.top))){rowFrom(run);run=[];}}
+   run.push(word);
   }
-  const groups=[];
-  for(const [kind,bit]of [['red',1],['white',2]]){
-   const {items,context}=maskComponents(mask,scanWidth,scanHeight,bit,queue),lines=findMaskLines(items);
-   groups.push(lines.map(line=>candidateFromLine(line,context,kind,sx,sy)));
+  rowFrom(run);
+ }
+ rows.sort((a,b)=>a.bounds.top-b.bounds.top||a.bounds.left-b.bounds.left);rows.forEach((row,index)=>row.index=index);
+ if(rows.filter(row=>row.phone||row.email).length>MAX_MULTILINE_ROWS)throw invalid();
+ const selected=new Map();let paths=0;
+ function frameFor(head){
+  const cos=Math.cos(head.angle),sin=Math.sin(head.angle),projected=[];
+  for(const row of rows){
+   tick();if(!row.oriented||multilineAngleDelta(row.angle,head.angle)>Math.PI/18)continue;
+   let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
+   for(const point of row.points){tick();const u=point.x*cos+point.y*sin,v=-point.x*sin+point.y*cos;left=Math.min(left,u);right=Math.max(right,u);top=Math.min(top,v);bottom=Math.max(bottom,v);}
+   // A long handwritten row can have a slightly different baseline angle.
+   // Its full projected envelope includes length*sin(angle difference), which
+   // is not glyph thickness or a real inter-row overlap. Compare its native
+   // glyph band about the projected centerline instead; retain source bounds.
+   const center=(top+bottom)/2;top=center-row.height/2;bottom=center+row.height/2;
+   projected.push({...row,source:row,bounds:{left,top,right,bottom}});
   }
-  const first=groups.flatMap(items=>items.slice(0,1)),rest=groups.flatMap(items=>items.slice(1)).sort((a,b)=>b.score-a.score);
-  return first.concat(rest).slice(0,OCR_LINE_LIMIT).map(({score,...candidate})=>candidate);
- }finally{mask.fill(0);queue.fill(0);sample.fill(0);}
-}
-function validOcrCandidate(candidate){
- if(!candidate||!['red','white'].includes(candidate.kind)||!Number.isFinite(candidate.angle)||Math.abs(candidate.angle)>OCR_ANGLE_LIMIT||!Number.isFinite(candidate.medianHeight)||candidate.medianHeight<=0)throw invalid();
- const bounds=candidate.bounds;if(!bounds||!['left','top','right','bottom'].every(key=>Number.isFinite(bounds[key]))||bounds.right<=bounds.left||bounds.bottom<=bounds.top)throw invalid();return bounds;
-}
-
-/** Private oriented Gray8 view, max1536×96, with a white16-pixel border. */
-export function createOcrLineView(image,candidate,{isolate=true}={}){
- const {data,width:sourceWidth,height:sourceHeight}=imagePixels(image);validOcrCandidate(candidate);
- if(isolate!==true&&isolate!==false&&isolate!=='context')throw invalid();
- const bounds=candidate.contextBounds||candidate.bounds,padding=16,spanWidth=bounds.right-bounds.left,spanHeight=bounds.bottom-bounds.top;
- if(!['left','top','right','bottom'].every(key=>Number.isFinite(bounds[key]))||spanWidth<=0||spanHeight<=0||spanWidth>4*(sourceWidth+sourceHeight)||spanHeight>sourceWidth+sourceHeight)throw invalid();
- const scale=Math.min(64/spanHeight,(1536-2*padding)/spanWidth),interiorWidth=Math.max(1,Math.min(1504,Math.ceil(spanWidth*scale))),interiorHeight=Math.max(1,Math.min(64,Math.ceil(spanHeight*scale))),width=interiorWidth+2*padding,height=interiorHeight+2*padding,output=new Uint8Array(width*height),sample=new Float64Array(4),cos=Math.cos(candidate.angle),sin=Math.sin(candidate.angle);
- output.fill(255);
- try{
-  for(let y=0;y<interiorHeight;y++)for(let x=0;x<interiorWidth;x++){
-   const u=bounds.left+(x+.5)/scale,v=bounds.top+(y+.5)/scale,sx=u*cos-v*sin,sy=u*sin+v*cos;if(sx<0||sx>=sourceWidth||sy<0||sy>=sourceHeight)continue;
-   samplePixel(data,sourceWidth,sourceHeight,sx-.5,sy-.5,sample);const [r,g,b,alpha]=sample;
-   if(isolate){
-    const red=Math.max(0,Math.min(255,(r-Math.max(g,b)-40)*4))*Math.min(1,r/128),white=Math.max(r,g,b)-Math.min(r,g,b)>64?0:Math.max(0,Math.min(255,(Math.min(r,g,b)-180)*4)),strength=isolate==='context'?Math.max(red,white):candidate.kind==='red'?red:white;
-    output[(y+padding)*width+x+padding]=255-Math.round(strength*alpha/255);
-   }else{
-    const luma=(77*r+150*g+29*b)/256;output[(y+padding)*width+x+padding]=Math.round((luma*alpha+255*(255-alpha))/255);
-   }
+  projected.sort((a,b)=>a.bounds.top-b.bounds.top||a.bounds.left-b.bounds.left);projected.forEach((row,index)=>row.index=index);
+  return {cos,sin,rows:projected,contexts:projected.filter(row=>row.context),head:projected.find(row=>row.source===head)};
+ }
+ function nextRows(previous,head,frame){
+  const choices=[];let nearest=Infinity;
+  for(let index=previous.index+1;index<frame.rows.length;index++){
+   tick();const row=frame.rows[index],minimum=Math.min(previous.height,row.height,head.height),maximum=Math.max(previous.height,row.height,head.height);
+   if(row.bounds.top>previous.bounds.bottom+2.7*head.height)break;
+   const centerStep=(row.bounds.top+row.bounds.bottom-previous.bounds.top-previous.bounds.bottom)/2;
+   if(centerStep<.6*minimum||row.bounds.top<previous.bounds.bottom-.35*minimum||maximum>1.8*minimum||row.bounds.top-previous.bounds.bottom>1.5*maximum||!multilineAligned(head,row)||!multilineAligned(previous,row))continue;
+   if(row.bounds.top>nearest+.4*minimum)continue;
+   nearest=Math.min(nearest,row.bounds.top);choices.push(row);if(choices.length>8)throw invalid();
   }
-  return {data:output,width,height,transform:{sourceWidth,sourceHeight,angle:candidate.angle,cos,sin,u0:bounds.left,v0:bounds.top,scale,padding,interiorWidth,interiorHeight}};
- }finally{sample.fill(0);}
+  return choices;
+ }
+ function hasNumericContext(path,frame){
+  const first=path[0],last=path.at(-1);
+  for(const row of path)for(const context of frame.contexts){
+   tick();if(path.includes(context))continue;
+   const a=row.bounds,b=context.bounds,overlap=Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top),near=Math.max(24,1.5*row.height);
+   if(overlap>=.5*Math.min(row.height,context.height)&&(b.left>=a.right-.5*row.height&&b.left<=a.right+near||b.right<=a.left+.5*row.height&&b.right>=a.left-near))return true;
+   const between=b.top>=first.bounds.bottom&&b.bottom<=last.bounds.top;
+   const suffix=b.top>=last.bounds.bottom&&b.top-last.bounds.bottom<=.7*last.height;
+   if((between||suffix)&&multilineAligned(row,context))return true;
+  }
+  return false;
+ }
+ function retain(path,frame){
+  for(let index=0;index<path.length;index++){
+   const row=path[index],padding=Math.max(3,Math.min(64,Math.ceil(row.height*.35))),previous=path[index-1],next=path[index+1];
+   const topPadding=previous?Math.min(padding,Math.max(0,Math.floor((row.bounds.top-previous.bounds.bottom)/2)-1)):padding,bottomPadding=next?Math.min(padding,Math.max(0,Math.floor((next.bounds.top-row.bounds.bottom)/2)-1)):padding;
+   let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
+   for(const u of [row.bounds.left-padding,row.bounds.right+padding])for(const v of [row.bounds.top-topPadding,row.bounds.bottom+bottomPadding]){const x=u*frame.cos-v*frame.sin,y=u*frame.sin+v*frame.cos;left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);}
+   const area=union({left,top,right,bottom},row.source.bounds),existing=selected.get(row.source.index);
+   if(existing)selected.set(row.source.index,{left:Math.max(existing.left,area.left),top:Math.max(existing.top,area.top),right:Math.min(existing.right,area.right),bottom:Math.min(existing.bottom,area.bottom)});else{if(selected.size>=MAX_WORDS)throw invalid();selected.set(row.source.index,area);}
+  }
+ }
+ function visit(path,kind,joined,frame){
+  tick();if(++paths>MAX_MULTILINE_PATHS)throw invalid();
+  if(kind==='phone'){
+   const first=path[0],digits=joined.replace(/\D/gu,'');if(digits.length>17)return;
+   if(path.length>1&&validPhone(digits,first.text.startsWith('+'),true,false)&&!hasNumericContext(path,frame))retain(path,frame);
+  }else{
+   if(joined.length>254||joined.indexOf('@')!==joined.lastIndexOf('@'))return;
+   const at=joined.indexOf('@');if(path.length>1&&at>0&&emailStart(joined,at,tick)===0&&emailEnd(joined,at,tick)===joined.length)retain(path,frame);
+  }
+  if(path.length===4)return;
+  for(const next of nextRows(path.at(-1),path[0],frame)){
+   if(kind==='phone'){if(next.phone&&!next.text.includes('+'))visit(path.concat(next),kind,joined+' '+next.text,frame);}
+   else if(next.email&&(/[@.]$/u.test(path.at(-1).email)||/^[@.]/u.test(next.email)))visit(path.concat(next),kind,joined+next.email,frame);
+  }
+ }
+ for(const row of rows){
+  if(!row.oriented)continue;
+  const phoneHead=row.phone&&/^(?:\+|00|06)/u.test(row.text)&&!validPhone(row.digits,row.text.startsWith('+'),true,false),at=row.email?.indexOf('@'),emailHead=row.email&&!row.context&&(at<0||emailStart(row.email,at,tick)!==0||emailEnd(row.email,at,tick)!==row.email.length);
+  if(!phoneHead&&!emailHead)continue;
+  const frame=frameFor(row);if(phoneHead)visit([frame.head],'phone',row.text,frame);if(emailHead)visit([frame.head],'email',row.email,frame);
+ }
+ const padded=[...selected.values()].map(area=>clip(area,width,height));
+ return mergeAreas(padded,tick);
 }
 
 /** Merge only matched rectangles from independent passes, never their OCR words. */
@@ -360,7 +304,7 @@ export function mergeContactAreas(areas,width,height){
  return mergeAreas(areas.map(area=>clip(area,width,height)).filter(area=>area.right>area.left&&area.bottom>area.top),budget());
 }
 
-/** An explicit nearby unit can veto a color-isolated number; missing OCR cannot. */
+/** An explicit nearby unit can veto a numeric detection; missing OCR cannot. */
 export function filterContactAreasWithContext(areas,contextWords,width,height){
  dimensions(width,height);if(!Array.isArray(areas)||areas.length>MAX_WORDS||!Array.isArray(contextWords)||contextWords.length>MAX_WORDS)throw invalid();
  const clipped=areas.map(area=>clip(area,width,height)).filter(area=>area.right>area.left&&area.bottom>area.top),units=[],tick=budget();
@@ -371,7 +315,7 @@ export function filterContactAreasWithContext(areas,contextWords,width,height){
   for(let position=0;position<text.length;position++){
    tick();if(position&&!/^[+\d\s.,()[\]\/\-]*$/u.test(text.slice(0,position)))break;
    if(!nonContactUnit(text,position))continue;
-   // TSV may contain amount+unit in a single word. Its bounded proportional
+   // A scene row may contain amount+unit in a single word. Its bounded proportional
    // suffix location is used only to establish adjacency, never to redact it.
    units.push({...bounds,left:bounds.left+(bounds.right-bounds.left)*position/text.length});break;
   }
@@ -388,61 +332,57 @@ export function filterContactAreasWithContext(areas,contextWords,width,height){
  });
 }
 
-/** Map all four deskewed corners back to the original, then clip and merge. */
-export function mapOcrLineAreas(areas,view,sourceWidth,sourceHeight){
- dimensions(sourceWidth,sourceHeight);const t=view?.transform;
- if(!view||!Number.isInteger(view.width)||!Number.isInteger(view.height)||view.width<1||view.width>1536||view.height<1||view.height>112||!t||t.sourceWidth!==sourceWidth||t.sourceHeight!==sourceHeight||!['cos','sin','u0','v0','scale','padding'].every(key=>Number.isFinite(t[key]))||t.scale<=0||Math.abs(t.cos*t.cos+t.sin*t.sin-1)>1e-6||t.padding!==16||!Array.isArray(areas)||areas.length>MAX_WORDS)throw invalid();
- const mapped=[];
- for(const area of areas){
-  const box=clip(area,view.width,view.height);if(box.right<=box.left||box.bottom<=box.top)continue;
-  let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
-  for(const x of [box.left,box.right])for(const y of [box.top,box.bottom]){
-   const u=t.u0+(x-t.padding)/t.scale,v=t.v0+(y-t.padding)/t.scale,sx=u*t.cos-v*t.sin,sy=u*t.sin+v*t.cos;left=Math.min(left,sx);right=Math.max(right,sx);top=Math.min(top,sy);bottom=Math.max(bottom,sy);
-  }
-  mapped.push({left,top,right,bottom});
- }
- return mergeContactAreas(mapped,sourceWidth,sourceHeight);
-}
-
-function boxBlur(source,destination,width,height,radius,vertical){
- const lines=vertical?width:height,length=vertical?height:width,step=vertical?width*4:4,lineStep=vertical?4:width*4,window=radius*2+1;
+// Each horizontal or vertical pass reads only its own line. Snapshot that
+// line before writing over it, keeping the image stride for partial rectangles.
+function boxBlur(data,linePixels,first,rowStride,width,height,radius,vertical){
+ const lines=vertical?width:height,length=vertical?height:width,step=vertical?rowStride:4,lineStep=vertical?4:rowStride,window=radius*2+1;
  for(let line=0;line<lines;line++){
-  const start=line*lineStep;let red=0,green=0,blue=0,alpha=0;
-  for(let offset=-radius;offset<=radius;offset++){const index=start+Math.max(0,Math.min(length-1,offset))*step;red+=source[index];green+=source[index+1];blue+=source[index+2];alpha+=source[index+3];}
+  const start=first+line*lineStep;let red=0,green=0,blue=0,alpha=0;
   for(let position=0;position<length;position++){
-   const index=start+position*step;destination[index]=Math.round(red/window);destination[index+1]=Math.round(green/window);destination[index+2]=Math.round(blue/window);destination[index+3]=Math.round(alpha/window);
-   const removed=start+Math.max(0,position-radius)*step,added=start+Math.min(length-1,position+radius+1)*step;
-   red+=source[added]-source[removed];green+=source[added+1]-source[removed+1];blue+=source[added+2]-source[removed+2];alpha+=source[added+3]-source[removed+3];
+   const index=start+position*step,target=position*4;
+   linePixels[target]=data[index];linePixels[target+1]=data[index+1];linePixels[target+2]=data[index+2];linePixels[target+3]=data[index+3];
+  }
+  for(let offset=-radius;offset<=radius;offset++){const index=Math.max(0,Math.min(length-1,offset))*4;red+=linePixels[index];green+=linePixels[index+1];blue+=linePixels[index+2];alpha+=linePixels[index+3];}
+  for(let position=0;position<length;position++){
+   const index=start+position*step;data[index]=Math.round(red/window);data[index+1]=Math.round(green/window);data[index+2]=Math.round(blue/window);data[index+3]=Math.round(alpha/window);
+   const removed=Math.max(0,position-radius)*4,added=Math.min(length-1,position+radius+1)*4;
+   red+=linePixels[added]-linePixels[removed];green+=linePixels[added+1]-linePixels[removed+1];blue+=linePixels[added+2]-linePixels[removed+2];alpha+=linePixels[added+3]-linePixels[removed+3];
   }
  }
 }
-function blurArea(data,imageWidth,area){
- const width=area.right-area.left,height=area.bottom-area.top,pixels=new Uint8ClampedArray(width*height*4),scratch=new Uint8ClampedArray(pixels.length);
+function blurArea(data,imageWidth,area,linePixels){
+ const width=area.right-area.left,height=area.bottom-area.top,first=(area.top*imageWidth+area.left)*4,rowStride=imageWidth*4;
  let red=0,green=0,blue=0,count=0;const stepX=Math.max(1,Math.floor(width/24)),stepY=Math.max(1,Math.floor(height/24));
- try{
-  for(let y=0;y<height;y++)for(let x=0;x<width;x++){
-   const source=((area.top+y)*imageWidth+area.left+x)*4,target=(y*width+x)*4,alpha=data[source+3];
-   pixels[target]=Math.round(data[source]*alpha/255);pixels[target+1]=Math.round(data[source+1]*alpha/255);pixels[target+2]=Math.round(data[source+2]*alpha/255);pixels[target+3]=alpha;
-   if(y%stepY===0&&x%stepX===0){if(alpha){red+=data[source];green+=data[source+1];blue+=data[source+2];}count++;}
-  }
-  red=Math.floor(red/count);green=Math.floor(green/count);blue=Math.floor(blue/count);
-  const sigma=Math.max(12,Math.min(128,height*.9));
-  let lower=Math.floor(Math.sqrt(4*sigma*sigma+1));if(lower%2===0)lower--;
-  const lowerPasses=Math.round((12*sigma*sigma-3*lower*lower-12*lower-9)/(-4*lower-4));
-  for(let pass=0;pass<3;pass++){const radius=((pass<lowerPasses?lower:lower+2)-1)/2;boxBlur(pixels,scratch,width,height,radius,false);boxBlur(scratch,pixels,width,height,radius,true);}
-  const wash=192/255,keep=1-wash;
-  for(let y=0;y<height;y++)for(let x=0;x<width;x++){
-   const source=(y*width+x)*4,target=((area.top+y)*imageWidth+area.left+x)*4,alpha=wash+pixels[source+3]/255*keep;
-   data[target]=Math.round((red*wash+pixels[source]*keep)/alpha);data[target+1]=Math.round((green*wash+pixels[source+1]*keep)/alpha);data[target+2]=Math.round((blue*wash+pixels[source+2]*keep)/alpha);data[target+3]=Math.round(alpha*255);
-  }
- }finally{pixels.fill(0);scratch.fill(0);}
+ for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+  const at=first+y*rowStride+x*4,alpha=data[at+3];
+  // Sample the original color before premultiplying its channels in place.
+  if(y%stepY===0&&x%stepX===0){if(alpha){red+=data[at];green+=data[at+1];blue+=data[at+2];}count++;}
+  data[at]=Math.round(data[at]*alpha/255);data[at+1]=Math.round(data[at+1]*alpha/255);data[at+2]=Math.round(data[at+2]*alpha/255);
+ }
+ red=Math.floor(red/count);green=Math.floor(green/count);blue=Math.floor(blue/count);
+ const sigma=Math.max(12,Math.min(128,height*.9));
+ let lower=Math.floor(Math.sqrt(4*sigma*sigma+1));if(lower%2===0)lower--;
+ const lowerPasses=Math.round((12*sigma*sigma-3*lower*lower-12*lower-9)/(-4*lower-4));
+ for(let pass=0;pass<3;pass++){
+  const radius=((pass<lowerPasses?lower:lower+2)-1)/2;
+  boxBlur(data,linePixels,first,rowStride,width,height,radius,false);
+  boxBlur(data,linePixels,first,rowStride,width,height,radius,true);
+ }
+ const wash=192/255,keep=1-wash;
+ for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+  const at=first+y*rowStride+x*4,alpha=wash+data[at+3]/255*keep;
+  data[at]=Math.round((red*wash+data[at]*keep)/alpha);data[at+1]=Math.round((green*wash+data[at+1]*keep)/alpha);data[at+2]=Math.round((blue*wash+data[at+2]*keep)/alpha);data[at+3]=Math.round(alpha*255);
+ }
 }
 
 /** Areas from findContactAreas already include padding. Merge first; sample only each disjoint crop. */
 export function redactContactAreas(image,areas){
  const {data,width,height}=imagePixels(image);if(!Array.isArray(areas)||areas.length>MAX_WORDS)throw invalid();
  const clipped=areas.map(area=>clip(area,width,height)).filter(area=>area.right>area.left&&area.bottom>area.top),merged=mergeAreas(clipped,budget());
- for(const area of merged)blurArea(data,width,area);
+ if(!merged.length)return;
+ const linePixels=new Uint8ClampedArray(Math.max(width,height)*4);
+ try{for(const area of merged)blurArea(data,width,area,linePixels);}
+ finally{linePixels.fill(0);}
 }
 
 function resizeOpaque(source,width,height,targetWidth,targetHeight,rgba){

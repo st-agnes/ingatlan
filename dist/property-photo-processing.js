@@ -1,12 +1,16 @@
 export const PROPERTY_PHOTO_PROCESSING_VERSION=1;
 export const PROPERTY_PHOTO_WORKER_FILE_BUDGET=8;
-export const PROPERTY_PHOTO_WORKER_PIXEL_BUDGET=16_000_000;
+export const PROPERTY_PHOTO_WORKER_PIXEL_BUDGET=2_000_000;
 
 const failure=(message='A fénykép helyi feldolgozása nem sikerült. Próbáld újra.',code='PHOTO_PROCESSING_FAILED')=>Object.assign(new Error(message),{code});
 const cancelled=()=>Object.assign(failure('A fényképfeldolgozás megszakadt.','PHOTO_PROCESS_CANCELLED'),{name:'AbortError'});
+// Share only immutable public weights between worker generations.
+// Structured cloning a Blob doesn't decode any model on the page.
+let models;
 let processor=null,chain=Promise.resolve(),pending=0,sequence=0,releaseWhenIdle=false,idleTimer=null,processedFiles=0,processedPixels=0;
 
-function stop(expected=processor){
+function stop(expected=processor,recycling=false){
+ if(!recycling)models=undefined;
  if(expected&&processor===expected){processor=null;processedFiles=0;processedPixels=0;expected.terminate();}
  clearTimeout(idleTimer);idleTimer=null;
 }
@@ -33,19 +37,22 @@ function run(file,{signal,onProgress}={}){
    }else if(data.type==='result'){
     const result=data.result;
     if(result?.version!==PROPERTY_PHOTO_PROCESSING_VERSION||!Array.isArray(result.variants)||result.variants.length!==3)return finish(failure());
+    if(data.models?.detector instanceof Blob&&data.models?.recognizer instanceof Blob){
+     models={detector:data.models.detector,recognizer:data.models.recognizer};
+    }
     processedFiles++;
     if(Number.isInteger(result.width)&&Number.isInteger(result.height)&&result.width>0&&result.height>0&&Math.max(result.width,result.height)<=1920)processedPixels+=result.width*result.height;
     const recycle=processedFiles>=PROPERTY_PHOTO_WORKER_FILE_BUDGET||processedPixels>=PROPERTY_PHOTO_WORKER_PIXEL_BUDGET;
     finish(null,result);
     // Terminate only after delivering the completed immutable result. Recycling
     // releases WASM high-water heaps and native handles without losing the batch.
-    if(recycle)stop(worker);
+    if(recycle)stop(worker,true);
    }else if(data.type==='error')finish(failure(typeof data.message==='string'?data.message:undefined,typeof data.code==='string'?data.code:undefined));
   };
   const timer=setTimeout(()=>finish(failure('A fénykép feldolgozása túl sokáig tartott. Próbáld újra.','PHOTO_PROCESSING_TIMEOUT')),120000);
   worker.addEventListener('message',message);worker.addEventListener('error',crash);worker.addEventListener('messageerror',crash);signal?.addEventListener('abort',abort,{once:true});
   if(signal?.aborted)return abort();
-  try{worker.postMessage({type:'process',id,file});}catch{crash();}
+  try{worker.postMessage({type:'process',id,file,models});}catch{crash();}
  });
 }
 
@@ -57,7 +64,10 @@ export function processPropertyPhoto(file,options={}){
   if(!pending){
    clearTimeout(idleTimer);idleTimer=null;
    if(releaseWhenIdle){releaseWhenIdle=false;stop();}
-   else if(processor){const idleWorker=processor;idleTimer=setTimeout(()=>{if(!pending&&processor===idleWorker)stop(idleWorker);},30000);}
+   else if(processor||models){
+    const idleWorker=processor,idleModels=models;
+    idleTimer=setTimeout(()=>{if(!pending&&processor===idleWorker&&models===idleModels)stop(idleWorker);},30000);
+   }
   }
  });
  // The sequencing tail must not retain the last completed image bundle after

@@ -298,6 +298,7 @@ jobs:
           path: |
             .local/browser-tests/screenshots/*.png
             .local/browser-tests/static-*.log
+            .local/browser-tests/static-photo-ocr-*-report.json
           if-no-files-found: ignore
 
   guided-forms-and-discovery:
@@ -315,7 +316,7 @@ jobs:
             const needs = JSON.parse(process.env.CI_BROWSER_RESULTS);
             if (needs.plan?.result !== 'success') throw new Error('The browser validation plan did not succeed.');
             const selection = JSON.parse(needs.plan.outputs.selection);
-            const groups = ['map', 'locations', 'workspace', 'onboarding'];
+            const groups = ['map', 'locations', 'workspace', 'onboarding', 'photo-ocr-1', 'photo-ocr-2'];
             if (!Array.isArray(selection.jobs) || !Array.isArray(selection.browserGroups)
               || JSON.stringify(selection.browserGroups) !== JSON.stringify(groups.filter(group => selection.browserGroups.includes(group)))
               || selection.jobs.includes('browser-tests') !== (selection.browserGroups.length > 0)) {

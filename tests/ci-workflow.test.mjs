@@ -5,7 +5,7 @@ import {execFileSync} from 'node:child_process';
 import {createRequire} from 'node:module';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {BROWSER_GROUPS} from '../scripts/ci/browser-runner.mjs';
+import {BROWSER_GROUPS,BROWSER_GROUP_ARGUMENTS} from '../scripts/ci/browser-runner.mjs';
 import {FULL_SELECTION,normalizeSelection,REQUIRED_JOBS,REQUIRED_JOB_NAMES,readCheckoutIdentity,makeValidationReceipt,receiptArtifactName} from '../scripts/ci/reuse-validation.mjs';
 
 const root=new URL('../',import.meta.url),workflowText=await readFile(new URL('.github/workflows/ci.yml',root),'utf8');
@@ -66,12 +66,18 @@ test('every selected group runs unless the verified plan explicitly reuses an id
  assert.match(scriptFor('plan'),/normalizeSelection\(planned\.selection\)/);
 });
 
-test('four static browser shards retain every existing suite once and leave actual hosted flows on MySQL 8.4',async()=>{
- assert.deepEqual(Object.keys(BROWSER_GROUPS),['map','locations','workspace','onboarding']);
+test('UI groups and two explicit OCR shards retain every suite and leave hosted flows on MySQL 8.4',async()=>{
+ assert.deepEqual(Object.keys(BROWSER_GROUPS),['map','locations','workspace','onboarding','photo-ocr-1','photo-ocr-2']);
  assert.deepEqual(BROWSER_GROUPS.map,['tests/neighborhood-map-browser.test.mjs']);
  assert.equal(jobs['browser-tests'].strategy.matrix.group,`\${{ fromJSON(needs.plan.outputs.browser_groups || '["map"]') }}`);
  const files=Object.values(BROWSER_GROUPS).flat();
- assert.equal(new Set(files).size,files.length);assert.deepEqual(files.toSorted(),browserFiles.toSorted());
+ assert.equal(files.length,browserFiles.length+1);assert.deepEqual([...new Set(files)].toSorted(),browserFiles.toSorted());
+ const processing='tests/property-photo-processing-browser.test.mjs';
+ for(const file of browserFiles)assert.equal(files.filter(path=>path===file).length,file===processing?2:1,file);
+ assert.ok(!BROWSER_GROUPS.workspace.includes(processing));
+ assert.deepEqual(BROWSER_GROUP_ARGUMENTS,{'photo-ocr-1':['--ocr-shard=1'],'photo-ocr-2':['--ocr-shard=2']});
+ assert.equal(Number(jobs['browser-tests']['timeout-minutes']),8,'Sharding must not raise every browser timeout');
+ assert.match(jobs['browser-tests'].steps.find(step=>step.uses==='actions/upload-artifact@v4').with.path,/static-photo-ocr-\*-report\.json/);
  for(const file of files)await access(new URL(file,root));
  const main=runText(jobs['build-and-test']),hosted=runText(jobs['onboarding-integration']);
  for(const file of files)assert.ok(!main.includes(`node ${file} `),file+' must not be repeated in a database matrix');
@@ -469,7 +475,7 @@ test('the actual inline main plan accepts verified full or selected proof and em
  await assert.rejects(access(join(f.directory,'.local/ci/receipt.json')));
 }));
 
-test('the unchanged guided-browser check is strict for selected, unselected, full and verified reused runs',()=>fixture(async f=>{
+test('the guided-browser check is strict for selected, unselected, full and verified reused runs',()=>fixture(async f=>{
  await f.execute('guided-forms-and-discovery');
  for(const result of ['failure','cancelled','skipped']){
   f.needs['browser-tests'].result=result;await assert.rejects(f.execute('guided-forms-and-discovery'),/Every selected browser regression/);
@@ -480,6 +486,9 @@ test('the unchanged guided-browser check is strict for selected, unselected, ful
   await assert.rejects(f.execute('guided-forms-and-discovery'),/Every selected browser regression/);
  }
  f.select({mode:'selected',backendMode:'none',jobs:['browser-tests'],browserGroups:['map']});await f.execute('guided-forms-and-discovery');
+ f.select({mode:'selected',backendMode:'none',jobs:['browser-tests'],browserGroups:['photo-ocr-1','photo-ocr-2']});await f.execute('guided-forms-and-discovery');
+ for(const result of ['failure','cancelled','skipped']){f.needs['browser-tests'].result=result;await assert.rejects(f.execute('guided-forms-and-discovery'),/Every selected browser regression/);}
+ f.needs['browser-tests'].result='success';
  f.needs.plan.result='cancelled';await assert.rejects(f.execute('guided-forms-and-discovery'),/plan did not succeed/);f.needs.plan.result='success';
  for(const selection of [undefined,'invalid-json',JSON.stringify({mode:'selected',backendMode:'none',jobs:[],browserGroups:['map']}),
   JSON.stringify({mode:'selected',backendMode:'none',jobs:['browser-tests'],browserGroups:['fake']}),

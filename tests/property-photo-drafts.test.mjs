@@ -7,12 +7,13 @@ import {createPropertyPhotoSession,prepareStoredPropertyPhotos} from '../dist/pr
 // Transactional IndexedDB double: requests finish asynchronously, transactions
 // serialize across independently opened connections, and aborted writes roll back.
 function indexedDatabase() {
- const tables = new Map(), queue = []; let running = null, writeError = null, requestErrorOnly = false, transactionErrors = [], openError = null, blocked = false;
+ const tables = new Map(), keyPaths = new Map(), queue = []; let running = null, writeError = null, failedTable, requestErrorOnly = false, transactionErrors = [], openError = null, blocked = false;
+ const tableKey = key => Array.isArray(key) ? JSON.stringify(key) : key;
  const namedError = name => Object.assign(new Error(), {name});
  const schedule = () => { if (!running && queue.length) { running = queue.shift(); running.start(); } };
  const factory = {
-  transactionModes: [], opens: 0, closes: 0,
-  failWrite(error = Object.assign(new Error('disk full'), {name: 'QuotaExceededError'}), options = {}) { writeError = error; requestErrorOnly = options.requestErrorOnly === true; },
+  transactionModes: [], opens: 0, closes: 0, payloadReads: 0, payloadWrites: 0, tables,
+  failWrite(error = Object.assign(new Error('disk full'), {name: 'QuotaExceededError'}), options = {}) { writeError = error; failedTable = options.table; requestErrorOnly = options.requestErrorOnly === true; },
   failTransaction(...errors) { transactionErrors.push(...errors); },
   failOpen(error) { openError = error; },
   blockOpen() { blocked = true; },
@@ -24,7 +25,7 @@ function indexedDatabase() {
     let closed = false;
     request.result = {
      objectStoreNames: {contains: name => tables.has(name)},
-     createObjectStore(name) { tables.set(name, new Map()); },
+     createObjectStore(name, {keyPath}) { keyPaths.set(name, keyPath); tables.set(name, new Map()); },
      close() { closed = true; factory.closes++; },
      transaction(names, mode) {
       if (transactionErrors.length) throw transactionErrors.shift();
@@ -56,10 +57,18 @@ function indexedDatabase() {
        start() { active = true; copy = structuredClone(new Map(names.map(name => [name, tables.get(name)]))); operations.splice(0).forEach(run => run()); finish(); },
        objectStore(name) {
         return {
-         get: key => operation(() => structuredClone(copy.get(name).get(key))),
+         get: key => operation(() => {
+          if (name === 'payloads') factory.payloadReads++;
+          return structuredClone(copy.get(name).get(tableKey(key)));
+         }),
          getAll: () => operation(() => structuredClone([...copy.get(name).values()])),
-         put: value => operation(() => { if (writeError) { const error = writeError; writeError = null; throw error; } copy.get(name).set(value.scopeId, structuredClone(value)); return value.scopeId; }),
-         delete: key => operation(() => copy.get(name).delete(key))
+         put: value => operation(() => {
+          if (writeError && (!failedTable || failedTable === name)) { const error = writeError; writeError = null; throw error; }
+          if (name === 'payloads') factory.payloadWrites++;
+          const path = keyPaths.get(name), key = Array.isArray(path) ? path.map(field => value[field]) : value[path];
+          copy.get(name).set(tableKey(key), structuredClone(value)); return key;
+         }),
+         delete: key => operation(() => copy.get(name).delete(tableKey(key)))
         };
        },
        abort() { if (ended) return; ended = true; queueMicrotask(() => { tx.onabort?.(); release(); }); }
@@ -372,4 +381,139 @@ test('compacted prepared bytes still enforce aggregate quota across concurrent c
  const source=photo(1,'12345678'),bundle=await processed(source.file);
  const settled=await Promise.allSettled([first.save('parallel-first',{photos:[{...source,processed:bundle}]}),second.save('parallel-second',{photos:[{...source,id:id(2),processed:bundle}]})]);
  assert.equal(settled.filter(row=>row.status==='fulfilled').length,1);assert.equal(settled.find(row=>row.status==='rejected').reason.code,'PHOTO_DRAFT_QUOTA');
+});
+
+test('110 incremental saves write 110 payloads, with no rereads for order, inspection or upload receipts', async () => {
+ const {indexedDB, store} = setup();
+ let draft = {revision: 0, photos: [], photoCapacity: 110};
+ for (let n = 1; n <= 110; n++) {
+  const next = photo(n);
+  next.processed = await processed(next.file);
+  draft = await store.save('batch', {...draft, photos: [...draft.photos, next]});
+ }
+ const manifest = indexedDB.tables.get('drafts').get('batch');
+ assert.equal(manifest.photos.length, 110);
+ assert.ok(manifest.photos.every(item => !item.file && item.processed.variants.every(variant => !variant.file)));
+ assert.equal(indexedDB.tables.get('payloads').size, 110);
+ for (const row of indexedDB.tables.get('payloads').values()) assert.equal(row.files.length, 3, 'No fourth copy of the gallery');
+ await store.save('batch', {...draft, photos: draft.photos.slice().reverse()});
+ assert.equal((await store.inspect('batch')).photoIds[0], id(110));
+ assert.equal(indexedDB.payloadWrites, 110);
+ assert.equal(indexedDB.payloadReads, 0);
+ await store.close();
+ const reopened = createPropertyPhotoDraftStore({indexedDB});
+ const owned = await reopened.load('batch', {ownerKey: 'owner-a'});
+ assert.equal(indexedDB.payloadReads, 110);
+ assert.deepEqual(owned.photos.map(row => row.id), draft.photos.map(row => row.id).reverse());
+ assert.equal(await owned.photos[0].file.text(), 'original 110');
+ owned.photos[0].uploadedOwnerKey = 'owner-a';
+ owned.photos[0].url = 'https://photos.example/110/receipt';
+ await reopened.save('batch', owned);
+ assert.equal(indexedDB.payloadReads, 110);
+ assert.equal(indexedDB.payloadWrites, 110);
+ assert.equal((await reopened.load('batch', {ownerKey: 'owner-a'})).photos[0].url, owned.photos[0].url);
+});
+
+test('same-ID replacements, removals and cleanup are scoped and atomic with a draft write', async () => {
+ const {indexedDB, store} = setup();
+ const saved = await store.save('one', {photos: [photo(1, 'old'), photo(2)]});
+ await store.save('two', {photos: [photo(1, 'other')]});
+ const next = {...saved, photos: [photo(1, 'new'), remote(2)]};
+ indexedDB.failWrite(undefined, {table: 'drafts'});
+ await rejects(store.save('one', next), 'PHOTO_DRAFT_QUOTA');
+ const kept = await store.load('one');
+ assert.equal(kept.revision, saved.revision);
+ assert.equal(await kept.photos[0].file.text(), 'old');
+ assert.equal(await kept.photos[1].file.text(), 'original 2');
+ await store.save('one', next);
+ assert.equal(indexedDB.tables.get('payloads').size, 2);
+ const changed = await store.load('one');
+ assert.equal(await changed.photos[0].file.text(), 'new');
+ assert.equal(changed.photos[1].file, null);
+ await store.clear('one');
+ assert.equal(indexedDB.tables.get('payloads').size, 1);
+ assert.equal(await (await store.load('two')).photos[0].file.text(), 'other');
+});
+
+test('v1 inline photos load before migration and survive a failed first split write', async () => {
+ const {indexedDB, store} = setup();
+ await store.inspect('init');
+ const original = photo(1);
+ const bundle = await processed(original.file);
+ const legacy = {scopeId: 'legacy', ownerKey: null, photos: [{...original, processed: bundle}], photoCapacity: 10, revision: 7};
+ indexedDB.tables.get('drafts').set('legacy', legacy);
+ indexedDB.tables.get('usage').set('legacy', {scopeId: 'legacy', bytes: original.file.size * 3});
+ const before = await store.load('legacy');
+ assert.equal(before.revision, 7);
+ assert.equal(await before.photos[0].file.text(), 'original 1');
+ assert.equal(indexedDB.payloadWrites, 0);
+ indexedDB.failWrite(undefined, {table: 'usage'});
+ await rejects(store.save('legacy', before), 'PHOTO_DRAFT_QUOTA');
+ assert.equal(indexedDB.tables.get('payloads').size, 0);
+ assert.equal((await store.load('legacy')).revision, 7);
+ const claimed = await store.load('legacy', {ownerKey: 'owner-a'});
+ assert.equal(claimed.revision, 8);
+ assert.equal(indexedDB.tables.get('payloads').size, 1);
+ assert.equal(indexedDB.tables.get('drafts').get('legacy').photos[0].file, undefined);
+ const restored = await store.load('legacy', {ownerKey: 'owner-a'});
+ assert.equal(restored.photos[0].file, restored.photos[0].processed.variants[0].file);
+ assert.equal(await restored.photos[0].file.text(), 'original 1');
+ indexedDB.tables.get('payloads').clear();
+ await rejects(store.load('legacy', {ownerKey: 'owner-a'}), 'PHOTO_DRAFT_INVALID');
+});
+
+test('large processed bundles switch to committed Blob handles without rewriting on metadata edits', async () => {
+ const {indexedDB,store}=setup(),source=photo(1,'x'.repeat(70000)),bundle=await processed(source.file);
+ // Exercise noncanonical order: the gallery must still be the local file.
+ bundle.variants.reverse();
+ const saved=await store.save('large',{photos:[{...source,processed:bundle}]});
+ const item=saved.photos[0];
+ assert.equal(indexedDB.payloadReads,1);
+ assert.equal(item.file,item.processed.variants[2].file);
+ for(const [index,v] of item.processed.variants.entries()){
+  assert.notEqual(v.file,bundle.variants[index].file);
+  assert.equal(await v.file.text(),'x'.repeat(70000));
+ }
+ const updated=await store.save('large',{...saved,ownerKey:'owner-a'});
+ assert.equal(indexedDB.payloadReads,1);
+ assert.equal(indexedDB.payloadWrites,1);
+ assert.equal(updated.photos[0].file,item.file);
+});
+
+test('a failed optional read after a committed large write preserves the saved revision and original handles',async()=>{
+ const {indexedDB,store}=setup(),source=photo(1,'x'.repeat(70000)),bundle=await processed(source.file);
+ const open=indexedDB.open;
+ indexedDB.open=(...args)=>{
+  const request=open(...args);
+  queueMicrotask(()=>{
+   const db=request.result,transaction=db.transaction;
+   db.transaction=(names,mode)=>{
+    if(mode==='readonly')throw new DOMException('unavailable','UnknownError');
+    return transaction(names,mode);
+   };
+  });
+  return request;
+ };
+ const saved=await store.save('busy',{photos:[{...source,processed:bundle}]});
+ assert.equal(saved.revision,1);
+ assert.equal(saved.photos[0].file,bundle.variants[0].file);
+ assert.equal((await store.load('busy')).revision,1);
+ assert.equal(indexedDB.payloadWrites,1);
+});
+
+test('a concurrent same-ID replacement cannot supply bytes to the first write during handle refresh',async()=>{
+ const {indexedDB,store}=setup(),other=createPropertyPhotoDraftStore({indexedDB});
+ const first=photo(1,'a'.repeat(70000)),second=photo(1,'b'.repeat(70000));
+ first.processed=await processed(first.file);
+ second.processed=await processed(second.file);
+ const [one,two]=await Promise.all([
+  store.save('race',{revision:0,photos:[first]}),
+  other.save('race',{revision:1,photos:[second]})
+ ]);
+ assert.equal(one.revision,1);
+ assert.equal(two.revision,2);
+ assert.equal(await one.photos[0].file.text(),'a'.repeat(70000));
+ assert.equal(await two.photos[0].file.text(),'b'.repeat(70000));
+ assert.equal(await (await store.load('race')).photos[0].file.text(),'b'.repeat(70000));
+ await rejects(store.save('race',one),'PHOTO_DRAFT_CONFLICT');
 });

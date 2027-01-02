@@ -1,6 +1,7 @@
 import test from 'node:test';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
+import {decodePropertyPhoto} from '../dist/property-photo-input.js';
 import {createPropertyPhotoSession,propertyPhotoCapacityPlan,validatePropertyPhotoFile,inspectPropertyPhoto,prepareStoredPropertyPhotoTerms,prepareStoredPropertyPhotos,MAX_PROPERTY_PHOTO_BYTES} from '../dist/property-photo-editor.js';
 
 const file=(name='otthon.jpg',type='image/jpeg')=>Object.assign(new Blob(['photo'],{type}),{name});
@@ -462,6 +463,48 @@ test('large PNG with more than256 IDAT chunks is still processed',async()=>{
  await globals(f.values,async()=>{const result=await inspectPropertyPhoto(file);assert.equal(result.file.type,'image/webp');assert.equal(result.width,1920);assert.ok(result.file.size<file.size);});assert.equal(f.closed,1);
 });
 
+test('worker reuses bounded hash blocks across hundreds of PNG fields',async()=>{
+ const block=1024*1024,chunk=pngChunk('IDAT',new Uint8Array(4096));
+ const raw=new Blob([png(200,100).slice(0,-12),...Array(300).fill(chunk),pngChunk('IEND')],{type:'image/png'});
+ const reads=[],hash=createHash('sha256'),f=codec(200,100);
+ const file={type:raw.type,size:raw.size,arrayBuffer(){throw Error('whole-file read');},slice(start,end){reads.push([start,end]);return raw.slice(start,end);}};
+ await globals(f.values,async()=>{const image=await decodePropertyPhoto(file,hash);image.release();});
+ assert.deepEqual(reads,[[0,block],[block,raw.size]]);
+ assert.equal(hash.digest('hex'),createHash('sha256').update(new Uint8Array(await raw.arrayBuffer())).digest('hex'));
+ assert.equal(f.closed,1);
+});
+
+test('worker reads a PNG chunk header across a block boundary and rejects late animation before decode',async()=>{
+ const prefix=png(10800,1000).slice(0,-12);
+ // Leave just four bytes of the next chunk header in the first hash block.
+ const padding=1024*1024-prefix.size-12-4;
+ const padded=chunk=>new Blob([prefix,u32(padding),text('IDAT'),new Uint8Array(padding+4),chunk,pngChunk('IEND')],{type:'image/png'});
+ const rotated=padded(pngChunk('eXIf',exif(6)));
+ const animated=padded(pngChunk('acTL',join(u32(2),u32(0))));
+ const f=codec(1000,10800),hash=createHash('sha256');
+ await globals(f.values,async()=>{
+  const image=await decodePropertyPhoto(rotated,hash);image.release();
+  await assert.rejects(decodePropertyPhoto(animated,createHash('sha256')),error=>error.code==='PHOTO_DECODE_FAILED');
+ });
+ assert.equal(f.options.length,1);assert.equal(f.options[0].resizeHeight,1920);
+ assert.equal(hash.digest('hex'),createHash('sha256').update(new Uint8Array(await rotated.arrayBuffer())).digest('hex'));
+});
+
+test('worker hashes JPEG scan data past the header and respects WebP field offsets',async()=>{
+ const frame=jpeg(10800,1000,{orientation:6});
+ const large=new Blob([frame.slice(0,-2),new Uint8Array(2*1024*1024),frame.slice(-2)],{type:frame.type});
+ const f=codec(1000,10800);
+ await globals(f.values,async()=>{
+  for(const raw of [large,webp(10800,1000,{orientation:6})]){
+   const hash=createHash('sha256');
+   const image=await decodePropertyPhoto(raw,hash);image.release();
+   assert.equal(f.options.at(-1).resizeHeight,1920);
+   assert.equal(hash.digest('hex'),createHash('sha256').update(new Uint8Array(await raw.arrayBuffer())).digest('hex'));
+  }
+ });
+ assert.equal(f.closed,2);
+});
+
 test('unsupported WebP encoder falls back to JPEG and flattens transparency',async()=>{
  const f=codec(4000,3000,{types:['image/png','image/jpeg']});await globals(f.values,async()=>{assert.equal((await inspectPropertyPhoto(png(4000,3000))).file.type,'image/jpeg');});
  assert.deepEqual(f.encodes.map(value=>value.type),['image/webp','image/jpeg']);assert.deepEqual(f.fills,[[0,0,1920,1440]]);assert.equal(f.closed,1);assert.equal(f.canvases[0].width,0);
@@ -624,4 +667,42 @@ test('all110 local cards use immutable thumbnail previews and keep object URLs b
 test('saved managed cards derive small thumbnails while retaining original attachment URLs and unchanged external images',async()=>{
  const f=fixture(),managed='https://photos.example/property-photos/'+'a'.repeat(32)+'/gallery.webp?version=1',external='https://legacy.example/old-image.jpg?original=1#photo',explicit='https://legacy.example/small-image.jpg',session=createPropertyPhotoSession({...f.options,images:[managed,external,{url:'https://legacy.example/second.jpg',thumbnailUrl:explicit}]});await session.ready;
  assert.deepEqual(session.getPhotos().map(photo=>photo.src),[managed.replace('/gallery.webp','/thumb.webp'),external,explicit]);assert.deepEqual(session.getStoredImages(),[managed,external,'https://legacy.example/second.jpg']);assert.deepEqual(session.serialize().images,session.getStoredImages());assert.deepEqual(session.getImages(),session.getStoredImages(),'Gallery/attachment callers retain their established saved-image semantics');session.cleanup();
+});
+
+test('headless resume creates no thumbnail URLs, and partial views retain absolute positions and pricing',async()=>{
+ const f=fixture(),first=createPropertyPhotoSession(f.options);
+ await first.ready;
+ await first.addFiles(Array.from({length:10},(_,i)=>file('free-'+i)));
+ await first.addPaidFiles([file('extra-1'),file('extra-2')]);
+ first.cleanup();
+ const previews=[];
+ const options={...f.options,ownerKey:'owner-a',objectUrls:{createObjectURL:blob=>{previews.push(blob);return 'blob:preview-'+previews.length;},revokeObjectURL:()=>{}}};
+ assert.deepEqual(await prepareStoredPropertyPhotoTerms('draft-a',options),{photoCapacity:12,photoPurchaseCredits:2});
+ const session=createPropertyPhotoSession(options);await session.ready;
+ assert.equal(previews.length,0);
+ const tail=session.getPhotos(9);
+ assert.deepEqual(tail.map(({index,isPaid})=>[index,isPaid]),[[9,false],[10,true],[11,true]]);
+ assert.equal(previews.length,3);
+ assert.deepEqual(session.getPhotos().slice(9),tail);
+ session.cleanup();
+ assert.deepEqual(session.getPhotos(),[]);
+});
+
+test('paid selection retry keeps the original insertion order after multiple failures and a removed successor',async()=>{
+ const f=fixture(),fail=new Set(['b','d','e']);
+ const session=createPropertyPhotoSession({...f.options,process:async source=>{
+  if(fail.has(source.name))throw Error('failed image');
+  return processed(source);
+ }});
+ await session.ready;
+ await session.addFiles(Array.from({length:10},(_,i)=>file('free-'+i)));
+ await assert.rejects(session.addPaidFiles(['a','b','c','d','e','f'].map(name=>file(name))),{code:'PHOTO_SELECTION_PARTIAL'});
+ await session.remove(session.getPhotos().find(row=>row.name==='c').id);
+ fail.delete('e');
+ await assert.rejects(session.retrySelectionFailures(),{code:'PHOTO_SELECTION_PARTIAL'});
+ fail.clear();
+ await session.retrySelectionFailures();
+ assert.deepEqual(session.getPhotos(10).map(p=>p.name),['a','b','d','e','f']);
+ assert.equal((await session.validateForSave()).cost,5);
+ session.cleanup();
 });

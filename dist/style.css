@@ -755,7 +755,7 @@ body:has(.discovery-full-width){--discovery-aside:0px}
 /* Activity summaries and the category picker's full-width profile rows. */
 .activity-profile-picker{margin:0 0 var(--workspace-content-gap,12px);min-width:0}
 .activity-profile-picker[hidden]{display:none}
-.activity-profile-overview{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;min-width:0}
+.activity-profile-overview{display:grid;grid-template-columns:repeat(2,minmax(0,max-content));justify-content:start;gap:12px;min-width:0}
 .activity-profile-summary{display:flex;flex-direction:column;align-items:stretch;min-width:0;margin:0;padding:0;border:0;border-radius:10px;background:transparent;text-align:left;font:inherit}
 .activity-profile-summary-label{position:relative;align-self:flex-start;max-width:calc(100% - 20px);margin:0 10px -11px;padding:4px 9px 12px;border:1px solid #d5ded2;border-radius:8px;background:#edf2e8;color:#53634e;font-size:13px;font-weight:750;line-height:18px;overflow-wrap:anywhere}
 .activity-profile-summary-body{position:relative;display:flex;flex:1;flex-direction:column;align-items:flex-start;gap:6px;min-width:0;padding:9px 12px;border:1px solid #d5ded2;border-radius:10px;background:#fff}

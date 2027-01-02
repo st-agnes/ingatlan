@@ -4,6 +4,7 @@ import {execFileSync} from 'node:child_process';
 import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {OCR_BROWSER_GROUP_IDS} from '../scripts/ci/select-tests.mjs';
 import {CI_POLICY,MAX_PROOF_AGE_MS,REPOSITORY_ID,REPOSITORY,WORKFLOW_PATH,REQUIRED_JOBS,REQUIRED_JOB_NAMES,
   FULL_SELECTION,normalizeSelection,selectionFromPlan,receiptArtifactName,readCheckoutIdentity,validateJobResults,validateReusedJobResults,makeValidationReceipt,
   validateReusedPlan,findReusableValidation} from '../scripts/ci/reuse-validation.mjs';
@@ -93,6 +94,24 @@ test('selected receipts prove only their actual jobs and browser groups',async()
  assert.equal((await h.execute()).reuse,true);
  const full=harness();full.selection=selected;assert.equal((await full.execute()).reuse,true,'Complete coverage can satisfy a selected target.');
  h.selection=FULL_SELECTION;assert.equal((await h.execute()).reuse,false,'Selected coverage can never replace a full target.');
+});
+
+test('OCR reuse requires both named shards to succeed exactly once',async()=>{
+ const selection={mode:'selected',jobs:['browser-tests'],browserGroups:[...OCR_BROWSER_GROUP_IDS],backendMode:'none'};
+ assert.equal((await selectiveHarness(selection).execute()).reuse,true);
+ for(const group of OCR_BROWSER_GROUP_IDS){
+  const name=`Browser regression (${group})`;
+  for(const conclusion of ['failure','cancelled','skipped']){
+   const h=selectiveHarness(selection);h.jobs.find(job=>job.name===name).conclusion=conclusion;
+   assert.equal((await h.execute()).reuse,false,`${name} ${conclusion}`);
+  }
+  const missing=selectiveHarness(selection);missing.jobs=missing.jobs.filter(job=>job.name!==name);
+  assert.equal((await missing.execute()).reuse,false,`${name} missing`);
+  const duplicate=selectiveHarness(selection);duplicate.jobs.push({...duplicate.jobs.find(job=>job.name===name)});
+  assert.equal((await duplicate.execute()).reuse,false,`${name} duplicated`);
+ }
+ const incomplete=selectiveHarness({...selection,browserGroups:[OCR_BROWSER_GROUP_IDS[0]]});
+ incomplete.selection=selection;assert.equal((await incomplete.execute()).reuse,false,'One shard cannot prove the complete photo test');
 });
 
 test('selected reuse requires exact canonical coverage independently of explanatory reasons',async()=>{

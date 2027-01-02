@@ -22,7 +22,7 @@ export const BROWSER_GROUPS = Object.freeze({
     'tests/interaction-browser.test.mjs',
     'tests/matching-browser.test.mjs',
     'tests/seller-feedback-browser.test.mjs',
-    'tests/conversation-layout-browser.test.mjs', 'tests/property-photo-browser.test.mjs', 'tests/property-photo-processing-browser.test.mjs',
+    'tests/conversation-layout-browser.test.mjs', 'tests/property-photo-browser.test.mjs',
     'tests/connection-requests-browser.test.mjs'
   ]),
   onboarding: Object.freeze([
@@ -31,11 +31,20 @@ export const BROWSER_GROUPS = Object.freeze({
     'tests/landing-refund-browser.test.mjs',
     'tests/tab-resume-browser.test.mjs',
     'tests/activity-notifications-browser.test.mjs'
-  ])
+  ]),
+  'photo-ocr-1': Object.freeze(['tests/property-photo-processing-browser.test.mjs']),
+  'photo-ocr-2': Object.freeze(['tests/property-photo-processing-browser.test.mjs'])
+});
+
+// The same harness has two explicit executions: all lifecycle/codec contracts
+// belong to the first, while their corpus partitions are disjoint and complete.
+export const BROWSER_GROUP_ARGUMENTS = Object.freeze({
+  'photo-ocr-1': Object.freeze(['--ocr-shard=1']),
+  'photo-ocr-2': Object.freeze(['--ocr-shard=2'])
 });
 
 export async function runBrowserGroup(group, origin) {
-  const files = BROWSER_GROUPS[group];
+  const files = typeof group === 'string' && Object.hasOwn(BROWSER_GROUPS, group) ? BROWSER_GROUPS[group] : null;
   if (!files) throw new Error('Unknown static browser test group.');
   const url = new URL(origin);
   if (url.protocol !== 'http:' || !['127.0.0.1','localhost','[::1]'].includes(url.hostname)
@@ -45,9 +54,12 @@ export async function runBrowserGroup(group, origin) {
   const directory = resolve('.local/browser-tests');
   await mkdir(directory, {recursive: true});
   for (const file of files) {
-    console.log(`Running ${file}`);
-    const log = createWriteStream(resolve(directory, `static-${basename(file)}.log`));
-    const child = spawn(process.execPath, [file, url.origin], {stdio: ['ignore','pipe','pipe']});
+    const args = BROWSER_GROUP_ARGUMENTS[group] ?? [];
+    console.log(`Running ${file}${args.length ? ' '+args.join(' ') : ''}`);
+    const logPrefix = args.length ? `${group}-` : '';
+    const log = createWriteStream(resolve(directory, `static-${logPrefix}${basename(file)}.log`));
+    const env = args.length ? {...process.env, PHOTO_OCR_REPORT: resolve(directory, `static-${group}-report.json`)} : process.env;
+    const child = spawn(process.execPath, [file, url.origin, ...args], {env, stdio: ['ignore','pipe','pipe']});
     child.stdout.on('data', bytes => { process.stdout.write(bytes); log.write(bytes); });
     child.stderr.on('data', bytes => { process.stderr.write(bytes); log.write(bytes); });
     const code = await new Promise((resolve, reject) => {

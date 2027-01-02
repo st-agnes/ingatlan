@@ -23,63 +23,35 @@ codeFiles.add('credit-pricing.js');
 codeFiles.add('email-account.js');
 codeFiles.add('email-notification-entry.js');
 for(const name of ['commercial-attributes.js','photo-upload-progress.js','photo-upload-progress.css'])codeFiles.add(name);
-for (const name of ['property-photo-editor.js', 'property-photo-editor.css', 'property-photo-drafts.js', 'property-photo-gallery.js', 'property-photo-gallery.css', 'property-photo-policy.js', 'property-photo-input.js', 'property-photo-processing.js', 'property-photo-processing-core.js', 'property-photo-worker.js']) codeFiles.add(name);
+for (const name of ['property-photo-editor.js', 'property-photo-editor.css', 'property-photo-drafts.js', 'property-photo-gallery.js', 'property-photo-gallery.css', 'property-photo-policy.js', 'property-photo-input.js', 'property-photo-processing.js', 'property-photo-processing-core.js', 'property-photo-worker.js', 'property-photo-scene-ocr.js',
+  'property-photo-runtime.js', 'property-photo-kernels.js', 'property-photo-detector.js',
+  'property-photo-recognizer.js', 'property-photo-rec-layers.js']) codeFiles.add(name);
 // Pin reviewed OCR/encoder bytes independently of each shipped provenance manifest.
 export const PHOTO_PROCESSING_VENDOR_RELEASES = Object.freeze({
-  "photo-ocr": {
+  "photo-scene-ocr": {
     "metadata": {
       "schemaVersion": 1,
-      "tesseractJs": "7.0.0",
-      "core": "7.0.0",
-      "model": "eng tessdata_fast 4.1.0",
-      "mode": "LSTM-only, runtime-detected SIMD, same-origin worker and assets"
+      "runtime": "Single-threaded WebAssembly SIMD kernels built from scripts/photo-kernels.c with routines adapted from ONNX Runtime 1.23.2 MLAS (MIT)",
+      "detector": "PaddlePaddle PP-OCRv5_mobile_det_onnx e6f4fa85f00e168c862bc462aebca69eef9b3d3d (Apache-2.0)",
+      "recognizer": "PaddlePaddle PP-OCRv6_small_rec_onnx b8f84f0b80c529de40b4fbb3544b84fa7233a513 (Apache-2.0)",
+      "dictionary": "Derived in original order from the pinned recognition inference.yml with a CTC blank at 0, character_dict, then space (18710 classes)"
     },
     "files": {
-      "tesseract.min.js": {
-        "bytes": 62961,
-        "sha256": "000c27d9cd0def655f77b36c72a389c0ab13793aa31cb4d7aab56d09c0afbc7e"
+      "kernels.wasm": {
+        "bytes": 14556,
+        "sha256": "4e0c8dd433eb336bc46c240e3708f95ed0fa290fad89b45be176647d2dea9c90"
       },
-      "worker.min.js": {
-        "bytes": 111307,
-        "sha256": "576b7df7e3393e137e51849357c9adb53fe7ac1bb69bfa06cf3d61520f182c6d"
+      "LICENSE-onnxruntime.txt": {
+        "bytes": 1073,
+        "sha256": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c"
       },
-      "tesseract.min.js.LICENSE.txt": {
-        "bytes": 149,
-        "sha256": "cdf963ced7d25a0f98901a547647b4d6e2dbe0197fd78c87a059a87b0e542fe2"
+      "ThirdPartyNotices-onnxruntime.txt": {
+        "bytes": 326866,
+        "sha256": "e9e90971a8e75a9a8ac0c6412e29c1202d079998389915aa485f46c816c3b4cc"
       },
-      "worker.min.js.LICENSE.txt": {
-        "bytes": 466,
-        "sha256": "45f54171aeaa1d10c0c1a66f374b7bba1f02472b1487fbe892eec04f840002ac"
-      },
-      "LICENSE-tesseract-js.md": {
-        "bytes": 11357,
-        "sha256": "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1"
-      },
-      "tesseract-core-lstm.js": {
-        "bytes": 89261,
-        "sha256": "6510efc4e8b45c5465df30679b9911ffe0071cd2ee982fa064e6f5136ef2de85"
-      },
-      "tesseract-core-lstm.wasm": {
-        "bytes": 2855361,
-        "sha256": "66b17df6e20c5329a17ffa9c202a47eaa3e32500b253d4c7f38e7f2bc01457c3"
-      },
-      "tesseract-core-simd-lstm.js": {
-        "bytes": 89271,
-        "sha256": "e48e2f02ddae3716c8dd24bf41cd290d4efa96892d689cdc4013c2545d63f469"
-      },
-      "tesseract-core-simd-lstm.wasm": {
-        "bytes": 2857601,
-        "sha256": "34e8d50cac216427d86bf397d610fdd9f49492539bbcdfbfccc4eda20c810bea"
-      },
-      "LICENSE-tesseract-core.txt": {
-        "bytes": 11358,
-        "sha256": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08"
-      },
-      "eng.traineddata.gz": {
-        "bytes": 1967599,
-        "sha256": "f1c22599ed6fd3eb821d87fdb43e09f98b61179a4abe38c43cfca2cdcb9f5ec2",
-        "decodedBytes": 4113088,
-        "decodedSha256": "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2"
+      "LICENSE-paddleocr.txt": {
+        "bytes": 11376,
+        "sha256": "3840c5c0c61c294264d2dd77b8777be6ddd90121ef4e0e64abcd22edea581d6e"
       },
       "sha256.min.js": {
         "bytes": 9229,
@@ -89,13 +61,29 @@ export const PHOTO_PROCESSING_VENDOR_RELEASES = Object.freeze({
         "bytes": 1076,
         "sha256": "0fea2e0cffe72ee17adc25c42e55daf5c87c6e9cd5b3362ee4213890bda0ee7c"
       },
-      "LICENSE-tesseract.txt": {
-        "bytes": 11358,
-        "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+      "detector-graph.json": {
+        "bytes": 8982,
+        "sha256": "a36dfb6a623eaf1da29651a567e58e4582ee6552eedcc45f78813af21adf3591"
       },
-      "LICENSE-leptonica.txt": {
-        "bytes": 1280,
-        "sha256": "edb56adaa0597ef0dbf9f1fba41a0cd9d47bb75fbee5674eb529ead0194d9b50"
+      "detector-weights.bin": {
+        "bytes": 4686404,
+        "sha256": "b396be7f226166d4638e8d2f4d761e8f4e4d393e9f1690db25593ec0006078e2"
+      },
+      "ppocrv5-mobile-det.yml": {
+        "bytes": 903,
+        "sha256": "98069072e1b6b37d727fd9d9f11725faa46d6ea0de012f2ed26caea011c37699"
+      },
+      "ppocrv6-small-rec.onnx": {
+        "bytes": 21159378,
+        "sha256": "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634"
+      },
+      "ppocrv6-small-rec.yml": {
+        "bytes": 150579,
+        "sha256": "ab078671bb49f06228eadccd34f1bb501e157f7a047095ffb943ba81512c77d1"
+      },
+      "ppocrv6-small-rec-dict.json": {
+        "bytes": 192050,
+        "sha256": "80e30dfddf9a72d6f2bc3a637d61ef84d6e476f317caba0a27495bc5fdfd4abe"
       }
     }
   },
@@ -274,7 +262,7 @@ export function hostingConfig(config) {
       {key: 'Content-Type', value: 'application/wasm'}
     ]}, {source: '**/*.gz', headers: [
       {key: 'Content-Type', value: 'application/gzip'}
-    ]}, ...['/vendor/photo-ocr/**', '/vendor/photo-webp/**'].map(source => ({source, headers: [
+    ]}, ...['/vendor/photo-scene-ocr/**', '/vendor/photo-webp/**'].map(source => ({source, headers: [
       // Reuse public model/codec bytes and compiled WASM while checking each
       // request against the current deployment. Private/application paths keep no-store.
       {key: 'Cache-Control', value: 'public, max-age=0, must-revalidate'}

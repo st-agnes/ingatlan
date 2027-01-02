@@ -103,8 +103,17 @@ test('development static server serves JavaScript with correct MIME and rejects 
   assert.equal(module.status,200);assert.equal(module.headers['Content-Type'],'text/javascript; charset=utf-8');
   assert.equal(module.headers['X-Content-Type-Options'],'nosniff');assert.equal(module.body,'');
  }
- for(const [path,type]of [['/vendor/photo-ocr/tesseract-core-lstm.wasm','application/wasm'],['/vendor/photo-webp/codec/enc/webp_enc_simd.wasm','application/wasm'],['/vendor/photo-ocr/eng.traineddata.gz','application/gzip']]){
-  const asset=await h.request(path,'HEAD');assert.equal(asset.status,200);assert.equal(asset.headers['Content-Type'],type);assert.equal(asset.headers['Content-Encoding'],undefined,'The OCR loader decompresses its gzip model itself');assert.equal(asset.body,'');
+ for(const [path,type]of [
+  ['/vendor/photo-scene-ocr/kernels.wasm','application/wasm'],
+  ['/vendor/photo-webp/codec/enc/webp_enc_simd.wasm','application/wasm'],
+  ['/vendor/photo-scene-ocr/detector-weights.bin','application/octet-stream'],
+  ['/vendor/photo-scene-ocr/detector-graph.json','application/json; charset=utf-8'],
+  ['/vendor/photo-scene-ocr/ppocrv6-small-rec.onnx','application/octet-stream'],
+  ['/vendor/photo-scene-ocr/ppocrv6-small-rec-dict.json','application/json; charset=utf-8'],
+  ['/property-photo-rec-layers.js','text/javascript; charset=utf-8'],
+  ['/data/streets.json.gz','application/gzip']
+ ]){
+  const asset=await h.request(path,'HEAD');assert.equal(asset.status,200);assert.equal(asset.headers['Content-Type'],type);assert.equal(asset.headers['Content-Encoding'],undefined,'Assets retain their explicit file encoding without an implicit transport encoding');assert.equal(asset.body,'');
  }
  assert.equal((await h.request('/%00')).status,400);
  assert.equal((await h.request('/%5c..%5c.env')).status,400);
