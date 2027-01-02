@@ -12,6 +12,7 @@ const error=(message,code)=>Object.assign(new Error(message),{code});
 const photoDecodeError=()=>error('A fájl nem olvasható fényképként. Válassz másik JPEG, PNG vagy WebP képet.','PHOTO_DECODE_FAILED');
 const photoResizeError=()=>error('A böngésző nem tudta átméretezni ezt a fényképet. Próbáld újabb böngészővel vagy válassz másik képet.','PHOTO_RESIZE_UNAVAILABLE');
 const photoDimensions=(width,height)=>Number.isInteger(width)&&Number.isInteger(height)&&width>0&&height>0;
+const photoView=bytes=>new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
 const photoText=(bytes,offset,length)=>String.fromCharCode(...bytes.subarray(offset,offset+length));
 
 export function validatePropertyPhotoFile(file){
@@ -25,7 +26,7 @@ function photoExifOrientation(bytes){
  let start=photoText(bytes,0,6)==='Exif\0\0'?6:0;
  if(bytes.length<start+8)return null;
  const order=photoText(bytes,start,2);if(order!=='II'&&order!=='MM')return null;
- const little=order==='II',view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+ const little=order==='II',view=photoView(bytes);
  const u16=offset=>view.getUint16(offset,little),u32=offset=>view.getUint32(offset,little);
  if(u16(start+2)!==42)return null;
  const directory=start+u32(start+4);if(directory<start+8||directory+2>bytes.length)return null;
@@ -38,12 +39,40 @@ function photoExifOrientation(bytes){
  return 1;
 }
 
-async function propertyPhotoHeader(file){
+async function photoBytes(file,offset,length){
+ const bytes=new Uint8Array(await file.slice(offset,offset+length).arrayBuffer());
+ if(bytes.length!==length)throw photoDecodeError();
+ return bytes;
+}
+
+// The worker already hashes the whole file. Serve sparse header fields from
+// that scan instead of scheduling a separate Blob read for every PNG chunk.
+async function hashedPhotoHeader(file,hash){
+ const blockSize=1024*1024;
+ let block,start=0,end=0;
+ const advance=async()=>{
+  start=end;
+  block=await photoBytes(file,start,Math.min(blockSize,file.size-start));
+  hash.update(block);
+  end+=block.length;
+ };
+ const header=await propertyPhotoHeader(file,async(offset,length)=>{
+  while(end<=offset&&end<file.size)await advance();
+  if(offset>=start&&offset+length<=end)return block.subarray(offset-start,offset-start+length);
+  // Read only the straddling field. Never feed overlapping bytes to the hash.
+  return photoBytes(file,offset,length);
+ });
+ // JPEG parsing stops at the scan marker, well before the last byte.
+ while(end<file.size)await advance();
+ return header;
+}
+
+async function propertyPhotoHeader(file,readField=(offset,length)=>photoBytes(file,offset,length)){
  if(typeof file.slice!=='function')throw photoDecodeError();
  let readBytes=0,reads=0,orientation=1;
- const read=async(offset,length)=>{
+ const read=(offset,length)=>{
   if(!Number.isSafeInteger(offset)||!Number.isSafeInteger(length)||offset<0||length<0||offset+length>file.size||length>65536||(readBytes+=length)>512*1024||++reads>16384)throw photoDecodeError();
-  const bytes=new Uint8Array(await file.slice(offset,offset+length).arrayBuffer());if(bytes.length!==length)throw photoDecodeError();return bytes;
+  return readField(offset,length);
  };
  const exif=async(offset,length)=>{
   const value=photoExifOrientation(await read(offset,Math.min(length,65536)));
@@ -69,20 +98,20 @@ async function propertyPhotoHeader(file){
   if(!complete)throw photoDecodeError();
  }else if(first.length>=24&&photoText(first,0,8)==='\x89PNG\r\n\x1a\n'){
   if(photoText(first,12,4)!=='IHDR')throw photoDecodeError();
-  const view=new DataView(first.buffer,first.byteOffset,first.byteLength);if(view.getUint32(8)!==13)throw photoDecodeError();width=view.getUint32(16);height=view.getUint32(20);
+  const view=photoView(first);if(view.getUint32(8)!==13)throw photoDecodeError();width=view.getUint32(16);height=view.getUint32(20);
   let offset=8,complete=false;
   for(let index=0;index<8192;index++){
-   const chunk=await read(offset,8),length=new DataView(chunk.buffer).getUint32(0),type=photoText(chunk,4,4);if(offset+12+length>file.size)throw photoDecodeError();
-   if(type==='acTL'){if(length!==8||new DataView((await read(offset+8,8)).buffer).getUint32(0)>1)throw photoDecodeError();}
+   const chunk=await read(offset,8),length=photoView(chunk).getUint32(0),type=photoText(chunk,4,4);if(offset+12+length>file.size)throw photoDecodeError();
+   if(type==='acTL'){if(length!==8||photoView(await read(offset+8,8)).getUint32(0)>1)throw photoDecodeError();}
    if(type==='eXIf')await exif(offset+8,length);
    offset+=12+length;if(type==='IEND'){complete=true;break;}
   }
   if(!complete)throw photoDecodeError();
  }else if(first.length>=20&&photoText(first,0,4)==='RIFF'&&photoText(first,8,4)==='WEBP'){
-  const end=new DataView(first.buffer,first.byteOffset,first.byteLength).getUint32(4,true)+8;if(end>file.size)throw photoDecodeError();
+  const end=photoView(first).getUint32(4,true)+8;if(end>file.size)throw photoDecodeError();
   let offset=12;
   for(let index=0;offset<end&&index<8192;index++){
-   const chunk=await read(offset,8),length=new DataView(chunk.buffer).getUint32(4,true),type=photoText(chunk,0,4);if(offset+8+length+(length%2)>end)throw photoDecodeError();
+   const chunk=await read(offset,8),length=photoView(chunk).getUint32(4,true),type=photoText(chunk,0,4);if(offset+8+length+(length%2)>end)throw photoDecodeError();
    if(type==='VP8X'){
     if(length<10)throw photoDecodeError();const frame=await read(offset+8,10);width=1+frame[4]+frame[5]*256+frame[6]*65536;height=1+frame[7]+frame[8]*256+frame[9]*65536;
     if(frame[0]&2)throw photoDecodeError();
@@ -139,10 +168,10 @@ async function propertyPhotoEncode(decoded){
  }finally{if(canvas){canvas.width=0;canvas.height=0;}}
 }
 
-/** Decode without a lossy intermediate; callers own the returned image until release(). */
-export async function decodePropertyPhoto(file){
+/** Update the optional incremental source hash before decoding. Callers must release the image. */
+export async function decodePropertyPhoto(file,hash){
  validatePropertyPhotoFile(file);
- const header=await propertyPhotoHeader(file);
+ const header=hash?await hashedPhotoHeader(file,hash):await propertyPhotoHeader(file);
  return propertyPhotoDecode(file,header);
 }
 

@@ -87,6 +87,24 @@ A régi Tesseract-/szerveres mérések nem írják le az új motor erőforrásig
 
 A végleges, generált böngészős mátrix 116 képből áll: 88 kontaktos kép mindhárom kimenetén teljes a vizsgált felirat kitakarása, 28 ár-, dátum-, méret- és hétköznapi szöveges kontrollon pedig nulla a kitakarás. A minták több színt, nyomtatott és vektoros kézírást, kontrasztokat, ±10/25/45/90°-ot, illetve elforgatott többsoros telefonokat és emailcímeket fednek le. Az eredeti 64 kontaktos mintán a korábbi változat 23 teljes és további 5 részleges kitakarást adott; az új mind a 64-et teljesen takarja. Ez rögzített próbacsoport eredménye, nem általános pontossági százalék. A bejelentett kék, kétsoros fotó friss feldolgozása mindhárom kimeneten sikeres; minden vizsgált feliratpixel lefedett, a forrás privát ujjlenyomata változatlan.
 
+### A forrásfájl olvasása és a memória növekedése
+
+A worker korábban először végigolvasta a fájlt a SHA-256 kiszámításához, majd minden fejlécmezőhöz külön `Blob.slice().arrayBuffer()` hívást indított. A sok apró adatblokkot tartalmazó PNG-knél ez képenként több száz ideiglenes objektummal és aszinkron olvasással járt. A worker most a legfeljebb 1 MiB-os blokkokból olvassa ki a fejléc mezőit is. Ha egy mező átlóg a blokkhatáron, külön csak a mezőt olvassa be. Az ellenőrzőösszegbe minden bájt pontosan egyszer kerül, a JPEG fejlécét követő képadatok is. A kizárólag méretet és tájolást vizsgáló hívás továbbra is átugorhatja a nagy metaadatokat.
+
+A kontroll a `65f6de7d` változat. Az alább felsorolt öt 1920 × 1920-as PNG hétszeri feldolgozásakor a fejléc és a forráshash összesen **13 055 helyett 70** fájlolvasást igényelt. A böngésző saját képdekódolása ezen felül történik. A formátum, az animáció, a fájlhatárok és az EXIF-tájolás ellenőrzése megmaradt.
+
+| Linux Chromium 154, 35 kép | Eredeti | Közös olvasás |
+| --- | ---: | ---: |
+| Legnagyobb RSS OCR nélkül | 141,9 MiB | 132,2 MiB |
+| Az első és az utolsó öt kép átlagos csúcsa OCR nélkül | 127,1 → 140,2 MiB | 125,3 → 131,7 MiB |
+| Legnagyobb RSS OCR-rel | 193,1 MiB | 181,6 MiB |
+| Az első és az utolsó öt kép átlagos csúcsa OCR-rel | 175,7 → 188,1 MiB | 173,6 → 177,2 MiB |
+| RSS egy másodperccel a sorozat után OCR-rel | 95,9 MiB | 85,0 MiB |
+
+Minden sorozat külön böngészőben futott. A tesztoldal renderelőfolyamatának RSS-ét és a képenként újraindított Linux `VmHWM` számlálót figyeltük. Az OCR nélküli kísérletben a mérőprogram a korábban felismert téglalapokat adta át az elmosásnak. Így a kódolók minden futásban ugyanazokat a képpontokat kapták. A 35 forráshash, az ujjlenyomatok, az elmosott területek és mind a 105 kimeneti fájl SHA-256 értéke egyezett. A felhasználói alkalmazásban az OCR kötelező.
+
+Külön kontrollban a fejlécből kapott adatok helyettesítése az előre ismert méretekkel 132,1 MiB-os csúcsot adott OCR nélkül. A megmaradó növekedés egy része a böngészőben képpontok feldolgozása nélkül is előállt. Pusztán a 35 worker indítása és leállítása mellett az első öt és az utolsó öt feladat átlagos csúcsa 60,0-ról 64,3 MiB-ra nőtt. A mérésből nem határozható meg minden megmaradt bájt tulajdonosa. A javulás mértéke függ a fájlok belső szerkezetétől, különösen a PNG adatblokkjainak számától.
+
 ### A két modellre szabott WASM-motor mérése
 
 A kiinduló verzió a `17c44d36` volt. Azonos, 1920 × 1920 pixeles PNG-ket dolgoztunk fel egy minimális tesztoldalon, Linuxon, Chromiumban. A hosszú méréshez az öt különböző képet hétszer egymás után választottuk ki. A minták neve `hue-blue-drawn`, `hue-white-print`, `slope-45-drawn`, `layout-two-phone-print` és `email-90`. A képek generálását külön, a mérés előtt leállított böngésző végezte. A mérés során nem kényszerítettünk ki szemétgyűjtést.

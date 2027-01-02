@@ -12,12 +12,6 @@ async function load(id){
  return modules;
 }
 
-async function sourceHash(file){
- const hash=self.sha256.create();
- for(let offset=0;offset<file.size;offset+=1024*1024)hash.update(new Uint8Array(await file.slice(offset,offset+1024*1024).arrayBuffer()));
- return hash.hex();
-}
-
 async function ocr(id,models){
  if(!recognizer){
   report(id,'loading',0);
@@ -127,7 +121,9 @@ self.addEventListener('message',async event=>{
   // Download/initialize the one OCR runtime while the source is hashed/decoded.
   const models=event.data.models??{};
   const initializing=ocr(id,models);initializing.catch(()=>{});
-  const sourceSha256=await sourceHash(file);decoded=await input.decodePropertyPhoto(file);
+  const hash=self.sha256.create();
+  decoded=await input.decodePropertyPhoto(file,hash);
+  const sourceSha256=hash.hex();
   const ratio=Math.min(1,1920/Math.max(decoded.width,decoded.height)),width=Math.max(1,Math.round(decoded.width*ratio)),height=Math.max(1,Math.round(decoded.height*ratio));
   canvas=new OffscreenCanvas(width,height);const context=canvas.getContext('2d',{willReadFrequently:true});if(!context)throw safeError();
   context.imageSmoothingEnabled=true;context.imageSmoothingQuality='high';context.drawImage(decoded.image,0,0,width,height);decoded.release();decoded=null;

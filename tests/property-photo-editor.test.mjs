@@ -1,6 +1,7 @@
 import test from 'node:test';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
+import {decodePropertyPhoto} from '../dist/property-photo-input.js';
 import {createPropertyPhotoSession,propertyPhotoCapacityPlan,validatePropertyPhotoFile,inspectPropertyPhoto,prepareStoredPropertyPhotoTerms,prepareStoredPropertyPhotos,MAX_PROPERTY_PHOTO_BYTES} from '../dist/property-photo-editor.js';
 
 const file=(name='otthon.jpg',type='image/jpeg')=>Object.assign(new Blob(['photo'],{type}),{name});
@@ -460,6 +461,48 @@ test('large metadata payloads are skipped and the whole original is never arrayB
 test('large PNG with more than256 IDAT chunks is still processed',async()=>{
  const file=png(8001,5000,{extraChunks:Array.from({length:600},()=>pngChunk('IDAT',new Uint8Array(32768)))}),f=codec(8001,5000);assert.ok(file.size>MAX_PROPERTY_PHOTO_BYTES);
  await globals(f.values,async()=>{const result=await inspectPropertyPhoto(file);assert.equal(result.file.type,'image/webp');assert.equal(result.width,1920);assert.ok(result.file.size<file.size);});assert.equal(f.closed,1);
+});
+
+test('worker reuses bounded hash blocks across hundreds of PNG fields',async()=>{
+ const block=1024*1024,chunk=pngChunk('IDAT',new Uint8Array(4096));
+ const raw=new Blob([png(200,100).slice(0,-12),...Array(300).fill(chunk),pngChunk('IEND')],{type:'image/png'});
+ const reads=[],hash=createHash('sha256'),f=codec(200,100);
+ const file={type:raw.type,size:raw.size,arrayBuffer(){throw Error('whole-file read');},slice(start,end){reads.push([start,end]);return raw.slice(start,end);}};
+ await globals(f.values,async()=>{const image=await decodePropertyPhoto(file,hash);image.release();});
+ assert.deepEqual(reads,[[0,block],[block,raw.size]]);
+ assert.equal(hash.digest('hex'),createHash('sha256').update(new Uint8Array(await raw.arrayBuffer())).digest('hex'));
+ assert.equal(f.closed,1);
+});
+
+test('worker reads a PNG chunk header across a block boundary and rejects late animation before decode',async()=>{
+ const prefix=png(10800,1000).slice(0,-12);
+ // Leave just four bytes of the next chunk header in the first hash block.
+ const padding=1024*1024-prefix.size-12-4;
+ const padded=chunk=>new Blob([prefix,u32(padding),text('IDAT'),new Uint8Array(padding+4),chunk,pngChunk('IEND')],{type:'image/png'});
+ const rotated=padded(pngChunk('eXIf',exif(6)));
+ const animated=padded(pngChunk('acTL',join(u32(2),u32(0))));
+ const f=codec(1000,10800),hash=createHash('sha256');
+ await globals(f.values,async()=>{
+  const image=await decodePropertyPhoto(rotated,hash);image.release();
+  await assert.rejects(decodePropertyPhoto(animated,createHash('sha256')),error=>error.code==='PHOTO_DECODE_FAILED');
+ });
+ assert.equal(f.options.length,1);assert.equal(f.options[0].resizeHeight,1920);
+ assert.equal(hash.digest('hex'),createHash('sha256').update(new Uint8Array(await rotated.arrayBuffer())).digest('hex'));
+});
+
+test('worker hashes JPEG scan data past the header and respects WebP field offsets',async()=>{
+ const frame=jpeg(10800,1000,{orientation:6});
+ const large=new Blob([frame.slice(0,-2),new Uint8Array(2*1024*1024),frame.slice(-2)],{type:frame.type});
+ const f=codec(1000,10800);
+ await globals(f.values,async()=>{
+  for(const raw of [large,webp(10800,1000,{orientation:6})]){
+   const hash=createHash('sha256');
+   const image=await decodePropertyPhoto(raw,hash);image.release();
+   assert.equal(f.options.at(-1).resizeHeight,1920);
+   assert.equal(hash.digest('hex'),createHash('sha256').update(new Uint8Array(await raw.arrayBuffer())).digest('hex'));
+  }
+ });
+ assert.equal(f.closed,2);
 });
 
 test('unsupported WebP encoder falls back to JPEG and flattens transparency',async()=>{
