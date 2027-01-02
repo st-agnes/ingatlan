@@ -76,7 +76,7 @@ public static class EntityCreation
 
     // Input-only retired fields remain part of the original request identity.
     // Their SQL columns can be removed without changing a frozen browser retry.
-    public static string RequestHash(PropertyInput input) => Hash(input with { CreationRequestId = null });
+    public static string RequestHash(PropertyInput input) => Hash(input with { CreationRequestId = null, AddressValidation = null });
     public static string RequestHash(SearchInput input) => Hash(input with { CreationRequestId = null });
 
     private static string Hash<T>(T input)

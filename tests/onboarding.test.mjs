@@ -773,3 +773,13 @@ test('a server-confirmed missing legacy creation adopts the new empty-image requ
  const migrated=prepareLegacyDraftCreation(legacy,{now:NOW});assert.equal(migrated.phase,'saving');assert.equal(migrated.creationRequestId,legacy.creationRequestId);assert.equal(migrated.id,legacy.id);assert.equal(migrated.ownerId,legacy.ownerId);assert.deepEqual(migrated.completedData,legacy.completedData);assert.deepEqual(migrated.creationData.images,[]);assert.equal(migrated.creationData.photoCapacity,12);assert.equal(migrated.creationData.photoPurchaseCredits,2);assert.equal(Object.isFrozen(migrated.creationData),true);
  assert.throws(()=>prepareLegacyDraftCreation(migrated,{now:NOW}));assert.throws(()=>prepareLegacyDraftCreation(prepareDraftForAuth(createDraft('property',{title:'Még nem mentett'},{now:NOW}),{now:NOW}),{now:NOW}));
 });
+
+test('opaque postal evidence survives authentication and creation snapshots but never crosses an existing owner or a map/search draft',()=>{
+ const evidence={addressValidation:'opaque-private-evidence',addressValidationExpiresAt:'2026-11-19T10:00:00.000Z'},data={title:'Várakozó otthon',locationId:city.id,street:'Böszörményi út',houseNumber:'1/C',...evidence};
+ const initial=createDraft('property',data,{now:NOW}),auth=prepareDraftForAuth(initial,{now:NOW}),owned=bindDraft(auth,USER,{now:NOW}),saving=prepareDraftSave(owned,USER,{now:NOW});
+ for(const snapshot of [saving.data,saving.completedData,saving.creationData]){assert.equal(snapshot.addressValidation,evidence.addressValidation);assert.equal(snapshot.addressValidationExpiresAt,evidence.addressValidationExpiresAt);assert.equal(snapshot.houseNumber,'1/C');}
+ assert.equal(saving.creationRequestId,initial.creationRequestId);const storage=store();saveDraft(saving,storage);assert.equal(loadDraft(storage,{now:NOW}).creationData.addressValidation,evidence.addressValidation);
+ const rebound=bindDraft(owned,{id:'different-owner'},{now:NOW,allowOwnerChange:true});assert.equal(rebound.data.addressValidation,undefined);assert.equal(rebound.completedData.addressValidation,undefined);assert.equal(owned.completedData.addressValidation,evidence.addressValidation,'The previous immutable snapshot remains unchanged');
+ const cleared=updateDraft(initial,{data:{addressValidation:null,addressValidationExpiresAt:null}},{now:NOW});assert.equal(cleared.data.addressValidation,undefined);
+ for(const draft of [createDraft('search',data,{now:NOW}),createDraft('property',{...data,type:'Telek',noPostalAddress:true,mapLatitude:47.53,mapLongitude:21.63},{now:NOW})])assert.equal(draft.data.addressValidation,undefined);
+});

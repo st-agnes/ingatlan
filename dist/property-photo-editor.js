@@ -4,6 +4,7 @@ import {validatePropertyPhotoFile} from './property-photo-input.js';
 export {MAX_PROPERTY_PHOTO_BYTES,MAX_PROPERTY_PHOTO_PIXELS,MAX_PROPERTY_PHOTO_EDGE,validatePropertyPhotoFile,inspectPropertyPhoto} from './property-photo-input.js';
 import {DEFAULT_PHOTO_CAPACITY,MAX_PAID_PROPERTY_PHOTOS,MAX_PROPERTY_PHOTOS as PHOTO_LIMIT,normalizePhotoCapacity,photoCapacityCost} from './property-photo-policy.js';
 import {formatCreditPrice} from './credit-pricing.js';
+import {propertyPhotoThumbnail} from './property-photo-gallery.js';
 
 export const MAX_PROPERTY_PHOTOS=PHOTO_LIMIT;
 const cancelled=()=>error('A fényképszerkesztő munkamenete megváltozott. Nyisd meg újra a hirdetést.','PHOTO_EDITOR_STALE');
@@ -72,7 +73,8 @@ export function createPropertyPhotoSession({scopeId,images=[],photoCapacity=10,b
   if(purchasedCount>MAX_PAID_PROPERTY_PHOTOS||photoCapacity>MAX_PROPERTY_PHOTOS)throw error('Legfeljebb 100 fizetett fényképhelyed lehet.','PHOTO_LIMIT');
   return {count:entries.length,currentCapacity,photoCapacity,cost,paidCount:purchasedCount,availableSlots:Math.max(0,currentCapacity-nonpaid-activePaidPhotos),remainingPaid:Math.max(0,MAX_PAID_PROPERTY_PHOTOS-purchasedCount)};
  };
- const urlFor=photo=>{if(photo.file){if(!viewUrls.has(photo.id))viewUrls.set(photo.id,objectUrls.createObjectURL(photo.processed?.variants.find(variant=>variant.name==='gallery.webp')?.file||photo.file));return viewUrls.get(photo.id);}return photo.thumbnailUrl||photo.url||'';};
+ // Editor cards must not keep gallery-sized decoded surfaces alive.
+ const urlFor=photo=>{if(photo.file){if(!viewUrls.has(photo.id))viewUrls.set(photo.id,objectUrls.createObjectURL(photo.processed?.variants.find(variant=>variant.name==='thumb.webp')?.file||photo.file));return viewUrls.get(photo.id);}return propertyPhotoThumbnail(photo.thumbnailUrl||photo.url)||photo.thumbnailUrl||photo.url||'';};
  const snapshot=()=>({images:photos.map(photo=>photo.file?urlFor(photo):photo.url),photoCapacity:plan().photoCapacity,photoPurchaseCredits:plan().cost});
  const releaseRemoved=()=>{const ids=new Set(photos.map(photo=>photo.id));for(const [id,url] of viewUrls)if(!ids.has(id)){objectUrls.revokeObjectURL(url);viewUrls.delete(id);}};
  const publish=()=>{if(current()){releaseRemoved();onChange({images:photos.map(photo=>photo.url).filter(Boolean),photoCapacity:plan().photoCapacity,photoPurchaseCredits:plan().cost});viewChanged();}};

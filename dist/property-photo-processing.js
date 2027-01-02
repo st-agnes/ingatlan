@@ -1,11 +1,13 @@
 export const PROPERTY_PHOTO_PROCESSING_VERSION=1;
+export const PROPERTY_PHOTO_WORKER_FILE_BUDGET=8;
+export const PROPERTY_PHOTO_WORKER_PIXEL_BUDGET=16_000_000;
 
 const failure=(message='A fénykép helyi feldolgozása nem sikerült. Próbáld újra.',code='PHOTO_PROCESSING_FAILED')=>Object.assign(new Error(message),{code});
 const cancelled=()=>Object.assign(failure('A fényképfeldolgozás megszakadt.','PHOTO_PROCESS_CANCELLED'),{name:'AbortError'});
-let processor=null,chain=Promise.resolve(),pending=0,sequence=0,releaseWhenIdle=false,idleTimer=null;
+let processor=null,chain=Promise.resolve(),pending=0,sequence=0,releaseWhenIdle=false,idleTimer=null,processedFiles=0,processedPixels=0;
 
 function stop(expected=processor){
- if(expected&&processor===expected){processor=null;expected.terminate();}
+ if(expected&&processor===expected){processor=null;processedFiles=0;processedPixels=0;expected.terminate();}
  clearTimeout(idleTimer);idleTimer=null;
 }
 
@@ -24,14 +26,20 @@ function run(file,{signal,onProgress}={}){
   const abort=()=>finish(cancelled());
   const crash=()=>finish(failure());
   const message=event=>{
-   const data=event.data;if(data?.id!==id)return;
+   const data=event.data;if(done||data?.id!==id)return;
    if(data.type==='progress'){
     const progress=data.progress;
     if(progress&&typeof progress.phase==='string'&&Number.isFinite(progress.percent))try{onProgress?.({phase:progress.phase,percent:Math.max(0,Math.min(100,progress.percent))});}catch{}
    }else if(data.type==='result'){
     const result=data.result;
     if(result?.version!==PROPERTY_PHOTO_PROCESSING_VERSION||!Array.isArray(result.variants)||result.variants.length!==3)return finish(failure());
+    processedFiles++;
+    if(Number.isInteger(result.width)&&Number.isInteger(result.height)&&result.width>0&&result.height>0&&Math.max(result.width,result.height)<=1920)processedPixels+=result.width*result.height;
+    const recycle=processedFiles>=PROPERTY_PHOTO_WORKER_FILE_BUDGET||processedPixels>=PROPERTY_PHOTO_WORKER_PIXEL_BUDGET;
     finish(null,result);
+    // Terminate only after delivering the completed immutable result. Recycling
+    // releases WASM high-water heaps and native handles without losing the batch.
+    if(recycle)stop(worker);
    }else if(data.type==='error')finish(failure(typeof data.message==='string'?data.message:undefined,typeof data.code==='string'?data.code:undefined));
   };
   const timer=setTimeout(()=>finish(failure('A fénykép feldolgozása túl sokáig tartott. Próbáld újra.','PHOTO_PROCESSING_TIMEOUT')),120000);
@@ -41,7 +49,7 @@ function run(file,{signal,onProgress}={}){
  });
 }
 
-/** One heavy worker is reused across a batch; finished network uploads may overlap it. */
+/** One heavy worker at a time, with bounded reuse; network uploads may overlap it. */
 export function processPropertyPhoto(file,options={}){
  pending++;
  const operation=chain.then(()=>run(file,options)).finally(()=>{
@@ -49,10 +57,12 @@ export function processPropertyPhoto(file,options={}){
   if(!pending){
    clearTimeout(idleTimer);idleTimer=null;
    if(releaseWhenIdle){releaseWhenIdle=false;stop();}
-   else{const idleWorker=processor;idleTimer=setTimeout(()=>{if(!pending&&processor===idleWorker)stop(idleWorker);},30000);}
+   else if(processor){const idleWorker=processor;idleTimer=setTimeout(()=>{if(!pending&&processor===idleWorker)stop(idleWorker);},30000);}
   }
  });
- chain=operation.catch(()=>{});return operation;
+ // The sequencing tail must not retain the last completed image bundle after
+ // its editor releases it. Only the caller's operation carries that result.
+ chain=operation.then(()=>{},()=>{});return operation;
 }
 
 /** Batch owners release the WASM heap after their last image, never during another job. */

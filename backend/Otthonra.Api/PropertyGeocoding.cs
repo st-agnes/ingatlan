@@ -17,15 +17,60 @@ public interface IPropertyGeocoder
     Task<PropertyGeocodeResult> GeocodeAsync(PropertyGeocodingRequest address, CancellationToken cancellationToken = default);
 }
 
+/// <summary>Opaque, purpose-separated provider evidence scoped to one draft or owned property.</summary>
+public sealed class PropertyAddressVerification(EmailSecrets secrets, TimeProvider clock)
+{
+    public static readonly TimeSpan Lifetime = TimeSpan.FromHours(24);
+    private const string Purpose = "property-address-verification-v1";
+    private sealed record Evidence(int Version, Guid ScopeId, bool ExistingProperty, Guid? OwnerId,
+        string AddressKey, PropertyGeocodeResult Result, DateTime ExpiresAt);
+    public static string AddressKey(PropertyGeocodingRequest address) => PropertyGeocodingAddress.Key(address with {
+        OwnerId = Guid.Parse("d3fa3710-25cc-47c2-9ec8-481e44df409f"), PropertyId = Guid.Parse("d3fa3710-25cc-47c2-9ec8-481e44df409f") });
+    public (string Token, DateTime ExpiresAt) Issue(PropertyGeocodingRequest address, PropertyGeocodeResult result, Guid scopeId, bool existingProperty, Guid? ownerId, DateTime? previousExpiry = null)
+    {
+        ValidateResult(result);
+        var expiresAt = previousExpiry ?? clock.GetUtcNow().UtcDateTime + Lifetime;
+        return (secrets.Protect(JsonSerializer.Serialize(new Evidence(1, scopeId, existingProperty, ownerId, AddressKey(address), result, expiresAt)), Purpose), expiresAt);
+    }
+    public (PropertyGeocodeResult Result, DateTime ExpiresAt, Guid? OwnerId)? Read(string? token, PropertyGeocodingRequest address,
+        Guid scopeId, bool existingProperty, Guid? ownerId)
+    {
+        if (string.IsNullOrEmpty(token)) return null;
+        try
+        {
+            var value = JsonSerializer.Deserialize<Evidence>(secrets.Unprotect(token, Purpose));
+            if (value is null || value.Version != 1 || value.ScopeId != scopeId || value.ExistingProperty != existingProperty
+                || value.OwnerId.HasValue && value.OwnerId != ownerId || value.AddressKey != AddressKey(address)
+                || value.ExpiresAt > clock.GetUtcNow().UtcDateTime + Lifetime || value.ExpiresAt <= clock.GetUtcNow().UtcDateTime)
+                return null;
+            ValidateResult(value.Result);
+            return (value.Result, value.ExpiresAt, value.OwnerId);
+        }
+        catch (Exception error) when (error is CryptographicException or JsonException or FormatException or ArgumentException or ApiException) { return null; }
+    }
+    public static void ValidateResult(PropertyGeocodeResult? result)
+    {
+        if (result is null || !PropertyGeocodingAddress.ValidCoordinates(result.Latitude, result.Longitude)
+            || string.IsNullOrWhiteSpace(result.Provider) || result.Provider.Length > 40
+            || string.IsNullOrWhiteSpace(result.PlaceId) || result.PlaceId.Length > 255
+            || string.IsNullOrWhiteSpace(result.Quality) || result.Quality.Length > 40)
+            throw new ApiException(502, "A címkereső érvénytelen helyadatot adott vissza. Próbáld később.");
+    }
+    public static ApiException Recheck() => new(400,
+        "A cím ellenőrzése lejárt vagy az adatok megváltoztak. Ellenőrizd újra a pontos címet a Helyszín lépésben.", "PROPERTY_ADDRESS_RECHECK");
+}
+
 /// <summary>Coordinates belong to one owner's one property. This service never shares address results.</summary>
-public sealed class PropertyGeocodingService(IPropertyGeocoder geocoder)
+public sealed class PropertyGeocodingService(IPropertyGeocoder geocoder, PropertyAddressVerification? verification = null)
 {
     public static string AddressKey(Property property) => property.NoPostalAddress ? PropertyMapLocation.Key(property) : PropertyGeocodingAddress.Key(Address(property));
 
     private static PropertyGeocodingRequest Address(Property property) => PropertyGeocodingAddress.Validate(new(
         property.OwnerId, property.Id, property.City, property.Street, property.HouseNumber, property.PostalCode, property.LocationId));
 
-    public async Task UpdateAsync(Property property, CancellationToken cancellationToken = default)
+    public Task UpdateAsync(Property property, CancellationToken cancellationToken = default) => UpdateVerifiedAsync(property, null, null, cancellationToken);
+
+    public async Task UpdateVerifiedAsync(Property property, string? proof, Guid? creationRequestId, CancellationToken cancellationToken = default)
     {
         if (property.NoPostalAddress) { PropertyMapLocation.Stamp(property); return; }
         var address = Address(property);
@@ -43,12 +88,14 @@ public sealed class PropertyGeocodingService(IPropertyGeocoder geocoder)
         property.Latitude = property.Longitude = null;
         property.GeocodedAt = null;
         property.GeocodingProvider = property.GeocodingPlaceId = property.GeocodingQuality = property.GeocodingAddressKey = "";
-        var result = await geocoder.GeocodeAsync(address, cancellationToken);
-        if (!PropertyGeocodingAddress.ValidCoordinates(result.Latitude, result.Longitude)
-            || string.IsNullOrWhiteSpace(result.Provider) || result.Provider.Length > 40
-            || string.IsNullOrWhiteSpace(result.PlaceId) || result.PlaceId.Length > 255
-            || string.IsNullOrWhiteSpace(result.Quality) || result.Quality.Length > 40)
-            throw new ApiException(502, "A címkereső érvénytelen helyadatot adott vissza. Próbáld később.");
+        PropertyGeocodeResult result;
+        if (!string.IsNullOrEmpty(proof))
+        {
+            var verified = verification?.Read(proof, address, creationRequestId ?? property.Id, !creationRequestId.HasValue, property.OwnerId);
+            result = verified?.Result ?? throw PropertyAddressVerification.Recheck();
+        }
+        else result = await geocoder.GeocodeAsync(address, cancellationToken);
+        PropertyAddressVerification.ValidateResult(result);
         property.Latitude = result.Latitude;
         property.Longitude = result.Longitude;
         property.GeocodedAt = DateTime.UtcNow;
@@ -124,7 +171,7 @@ public static class PropertyGeocodingAddress
         && latitude.Value is >= 45.7 and <= 48.65 && longitude.Value is >= 16.0 and <= 23.0;
 
     internal static ApiException InvalidAddress() => new(400,
-        "A pontos cím nem azonosítható egyértelműen. Ellenőrizd a települést, az utcát, a házszámot és az irányítószámot.");
+        "A pontos cím nem azonosítható egyértelműen. Ellenőrizd a települést, az utcát, a házszámot és az irányítószámot.", "PROPERTY_ADDRESS_INVALID");
 }
 
 /// <summary>Process-local cost cap, supplementary to the authenticated owner endpoint limiter and Google quotas.</summary>
@@ -357,6 +404,7 @@ public static class PropertyGeocodingRegistration
             AllowAutoRedirect = false, MaxConnectionsPerServer = 4, ConnectTimeout = TimeSpan.FromSeconds(5)
         }).RemoveAllLoggers();
         services.AddSingleton<GoogleGeocodingBudget>();
+        services.AddSingleton<PropertyAddressVerification>();
         var testGeocoder = configuration.GetValue<bool>("Geocoding:EnableTestGeocoder");
         if (testGeocoder && !environment.IsDevelopment()
             && !string.Equals(configuration["Deployment:Environment"], "test", StringComparison.OrdinalIgnoreCase))

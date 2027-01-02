@@ -24,6 +24,35 @@ const propertyFields = ['condition','building','constructionAge','view','ceiling
 const searchFields = ['conditions','buildings','constructionAges','views','ceilingHeight','floors','excludeTopFloor','excludeGroundFloorAndBelow','airConditioning','privateGarden'];
 const landPropertyFields=['landType','landPosition','landZone','maxBuildability','maxBuildingHeight','landElectricity','landWater','landGas','landSewer'];
 const landSearchFields=['landTypes','landPositions','landZones','minBuildability','minBuildingHeight','landElectricityOptions','landWaterOptions','landGasOptions','landSewerOptions'];
+async function checkPostalAddressEvidence({buyer,seller}){
+  const input={title:'Korai címellenőrzés API-próba',city:'Debrecen',locationId:'city:Debrecen',type:'Lakás',price:43000000,area:65,
+    rooms:2,wholeRooms:2,halfRooms:0,condition:'Jó',floor:1,buildingFloors:3,images:[],creationRequestId:crypto.randomUUID(),
+    street:'Böszörményi út',streetId:'street:aae22ff8e2d0fa698c0291dc',houseNumber:'1',postalCode:null};
+  // Exercise the actual anonymous HTTP endpoint before an account can save the
+  // draft. The disposable API uses its explicitly synthetic provider, not Google.
+  const first=await call('/property-address/validate',{method:'POST',body:input});
+  assert.ok(first.addressValidation);assert.ok(Date.parse(first.addressValidationExpiresAt)>Date.now());
+  for(const key of ['latitude','longitude','provider','placeId','quality'])assert.equal(Object.hasOwn(first,key),false);
+  const body={...input,postalCode:first.postalCode,addressValidation:first.addressValidation};
+  await call('/properties',{token:seller,method:'POST',body:{...body,creationRequestId:crypto.randomUUID()},status:400});
+  await call('/properties',{token:seller,method:'POST',body:{...body,houseNumber:'2'},status:400});
+  const property=await call('/properties',{token:seller,method:'POST',body,status:201});
+  assert.equal(property.addressDetails.houseNumber,'1');assert.equal(property.addressDetails.provider,'test-fixture');
+  assert.equal(Object.hasOwn(property,'addressValidation'),false,'Transport evidence must never become an entity field.');
+  const adopted=await call('/property-address/validate',{token:seller,method:'POST',body});
+  assert.equal(adopted.addressValidationExpiresAt,first.addressValidationExpiresAt,'Login adoption retains the original evidence lifetime.');
+  assert.equal((await call('/properties',{token:seller,method:'POST',body:{...body,addressValidation:adopted.addressValidation}})).id,property.id,
+    'Refreshing transport evidence cannot break an immutable creation replay.');
+  const existing={...input,creationRequestId:null,propertyId:property.id,houseNumber:'2'};
+  await call('/property-address/validate',{method:'POST',body:existing,status:403});
+  await call('/property-address/validate',{token:buyer,method:'POST',body:existing,status:404});
+  const editedProof=await call('/property-address/validate',{token:seller,method:'POST',body:existing});
+  const edited=await call('/properties/'+property.id,{token:seller,method:'PUT',body:{...input,creationRequestId:null,houseNumber:'2',postalCode:editedProof.postalCode,addressValidation:editedProof.addressValidation}});
+  assert.equal(edited.addressDetails.houseNumber,'2');assert.equal(edited.addressDetails.provider,'test-fixture');
+  const publicDetail=JSON.stringify(await call(`/public/listings/property/${property.publicListingKey}`));
+  for(const key of ['addressValidation','addressValidationExpiresAt','latitude','longitude','placeId'])assert.ok(!publicDetail.includes('"'+key+'"'));
+  await call('/properties/'+property.id,{token:seller,method:'PUT',body:{...input,creationRequestId:null,houseNumber:'2',postalCode:editedProof.postalCode,archived:true}});
+}
 async function checkCommercial({buyer,seller}){
   const types=['Utcai bejáratos','Üzletházon belüli','Udvarban található','Egyéb'];
   const input={title:'Üzlethelyiség API-próba',city:'Debrecen',locationId:'city:Debrecen',type:'Üzlethelyiség',price:43000000,area:1234,
@@ -240,6 +269,7 @@ if (process.argv[3] === '--verify') {
   const land=await checkLand({buyer,seller,baseProperty,searchBody});
   const mapLand=await checkMapLand({buyer,seller});
   const commercial=await checkCommercial({buyer,seller});
+  await checkPostalAddressEvidence({buyer,seller});
   await call('/me/active',{token:buyer,method:'PUT',body:{kind:'search',id:search.id}});
   const fixture={buyer,seller,propertyId:property.id,searchId:search.id,property:restored,search,refinements,land,mapLand,commercial};
   await verify(fixture);

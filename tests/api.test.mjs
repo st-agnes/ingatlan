@@ -1831,7 +1831,7 @@ test('detail decision preflight requests one read-only owner-scoped actionable p
 
 test('early property address validation posts only scoped address data and returns a canonical coordinate-free result',async()=>{
  const input={locationId:'city:Debrecen',street:'Böszörményi út',houseNumber:'1.c.',postalCode:'4027',latitude:47.5,ownerId:'untrusted'};
- const canonical={locationId:'city:Debrecen',city:'Debrecen',district:'',street:'Böszörményi út',streetId:'street:aae22ff8e2d0fa698c0291dc',houseNumber:'1/C',postalCode:'4027'};
+ const canonical={locationId:'city:Debrecen',city:'Debrecen',district:'',street:'Böszörményi út',streetId:'street:aae22ff8e2d0fa698c0291dc',houseNumber:'1/C',postalCode:'4027',addressValidation:'fixture-address-verification',addressValidationExpiresAt:'2099-01-01T00:00:00.000Z'};
  const calls=routes({'/api/property-address/validate':{...canonical,latitude:47.5,geocodingPlaceId:'PRIVATE'}});
  assert.deepEqual(await adapter().validatePropertyAddress(input),canonical);assert.equal(calls.length,1);assert.equal(calls[0].method,'POST');assert.equal(calls[0].headers.Authorization,'Bearer sample-token');
  const body=JSON.parse(calls[0].body);assert.equal(body.streetId,null);assert.equal(body.city,'Debrecen');assert.equal(body.houseNumber,'1.c.');assert.equal(Object.hasOwn(body,'ownerId'),false);assert.equal(Object.hasOwn(body,'latitude'),false);
@@ -1839,7 +1839,7 @@ test('early property address validation posts only scoped address data and retur
  await validatePublicPropertyAddress(input);assert.equal(calls.length,2);assert.equal(calls[1].headers.Authorization,undefined,'An anonymous address check needs no registration or API credential');
 });
 test('early address validation is cancellable and rejects malformed or cross-city response data',async()=>{
- const input={locationId:'city:Debrecen',street:'Böszörményi út',houseNumber:'1/C',postalCode:'4027'},valid={...input,city:'Debrecen',district:'',streetId:'street:aae22ff8e2d0fa698c0291dc'};
+ const input={locationId:'city:Debrecen',street:'Böszörményi út',houseNumber:'1/C',postalCode:'4027'},valid={...input,city:'Debrecen',district:'',streetId:'street:aae22ff8e2d0fa698c0291dc',addressValidation:'fixture-address-verification',addressValidationExpiresAt:'2099-01-01T00:00:00.000Z'};
  for(const invalid of [{...valid,locationId:'city:Szeged'},{...valid,streetId:'forged'},{...valid,street:''},{...valid,houseNumber:''},{...valid,postalCode:'invalid'}]){globalThis.fetch=async()=>response(invalid);await assert.rejects(adapter().validatePropertyAddress(input),/érvénytelen/);}
  let finish,calls=0;globalThis.fetch=async()=>{calls++;return await new Promise(resolve=>{finish=resolve;});};const controller=new AbortController(),pending=adapter().validatePropertyAddress(input,{signal:controller.signal});controller.abort();await assert.rejects(pending,error=>error.code==='API_READ_CANCELLED');finish(response(valid));assert.equal(calls,1);
 });
@@ -1991,4 +1991,31 @@ test('email decision confirmation carries an optional exact incoming source whil
  await api.decide(item,true,{resolveMatch:false,expectedIncomingDecisionId:source.toUpperCase()});assert.equal(writes[1].expectedIncomingDecisionId,source);assert.equal(writes[1].liked,true);
  for(const invalid of ['other','00000000-0000-0000-0000-000000000000',source+'.'])await assert.rejects(api.decide(item,true,{expectedIncomingDecisionId:invalid}));assert.equal(writes.length,2);
  globalThis.fetch=async()=>response({code:'incoming_request_unavailable',message:'Ez a kérelem már nem válaszolható meg.'},409);await assert.rejects(api.decide(item,true,{expectedIncomingDecisionId:source}),error=>error.status===409&&error.code==='INCOMING_REQUEST_UNAVAILABLE');
+});
+
+test('UI postal saves refresh expired or missing evidence before writing while preserving the original address and creation receipt',async()=>{
+ const creationRequestId='55555555-5555-4555-8555-555555555555',data={...exactAddress,title:'Regisztráció alatt várakozó otthon',locationId:'city:Debrecen',street:'Böszörményi út',streetId:'street:aae22ff8e2d0fa698c0291dc',houseNumber:'1/C',postalCode:'4027',price:65,area:60,rooms:2};
+ const evidence={addressValidation:'refreshed-private-evidence',addressValidationExpiresAt:'2099-01-01T00:00:00.000Z'},canonical={...evidence,locationId:data.locationId,city:'Debrecen',district:'',street:data.street,streetId:data.streetId,houseNumber:data.houseNumber,postalCode:data.postalCode};
+ for(const source of [data,{...data,addressValidation:'expired-private-evidence',addressValidationExpiresAt:'2020-01-01T00:00:00Z'}]){
+  let checkpoint;const before=structuredClone(source),calls=routes({'/api/property-address/validate':canonical,'/api/properties':options=>response({id:ids.property,...JSON.parse(options.body)},201)});
+  await adapter().saveEntity('property',source,undefined,{creationRequestId,enforceAddressValidation:true,onAddressValidation:value=>{checkpoint=value;}});
+  assert.deepEqual(calls.map(call=>call.path),['/api/property-address/validate','/api/properties']);assert.deepEqual(checkpoint,evidence);assert.deepEqual(source,before,'Frozen business input is never mutated to refresh transport evidence');
+  const checked=JSON.parse(calls[0].body),written=JSON.parse(calls[1].body);assert.equal(checked.creationRequestId,creationRequestId);assert.equal(written.creationRequestId,creationRequestId);assert.equal(written.addressValidation,evidence.addressValidation);assert.equal(written.houseNumber,data.houseNumber);assert.equal(Object.hasOwn(written,'addressValidationExpiresAt'),false);assert.equal(Object.hasOwn(checked,'latitude'),false);
+ }
+ const calls=routes({'/api/properties':options=>response({id:ids.property,...JSON.parse(options.body)},201)});
+ await adapter().saveEntity('property',{...data,...evidence},undefined,{creationRequestId,enforceAddressValidation:true});assert.equal(calls.length,1,'A current location-step proof needs no second provider call');
+});
+
+test('a rejected or retired address preflight cannot start creation or an owned edit',async()=>{
+ const data={...exactAddress,title:'Címellenőrzésre vár',locationId:'city:Debrecen',street:'Böszörményi út',streetId:'street:aae22ff8e2d0fa698c0291dc',houseNumber:'5',postalCode:'4027',price:65,area:60,rooms:2};
+ const calls=routes({'/api/property-address/validate':()=>response({message:'A megadott cím nem azonosítható pontosan.',code:'PROPERTY_ADDRESS_INVALID'},400)});
+ await assert.rejects(adapter().saveEntity('property',data,ids.property,{enforceAddressValidation:true}),error=>error.addressValidation===true&&error.code==='PROPERTY_ADDRESS_INVALID');assert.equal(calls.length,1);assert.equal(JSON.parse(calls[0].body).propertyId,ids.property);
+ let current=true,checkpoint=0;const guarded=routes({'/api/property-address/validate':()=>{current=false;return response({...data,city:'Debrecen',district:'',addressValidation:'private-evidence',addressValidationExpiresAt:'2099-01-01T00:00:00.000Z'});}});
+ await assert.rejects(adapter().saveEntity('property',data,ids.property,{enforceAddressValidation:true,isCurrent:()=>current,onAddressValidation:()=>{checkpoint++;}}),error=>error.code==='API_READ_CANCELLED');assert.equal(guarded.length,1);assert.equal(checkpoint,0,'A replaced editor cannot checkpoint late evidence or write a property');
+});
+
+test('an uncertain creation checks its immutable receipt before refreshing old address evidence',async()=>{
+ const creationRequestId='55555555-5555-4555-8555-555555555555',data={...exactAddress,title:'Bizonytalan mentés',locationId:'city:Debrecen',price:65,area:60,rooms:2,addressValidation:'expired-evidence',addressValidationExpiresAt:'2020-01-01T00:00:00Z'};
+ const calls=routes({['/api/properties/creation-receipts/'+creationRequestId]:{id:ids.property,ownerId:ids.user,...property},'/api/properties':options=>response({id:ids.property,...JSON.parse(options.body)})});
+ await adapter().saveEntity('property',data,undefined,{creationRequestId,replayingCreation:true,enforceAddressValidation:true});assert.deepEqual(calls.map(call=>call.path),['/api/properties/creation-receipts/'+creationRequestId,'/api/properties']);assert.equal(JSON.parse(calls[1].body).addressValidation,data.addressValidation,'A successful receipt bypasses expired transport evidence without another provider charge');
 });

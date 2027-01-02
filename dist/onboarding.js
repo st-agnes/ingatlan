@@ -98,6 +98,7 @@ export function sanitizeDraftData(value = {}, kind = 'search') {
     if (Array.isArray(items)) result[field]=items.slice(0,field === 'images' ? MAX_PROPERTY_PHOTOS : field === 'locationIds' ? MAX_SEARCH_LOCATIONS : 50).filter(item=>typeof item === 'string' || field === 'floors' && typeof item === 'number' && Number.isFinite(item)).map(item=>typeof item === 'string' ? item.slice(0,field === 'images' ? 2000 : 200) : item);
     else if (typeof items === 'string') result[field]=items.slice(0,field === 'images' ? MAX_PROPERTY_PHOTOS * 2001 : 1000);
   }
+  if(kind==='property'&&value.noPostalAddress!==true&&value.noPostalAddress!=='true'&&typeof value.addressValidation==='string'&&value.addressValidation.length<=4096&&/^[a-zA-Z0-9_-]+$/.test(value.addressValidation)&&Number.isFinite(Date.parse(value.addressValidationExpiresAt))){result.addressValidation=value.addressValidation;result.addressValidationExpiresAt=new Date(value.addressValidationExpiresAt).toISOString();}
   if (Array.isArray(value.locations)) result.locations=safeLocations(value.locations);
   if (kind === 'property' && value.addressDetails && typeof value.addressDetails === 'object') {
     result.addressDetails={};
@@ -111,7 +112,7 @@ export function sanitizeDraftData(value = {}, kind = 'search') {
   if(isLandProperty(result)){const fields=kind==='property'?LAND_PROPERTY_FIELDS:LAND_SEARCH_FIELDS,raw=Object.fromEntries(fields.filter(field=>Object.hasOwn(result,field)).map(field=>[field,result[field]]));Object.assign(result,kind==='property'?normalizePropertyLand(result):normalizeSearchLand(result),raw);}
   else for(const field of [...LAND_PROPERTY_FIELDS,...LAND_SEARCH_FIELDS])delete result[field];
   if(result.type&&!isCommercialProperty(result))for(const field of [...COMMERCIAL_PROPERTY_FIELDS,...COMMERCIAL_SEARCH_FIELDS])delete result[field];
-  if (kind === 'search') for (const field of ['address','neighborhood','street','houseNumber','postalCode','streetId','noPostalAddress','mapLatitude','mapLongitude']) delete result[field];
+  if (kind === 'search') for (const field of ['address','neighborhood','street','houseNumber','postalCode','streetId','noPostalAddress','mapLatitude','mapLongitude','addressValidation','addressValidationExpiresAt']) delete result[field];
   if(kind==='property'&&result.type&&!isLandProperty(result))for(const field of ['noPostalAddress','mapLatitude','mapLongitude'])delete result[field];
   if(kind==='property'&&result.noPostalAddress!==true&&result.noPostalAddress!=='true')for(const field of ['mapLatitude','mapLongitude'])delete result[field];
   return result;
@@ -247,6 +248,7 @@ export function bindDraft(draft,user,{now,allowOwnerChange=false}={}) {
   if (!ownerId.trim()) throw new Error('A vázlat mentéséhez jelentkezz be.');
   const canChangeOwner=allowOwnerChange && ['editing','awaiting-auth'].includes(result.phase);
   if (result.ownerId && result.ownerId !== ownerId && !canChangeOwner) throw new Error('A vázlat másik fiókhoz tartozik. Jelentkezz be a mentéshez használt fiókkal.');
+  if(result.ownerId&&result.ownerId!==ownerId)for(const field of ['data','completedData','creationData'])if(result[field]){const source={...result[field]};delete source.addressValidation;delete source.addressValidationExpiresAt;result[field]=field==='data'?source:freeze(source);}
   result.ownerId=ownerId;return result;
 }
 export function prepareDraftSave(draft,user,{now,photoTerms}={}) {
