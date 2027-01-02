@@ -52,20 +52,62 @@ function wordsFromTsv(tsv){
 }
 
 async function recognize(imageData,core,id,initializing){
- let gray=core.createOcrGray(imageData),image;
- try{
-  // Leptonica reads binary PGM directly: preserve every Gray8 pixel without
-  // RGBA expansion, another canvas, PNG compression or another lossy encoding.
-  const header=new TextEncoder().encode(`P5\n${imageData.width} ${imageData.height}\n255\n`);
-  image=new Uint8Array(header.length+gray.length);image.set(header);image.set(gray,header.length);
-  gray.fill(0);gray=null;
-  const worker=await initializing;report(id,'recognizing',30);
-  let timer;
-  try{
-   const result=await Promise.race([worker.recognize(image,{rotateAuto:false},{text:false,tsv:true,blocks:false}),new Promise((_,reject)=>{timer=setTimeout(()=>{recognizer=null;worker.terminate();reject(safeError());},30000);})]);
-   return wordsFromTsv(result.data.tsv);
-  }finally{clearTimeout(timer);image.fill(0);try{await worker.removeFile('/input');}catch{recognizer=null;await worker.terminate();}}
- }finally{gray?.fill(0);image?.fill(0);}
+ const worker=await initializing;
+ let timer,stopped=false,wordCount=0,passes=0;
+ const stop=()=>{if(stopped)return;stopped=true;recognizer=null;try{Promise.resolve(worker.terminate()).catch(()=>{});}catch{}};
+ const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>{stop();reject(safeError());},30000);});
+ const execute=async()=>{
+  const areas=[],emailAreas=[];let matchChecks=0;
+  // Currency/measurement suffixes qualify numbers, never email addresses.
+  const matches=(words,width,height)=>{
+   const found=core.findContactAreas(words,width,height),at=words.filter(word=>word.text.includes('@')),emails=[],phones=[];
+   for(const area of found){
+    const email=at.some(word=>{if(++matchChecks>8_000_000)throw safeError();return word.bounds.left<area.right&&area.left<word.bounds.right&&word.bounds.top<area.bottom&&area.top<word.bounds.bottom;});
+    (email?emails:phones).push(area);
+   }
+   return {emails,phones};
+  };
+  async function pass(view,mode){
+   let gray=view.data,image;
+   try{
+    if(stopped||++passes>9)throw safeError();
+    const header=new TextEncoder().encode(`P5\n${view.width} ${view.height}\n255\n`);
+    image=new Uint8Array(header.length+gray.length);image.set(header);image.set(gray,header.length);gray.fill(0);gray=null;
+    // Keep the full alphabet: a digits-only recognizer can erase price units.
+    await worker.setParameters({tessedit_pageseg_mode:mode,tessedit_char_whitelist:''});
+    if(stopped)throw safeError();report(id,'recognizing',30+Math.round(30*(passes-1)/9));
+    const result=await worker.recognize(image,{rotateAuto:false},{text:false,tsv:true,blocks:false});
+    if(stopped)throw safeError();
+    const words=wordsFromTsv(result.data.tsv);wordCount+=words.length;if(wordCount>4096)throw safeError();
+    await worker.removeFile('/input');return words;
+   }finally{gray?.fill(0);image?.fill(0);}
+  }
+  // Every image explicitly restores the ordinary sparse-text mode first.
+  const baseline=await pass({data:core.createOcrGray(imageData),width:imageData.width,height:imageData.height},'11');
+  const initial=matches(baseline,imageData.width,imageData.height);areas.push(...initial.phones);emailAreas.push(...initial.emails);baseline.length=0;
+  const candidates=core.findOcrLineCandidates(imageData);
+  if(!Array.isArray(candidates)||candidates.length>4)throw safeError();
+  for(const candidate of candidates){
+   if(stopped)throw safeError();
+   const view=core.createOcrLineView(imageData,candidate),words=await pass(view,'7');
+   const found=matches(words,view.width,view.height),local=found.phones;emailAreas.push(...core.mapOcrLineAreas(found.emails,view,imageData.width,imageData.height));words.length=0;
+   const mapped=core.mapOcrLineAreas(local,view,imageData.width,imageData.height);
+   const region=core.mapOcrLineAreas([{left:0,top:0,right:view.width,bottom:view.height}],view,imageData.width,imageData.height)[0];
+   const overlaps=region&&areas.some(area=>area.left<region.right&&region.left<area.right&&area.top<region.bottom&&region.top<area.bottom);
+   if(local.length||overlaps){
+    // An isolated ink color can hide a differently colored Ft/m² suffix.
+    const context=core.createOcrLineView(imageData,candidate,{isolate:'context'}),contextWords=await pass(context,'7');
+    const sourceWords=contextWords.map(word=>({...word,bounds:core.mapOcrLineAreas([word.bounds],context,imageData.width,imageData.height)[0]})).filter(word=>word.bounds);
+    areas.push(...mapped);
+    const kept=core.filterContactAreasWithContext(areas,sourceWords,imageData.width,imageData.height);areas.length=0;areas.push(...kept);contextWords.length=sourceWords.length=0;
+   }
+   if(areas.length+emailAreas.length>4096)throw safeError();
+  }
+  return core.mergeContactAreas(areas.concat(emailAreas),imageData.width,imageData.height);
+ };
+ try{return await Promise.race([execute(),deadline]);}
+ catch(error){stop();throw error;}
+ finally{clearTimeout(timer);}
 }
 
 async function encodedVariant(source,name,maxEdge,type,quality,white=false){
@@ -100,7 +142,7 @@ self.addEventListener('message',async event=>{
   canvas=new OffscreenCanvas(width,height);const context=canvas.getContext('2d',{willReadFrequently:true});if(!context)throw safeError();
   context.imageSmoothingEnabled=true;context.imageSmoothingQuality='high';context.drawImage(decoded.image,0,0,width,height);decoded.release();decoded=null;
   pixels=context.getImageData(0,0,width,height);const fingerprint=core.createPhotoFingerprint(pixels);
-  const words=await recognize(pixels,core,id,initializing),areas=core.findContactAreas(words,width,height);core.redactContactAreas(pixels,areas);words.length=0;context.putImageData(pixels,0,0);pixels.data.fill(0);pixels=null;
+  const areas=await recognize(pixels,core,id,initializing);core.redactContactAreas(pixels,areas);context.putImageData(pixels,0,0);pixels.data.fill(0);pixels=null;
   report(id,'encoding',65);
   const variants=[];
   variants.push(await encodedVariant(canvas,'gallery.webp',1920,'image/webp',.82));
