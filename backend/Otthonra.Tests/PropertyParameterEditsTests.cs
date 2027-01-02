@@ -152,7 +152,7 @@ public sealed class PropertyParameterEditsTests
             nameof(PropertyInput.Archived), nameof(PropertyInput.CreationRequestId), nameof(PropertyInput.PhotoCapacity),
             nameof(PropertyInput.PhotoPurchaseCredits), nameof(PropertyInput.City), nameof(PropertyInput.District),
             nameof(PropertyInput.Neighborhood), nameof(PropertyInput.Address), nameof(PropertyInput.SecondaryHeatingType),
-            nameof(PropertyInput.SharedGarden) };
+            nameof(PropertyInput.SharedGarden), nameof(PropertyInput.AddressValidation) };
         var aliases = new Dictionary<string, string>(StringComparer.Ordinal) {
             [nameof(PropertyInput.ConstructionAge)] = nameof(Property.ConstructionYear),
             [nameof(PropertyInput.MapLatitude)] = nameof(Property.Position),
@@ -165,6 +165,21 @@ public sealed class PropertyParameterEditsTests
         var unknown = typeof(PropertyInput).GetProperties().Where(member => !exempt.Contains(member.Name)
             && !material.Contains(aliases.GetValueOrDefault(member.Name, member.Name))).Select(member => member.Name);
         Assert.Empty(unknown);
+    }
+
+    [Fact]
+    public void RefreshingAddressEvidenceDoesNotSpendAMaterialEdit()
+    {
+        var input = new PropertyInput("Világos otthon", "Debrecen", null, null, null, "Világos ingatlan.",
+            "Lakás", 60_000_000m, 60m, 3m, 2, "Jó", "Tégla", null, false, [],
+            LocationId: "city:Debrecen", WholeRooms: 3, HalfRooms: 0, BuildingFloors: 5,
+            Street: "Böszörményi út", StreetId: "street:aae22ff8e2d0fa698c0291dc", HouseNumber: "1/C", PostalCode: "4027");
+        var current = new Property(); Rules.Apply(current, input);
+        foreach (var proof in new[] { "first-private-evidence", "refreshed-private-evidence" })
+        {
+            var proposed = Copy(current); Rules.Apply(proposed, input with { AddressValidation = proof });
+            Assert.False(PropertyParameterEdits.HasMaterialChanges(current, proposed));
+        }
     }
 
     [Fact]
