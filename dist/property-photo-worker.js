@@ -1,6 +1,6 @@
 /* One private processing worker. No original pixels or OCR text cross back to the page. */
 'use strict';
-const base=new URL('./',self.location.href),vendor=new URL('vendor/photo-ocr/',base);
+const base=new URL('./',self.location.href),vendor=new URL('vendor/photo-scene-ocr/',base);
 let modules,recognizer,busy=false;
 const safeError=()=>Object.assign(new Error('A fénykép helyi feldolgozása nem sikerült. Próbáld újra.'),{code:'PHOTO_PROCESSING_FAILED'});
 const report=(id,phase,percent)=>self.postMessage({type:'progress',id,progress:{phase,percent}});
@@ -21,93 +21,82 @@ async function sourceHash(file){
 async function ocr(id){
  if(!recognizer){
   report(id,'loading',0);
-  if(!self.Tesseract)importScripts(new URL('tesseract.min.js',vendor).href);
-  const simd=WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,96,0,1,123,3,2,1,0,10,10,1,8,0,65,0,253,15,253,98,11]));
-  recognizer=self.Tesseract.createWorker('eng',1,{
-   workerPath:new URL('worker.min.js',vendor).href,
-   corePath:new URL(simd?'tesseract-core-simd-lstm.js':'tesseract-core-lstm.js',vendor).href,
-   langPath:vendor.href,workerBlobURL:false,cachePath:'lakaspiac-photo-eng-fast-4.1-v1',gzip:true,
-   logger:()=>{},errorHandler:()=>{}
-  },{load_system_dawg:'0',load_freq_dawg:'0',load_unambig_dawg:'0',load_punc_dawg:'0',load_number_dawg:'0',load_bigram_dawg:'0'}).then(async worker=>{
-   await worker.setParameters({tessedit_pageseg_mode:'11',user_defined_dpi:'150',classify_enable_learning:'0',debug_file:'/dev/null'});
-   return worker;
-  }).catch(reason=>{recognizer=null;throw reason;});
+  recognizer=import(new URL('property-photo-scene-ocr.js',base).href).then(module=>module.createSceneOcr()).catch(reason=>{recognizer=null;throw reason;});
  }
  return recognizer;
 }
 
-function wordsFromTsv(tsv){
- if(typeof tsv!=='string'||tsv.length>2*1024*1024)throw safeError();
- const words=[],lines=new Map();
- for(const line of tsv.split('\n').slice(1)){
-  const fields=line.replace(/\r$/,'').split('\t');if(fields[0]!=='5')continue;
-  const text=fields.slice(11).join('\t').trim();if(!text)continue;
-  if(text.length>256||words.length>=4096)throw safeError();
-  const key=fields.slice(1,5).join(':');if(!lines.has(key))lines.set(key,lines.size+1);
-  const [left,top,width,height]=fields.slice(6,10).map(Number);
-  if(![left,top,width,height].every(Number.isFinite)||width<=0||height<=0)throw safeError();
-  words.push({text,bounds:{left,top,right:left+width,bottom:top+height},lineId:lines.get(key),confidence:Number(fields[10])});
+const coveredBy=(bounds,areas)=>areas.some(area=>area.left<=bounds.left+1&&area.top<=bounds.top+1&&area.right>=bounds.right-1&&area.bottom>=bounds.bottom-1);
+function retryRegions(words,areas){
+ const regions=[];
+ for(const word of words){
+  if(coveredBy(word.bounds,areas))continue;
+  const text=word.text.trim(),compact=text.replace(/\s/gu,''),digits=compact.replace(/\D/gu,''),email=text.includes('@');
+  if(!email&&(/(?:^|[^\p{L}])(?:Ft|HUF|EUR|USD|GBP|m2|m²|nm|millió|million)(?:$|[^\p{L}\p{N}])|[%€$£]/iu.test(text)||/^(?:\d{4}[./-]\d{1,2}[./-]\d{1,2}|\d{1,2}[./-]\d{1,2}[./-]\d{4})\.?$/u.test(compact)))continue;
+  const angle=Number.isFinite(word.angle)?word.angle:0,uncertain=Number.isFinite(word.confidence)&&word.confidence<.9;
+  const vertical=Math.abs(Math.cos(angle))<.5&&compact.length>=2;
+  if(email||vertical||digits.length>=5||digits.length>=2&&(/^(?:\+|00|06)/u.test(compact)||uncertain)||uncertain&&compact.length>=2&&Math.abs(angle)>Math.PI/18)regions.push({...word.bounds,angle});
  }
- return words;
+ return regions;
 }
 
 async function recognize(imageData,core,id,initializing){
- const worker=await initializing;
- let timer,stopped=false,wordCount=0,passes=0;
- const stop=()=>{if(stopped)return;stopped=true;recognizer=null;try{Promise.resolve(worker.terminate()).catch(()=>{});}catch{}};
+ const engine=await initializing,expires=performance.now()+30000;
+ let timer,stopped=false,words,wordCount=0,matchChecks=0,progress=30;
+ const stop=()=>{if(stopped)return;stopped=true;recognizer=null;try{Promise.resolve(engine.release()).catch(()=>{});}catch{}};
  const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>{stop();reject(safeError());},30000);});
+ const check=()=>{if(stopped||performance.now()>=expires)throw safeError();};
  const execute=async()=>{
-  const areas=[],emailAreas=[];let matchChecks=0;
-  // Currency/measurement suffixes qualify numbers, never email addresses.
-  const matches=(words,width,height)=>{
-   const found=core.findContactAreas(words,width,height),at=words.filter(word=>word.text.includes('@')),emails=[],phones=[];
-   for(const area of found){
-    const email=at.some(word=>{if(++matchChecks>8_000_000)throw safeError();return word.bounds.left<area.right&&area.left<word.bounds.right&&word.bounds.top<area.bottom&&area.top<word.bounds.bottom;});
-    (email?emails:phones).push(area);
+  let result=[],pending=[],rotations=[0];
+  for(let pass=0;pass<rotations.length;pass++){
+   check();
+   words=await engine.recognize(imageData,{rotation:rotations[pass],deadline:expires,onProgress:percent=>{
+    if(stopped||!Number.isFinite(percent))return;
+    const value=(pass===0?30:45+(pass-1)*5)+Math.round((pass===0?15:5)*Math.max(0,Math.min(100,percent))/100);
+    progress=Math.max(progress,value);report(id,'recognizing',progress);
+   }});
+   check();if(!Array.isArray(words)||(wordCount+=words.length)>4096)throw safeError();
+   // Each orientation is one independent pass; never join alternative reads.
+   const parse=()=>{
+    const areas=core.findContactAreas(words,imageData.width,imageData.height),multiline=core.findMultilineContactAreas(words,imageData.width,imageData.height);
+    const at=words.filter(word=>word.text.includes('@')),emails=[],phones=[];
+    for(const area of areas){
+     const email=at.some(word=>{if(++matchChecks>8_000_000)throw safeError();return word.bounds.left<area.right&&area.left<word.bounds.right&&word.bounds.top<area.bottom&&area.top<word.bounds.bottom;});
+     (email?emails:phones).push(area);
+    }
+    const retained=core.filterContactAreasWithContext(phones,words,imageData.width,imageData.height);
+    return core.mergeContactAreas(retained.concat(emails,multiline),imageData.width,imageData.height);
+   };
+   let found=parse();
+   const partialHead=word=>{
+    const compact=word.text.replace(/\s/gu,''),digits=compact.replace(/\D/gu,'');
+    return !coveredBy(word.bounds,result.concat(found))&&digits.length>=2&&digits.length<=7&&/^(?:\+|00|06)[\d()[\]./\-]*$/u.test(compact);
+   };
+   if(words.some(partialHead)){
+    check();if(typeof engine.recoverPhoneTails!=='function')throw safeError();
+    const tails=await engine.recoverPhoneTails(imageData,words,{deadline:expires,acceptHead:partialHead,acceptCandidate:({head,tail})=>{
+     check();const areas=core.findMultilineContactAreas(words.concat(tail),imageData.width,imageData.height);
+     return coveredBy(head.bounds,areas)&&coveredBy(tail.bounds,areas);
+    }});
+    check();if(!Array.isArray(tails)||tails.length>4||(wordCount+=tails.length)>4096)throw safeError();
+    if(tails.length){words.push(...tails);found=parse();}tails.length=0;
    }
-   return {emails,phones};
-  };
-  async function pass(view,mode){
-   let gray=view.data,image;
-   try{
-    if(stopped||++passes>9)throw safeError();
-    const header=new TextEncoder().encode(`P5\n${view.width} ${view.height}\n255\n`);
-    image=new Uint8Array(header.length+gray.length);image.set(header);image.set(gray,header.length);gray.fill(0);gray=null;
-    // Keep the full alphabet: a digits-only recognizer can erase price units.
-    await worker.setParameters({tessedit_pageseg_mode:mode,tessedit_char_whitelist:''});
-    if(stopped)throw safeError();report(id,'recognizing',30+Math.round(30*(passes-1)/9));
-    const result=await worker.recognize(image,{rotateAuto:false},{text:false,tsv:true,blocks:false});
-    if(stopped)throw safeError();
-    const words=wordsFromTsv(result.data.tsv);wordCount+=words.length;if(wordCount>4096)throw safeError();
-    await worker.removeFile('/input');return words;
-   }finally{gray?.fill(0);image?.fill(0);}
-  }
-  // Every image explicitly restores the ordinary sparse-text mode first.
-  const baseline=await pass({data:core.createOcrGray(imageData),width:imageData.width,height:imageData.height},'11');
-  const initial=matches(baseline,imageData.width,imageData.height);areas.push(...initial.phones);emailAreas.push(...initial.emails);baseline.length=0;
-  const candidates=core.findOcrLineCandidates(imageData);
-  if(!Array.isArray(candidates)||candidates.length>4)throw safeError();
-  for(const candidate of candidates){
-   if(stopped)throw safeError();
-   const view=core.createOcrLineView(imageData,candidate),words=await pass(view,'7');
-   const found=matches(words,view.width,view.height),local=found.phones;emailAreas.push(...core.mapOcrLineAreas(found.emails,view,imageData.width,imageData.height));words.length=0;
-   const mapped=core.mapOcrLineAreas(local,view,imageData.width,imageData.height);
-   const region=core.mapOcrLineAreas([{left:0,top:0,right:view.width,bottom:view.height}],view,imageData.width,imageData.height)[0];
-   const overlaps=region&&areas.some(area=>area.left<region.right&&region.left<area.right&&area.top<region.bottom&&region.top<area.bottom);
-   if(local.length||overlaps){
-    // An isolated ink color can hide a differently colored Ft/m² suffix.
-    const context=core.createOcrLineView(imageData,candidate,{isolate:'context'}),contextWords=await pass(context,'7');
-    const sourceWords=contextWords.map(word=>({...word,bounds:core.mapOcrLineAreas([word.bounds],context,imageData.width,imageData.height)[0]})).filter(word=>word.bounds);
-    areas.push(...mapped);
-    const kept=core.filterContactAreasWithContext(areas,sourceWords,imageData.width,imageData.height);areas.length=0;areas.push(...kept);contextWords.length=sourceWords.length=0;
+   result=core.mergeContactAreas(result.concat(found),imageData.width,imageData.height);
+   if(pass===0){
+    pending=retryRegions(words,result);
+    if(pending.length){
+     const angle=pending.reduce((chosen,region)=>Math.abs(region.angle)>Math.abs(chosen)?region.angle:chosen,0);
+     rotations.push(...(Math.abs(Math.cos(angle))<.5?[90,45,-45]:angle<0?[45,-45,90]:[-45,45,90]));
+    }
    }
-   if(areas.length+emailAreas.length>4096)throw safeError();
+   words.length=0;words=null;check();
+   if(!pending.length||pending.every(region=>coveredBy(region,result)))break;
   }
-  return core.mergeContactAreas(areas.concat(emailAreas),imageData.width,imageData.height);
+  return result;
  };
  try{return await Promise.race([execute(),deadline]);}
  catch(error){stop();throw error;}
- finally{clearTimeout(timer);}
+ finally{clearTimeout(timer);if(Array.isArray(words))words.length=0;}
 }
 
 async function encodedVariant(source,name,maxEdge,type,quality,white=false){
@@ -135,7 +124,7 @@ self.addEventListener('message',async event=>{
  try{
   if(typeof OffscreenCanvas!=='function'||typeof createImageBitmap!=='function'||typeof WebAssembly!=='object')throw safeError();
   const [input,core]=await load(id);input.validatePropertyPhotoFile(file);report(id,'preparing',5);
-  // Download/initialize the one OCR engine while the source is hashed/decoded.
+  // Download/initialize the one OCR runtime while the source is hashed/decoded.
   const initializing=ocr(id);initializing.catch(()=>{});
   const sourceSha256=await sourceHash(file);decoded=await input.decodePropertyPhoto(file);
   const ratio=Math.min(1,1920/Math.max(decoded.width,decoded.height)),width=Math.max(1,Math.round(decoded.width*ratio)),height=Math.max(1,Math.round(decoded.height*ratio));
@@ -152,8 +141,8 @@ self.addEventListener('message',async event=>{
   self.postMessage({type:'result',id,result:{version:1,sourceSha256,width,height,fingerprint,variants}});
  }catch{
   // Never wait for a cold model download to report a bad source file. The
-  // coordinator immediately terminates this worker and its child on error.
-  if(recognizer){recognizer.then(worker=>worker.terminate()).catch(()=>{});recognizer=null;}
+  // coordinator immediately terminates this worker and its WASM heap on error.
+  if(recognizer){recognizer.then(engine=>engine.release()).catch(()=>{});recognizer=null;}
   self.postMessage({type:'error',id,code:'PHOTO_PROCESSING_FAILED',message:'A fénykép helyi feldolgozása nem sikerült. Próbáld újra.'});
  }finally{pixels?.data.fill(0);decoded?.release();if(canvas){canvas.width=0;canvas.height=0;}busy=false;}
 });

@@ -4,3 +4,7 @@ data/neighborhoods/**/*.pdf binary
 data/neighborhoods/**/*.png binary
 data/neighborhoods/**/*.gz binary
 downloads/neighborhoods/*.zip binary
+
+# Preserve the independently pinned OCR release bytes, including upstream spacing.
+dist/vendor/photo-scene-ocr/** -text -filter
+dist/vendor/photo-scene-ocr/ort-wasm-simd-threaded.mjs whitespace=-blank-at-eol

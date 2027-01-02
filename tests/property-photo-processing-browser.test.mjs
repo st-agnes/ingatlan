@@ -1,6 +1,6 @@
-/** Real same-origin Tesseract/WASM and codecs: synthetic contacts, never user photos. */
+/** Real same-origin scene models/WASM and codecs: synthetic contacts, never user photos. */
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
+import {readFile,writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
@@ -65,6 +65,64 @@ async function overlayFixture(page,{controls}={}){
  },{controls});
 }
 
+function broadOcrCases(){
+ const cases=[];
+const add=(id,dimension,options={})=>cases.push({id,dimension,text:['06 70 123 4567'],color:'#153bff',angle:0,style:'print',background:'scene',positive:true,...options});
+const colors={blue:'#153bff',cyan:'#00cbe8',green:'#26c44c',red:'#f31838',magenta:'#de22bd',orange:'#f18b13',yellow:'#ffe800',white:'#ffffff',black:'#121212',gray:'#858585',purple:'#6f2bc2',brown:'#754326'};
+for(const [name,color] of Object.entries(colors))for(const style of ['print','drawn'])add(`hue-${name}-${style}`,'hue',{color,style});
+for(const angle of [-90,-45,-25,-10,0,10,25,45,90])for(const style of ['print','drawn'])add(`slope-${angle}-${style}`,'slope',{angle,style,color:'#e52d3a'});
+for(const style of ['print','drawn'])for(const [name,text] of [['two-phone',['06 70','123 4567']],['three-phone',['+36','70 123','4567']]])add(`layout-${name}-${style}`,'multiline',{style,text,color:'#213de5'});
+for(const angle of [0,25,-25,90])add(`email-${angle}`,'email',{text:['agent@example.test'],angle,color:'#2537ca'});
+for(const text of [['agent@','example.test'],['agent','@example.test']])add(`email-multi-${cases.length}`,'multiline-email',{text,color:'#131313'});
+for(const [name,color,background] of [['dark-light','#151515','light'],['light-dark','#efefef','dark'],['pale-white','#ffffff','light'],['gray-light','#858585','light'],['gray-dark','#858585','dark'],['blue-light','#253be5','light']])for(const style of ['print','drawn'])add(`contrast-${name}-${style}`,'contrast',{color,background,style});
+for(const angle of [-90,-45,-25,25,45,90])for(const [layout,text,style] of [['two-phone',['06 70','123 4567'],'print'],['three-phone',['+36','70 123','4567'],'print'],['two-drawn',['06 70','123 4567'],'drawn'],['email',['agent@','example.test'],'print']])add(`rotated-multiline-${layout}-${angle}`,'rotated-multiline',{angle,text,style,color:'#233be5'});
+for(const [name,text] of [['phone-unit',['06 70 m2','123 4567 Ft']],['date-price',['2026. 01. 03.','70 123 4567 Ft']],['international-area',['+36','70 123','4567 m2']],['counts',['35 m2','25 m2','06 db','70 cm']]])add(`negative-multiline-${name}`,'negative-multiline',{text,color:'#233be5',positive:false});
+for(const angle of [-90,-45,-25,25,45,90])add(`negative-rotated-multiline-unit-${angle}`,'negative-rotated-multiline',{angle,text:['+36','70 123','4567 m2'],color:'#233be5',positive:false});
+for(const [name,text] of [['price',['70 123 4567 Ft']],['area',['70 123 4567 m2']],['date',['2026. 01. 03.']],['label',['HOME SWEET HOME']],['dimensions',['35 m2 + 25 m2']],['year',['2025 / 1986 / 2000']]])for(const color of ['#173bff','#f31838','#ffffff'])add(`negative-${name}-${color.slice(1)}`,'negative',{text,color,positive:false});
+
+ return cases;
+}
+
+async function broadFixture(page,spec){
+ return page.evaluate(async spec=>{
+  const width=1200,height=900,canvas=document.createElement('canvas'),mask=document.createElement('canvas');canvas.width=mask.width=width;canvas.height=mask.height=height;
+  const c=canvas.getContext('2d'),m=mask.getContext('2d');
+  if(spec.background==='light'||spec.background==='dark'){c.fillStyle=spec.background==='light'?'#d7d9de':'#252a31';c.fillRect(0,0,width,height);}
+  else{const gradient=c.createLinearGradient(0,0,width,height);gradient.addColorStop(0,'#a6aeb2');gradient.addColorStop(.4,'#748288');gradient.addColorStop(1,'#3e5b54');c.fillStyle=gradient;c.fillRect(0,0,width,height);for(let i=0;i<35;i++){c.fillStyle=i%2?'rgba(230,225,210,.08)':'rgba(20,40,40,.08)';c.fillRect((i*179)%width,(i*97)%height,80+i%7*17,40+i%5*21);}c.strokeStyle='rgba(200,190,170,.15)';c.lineWidth=4;for(let i=0;i<4;i++)c.strokeRect(70+i*280,120,190,600);}
+  // Independent hand-drawn paths: wavy lean, varied baseline, no OCR font.
+  const paths={
+   '0':'M42 5 C5 0 -7 33 1 77 C6 109 47 113 64 79 C83 43 78 1 42 5 Z',
+   '1':'M5 25 L29 6 L28 105 M9 105 L51 105',
+   '2':'M2 25 C7 -6 65 -4 68 25 C73 52 15 76 1 103 L72 103',
+   '3':'M3 8 C49 -6 79 25 37 47 C84 49 79 103 12 105',
+   '4':'M52 5 L2 68 L72 68 M53 5 L52 107',
+   '5':'M66 6 L9 6 L5 49 C75 30 88 106 9 104',
+   '6':'M64 8 C23 -9 -12 95 26 106 C66 122 90 65 54 51 C29 39 5 66 8 81',
+   '7':'M-1 7 L71 7 L20 107',
+   '8':'M37 50 C-10 37 -6 4 38 3 C78 2 81 39 37 50 C-12 59 -6 108 35 108 C79 109 87 69 37 50',
+   '9':'M59 34 C60 3 19 -8 3 25 C-14 66 51 77 63 36 C62 67 43 104 8 109',
+   '+':'M3 51 L65 51 M34 17 L34 84'
+  };
+  const lineHeight=spec.style==='drawn'?130:105,nominalWidth=spec.style==='drawn'?Math.max(...spec.text.map(t=>[...t].reduce((n,ch)=>n+(ch===' '?35:80),0))):Math.max(...spec.text.map(t=>{m.font='bold 80px Arial';return m.measureText(t).width;}));
+  const maxWidth=spec.angle%180===0?1020:spec.angle%90===0?740:850,scale=Math.min(1,maxWidth/nominalWidth);
+  function draw(ctx,color){ctx.save();ctx.translate(width/2,height/2);ctx.rotate(spec.angle*Math.PI/180);ctx.scale(scale,scale);ctx.fillStyle=color;ctx.strokeStyle=color;ctx.lineWidth=7;ctx.lineCap='round';ctx.lineJoin='round';
+   for(let line=0;line<spec.text.length;line++){const text=spec.text[line],y=(line-(spec.text.length-1)/2)*lineHeight;
+    if(spec.style==='drawn'){let x=-nominalWidth/2;for(let i=0;i<text.length;i++){const ch=text[i];if(paths[ch]){ctx.save();ctx.translate(x,y-55+[0,3,-2,4,-3,1][i%6]);ctx.rotate((i%3-1)*.025);ctx.transform(1,0,.03*(i%2),1,0,0);ctx.stroke(new Path2D(paths[ch]));ctx.restore();}x+=ch===' '?35:80;}}
+    else{ctx.font='bold 80px Arial';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(text,0,y);}
+   }ctx.restore();
+  }
+  draw(c,spec.color);draw(m,'#ffffff');const d=m.getImageData(0,0,width,height).data,points=[];let minX=width,minY=height,maxX=0,maxY=0;
+  // Sample solid ink at 3px spacing: coverage reflects complete text, not just 1 hit.
+  for(let y=0;y<height;y+=3)for(let x=0;x<width;x+=3)if(d[(y*width+x)*4+3]>160){points.push([x,y]);minX=Math.min(minX,x);maxX=Math.max(maxX,x);minY=Math.min(minY,y);maxY=Math.max(maxY,y);}
+  const blob=await new Promise(r=>canvas.toBlob(r,'image/png'));
+  window.__photoSource=new File([blob],`synthetic-${spec.id}.png`,{type:'image/png'});
+  window.__photoOriginal=c.getImageData(0,0,width,height);window.__photoCoordinateWidth=width;
+  window.__photoRegions=[{name:'contact',x:minX,y:minY,w:maxX-minX+1,h:maxY-minY+1}];
+  window.__photoInkPoints=points;
+  return {width,height};
+ },spec);
+}
+
 async function run(page){
  return page.evaluate(async()=>{
   const {processPropertyPhoto}=await import('/property-photo-processing.js');
@@ -90,7 +148,8 @@ async function run(page){
     variants.push({name:variant.name,type:variant.file.type,bytes:variant.file.size,declaredBytes:variant.bytes,hashMatches:actualHash===variant.sha256,width:canvas.width,height:canvas.height,energy:Object.fromEntries(regions.map(r=>[r.name,energy(pixels,r)])),originalEnergy:Object.fromEntries(regions.map(r=>[r.name,energy(reference,r)]))});canvas.width=canvas.height=0;
    }
    original.width=original.height=0;
-   return {ms:Math.round(performance.now()-start),ticks,phases,contactAreas:window.__photoContactAreas,sourceHashMatches:result.sourceSha256===expectedHash,fingerprintMatches:JSON.stringify(result.fingerprint)===JSON.stringify(expectedFingerprint),width:result.width,height:result.height,variants};
+   const points=window.__photoInkPoints,areas=window.__photoContactAreas||[],inkCoverage=Array.isArray(points)?points.filter(([x,y])=>areas.some(a=>x>=a.left&&x<a.right&&y>=a.top&&y<a.bottom)).length/points.length:null;
+   return {ms:Math.round(performance.now()-start),ticks,phases,contactAreas:window.__photoContactAreas,inkCoverage,sourceHashMatches:result.sourceSha256===expectedHash,fingerprintMatches:JSON.stringify(result.fingerprint)===JSON.stringify(expectedFingerprint),width:result.width,height:result.height,variants};
   }finally{clearInterval(timer);}
  });
 }
@@ -127,7 +186,8 @@ try{
    assert.ok(variant.energy.normal>2,`${variant.name} ordinary lettering remains legible: ${variant.energy.normal}`);
   }
   assert.deepEqual(result.variants.map(x=>x.width),[1600,480,1200]);
-  assert.ok(main.requests.some(x=>x.url.endsWith('eng.traineddata.gz')),'Real model is fetched from the app');
+  assert.ok(main.requests.some(x=>x.url.endsWith('ppocrv5-mobile-det.onnx')),'Real scene detector is fetched from the app');
+  assert.ok(main.requests.some(x=>x.url.endsWith('ppocrv6-small-rec.onnx')),'Real handwriting recognizer is fetched from the app');
   assert.ok(main.requests.some(x=>x.url.endsWith('.wasm')),'Real OCR WASM executes');
   assert.ok(main.requests.every(x=>x.method==='GET'),'No original pixels are submitted to a server');
   assert.deepEqual(main.errors,[]);
@@ -178,6 +238,33 @@ try{
    }
    console.log(`Real OCR preserves ${color} price/date/measurement/ordinary-label controls, including mixed-color units (${controls.ms}ms).`);
   }
+  const broadCases=broadOcrCases(),broadRecords=[],broadFailures=[];let positive=0,negative=0,broadMs=0;
+  for(const spec of broadCases){
+   let broad;try{
+   await broadFixture(main.page,spec);broad=await run(main.page);broadMs+=broad.ms;
+   assert.equal(broad.sourceHashMatches,true,`${spec.id}: source identity unchanged`);
+   assert.equal(broad.fingerprintMatches,true,`${spec.id}: original-scene fingerprint unchanged`);
+   assert.equal(broad.variants.length,3,`${spec.id}: all derivatives completed`);
+   if(spec.positive){
+    positive++;
+    assert.ok(broad.inkCoverage>=.98,`${spec.id}: the complete synthetic contact is inside redaction regions (${broad.inkCoverage})`);
+   }else{
+    negative++;
+    assert.deepEqual(broad.contactAreas,[],`${spec.id}: ordinary property text has no redaction regions`);
+   }
+   for(const variant of broad.variants){
+    assert.equal(variant.hashMatches,true,`${spec.id}: ${variant.name} hash`);
+    assert.equal(variant.bytes,variant.declaredBytes,`${spec.id}: ${variant.name} length`);
+    if(spec.positive)assert.ok(variant.energy.contact<variant.originalEnergy.contact*.5,`${spec.id}: ${variant.name} contact strokes removed (${variant.energy.contact} / ${variant.originalEnergy.contact})`);
+    else assert.ok(variant.energy.contact>variant.originalEnergy.contact*(variant.name==='thumb.webp'?.6:.7),`${spec.id}: ${variant.name} ordinary text preserved`);
+   }
+   }catch(error){broadFailures.push({id:spec.id,message:error.message});}
+   finally{broadRecords.push({id:spec.id,dimension:spec.dimension,positive:spec.positive,...(broad||{})});}
+  }
+  // Optional local/CI diagnostic artifact contains only generated synthetic cases.
+  if(process.env.PHOTO_OCR_REPORT)await writeFile(process.env.PHOTO_OCR_REPORT,JSON.stringify({cases:broadRecords,failures:broadFailures},null,2));
+  assert.deepEqual(broadFailures,[],`Broad scene OCR regressions: ${broadFailures.map(f=>`${f.id}: ${f.message}`).join('\n')}`);
+  console.log(`Broad real-model scene OCR: ${positive} printed/drawn/color/contrast/angle/multiline contacts masked in all3derivatives; ${negative} price/date/area/label controls preserved (${Math.round(broadMs/1000)}s).`);
   assert.ok(main.requests.every(x=>x.method==='GET'),'Every OCR pass keeps the original pixels on this device');
   assert.deepEqual(main.errors,[]);
  }finally{await main.context.close();}

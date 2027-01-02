@@ -164,22 +164,21 @@ export const SOURCE_OWNERS = Object.freeze({
     'dist/property-photo-processing.js',
     'dist/property-photo-processing-core.js',
     'dist/property-photo-worker.js',
-    'dist/vendor/photo-ocr/LICENSE-js-sha256.txt',
-    'dist/vendor/photo-ocr/LICENSE-leptonica.txt',
-    'dist/vendor/photo-ocr/LICENSE-tesseract-core.txt',
-    'dist/vendor/photo-ocr/LICENSE-tesseract-js.md',
-    'dist/vendor/photo-ocr/LICENSE-tesseract.txt',
-    'dist/vendor/photo-ocr/eng.traineddata.gz',
-    'dist/vendor/photo-ocr/provenance.json',
-    'dist/vendor/photo-ocr/sha256.min.js',
-    'dist/vendor/photo-ocr/tesseract-core-lstm.js',
-    'dist/vendor/photo-ocr/tesseract-core-lstm.wasm',
-    'dist/vendor/photo-ocr/tesseract-core-simd-lstm.js',
-    'dist/vendor/photo-ocr/tesseract-core-simd-lstm.wasm',
-    'dist/vendor/photo-ocr/tesseract.min.js',
-    'dist/vendor/photo-ocr/tesseract.min.js.LICENSE.txt',
-    'dist/vendor/photo-ocr/worker.min.js',
-    'dist/vendor/photo-ocr/worker.min.js.LICENSE.txt',
+    'dist/property-photo-scene-ocr.js',
+    'dist/vendor/photo-scene-ocr/provenance.json',
+    'dist/vendor/photo-scene-ocr/ort.wasm.min.mjs',
+    'dist/vendor/photo-scene-ocr/ort-wasm-simd-threaded.mjs',
+    'dist/vendor/photo-scene-ocr/ort-wasm-simd-threaded.wasm',
+    'dist/vendor/photo-scene-ocr/LICENSE-onnxruntime.txt',
+    'dist/vendor/photo-scene-ocr/ThirdPartyNotices-onnxruntime.txt',
+    'dist/vendor/photo-scene-ocr/LICENSE-paddleocr.txt',
+    'dist/vendor/photo-scene-ocr/sha256.min.js',
+    'dist/vendor/photo-scene-ocr/LICENSE-js-sha256.txt',
+    'dist/vendor/photo-scene-ocr/ppocrv5-mobile-det.onnx',
+    'dist/vendor/photo-scene-ocr/ppocrv5-mobile-det.yml',
+    'dist/vendor/photo-scene-ocr/ppocrv6-small-rec.onnx',
+    'dist/vendor/photo-scene-ocr/ppocrv6-small-rec.yml',
+    'dist/vendor/photo-scene-ocr/ppocrv6-small-rec-dict.json',
     'dist/vendor/photo-webp/LICENSE',
     'dist/vendor/photo-webp/codec.js',
     'dist/vendor/photo-webp/codec/enc/webp_enc.js',
@@ -230,6 +229,7 @@ export const SOURCE_OWNERS = Object.freeze({
 // Explicit conservative ownership distinguishes reviewed full dependencies from
 // an accidentally omitted new UI/test file. Research tests remain full-only.
 export const FULL_VALIDATION_PATHS = Object.freeze([
+  '.gitattributes', // Checkout byte policy affects pinned data and release artifacts.
   'dist/data/credit-pricing.json', 'scripts/generate-credit-pricing.mjs',
   'backend/Otthonra.Api/PropertyAddressValidation.cs',
   'backend/Otthonra.Api/PropertyMapLocation.cs',
@@ -294,10 +294,31 @@ const retiredServerPhotoPaths = new Set([
   'backend/Otthonra.PhotoBench/Otthonra.PhotoBench.csproj', 'backend/Otthonra.PhotoBench/Program.cs',
   'scripts/benchmark-photo-ocr.mjs'
 ]);
+// The retired Tesseract paths still select client checks for deletions/renames;
+// they are deliberately outside the inventory of files required to exist.
+const retiredClientOcrPaths = new Set([
+  'dist/vendor/photo-ocr/LICENSE-js-sha256.txt',
+  'dist/vendor/photo-ocr/LICENSE-leptonica.txt',
+  'dist/vendor/photo-ocr/LICENSE-tesseract-core.txt',
+  'dist/vendor/photo-ocr/LICENSE-tesseract-js.md',
+  'dist/vendor/photo-ocr/LICENSE-tesseract.txt',
+  'dist/vendor/photo-ocr/eng.traineddata.gz',
+  'dist/vendor/photo-ocr/provenance.json',
+  'dist/vendor/photo-ocr/sha256.min.js',
+  'dist/vendor/photo-ocr/tesseract-core-lstm.js',
+  'dist/vendor/photo-ocr/tesseract-core-lstm.wasm',
+  'dist/vendor/photo-ocr/tesseract-core-simd-lstm.js',
+  'dist/vendor/photo-ocr/tesseract-core-simd-lstm.wasm',
+  'dist/vendor/photo-ocr/tesseract.min.js',
+  'dist/vendor/photo-ocr/tesseract.min.js.LICENSE.txt',
+  'dist/vendor/photo-ocr/worker.min.js',
+  'dist/vendor/photo-ocr/worker.min.js.LICENSE.txt'
+]);
 export function classifyPath(path) {
   if (!validPath(path)) return {kind: 'unknown'};
   if (instructionPath(path)) return {kind: 'ignored'};
   if (policyPath(path)) return {kind: 'policy'};
+  if (retiredClientOcrPaths.has(path)) return {kind: 'selected', owner: ownership(['static-checks'], ['workspace', 'onboarding'])};
   if (FULL_VALIDATION_PATHS.includes(path) || retiredServerPhotoPaths.has(path)) return {kind: 'full'};
   const owner = (Object.hasOwn(TEST_OWNERS, path) ? TEST_OWNERS[path] : null)
     ?? (Object.hasOwn(SOURCE_OWNERS, path) ? SOURCE_OWNERS[path] : null)

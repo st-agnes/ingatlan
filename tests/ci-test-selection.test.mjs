@@ -171,14 +171,14 @@ test('removed server OCR and benchmark paths retain conservative deletion covera
 });
 
 test('client photo processing and every pinned worker, model and encoder asset have exact frontend ownership',async()=>{
- const paths=['dist/property-photo-input.js','dist/property-photo-processing.js','dist/property-photo-processing-core.js','dist/property-photo-worker.js'];
+ const paths=['dist/property-photo-input.js','dist/property-photo-processing.js','dist/property-photo-processing-core.js','dist/property-photo-worker.js','dist/property-photo-scene-ocr.js'];
  async function visit(directory){for(const entry of await readdir(new URL(directory+'/',root),{withFileTypes:true})){const path=directory+'/'+entry.name;if(entry.isDirectory())await visit(path);else if(entry.isFile())paths.push(path);}}
- for(const directory of ['dist/vendor/photo-ocr','dist/vendor/photo-webp'])await visit(directory);
+ for(const directory of ['dist/vendor/photo-scene-ocr','dist/vendor/photo-webp'])await visit(directory);
  for(const path of paths){const plan=selected(path);assert.equal(classifyPath(path).kind,'selected',path);assert.deepEqual(plan.jobs,['static-checks','browser-tests'],path);assert.deepEqual(plan.browserGroups,['workspace','onboarding'],path);assert.equal(plan.backendMode,'none',path);}
  assert.deepEqual(selected('tests/property-photo-processing-core.test.mjs').jobs,['static-checks']);
  assert.deepEqual(selected('tests/property-photo-processing-browser.test.mjs').browserGroups,['workspace']);
  const workflow=await readFile(new URL('.github/workflows/ci.yml',root),'utf8');assert.match(workflow,/node(?: --test)? tests\/property-photo-processing-core\.test\.mjs/,'The classified core regression must actually run in static checks');
- for(const path of ['dist/vendor/photo-ocr/unreviewed.js','dist/vendor/photo-webp/codec/enc/unreviewed.wasm']){assert.equal(classifyPath(path).kind,'unknown');fullCoverage(selected(path));}
+ for(const path of ['dist/vendor/photo-scene-ocr/unreviewed.js','dist/vendor/photo-webp/codec/enc/unreviewed.wasm']){assert.equal(classifyPath(path).kind,'unknown');fullCoverage(selected(path));}
 });
 
 test('duplicate detection and edit restrictions explicitly retain backend and database coverage', () => {
