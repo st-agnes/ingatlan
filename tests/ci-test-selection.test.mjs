@@ -200,7 +200,7 @@ test('removed server OCR and benchmark paths retain conservative deletion covera
 });
 
 test('client photo processing and every pinned worker, model and encoder asset have exact frontend ownership',async()=>{
- const paths=['dist/property-photo-input.js','dist/property-photo-processing.js','dist/property-photo-processing-core.js','dist/property-photo-worker.js','dist/property-photo-scene-ocr.js','dist/property-photo-policy.js'];
+ const paths=['scripts/prepare-photo-detector.py','scripts/prepare-photo-recognizer.py','dist/property-photo-input.js','dist/property-photo-processing.js','dist/property-photo-processing-core.js','dist/property-photo-worker.js','dist/property-photo-scene-ocr.js','dist/property-photo-runtime.js','dist/property-photo-policy.js'];
  async function visit(directory){for(const entry of await readdir(new URL(directory+'/',root),{withFileTypes:true})){const path=directory+'/'+entry.name;if(entry.isDirectory())await visit(path);else if(entry.isFile())paths.push(path);}}
  for(const directory of ['dist/vendor/photo-scene-ocr','dist/vendor/photo-webp'])await visit(directory);
  for(const path of paths){const plan=selected(path);assert.equal(classifyPath(path).kind,'selected',path);assert.deepEqual(plan.jobs,['static-checks','browser-tests'],path);assert.deepEqual(plan.browserGroups,['workspace','onboarding',...OCR_BROWSER_GROUP_IDS],path);assert.equal(plan.backendMode,'none',path);}

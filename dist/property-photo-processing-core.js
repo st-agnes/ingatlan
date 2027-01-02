@@ -332,45 +332,57 @@ export function filterContactAreasWithContext(areas,contextWords,width,height){
  });
 }
 
-function boxBlur(source,destination,width,height,radius,vertical){
- const lines=vertical?width:height,length=vertical?height:width,step=vertical?width*4:4,lineStep=vertical?4:width*4,window=radius*2+1;
+// Each horizontal or vertical pass reads only its own line. Snapshot that
+// line before writing over it, keeping the image stride for partial rectangles.
+function boxBlur(data,linePixels,first,rowStride,width,height,radius,vertical){
+ const lines=vertical?width:height,length=vertical?height:width,step=vertical?rowStride:4,lineStep=vertical?4:rowStride,window=radius*2+1;
  for(let line=0;line<lines;line++){
-  const start=line*lineStep;let red=0,green=0,blue=0,alpha=0;
-  for(let offset=-radius;offset<=radius;offset++){const index=start+Math.max(0,Math.min(length-1,offset))*step;red+=source[index];green+=source[index+1];blue+=source[index+2];alpha+=source[index+3];}
+  const start=first+line*lineStep;let red=0,green=0,blue=0,alpha=0;
   for(let position=0;position<length;position++){
-   const index=start+position*step;destination[index]=Math.round(red/window);destination[index+1]=Math.round(green/window);destination[index+2]=Math.round(blue/window);destination[index+3]=Math.round(alpha/window);
-   const removed=start+Math.max(0,position-radius)*step,added=start+Math.min(length-1,position+radius+1)*step;
-   red+=source[added]-source[removed];green+=source[added+1]-source[removed+1];blue+=source[added+2]-source[removed+2];alpha+=source[added+3]-source[removed+3];
+   const index=start+position*step,target=position*4;
+   linePixels[target]=data[index];linePixels[target+1]=data[index+1];linePixels[target+2]=data[index+2];linePixels[target+3]=data[index+3];
+  }
+  for(let offset=-radius;offset<=radius;offset++){const index=Math.max(0,Math.min(length-1,offset))*4;red+=linePixels[index];green+=linePixels[index+1];blue+=linePixels[index+2];alpha+=linePixels[index+3];}
+  for(let position=0;position<length;position++){
+   const index=start+position*step;data[index]=Math.round(red/window);data[index+1]=Math.round(green/window);data[index+2]=Math.round(blue/window);data[index+3]=Math.round(alpha/window);
+   const removed=Math.max(0,position-radius)*4,added=Math.min(length-1,position+radius+1)*4;
+   red+=linePixels[added]-linePixels[removed];green+=linePixels[added+1]-linePixels[removed+1];blue+=linePixels[added+2]-linePixels[removed+2];alpha+=linePixels[added+3]-linePixels[removed+3];
   }
  }
 }
-function blurArea(data,imageWidth,area){
- const width=area.right-area.left,height=area.bottom-area.top,pixels=new Uint8ClampedArray(width*height*4),scratch=new Uint8ClampedArray(pixels.length);
+function blurArea(data,imageWidth,area,linePixels){
+ const width=area.right-area.left,height=area.bottom-area.top,first=(area.top*imageWidth+area.left)*4,rowStride=imageWidth*4;
  let red=0,green=0,blue=0,count=0;const stepX=Math.max(1,Math.floor(width/24)),stepY=Math.max(1,Math.floor(height/24));
- try{
-  for(let y=0;y<height;y++)for(let x=0;x<width;x++){
-   const source=((area.top+y)*imageWidth+area.left+x)*4,target=(y*width+x)*4,alpha=data[source+3];
-   pixels[target]=Math.round(data[source]*alpha/255);pixels[target+1]=Math.round(data[source+1]*alpha/255);pixels[target+2]=Math.round(data[source+2]*alpha/255);pixels[target+3]=alpha;
-   if(y%stepY===0&&x%stepX===0){if(alpha){red+=data[source];green+=data[source+1];blue+=data[source+2];}count++;}
-  }
-  red=Math.floor(red/count);green=Math.floor(green/count);blue=Math.floor(blue/count);
-  const sigma=Math.max(12,Math.min(128,height*.9));
-  let lower=Math.floor(Math.sqrt(4*sigma*sigma+1));if(lower%2===0)lower--;
-  const lowerPasses=Math.round((12*sigma*sigma-3*lower*lower-12*lower-9)/(-4*lower-4));
-  for(let pass=0;pass<3;pass++){const radius=((pass<lowerPasses?lower:lower+2)-1)/2;boxBlur(pixels,scratch,width,height,radius,false);boxBlur(scratch,pixels,width,height,radius,true);}
-  const wash=192/255,keep=1-wash;
-  for(let y=0;y<height;y++)for(let x=0;x<width;x++){
-   const source=(y*width+x)*4,target=((area.top+y)*imageWidth+area.left+x)*4,alpha=wash+pixels[source+3]/255*keep;
-   data[target]=Math.round((red*wash+pixels[source]*keep)/alpha);data[target+1]=Math.round((green*wash+pixels[source+1]*keep)/alpha);data[target+2]=Math.round((blue*wash+pixels[source+2]*keep)/alpha);data[target+3]=Math.round(alpha*255);
-  }
- }finally{pixels.fill(0);scratch.fill(0);}
+ for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+  const at=first+y*rowStride+x*4,alpha=data[at+3];
+  // Sample the original color before premultiplying its channels in place.
+  if(y%stepY===0&&x%stepX===0){if(alpha){red+=data[at];green+=data[at+1];blue+=data[at+2];}count++;}
+  data[at]=Math.round(data[at]*alpha/255);data[at+1]=Math.round(data[at+1]*alpha/255);data[at+2]=Math.round(data[at+2]*alpha/255);
+ }
+ red=Math.floor(red/count);green=Math.floor(green/count);blue=Math.floor(blue/count);
+ const sigma=Math.max(12,Math.min(128,height*.9));
+ let lower=Math.floor(Math.sqrt(4*sigma*sigma+1));if(lower%2===0)lower--;
+ const lowerPasses=Math.round((12*sigma*sigma-3*lower*lower-12*lower-9)/(-4*lower-4));
+ for(let pass=0;pass<3;pass++){
+  const radius=((pass<lowerPasses?lower:lower+2)-1)/2;
+  boxBlur(data,linePixels,first,rowStride,width,height,radius,false);
+  boxBlur(data,linePixels,first,rowStride,width,height,radius,true);
+ }
+ const wash=192/255,keep=1-wash;
+ for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+  const at=first+y*rowStride+x*4,alpha=wash+data[at+3]/255*keep;
+  data[at]=Math.round((red*wash+data[at]*keep)/alpha);data[at+1]=Math.round((green*wash+data[at+1]*keep)/alpha);data[at+2]=Math.round((blue*wash+data[at+2]*keep)/alpha);data[at+3]=Math.round(alpha*255);
+ }
 }
 
 /** Areas from findContactAreas already include padding. Merge first; sample only each disjoint crop. */
 export function redactContactAreas(image,areas){
  const {data,width,height}=imagePixels(image);if(!Array.isArray(areas)||areas.length>MAX_WORDS)throw invalid();
  const clipped=areas.map(area=>clip(area,width,height)).filter(area=>area.right>area.left&&area.bottom>area.top),merged=mergeAreas(clipped,budget());
- for(const area of merged)blurArea(data,width,area);
+ if(!merged.length)return;
+ const linePixels=new Uint8ClampedArray(Math.max(width,height)*4);
+ try{for(const area of merged)blurArea(data,width,area,linePixels);}
+ finally{linePixels.fill(0);}
 }
 
 function resizeOpaque(source,width,height,targetWidth,targetHeight,rgba){

@@ -307,6 +307,8 @@ PaddlePaddle PP-OCRv5 mobile detector and PP-OCRv6 small recognizer: Apache-2.0.
 Official pinned model and dictionary sources, revisions and SHA256 hashes:
 vendor/photo-scene-ocr/provenance.json.
 Full upstream license: vendor/photo-scene-ocr/LICENSE-paddleocr.txt.
+Modifications by lakáspiac.com: the detector evaluates two blocks in four
+channel groups. The recognizer index references the original model bytes.
 The recognizer character dictionary is derived from the pinned inference.yml
 without reordering characters; no trained weights are modified.
 

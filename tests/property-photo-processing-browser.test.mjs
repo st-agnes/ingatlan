@@ -254,6 +254,7 @@ try{
   assert.deepEqual(broadFailures,[],`Broad scene OCR regressions: ${broadFailures.map(f=>`${f.id}: ${f.message}`).join('\n')}`);
   console.log(`Broad real-model scene OCR: ${positive} printed/drawn/color/contrast/angle/multiline contacts masked in all3derivatives; ${negative} price/date/area/label controls preserved (${Math.round(broadMs/1000)}s).`);
   assert.ok(main.requests.some(x=>x.url.endsWith('ppocrv5-mobile-det.onnx')),'Every shard fetches the real scene detector');
+  assert.ok(main.requests.some(x=>x.url.endsWith('ppocrv6-small-rec-index.onnx')),'Every shard loads the graph with external weights');
   assert.ok(main.requests.some(x=>x.url.endsWith('ppocrv6-small-rec.onnx')),'Every shard fetches the real recognizer');
   assert.ok(main.requests.some(x=>x.url.endsWith('.wasm')),'Every shard executes real OCR WASM');
   assert.ok(main.requests.every(x=>x.method==='GET'),'Every OCR pass keeps the original pixels on this device');

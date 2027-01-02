@@ -23,23 +23,19 @@ codeFiles.add('credit-pricing.js');
 codeFiles.add('email-account.js');
 codeFiles.add('email-notification-entry.js');
 for(const name of ['commercial-attributes.js','photo-upload-progress.js','photo-upload-progress.css'])codeFiles.add(name);
-for (const name of ['property-photo-editor.js', 'property-photo-editor.css', 'property-photo-drafts.js', 'property-photo-gallery.js', 'property-photo-gallery.css', 'property-photo-policy.js', 'property-photo-input.js', 'property-photo-processing.js', 'property-photo-processing-core.js', 'property-photo-worker.js', 'property-photo-scene-ocr.js']) codeFiles.add(name);
+for (const name of ['property-photo-editor.js', 'property-photo-editor.css', 'property-photo-drafts.js', 'property-photo-gallery.js', 'property-photo-gallery.css', 'property-photo-policy.js', 'property-photo-input.js', 'property-photo-processing.js', 'property-photo-processing-core.js', 'property-photo-worker.js', 'property-photo-scene-ocr.js','property-photo-runtime.js']) codeFiles.add(name);
 // Pin reviewed OCR/encoder bytes independently of each shipped provenance manifest.
 export const PHOTO_PROCESSING_VENDOR_RELEASES = Object.freeze({
   "photo-scene-ocr": {
     "metadata": {
       "schemaVersion": 1,
-      "runtime": "onnxruntime-web 1.23.2 (MIT), one-thread WASM, proxy disabled",
+      "runtime": "onnxruntime-web 1.23.2 (MIT), one-thread WASM with direct OCR tensor access",
       "detector": "PaddlePaddle PP-OCRv5_mobile_det_onnx e6f4fa85f00e168c862bc462aebca69eef9b3d3d (Apache-2.0)",
       "recognizer": "PaddlePaddle PP-OCRv6_small_rec_onnx b8f84f0b80c529de40b4fbb3544b84fa7233a513 (Apache-2.0)",
       "dictionary": "Derived without changing character order from pinned recognition inference.yml: CTC blank at0, character_dict then space, 18710 classes",
       "npmIntegrity": "sha512-T09JUtMn+CZLk3mFwqiH0lgQf+4S7+oYHHtk6uhaYAAJI95bTcKi5bOOZYwORXfS/RLZCjDDEXGWIuOCAFlEjg=="
     },
     "files": {
-      "ort.wasm.min.mjs": {
-        "bytes": 49856,
-        "sha256": "69751720f611e37d1ce2fa3c6ebaa80f949014752636c5f8887a63d40feadcc7"
-      },
       "ort-wasm-simd-threaded.mjs": {
         "bytes": 20321,
         "sha256": "90a557d15c02bac4504d95b67f431d8594635ed2a0a62a7f2cd83d090ff91d3e"
@@ -69,12 +65,16 @@ export const PHOTO_PROCESSING_VENDOR_RELEASES = Object.freeze({
         "sha256": "0fea2e0cffe72ee17adc25c42e55daf5c87c6e9cd5b3362ee4213890bda0ee7c"
       },
       "ppocrv5-mobile-det.onnx": {
-        "bytes": 4826518,
-        "sha256": "a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d"
+        "bytes": 4832716,
+        "sha256": "e37426019953304348d63367363c7d4aac12f00dbb9227870d955ccb4684c6f5"
       },
       "ppocrv5-mobile-det.yml": {
         "bytes": 903,
         "sha256": "98069072e1b6b37d727fd9d9f11725faa46d6ea0de012f2ed26caea011c37699"
+      },
+      "ppocrv6-small-rec-index.onnx": {
+        "bytes": 130342,
+        "sha256": "f14e1f04073af0e61a48460e13f243f71a51da13900d5b5cd041dde4efa249d3"
       },
       "ppocrv6-small-rec.onnx": {
         "bytes": 21159378,

@@ -34,30 +34,34 @@ function prepareSource(image,sourceCanvas){
   return {canvas,owned:true,color};
  }catch(error){releaseSurface(canvas);throw error;}
 }
-function normalizedTensor(ort,canvas,detector){
+function infer(session,canvas,detector,ensureActive,read){
+ const {width,height}=canvas,size=width*height,mean=[.485,.456,.406],std=[.229,.224,.225];
  const context=canvas.getContext('2d',{willReadFrequently:true});if(!context)throw failed();
- const pixels=context.getImageData(0,0,canvas.width,canvas.height),size=canvas.width*canvas.height,values=new Float32Array(3*size),mean=[.485,.456,.406],std=[.229,.224,.225];
- try{
-  // Paddle's pinned inference.yml specifies BGR, channel-first float32.
-  for(let channel=0;channel<3;channel++)for(let at=0;at<size;at++){
-   const value=pixels.data[4*at+2-channel]/255;
-   values[channel*size+at]=detector?(value-mean[channel])/std[channel]:(value-.5)/.5;
-  }
-  return new ort.Tensor('float32',values,[1,3,canvas.height,canvas.width]);
- }catch(error){values.fill(0);throw error;}
- finally{pixels.data.fill(0);}
+ ensureActive();
+ return session.run(width,height,values=>{
+  // Write normalized BGR directly into the runtime's NCHW buffer.
+  const pixels=context.getImageData(0,0,width,height);
+  try{
+   for(let channel=0;channel<3;channel++)for(let at=0;at<size;at++){
+    const value=pixels.data[4*at+2-channel]/255;
+    values[channel*size+at]=detector?(value-mean[channel])/std[channel]:(value-.5)/.5;
+   }
+  }finally{pixels.data.fill(0);}
+  ensureActive();
+ },(output,scratch)=>{ensureActive();return read(output,scratch);});
 }
-function disposeTensor(tensor){if(tensor){try{if(ArrayBuffer.isView(tensor.data))tensor.data.fill(0);}finally{tensor.dispose();}}}
-function disposeOutputs(outputs){if(outputs)for(const tensor of Object.values(outputs))disposeTensor(tensor);}
-
 /* DB probability-map components define line proposals independently of ink color.
  * Their principal axis deskews arbitrary line angles; each proposal is expanded
  * by the DB area/perimeter distance before sampling the original RGB image. */
-function detectedLines(output){
+function detectedLines(output,scratch){
  if(!output||!(output.data instanceof Float32Array)||output.dims.length!==4||output.dims[0]!==1||output.dims[1]!==1)throw failed();
  const [, ,height,width]=output.dims;
  if(!Number.isInteger(width)||!Number.isInteger(height)||width<1||height<1||width>DETECTION_EDGE||height>DETECTION_EDGE||output.data.length!==width*height)throw failed();
- const values=output.data,visited=new Uint8Array(values.length),queue=new Int32Array(values.length),lines=[];
+ // Detection is complete. Reuse its input for the component queue and flags.
+ const values=output.data;
+ if(scratch.byteLength<5*values.length)throw failed();
+ const queue=new Int32Array(scratch.buffer,scratch.byteOffset,values.length),visited=scratch.subarray(values.length*4,values.length*5),lines=[];
+ visited.fill(0);
  try{
   for(let start=0;start<values.length;start++){
    if(!Number.isFinite(values[start]))throw failed();
@@ -190,40 +194,38 @@ function recognizedGeometry(line,result,view,matrix,width,height){
 }
 
 export async function createSceneOcr(){
- const ort=await import(new URL('ort.wasm.min.mjs',vendor).href);
- ort.env.wasm.numThreads=1;ort.env.wasm.proxy=false;ort.env.wasm.wasmPaths=vendor.href;ort.env.logLevel='error';
+ const {createPhotoRuntime}=await import('./property-photo-runtime.js');
+ const open=await createPhotoRuntime();
  let detector,recognizer,dictionary,closed=false,busy=false;
  try{
-  detector=await ort.InferenceSession.create(new URL('ppocrv5-mobile-det.onnx',vendor).href,{executionProviders:['wasm'],graphOptimizationLevel:'all'});
-  recognizer=await ort.InferenceSession.create(new URL('ppocrv6-small-rec.onnx',vendor).href,{executionProviders:['wasm'],graphOptimizationLevel:'all'});
+  detector=await open(new URL('ppocrv5-mobile-det.onnx',vendor),4832716);
+  recognizer=await open(new URL('ppocrv6-small-rec-index.onnx',vendor),130342,{file:'ppocrv6-small-rec.onnx',bytes:21159378});
   const response=await fetch(new URL('ppocrv6-small-rec-dict.json',vendor));if(!response.ok)throw failed();dictionary=await response.json();
   if(!Array.isArray(dictionary)||dictionary.length!==18710||dictionary.some(character=>typeof character!=='string'||character.length>16))throw failed();
  }catch(error){await Promise.allSettled([detector?.release(),recognizer?.release()]);throw failed();}
- async function inferLine(canvas,ensureActive){
-  let input,outputs;
-  try{ensureActive();input=normalizedTensor(ort,canvas,false);outputs=await recognizer.run({[recognizer.inputNames[0]]:input});ensureActive();return decodeLine(outputs[recognizer.outputNames[0]],dictionary);}
-  finally{disposeOutputs(outputs);disposeTensor(input);}
+ function inferLine(canvas,ensureActive){
+  return infer(recognizer,canvas,false,ensureActive,output=>decodeLine(output,dictionary));
  }
  return {
   async recognize(image,{onProgress=()=>{},rotation=0,deadline=performance.now()+30_000,sourceCanvas}={}){
    if(closed||busy||!Number.isFinite(deadline)||![0,45,-45,90].includes(rotation))throw failed();validate(image);deadline=Math.min(deadline,performance.now()+30_000);
    const ensureActive=()=>{if(closed||performance.now()>=deadline)throw failed();};ensureActive();busy=true;
-   let source,work,input,outputs,sourceOwned=true;const words=[];
+   let source,work,sourceOwned=true;const words=[];
    try{
     const prepared=prepareSource(image,sourceCanvas),color=prepared.color;source=prepared.canvas;sourceOwned=prepared.owned;
-    const detection=detectorSurface(source,color,rotation);work=detection.canvas;input=normalizedTensor(ort,work,true);ensureActive();outputs=await detector.run({[detector.inputNames[0]]:input});ensureActive();
-    const proposals=detectedLines(outputs[detector.outputNames[0]]),scaleX=work.width/proposals.width,scaleY=work.height/proposals.height,toSource=detection.toSource,matrix={a:toSource.a*scaleX,b:toSource.b*scaleX,c:toSource.c*scaleY,d:toSource.d*scaleY,e:toSource.e,f:toSource.f};
-    disposeOutputs(outputs);outputs=null;disposeTensor(input);input=null;releaseSurface(work);work=null;onProgress(20);let characters=0;
+    const detection=detectorSurface(source,color,rotation);work=detection.canvas;
+    const proposals=infer(detector,work,true,ensureActive,detectedLines),scaleX=work.width/proposals.width,scaleY=work.height/proposals.height,toSource=detection.toSource,matrix={a:toSource.a*scaleX,b:toSource.b*scaleX,c:toSource.c*scaleY,d:toSource.d*scaleY,e:toSource.e,f:toSource.f};
+    releaseSurface(work);work=null;onProgress(20);let characters=0;
     for(let at=0;at<proposals.lines.length;at++){
      ensureActive();let line=proposals.lines[at],crop;
      try{
-      let view=lineSurface(source,line,matrix);crop=view.canvas;let result=await inferLine(crop,ensureActive);
+      let view=lineSurface(source,line,matrix);crop=view.canvas;let result=inferLine(crop,ensureActive);
       // A principal axis has no reading direction. Near-vertical lines are
       // especially ambiguous; choose one complete, full-alphabet reading,
       // never concatenate the two orientation hypotheses.
       if(Math.abs(Math.cos(line.angle))<.5||result.confidence<.9){
        const reverse={...line,angle:line.angle+Math.PI},other=lineSurface(source,reverse,matrix);
-       try{const alternative=await inferLine(other.canvas,ensureActive);if(alternative.confidence>result.confidence){releaseSurface(crop);crop=other.canvas;view=other;line=reverse;result=alternative;}else releaseSurface(other.canvas);}
+       try{const alternative=inferLine(other.canvas,ensureActive);if(alternative.confidence>result.confidence){releaseSurface(crop);crop=other.canvas;view=other;line=reverse;result=alternative;}else releaseSurface(other.canvas);}
        catch(error){releaseSurface(other.canvas);throw error;}
       }
       characters+=result.text.length;if(characters>MAX_CHARACTERS)throw failed();
@@ -233,7 +235,7 @@ export async function createSceneOcr(){
     }
     ensureActive();return words;
    }catch(error){words.length=0;throw failed();}
-   finally{disposeOutputs(outputs);disposeTensor(input);releaseSurface(work);if(sourceOwned)releaseSurface(source);busy=false;}
+   finally{releaseSurface(work);if(sourceOwned)releaseSurface(source);busy=false;}
   },
   async recoverPhoneTails(image,words,{onProgress=()=>{},deadline=performance.now()+30_000,acceptHead=()=>true,acceptCandidate,sourceCanvas}={}){
    if(closed||busy||!Number.isFinite(deadline)||typeof acceptHead!=='function'||typeof acceptCandidate!=='function'||!Array.isArray(words)||words.length>MAX_LINES)throw failed();validate(image);deadline=Math.min(deadline,performance.now()+30_000);
@@ -258,7 +260,7 @@ export async function createSceneOcr(){
       ensureActive();const line={cx:offset,cy:step,width:span,baseWidth:0,height:1.2,angle:0},visible=sourceGeometry(line,matrix,image.width,image.height);let crop;
       if(visible.bounds.right<=visible.bounds.left||visible.bounds.bottom<=visible.bounds.top)continue;
       try{
-       const view=lineSurface(source,line,matrix);crop=view.canvas;const result=await inferLine(crop,ensureActive);if(!result.text)continue;
+       const view=lineSurface(source,line,matrix);crop=view.canvas;const result=inferLine(crop,ensureActive);if(!result.text)continue;
        // Undetected pixels use conservative CTC span padding. The caller must
        // confirm a complete phone and retain every current-pass unit context.
        const geometry=recognizedGeometry(line,result,view,matrix,image.width,image.height),tail={text:result.text,confidence:result.confidence,...geometry,lineId:head.lineId+'-tail'};tail.layoutQuad=tail.quad;

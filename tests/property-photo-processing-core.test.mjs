@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import test from 'node:test';
 import {findContactAreas,findMultilineContactAreas,redactContactAreas,createPhotoFingerprint,mergeContactAreas,filterContactAreasWithContext} from '../dist/property-photo-processing-core.js';
 
@@ -272,6 +273,15 @@ test('redaction changes only padded merged contact crops and strongly removes gl
  assert.ok(changed>9000);assert.ok(maximum-minimum<65,`Remaining stroke contrast is ${maximum-minimum}`);assert.deepEqual(pixel(rgba,350,130),[25,60,110,0]);
 });
 
+test('line blur preserves all bytes for clipped, overlapping and disjoint translucent crops',()=>{
+ const width=193,height=107,bytes=new Uint8Array(width*height*4+8).fill(0xa5);
+ const data=new Uint8ClampedArray(bytes.buffer,3,width*height*4);
+ for(let i=0;i<data.length;i++)data[i]=(i*37+(i>>>5))&255;
+ redactContactAreas({width,height,data},[rectangle(-7,9,47,44),rectangle(37,13,91,58),rectangle(133,36,202,110)]);
+ // The full-crop implementation in 5aa59940 produced this digest, including both guards.
+ assert.equal(createHash('sha256').update(bytes).digest('hex'),'4b313f6198a36d2b801053e96815b9c751892f5f56ebed329244eabec2838a80');
+});
+
 test('blur clamping covers image edges and alpha while overlapping input areas are sampled once',()=>{
  const source=image(64,40,(x,y)=>[(x+y)%2*255,0,255,x<20?0:180]),first={...source,data:source.data.slice()},second={...source,data:source.data.slice()};
  const areas=[rectangle(-20,-10,35,30),rectangle(25,0,100,45)];redactContactAreas(first,areas);redactContactAreas(second,[rectangle(0,0,64,40)]);
@@ -518,10 +528,19 @@ async function sourceOwnershipHarness({sourceKind='opaque',failInference=false,f
   };}
   getContext(){return this.context;}
  }
- class Tensor{constructor(type,data,dims){this.type=type;this.data=data;this.dims=dims;}dispose(){this.disposed=true;}}
- const fakeOrt={env:{wasm:{}},Tensor,InferenceSession:{async create(url){const detector=String(url).includes('-det.onnx');return {inputNames:['input'],outputNames:['output'],async run(values){if(failInference)throw new Error('Synthetic private inference failure');const [, ,height,width]=values.input.dims;return {output:new Tensor('float32',new Float32Array(detector?height*width:18710),detector?[1,1,height,width]:[1,1,18710])};},async release(){state.released++;}};}}};
+ const fakeOrt={async createPhotoRuntime(){
+  return async url=>{
+   const detector=String(url).includes('-det.onnx');
+   return {run(width,height,write,read){
+    const input=new Float32Array(3*width*height);
+    write(input);
+    if(failInference)throw new Error('Synthetic private inference failure');
+    return read({data:new Float32Array(detector?height*width:18710),dims:detector?[1,1,height,width]:[1,1,18710]},new Uint8Array(input.buffer));
+   },release(){state.released++;}};
+  };
+ }};
  const context={URL,Uint8ClampedArray,Uint8Array,Float32Array,Int32Array,OffscreenCanvas:Canvas,performance:{now:()=>0},fakeOrt,fetch:async()=>({ok:true,json:async()=>Array(18710).fill('a')})};
- const executable=source.replace('import.meta.url',JSON.stringify('https://synthetic.invalid/property-photo-scene-ocr.js')).replace("import(new URL('ort.wasm.min.mjs',vendor).href)",'Promise.resolve(fakeOrt)').replace('export async function createSceneOcr(','async function createSceneOcr(');
+ const executable=source.replace('import.meta.url',JSON.stringify('https://synthetic.invalid/property-photo-scene-ocr.js')).replace("import('./property-photo-runtime.js')",'Promise.resolve(fakeOrt)').replace('export async function createSceneOcr(','async function createSceneOcr(');
  runPhotoWorkerSource(executable+'\nglobalThis.makeEngine=createSceneOcr;',context,{timeout:1000});
  const engine=await context.makeEngine(),input=image(160,120,()=>[30,60,90,255]);if(sourceKind==='alpha')input.data[3]=254;
  const parent=new Canvas(input.width,input.height);state.parent=parent;
@@ -548,4 +567,49 @@ test('scene errors release only owned sources, including failures before prepara
   assert.equal(harness.parent.width,160);assert.equal(harness.parent.height,120);assert.equal(harness.parent.puts,0);assert.equal(harness.parent.fills,0);
   assert.ok(harness.canvases.filter(canvas=>canvas!==harness.parent).every(canvas=>canvas.width===0&&canvas.height===0),'Even an owned canvas whose preparation throws before return is released');await harness.engine.release();
  });
+});
+
+test('direct OCR binding reacquires memory after growth, wipes tensors and rejects partial downloads',async()=>{
+ const source=await readPhotoWorkerSource(new URL('../dist/property-photo-runtime.js',import.meta.url),'utf8');
+ const memory=new WebAssembly.Memory({initial:1,maximum:4}),released=[],freed=[];
+ const native={
+  PTR_SIZE:4,get HEAPU8(){return new Uint8Array(memory.buffer);},get HEAPU32(){return new Uint32Array(memory.buffer);},
+  _OrtInit:()=>0,stackSave:()=>32,stackAlloc(){const offset=this.next;this.next+=16;return offset;},stackRestore(at){this.next=at;},next:32,
+  _malloc:()=>512,_free(at){freed.push(at);},_OrtFree(){},unmountExternalData(){},
+  _OrtCreateSessionOptions:()=>1,_OrtReleaseSessionOptions(){},_OrtCreateSession:()=>2,_OrtReleaseSession(){released.push('session');},
+  _OrtGetInputOutputCount(_,at){this.HEAPU32.set([1,1],at/4);return 0;},
+  _OrtGetInputOutputMetadata(_,index,at){this.HEAPU32.set([128+index,0],at/4);return 0;},
+  _OrtCreateRunOptions:()=>3,_OrtReleaseRunOptions(){},_OrtCreateTensor:()=>4,_OrtReleaseTensor(handle){released.push(handle);},
+  _OrtRun(_session,_names,_values,_n,_outputs,_m,at){
+   memory.grow(1);this.HEAPU32[at/4]=5;return 0;
+  },
+  _OrtGetTensorData(_handle,at){
+   this.HEAPU32.set([1,1024,256,4],at/4);this.HEAPU32.set([1,1,1,1],256/4);
+   new Float32Array(memory.buffer,1024,1)[0]=.5;return 0;
+  }
+ };
+ const context={createWasm:async()=>native,fetch:async()=>new Response(new Uint8Array(8)),URL,Float32Array,Uint8Array};
+ runPhotoWorkerSource(source.replace(/^import createWasm .*$/m,'').replace('export async function createPhotoRuntime','async function createPhotoRuntime')+'\nglobalThis.init=createPhotoRuntime;',context,{timeout:1000});
+ const open=await context.init(),url=new URL('https://synthetic.invalid/graph');
+ for(const size of [7,9])await assert.rejects(open(url,size),/inference failed/);
+ await assert.rejects(open(url,8,{file:'weights',bytes:9}),/inference failed/);
+ const session=await open(url,8);
+ assert.deepEqual(freed,[512,512,512,512]);
+ for(const fail of [false,true]){
+  const infer=()=>session.run(2,2,input=>input.fill(1),(output,scratch)=>{
+   assert.equal(output.data.buffer,memory.buffer);assert.equal(output.data[0],.5);
+   assert.equal(scratch.buffer,memory.buffer);assert.equal(scratch.byteOffset,512);
+   assert.equal(new Float32Array(scratch.buffer,scratch.byteOffset,1)[0],1);
+   if(fail)throw new Error('Rejected output');
+   return output.data[0];
+  });
+  if(fail)assert.throws(infer,/Rejected output/);else assert.equal(infer(),.5);
+  assert.ok(native.HEAPU8.subarray(512,560).every(byte=>byte===0));
+  assert.ok(native.HEAPU8.subarray(1024,1028).every(byte=>byte===0));
+  assert.equal(native.next,32);
+ }
+ session.release();session.release();
+ assert.deepEqual(released,[5,4,5,4,'session']);
+ assert.equal(freed.length,6);
+ assert.throws(()=>session.run(2,2),/inference failed/);
 });

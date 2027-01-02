@@ -170,8 +170,10 @@ export const SOURCE_OWNERS = Object.freeze({
     'dist/property-photo-processing-core.js',
     'dist/property-photo-worker.js',
     'dist/property-photo-scene-ocr.js',
+    'dist/property-photo-runtime.js',
+    'scripts/prepare-photo-detector.py',
+    'scripts/prepare-photo-recognizer.py',
     'dist/vendor/photo-scene-ocr/provenance.json',
-    'dist/vendor/photo-scene-ocr/ort.wasm.min.mjs',
     'dist/vendor/photo-scene-ocr/ort-wasm-simd-threaded.mjs',
     'dist/vendor/photo-scene-ocr/ort-wasm-simd-threaded.wasm',
     'dist/vendor/photo-scene-ocr/LICENSE-onnxruntime.txt',
@@ -182,6 +184,7 @@ export const SOURCE_OWNERS = Object.freeze({
     'dist/vendor/photo-scene-ocr/ppocrv5-mobile-det.onnx',
     'dist/vendor/photo-scene-ocr/ppocrv5-mobile-det.yml',
     'dist/vendor/photo-scene-ocr/ppocrv6-small-rec.onnx',
+    'dist/vendor/photo-scene-ocr/ppocrv6-small-rec-index.onnx',
     'dist/vendor/photo-scene-ocr/ppocrv6-small-rec.yml',
     'dist/vendor/photo-scene-ocr/ppocrv6-small-rec-dict.json',
     'dist/vendor/photo-webp/LICENSE',
@@ -300,9 +303,10 @@ const retiredServerPhotoPaths = new Set([
   'backend/Otthonra.PhotoBench/Otthonra.PhotoBench.csproj', 'backend/Otthonra.PhotoBench/Program.cs',
   'scripts/benchmark-photo-ocr.mjs'
 ]);
-// The retired Tesseract paths still select client checks for deletions/renames;
+// The retired OCR paths still select client checks for deletions/renames;
 // they are deliberately outside the inventory of files required to exist.
 const retiredClientOcrPaths = new Set([
+  'dist/vendor/photo-scene-ocr/ort.wasm.min.mjs',
   'dist/vendor/photo-ocr/LICENSE-js-sha256.txt',
   'dist/vendor/photo-ocr/LICENSE-leptonica.txt',
   'dist/vendor/photo-ocr/LICENSE-tesseract-core.txt',

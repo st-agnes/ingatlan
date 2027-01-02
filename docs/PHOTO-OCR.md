@@ -28,6 +28,18 @@ A szerkesztő kis előnézetei a 480px-es thumb változatot használják a 1920p
 
 Teljesen átlátszatlan képnél az OCR ugyanazt a forráscanvast olvassa, amelyből később a nyilvános változatok készülnek. Az átlátszóságot minden képponton ellenőrizzük; a felismerés és a folytatósor-ellenőrzés közben ez a felület változatlan marad. Így nem kell újabb teljes méretű másolatot létrehozni minden detektornézethez. Bármilyen nem teljesen fedő képpont esetén megmarad az eredeti, külön canvasra végzett háttérkitöltés, mert a háttérkitöltés és átméretezés sorrendjének felcserélése kerekítési eltérést okozna. A felismerő csak a saját munkafelületeit szabadítja fel; a kölcsönkapott forrást a feldolgozó worker kezeli.
 
+## A felismerő motor memóriahasználata
+
+A `property-photo-runtime.js` közvetlenül az ONNX Runtime Web 1.23.2 egyszálú, 32 bites WASM-felületét használja. A lefordított motor változatlan. Az általános JavaScript-réteg helyére a két modellhez igazított kód került. A bemenet normalizálása a motor saját FP32-tömbjébe ír. A felismerés után a kimenetet a helyén olvassuk, a detektor kiüríthető bemenetét pedig a szövegrégiók bejárásához hasznosítjuk újra.
+
+A két munkamenet sorban nyílik meg, még a felismerés előtt. A modell betöltése közben a WASM-memória nem nőhet másik művelet miatt. A natív hívások után újra lekérjük a memórianézeteket, mert a motor átfoglalhatta a tárterületet. A kiolvasás szinkron, az eredmény feldolgozása után a kód törli a bemeneti és kimeneti tömböt, és felszabadítja a natív erőforrásokat. A WASM verzióváltásakor a függvényaláírásokat, az adattípusokat, a memóriakezelést és a valódi böngészős kimeneteket is ellenőrizni kell.
+
+- A detektor két nagy memóriaigényű műveletsora négy csatornacsoporttal dolgozik. A kép teljes területe megmarad. A közös számítások előtt a csoportok eredeti sorrendben egyesülnek. A tanult súlyok, a képfelbontás és az FP32 pontosság változatlanok.
+- A karakterfelismerő 130 342 bájtos indexe az eredeti ONNX-fájl megfelelő részeire hivatkozik. A böngésző a teljes eredeti fájlt egyszer tölti le, a motor a súlyokat ebből olvassa ki. Így a WASM-memóriában elkerülhető a teljes fájl további másolata.
+- Az elmosás egyetlen sor vagy oszlop adatait menti el a helyben végzett íráshoz. A munkatömb maximuma 7,5 KiB. A korábbi két tömb egy teljes, 1920 × 1920-as terület kitakarásakor összesen 28,1 MiB-ot igényelt.
+
+A [detektort előállító](../scripts/prepare-photo-detector.py) és a [felismerő indexét előállító](../scripts/prepare-photo-recognizer.py) szkriptek elején megtalálható a pontos forrás és az újragenerálás menete. A szkriptek ellenőrzik a bemeneti és kimeneti fájlok SHA256-értékét, valamint a súlyok bájtpontos visszaállíthatóságát. A telepítés a már előállított és külön ellenőrzőösszeggel rögzített fájlokat használja. A kliens és a telepítő futtatásához nincs szükség Pythonra.
+
 ## Szövegdetektálás, kézírás és többsoros elérhetőségek
 
 A korábbi piros/fehér színszűrős Tesseract-kiegészítést a jelenetdetektor és a kézírásra is tanított felismerő váltja fel. A felirat színe nem feltétel; a detektor a sor helyét és irányát javasolja. A közös alapvonalon lévő detektorrészleteket még az olvasás előtt geometriailag egyesítjük, majd a sorokat visszaforgatjuk. A geometria önmagában nem okoz homályosítást: az olvasatot továbbra is a telefonszám-/email-nyelvtan ellenőrzi, teljes ábécével és a közeli pénznem-/mértékegységek megtartásával. Nincs számjegy-whitelist, betűből kitalált számjegy vagy szín alapján automatikus kitakarás.
@@ -48,7 +60,7 @@ Ellenőrzés: az S3-végpont felé a Hosting Origin, Access-Control-Request-Meth
 
 ## Függőségek és ellenőrzés
 
-- PP-OCRv5 mobile detector és PP-OCRv6 small recognizer: hivatalos, rögzített PaddlePaddle modellek, Apache-2.0. ONNX Runtime Web: rögzített WASM-kiadás, MIT. Csak az első fénykép feldolgozásakor töltődnek le, nem a főoldal indulásakor. A modellpár körülbelül26MB, az egyetlen szálon használt WASM-runtime körülbelül12MB tömörítetlen szállítási állomány; a későbbi használat a böngésző HTTP-gyorsítótárát használja.
+- PP-OCRv5 mobile detector és PP-OCRv6 small recognizer: hivatalos, rögzített PaddlePaddle modellek, Apache-2.0. ONNX Runtime Web: rögzített WASM-kiadás, MIT. Csak az első fénykép feldolgozásakor töltődnek le, nem a főoldal indulásakor. A modellek, az index, a szótár és a motor tömörítetlenül összesen körülbelül 38,25 MB-ot tesznek ki. A későbbi használat a böngésző HTTP-gyorsítótárára támaszkodik.
 - @jsquash/webp2.1.0 csak natív WebP-kódolás hiányában, js-sha2560.11.1 az eredeti fájl darabonkénti hash-elésére. A pontos verziók, eredetek és SHA256-értékek a vendor könyvtárak provenance.json fájljaiban szerepelnek. A Hosting csomagolása ezektől függetlenül rögzített ellenőrzőösszegeket is megkövetel. Licencjegyzék: dist/THIRD-PARTY-NOTICES.txt és a szállított vendor licencek.
 - tests/property-photo-processing-core.test.mjs: magyar/nemzetközi telefonszámok, tördelt emailcímek, többsoros térbeli illesztés, téves számfelismerések elkerülése, elmosás, privát ujjlenyomat és a worker hibakezelési korlátai.
 - tests/property-photo-processing-browser.test.mjs: valódi helyi ONNX/WASM, generált sokszínű és elforgatott kézírásos/nyomtatott minták, többsoros elérhetőségek, mindhárom képméret elmosása, megmaradó hétköznapi szöveg, SHA256, megszakítás/újrapróbálás, átlátszó forrás, WebP/WASM tartalék kódoló. A CI két külön, 58–58 képes csoportra bontja a teljes, változatlan 116-os készletet; a megszakítási/kódoló próbák az elsőben futnak. Helyben kapcsoló nélkül továbbra is az egész készlet fut. A sima eredetű tesztoldal nem tölti be az alkalmazás felületét vagy CSS-ét, ezért azok változása nem indítja el ezt a két OCR-csoportot. Hiányzó függőség esetén nem marad ki.
@@ -60,6 +72,25 @@ Ellenőrzés: az S3-végpont felé a Hosting Origin, Access-Control-Request-Meth
 A régi Tesseract-/szerveres mérések nem írják le az új motor erőforrásigényét. A gyorsaság és memória eszközfüggő; az asztali Chromium-próba nem androidos sebesség- vagy memóriaígéret. A feliratok helyes megtalálását, a teljes kontaktfelirat kitakarását és a hétköznapi számok megőrzését külön mérjük. A pusztán részben letakart felirat nem számít teljes találatnak.
 
 A végleges, generált böngészős mátrix 116 képből áll: 88 kontaktos kép mindhárom kimenetén teljes a vizsgált felirat kitakarása, 28 ár-, dátum-, méret- és hétköznapi szöveges kontrollon pedig nulla a kitakarás. A minták több színt, nyomtatott és vektoros kézírást, kontrasztokat, ±10/25/45/90°-ot, illetve elforgatott többsoros telefonokat és emailcímeket fednek le. Az eredeti 64 kontaktos mintán a korábbi változat 23 teljes és további 5 részleges kitakarást adott; az új mind a 64-et teljesen takarja. Ez rögzített próbacsoport eredménye, nem általános pontossági százalék. A bejelentett kék, kétsoros fotó friss feldolgozása mindhárom kimeneten sikeres; minden vizsgált feliratpixel lefedett, a forrás privát ujjlenyomata változatlan.
+
+### A motor átalakításának mérése
+
+A kontroll a `5aa59940` változat, amely már újrahasználta a forráscanvast. Az összehasonlításhoz mindkét változat két külön, frissen indított Linux Chromium 154 folyamatban futott, kontroll → módosított → módosított → kontroll sorrendben. A teszt minden alkalommal ugyanazt az öt 1920 × 1920-as PNG-t dolgozta fel egymás után (`hue-blue-drawn`, `hue-white-print`, `slope-45-drawn`, `layout-two-phone-print`, `email-90`). A képeket előállító böngésző már leállt. Nem futott másik OCR és nem volt kényszerített szemétgyűjtés.
+
+| Mért adat | Kontroll | Átalakított motor |
+| --- | --- | --- |
+| Induló renderer RSS | 55,9 MiB | 55,9–56,0 MiB |
+| Memóriacsúcs az első kép végéig | 374,8–375,6 MiB | 295,9–298,5 MiB |
+| Memóriacsúcs az öt kép alatt | 397,2–397,8 MiB | 315,0–315,3 MiB |
+| Öt kép teljes ideje | 19,53–20,03 s | 16,94–19,30 s |
+| Renderer CPU összesen | 21,09–22,51 CPU-s | 18,07–21,89 CPU-s |
+| RSS egy másodperccel a worker leállása után | 89,1–91,4 MiB | 88,5–90,1 MiB |
+
+A Linux `/proc/<pid>/status` fájljában a `VmHWM` a teljes tesztoldalt és a workert futtató renderer folyamat csúcsát mutatja. A mért idő a dekódolást, az ujjlenyomatot, az OCR-t, az elmosást, a három kódolást és a hash-ek előállítását tartalmazza. A teszt minden képnél külön ellenőrzi a kimeneteket. Az alkalmazás többi felülete, az IndexedDB, a feltöltés és a böngésző más folyamatai kívül esnek ezen a mérésen. A két mérés átlagában 82,35 MiB (20,7%) a csökkenés. A hidegindítás ideje erősen szórt, két mérésből nem következtethetünk tartós gyorsulásra. A 315 MiB továbbra is jelentős, gyengébb telefonon külön teszt szükséges.
+
+Mind az öt ujjlenyomat és mind a 15 képkimenet bájtra egyezett a kontrollal. A detektor teljes valószínűségi térképe kilenc különböző méretű tesztbemeneten volt bájtra azonos. A két korábban hibás valódi fotón az olvasatok, a kitakarások helye és a hat kimenet is megegyezett, minden vizsgált feliratpixel takarásban maradt.
+
+### Korábbi mérés a forráscanvas újrahasználatáról
 
 A veszteségmentes memóriamódosítás párosított mérése öt azonos, 1920×1920-as szintetikus PNG-vel készült. A kontroll a `b1cf7f13` változat teljes forrása és eredeti modelljei; a módosított oldal kizárólag az átlátszatlan forráscanvas újrafelhasználását adja hozzá. Mindkét oldal két külön friss Chromium-folyamatot kapott, kontroll → módosított → módosított → kontroll sorrendben, egyidejű OCR és kikényszerített szemétgyűjtés nélkül. A képgeneráló böngésző nem futott a mérés közben.
 
@@ -73,6 +104,6 @@ A veszteségmentes memóriamódosítás párosított mérése öt azonos, 1920×
 
 A mért csúcs körülbelül 31,1 MiB-bal, 7,2%-kal alacsonyabb; az időtartományok átfednek, ezért gyorsulás nem igazolt. Az elhagyott egyetlen 1920²-es RGBA-felület logikai mérete 14,1 MiB; a rendererben megfigyelt RSS-különbség nem ebből kiszámított vagy általánosan garantált érték. Mind a négy futásban azonosak az eredeti forráshash-ek, ujjlenyomatok és mindhárom képkimenet bájtellenőrző összegei. További 96 detektor-/sorkép pixelpontos összevetése ellenőrzi az átlátszó, részben fedő és rejtett RGB-t tartalmazó eseteket is. A 146 core/worker próba a kölcsönkapott és saját felületek sikeres és hibás felszabadítását is lefedi.
 
-A mérés dekódolást, ujjlenyomatot, OCR-t, elmosást, három kódolást és hash-ellenőrzést tartalmaz; hálózati képfeltöltést és IndexedDB-mentést nem. Egyszerre egy worker futott, az ötödik maximális kép után a pixelkeret leállította. A főszál 16 ms-os ütemezőjének legnagyobb megfigyelt rése a módosított oldalon 60–112 ms volt. Ez headless Linux-, nem mobilos vagy valódi fotós átlagmérés, és nem az alkalmazás minden böngészőfolyamatának összeadott memóriaigénye. A körülbelül 400 MiB-os maradó csúcs továbbra is jelentős; gyengébb telefonon nincs igazolva a biztonságos működés.
+A mérés dekódolást, ujjlenyomatot, OCR-t, elmosást, három kódolást és hash-ellenőrzést tartalmaz; hálózati képfeltöltést és IndexedDB-mentést nem. Egyszerre egy worker futott, az ötödik maximális kép után a pixelkeret leállította. A főszál 16 ms-os ütemezőjének legnagyobb megfigyelt rése a módosított oldalon 60–112 ms volt. Ez headless Linux-, nem mobilos vagy valódi fotós átlagmérés, és nem az alkalmazás minden böngészőfolyamatának összeadott memóriaigénye. Ezt a körülbelül 400 MiB-os változatot használtuk a motor átalakításának kontrolljaként.
 
 A modell munkaterületét egy kisebb JavaScript-kimenet sem feltétlenül csökkenti. Az ugyanazokat a súlyokat és pontosan egyező karaktereket/pontszámokat megtartó kompakt CTC-kimeneti próba 425,6 → 424,5 MiB-ot mért, érdemi memória- vagy időnyereség nélkül, ezért nem került az alkalmazásba. A felismerési felbontás, modellek, küszöbök és a nyilvános képek minősége változatlan maradt.
