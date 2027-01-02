@@ -307,17 +307,17 @@ PaddlePaddle PP-OCRv5 mobile detector and PP-OCRv6 small recognizer: Apache-2.0.
 Official pinned model and dictionary sources, revisions and SHA256 hashes:
 vendor/photo-scene-ocr/provenance.json.
 Full upstream license: vendor/photo-scene-ocr/LICENSE-paddleocr.txt.
-Modifications by lakáspiac.com: the detector evaluates two blocks in four
-channel groups. The recognizer index references the original model bytes.
-The recognizer character dictionary is derived from the pinned inference.yml
-without reordering characters; no trained weights are modified.
+Modifications by lakáspiac.com include exporting the detector instructions
+and FP32 tensors after ONNX Runtime CPU graph optimization. The recognizer
+uses generated layer definitions with the original model bytes. Its character
+dictionary preserves the order from the pinned inference.yml.
 
-ONNX Runtime Web 1.23.2: MIT, Copyright Microsoft Corporation.
-Source: https://github.com/microsoft/onnxruntime/tree/v1.23.2
-Full license: vendor/photo-scene-ocr/LICENSE-onnxruntime.txt.
-Its compiled third-party notices are shipped in
-vendor/photo-scene-ocr/ThirdPartyNotices-onnxruntime.txt.
-Only the WASM execution provider is used, with one thread and no proxy worker.
+ONNX Runtime 1.23.2 and MLAS (MIT)
+Copyright (c) Microsoft Corporation
+The WebAssembly kernels include arithmetic adapted by lakáspiac.com from MLAS.
+https://github.com/microsoft/onnxruntime/tree/v1.23.2/onnxruntime/core/mlas
+Full license in vendor/photo-scene-ocr/LICENSE-onnxruntime.txt.
+Upstream notices in vendor/photo-scene-ocr/ThirdPartyNotices-onnxruntime.txt.
 
 @jsquash/webp2.1.0: Apache-2.0 wrapper around libwebp (BSD-3-Clause).
 Source: https://github.com/jamsinclair/jSquash

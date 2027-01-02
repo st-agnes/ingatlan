@@ -158,6 +158,13 @@ async function setup({fallback=false,recordAreas=false}={}){
  return {context,page,requests,errors};
 }
 
+function assertOcrAssets(requests){
+ for(const file of ['detector-graph.json','detector-weights.bin','ppocrv6-small-rec.onnx','kernels.wasm']){
+  const url=new URL('/vendor/photo-scene-ocr/'+file,origin).href;
+  assert.ok(requests.some(request=>request.url===url),`The OCR worker loads ${file} from the app`);
+ }
+}
+
 try{
  const main=await setup({recordAreas:true});
  try{
@@ -173,9 +180,7 @@ try{
    assert.ok(variant.energy.normal>2,`${variant.name} ordinary lettering remains legible: ${variant.energy.normal}`);
   }
   assert.deepEqual(result.variants.map(x=>x.width),[1600,480,1200]);
-  assert.ok(main.requests.some(x=>x.url.endsWith('ppocrv5-mobile-det.onnx')),'Real scene detector is fetched from the app');
-  assert.ok(main.requests.some(x=>x.url.endsWith('ppocrv6-small-rec.onnx')),'Real handwriting recognizer is fetched from the app');
-  assert.ok(main.requests.some(x=>x.url.endsWith('.wasm')),'Real OCR WASM executes');
+  assertOcrAssets(main.requests);
   assert.ok(main.requests.every(x=>x.method==='GET'),'No original pixels are submitted to a server');
   assert.deepEqual(main.errors,[]);
   console.log(`Real client OCR: contacts blurred in all3 derivatives, ordinary text preserved, hashes verified, responsive page (${result.ms}ms).`);
@@ -187,13 +192,22 @@ try{
   assert.deepEqual(warm.variants.map(x=>x.bytes),result.variants.map(x=>x.bytes),'Lossless Gray8 staging remains deterministic across files');
   console.log(`Warm client OCR reuses one engine without asset downloads (${warm.ms}ms).`);
 
+  // Two 1.6 MP photos have crossed the 2 MP budget. The next worker
+  // starts with clean memory and shares the public weights from the batch.
+  const recycled=await run(main.page);
+  assert.equal(await main.page.evaluate(()=>window.__processingWorkers),2);
+  assert.deepEqual(recycled.variants.map(x=>x.bytes),result.variants.map(x=>x.bytes));
+  for(const name of ['detector-weights.bin','ppocrv6-small-rec.onnx']){
+   assert.equal(main.requests.filter(x=>x.url.endsWith(name)).length,1,'Worker recycling never downloads the same weights twice');
+  }
+
   // An aborted job must release the processing queue and its WASM worker.
   const recovery=await main.page.evaluate(async()=>{
    const api=await import('/property-photo-processing.js'),abort=new AbortController();let code;
    try{await api.processPropertyPhoto(window.__photoSource,{signal:abort.signal,onProgress:()=>abort.abort()});}catch(error){code=error.code;}
    const result=await api.processPropertyPhoto(window.__photoSource,{onProgress:()=>{throw new Error('caller callback');}});api.releasePropertyPhotoProcessor();return {code,variants:result.variants.length,workers:window.__processingWorkers};
   });
-  assert.equal(recovery.code,'PHOTO_PROCESS_CANCELLED');assert.equal(recovery.variants,3);assert.equal(recovery.workers,2);
+  assert.equal(recovery.code,'PHOTO_PROCESS_CANCELLED');assert.equal(recovery.variants,3);assert.equal(recovery.workers,3);
   console.log('Client processing abort, queued retry and throwing progress callback recovery passed.');
   const corrupt=await main.page.evaluate(async()=>{
    const api=await import('/property-photo-processing.js');let code;
@@ -253,10 +267,7 @@ try{
   if(process.env.PHOTO_OCR_REPORT)await writeFile(process.env.PHOTO_OCR_REPORT,JSON.stringify({shard:suite.shard,shardCount:suite.shardCount,contracts:suite.runContracts,totalCases:suite.totalCases,cases:broadRecords,failures:broadFailures},null,2));
   assert.deepEqual(broadFailures,[],`Broad scene OCR regressions: ${broadFailures.map(f=>`${f.id}: ${f.message}`).join('\n')}`);
   console.log(`Broad real-model scene OCR: ${positive} printed/drawn/color/contrast/angle/multiline contacts masked in all3derivatives; ${negative} price/date/area/label controls preserved (${Math.round(broadMs/1000)}s).`);
-  assert.ok(main.requests.some(x=>x.url.endsWith('ppocrv5-mobile-det.onnx')),'Every shard fetches the real scene detector');
-  assert.ok(main.requests.some(x=>x.url.endsWith('ppocrv6-small-rec-index.onnx')),'Every shard loads the graph with external weights');
-  assert.ok(main.requests.some(x=>x.url.endsWith('ppocrv6-small-rec.onnx')),'Every shard fetches the real recognizer');
-  assert.ok(main.requests.some(x=>x.url.endsWith('.wasm')),'Every shard executes real OCR WASM');
+  assertOcrAssets(main.requests);
   assert.ok(main.requests.every(x=>x.method==='GET'),'Every OCR pass keeps the original pixels on this device');
   assert.deepEqual(main.errors,[]);
  }finally{await main.context.close();}

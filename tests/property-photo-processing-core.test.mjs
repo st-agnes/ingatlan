@@ -530,8 +530,8 @@ async function sourceOwnershipHarness({sourceKind='opaque',failInference=false,f
  }
  const fakeOrt={async createPhotoRuntime(){
   return async url=>{
-   const detector=String(url).includes('-det.onnx');
-   return {run(width,height,write,read){
+   const detector=url==='detector';
+   return {async prepare(){},run(width,height,write,read){
     const input=new Float32Array(3*width*height);
     write(input);
     if(failInference)throw new Error('Synthetic private inference failure');
@@ -569,47 +569,100 @@ test('scene errors release only owned sources, including failures before prepara
  });
 });
 
-test('direct OCR binding reacquires memory after growth, wipes tensors and rejects partial downloads',async()=>{
- const source=await readPhotoWorkerSource(new URL('../dist/property-photo-runtime.js',import.meta.url),'utf8');
- const memory=new WebAssembly.Memory({initial:1,maximum:4}),released=[],freed=[];
- const native={
-  PTR_SIZE:4,get HEAPU8(){return new Uint8Array(memory.buffer);},get HEAPU32(){return new Uint32Array(memory.buffer);},
-  _OrtInit:()=>0,stackSave:()=>32,stackAlloc(){const offset=this.next;this.next+=16;return offset;},stackRestore(at){this.next=at;},next:32,
-  _malloc:()=>512,_free(at){freed.push(at);},_OrtFree(){},unmountExternalData(){},
-  _OrtCreateSessionOptions:()=>1,_OrtReleaseSessionOptions(){},_OrtCreateSession:()=>2,_OrtReleaseSession(){released.push('session');},
-  _OrtGetInputOutputCount(_,at){this.HEAPU32.set([1,1],at/4);return 0;},
-  _OrtGetInputOutputMetadata(_,index,at){this.HEAPU32.set([128+index,0],at/4);return 0;},
-  _OrtCreateRunOptions:()=>3,_OrtReleaseRunOptions(){},_OrtCreateTensor:()=>4,_OrtReleaseTensor(handle){released.push(handle);},
-  _OrtRun(_session,_names,_values,_n,_outputs,_m,at){
-   memory.grow(1);this.HEAPU32[at/4]=5;return 0;
-  },
-  _OrtGetTensorData(_handle,at){
-   this.HEAPU32.set([1,1024,256,4],at/4);this.HEAPU32.set([1,1,1,1],256/4);
-   new Float32Array(memory.buffer,1024,1)[0]=.5;return 0;
-  }
- };
- const context={createWasm:async()=>native,fetch:async()=>new Response(new Uint8Array(8)),URL,Float32Array,Uint8Array};
- runPhotoWorkerSource(source.replace(/^import createWasm .*$/m,'').replace('export async function createPhotoRuntime','async function createPhotoRuntime')+'\nglobalThis.init=createPhotoRuntime;',context,{timeout:1000});
- const open=await context.init(),url=new URL('https://synthetic.invalid/graph');
- for(const size of [7,9])await assert.rejects(open(url,size),/inference failed/);
- await assert.rejects(open(url,8,{file:'weights',bytes:9}),/inference failed/);
- const session=await open(url,8);
- assert.deepEqual(freed,[512,512,512,512]);
- for(const fail of [false,true]){
-  const infer=()=>session.run(2,2,input=>input.fill(1),(output,scratch)=>{
-   assert.equal(output.data.buffer,memory.buffer);assert.equal(output.data[0],.5);
-   assert.equal(scratch.buffer,memory.buffer);assert.equal(scratch.byteOffset,512);
-   assert.equal(new Float32Array(scratch.buffer,scratch.byteOffset,1)[0],1);
-   if(fail)throw new Error('Rejected output');
-   return output.data[0];
+test('fixed FP32 runtime reproduces ONNX Runtime Web tensors, clears buffers and bounds the shared arena',async t=>{
+ // Full-output SHA-256 from the 1.23.2 WASM reference on deterministic
+ // binary fractions. This checks every probability, including non-winners.
+ const {createPhotoRuntime}=await import('../dist/property-photo-runtime.js');
+ const files=new Map();
+ t.mock.method(globalThis,'fetch',async url=>{
+  const name=url.pathname.split('/').at(-1);
+  files.set(name,(files.get(name)||0)+1);
+  return new Response(await readPhotoWorkerSource(url));
+ });
+ const models={},open=await createPhotoRuntime(models);
+ const detector=await open('detector'),recognizer=await open('recognizer');
+ for(const [w,h,expected] of [
+  [96,160,'8f994c798618c3f8acd402d359d73e9d6dd1c53ad9db5aaf9c80378be0d1ad69'],
+  [323,48,'a0537712e7e62ff41dc35830df5fc35c87fac6ab9948181c39303eb5bfb58ae6'],
+  [128,128,'055e51e2065f3fa8d02371985fd9ce50ad5a40967b72dda8d82538f4d82cfd8e'],
+  [320,48,'d8774fe517eae9643c0cf7a46f61526c3fac8ac6ce2e1507791a7f8c7ceec84c']
+ ]){
+  const session=h===48?recognizer:detector;
+  await session.prepare();
+  let view;
+  const digest=session.run(w,h,input=>{
+   for(let i=0;i<input.length;i++)input[i]=((i*73+Math.floor(i/29))%257-128)/128;
+  },({data},scratch)=>{
+   view=data;
+   assert.ok(data.buffer.byteLength<=40*1024*1024);
+   if(h!==48){
+    assert.equal(scratch.buffer,data.buffer);
+    assert.ok(scratch.byteOffset+scratch.byteLength<=data.byteOffset);
+   }
+   return createHash('sha256').update(data).digest('hex');
   });
-  if(fail)assert.throws(infer,/Rejected output/);else assert.equal(infer(),.5);
-  assert.ok(native.HEAPU8.subarray(512,560).every(byte=>byte===0));
-  assert.ok(native.HEAPU8.subarray(1024,1028).every(byte=>byte===0));
-  assert.equal(native.next,32);
+  assert.equal(digest,expected);
+  assert.ok(view.every(x=>x===0));
  }
- session.release();session.release();
- assert.deepEqual(released,[5,4,5,4,'session']);
- assert.equal(freed.length,6);
- assert.throws(()=>session.run(2,2),/inference failed/);
+ assert.throws(()=>recognizer.run(1601,48),/dimensions/);
+ assert.throws(()=>detector.run(128,128),/state/);
+ await detector.prepare();
+ assert.throws(()=>detector.run(961,960),/dimensions/);
+ let rejected;
+ assert.throws(()=>detector.run(32,32,x=>x.fill(1),out=>{rejected=out.data;throw Error('Rejected output');}),/Rejected output/);
+ assert.ok(rejected.every(x=>x===0));
+ detector.release();recognizer.release();
+ const second=await createPhotoRuntime(models);
+ for(const name of ['detector','recognizer'])(await second(name)).release();
+ for(const file of ['ppocrv6-small-rec.onnx','detector-weights.bin'])assert.equal(files.get(file),1);
+ for(const kind of ['detector','recognizer']){
+  for(const blob of [models[kind].slice(1),new Blob([models[kind],'x'])]){
+   const wrong=await createPhotoRuntime({[kind]:blob});
+   await assert.rejects(wrong(kind),/Invalid model/);
+  }
+ }
+});
+
+test('rejects a mismatched detector plan before passing its offsets to WASM',async t=>{
+ const {createPhotoRuntime}=await import('../dist/property-photo-runtime.js');
+ t.mock.method(globalThis,'fetch',async url=>new Response(url.pathname.endsWith('.json')?'[]':await readPhotoWorkerSource(url)));
+ const open=await createPhotoRuntime();
+ await assert.rejects(open('detector'),/Unexpected detector graph/);
+});
+
+test('recycling only passes the public model blobs to the next worker until release',async t=>{
+ const models={detector:new Blob(['model1']),recognizer:new Blob(['model2'])},inputs=[];
+ const previous=globalThis.Worker;
+ t.after(()=>{if(previous===undefined)delete globalThis.Worker;else globalThis.Worker=previous;});
+ globalThis.Worker=class extends EventTarget{
+  postMessage({id,models:cache}){
+   inputs.push(cache);
+   queueMicrotask(()=>this.dispatchEvent(new MessageEvent('message',{data:{id,type:'result',models:{...models,extra:'discard'},result:{version:1,width:1920,height:1920,variants:[{},{},{}]}}})));
+  }
+  terminate(){}
+ };
+ const api=await import('../dist/property-photo-processing.js?weights');
+ try{
+  const process=()=>api.processPropertyPhoto(new Blob(['synthetic']));
+  await process();await process();api.releasePropertyPhotoProcessor();await process();
+  assert.deepEqual(inputs,[undefined,models,undefined]);
+ }finally{api.releasePropertyPhotoProcessor();}
+});
+
+test('all 900 supported detector layouts fit the fixed heap and leave room for the line queue',async()=>{
+ const {detector}=await import('../dist/property-photo-detector.js');
+ const asset=file=>readPhotoWorkerSource(new URL('../dist/vendor/photo-scene-ocr/'+file,import.meta.url));
+ const graph=JSON.parse(await asset('detector-graph.json'));
+ const {instance:{exports:k}}=await WebAssembly.instantiate(await asset('kernels.wasm'));
+ // Exercise the real allocation plan, including compaction and memory.grow.
+ // Skip only the arithmetic, which is independently checked against full tensors.
+ const wasm=Object.fromEntries(Object.entries(k).map(([name,value])=>[name,typeof value==='function'?()=>{}:value]));
+ const start=k.__heap_base.value;
+ for(let h=32;h<=960;h+=32)for(let w=32;w<=960;w+=32){
+  const map=detector({wasm,start},graph,4686404,()=>{},h,w);
+  assert.equal(map.length,w*h);
+  assert.ok(map.byteOffset>=start+5*w*h);
+ }
+ assert.ok(k.memory.buffer.byteLength<=40*1024*1024);
+ assert.throws(()=>k.memory.grow(641-k.memory.buffer.byteLength/65536),RangeError);
 });

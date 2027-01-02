@@ -193,13 +193,13 @@ function recognizedGeometry(line,result,view,matrix,width,height){
  return {...geometry,layoutQuad:layout.quad};
 }
 
-export async function createSceneOcr(){
+export async function createSceneOcr(models){
  const {createPhotoRuntime}=await import('./property-photo-runtime.js');
- const open=await createPhotoRuntime();
+ const open=await createPhotoRuntime(models);
  let detector,recognizer,dictionary,closed=false,busy=false;
  try{
-  detector=await open(new URL('ppocrv5-mobile-det.onnx',vendor),4832716);
-  recognizer=await open(new URL('ppocrv6-small-rec-index.onnx',vendor),130342,{file:'ppocrv6-small-rec.onnx',bytes:21159378});
+  detector=await open('detector');
+  recognizer=await open('recognizer');
   const response=await fetch(new URL('ppocrv6-small-rec-dict.json',vendor));if(!response.ok)throw failed();dictionary=await response.json();
   if(!Array.isArray(dictionary)||dictionary.length!==18710||dictionary.some(character=>typeof character!=='string'||character.length>16))throw failed();
  }catch(error){await Promise.allSettled([detector?.release(),recognizer?.release()]);throw failed();}
@@ -214,8 +214,10 @@ export async function createSceneOcr(){
    try{
     const prepared=prepareSource(image,sourceCanvas),color=prepared.color;source=prepared.canvas;sourceOwned=prepared.owned;
     const detection=detectorSurface(source,color,rotation);work=detection.canvas;
+    await detector.prepare();
     const proposals=infer(detector,work,true,ensureActive,detectedLines),scaleX=work.width/proposals.width,scaleY=work.height/proposals.height,toSource=detection.toSource,matrix={a:toSource.a*scaleX,b:toSource.b*scaleX,c:toSource.c*scaleY,d:toSource.d*scaleY,e:toSource.e,f:toSource.f};
     releaseSurface(work);work=null;onProgress(20);let characters=0;
+    if(proposals.lines.length)await recognizer.prepare();
     for(let at=0;at<proposals.lines.length;at++){
      ensureActive();let line=proposals.lines[at],crop;
      try{
@@ -250,6 +252,7 @@ export async function createSceneOcr(){
    busy=true;let source,sourceOwned=true;const tails=[];
    try{
     const prepared=prepareSource(image,sourceCanvas);source=prepared.canvas;sourceOwned=prepared.owned;
+    await recognizer.prepare();
     for(let index=0;index<heads.length;index++){
      ensureActive();const head=heads[index],quad=head.layoutQuad??head.quad;
      if(!Array.isArray(quad)||quad.length!==4||quad.some(point=>!point||!Number.isFinite(point.x)||!Number.isFinite(point.y)||Math.abs(point.x)>8*MAX_EDGE||Math.abs(point.y)>8*MAX_EDGE)||typeof head.lineId!=='string'||head.lineId.length>96)throw failed();

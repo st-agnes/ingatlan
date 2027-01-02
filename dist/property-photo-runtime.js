@@ -1,125 +1,88 @@
-/*
- * Single-threaded OCR binding for the pinned ONNX Runtime Web 1.23.2
- * Emscripten ABI (wasm32, CPU float32, one input and one output).
- * Keep all tensor views inside synchronous callbacks. Allocations and OrtRun
- * can grow WASM memory, invalidating previously acquired heap views.
- */
-import createWasm from './vendor/photo-scene-ocr/ort-wasm-simd-threaded.mjs';
+/* One private FP32 arena shared by the two fixed PaddleOCR networks.
+ * Immutable model Blobs can survive worker recycling. Pixel buffers and
+ * the arena are never posted to the coordinator. */
+import {createKernels,workspaceBytes} from './property-photo-kernels.js';
+import {detector} from './property-photo-detector.js';
+import {recognize} from './property-photo-recognizer.js';
 
-const FLOAT32=1,CPU=1,ALL_OPTIMIZATIONS=99,ERROR=3;
-function check(ok){if(!ok)throw new Error('Photo inference failed');}
-function pointer(value){check(Number.isInteger(value)&&value>0);return value;}
-function status(result){check(result===0);}
+const vendor=new URL('vendor/photo-scene-ocr/',import.meta.url);
+const graphHash='a36dfb6a623eaf1da29651a567e58e4582ee6552eedcc45f78813af21adf3591';
+async function asset(name){
+ const response=await fetch(new URL(name,vendor));
+ if(!response.ok)throw Error('Missing model');
+ return response;
+}
+async function loadGraph(){
+ const bytes=await (await asset('detector-graph.json')).arrayBuffer();
+ const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+ if(Array.from(digest,x=>x.toString(16).padStart(2,'0')).join('')!==graphHash)throw Error('Unexpected detector graph');
+ return JSON.parse(new TextDecoder().decode(bytes));
+}
 
-// Stream directly into the final buffer. Never grow it to fit unexpected data.
-async function loadBytes(url,destination){
- const response=await fetch(url);
- check(response.ok&&response.body);
- const reader=response.body.getReader();
- let offset=0;
+// Reuse a single stream buffer. Copying an entire model through an extra
+// ArrayBuffer on each rotation can leave tens of MiB waiting for collection.
+async function stage(blob,target){
+ const stream=blob.stream();
+ let reader,chunk,offset=0;
+ try{reader=stream.getReader({mode:'byob'});chunk=new Uint8Array(256*1024);}
+ catch{reader=stream.getReader();}
  try{
-  while(true){
-   const {done,value}=await reader.read();
-   if(done)break;
-   check(offset+value.length<=destination.byteLength);
-   destination.set(value,offset);
-   offset+=value.length;
+  while(offset<target.length){
+   const {value,done}=await reader.read(chunk);
+   if(done||!value.byteLength)throw Error('Incomplete model');
+   target.set(value,offset);offset+=value.byteLength;
+   if(chunk)chunk=new Uint8Array(value.buffer);
   }
-  check(offset===destination.byteLength);
  }finally{reader.releaseLock();}
 }
 
-async function loadGraph(wasm,url,length,weights){
- let model,options;
- try{
-  // Sessions open serially, before inference. No competing WASM allocation
-  // can invalidate the destination view during this download.
-  model=pointer(wasm._malloc(length));
-  await loadBytes(url,new Uint8Array(wasm.HEAPU8.buffer,model,length));
-  if(weights){
-   // The small graph references offsets in the original recognizer file.
-   // ORT reads these only while constructing its session.
-   const external=new Uint8Array(weights.bytes);
-   await loadBytes(new URL(weights.file,url),external);
-   wasm.mountExternalData(weights.file,external);
+export async function createPhotoRuntime(models={}){
+ const k=await createKernels();
+ const memory=k.wasm.memory;
+ let active=null;
+ return async function open(kind){
+  const detect=kind==='detector';
+  const file=detect?'detector-weights.bin':'ppocrv6-small-rec.onnx';
+  const expected=detect?4686404:21159378;
+  const model=models[kind]??await (await asset(file)).blob();
+  if(!(model instanceof Blob)||model.size!==expected)throw Error('Invalid model');
+  models[kind]=model;
+  const graph=detect?await loadGraph():null;
+  // Offset 12,060,709 in the original ONNX contains the final 120 x 18,710
+  // projection. Align that matrix so the kernel reads it directly.
+  const pos=detect?k.start:k.start+workspaceBytes+3;
+  async function prepare(){
+   if(active===kind)return;
+   active=null;
+   const extra=pos+expected-memory.buffer.byteLength;
+   if(extra>0)memory.grow(Math.ceil(extra/65536));
+   await stage(model,new Uint8Array(memory.buffer,pos,expected));
+   active=kind;
   }
-  // Sequential execution, no CPU arena, no cached shape patterns or profiling.
-  options=pointer(wasm._OrtCreateSessionOptions(ALL_OPTIMIZATIONS,0,0,0,0,0,0,ERROR,0,0));
-  return pointer(wasm._OrtCreateSession(model,length,options));
- }finally{
-  wasm.unmountExternalData();
-  if(model)wasm._free(model);
-  if(options)wasm._OrtReleaseSessionOptions(options);
- }
-}
-
-export async function createPhotoRuntime(){
- const wasm=await createWasm({numThreads:1,printErr:()=>{}});
- check(wasm.PTR_SIZE===4);
- status(wasm._OrtInit(1,ERROR));
- return async function open(url,bytes,weights){
-  const session=await loadGraph(wasm,url,bytes,weights);
-  let inputName,outputName,runOptions,closed=false;
-  function release(){
-   if(closed)return;
-   closed=true;
-   if(runOptions)wasm._OrtReleaseRunOptions(runOptions);
-   if(inputName)wasm._OrtFree(inputName);
-   if(outputName)wasm._OrtFree(outputName);
-   wasm._OrtReleaseSession(session);
-  }
-  const saved=wasm.stackSave();
-  try{
-   const info=wasm.stackAlloc(8);
-   status(wasm._OrtGetInputOutputCount(session,info,info+4));
-   check(wasm.HEAPU32[info/4]===1&&wasm.HEAPU32[info/4+1]===1);
-   function name(index){
-    status(wasm._OrtGetInputOutputMetadata(session,index,info,info+4));
-    const metadata=wasm.HEAPU32[info/4+1];
-    if(metadata)wasm._OrtFree(metadata);
-    return pointer(wasm.HEAPU32[info/4]);
+  function run(w,h,write,read){
+   if(active!==kind||!Number.isInteger(w)||!Number.isInteger(h))throw Error('Invalid OCR state');
+   if(detect?(w<32||h<32||w>960||h>960||w%32||h%32):(h!==48||w<320||w>1600))throw Error('Invalid OCR dimensions');
+   if(detect){
+    // Reuse the now-dead detector weights for the component queue and
+    // visited map (5 * 960² bytes). The output lives after the weights.
+    active=null;
+    try{
+     const data=detector(k,graph,expected,write,h,w);
+     return read({data,dims:[1,1,h,w]},new Uint8Array(memory.buffer,k.start,5*w*h));
+    }finally{k.clear();new Uint8Array(memory.buffer,k.start).fill(0);}
    }
-   inputName=name(0);
-   outputName=name(1);
-   runOptions=pointer(wasm._OrtCreateRunOptions(ERROR,0,0,0));
-  }catch(error){release();throw error;}
-  finally{wasm.stackRestore(saved);}
-
-  function run(width,height,write,read){
-   check(!closed&&Number.isInteger(width)&&width>0&&width<=1600&&Number.isInteger(height)&&height>0&&height<=960);
-   const length=3*height*width,bytes=length*4,stack=wasm.stackSave();
-   let data,input,output,shape,values;
+   const input=new Float32Array(w*h*3);
    try{
-    // Four wasm32 pointer slots for the single input/output names and values.
-    const args=wasm.stackAlloc(16),info=wasm.stackAlloc(16);
-    data=pointer(wasm._malloc(bytes));
-    write(new Float32Array(wasm.HEAPU8.buffer,data,length));
-    wasm.HEAPU32.set([1,3,height,width],info/4);
-    input=pointer(wasm._OrtCreateTensor(FLOAT32,data,bytes,info,4,CPU));
-    wasm.HEAPU32.set([inputName,input,outputName,0],args/4);
-    status(wasm._OrtRun(session,args,args+4,1,args+8,1,args+12,runOptions));
-    output=pointer(wasm.HEAPU32[args/4+3]);
-    // info now receives the type, data address, shape address and rank.
-    status(wasm._OrtGetTensorData(output,info,info+4,info+8,info+12));
-    const at=info/4,heap=wasm.HEAPU32;
-    shape=heap[at+2];
-    const rank=heap[at+3];
-    check(heap[at]===FLOAT32&&shape&&(rank===3||rank===4));
-    const dims=Array.from(heap.subarray(shape/4,shape/4+rank));
-    const count=dims.reduce((a,b)=>a*b,1);
-    check(dims.length===rank&&count>0&&count<=1600*18710);
-    values=new Float32Array(heap.buffer,pointer(heap[at+1]),count);
-    // OrtRun has finished. The input buffer is available as private scratch.
-    return read({dims,data:values},new Uint8Array(heap.buffer,data,bytes));
+    write(input);
+    const bytes=new Uint8Array(memory.buffer,pos,expected);
+    const data=recognize(k,bytes,input,w);
+    return read({data,dims:[1,data.length/18710,18710]});
    }finally{
-    values?.fill(0);
-    if(shape)wasm._OrtFree(shape);
-    if(output)wasm._OrtReleaseTensor(output);
-    if(input)wasm._OrtReleaseTensor(input);
-    if(data){wasm.HEAPU8.fill(0,data,data+bytes);wasm._free(data);}
-    wasm.stackRestore(stack);
+    input.fill(0);k.clear();
+    new Uint8Array(memory.buffer,k.start,workspaceBytes).fill(0);
    }
   }
-  return {run,release};
+  function release(){active=null;k.clear();new Uint8Array(memory.buffer,k.start).fill(0);}
+  return {prepare,run,release};
  };
 }

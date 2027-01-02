@@ -18,10 +18,10 @@ async function sourceHash(file){
  return hash.hex();
 }
 
-async function ocr(id){
+async function ocr(id,models){
  if(!recognizer){
   report(id,'loading',0);
-  recognizer=import(new URL('property-photo-scene-ocr.js',base).href).then(module=>module.createSceneOcr()).catch(reason=>{recognizer=null;throw reason;});
+  recognizer=import(new URL('property-photo-scene-ocr.js',base).href).then(module=>module.createSceneOcr(models)).catch(reason=>{recognizer=null;throw reason;});
  }
  return recognizer;
 }
@@ -125,7 +125,8 @@ self.addEventListener('message',async event=>{
   if(typeof OffscreenCanvas!=='function'||typeof createImageBitmap!=='function'||typeof WebAssembly!=='object')throw safeError();
   const [input,core]=await load(id);input.validatePropertyPhotoFile(file);report(id,'preparing',5);
   // Download/initialize the one OCR runtime while the source is hashed/decoded.
-  const initializing=ocr(id);initializing.catch(()=>{});
+  const models=event.data.models??{};
+  const initializing=ocr(id,models);initializing.catch(()=>{});
   const sourceSha256=await sourceHash(file);decoded=await input.decodePropertyPhoto(file);
   const ratio=Math.min(1,1920/Math.max(decoded.width,decoded.height)),width=Math.max(1,Math.round(decoded.width*ratio)),height=Math.max(1,Math.round(decoded.height*ratio));
   canvas=new OffscreenCanvas(width,height);const context=canvas.getContext('2d',{willReadFrequently:true});if(!context)throw safeError();
@@ -138,7 +139,7 @@ self.addEventListener('message',async event=>{
   variants.push(await encodedVariant(canvas,'thumb.webp',480,'image/webp',.76));
   variants.push(await encodedVariant(canvas,'preview.jpg',1200,'image/jpeg',.82,true));
   if(variants.reduce((total,item)=>total+item.bytes,0)>20*1024*1024)throw safeError();
-  self.postMessage({type:'result',id,result:{version:1,sourceSha256,width,height,fingerprint,variants}});
+  self.postMessage({type:'result',id,models,result:{version:1,sourceSha256,width,height,fingerprint,variants}});
  }catch{
   // Never wait for a cold model download to report a bad source file. The
   // coordinator immediately terminates this worker and its WASM heap on error.

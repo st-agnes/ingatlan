@@ -5,7 +5,7 @@ Az új fényképek dekódolása, EXIF-forgatása, OCR-felismerése, elmosása é
 ## Sorrend
 
 1. A felhasználó kiválasztja a képeket. A kliens az eredetit csak helyben tartja, a leghosszabb oldalt legfeljebb1920 képpontra méretezi (maximum3,6864MP).
-2. A privát v1 ujjlenyomat az eredeti, helyesen orientált jelenetből készül. A színtől független PP-OCRv5 mobil szövegdetektor megkeresi a feliratsorokat, majd a PP-OCRv6 kis többnyelvű felismerő visszaforgatott sorokat olvas. Mindkét modell ugyanabban a helyi ONNX Runtime Web/WASM munkafolyamatban fut. A letöltés és inicializálás a forrás dekódolásával párhuzamosan indul. A magyar és nemzetközi telefonszámok, illetve emailcímek régióit a kliens erősen elmossa; nevet nem keres.
+2. A privát v1 ujjlenyomat az eredeti, helyesen orientált jelenetből készül. A színtől független PP-OCRv5 mobil szövegdetektor megkeresi a feliratsorokat, majd a PP-OCRv6 kis többnyelvű felismerő visszaforgatott sorokat olvas. Mindkét modell ugyanabban a helyi WebAssembly-munkafolyamatban fut. A letöltés és inicializálás a forrás dekódolásával párhuzamosan indul. A magyar és nemzetközi telefonszámok, illetve emailcímek régióit a kliens erősen elmossa; nevet nem keres.
 3. Ugyanabból az elmosott felületből készül a gallery.webp (max1920), thumb.webp (max480), preview.jpg (max1200). A felismerési kép kontrasztjavítása nem érinti a nyilvános kép színeit. A böngésző natív WebP-kódolója hiányában az alkalmazás saját eredetéről betöltött libwebp/WASM kódoló dolgozik.
 4. Minden sikeresen feldolgozott kép három változata és változatlan SHA256-manifesztje azonnal IndexedDB-be kerül. Az eredeti nagy File-t nem tároljuk tovább: a helyi file mező ugyanarra a tisztított gallery Blob-ra hivatkozik, amely a változatok között is szerepel; a tárhelykeretben egyszer számoljuk. Az eredeti jelenet sourceSha256-ja és privát ujjlenyomata megmarad. Egy nehéz feldolgozó worker használható egyszerre; a már elkészült képek hálózati feltöltése folyamatosan két képes, összesen három PUT-os közös keretben átfedhető a következő feldolgozással.
 5. Csak megerősített fiókkal, már elmentett hirdetés és szükség esetén aktivált fizetett képhely után kérhető engedély: POST /api/properties/{id}/photo-uploads. A backend tulajdonos- és hirdetéssorzár mellett atomikusan lefoglal egy szabad ingyenes vagy konkrét aktív fizetett helyet. A csere megtartja az eredeti hely lejáratát.
@@ -22,7 +22,7 @@ Egy hibás fájl vagy sikertelen helyi mentés nem dobja el az előtte vagy utá
 
 A korábbi10/10 után jelentkező PHOTO_DRAFT_STORAGE üzenet a végső IndexedDB-mentés hibáját jelölte. Az addigi közös tranzakció miatt ilyenkor az egész új adag elveszett. Az eredeti mobilos DOMException a képernyőképből utólag nem állapítható meg. A javítás a nagy forrásfájlok felesleges tárolását, a közös adag visszagörgetését és az elvesző request-hibanevet megszünteti. A felület összecsukható Hiba részletei mezője csak megengedett hibakódot és natív hibatípus-nevet mutat; felismert szöveget, belső útvonalat vagy szolgáltatói hibaüzenetet nem. Kvóta-, adat- és megszakadt tranzakciót nem játszunk újra automatikusan; kizárólag az írás megkezdése előtti, bizonyítottan elavult kapcsolatot nyitjuk újra egyszer.
 
-Egyetlen OCR-worker maradhat életben a következő kiválasztásig, legfeljebb 8 elkészült képig, 16 millió összesített kimeneti képpontig vagy 30 másodperc üresjáratig. A határ elérésekor az elkészült eredményt előbb átadjuk, majd az egész worker és ONNX/WASM motor megszűnik; a következő kép friss motorral folytatódik. Ez felszabadítja a WASM-motor korábbi képek miatt megnőtt munkamemóriáját. Útvonal-/fiókváltás, megszakítás és végső feltöltés lezárása szintén felszabadítja. Csak a nyilvános OCR/kódoló vendor állományok engedélyezik az újraellenőrzött HTTP-gyorsítótárat (public,max-age=0,must-revalidate); az alkalmazás és a privát/API útvonalak no-store szabálya megmarad.
+Egyszerre egy OCR-worker dolgozik. Az elkészült eredmény átadása után leáll, ha már 8 képet vagy összesen legalább 2 millió kimeneti képpontot feldolgozott. Így egy 1920 × 1920-as kép után a következő feldolgozás friss memóriával indul. A sorozat idejére a vezérlő kód a két nyilvános modellfájlra mutató Blob-hivatkozást tarthatja meg. A nagy fájlokat a következő worker is használhatja újabb letöltés nélkül. A megszakítás, a hiba, az útvonal- vagy fiókváltás, a feldolgozás végén kért felszabadítás és a 30 másodperces tétlenség a hivatkozásokat is elengedi.
 
 A szerkesztő kis előnézetei a 480px-es thumb változatot használják a 1920px-es galéria helyett. Ez a már feltöltött, kezelt képek URL-jeire is érvényes; a galéria, feltöltés, tárolt bájtok és hash értékek nem változnak. Egy négyzetes galéria dekódolt RGBA-felülete 14,1 MiB, a bélyegképé 0,88 MiB, vagyis 16-szor kisebb. A teljes galéria kódolása közvetlenül a már tisztított canvasból történik, új teljes méretű canvasmásolat nélkül. A kisebb és fehér háttérre készített változatok külön felülete a kódolás után megszűnik.
 
@@ -30,15 +30,29 @@ Teljesen átlátszatlan képnél az OCR ugyanazt a forráscanvast olvassa, amely
 
 ## A felismerő motor memóriahasználata
 
-A `property-photo-runtime.js` közvetlenül az ONNX Runtime Web 1.23.2 egyszálú, 32 bites WASM-felületét használja. A lefordított motor változatlan. Az általános JavaScript-réteg helyére a két modellhez igazított kód került. A bemenet normalizálása a motor saját FP32-tömbjébe ír. A felismerés után a kimenetet a helyén olvassuk, a detektor kiüríthető bemenetét pedig a szövegrégiók bejárásához hasznosítjuk újra.
+A [helyi végrehajtómotor](../dist/property-photo-runtime.js) két konkrét PaddleOCR-modellt futtat. A böngésző ugyanazzal a bemeneti felbontással, FP32 pontossággal, szótárral és felismerési küszöbökkel dolgozik, mint az ONNX Runtime Web 1.23.2 használatakor. A C-forrásban szereplő SIMD-műveleteket a WebAssembly modul tartalmazza. A numerikus egyezéshez fontos a műveletek és a részösszegek sorrendje.
 
-A két munkamenet sorban nyílik meg, még a felismerés előtt. A modell betöltése közben a WASM-memória nem nőhet másik művelet miatt. A natív hívások után újra lekérjük a memórianézeteket, mert a motor átfoglalhatta a tárterületet. A kiolvasás szinkron, az eredmény feldolgozása után a kód törli a bemeneti és kimeneti tömböt, és felszabadítja a natív erőforrásokat. A WASM verzióváltásakor a függvényaláírásokat, az adattípusokat, a memóriakezelést és a valódi böngészős kimeneteket is ellenőrizni kell.
+A detektor és a sorfelismerő felváltva használja ugyanazt a memóriát. A WASM lineáris memóriájának fordításkor rögzített felső határa **40 MiB**. A böngésző ezen felül memóriát használ többek között a képek dekódolásához, a canvasokhoz, a JavaScript-tömbökhöz és a kódolókhoz.
 
-- A detektor két nagy memóriaigényű műveletsora négy csatornacsoporttal dolgozik. A kép teljes területe megmarad. A közös számítások előtt a csoportok eredeti sorrendben egyesülnek. A tanult súlyok, a képfelbontás és az FP32 pontosság változatlanok.
-- A karakterfelismerő 130 342 bájtos indexe az eredeti ONNX-fájl megfelelő részeire hivatkozik. A böngésző a teljes eredeti fájlt egyszer tölti le, a motor a súlyokat ebből olvassa ki. Így a WASM-memóriában elkerülhető a teljes fájl további másolata.
-- Az elmosás egyetlen sor vagy oszlop adatait menti el a helyben végzett íráshoz. A munkatömb maximuma 7,5 KiB. A korábbi két tömb egy teljes, 1920 × 1920-as terület kitakarásakor összesen 28,1 MiB-ot igényelt.
+- A detektor a már felszabadult területekre írja az új tömböket. Szükség esetén egymás mellé mozgatja a még használt adatokat. A háló elején négyesével dolgozza fel a 32 független csatornát. A későbbi nagyításokat közvetlenül a felhasználásuk helyén végzi el.
+- A detektor befejezésekor a súlyok helyére kerül a szövegrégiókat bejáró algoritmus két munkatömbje. Utána a sorfelismerő eredeti ONNX-fájlja ugyanabba a közös memóriába olvasható be. Az ezt támogató böngészőkben ehhez egyetlen 256 KiB-os olvasópuffert használunk újra.
+- A sorfelismerő három tömböt váltogat a nagy köztes eredményekhez. Az utolsó réteg az ONNX-fájl megfelelő részéből közvetlenül olvassa a súlyokat. A 18 710 lehetséges karakter összes pontszámát a helyén normalizálja és értékeli ki. A legszélesebb sornál így elmarad egy 14,3 MiB-os másolat.
+- A kiolvasás szinkron. A motor hibánál is törli a saját munkaterületét és a köztes képrészletekhez használt 128 KiB-os statikus tömböt. A képek és az olvasatok a workerben maradnak.
 
-A [detektort előállító](../scripts/prepare-photo-detector.py) és a [felismerő indexét előállító](../scripts/prepare-photo-recognizer.py) szkriptek elején megtalálható a pontos forrás és az újragenerálás menete. A szkriptek ellenőrzik a bemeneti és kimeneti fájlok SHA256-értékét, valamint a súlyok bájtpontos visszaállíthatóságát. A telepítés a már előállított és külön ellenőrzőösszeggel rögzített fájlokat használja. A kliens és a telepítő futtatásához nincs szükség Pythonra.
+A [detektor](../scripts/prepare-photo-detector.py) és a [felismerő rétegtábláinak](../scripts/prepare-photo-recognizer.py) újragenerálásához a két szkript tartalmazza a forrásokat, a verziókat és a parancsokat. A detektor végrehajtási tervét a böngésző SHA-256 alapján is ellenőrzi, még mielőtt a benne tárolt eltolásokat átadná a WASM-függvényeknek. A rétegek sorrendje mindkét modellnél része a végrehajtómotornak. Modellváltáskor a hozzá tartozó kódot és a referenciakimeneteket együtt kell ellenőrizni.
+
+A [WASM-modul forrása](../scripts/photo-kernels.c) Zig 0.14.1 használatával Linuxon a tároló gyökeréből újrafordítható.
+
+```sh
+zig cc -target wasm32-freestanding -O3 -msimd128 -ffp-contract=off -fno-builtin -nostdlib \
+  -Wl,--no-entry -Wl,--export=__heap_base -Wl,--max-memory=41943040 -Wl,--strip-all \
+  scripts/photo-kernels.c -o /tmp/photo-kernels.wasm
+cmp /tmp/photo-kernels.wasm dist/vendor/photo-scene-ocr/kernels.wasm
+```
+
+A telepítés a rögzített és ellenőrzőösszeggel védett állományokat használja. A böngészőben és a telepítéshez nincs szükség Pythonra vagy Zigre.
+
+Az elmosás egyetlen sor vagy oszlop adatait menti el a helyben végzett íráshoz. A munkatömb maximuma 7,5 KiB. A korábbi két tömb egy teljes, 1920 × 1920-as terület kitakarásakor összesen 28,1 MiB-ot igényelt.
 
 ## Szövegdetektálás, kézírás és többsoros elérhetőségek
 
@@ -60,10 +74,10 @@ Ellenőrzés: az S3-végpont felé a Hosting Origin, Access-Control-Request-Meth
 
 ## Függőségek és ellenőrzés
 
-- PP-OCRv5 mobile detector és PP-OCRv6 small recognizer: hivatalos, rögzített PaddlePaddle modellek, Apache-2.0. ONNX Runtime Web: rögzített WASM-kiadás, MIT. Csak az első fénykép feldolgozásakor töltődnek le, nem a főoldal indulásakor. A modellek, az index, a szótár és a motor tömörítetlenül összesen körülbelül 38,25 MB-ot tesznek ki. A későbbi használat a böngésző HTTP-gyorsítótárára támaszkodik.
+- A két PaddlePaddle modell (PP-OCRv5 mobile detector és PP-OCRv6 small recognizer) Apache-2.0 licencű. A motor egyes számításai az ONNX Runtime 1.23.2 MLAS könyvtárából származnak (MIT). Az első fénykép feldolgozásakor a modelladatok, a detektor terve, a szótár és a WASM-modul együtt körülbelül 26,1 MB-ot tesznek ki tömörítés nélkül. A kisebb segédfájlokat a böngésző a következő worker indításakor újra ellenőrizheti.
 - @jsquash/webp2.1.0 csak natív WebP-kódolás hiányában, js-sha2560.11.1 az eredeti fájl darabonkénti hash-elésére. A pontos verziók, eredetek és SHA256-értékek a vendor könyvtárak provenance.json fájljaiban szerepelnek. A Hosting csomagolása ezektől függetlenül rögzített ellenőrzőösszegeket is megkövetel. Licencjegyzék: dist/THIRD-PARTY-NOTICES.txt és a szállított vendor licencek.
 - tests/property-photo-processing-core.test.mjs: magyar/nemzetközi telefonszámok, tördelt emailcímek, többsoros térbeli illesztés, téves számfelismerések elkerülése, elmosás, privát ujjlenyomat és a worker hibakezelési korlátai.
-- tests/property-photo-processing-browser.test.mjs: valódi helyi ONNX/WASM, generált sokszínű és elforgatott kézírásos/nyomtatott minták, többsoros elérhetőségek, mindhárom képméret elmosása, megmaradó hétköznapi szöveg, SHA256, megszakítás/újrapróbálás, átlátszó forrás, WebP/WASM tartalék kódoló. A CI két külön, 58–58 képes csoportra bontja a teljes, változatlan 116-os készletet; a megszakítási/kódoló próbák az elsőben futnak. Helyben kapcsoló nélkül továbbra is az egész készlet fut. A sima eredetű tesztoldal nem tölti be az alkalmazás felületét vagy CSS-ét, ezért azok változása nem indítja el ezt a két OCR-csoportot. Hiányzó függőség esetén nem marad ki.
+- tests/property-photo-processing-browser.test.mjs: valódi helyi WASM-motor, generált sokszínű és elforgatott kézírásos/nyomtatott minták, többsoros elérhetőségek, mindhárom képméret elmosása, megmaradó hétköznapi szöveg, SHA256, megszakítás/újrapróbálás, átlátszó forrás, WebP/WASM tartalék kódoló. A CI két külön, 58–58 képes csoportra bontja a teljes, változatlan 116-os készletet; a megszakítási/kódoló próbák az elsőben futnak. Helyben kapcsoló nélkül továbbra is az egész készlet fut. A sima eredetű tesztoldal nem tölti be az alkalmazás felületét vagy CSS-ét, ezért azok változása nem indítja el ezt a két OCR-csoportot. Hiányzó függőség esetén nem marad ki.
 - tests/property-photo-browser.test.mjs: IndexedDB, szigorú közvetlen feltöltési protokoll, sorrend, díjfizetés, részleges újrapróbálás, fiók- és lapváltási védelem mobilon/tableten/asztalon.
 - Backendegységtesztek és valódi MySQL-tesztek: engedélyezés, versengő helyfoglalás, fejlécek/aláírás, atomikus állapot, csere, törlés, késői írás, TEST-reset és előző séma frissítése.
 
@@ -73,7 +87,30 @@ A régi Tesseract-/szerveres mérések nem írják le az új motor erőforrásig
 
 A végleges, generált böngészős mátrix 116 képből áll: 88 kontaktos kép mindhárom kimenetén teljes a vizsgált felirat kitakarása, 28 ár-, dátum-, méret- és hétköznapi szöveges kontrollon pedig nulla a kitakarás. A minták több színt, nyomtatott és vektoros kézírást, kontrasztokat, ±10/25/45/90°-ot, illetve elforgatott többsoros telefonokat és emailcímeket fednek le. Az eredeti 64 kontaktos mintán a korábbi változat 23 teljes és további 5 részleges kitakarást adott; az új mind a 64-et teljesen takarja. Ez rögzített próbacsoport eredménye, nem általános pontossági százalék. A bejelentett kék, kétsoros fotó friss feldolgozása mindhárom kimeneten sikeres; minden vizsgált feliratpixel lefedett, a forrás privát ujjlenyomata változatlan.
 
-### A motor átalakításának mérése
+### A két modellre szabott WASM-motor mérése
+
+A kiinduló verzió a `17c44d36` volt. Azonos, 1920 × 1920 pixeles PNG-ket dolgoztunk fel egy minimális tesztoldalon, Linuxon, Chromiumban. A hosszú méréshez az öt különböző képet hétszer egymás után választottuk ki. A minták neve `hue-blue-drawn`, `hue-white-print`, `slope-45-drawn`, `layout-two-phone-print` és `email-90`. A képek generálását külön, a mérés előtt leállított böngésző végezte. A mérés során nem kényszerítettünk ki szemétgyűjtést.
+
+| Mért adat | Korábbi motor | Új motor |
+| --- | ---: | ---: |
+| Memóriacsúcs egy kép után | 298,7 MiB | 168,0 MiB |
+| Memóriacsúcs öt kép után | 314,9 MiB | 183,6 MiB |
+| Memóriacsúcs 35 kép után | 349,9 MiB | 194,2 MiB |
+| 35 kép feldolgozási ideje | 108,8 s | 107,7 s |
+| 35 kép CPU-ideje | 121,2 s | 116,1 s |
+| RSS egy másodperccel a felszabadítás után | 101,2 MiB | 96,5 MiB |
+
+A táblázat ugyanazon hosszú futás első egy, öt és mind a 35 képéhez tartozó csúcsokat mutatja. A böngésző fejlesztői protokolljával azonosítottuk az oldalhoz tartozó renderelőfolyamatot. A csúcs a Linux által ennél a folyamatnál jelentett legnagyobb `VmHWM`. Az idő a tényleges feldolgozási hívások összege, a CPU-idő a folyamat összes szálára vonatkozik. A hardver terhelése és a böngésző memória-visszaadása futásonként változhat.
+
+A mérésben az üres tesztoldal, a worker, a dekódolás, az ujjlenyomat, az OCR, a kitakarás, a három változat elkészítése és az ellenőrzőösszegek szerepelnek. Kívül esik rajta a teljes szerkesztő, az IndexedDB, a feltöltés, a böngésző többi folyamata és a GPU. A 200 MiB alatti érték ezen a teszten mért eredmény. A telefonok memóriahasználata eltérhet.
+
+Külön, frissen indított ötképes próbán a csúcs 182,3 MiB volt, a feldolgozás 18,0 másodpercig tartott. Az utolsó, 128 KiB-os átmeneti tömböt is törlő módosítás előtti hosszú próbán 192,3 MiB és 119,3 másodperc volt az eredmény. A két időből nem következtetünk tartós gyorsulásra.
+
+A sorozatban egyetlen feldolgozó dolgozott egyszerre. Az új változat minden teljes méretű kép után felszabadította a workert. A két nagy súlyfájlt összesen egyszer-egyszer kérte le. Mind a 35 ujjlenyomat és 105 kimenet egyezett. A két korábban jelentett fényképen a szöveg, a pontszámok, a régiók és a kész képfájlok is egyeztek.
+
+Külön ellenőrzésben a 20 próbabemenet 22 496 432 darab FP32 kimeneti értéke bitre egyezett a korábbi motoréval. A tesztkészletben teljes referenciakimenetek SHA-256 lenyomata is szerepel. A memóriafoglalási tervet mind a 900 támogatott detektorméretre ellenőriztük a numerikus számítások kihagyásával. A legnagyobb WASM-memória ekkor 36,375 MiB volt.
+
+### Korábbi mérés az általános futtatómotor közvetlen használatáról
 
 A kontroll a `5aa59940` változat, amely már újrahasználta a forráscanvast. Az összehasonlításhoz mindkét változat két külön, frissen indított Linux Chromium 154 folyamatban futott, kontroll → módosított → módosított → kontroll sorrendben. A teszt minden alkalommal ugyanazt az öt 1920 × 1920-as PNG-t dolgozta fel egymás után (`hue-blue-drawn`, `hue-white-print`, `slope-45-drawn`, `layout-two-phone-print`, `email-90`). A képeket előállító böngésző már leállt. Nem futott másik OCR és nem volt kényszerített szemétgyűjtés.
 
