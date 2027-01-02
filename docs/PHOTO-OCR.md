@@ -26,6 +26,8 @@ Egyetlen OCR-worker maradhat életben a következő kiválasztásig, legfeljebb 
 
 A szerkesztő kis előnézetei a 480px-es thumb változatot használják a 1920px-es galéria helyett. Ez a már feltöltött, kezelt képek URL-jeire is érvényes; a galéria, feltöltés, tárolt bájtok és hash értékek nem változnak. Egy négyzetes galéria dekódolt RGBA-felülete 14,1 MiB, a bélyegképé 0,88 MiB, vagyis 16-szor kisebb. A teljes galéria kódolása közvetlenül a már tisztított canvasból történik, új teljes méretű canvasmásolat nélkül. A kisebb és fehér háttérre készített változatok külön felülete a kódolás után megszűnik.
 
+Teljesen átlátszatlan képnél az OCR ugyanazt a forráscanvast olvassa, amelyből később a nyilvános változatok készülnek. Az átlátszóságot minden képponton ellenőrizzük; a felismerés és a folytatósor-ellenőrzés közben ez a felület változatlan marad. Így nem kell újabb teljes méretű másolatot létrehozni minden detektornézethez. Bármilyen nem teljesen fedő képpont esetén megmarad az eredeti, külön canvasra végzett háttérkitöltés, mert a háttérkitöltés és átméretezés sorrendjének felcserélése kerekítési eltérést okozna. A felismerő csak a saját munkafelületeit szabadítja fel; a kölcsönkapott forrást a feldolgozó worker kezeli.
+
 ## Szövegdetektálás, kézírás és többsoros elérhetőségek
 
 A korábbi piros/fehér színszűrős Tesseract-kiegészítést a jelenetdetektor és a kézírásra is tanított felismerő váltja fel. A felirat színe nem feltétel; a detektor a sor helyét és irányát javasolja. A közös alapvonalon lévő detektorrészleteket még az olvasás előtt geometriailag egyesítjük, majd a sorokat visszaforgatjuk. A geometria önmagában nem okoz homályosítást: az olvasatot továbbra is a telefonszám-/email-nyelvtan ellenőrzi, teljes ábécével és a közeli pénznem-/mértékegységek megtartásával. Nincs számjegy-whitelist, betűből kitalált számjegy vagy szín alapján automatikus kitakarás.
@@ -49,7 +51,7 @@ Ellenőrzés: az S3-végpont felé a Hosting Origin, Access-Control-Request-Meth
 - PP-OCRv5 mobile detector és PP-OCRv6 small recognizer: hivatalos, rögzített PaddlePaddle modellek, Apache-2.0. ONNX Runtime Web: rögzített WASM-kiadás, MIT. Csak az első fénykép feldolgozásakor töltődnek le, nem a főoldal indulásakor. A modellpár körülbelül26MB, az egyetlen szálon használt WASM-runtime körülbelül12MB tömörítetlen szállítási állomány; a későbbi használat a böngésző HTTP-gyorsítótárát használja.
 - @jsquash/webp2.1.0 csak natív WebP-kódolás hiányában, js-sha2560.11.1 az eredeti fájl darabonkénti hash-elésére. A pontos verziók, eredetek és SHA256-értékek a vendor könyvtárak provenance.json fájljaiban szerepelnek. A Hosting csomagolása ezektől függetlenül rögzített ellenőrzőösszegeket is megkövetel. Licencjegyzék: dist/THIRD-PARTY-NOTICES.txt és a szállított vendor licencek.
 - tests/property-photo-processing-core.test.mjs: magyar/nemzetközi telefonszámok, tördelt emailcímek, többsoros térbeli illesztés, téves számfelismerések elkerülése, elmosás, privát ujjlenyomat és a worker hibakezelési korlátai.
-- tests/property-photo-processing-browser.test.mjs: valódi helyi ONNX/WASM, generált sokszínű és elforgatott kézírásos/nyomtatott minták, többsoros elérhetőségek, mindhárom képméret elmosása, megmaradó hétköznapi szöveg, SHA256, megszakítás/újrapróbálás, átlátszó forrás, WebP/WASM tartalék kódoló. Hiányzó függőség esetén nem marad ki.
+- tests/property-photo-processing-browser.test.mjs: valódi helyi ONNX/WASM, generált sokszínű és elforgatott kézírásos/nyomtatott minták, többsoros elérhetőségek, mindhárom képméret elmosása, megmaradó hétköznapi szöveg, SHA256, megszakítás/újrapróbálás, átlátszó forrás, WebP/WASM tartalék kódoló. A CI két külön, 58–58 képes csoportra bontja a teljes, változatlan 116-os készletet; a megszakítási/kódoló próbák az elsőben futnak. Helyben kapcsoló nélkül továbbra is az egész készlet fut. A sima eredetű tesztoldal nem tölti be az alkalmazás felületét vagy CSS-ét, ezért azok változása nem indítja el ezt a két OCR-csoportot. Hiányzó függőség esetén nem marad ki.
 - tests/property-photo-browser.test.mjs: IndexedDB, szigorú közvetlen feltöltési protokoll, sorrend, díjfizetés, részleges újrapróbálás, fiók- és lapváltási védelem mobilon/tableten/asztalon.
 - Backendegységtesztek és valódi MySQL-tesztek: engedélyezés, versengő helyfoglalás, fejlécek/aláírás, atomikus állapot, csere, törlés, késői írás, TEST-reset és előző séma frissítése.
 
@@ -59,15 +61,18 @@ A régi Tesseract-/szerveres mérések nem írják le az új motor erőforrásig
 
 A végleges, generált böngészős mátrix 116 képből áll: 88 kontaktos kép mindhárom kimenetén teljes a vizsgált felirat kitakarása, 28 ár-, dátum-, méret- és hétköznapi szöveges kontrollon pedig nulla a kitakarás. A minták több színt, nyomtatott és vektoros kézírást, kontrasztokat, ±10/25/45/90°-ot, illetve elforgatott többsoros telefonokat és emailcímeket fednek le. Az eredeti 64 kontaktos mintán a korábbi változat 23 teljes és további 5 részleges kitakarást adott; az új mind a 64-et teljesen takarja. Ez rögzített próbacsoport eredménye, nem általános pontossági százalék. A bejelentett kék, kétsoros fotó friss feldolgozása mindhárom kimeneten sikeres; minden vizsgált feliratpixel lefedett, a forrás privát ujjlenyomata változatlan.
 
-Öt, 1920×1920-as szintetikus PNG tiszta fejlesztői Chromium-mérése, a képgeneráló böngésző bezárása után, külön friss fogyasztóban:
+A veszteségmentes memóriamódosítás párosított mérése öt azonos, 1920×1920-as szintetikus PNG-vel készült. A kontroll a `b1cf7f13` változat teljes forrása és eredeti modelljei; a módosított oldal kizárólag az átlátszatlan forráscanvas újrafelhasználását adja hozzá. Mindkét oldal két külön friss Chromium-folyamatot kapott, kontroll → módosított → módosított → kontroll sorrendben, egyidejű OCR és kikényszerített szemétgyűjtés nélkül. A képgeneráló böngésző nem futott a mérés közben.
 
-| Mért adat | Eredmény |
-| --- | --- |
-| Első, hideg teljes feldolgozás | 5,32 s |
-| Meleg teljes feldolgozások | 1,83–2,86 s/kép; átlag 2,40 s |
-| Teljes öt képes idő / renderer CPU | 14,93 s / 16,85 CPU-s |
-| Renderer RSS induláskor | 55,9 MiB |
-| Mintavett RSS-csúcs / kernel-csúcs | 414,5 / 417,6 MiB |
-| RSS felszabadítás után / 1 s üresjárat után | 163,2 / 91,0 MiB |
+| Mért adat | Kontroll | Forráscanvas újrafelhasználása |
+| --- | --- | --- |
+| Renderer RSS induláskor | 55,7–55,9 MiB | 55,8–56,0 MiB |
+| Renderer kernel-memóriacsúcs | 429,3–430,3 MiB | 398,3–399,1 MiB |
+| Teljes öt képes idő | 14,00–15,04 s | 14,52–15,01 s |
+| Renderer CPU összesen | 15,21–16,81 CPU-s | 16,35–16,46 CPU-s |
+| RSS felszabadítás után, 1 s üresjárattal | 90,1–91,3 MiB | 90,4–91,5 MiB |
 
-A mérés dekódolást, ujjlenyomatot, OCR-t, elmosást, három kódolást és hash-ellenőrzést tartalmaz; hálózati képfeltöltést és IndexedDB-mentést nem. Egyszerre egy worker futott, az ötödik maximális kép után a pixelkeret leállította. A 16 ms-os főszál-ütemező közben tovább működött, de a legnagyobb rés 266 ms volt, ezért rövid felületi akadás lehetséges. Ez headless Linux-, nem mobilos vagy valódi fotós átlagmérés, és nem az alkalmazás teljes memóriaigénye minden eszközön. A korábbi, generátorcanvasokat is tartalmazó 572 MiB-os próba nem a feldolgozó önálló csúcsa.
+A mért csúcs körülbelül 31,1 MiB-bal, 7,2%-kal alacsonyabb; az időtartományok átfednek, ezért gyorsulás nem igazolt. Az elhagyott egyetlen 1920²-es RGBA-felület logikai mérete 14,1 MiB; a rendererben megfigyelt RSS-különbség nem ebből kiszámított vagy általánosan garantált érték. Mind a négy futásban azonosak az eredeti forráshash-ek, ujjlenyomatok és mindhárom képkimenet bájtellenőrző összegei. További 96 detektor-/sorkép pixelpontos összevetése ellenőrzi az átlátszó, részben fedő és rejtett RGB-t tartalmazó eseteket is. A 146 core/worker próba a kölcsönkapott és saját felületek sikeres és hibás felszabadítását is lefedi.
+
+A mérés dekódolást, ujjlenyomatot, OCR-t, elmosást, három kódolást és hash-ellenőrzést tartalmaz; hálózati képfeltöltést és IndexedDB-mentést nem. Egyszerre egy worker futott, az ötödik maximális kép után a pixelkeret leállította. A főszál 16 ms-os ütemezőjének legnagyobb megfigyelt rése a módosított oldalon 60–112 ms volt. Ez headless Linux-, nem mobilos vagy valódi fotós átlagmérés, és nem az alkalmazás minden böngészőfolyamatának összeadott memóriaigénye. A körülbelül 400 MiB-os maradó csúcs továbbra is jelentős; gyengébb telefonon nincs igazolva a biztonságos működés.
+
+A modell munkaterületét egy kisebb JavaScript-kimenet sem feltétlenül csökkenti. Az ugyanazokat a súlyokat és pontosan egyező karaktereket/pontszámokat megtartó kompakt CTC-kimeneti próba 425,6 → 424,5 MiB-ot mért, érdemi memória- vagy időnyereség nélkül, ezért nem került az alkalmazásba. A felismerési felbontás, modellek, küszöbök és a nyilvános képek minősége változatlan maradt.

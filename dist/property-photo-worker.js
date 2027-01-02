@@ -40,7 +40,7 @@ function retryRegions(words,areas){
  return regions;
 }
 
-async function recognize(imageData,core,id,initializing){
+async function recognize(imageData,core,id,initializing,sourceCanvas){
  const engine=await initializing,expires=performance.now()+30000;
  let timer,stopped=false,words,wordCount=0,matchChecks=0,progress=30;
  const stop=()=>{if(stopped)return;stopped=true;recognizer=null;try{Promise.resolve(engine.release()).catch(()=>{});}catch{}};
@@ -50,7 +50,7 @@ async function recognize(imageData,core,id,initializing){
   let result=[],pending=[],rotations=[0];
   for(let pass=0;pass<rotations.length;pass++){
    check();
-   words=await engine.recognize(imageData,{rotation:rotations[pass],deadline:expires,onProgress:percent=>{
+   words=await engine.recognize(imageData,{rotation:rotations[pass],deadline:expires,sourceCanvas,onProgress:percent=>{
     if(stopped||!Number.isFinite(percent))return;
     const value=(pass===0?30:45+(pass-1)*5)+Math.round((pass===0?15:5)*Math.max(0,Math.min(100,percent))/100);
     progress=Math.max(progress,value);report(id,'recognizing',progress);
@@ -74,7 +74,7 @@ async function recognize(imageData,core,id,initializing){
    };
    if(words.some(partialHead)){
     check();if(typeof engine.recoverPhoneTails!=='function')throw safeError();
-    const tails=await engine.recoverPhoneTails(imageData,words,{deadline:expires,acceptHead:partialHead,acceptCandidate:({head,tail})=>{
+    const tails=await engine.recoverPhoneTails(imageData,words,{deadline:expires,sourceCanvas,acceptHead:partialHead,acceptCandidate:({head,tail})=>{
      check();const areas=core.findMultilineContactAreas(words.concat(tail),imageData.width,imageData.height);
      return coveredBy(head.bounds,areas)&&coveredBy(tail.bounds,areas);
     }});
@@ -131,7 +131,7 @@ self.addEventListener('message',async event=>{
   canvas=new OffscreenCanvas(width,height);const context=canvas.getContext('2d',{willReadFrequently:true});if(!context)throw safeError();
   context.imageSmoothingEnabled=true;context.imageSmoothingQuality='high';context.drawImage(decoded.image,0,0,width,height);decoded.release();decoded=null;
   pixels=context.getImageData(0,0,width,height);const fingerprint=core.createPhotoFingerprint(pixels);
-  const areas=await recognize(pixels,core,id,initializing);core.redactContactAreas(pixels,areas);context.putImageData(pixels,0,0);pixels.data.fill(0);pixels=null;
+  const areas=await recognize(pixels,core,id,initializing,canvas);core.redactContactAreas(pixels,areas);context.putImageData(pixels,0,0);pixels.data.fill(0);pixels=null;
   report(id,'encoding',65);
   const variants=[];
   variants.push(await encodedVariant(canvas,'gallery.webp',1920,'image/webp',.82));

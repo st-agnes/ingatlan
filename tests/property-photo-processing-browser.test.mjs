@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import {readFile,writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {photoOcrSuitePlan} from './property-photo-ocr-cases.mjs';
 
+const suite=photoOcrSuitePlan(process.argv.slice(3));
+console.log(`${suite.label}: ${suite.cases.length}/${suite.totalCases} generated cases; lifecycle/codec contracts ${suite.runContracts?'included':'covered by shard1'}.`);
 const modulePath=process.env.PLAYWRIGHT_MODULE;
 const playwrightUrl=modulePath?(modulePath.startsWith('file:')?modulePath:pathToFileURL(resolve(modulePath)).href):new URL('../.local/browser-tests/node_modules/playwright/index.mjs',import.meta.url).href;
 const {chromium}=await import(playwrightUrl);
@@ -65,23 +68,6 @@ async function overlayFixture(page,{controls}={}){
  },{controls});
 }
 
-function broadOcrCases(){
- const cases=[];
-const add=(id,dimension,options={})=>cases.push({id,dimension,text:['06 70 123 4567'],color:'#153bff',angle:0,style:'print',background:'scene',positive:true,...options});
-const colors={blue:'#153bff',cyan:'#00cbe8',green:'#26c44c',red:'#f31838',magenta:'#de22bd',orange:'#f18b13',yellow:'#ffe800',white:'#ffffff',black:'#121212',gray:'#858585',purple:'#6f2bc2',brown:'#754326'};
-for(const [name,color] of Object.entries(colors))for(const style of ['print','drawn'])add(`hue-${name}-${style}`,'hue',{color,style});
-for(const angle of [-90,-45,-25,-10,0,10,25,45,90])for(const style of ['print','drawn'])add(`slope-${angle}-${style}`,'slope',{angle,style,color:'#e52d3a'});
-for(const style of ['print','drawn'])for(const [name,text] of [['two-phone',['06 70','123 4567']],['three-phone',['+36','70 123','4567']]])add(`layout-${name}-${style}`,'multiline',{style,text,color:'#213de5'});
-for(const angle of [0,25,-25,90])add(`email-${angle}`,'email',{text:['agent@example.test'],angle,color:'#2537ca'});
-for(const text of [['agent@','example.test'],['agent','@example.test']])add(`email-multi-${cases.length}`,'multiline-email',{text,color:'#131313'});
-for(const [name,color,background] of [['dark-light','#151515','light'],['light-dark','#efefef','dark'],['pale-white','#ffffff','light'],['gray-light','#858585','light'],['gray-dark','#858585','dark'],['blue-light','#253be5','light']])for(const style of ['print','drawn'])add(`contrast-${name}-${style}`,'contrast',{color,background,style});
-for(const angle of [-90,-45,-25,25,45,90])for(const [layout,text,style] of [['two-phone',['06 70','123 4567'],'print'],['three-phone',['+36','70 123','4567'],'print'],['two-drawn',['06 70','123 4567'],'drawn'],['email',['agent@','example.test'],'print']])add(`rotated-multiline-${layout}-${angle}`,'rotated-multiline',{angle,text,style,color:'#233be5'});
-for(const [name,text] of [['phone-unit',['06 70 m2','123 4567 Ft']],['date-price',['2026. 01. 03.','70 123 4567 Ft']],['international-area',['+36','70 123','4567 m2']],['counts',['35 m2','25 m2','06 db','70 cm']]])add(`negative-multiline-${name}`,'negative-multiline',{text,color:'#233be5',positive:false});
-for(const angle of [-90,-45,-25,25,45,90])add(`negative-rotated-multiline-unit-${angle}`,'negative-rotated-multiline',{angle,text:['+36','70 123','4567 m2'],color:'#233be5',positive:false});
-for(const [name,text] of [['price',['70 123 4567 Ft']],['area',['70 123 4567 m2']],['date',['2026. 01. 03.']],['label',['HOME SWEET HOME']],['dimensions',['35 m2 + 25 m2']],['year',['2025 / 1986 / 2000']]])for(const color of ['#173bff','#f31838','#ffffff'])add(`negative-${name}-${color.slice(1)}`,'negative',{text,color,positive:false});
-
- return cases;
-}
 
 async function broadFixture(page,spec){
  return page.evaluate(async spec=>{
@@ -168,13 +154,14 @@ async function setup({fallback=false,recordAreas=false}={}){
  }
  context.on('request',request=>requests.push({url:request.url(),method:request.method()}));
  await context.addInitScript(()=>{const Native=window.Worker;window.__processingWorkers=0;window.Worker=class extends Native{constructor(url,options){super(url,options);if(String(url).includes('/property-photo-worker.js')){window.__processingWorkers++;this.addEventListener('message',event=>{if(event.data?.type==='result'&&Array.isArray(event.data.result?.__testContactAreas))window.__photoContactAreas=event.data.result.__testContactAreas;});}}};});
- const page=await context.newPage();page.on('pageerror',error=>errors.push(error.message));await page.goto(origin);
+ const page=await context.newPage();page.on('pageerror',error=>errors.push(error.message));await page.goto(new URL('/runtime-config.js',origin).href);
  return {context,page,requests,errors};
 }
 
 try{
  const main=await setup({recordAreas:true});
  try{
+  if(suite.runContracts){
   await fixture(main.page);const result=await run(main.page);
   assert.equal(result.sourceHashMatches,true);assert.equal(result.width,1600);assert.equal(result.height,1000);assert.ok(result.ticks>5,'Heavy work leaves the page event loop responsive');
   assert.ok(result.phases.includes('recognizing'));assert.ok(result.phases.includes('encoding'));
@@ -238,7 +225,8 @@ try{
    }
    console.log(`Real OCR preserves ${color} price/date/measurement/ordinary-label controls, including mixed-color units (${controls.ms}ms).`);
   }
-  const broadCases=broadOcrCases(),broadRecords=[],broadFailures=[];let positive=0,negative=0,broadMs=0;
+  }
+  const broadCases=suite.cases,broadRecords=[],broadFailures=[];let positive=0,negative=0,broadMs=0;
   for(const spec of broadCases){
    let broad;try{
    await broadFixture(main.page,spec);broad=await run(main.page);broadMs+=broad.ms;
@@ -262,13 +250,17 @@ try{
    finally{broadRecords.push({id:spec.id,dimension:spec.dimension,positive:spec.positive,...(broad||{})});}
   }
   // Optional local/CI diagnostic artifact contains only generated synthetic cases.
-  if(process.env.PHOTO_OCR_REPORT)await writeFile(process.env.PHOTO_OCR_REPORT,JSON.stringify({cases:broadRecords,failures:broadFailures},null,2));
+  if(process.env.PHOTO_OCR_REPORT)await writeFile(process.env.PHOTO_OCR_REPORT,JSON.stringify({shard:suite.shard,shardCount:suite.shardCount,contracts:suite.runContracts,totalCases:suite.totalCases,cases:broadRecords,failures:broadFailures},null,2));
   assert.deepEqual(broadFailures,[],`Broad scene OCR regressions: ${broadFailures.map(f=>`${f.id}: ${f.message}`).join('\n')}`);
   console.log(`Broad real-model scene OCR: ${positive} printed/drawn/color/contrast/angle/multiline contacts masked in all3derivatives; ${negative} price/date/area/label controls preserved (${Math.round(broadMs/1000)}s).`);
+  assert.ok(main.requests.some(x=>x.url.endsWith('ppocrv5-mobile-det.onnx')),'Every shard fetches the real scene detector');
+  assert.ok(main.requests.some(x=>x.url.endsWith('ppocrv6-small-rec.onnx')),'Every shard fetches the real recognizer');
+  assert.ok(main.requests.some(x=>x.url.endsWith('.wasm')),'Every shard executes real OCR WASM');
   assert.ok(main.requests.every(x=>x.method==='GET'),'Every OCR pass keeps the original pixels on this device');
   assert.deepEqual(main.errors,[]);
  }finally{await main.context.close();}
 
+ if(suite.runContracts){
  const fallback=await setup({fallback:true});
  try{
   await fixture(fallback.page,{edge:1000,alpha:true});const result=await run(fallback.page);
@@ -278,4 +270,5 @@ try{
   assert.deepEqual(fallback.errors,[]);
   console.log('Transparent input and real WebP WASM encoder fallback passed.');
  }finally{await fallback.context.close();}
+ }
 }finally{await browser.close();}

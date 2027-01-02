@@ -21,6 +21,19 @@ function matte(image){
  }
  return transparent*2>=columns*rows&&alphaSum>0&&luma>=192*alphaSum?'#000':'#fff';
 }
+function prepareSource(image,sourceCanvas){
+ let borrowed=typeof OffscreenCanvas==='function'&&sourceCanvas instanceof OffscreenCanvas&&sourceCanvas.width===image.width&&sourceCanvas.height===image.height;
+ // Moving the alpha matte after resampling can change rounding. Borrow only
+ // fully opaque pixels; every nonopaque input keeps the original private matte.
+ if(borrowed)for(let at=3;at<image.data.length;at+=4)if(image.data[at]!==255){borrowed=false;break;}
+ const color=matte(image);
+ if(borrowed)return {canvas:sourceCanvas,owned:false,color};
+ const canvas=surface(image.width,image.height),context=canvas.getContext('2d');
+ try{
+  context.putImageData(image,0,0);context.globalCompositeOperation='destination-over';context.fillStyle=color;context.fillRect(0,0,image.width,image.height);context.globalCompositeOperation='source-over';
+  return {canvas,owned:true,color};
+ }catch(error){releaseSurface(canvas);throw error;}
+}
 function normalizedTensor(ort,canvas,detector){
  const context=canvas.getContext('2d',{willReadFrequently:true});if(!context)throw failed();
  const pixels=context.getImageData(0,0,canvas.width,canvas.height),size=canvas.width*canvas.height,values=new Float32Array(3*size),mean=[.485,.456,.406],std=[.229,.224,.225];
@@ -192,12 +205,12 @@ export async function createSceneOcr(){
   finally{disposeOutputs(outputs);disposeTensor(input);}
  }
  return {
-  async recognize(image,{onProgress=()=>{},rotation=0,deadline=performance.now()+30_000}={}){
+  async recognize(image,{onProgress=()=>{},rotation=0,deadline=performance.now()+30_000,sourceCanvas}={}){
    if(closed||busy||!Number.isFinite(deadline)||![0,45,-45,90].includes(rotation))throw failed();validate(image);deadline=Math.min(deadline,performance.now()+30_000);
    const ensureActive=()=>{if(closed||performance.now()>=deadline)throw failed();};ensureActive();busy=true;
-   let source,work,input,outputs;const words=[];
+   let source,work,input,outputs,sourceOwned=true;const words=[];
    try{
-    source=surface(image.width,image.height);const context=source.getContext('2d'),color=matte(image);context.putImageData(image,0,0);context.globalCompositeOperation='destination-over';context.fillStyle=color;context.fillRect(0,0,image.width,image.height);context.globalCompositeOperation='source-over';
+    const prepared=prepareSource(image,sourceCanvas),color=prepared.color;source=prepared.canvas;sourceOwned=prepared.owned;
     const detection=detectorSurface(source,color,rotation);work=detection.canvas;input=normalizedTensor(ort,work,true);ensureActive();outputs=await detector.run({[detector.inputNames[0]]:input});ensureActive();
     const proposals=detectedLines(outputs[detector.outputNames[0]]),scaleX=work.width/proposals.width,scaleY=work.height/proposals.height,toSource=detection.toSource,matrix={a:toSource.a*scaleX,b:toSource.b*scaleX,c:toSource.c*scaleY,d:toSource.d*scaleY,e:toSource.e,f:toSource.f};
     disposeOutputs(outputs);outputs=null;disposeTensor(input);input=null;releaseSurface(work);work=null;onProgress(20);let characters=0;
@@ -220,9 +233,9 @@ export async function createSceneOcr(){
     }
     ensureActive();return words;
    }catch(error){words.length=0;throw failed();}
-   finally{disposeOutputs(outputs);disposeTensor(input);releaseSurface(work);releaseSurface(source);busy=false;}
+   finally{disposeOutputs(outputs);disposeTensor(input);releaseSurface(work);if(sourceOwned)releaseSurface(source);busy=false;}
   },
-  async recoverPhoneTails(image,words,{onProgress=()=>{},deadline=performance.now()+30_000,acceptHead=()=>true,acceptCandidate}={}){
+  async recoverPhoneTails(image,words,{onProgress=()=>{},deadline=performance.now()+30_000,acceptHead=()=>true,acceptCandidate,sourceCanvas}={}){
    if(closed||busy||!Number.isFinite(deadline)||typeof acceptHead!=='function'||typeof acceptCandidate!=='function'||!Array.isArray(words)||words.length>MAX_LINES)throw failed();validate(image);deadline=Math.min(deadline,performance.now()+30_000);
    const ensureActive=()=>{if(closed||performance.now()>=deadline)throw failed();};ensureActive();
    const heads=[];let characters=0;
@@ -232,9 +245,9 @@ export async function createSceneOcr(){
     if(/^(?:06(?:[1-9]\d?)?|(?:\+36|0036)(?:[1-9]\d?)?)$/u.test(compact)&&acceptHead(word)===true){if(heads.length>=4)throw failed();heads.push(word);}ensureActive();
    }
    if(!heads.length)return [];
-   busy=true;let source;const tails=[];
+   busy=true;let source,sourceOwned=true;const tails=[];
    try{
-    source=surface(image.width,image.height);const context=source.getContext('2d');context.putImageData(image,0,0);context.globalCompositeOperation='destination-over';context.fillStyle=matte(image);context.fillRect(0,0,image.width,image.height);context.globalCompositeOperation='source-over';
+    const prepared=prepareSource(image,sourceCanvas);source=prepared.canvas;sourceOwned=prepared.owned;
     for(let index=0;index<heads.length;index++){
      ensureActive();const head=heads[index],quad=head.layoutQuad??head.quad;
      if(!Array.isArray(quad)||quad.length!==4||quad.some(point=>!point||!Number.isFinite(point.x)||!Number.isFinite(point.y)||Math.abs(point.x)>8*MAX_EDGE||Math.abs(point.y)>8*MAX_EDGE)||typeof head.lineId!=='string'||head.lineId.length>96)throw failed();
@@ -256,7 +269,7 @@ export async function createSceneOcr(){
     }
     ensureActive();return tails;
    }catch(error){tails.length=0;throw failed();}
-   finally{releaseSurface(source);busy=false;}
+   finally{if(sourceOwned)releaseSurface(source);busy=false;}
   },
   async release(){if(closed)return;closed=true;dictionary=null;await Promise.allSettled([detector?.release(),recognizer?.release()]);detector=recognizer=null;}
  };

@@ -507,3 +507,45 @@ test('continuation errors, excess candidates and elapsed CPU work fail closed',a
   await assert.rejects(harness.process());assert.equal(harness.state.released,1);assert.equal(harness.hasRecognizer(),false);assert.equal(harness.state.images.length,1);harness.assertWiped();
  }
 });
+
+async function sourceOwnershipHarness({sourceKind='opaque',failInference=false,failPreparation=false}={}){
+ const source=await readPhotoWorkerSource(new URL('../dist/property-photo-scene-ocr.js',import.meta.url),'utf8'),canvases=[],state={parent:null,released:0};
+ class Canvas{
+  constructor(width,height){this.width=width;this.height=height;this.puts=0;this.fills=0;canvases.push(this);const canvas=this;this.context={
+   putImageData(){canvas.puts++;if(failPreparation&&canvas!==state.parent)throw new Error('Synthetic private source-copy failure');},
+   fillRect(){canvas.fills++;},drawImage(){},setTransform(){},resetTransform(){},save(){},restore(){},beginPath(){},rect(){},clip(){},
+   getImageData(_x,_y,width,height){return {data:new Uint8ClampedArray(width*height*4).fill(255)};}
+  };}
+  getContext(){return this.context;}
+ }
+ class Tensor{constructor(type,data,dims){this.type=type;this.data=data;this.dims=dims;}dispose(){this.disposed=true;}}
+ const fakeOrt={env:{wasm:{}},Tensor,InferenceSession:{async create(url){const detector=String(url).includes('-det.onnx');return {inputNames:['input'],outputNames:['output'],async run(values){if(failInference)throw new Error('Synthetic private inference failure');const [, ,height,width]=values.input.dims;return {output:new Tensor('float32',new Float32Array(detector?height*width:18710),detector?[1,1,height,width]:[1,1,18710])};},async release(){state.released++;}};}}};
+ const context={URL,Uint8ClampedArray,Uint8Array,Float32Array,Int32Array,OffscreenCanvas:Canvas,performance:{now:()=>0},fakeOrt,fetch:async()=>({ok:true,json:async()=>Array(18710).fill('a')})};
+ const executable=source.replace('import.meta.url',JSON.stringify('https://synthetic.invalid/property-photo-scene-ocr.js')).replace("import(new URL('ort.wasm.min.mjs',vendor).href)",'Promise.resolve(fakeOrt)').replace('export async function createSceneOcr(','async function createSceneOcr(');
+ runPhotoWorkerSource(executable+'\nglobalThis.makeEngine=createSceneOcr;',context,{timeout:1000});
+ const engine=await context.makeEngine(),input=image(160,120,()=>[30,60,90,255]);if(sourceKind==='alpha')input.data[3]=254;
+ const parent=new Canvas(input.width,input.height);state.parent=parent;
+ const options=sourceKind==='standalone'?{}:sourceKind==='wrong-type'?{sourceCanvas:{width:input.width,height:input.height}}:{sourceCanvas:parent};
+ const invoke=method=>method==='recognize'?engine.recognize(input,options):engine.recoverPhoneTails(input,[{text:'06 70',lineId:'head',bounds:rectangle(20,20,80,40),quad:[{x:20,y:20},{x:80,y:20},{x:80,y:40},{x:20,y:40}]}],{...options,acceptCandidate:()=>false});
+ return {engine,input,parent,state,canvases,invoke};
+}
+
+test('scene sources borrow only fully opaque matching canvases and preserve standalone owned cleanup',async context=>{
+ for(const method of ['recognize','recover'])for(const sourceKind of ['opaque','alpha','standalone','wrong-type'])await context.test(method+' '+sourceKind,async()=>{
+  const harness=await sourceOwnershipHarness({sourceKind}),before=harness.input.data.slice();
+  assert.deepEqual(Array.from(await harness.invoke(method)),[]);assert.deepEqual(harness.input.data,before);
+  assert.equal(harness.parent.width,160);assert.equal(harness.parent.height,120);assert.equal(harness.parent.puts,0);assert.equal(harness.parent.fills,0,'The parent canvas is never matted or rewritten by recognition');
+  const owned=harness.canvases.filter(canvas=>canvas!==harness.parent);assert.ok(owned.every(canvas=>canvas.width===0&&canvas.height===0),'All private work/crop/alpha sources are released');
+  assert.equal(owned.some(canvas=>canvas.puts>0),sourceKind!=='opaque','Any nonopaque pixel, absent canvas or incorrect type retains the original owned source preparation');
+  await harness.engine.release();assert.equal(harness.state.released,2);
+ });
+});
+
+test('scene errors release only owned sources, including failures before preparation returns',async context=>{
+ for(const method of ['recognize','recover'])for(const sourceKind of ['opaque','alpha','standalone'])for(const failure of ['inference',...(sourceKind==='opaque'?[]:['preparation'])])await context.test(method+' '+sourceKind+' '+failure,async()=>{
+  const harness=await sourceOwnershipHarness({sourceKind,failInference:failure==='inference',failPreparation:failure==='preparation'}),before=harness.input.data.slice();
+  await assert.rejects(harness.invoke(method),error=>error.code==='PHOTO_PROCESSING_FAILED');assert.deepEqual(harness.input.data,before);
+  assert.equal(harness.parent.width,160);assert.equal(harness.parent.height,120);assert.equal(harness.parent.puts,0);assert.equal(harness.parent.fills,0);
+  assert.ok(harness.canvases.filter(canvas=>canvas!==harness.parent).every(canvas=>canvas.width===0&&canvas.height===0),'Even an owned canvas whose preparation throws before return is released');await harness.engine.release();
+ });
+});

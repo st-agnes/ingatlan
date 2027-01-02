@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {access, readFile, readdir} from 'node:fs/promises';
 import {posix} from 'node:path';
-import {BROWSER_GROUPS} from '../scripts/ci/browser-runner.mjs';
-import {CI_JOB_IDS, BROWSER_GROUP_IDS, MAX_CHANGED_PATHS, EMAIL_BACKEND_PATHS, TEST_OWNERS, SOURCE_OWNERS, FULL_VALIDATION_PATHS, classifyPath, selectTests} from '../scripts/ci/select-tests.mjs';
+import {BROWSER_GROUPS, BROWSER_GROUP_ARGUMENTS, runBrowserGroup} from '../scripts/ci/browser-runner.mjs';
+import {photoOcrSuitePlan, PHOTO_OCR_SHARD_COUNT} from './property-photo-ocr-cases.mjs';
+import {CI_JOB_IDS, BROWSER_GROUP_IDS, UI_BROWSER_GROUP_IDS, OCR_BROWSER_GROUP_IDS, MAX_CHANGED_PATHS, EMAIL_BACKEND_PATHS, TEST_OWNERS, SOURCE_OWNERS, FULL_VALIDATION_PATHS, classifyPath, selectTests} from '../scripts/ci/select-tests.mjs';
 
 const root = new URL('../', import.meta.url);
 const selected = (...paths) => selectTests({paths});
@@ -44,7 +45,7 @@ test('backend coverage unions promote unit to integration without hiding fronten
   }
   const mixed = selected(email, 'dist/app.js');
   assert.deepEqual(mixed.jobs, ['static-checks', 'browser-tests', 'build-and-test']);
-  assert.deepEqual(mixed.browserGroups, [...BROWSER_GROUP_IDS]); assert.equal(mixed.backendMode, 'unit');
+  assert.deepEqual(mixed.browserGroups, [...UI_BROWSER_GROUP_IDS]); assert.equal(mixed.backendMode, 'unit');
   fullCoverage(selected(email, 'backend/Otthonra.Api/Program.cs'));
 });
 
@@ -93,7 +94,7 @@ test('map JavaScript includes transitive demo matching and every client consumer
   const plan = selected('dist/location-map.js');
   assert.equal(plan.mode, 'selected');
   assert.deepEqual(plan.jobs, ['static-checks', 'browser-tests']);
-  assert.deepEqual(plan.browserGroups, [...BROWSER_GROUP_IDS]);
+  assert.deepEqual(plan.browserGroups, [...UI_BROWSER_GROUP_IDS]);
 });
 
 test('public listing presentation includes signed-in discovery consumers', () => {
@@ -110,7 +111,7 @@ test('frontend controllers select frontend contracts and browsers without API or
     const plan = selected(path);
     assert.equal(plan.mode, 'selected');
     assert.deepEqual(plan.jobs, ['static-checks', 'browser-tests'], path);
-    assert.deepEqual(plan.browserGroups, path === 'dist/interest.js' ? ['workspace', 'onboarding'] : [...BROWSER_GROUP_IDS]);
+    assert.deepEqual(plan.browserGroups, path === 'dist/interest.js' ? ['workspace', 'onboarding'] : [...UI_BROWSER_GROUP_IDS]);
   }
 });
 
@@ -130,14 +131,42 @@ test('the actual buyer campaign change set never selects API, schema, catalogue 
   const plan = selected('dist/app.js', 'dist/campaign-pages.js', 'dist/campaign-pages.css', 'tests/frontend.test.mjs', 'tests/public-listings-browser.test.mjs');
   assert.equal(plan.mode, 'selected');
   assert.deepEqual(plan.jobs, ['static-checks', 'browser-tests']);
-  assert.deepEqual(plan.browserGroups, [...BROWSER_GROUP_IDS]);
+  assert.deepEqual(plan.browserGroups, [...UI_BROWSER_GROUP_IDS]);
 });
 
 test('shared styles exercise all browser layouts without starting a database', () => {
   const plan = selected('dist/style.css');
   assert.equal(plan.mode, 'selected');
   assert.deepEqual(plan.jobs, ['static-checks', 'browser-tests']);
-  assert.deepEqual(plan.browserGroups, [...BROWSER_GROUP_IDS]);
+  assert.deepEqual(plan.browserGroups, [...UI_BROWSER_GROUP_IDS]);
+});
+
+test('ordinary reviewed CSS and UI controllers never select algorithm-only OCR groups',async()=>{
+ for(const path of Object.keys(SOURCE_OWNERS).filter(path=>path.endsWith('.css'))){
+  assert.ok(selected(path).browserGroups.every(group=>!OCR_BROWSER_GROUP_IDS.includes(group)),path);
+ }
+ for(const path of ['dist/app.js','dist/model.js','dist/api.js','dist/style.css'])assert.deepEqual(selected(path).browserGroups,[...UI_BROWSER_GROUP_IDS],path);
+ const source=await readFile(new URL('tests/property-photo-processing-browser.test.mjs',root),'utf8');
+ assert.match(source,/page\.goto\(new URL\('\/runtime-config\.js',origin\)\.href\)/,'The algorithm harness must not load app/CSS startup');
+});
+
+test('the two explicit OCR executions preserve all116 cases and run lifecycle contracts once',()=>{
+ const full=photoOcrSuitePlan(),first=photoOcrSuitePlan(BROWSER_GROUP_ARGUMENTS['photo-ocr-1']),second=photoOcrSuitePlan(BROWSER_GROUP_ARGUMENTS['photo-ocr-2']);
+ assert.equal(PHOTO_OCR_SHARD_COUNT,2);assert.deepEqual(Object.keys(BROWSER_GROUP_ARGUMENTS),[...OCR_BROWSER_GROUP_IDS]);
+ assert.equal(full.shard,null);assert.equal(full.runContracts,true);assert.equal(full.cases.length,116);
+ assert.equal(full.cases.filter(c=>c.positive).length,88);assert.equal(full.cases.filter(c=>!c.positive).length,28);
+ assert.deepEqual([first.cases.length,second.cases.length],[58,58]);
+ assert.deepEqual([first.runContracts,second.runContracts],[true,false]);
+ const ids=full.cases.map(c=>c.id),a=first.cases.map(c=>c.id),b=second.cases.map(c=>c.id);
+ assert.equal(new Set(ids).size,116);assert.equal(new Set([...a,...b]).size,116);
+ assert.deepEqual([...a,...b].sort(),[...ids].sort());assert.deepEqual(a.filter(id=>b.includes(id)),[]);
+ assert.deepEqual(photoOcrSuitePlan(['--ocr-shard=1']).cases.map(c=>c.id),a);
+ for(const args of [null,'1',[1],[null],['--ocr-shard=0'],['--ocr-shard=3'],['--ocr-shard=01'],['--unknown'],['--ocr-shard=1','--ocr-shard=2']])assert.throws(()=>photoOcrSuitePlan(args));
+});
+
+test('browser runner rejects unreviewed groups and non-loopback origins before starting a suite',async()=>{
+ for(const group of ['unknown','toString','__proto__','photo-ocr-1 --unknown'])await assert.rejects(runBrowserGroup(group,'http://127.0.0.1:3000'),/Unknown static browser/);
+ for(const origin of ['https://127.0.0.1:3000','http://example.test','http://localhost:3000/not-root','http://localhost:3000/?skip=1'])await assert.rejects(runBrowserGroup('photo-ocr-1',origin),/plain loopback HTTP origin/);
 });
 
 test('documentation retains static policy checks and skips heavy groups', () => {
@@ -171,12 +200,14 @@ test('removed server OCR and benchmark paths retain conservative deletion covera
 });
 
 test('client photo processing and every pinned worker, model and encoder asset have exact frontend ownership',async()=>{
- const paths=['dist/property-photo-input.js','dist/property-photo-processing.js','dist/property-photo-processing-core.js','dist/property-photo-worker.js','dist/property-photo-scene-ocr.js'];
+ const paths=['dist/property-photo-input.js','dist/property-photo-processing.js','dist/property-photo-processing-core.js','dist/property-photo-worker.js','dist/property-photo-scene-ocr.js','dist/property-photo-policy.js'];
  async function visit(directory){for(const entry of await readdir(new URL(directory+'/',root),{withFileTypes:true})){const path=directory+'/'+entry.name;if(entry.isDirectory())await visit(path);else if(entry.isFile())paths.push(path);}}
  for(const directory of ['dist/vendor/photo-scene-ocr','dist/vendor/photo-webp'])await visit(directory);
- for(const path of paths){const plan=selected(path);assert.equal(classifyPath(path).kind,'selected',path);assert.deepEqual(plan.jobs,['static-checks','browser-tests'],path);assert.deepEqual(plan.browserGroups,['workspace','onboarding'],path);assert.equal(plan.backendMode,'none',path);}
+ for(const path of paths){const plan=selected(path);assert.equal(classifyPath(path).kind,'selected',path);assert.deepEqual(plan.jobs,['static-checks','browser-tests'],path);assert.deepEqual(plan.browserGroups,['workspace','onboarding',...OCR_BROWSER_GROUP_IDS],path);assert.equal(plan.backendMode,'none',path);}
  assert.deepEqual(selected('tests/property-photo-processing-core.test.mjs').jobs,['static-checks']);
- assert.deepEqual(selected('tests/property-photo-processing-browser.test.mjs').browserGroups,['workspace']);
+ assert.deepEqual(selected('tests/property-photo-processing-browser.test.mjs').browserGroups,[...OCR_BROWSER_GROUP_IDS]);
+ assert.deepEqual(selected('tests/property-photo-ocr-cases.mjs').jobs,['static-checks','browser-tests']);
+ assert.deepEqual(selected('tests/property-photo-ocr-cases.mjs').browserGroups,[...OCR_BROWSER_GROUP_IDS]);
  const workflow=await readFile(new URL('.github/workflows/ci.yml',root),'utf8');assert.match(workflow,/node(?: --test)? tests\/property-photo-processing-core\.test\.mjs/,'The classified core regression must actually run in static checks');
  for(const path of ['dist/vendor/photo-scene-ocr/unreviewed.js','dist/vendor/photo-webp/codec/enc/unreviewed.wasm']){assert.equal(classifyPath(path).kind,'unknown');fullCoverage(selected(path));}
 });
@@ -221,7 +252,7 @@ test('all reviewed browser implementations stay in their layer including the HTT
     const plan = selected(path);
     assert.equal(plan.mode, 'selected', path);
     assert.deepEqual(plan.jobs, ['static-checks', 'browser-tests'], path);
-    assert.deepEqual(plan.browserGroups, [...BROWSER_GROUP_IDS], path);
+    assert.deepEqual(plan.browserGroups, [...UI_BROWSER_GROUP_IDS], path);
   }
 });
 
@@ -272,7 +303,7 @@ test('shared test helpers retain all consumers including actual hosted browsers'
     const plan = selected(path);
     assert.equal(plan.mode, 'selected');
     assert.deepEqual(plan.jobs, ['static-checks', 'browser-tests', 'onboarding-integration']);
-    assert.deepEqual(plan.browserGroups, [...BROWSER_GROUP_IDS]);
+    assert.deepEqual(plan.browserGroups, [...UI_BROWSER_GROUP_IDS]);
   }
   assert.deepEqual(selected('backend/smoke-address.mjs').jobs,
     ['postal-street-integration', 'onboarding-integration', 'build-and-test']);
@@ -352,14 +383,15 @@ test('active frontend and test files have reviewed ownership instead of silently
 
 test('browser inventory preserves every existing case exactly once and owns its exact group', async () => {
   assert.deepEqual(Object.keys(BROWSER_GROUPS).sort(), [...BROWSER_GROUP_IDS].sort());
-  const files = Object.values(BROWSER_GROUPS).flat();
-  assert.equal(files.length, new Set(files).size);
-  assert.deepEqual([...files].sort(), [...expectedBrowsers].sort());
+  const files = Object.values(BROWSER_GROUPS).flat(),processing='tests/property-photo-processing-browser.test.mjs';
+  assert.deepEqual([...new Set(files)].sort(), [...expectedBrowsers].sort());
+  assert.equal(files.length,expectedBrowsers.length+1,'Only the two explicit OCR executions may share a file');
+  for(const file of expectedBrowsers)assert.equal(files.filter(path=>path===file).length,file===processing?2:1,file);
   assert.deepEqual(BROWSER_GROUPS.map, ['tests/neighborhood-map-browser.test.mjs']);
   for (const [group, paths] of Object.entries(BROWSER_GROUPS)) {
     for (const path of paths) {
       await access(new URL(path, root));
-      assert.deepEqual(selected(path).browserGroups, [group], path);
+      assert.deepEqual(selected(path).browserGroups, path===processing?[...OCR_BROWSER_GROUP_IDS]:[group], path);
     }
   }
 });
