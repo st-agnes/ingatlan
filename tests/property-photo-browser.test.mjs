@@ -38,7 +38,7 @@ async function orientedPanoramaFile(page,name){
 }
 const photoOrigin='https://photos.example.test';
 const photoR2Origin=`https://${'a'.repeat(32)}.r2.cloudflarestorage.com`;
-const localPhotoName=(frame,id)=>frame.evaluate(id=>new Promise((resolve,reject)=>{const opening=indexedDB.open('otthonra.property-photo-drafts.v1',1);opening.onerror=()=>reject(opening.error);opening.onsuccess=()=>{const db=opening.result,tx=db.transaction('drafts','readonly'),request=tx.objectStore('drafts').getAll();request.onsuccess=()=>{const photo=request.result.flatMap(draft=>draft.photos).find(photo=>photo.id===id);resolve(photo?.name||'Fénykép');};request.onerror=()=>reject(request.error);tx.oncomplete=()=>db.close();};}),id);
+const localPhotoName=(frame,id)=>frame.evaluate(id=>new Promise((resolve,reject)=>{const opening=indexedDB.open('otthonra.property-photo-drafts.v1',2);opening.onerror=()=>reject(opening.error);opening.onsuccess=()=>{const db=opening.result,tx=db.transaction('drafts','readonly'),request=tx.objectStore('drafts').getAll();request.onsuccess=()=>{const photo=request.result.flatMap(draft=>draft.photos).find(photo=>photo.id===id);resolve(photo?.name||'Fénykép');};request.onerror=()=>reject(request.error);tx.oncomplete=()=>db.close();};}),id);
 const photoUrl=(id,variant='gallery.webp')=>`${photoOrigin}/property-photos/${id.replaceAll('-','')}/${variant}`;
 const ownKey='property-'+'1'.repeat(64),publicKey='property-'+'a'.repeat(64);
 const propertyId='30000000-0000-4000-8000-000000000001';
@@ -71,7 +71,7 @@ async function installLocalPhotoGates(context){await context.addInitScript(()=>{
   }
  };
  IDBObjectStore.prototype.put=function(value,...args){
-  const state=window.__photoLocalGate,isPhoto=this.name==='drafts'&&value?.photos?.some(photo=>photo.file instanceof Blob),result=nativePut.call(this,value,...args);
+  const state=window.__photoLocalGate,isPhoto=this.name==='drafts'&&value?.photos?.some(photo=>photo.blobIds?.length),result=nativePut.call(this,value,...args);
   if(isPhoto){
    writes.add(this.transaction);
    if(state?.requestFailure){
@@ -118,7 +118,12 @@ async function verifyLocalSelection(page,server,names,viewport){
  await page.evaluate(()=>window.__photoLocalGate.decodeReleases.shift()());await page.waitForFunction(()=>window.__photoLocalGate.saveStarted);
  await progress.waitFor({state:'visible'});assert.equal(await progress.locator('progress').evaluate(bar=>String(Math.round(bar.value/bar.max*100))),'0','Processing alone does not count as a durable success');assert.match(await progress.innerText(),/ment/i);await localBusy(page);await photoCount(page,0);assert.equal(await page.evaluate(()=>window.__photoLocalGate.started.length),1,'The next file waits for this file’s durable acknowledgement');assert.equal(server.uploadRequests.length+server.updates.length,0,'Pending local persistence never uploads or saves the property');
  await page.evaluate(()=>{const state=window.__photoLocalGate;state.holdSave=false;state.releaseSave();});await photoCount(page,1);await page.waitForFunction(()=>window.__photoLocalGate.started.length===2);assert.equal(await progress.locator('progress').evaluate(bar=>String(Math.round(bar.value/bar.max*100))),String(Math.round(100/names.length)));assert.match(await progress.innerText(),new RegExp(`2\\s*/\\s*${names.length}`));
+ const firstCard=await page.locator('.property-photo-item').first().elementHandle();
+ await page.evaluate(()=>window.__photoLocalGate.decodeReleases.shift()());await page.waitForFunction(()=>window.__photoLocalGate.started.length===3);await photoCount(page,2);
+ assert.ok(await firstCard.evaluate(card=>card.isConnected),'A durable addition does not rebuild earlier cards under the progress dialog');
+ assert.equal(await page.locator('.property-photo-item img[src]').count(),0,'The blocking dialog defers thumbnail decoding during a batch');await firstCard.dispose();
  await page.evaluate(()=>{const state=window.__photoLocalGate;state.holdDecode=false;state.decodeReleases.splice(0).forEach(release=>release());});await photoCount(page,names.length);await progress.waitFor({state:'detached'});assert.equal(await page.locator('[data-photo-remove]').first().isDisabled(),false);assert.equal(await page.locator('.property-photo-status[role="alert"]').count(),0,'A later successful selection clears the previous per-file error');assert.equal(await warning.isVisible(),true,'The single overflow warning survives successful local persistence');assert.equal(await page.locator('.property-photo-editor [role="alert"]').count(),1);assert.deepEqual(await photoNames(page),names,'An oversized free selection retains the first available files in order');assert.equal(server.uploadRequests.length,0);await unifiedPicker(page,0);
+ const preview=page.locator('.property-photo-item img').first();await preview.scrollIntoViewIfNeeded();await page.waitForFunction(()=>document.querySelector('.property-photo-item img')?.naturalWidth>0);
  const nativeSizes=await page.evaluate(()=>window.__photoLocalGate.decoded);assert.equal(nativeSizes.length,2,'Both oversized originals produce bounded worker results');for(const bitmap of nativeSizes)assert.ok(Math.max(bitmap.width,bitmap.height)<=1920,'The worker result stays within the gallery pixel bound');
  const [resized,rotated]=await page.evaluate(async({ownerKey,propertyId})=>{const value=await(await import('/property-photo-drafts.js')).loadPropertyPhotoDraft(`property:${ownerKey}:${propertyId}`,{ownerKey});return Promise.all(value.photos.slice(0,2).map(async photo=>{const gallery=photo.processed.variants.find(value=>value.name==='gallery.webp'),bitmap=await createImageBitmap(gallery.file);try{return {type:gallery.file.type,size:gallery.file.size,originalType:photo.file.type,originalSize:photo.file.size,width:bitmap.width,height:bitmap.height,storedWidth:photo.width,storedHeight:photo.height,name:photo.name};}finally{bitmap.close();}}));},{ownerKey:server.user.id,propertyId});
  assert.equal(resized.type,'image/webp','The real oversized PNG has a durable processed WebP variant');assert.equal(Math.max(resized.width,resized.height),1920);assert.ok(resized.width*resized.height<=1920*1920);assert.deepEqual([resized.storedWidth,resized.storedHeight],[resized.width,resized.height]);assert.ok(resized.size>0&&resized.size<=15*1024*1024);assert.equal(resized.name,names[0]);
@@ -411,12 +416,14 @@ async function verifyParallelUploads(browser,viewport){
    await openOwnedEditor(page,viewport);await page.locator('[data-photo-files]').setInputFiles(names.map(file));await photoCount(page,4);
    const selected=(await storedOwnedPhotos(page,server.user.id)).photos;
    await save(page,viewport);await eventually(()=>gates.get(names[0]).started&&gates.get(names[1]).started,'Two photo requests enter the network together');await verifySaveUploadProgress(page,4);
+   const mountedCard=await page.locator('.property-photo-item').first().elementHandle();
    const updatesBeforeAttachment=server.updates.length,imagesBeforeAttachment=[...server.rows.get(propertyId).images];
    assert.deepEqual(server.uploadRequests.map(value=>value.name).sort(),names.slice(0,2).sort());assert.equal(gates.get(names[2]).started,false);
    gates.get(names[1]).release();await eventually(()=>gates.get(names[2]).started,'A free upload slot starts the third photo while the first remains held');
    assert.equal(server.assets.has(selected[0].id),false);assert.equal(server.uploadRequests.length,3);assert.equal(server.updates.length,updatesBeforeAttachment);
    gates.get(names[2]).release();await eventually(()=>gates.get(names[3]).started,'The same slot continues to the fourth photo without waiting for its original partner');gates.get(names[3]).release();
    await page.waitForFunction(()=>document.querySelector('[data-photo-upload-progress] progress')?.value===3);
+   assert.ok(await mountedCard.evaluate(card=>card.isConnected),'Upload receipts do not rebuild the editor under the dialog');await mountedCard.dispose();
    assert.equal(server.assets.size,3);assert.equal(server.updates.length,updatesBeforeAttachment);assert.deepEqual(server.rows.get(propertyId).images,imagesBeforeAttachment,'Later completed uploads cannot trigger an incomplete final attachment');
    gates.get(names[0]).release();await eventually(()=>server.updates.length===updatesBeforeAttachment+1&&server.rows.get(propertyId).images.length===4,'All four durable receipts attach together');await page.locator('#entity-form').waitFor({state:'detached'});
    assert.deepEqual(server.rows.get(propertyId).images,selected.map(photo=>photoUrl(photo.id)),'Out-of-order completion preserves the selected main photo and remaining image order');assert.equal(server.uploadRequests.length,4);assert.deepEqual(server.uploadRequests.map(value=>value.name).sort(),[...names].sort());assert.deepEqual(server.charges,[]);

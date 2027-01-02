@@ -668,3 +668,41 @@ test('saved managed cards derive small thumbnails while retaining original attac
  const f=fixture(),managed='https://photos.example/property-photos/'+'a'.repeat(32)+'/gallery.webp?version=1',external='https://legacy.example/old-image.jpg?original=1#photo',explicit='https://legacy.example/small-image.jpg',session=createPropertyPhotoSession({...f.options,images:[managed,external,{url:'https://legacy.example/second.jpg',thumbnailUrl:explicit}]});await session.ready;
  assert.deepEqual(session.getPhotos().map(photo=>photo.src),[managed.replace('/gallery.webp','/thumb.webp'),external,explicit]);assert.deepEqual(session.getStoredImages(),[managed,external,'https://legacy.example/second.jpg']);assert.deepEqual(session.serialize().images,session.getStoredImages());assert.deepEqual(session.getImages(),session.getStoredImages(),'Gallery/attachment callers retain their established saved-image semantics');session.cleanup();
 });
+
+test('headless resume creates no thumbnail URLs, and partial views retain absolute positions and pricing',async()=>{
+ const f=fixture(),first=createPropertyPhotoSession(f.options);
+ await first.ready;
+ await first.addFiles(Array.from({length:10},(_,i)=>file('free-'+i)));
+ await first.addPaidFiles([file('extra-1'),file('extra-2')]);
+ first.cleanup();
+ const previews=[];
+ const options={...f.options,ownerKey:'owner-a',objectUrls:{createObjectURL:blob=>{previews.push(blob);return 'blob:preview-'+previews.length;},revokeObjectURL:()=>{}}};
+ assert.deepEqual(await prepareStoredPropertyPhotoTerms('draft-a',options),{photoCapacity:12,photoPurchaseCredits:2});
+ const session=createPropertyPhotoSession(options);await session.ready;
+ assert.equal(previews.length,0);
+ const tail=session.getPhotos(9);
+ assert.deepEqual(tail.map(({index,isPaid})=>[index,isPaid]),[[9,false],[10,true],[11,true]]);
+ assert.equal(previews.length,3);
+ assert.deepEqual(session.getPhotos().slice(9),tail);
+ session.cleanup();
+ assert.deepEqual(session.getPhotos(),[]);
+});
+
+test('paid selection retry keeps the original insertion order after multiple failures and a removed successor',async()=>{
+ const f=fixture(),fail=new Set(['b','d','e']);
+ const session=createPropertyPhotoSession({...f.options,process:async source=>{
+  if(fail.has(source.name))throw Error('failed image');
+  return processed(source);
+ }});
+ await session.ready;
+ await session.addFiles(Array.from({length:10},(_,i)=>file('free-'+i)));
+ await assert.rejects(session.addPaidFiles(['a','b','c','d','e','f'].map(name=>file(name))),{code:'PHOTO_SELECTION_PARTIAL'});
+ await session.remove(session.getPhotos().find(row=>row.name==='c').id);
+ fail.delete('e');
+ await assert.rejects(session.retrySelectionFailures(),{code:'PHOTO_SELECTION_PARTIAL'});
+ fail.clear();
+ await session.retrySelectionFailures();
+ assert.deepEqual(session.getPhotos(10).map(p=>p.name),['a','b','d','e','f']);
+ assert.equal((await session.validateForSave()).cost,5);
+ session.cleanup();
+});

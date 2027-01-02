@@ -28,6 +28,16 @@ A szerkesztő kis előnézetei a 480px-es thumb változatot használják a 1920p
 
 Teljesen átlátszatlan képnél az OCR ugyanazt a forráscanvast olvassa, amelyből később a nyilvános változatok készülnek. Az átlátszóságot minden képponton ellenőrizzük; a felismerés és a folytatósor-ellenőrzés közben ez a felület változatlan marad. Így nem kell újabb teljes méretű másolatot létrehozni minden detektornézethez. Bármilyen nem teljesen fedő képpont esetén megmarad az eredeti, külön canvasra végzett háttérkitöltés, mert a háttérkitöltés és átméretezés sorrendjének felcserélése kerekítési eltérést okozna. A felismerő csak a saját munkafelületeit szabadítja fel; a kölcsönkapott forrást a feldolgozó worker kezeli.
 
+### A 10 ingyenes és 100 fizetett képhely kezelése
+
+A böngésző helyi adatbázisának második verziója külön tárolja a képenkénti fájlokat és a piszkozat sorrendjét, metaadatait, feltöltési bizonylatait. Egy kép hozzáadása egyetlen tranzakcióban frissíti a piszkozatot, a tárhely-elszámolást és az új fájlokat. A régi, közös rekordból a következő sikeres íráskor kerülnek külön a fájlok. A meghiúsult átállás után a régi rekord továbbra is olvasható.
+
+A legalább 128 KiB-os új képcsomaghoz a mentés után ismét lekérjük a három Blob-hivatkozást. Ez lehetővé teszi, hogy a böngésző lemezen tárolt adatokra mutató hivatkozásokra cserélje a worker memóriában létrehozott fájljait. A változatokat egyedi azonosítók alapján ellenőrizzük, hogy egy másik lap időközbeni mentéséből ne vehessünk át másik fájlt. Ha az utólagos lekérés meghiúsul, a mentés érvényes marad az eredeti hivatkozásokkal. A tényleges memóriafelszabadítás időpontja a böngészőtől függ.
+
+A feldolgozást jelző ablak mögött a szerkesztő csak a már elmentett új kártyákat fűzi a listához. Az előnézeteket a végén tölti be a látható sorokhoz és a körülöttük lévő 180 képpontos sávhoz. Az ezt támogató böngészőkben a távolabb került képekről lekerül az előnézet forrása. A feltöltési bizonylatok érkezésekor a kártyák a helyükön maradnak.
+
+A helyi piszkozatok közös kerete továbbra is 256 MiB. A három előkészített változat mérete számít bele. A telefon tényleges szabad tárhelye ennél kisebb is lehet. Ha elfogy, a korábban elmentett képek megmaradnak, a kimaradtakra a felület külön figyelmeztet.
+
 ## A felismerő motor memóriahasználata
 
 A [helyi végrehajtómotor](../dist/property-photo-runtime.js) két konkrét PaddleOCR-modellt futtat. A böngésző ugyanazzal a bemeneti felbontással, FP32 pontossággal, szótárral és felismerési küszöbökkel dolgozik, mint az ONNX Runtime Web 1.23.2 használatakor. A C-forrásban szereplő SIMD-műveleteket a WebAssembly modul tartalmazza. A numerikus egyezéshez fontos a műveletek és a részösszegek sorrendje.
@@ -86,6 +96,24 @@ Ellenőrzés: az S3-végpont felé a Hosting Origin, Access-Control-Request-Meth
 A régi Tesseract-/szerveres mérések nem írják le az új motor erőforrásigényét. A gyorsaság és memória eszközfüggő; az asztali Chromium-próba nem androidos sebesség- vagy memóriaígéret. A feliratok helyes megtalálását, a teljes kontaktfelirat kitakarását és a hétköznapi számok megőrzését külön mérjük. A pusztán részben letakart felirat nem számít teljes találatnak.
 
 A végleges, generált böngészős mátrix 116 képből áll: 88 kontaktos kép mindhárom kimenetén teljes a vizsgált felirat kitakarása, 28 ár-, dátum-, méret- és hétköznapi szöveges kontrollon pedig nulla a kitakarás. A minták több színt, nyomtatott és vektoros kézírást, kontrasztokat, ±10/25/45/90°-ot, illetve elforgatott többsoros telefonokat és emailcímeket fednek le. Az eredeti 64 kontaktos mintán a korábbi változat 23 teljes és további 5 részleges kitakarást adott; az új mind a 64-et teljesen takarja. Ez rögzített próbacsoport eredménye, nem általános pontossági százalék. A bejelentett kék, kétsoros fotó friss feldolgozása mindhárom kimeneten sikeres; minden vizsgált feliratpixel lefedett, a forrás privát ujjlenyomata változatlan.
+
+### A szerkesztő 110 képes próbája
+
+A Linuxon futó Chromium 390 × 828 képpontos nézetében a képszerkesztőt, az IndexedDB-t és a valódi OCR-workert együtt mértük. Az öt, egyenként 1920 × 1920 képpontos generált PNG-t 22-szer ismételtük, először 10, majd 100 képet választottunk ki. Az alábbi értékek a tesztoldalt és a workert futtató folyamat addigi legnagyobb RSS-értékei. A teljes hirdetési űrlap, a hálózati feltöltés, a GPU és a többi böngészőfolyamat ezen a mérésen kívül esett.
+
+| Elkészült képek | Korábbi szerkesztő (fd72ba00) | Képenkénti fájlmentés és szűkített előnézet |
+| ---: | ---: | ---: |
+| 10 | 208,7 MiB | 193,6 MiB |
+| 35 | 215,5 MiB | 209,9 MiB |
+| 60 | 225,0 MiB | 213,6 MiB |
+| 90 | 234,4 MiB | 213,6 MiB |
+| 110 | 241,7 MiB | 213,6 MiB |
+
+A két kiválasztás során (10 és 100 kép) a korábbi szerkesztő összesen 6235 kártyát hozott létre. Az új változatban ez 240 volt. Mindkét esetben 110 kártya maradt a listában. Az új változat a sorrendet és a metaadatokat továbbra is képenként menti. A képfájlokból 6105 helyett 110 alkalommal írt három változatot tartalmazó csomagot. Az újranyitás és az utolsó két kép felcserélése után mind a 330 változat SHA-256 értéke egyezett a hozzá tartozó mentett értékkel. A fizetendő összeg 100 kredit maradt.
+
+Külön ellenőriztük a nagy fájlok hivatkozásainak cseréjét normál, lemezre mentő Chromium-profillal. Ez a próba az előkészítés helyett képenként 2 MiB szintetikus fájladatot adott át a szerkesztőnek három Blobként, összesen 220 MiB-ot. Az egyes átadások előtt a mérőprogram 740 ms-ot várt. A cél a fájltárolás elkülönített vizsgálata volt, a képtartalom dekódolását és az OCR-t ez a próba nem mérte. A képenkénti mentés mindkét változatban működött. A mentés után lekért új hivatkozásokkal a Chromium **főfolyamatának** csúcsa 362,7-ről 227,9 MiB-ra, a hozzáadás befejezését követő második másodpercben mért RSS pedig 361,7-ről 160,7 MiB-ra csökkent. A két mérés eltérő folyamatokat és terheléseket vizsgál. Az értékeket nem lehet összeadni. A böngésző szemétgyűjtésének üteme, a privát böngészés és az eszköz is befolyásolja az eredményt.
+
+A megszakított feltöltés külön próbáján a szimulált fogadó az 59. képnél hibát adott. A szerkesztő újranyitása után az első 58 képet kihagyta a kliens. A 110 kép a kiválasztott sorrendben maradt, a 330 változat mindegyikét egyszer vette át a fogadó.
 
 ### A forrásfájl olvasása és a memória növekedése
 

@@ -5893,3 +5893,14 @@ test('an owned property whose location evidence expires before Save rechecks at 
  t.model.validatePropertyAddress=async(...args)=>{checks++;if(checks>1)throw Object.assign(new Error('A megadott cím nem azonosítható pontosan.'),{code:'PROPERTY_ADDRESS_INVALID',status:400});return {...await validate(...args),addressValidation:'owned-current-proof',addressValidationExpiresAt:new Date(now+60000).toISOString()};};
  t.model.saveEntity=()=>{writes++;throw new Error('Rejected location cannot publish an owned property');};await advanceEditor(t,5);assert.equal(checks,1);now+=120000;await submitEditor(t);await settle();assert.equal(checks,2);assert.equal(writes,0);assert.equal(editorStep(t),1);const note=t.document.getElementById('property-address-status');assert.match(note.textContent,/nem azonosítható/);assert.equal(note.classList.contains('is-error'),true);
 });
+
+test('a large property summary links to galleries but only embeds lazy thumbnails for managed photos',async()=>{
+ const raw=configuredCriteriaRaw('property'),property=raw.properties.find(item=>item.id==='own-p1');
+ property.images=Array.from({length:110},(_,i)=>'https://photos.example/property-photos/'+i.toString(16).padStart(32,'0')+'/gallery.webp');
+ const t=await setup({initialRaw:raw});
+ await t.click({action:'active-criteria-summary'});
+ const {html}=criteriaRow(t,'images');
+ assert.equal((html.match(/<img [^>]+\/thumb\.webp"[^>]+loading="lazy"/g)||[]).length,110);
+ assert.equal((html.match(/href="[^"]+\/gallery\.webp"/g)||[]).length,110);
+ assert.doesNotMatch(html,/<img [^>]+\/gallery\.webp"/);
+});
