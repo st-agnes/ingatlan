@@ -70,11 +70,12 @@ async function recognize(imageData,core,id,initializing){
 
 async function encodedVariant(source,name,maxEdge,type,quality,white=false){
  const ratio=Math.min(1,maxEdge/Math.max(source.width,source.height)),width=Math.max(1,Math.round(source.width*ratio)),height=Math.max(1,Math.round(source.height*ratio));
- const canvas=new OffscreenCanvas(width,height);
+ // The sanitized gallery is already bounded. Encode it directly instead of
+ // allocating another full-size surface; smaller/matted derivatives own theirs.
+ const owned=white||width!==source.width||height!==source.height,canvas=owned?new OffscreenCanvas(width,height):source;
  try{
   const context=canvas.getContext('2d');if(!context)throw safeError();
-  if(white){context.fillStyle='#fff';context.fillRect(0,0,width,height);}
-  context.imageSmoothingEnabled=true;context.imageSmoothingQuality='high';context.drawImage(source,0,0,width,height);
+  if(owned){if(white){context.fillStyle='#fff';context.fillRect(0,0,width,height);}context.imageSmoothingEnabled=true;context.imageSmoothingQuality='high';context.drawImage(source,0,0,width,height);}
   let file=await canvas.convertToBlob({type,quality});
   if(type==='image/webp'&&file.type!=='image/webp'){
    const encode=(await import(new URL('vendor/photo-webp/encode.js',base).href)).default;
@@ -82,7 +83,7 @@ async function encodedVariant(source,name,maxEdge,type,quality,white=false){
   }
   if(file.type!==type||!file.size||file.size>15*1024*1024)throw safeError();
   return{name,contentType:type,bytes:file.size,sha256:await hashBytes(await file.arrayBuffer()),file};
- }finally{canvas.width=0;canvas.height=0;}
+ }finally{if(owned){canvas.width=0;canvas.height=0;}}
 }
 
 self.addEventListener('message',async event=>{

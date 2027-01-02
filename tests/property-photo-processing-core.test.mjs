@@ -26,6 +26,25 @@ test('a queued canceled photo cannot leave a stale idle timer that terminates th
 });
 
 const rectangle=(left,top,right,bottom)=>({left,top,right,bottom});
+
+for(const square of [false,true])test(`110 queued ${square?'full-size':'small'} photos recycle bounded worker lifetimes without overlapping engines`,async()=>{
+ const original=globalThis.Worker,workers=[];let active=0,peak=0;
+ class FakeWorker extends EventTarget{
+  constructor(){super();workers.push(this);active++;peak=Math.max(peak,active);}
+  postMessage(message){queueMicrotask(()=>this.dispatchEvent(new MessageEvent('message',{data:{id:message.id,type:'result',result:{version:1,width:square?1920:1,height:square?1920:1,variants:[{},{},{}],token:message.id}}})));}
+  terminate(){assert.equal(this.stopped,undefined);this.stopped=true;active--;}
+ }
+ globalThis.Worker=FakeWorker;let api;
+ try{
+  api=await import(`../dist/property-photo-processing.js?bounded=${square}-${Date.now()}`);
+  const file=new Blob(['synthetic']),results=await Promise.all(Array.from({length:110},()=>api.processPropertyPhoto(file)));
+  assert.deepEqual(results.map(item=>item.token),Array.from({length:110},(_,index)=>`photo-${index+1}`));
+  const perWorker=Math.min(api.PROPERTY_PHOTO_WORKER_FILE_BUDGET,Math.ceil(api.PROPERTY_PHOTO_WORKER_PIXEL_BUDGET/(square?1920*1920:1)));
+  assert.equal(workers.length,Math.ceil(110/perWorker));assert.equal(peak,1);
+  api.releasePropertyPhotoProcessor();assert.equal(active,0);assert.ok(workers.every(item=>item.stopped));
+ }finally{api?.releasePropertyPhotoProcessor();if(original===undefined)delete globalThis.Worker;else globalThis.Worker=original;}
+});
+
 function words(fragments){let left=20;return fragments.map(text=>{const width=Math.max(10,text.length*10),word={text,bounds:rectangle(left,30,left+width,60),lineId:1,confidence:100};left+=width+4;return word;});}
 const covers=(outer,inner)=>outer.left<=inner.left&&outer.top<=inner.top&&outer.right>=inner.right&&outer.bottom>=inner.bottom;
 const inside=(area,x,y)=>x>=area.left&&x<area.right&&y>=area.top&&y<area.bottom;

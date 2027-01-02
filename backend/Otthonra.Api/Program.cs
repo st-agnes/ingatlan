@@ -108,7 +108,7 @@ builder.Services.AddRateLimiter(o =>
     o.AddPolicy("auth", context => RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
     o.AddPolicy("property-location", context => RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-        _ => new FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = propertyWriteLimit, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
     o.AddPolicy("property-write", context => RateLimitPartition.GetFixedWindowLimiter(
         context.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = propertyWriteLimit, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
@@ -182,8 +182,13 @@ app.MapGet("/api/locations", (string? q, int? limit, string? kind) => Results.Ok
 app.MapGet("/api/streets", (string? q, int? limit, string? locationId) => Results.Ok(new {
     items = StreetCatalog.Search(q, limit ?? 12, locationId).Select(LocationCatalog.FromStreet)
 }));
-app.MapPost("/api/property-address/validate", async (PropertyAddressInput input, AppDb db, CancellationToken cancellationToken) =>
-    Results.Ok(await PropertyAddressValidation.ValidateAsync(input, db, cancellationToken))).RequireRateLimiting("property-location");
+app.MapPost("/api/property-address/validate", async (PropertyAddressInput input, AppDb db, IPropertyGeocoder geocoder,
+    PropertyAddressVerification verification, ClaimsPrincipal principal, CancellationToken cancellationToken) =>
+{
+    var verifiedOwner = principal.FindFirstValue("server_email_verified") == "true" && principal.FindFirstValue("scope") != "email-verification"
+        && Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out var ownerId) ? (Guid?)ownerId : null;
+    return Results.Ok(await PropertyAddressValidation.ValidateAsync(input, db, geocoder, verification, verifiedOwner, cancellationToken));
+}).RequireRateLimiting("property-location");
 app.MapGet("/api/health", async Task<IResult> (CancellationToken cancellationToken) =>
 {
     try
@@ -352,7 +357,7 @@ api.MapPost("/properties", async (PropertyInput input, AppDb db, ClaimsPrincipal
     var p = new Property { OwnerId = owner.Id, CreationRequestId = creation.RequestId, CreationRequestHash = creation.RequestHash, CreationRequestHashVersion = 2 };
     Rules.Apply(p, input);
     if (p.NoPostalAddress) await PropertyMapLocation.ValidateTownAsync(db, p.LocationId, p.Latitude, p.Longitude, cancellationToken);
-    await geocoding.UpdateAsync(p, cancellationToken);
+    await geocoding.UpdateVerifiedAsync(p, input.AddressValidation, input.CreationRequestId, cancellationToken);
     await AssignNeighborhoods(db, p, cancellationToken);
     await PropertyDuplicates.AcquireAsync(db, cancellationToken);
     db.Properties.Add(p);
@@ -375,7 +380,7 @@ api.MapPut("/properties/{id:guid}", async (Guid id, PropertyInput input, AppDb d
     // This is only a preflight: the authoritative check follows under the row locks.
     await PropertyParameterEdits.AssertAvailableAsync(db, previous, proposed, clock.GetUtcNow().UtcDateTime, cancellationToken);
     if (proposed.NoPostalAddress) await PropertyMapLocation.ValidateTownAsync(db, proposed.LocationId, proposed.Latitude, proposed.Longitude, cancellationToken);
-    await geocoding.UpdateAsync(proposed, cancellationToken);
+    await geocoding.UpdateVerifiedAsync(proposed, input.AddressValidation, null, cancellationToken);
     await AssignNeighborhoods(db, proposed, cancellationToken);
     await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
     var owner = (await ActivityNotifications.LockUsersAsync(db, [uid], cancellationToken)).Single();

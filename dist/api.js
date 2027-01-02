@@ -105,7 +105,7 @@ async function request(baseUrl, token, path, method = 'GET', body, {signal,cance
       requireCurrentRead(readSignal);
       let payload = null, jsonResponse = false;
       if (raw) { try { payload = JSON.parse(raw); jsonResponse = true; } catch { if (response.ok) throw new Error('Az API érvénytelen JSON-választ küldött.'); } }
-      if (!response.ok) { const error = new Error(errorMessage(payload, response.status, path)); error.status = response.status;if(payload?.code==='listing_paused')error.code='LISTING_PAUSED';if(payload?.code==='incoming_request_unavailable')error.code='INCOMING_REQUEST_UNAVAILABLE';if(payload?.code==='email_verification_required')error.code='EMAIL_VERIFICATION_REQUIRED';if(typeof payload?.code==='string'&&/^photo_[a-z0-9_]+$/.test(payload.code))error.code=payload.code.toUpperCase();error.responseFormat=jsonResponse?'json':'non-json';const retryAfter=Number(response.headers?.get?.('Retry-After'));if(response.status===429&&Number.isFinite(retryAfter)&&retryAfter>0)error.retryAfterMs=Math.min(5000,retryAfter*1000); throw error; }
+      if (!response.ok) { const error = new Error(errorMessage(payload, response.status, path)); error.status = response.status;if(payload?.code==='listing_paused')error.code='LISTING_PAUSED';if(payload?.code==='incoming_request_unavailable')error.code='INCOMING_REQUEST_UNAVAILABLE';if(payload?.code==='email_verification_required')error.code='EMAIL_VERIFICATION_REQUIRED';if(typeof payload?.code==='string'&&/^photo_[a-z0-9_]+$/.test(payload.code))error.code=payload.code.toUpperCase();if(['PROPERTY_ADDRESS_INVALID','PROPERTY_ADDRESS_RECHECK','PROPERTY_ADDRESS_UNAVAILABLE'].includes(payload?.code))error.code=payload.code;error.responseFormat=jsonResponse?'json':'non-json';const retryAfter=Number(response.headers?.get?.('Retry-After'));if(response.status===429&&Number.isFinite(retryAfter)&&retryAfter>0)error.retryAfterMs=Math.min(5000,retryAfter*1000); throw error; }
       return payload;
     };
     return await Promise.race([transport(), aborted]);
@@ -353,7 +353,7 @@ function propertyToApi(value, updating = false, replayingCreation = false) {
       || getLocation(streetId) && !streetBelongsToLocation(getLocation(streetId), location))) throw new Error('Válassz az ingatlan településéhez tartozó utcát.');
   return {
     title: inputText(value.title), locationId:location.id, city:location.city, district:location.district || '', street, houseNumber, postalCode,
-    ...(streetId ? {streetId} : {}),...(mapped?{noPostalAddress:true,mapLatitude:mapAddress.mapLatitude,mapLongitude:mapAddress.mapLongitude}:Object.hasOwn(value,'noPostalAddress')?{noPostalAddress:false}:{}),address:mapped?'':inputText(value.address), description: inputText(value.description),
+    ...(streetId ? {streetId} : {}),...(!mapped&&typeof value.addressValidation==='string'&&value.addressValidation?{addressValidation:value.addressValidation}:{}),...(mapped?{noPostalAddress:true,mapLatitude:mapAddress.mapLatitude,mapLongitude:mapAddress.mapLongitude}:Object.hasOwn(value,'noPostalAddress')?{noPostalAddress:false}:{}),address:mapped?'':inputText(value.address), description: inputText(value.description),
     type, price: Math.round(price * MILLION), area, rooms, wholeRooms:countsSupplied?roomAttributes.wholeRooms:null, halfRooms:countsSupplied?roomAttributes.halfRooms:null, lotArea, floor, floorIsUpperRange:attributes.floorIsUpperRange, buildingFloors:attributes.buildingFloors,
     ...(isLandProperty(type)?Object.fromEntries(LAND_PROPERTY_FIELDS.map(field=>[field,attributes[field]])):{}),
     ...((!replayingCreation||Object.hasOwn(value,'commercialType'))&&isCommercialProperty(type)?{commercialType:attributes.commercialType}:{}),
@@ -619,7 +619,9 @@ export class ApiModel {
     if(!isPropertyLocation(location))throw new Error('Válassz érvényes települést vagy budapesti kerületet.');
     const mapped=hasNoPostalAddress(input),mapAddress=mapped?validateMapPropertyAddress(input):null;
     const payload=mapped?{...mapAddress,type:'Telek'}:{locationId:location.id,city:location.city,district:location.district||'',
-      street:String(input.street||'').trim(),streetId:input.streetId||null,houseNumber:String(input.houseNumber||''),postalCode:String(input.postalCode||'').trim()};
+      street:String(input.street||'').trim(),streetId:input.streetId||null,houseNumber:String(input.houseNumber||''),postalCode:String(input.postalCode||'').trim(),
+      ...(photoPurchaseUuid(input.propertyId)?{propertyId:input.propertyId}:photoPurchaseUuid(input.creationRequestId)?{creationRequestId:input.creationRequestId}:{}),
+      ...(typeof input.addressValidation==='string'&&input.addressValidation?{addressValidation:input.addressValidation}:{} )};
     const result=await this.call('/property-address/validate','POST',payload,{signal,cancelAcknowledgement:true});
     requireCurrentRead(signal);
     const resolved=getLocation(result?.locationId);
@@ -632,10 +634,11 @@ export class ApiModel {
     if(!isPropertyLocation(resolved)||resolved.city!==location.city||location.district&&resolved.district!==location.district
       ||!isStreetId(result.streetId)||typeof result.street!=='string'||!result.street.trim()||result.street.length>180
       ||typeof result.houseNumber!=='string'||!result.houseNumber.trim()||result.houseNumber.length>32
-      ||typeof result.postalCode!=='string'||result.postalCode!==''&&!/^[1-9][0-9]{3}$/.test(result.postalCode))
+      ||typeof result.postalCode!=='string'||result.postalCode!==''&&!/^[1-9][0-9]{3}$/.test(result.postalCode)
+      ||typeof result.addressValidation!=='string'||!result.addressValidation||result.addressValidation.length>4096||!/^[a-zA-Z0-9_-]+$/.test(result.addressValidation)||!Number.isFinite(Date.parse(result.addressValidationExpiresAt)))
       throw new Error('A címellenőrzés érvénytelen választ adott. Próbáld újra.');
     return {locationId:resolved.id,city:resolved.city,district:resolved.district||'',street:result.street,
-      streetId:result.streetId,houseNumber:result.houseNumber,postalCode:result.postalCode};
+      streetId:result.streetId,houseNumber:result.houseNumber,postalCode:result.postalCode,addressValidation:result.addressValidation,addressValidationExpiresAt:new Date(result.addressValidationExpiresAt).toISOString()};
   }
   async getProfileSummary({signal}={}) {
     const profile=await this.call('/me','GET',undefined,{signal});requireCurrentRead(signal);
@@ -976,7 +979,7 @@ export class ApiModel {
       }
     }
   }
-  async saveEntity(kind, data, id, {creationRequestId}={}) {
+  async saveEntity(kind, data, id, {creationRequestId,replayingCreation=false,enforceAddressValidation=false,isCurrent,onAddressValidation}={}) {
     if (!['property','search'].includes(kind)) throw new Error('Érvénytelen profiltípus.');
     if (creationRequestId != null && (id || typeof creationRequestId !== 'string' || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(creationRequestId) || /^0{8}-(?:0{4}-){3}0{12}$/.test(creationRequestId))) throw new Error('Érvénytelen létrehozási azonosító.');
     const route = kind === 'property' ? '/properties' : '/searches';
@@ -984,6 +987,16 @@ export class ApiModel {
     // that receipt before applying the current description policy to new data.
     if (!creationRequestId) assertDescriptionContactFree(data.description);
     const payload=kind === 'property' ? propertyToApi(data,!!id,!!creationRequestId) : searchToApi(data,!!creationRequestId);
+    if(kind==='property'&&!hasNoPostalAddress(data)&&(enforceAddressValidation||payload.addressValidation)&&!(payload.addressValidation&&Date.parse(data.addressValidationExpiresAt)>Date.now()+5000)){
+      const current=()=>{if(typeof isCurrent==='function'&&!isCurrent())throw readCancelled();};
+      current();let receipt=null;
+      if(creationRequestId&&replayingCreation){receipt=await this.findPropertyCreation(creationRequestId);current();}
+      if(!receipt){try{
+        const checked=await this.validatePropertyAddress({...data,...(id?{propertyId:id}:{creationRequestId})});current();
+        if(typeof onAddressValidation==='function')await onAddressValidation({addressValidation:checked.addressValidation,addressValidationExpiresAt:checked.addressValidationExpiresAt});current();
+        payload.addressValidation=checked.addressValidation;
+      }catch(error){if(error.code!=='API_READ_CANCELLED')error.addressValidation=true;throw error;}}
+    }
     if (creationRequestId) {
       payload.creationRequestId=creationRequestId.toLowerCase();
       // An accepted old receipt must replay its original pre-alias heating labels.

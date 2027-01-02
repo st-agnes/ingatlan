@@ -9,6 +9,6 @@ const streets=[
 ];
 
 export function propertyAddressResponse(input,catalogue=streets){
- try{return {body:validateCataloguePropertyAddress(input,catalogue),status:200};}
+ try{return {body:{...validateCataloguePropertyAddress(input,catalogue),addressValidation:'fixture-address-verification',addressValidationExpiresAt:'2099-01-01T00:00:00.000Z'},status:200};}
  catch(error){return {body:{message:error.message},status:400};}
 }
